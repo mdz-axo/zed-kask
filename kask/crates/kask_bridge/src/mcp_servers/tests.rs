@@ -135,6 +135,7 @@ fn nostr_client_registration_entry_is_pinned() {
         "HKASK_NOSTR_CLIENT_SEED_RELAYS",
         "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
         "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
+        "HKASK_WALLET_ALLOWED_MINTS",
     ];
     assert_eq!(server.config_env, expected_config);
 }

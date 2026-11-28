@@ -8,7 +8,7 @@ use hkask_mcp_wallet::approval::UnavailableApprovalPort;
 use hkask_mcp_wallet::config::WalletConfig;
 use hkask_mcp_wallet::engine::{HttpConnectorFactory, WalletEngine};
 use hkask_mcp_wallet::server::{
-    WalletBalanceParams, WalletCreateInvoiceParams, WalletDecodePaymentParams,
+    RailParam, WalletBalanceParams, WalletCreateInvoiceParams, WalletDecodePaymentParams,
     WalletPayInvoiceParams, WalletSendEcashParams, WalletServer, WalletStatusParams,
     WalletTransactionsParams,
 };
@@ -96,7 +96,7 @@ async fn wallet_decode_payment_and_invalid_inputs_fail_with_typed_errors() {
     assert!(
         server
             .wallet_create_invoice(Parameters(WalletCreateInvoiceParams {
-                rail: "cashu".to_string(),
+                rail: RailParam::Cashu,
                 amount_sats: 0,
                 mint_url: None,
                 description: None,
@@ -123,7 +123,7 @@ async fn wallet_decode_payment_and_invalid_inputs_fail_with_typed_errors() {
             .wallet_pay_invoice(Parameters(WalletPayInvoiceParams {
                 idempotency_key: "idem-2".to_string(),
                 bolt11: "not-a-bolt11".to_string(),
-                rail: "cashu".to_string(),
+                rail: RailParam::Cashu,
                 mint_url: None,
             }))
             .await
@@ -141,13 +141,11 @@ async fn locked_wallet_server_reports_locked_status_and_refuses_balance() {
     let status = parse_envelope(&status_json);
     assert_eq!(status["db_unlocked"], false);
 
-    assert!(
-        server
-            .wallet_balance(Parameters(WalletBalanceParams {}))
-            .await
-            .is_err(),
-        "locked server must refuse wallet_balance"
-    );
+    let err = server
+        .wallet_balance(Parameters(WalletBalanceParams {}))
+        .await
+        .expect_err("locked server must refuse wallet_balance");
+    assert_eq!(err.kind, hkask_types::McpErrorKind::FailedPrecondition);
 
     // Pure-local decode works even while the wallet DB is locked
     let decoded_json = server
@@ -158,6 +156,26 @@ async fn locked_wallet_server_reports_locked_status_and_refuses_balance() {
         .expect("pure-local decode must work while locked");
     let decoded = parse_envelope(&decoded_json);
     assert_eq!(decoded["kind"], "lightning_address");
+}
+
+#[tokio::test]
+async fn wallet_send_ecash_fails_fast_on_per_tx_cap_with_permission_denied() {
+    let server = test_server().await;
+    let err = server
+        .wallet_send_ecash(Parameters(WalletSendEcashParams {
+            idempotency_key: "idem-over-cap".to_string(),
+            amount_sats: 20_000,
+            mint_url: None,
+            p2pk_pubkey: None,
+            memo: None,
+        }))
+        .await
+        .expect_err("over per_tx_cap_sats must fail fast");
+    assert_eq!(err.kind, hkask_types::McpErrorKind::PermissionDenied);
+    assert!(
+        err.to_string().contains("per-transaction cap"),
+        "expected per-transaction cap refusal, got: {err}"
+    );
 }
 
 /// A7 (`exp_a2be8e6e7445464585ad131f4519eed4`) task 2: `acn_commit_escrow_approval_gate`.
@@ -187,7 +205,7 @@ async fn acn_commit_escrow_approval_gate() {
     let pay_err = server
         .wallet_pay_invoice(Parameters(WalletPayInvoiceParams {
             idempotency_key: "a7-acn-pay-001".to_string(),
-            rail: "nwc".to_string(),
+            rail: RailParam::Nwc,
             bolt11: "lnbcrt100n1p0test".to_string(),
             mint_url: None,
         }))

@@ -2325,10 +2325,15 @@ impl NostrClientServer {
                 None => None,
             };
 
+            let authoritative_mints: &[String] = self
+                .config
+                .wallet_allowed_mints
+                .as_deref()
+                .unwrap_or(&request.allowed_mints);
             let (p2pk, mint_url) = crate::zaps::validate_nutzap_publish_inputs(
                 &request.recipient_p2pk_pubkey,
                 &request.mint_url,
-                &request.allowed_mints,
+                authoritative_mints,
                 &request.proofs_json,
             )
             .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;

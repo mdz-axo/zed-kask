@@ -95,13 +95,46 @@ fn open_rusqlite_connection(
             let path_buf = PathBuf::from(p);
             if let Some(parent) = path_buf.parent() {
                 if !parent.as_os_str().is_empty() && !parent.exists() {
-                    if let Err(err) = std::fs::create_dir_all(parent) {
-                        tracing::warn!(
-                            target: "hkask.wallet",
-                            path = %parent.display(),
-                            %err,
-                            "failed to create wallet database parent directory"
-                        );
+                    #[cfg(unix)]
+                    let dir_res = {
+                        use std::os::unix::fs::DirBuilderExt as _;
+                        std::fs::DirBuilder::new()
+                            .recursive(true)
+                            .mode(0o700)
+                            .create(parent)
+                    };
+                    #[cfg(not(unix))]
+                    let dir_res = std::fs::create_dir_all(parent);
+                    if let Err(err) = dir_res {
+                        return Err(SqliteError::SqliteFailure(
+                            ffi::Error::new(ffi::SQLITE_CANTOPEN),
+                            Some(format!(
+                                "failed to create wallet database parent directory {}: {err}",
+                                parent.display()
+                            )),
+                        ));
+                    }
+                }
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                match std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(&path_buf)
+                {
+                    Ok(_) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(err) => {
+                        return Err(SqliteError::SqliteFailure(
+                            ffi::Error::new(ffi::SQLITE_CANTOPEN),
+                            Some(format!(
+                                "failed to create 0600 wallet database {}: {err}",
+                                path_buf.display()
+                            )),
+                        ));
                     }
                 }
             }
@@ -112,12 +145,13 @@ fn open_rusqlite_connection(
                 if let Err(err) =
                     std::fs::set_permissions(&path_buf, std::fs::Permissions::from_mode(0o600))
                 {
-                    tracing::warn!(
-                        target: "hkask.wallet",
-                        path = %path_buf.display(),
-                        %err,
-                        "failed to enforce 0600 permissions on SQLCipher wallet.db"
-                    );
+                    return Err(SqliteError::SqliteFailure(
+                        ffi::Error::new(ffi::SQLITE_PERM),
+                        Some(format!(
+                            "failed to enforce 0600 permissions on SQLCipher wallet.db {}: {err}",
+                            path_buf.display()
+                        )),
+                    ));
                 }
             }
             conn

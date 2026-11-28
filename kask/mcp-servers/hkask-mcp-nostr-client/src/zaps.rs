@@ -94,6 +94,14 @@ pub fn validate_lnurl_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Ur
         if parsed.scheme() != "http" && parsed.scheme() != "https" {
             return Err(ZapClientError::SsrfBlocked("invalid scheme"));
         }
+        let port = parsed.port().ok_or(ZapClientError::SsrfBlocked(
+            "loopback requires explicit port",
+        ))?;
+        if port == 0 {
+            return Err(ZapClientError::SsrfBlocked(
+                "loopback requires non-zero port",
+            ));
+        }
         return Ok(parsed);
     }
 
@@ -295,10 +303,12 @@ pub fn validate_nutzap_publish_inputs(
     let p2pk = validate_nip61_p2pk_pubkey(recipient_p2pk_pubkey)
         .map_err(|e| ZapClientError::InvalidNutzap(e.to_string()))?;
 
-    let norm_mint = mint_url.trim().trim_end_matches('/').to_string();
-    let allowlisted = allowed_mints
-        .iter()
-        .any(|m| m.trim().trim_end_matches('/') == norm_mint);
+    let parsed_mint = validate_lnurl_url(mint_url, false)?;
+    let norm_mint = parsed_mint.as_str().trim_end_matches('/').to_string();
+    let allowlisted = allowed_mints.iter().any(|m| {
+        validate_lnurl_url(m, false)
+            .is_ok_and(|allowed| allowed.as_str().trim_end_matches('/') == norm_mint)
+    });
     if !allowlisted {
         return Err(ZapClientError::UntrustedMint);
     }
@@ -377,5 +387,38 @@ mod tests {
             ),
             Err(ZapClientError::InvalidNutzap(_))
         ));
+    }
+
+    #[test]
+    fn nutzap_validation_rejects_non_https_and_ssrf_mint_urls_even_if_allowlisted() {
+        let good_p2pk = format!("02{}", "ab".repeat(32));
+        let proofs = vec![r#"{"amount":100,"id":"00ad","secret":"s","C":"02..."}"#.to_string()];
+        for bad_mint in [
+            "http://127.0.0.1:9999",
+            "http://mint.example.com",
+            "https://169.254.169.254/mint",
+            "https://user:pass@mint.example.com",
+        ] {
+            let caller_allowed = vec![bad_mint.to_string()];
+            assert!(
+                matches!(
+                    validate_nutzap_publish_inputs(&good_p2pk, bad_mint, &caller_allowed, &proofs),
+                    Err(ZapClientError::SsrfBlocked(_))
+                ),
+                "expected SSRF block for mint {bad_mint}"
+            );
+        }
+        let empty_cfg =
+            crate::config::Config::from_values(None, None).with_wallet_allowed_mints(Some(""));
+        assert_eq!(empty_cfg.wallet_allowed_mints, Some(Vec::new()));
+        assert_eq!(
+            validate_nutzap_publish_inputs(
+                &good_p2pk,
+                "https://mint.example.com",
+                empty_cfg.wallet_allowed_mints.as_deref().unwrap_or(&[]),
+                &proofs,
+            ),
+            Err(ZapClientError::UntrustedMint)
+        );
     }
 }

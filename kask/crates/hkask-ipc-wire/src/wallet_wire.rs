@@ -59,6 +59,11 @@ pub struct WalletSpendRequestWire {
     pub bolt11: Option<String>,
     /// Creation timestamp (Unix seconds).
     pub created_at: u64,
+    /// When `true`, marks a non-spending NUT-09/NUT-13 seed restore confirmation
+    /// (`amount_sats` and `max_fee_sats` must be 0; does not deduct from rolling
+    /// spend caps or require `mainnet_enabled`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_restore: bool,
 }
 
 /// Wire representation of an editor-approved spend returned to
@@ -176,6 +181,7 @@ mod tests {
             destination_hash: "aa".repeat(32),
             bolt11: None,
             created_at: 1_700_000_000,
+            is_restore: false,
         };
         let json = serde_json::to_string(&req).expect("serialize req");
         let back: WalletSpendRequestWire = serde_json::from_str(&json).expect("deserialize req");

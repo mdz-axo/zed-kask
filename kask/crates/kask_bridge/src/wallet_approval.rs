@@ -67,6 +67,16 @@ static SESSION_HMAC_KEY: LazyLock<Zeroizing<[u8; 32]>> = LazyLock::new(|| {
     })
 });
 
+/// Non-spending NUT-09/NUT-13 seed restore confirmation payload.
+#[derive(Debug, Clone)]
+pub(crate) struct RestoreIntent {
+    pub intent_id: String,
+    pub network: WalletNetwork,
+    pub mint_url: String,
+    pub destination_summary: String,
+    pub destination_hash: String,
+}
+
 /// What an admitted wallet IPC request asks the editor to perform.
 #[derive(Debug)]
 pub(crate) enum WalletApprovalOperation {
@@ -76,6 +86,9 @@ pub(crate) enum WalletApprovalOperation {
     /// and return a signed approval receipt (plus editor-side NWC execution for
     /// Lightning spends).
     SpendApprove(SpendIntent),
+    /// Obtain native GPUI operator confirmation for a non-spending NUT-09/NUT-13
+    /// seed restore without deducting from rolling spend caps.
+    RestoreConfirm(RestoreIntent),
     /// Execute a non-spending editor-side NWC query (`get_balance`,
     /// `make_invoice`, `lookup_invoice`) without exposing `wallet_nwc_uri`.
     NwcQuery(WalletNwcOperationWire),
@@ -223,6 +236,51 @@ pub(crate) fn admit_spend(
     let rail = parse_rail(&wire.rail)?;
     let network = WalletNetwork::from_str(&wire.network)
         .map_err(|e| refusal("InvalidArgument", e.to_string()))?;
+
+    if wire.is_restore {
+        if wire.amount_sats != 0 || wire.max_fee_sats != 0 {
+            return Err(refusal(
+                "InvalidArgument",
+                "seed restore confirmation must have zero amount_sats and max_fee_sats",
+            ));
+        }
+        if rail != PaymentRail::Cashu {
+            return Err(refusal(
+                "InvalidArgument",
+                "seed restore confirmation is only valid for the cashu rail",
+            ));
+        }
+        let mint_url = wire
+            .mint_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                refusal(
+                    "InvalidArgument",
+                    "seed restore confirmation requires mint_url",
+                )
+            })?
+            .to_string();
+        if wire.intent_id.trim().is_empty()
+            || wire.idempotency_key.trim().is_empty()
+            || wire.destination_summary.trim().is_empty()
+            || wire.destination_hash.len() != 64
+            || !wire.destination_hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(refusal(
+                "InvalidArgument",
+                "seed restore confirmation has missing or malformed metadata",
+            ));
+        }
+        return Ok(WalletApprovalOperation::RestoreConfirm(RestoreIntent {
+            intent_id: wire.intent_id.clone(),
+            network,
+            mint_url,
+            destination_summary: wire.destination_summary.clone(),
+            destination_hash: wire.destination_hash.clone(),
+        }));
+    }
 
     let intent = SpendIntent {
         intent_id: wire.intent_id.clone(),
@@ -527,6 +585,120 @@ async fn handle_with_state(
                 finalize_after_approval(&intent, &policy, ledger, hmac_key, now_secs, cx).await;
             let _ = reply.send(outcome);
         }
+        WalletApprovalOperation::RestoreConfirm(restore) => {
+            if !crate::delegation_grants::grant_holds(
+                Some(&grant),
+                crate::delegation_grants::WALLET_SPEND_APPROVE,
+            ) {
+                let _ = reply.send(Err(refusal(
+                    "Auth",
+                    "the wallet_spend_approve grant was revoked before seed restore confirmation",
+                )));
+                return;
+            }
+
+            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            if restore.network != policy.network {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    format!(
+                        "restore network ({}) does not match configured wallet network ({})",
+                        restore.network, policy.network
+                    ),
+                )));
+                return;
+            }
+            let allow_loopback = policy.network.allows_loopback_urls();
+            let normalized_target = match hkask_wallet_core::validate_public_https_url(
+                &restore.mint_url,
+                allow_loopback,
+            ) {
+                Ok(u) => u,
+                Err(_) => {
+                    let _ = reply.send(Err(refusal(
+                        "PolicyDenied",
+                        "restore mint URL is not valid for the configured network",
+                    )));
+                    return;
+                }
+            };
+            let allowlisted = policy.allowed_mints.iter().any(|m| {
+                hkask_wallet_core::validate_public_https_url(m, allow_loopback)
+                    .is_ok_and(|a| a.as_str() == normalized_target.as_str())
+            });
+            if !allowlisted {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    "restore mint URL is not in kask.wallet.allowed_mints",
+                )));
+                return;
+            }
+
+            let Some(window) = cx.update(|cx| {
+                cx.active_window()
+                    .or_else(|| cx.windows().into_iter().next())
+            }) else {
+                let _ = reply.send(Err(refusal(
+                    "Unavailable",
+                    "seed restore requires an open editor window for native operator confirmation",
+                )));
+                return;
+            };
+
+            let message = format!(
+                "[{}] Approve NUT-09/NUT-13 seed restore (non-spending recovery)?",
+                restore.network.display_upper()
+            );
+            let detail = format!(
+                "Action: {}\nNetwork: {}\nPrimary Mint: {}\nSpend Amount: 0 sats (recovery only — no funds moved)",
+                restore.destination_summary,
+                restore.network.display_upper(),
+                restore.mint_url,
+            );
+            let buttons = ["Approve Restore", DECLINE_LABEL];
+            let answer = cx.update_window(window, |_, window, cx| {
+                window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
+            });
+            let approved = match answer {
+                Ok(receiver) => answer_approves(receiver.await),
+                Err(_) => false,
+            };
+            if !approved {
+                let _ = reply.send(Err(refusal(
+                    "Cancelled",
+                    "the operator declined the seed restore; nothing changed",
+                )));
+                return;
+            }
+
+            let remaining_daily = ledger
+                .lock()
+                .ok()
+                .and_then(|g| g.spent_in_window(now_secs).ok())
+                .map(|spent| {
+                    policy
+                        .daily_cap_sats
+                        .as_u64()
+                        .saturating_sub(spent.as_u64())
+                })
+                .unwrap_or(policy.daily_cap_sats.as_u64());
+            let wire = WalletSpendApprovalWire {
+                approval_id: format!("restore-{}", uuid::Uuid::new_v4()),
+                intent_id: restore.intent_id,
+                amount_sats: 0,
+                max_fee_sats: 0,
+                destination_hash: restore.destination_hash,
+                network: restore.network.as_str().to_string(),
+                rail: "cashu".to_string(),
+                expires_at: now_secs + hkask_wallet_core::policy::APPROVAL_RECEIPT_TTL_SECS,
+                mac_hex: "00".repeat(32),
+                remaining_daily_cap_sats: remaining_daily,
+                nwc_preimage: None,
+                nwc_fee_paid_sats: None,
+                nwc_payment_hash: None,
+            };
+            let _ = reply.send(Ok(WalletApprovalResponse::SpendApproved(wire)));
+        }
     }
 }
 
@@ -695,7 +867,27 @@ mod tests {
             destination_hash: "ab".repeat(32),
             bolt11: None,
             created_at: 1_700_000_000,
+            is_restore: false,
         }
+    }
+
+    #[test]
+    fn admit_spend_routes_zero_sat_restore_confirm_and_rejects_nonzero_restore() {
+        let server = "wallet-restore-confirm-test";
+        let token = grant_for_server(server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("delegation grant token");
+        let mut ok_restore = sample_wire("mainnet", 0, 0);
+        ok_restore.is_restore = true;
+        assert!(matches!(
+            admit_spend(Some(&token), Some(&ok_restore)),
+            Ok(WalletApprovalOperation::RestoreConfirm(_))
+        ));
+
+        let mut bad_restore = sample_wire("mainnet", 1, 0);
+        bad_restore.is_restore = true;
+        assert!(admit_spend(Some(&token), Some(&bad_restore)).is_err());
+
+        revoke_delegation_grant(server);
     }
 
     #[test]

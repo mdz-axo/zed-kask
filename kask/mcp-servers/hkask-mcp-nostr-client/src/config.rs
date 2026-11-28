@@ -18,6 +18,9 @@ pub const BLOSSOM_SERVERS_ENV: &str = "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS";
 /// Environment variable carrying the optional public `https://` URL fronting
 /// the local Blossom sidecar (`kask.nostr.blossom.public_base_url`).
 pub const BLOSSOM_PUBLIC_URL_ENV: &str = "HKASK_NOSTR_BLOSSOM_PUBLIC_URL";
+/// Environment variable carrying operator-allowlisted Cashu mints
+/// (`kask.wallet.allowed_mints`), comma-separated.
+pub const WALLET_ALLOWED_MINTS_ENV: &str = "HKASK_WALLET_ALLOWED_MINTS";
 
 /// The Nostr identity this server reads for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +44,9 @@ pub struct Config {
     pub blossom_servers: Vec<String>,
     /// Optional public `https://` base URL fronting the local Blossom sidecar.
     pub blossom_public_base_url: Option<String>,
+    /// Operator-allowlisted Cashu mint URLs from `HKASK_WALLET_ALLOWED_MINTS`,
+    /// when delivered by the host environment (`Some(vec![])` fails closed).
+    pub wallet_allowed_mints: Option<Vec<String>>,
     /// The file the local relay server announces its listener in. `None`:
     /// this server was not told where to look, and reads no local relay.
     pub local_relay_announcement: Option<PathBuf>,
@@ -99,6 +105,7 @@ impl Config {
             seed_relays: relays,
             blossom_servers: Vec::new(),
             blossom_public_base_url: None,
+            wallet_allowed_mints: None,
             local_relay_announcement: None,
             local_blossom_announcement: None,
         }
@@ -118,6 +125,15 @@ impl Config {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        self
+    }
+
+    /// Set operator-allowlisted Cashu mint URLs (`HKASK_WALLET_ALLOWED_MINTS`).
+    /// `Some("")` records an explicit empty allowlist (`Some(vec![])`) so
+    /// `nostr_publish_nutzap` fails closed instead of trusting caller input.
+    #[must_use]
+    pub fn with_wallet_allowed_mints(mut self, raw: Option<&str>) -> Self {
+        self.wallet_allowed_mints = raw.map(|s| split_dedup(Some(s)));
         self
     }
 
@@ -143,9 +159,11 @@ impl Config {
         let seed_relays = std::env::var(SEED_RELAYS_ENV).ok();
         let blossom_servers = std::env::var(BLOSSOM_SERVERS_ENV).ok();
         let blossom_public_url = std::env::var(BLOSSOM_PUBLIC_URL_ENV).ok();
+        let wallet_allowed_mints = std::env::var(WALLET_ALLOWED_MINTS_ENV).ok();
         Self::from_values(npub.as_deref(), seed_relays.as_deref())
             .with_blossom_servers(blossom_servers.as_deref())
             .with_blossom_public_url(blossom_public_url.as_deref())
+            .with_wallet_allowed_mints(wallet_allowed_mints.as_deref())
             .with_local_relay_announcement(hkask_types::agent_paths::resolve_under_data_dir(
                 &hkask_ipc_wire::nostr_wire::local_relay_announcement_path(),
             ))

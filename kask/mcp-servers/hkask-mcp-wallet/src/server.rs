@@ -26,12 +26,29 @@ pub struct WalletStatusParams {}
 #[serde(deny_unknown_fields)]
 pub struct WalletBalanceParams {}
 
+/// Closed-set payment rail parameter for `hkask-mcp-wallet` tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum RailParam {
+    Cashu,
+    Nwc,
+}
+
+impl RailParam {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cashu => "cashu",
+            Self::Nwc => "nwc",
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletTransactionsParams {
     /// Optional rail filter: `"cashu"` or `"nwc"`.
     #[serde(default)]
-    pub rail: Option<String>,
+    pub rail: Option<RailParam>,
     /// Optional status filter (e.g. `"settled"`, `"pending"`, `"reconciling"`, `"declined"`).
     #[serde(default)]
     pub status: Option<String>,
@@ -61,7 +78,7 @@ pub struct WalletReconcileParams {}
 #[serde(deny_unknown_fields)]
 pub struct WalletCreateInvoiceParams {
     /// Receive rail: `"cashu"` or `"nwc"`.
-    pub rail: String,
+    pub rail: RailParam,
     /// Exact receive amount in whole satoshis.
     pub amount_sats: u64,
     /// Optional allowlisted Cashu mint URL (defaults to `kask.wallet.default_mint`).
@@ -97,7 +114,7 @@ pub struct WalletPayInvoiceParams {
     /// BOLT11 invoice to pay.
     pub bolt11: String,
     /// Payment rail: `"cashu"` or `"nwc"`.
-    pub rail: String,
+    pub rail: RailParam,
     /// Optional allowlisted Cashu mint URL when `rail == "cashu"`.
     #[serde(default)]
     pub mint_url: Option<String>,
@@ -132,10 +149,18 @@ pub struct WalletRestoreFromSeedParams {
 fn map_wallet_err(err: WalletError) -> McpToolError {
     match err {
         WalletError::InvalidArgument(msg) => McpToolError::invalid_argument(msg),
-        WalletError::PolicyDenied(msg) | WalletError::Duplicate(msg) => {
-            McpToolError::invalid_argument(msg)
+        WalletError::PolicyDenied(msg) => McpToolError::permission_denied(msg),
+        WalletError::Duplicate(msg) | WalletError::Locked(msg) => {
+            McpToolError::failed_precondition(msg)
         }
-        WalletError::Locked(_) | WalletError::Approval(_) | WalletError::NwcNotYetImplemented => {
+        WalletError::Approval(crate::approval::ApprovalError::Declined(msg))
+        | WalletError::Approval(crate::approval::ApprovalError::PolicyDenied(msg)) => {
+            McpToolError::permission_denied(msg)
+        }
+        WalletError::Approval(crate::approval::ApprovalError::NotConfigured(msg)) => {
+            McpToolError::failed_precondition(msg)
+        }
+        WalletError::Approval(_) | WalletError::NwcNotYetImplemented => {
             McpToolError::new(hkask_types::McpErrorKind::Unavailable, err.to_string())
         }
         WalletError::Cashu(msg) => McpToolError::internal(msg),
@@ -146,12 +171,9 @@ fn map_wallet_err(err: WalletError) -> McpToolError {
 impl WalletServer {
     fn require_engine(&self) -> Result<&Arc<WalletEngine>, McpToolError> {
         self.engine.as_ref().ok_or_else(|| {
-            McpToolError::new(
-                hkask_types::McpErrorKind::Unavailable,
-                self.locked_reason.clone().unwrap_or_else(|| {
-                    "wallet is locked; configure in Settings > Kask > Wallet".to_string()
-                }),
-            )
+            McpToolError::failed_precondition(self.locked_reason.clone().unwrap_or_else(|| {
+                "wallet is locked; configure in Settings > Kask > Wallet".to_string()
+            }))
         })
     }
 }
@@ -217,7 +239,7 @@ impl WalletServer {
             let engine = self.require_engine()?;
             let rows = engine
                 .transactions(
-                    params.rail.as_deref(),
+                    params.rail.map(RailParam::as_str),
                     params.status.as_deref(),
                     params.since,
                     params.limit,
@@ -270,7 +292,7 @@ impl WalletServer {
             let engine = self.require_engine()?;
             let report = engine
                 .create_invoice(
-                    &params.rail,
+                    params.rail.as_str(),
                     params.amount_sats,
                     params.mint_url.as_deref(),
                     params.description,
@@ -327,7 +349,7 @@ impl WalletServer {
                 .pay_invoice(
                     &params.idempotency_key,
                     &params.bolt11,
-                    &params.rail,
+                    params.rail.as_str(),
                     params.mint_url.as_deref(),
                 )
                 .await

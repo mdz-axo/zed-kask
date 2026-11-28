@@ -524,7 +524,19 @@ fn read_verified_local_file_blocking(
         // O_NOFOLLOW on Linux = 0o400000 (0x20000).
         open_opts.custom_flags(0o400000);
     }
-    let file = open_opts.open(path).map_err(|err| {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // O_NOFOLLOW on macOS / BSD = 0x0100.
+        open_opts.custom_flags(0x0100);
+    }
+    let file = open_opts.open(&canonical).map_err(|err| {
         McpToolError::invalid_argument(format!("failed to open media file {raw_trimmed}: {err}"))
     })?;
     let fmeta = file.metadata().map_err(|err| {

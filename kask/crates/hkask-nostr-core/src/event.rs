@@ -232,7 +232,7 @@ pub fn mine_nip13_nonce(
         tags[nonce_idx][1] = nonce.to_string();
         let id = event_id(pubkey, created_at, kind, &tags, content);
         if leading_zero_bits(&id) >= target_bits {
-            return Some(tags.pop().expect("nonce tag present"));
+            return tags.pop();
         }
     }
     None

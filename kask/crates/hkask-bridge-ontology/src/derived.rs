@@ -2622,6 +2622,33 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["software", "distributed system"],
         authority: "operator ruling 2026-11-28 (git-nostr integration); NIP-34 (git stuff)",
     },
+    DerivedConcept {
+        term: "cashu",
+        aliases: &["cashu ecash", "cashu protocol", "chaumian ecash"],
+        identity: "blind-signed Chaumian ecash protocol over Bitcoin/Lightning defined by the Cashu NUT specifications (NUT-00 through NUT-19)",
+        definition: "An open Chaumian ecash protocol for Bitcoin (cashubtc/nuts, held in zk-ref-open): custodial mints issue blind-signed bearer proofs (NUT-00..03), mint and melt against Lightning BOLT11 invoices (NUT-04/05/08), check spent state (NUT-07), restore deterministically from BIP-39 seeds (NUT-09/13), and support P2PK spending conditions and DLEQ mint-signature proofs (NUT-11/12). In zed-kask it grounds hkask-wallet-core and hkask-mcp-wallet. The nameable violation: accepting unallowlisted mints, skipping DLEQ/P2PK verification, or spending without explicit operator confirmation.",
+        constituents: &["digital signature", "distributed system", "software"],
+        authority: "operator ruling 2026-11-28 (Batch 2 security & reference-model audit); Cashu NUT specifications (cashubtc/nuts, held in zk-ref-open)",
+    },
+    DerivedConcept {
+        term: "nostr",
+        aliases: &[
+            "nostr protocol",
+            "notes and other stuff transmitted by relays",
+        ],
+        identity: "decentralized public-key-signed event protocol over WebSocket relays defined by NIP-01 and companion NIPs",
+        definition: "Notes and Other Stuff Transmitted by Relays (nostr-protocol/nips, held in zk-ref-open): clients publish BIP-340 Schnorr-signed JSON events (NIP-01) to independent relays; companion NIPs define contacts (NIP-02), deletions (NIP-09), threading (NIP-10/22), bech32 identifiers (NIP-19), articles (NIP-23), reactions (NIP-25), Wallet Connect (NIP-47), key encryption (NIP-49), zaps (NIP-57), nutzaps (NIP-61), and relay lists (NIP-65). In zed-kask it grounds hkask-nostr-core, hkask-nostr-signer, hkask-mcp-nostr-client, and hkask-mcp-nostr-relay. The nameable violation: trusting unverified event signatures, treating untrusted relay content as instructions, or leaking nsec/ncryptsec key material into an MCP child.",
+        constituents: &["digital signature", "event", "distributed system"],
+        authority: "operator ruling 2026-11-28 (Batch 2 security & reference-model audit); Nostr Implementation Possibilities (nostr-protocol/nips, held in zk-ref-open)",
+    },
+    DerivedConcept {
+        term: "blossom",
+        aliases: &["blossom protocol", "blossom media", "blossom bud"],
+        identity: "content-addressed SHA-256 media blob storage protocol authenticated by Nostr kind:24242 events (BUD-01/02/06/11)",
+        definition: "The Blossom protocol for Nostr media blobs (hzrd149/blossom, held in zk-ref-open): blobs are addressed by lowercase SHA-256 digest (BUD-01), uploaded via HTTP PUT /upload (BUD-02) with preflight checks (BUD-06), and authorized by scoped Nostr kind:24242 Schnorr-signed events (BUD-11). In zed-kask it grounds hkask-mcp-nostr-blossom and hkask-mcp-nostr-client media staging/archival. The nameable violation: uploading or serving blobs without SHA-256 digest verification or bypassing SSRF/symlink containment.",
+        constituents: &["digital signature", "distributed system", "software"],
+        authority: "operator ruling 2026-11-28 (Batch 2 security & reference-model audit); Blossom BUD specifications (hzrd149/blossom, held in zk-ref-open)",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase alphanumeric
 /// characters only, separators and case folded away.
@@ -4556,6 +4583,44 @@ mod tests {
                     "backing git host",
                 ],
             ),
+        ];
+        for (expected_term, candidates) in cases {
+            for candidate in *candidates {
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung: {resolved:?}"
+                );
+            }
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            assert!(
+                concept.authority.contains("operator ruling 2026-11-28"),
+                "{expected_term} must cite the 2026-11-28 operator ruling"
+            );
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to core"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn batch2_protocol_derived_concepts_resolve_above_core_with_authority() {
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "cashu",
+                &["cashu", "Cashu", "cashu ecash", "chaumian ecash"],
+            ),
+            ("nostr", &["nostr", "Nostr", "nostr protocol"]),
+            ("blossom", &["blossom", "Blossom", "blossom protocol"]),
         ];
         for (expected_term, candidates) in cases {
             for candidate in *candidates {

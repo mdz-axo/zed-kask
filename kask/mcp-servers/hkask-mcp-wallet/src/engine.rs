@@ -279,27 +279,41 @@ pub struct WalletEngine {
     db_unlocked: bool,
 }
 
+fn warn_ledger_err(op: &'static str, row_id: &str, res: Result<(), LedgerError>) {
+    if let Err(err) = res {
+        tracing::warn!(
+            target: "hkask.wallet",
+            op,
+            row_id,
+            %err,
+            "wallet audit ledger write failed"
+        );
+    }
+}
+
 /// Derive a deterministic secp256k1 P2PK receiving `SecretKey` from the 64-byte
 /// wallet seed whose compressed public key is guaranteed to carry the NIP-61
 /// `02` even-Y prefix.
 pub fn derive_nip61_p2pk_key(seed: &[u8; 64]) -> SecretKey {
-    for counter in 0u8..=255 {
-        let mut preimage = Vec::with_capacity(27 + 64 + 1);
-        preimage.extend_from_slice(b"hkask-wallet-nip61-p2pk-v1:");
+    const PREFIX: &[u8] = b"hkask-wallet-nip61-p2pk-v1:";
+    let mut preimage = Zeroizing::new(Vec::with_capacity(PREFIX.len() + seed.len() + 4));
+    for counter in 0u32.. {
+        preimage.clear();
+        preimage.extend_from_slice(PREFIX);
         preimage.extend_from_slice(seed);
-        preimage.push(counter);
-        let hex_digest = sha256_hex(&preimage);
+        if counter <= u32::from(u8::MAX) {
+            preimage.push(counter as u8);
+        } else {
+            preimage.extend_from_slice(&counter.to_le_bytes());
+        }
+        let hex_digest = Zeroizing::new(sha256_hex(&preimage));
         if let Ok(sk) = SecretKey::from_hex(&hex_digest) {
             if sk.public_key().to_hex().starts_with("02") {
                 return sk;
             }
         }
     }
-    // Statistically unreachable (~2^-256); deterministic fallback.
-    let mut preimage = Vec::with_capacity(33 + 64);
-    preimage.extend_from_slice(b"hkask-wallet-nip61-p2pk-fallback:");
-    preimage.extend_from_slice(seed);
-    SecretKey::from_hex(&sha256_hex(&preimage)).expect("valid secp256k1 scalar")
+    unreachable!("unbounded counter loop always finds a valid even-Y secp256k1 scalar")
 }
 
 impl WalletEngine {
@@ -591,23 +605,31 @@ impl WalletEngine {
                     if state == "settled" {
                         if let Some(pre) = preimage.as_deref() {
                             if verify_preimage_matches_payment_hash(pre, payment_hash).is_ok() {
-                                let _ = self.ledger.update_status(
+                                warn_ledger_err(
+                                    "reconcile_nwc_settled",
                                     &row.id,
-                                    "settled",
-                                    fee_paid_sats,
-                                    None,
-                                    now_unix_secs(),
+                                    self.ledger.update_status(
+                                        &row.id,
+                                        "settled",
+                                        fee_paid_sats,
+                                        None,
+                                        now_unix_secs(),
+                                    ),
                                 );
                                 nwc_reconciled_settled += 1;
                             }
                         }
                     } else if state == "failed" || state == "expired" {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "reconcile_nwc_failed",
                             &row.id,
-                            "failed",
-                            None,
-                            None,
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &row.id,
+                                "failed",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
                         );
                         nwc_reconciled_failed += 1;
                     }
@@ -763,7 +785,7 @@ impl WalletEngine {
             created_at: now,
             updated_at: now,
         };
-        let _ = self.ledger.insert(&row);
+        warn_ledger_err("receive_ecash_insert", &ledger_id, self.ledger.insert(&row));
 
         Ok(ReceiveEcashReport {
             ledger_id,
@@ -845,7 +867,11 @@ impl WalletEngine {
             created_at: now,
             updated_at: now,
         };
-        let _ = self.ledger.insert(&row);
+        warn_ledger_err(
+            "receive_nutzap_insert",
+            &ledger_id,
+            self.ledger.insert(&row),
+        );
 
         Ok(ReceiveEcashReport {
             ledger_id,
@@ -886,10 +912,17 @@ impl WalletEngine {
             validate_bolt11_for_payment(&decoded, self.config.network, None, None, now)
                 .map_err(|e| WalletError::PolicyDenied(e.to_string()))?;
 
-        if self.config.network.is_mainnet() && !self.config.mainnet_enabled {
+        let policy = self.config.to_spend_cap_policy();
+        if policy.network.is_mainnet() && !policy.mainnet_enabled {
             return Err(WalletError::PolicyDenied(
                 "mainnet spending is disabled (kask.wallet.mainnet_enabled is false)".to_string(),
             ));
+        }
+        if amount_sats > policy.per_tx_cap_sats {
+            return Err(WalletError::PolicyDenied(format!(
+                "spend amount ({amount_sats}) exceeds per-transaction cap ({})",
+                policy.per_tx_cap_sats
+            )));
         }
 
         match rail.trim().to_ascii_lowercase().as_str() {
@@ -911,6 +944,12 @@ impl WalletEngine {
                     .await
                     .map_err(|e| WalletError::Cashu(format!("melt_quote failed: {e}")))?;
                 let max_fee_sats = u64::from(quote.fee_reserve);
+                if Satoshis::new(max_fee_sats) > policy.max_fee_sats {
+                    return Err(WalletError::PolicyDenied(format!(
+                        "melt quote fee reserve ({max_fee_sats} sats) exceeds configured max_fee_sats ({})",
+                        policy.max_fee_sats
+                    )));
+                }
 
                 // Draft ledger row (enforces unique active outbound payment_hash — T8)
                 let intent_id = uuid::Uuid::new_v4().to_string();
@@ -954,16 +993,21 @@ impl WalletEngine {
                     destination_hash: sha256_hex(bolt11.trim().as_bytes()),
                     bolt11: Some(bolt11.trim().to_string()),
                     created_at: now,
+                    is_restore: false,
                 };
                 let approval = match self.approval.request_spend_approval(approval_req).await {
                     Ok(appr) => appr,
                     Err(err) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_cashu_declined",
                             &intent_id,
-                            "declined",
-                            None,
-                            None,
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "declined",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
                         );
                         return Err(WalletError::Approval(err));
                     }
@@ -981,12 +1025,16 @@ impl WalletEngine {
                 let prepared = match wallet.prepare_melt(&quote.id, HashMap::new()).await {
                     Ok(p) => p,
                     Err(err) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_cashu_prepare_failed",
                             &intent_id,
-                            "failed",
-                            None,
-                            Some(&approval.approval_id),
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "failed",
+                                None,
+                                Some(&approval.approval_id),
+                                now_unix_secs(),
+                            ),
                         );
                         return Err(WalletError::Cashu(format!("prepare_melt failed: {err}")));
                     }
@@ -1016,12 +1064,16 @@ impl WalletEngine {
                         })
                     }
                     Err(err) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_cashu_reconciling",
                             &intent_id,
-                            "reconciling",
-                            None,
-                            Some(&approval.approval_id),
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "reconciling",
+                                None,
+                                Some(&approval.approval_id),
+                                now_unix_secs(),
+                            ),
                         );
                         Err(WalletError::Cashu(format!(
                             "melt did not settle cleanly (marked reconciling — run wallet_reconcile): {err}"
@@ -1071,17 +1123,22 @@ impl WalletEngine {
                     destination_hash: sha256_hex(bolt11.trim().as_bytes()),
                     bolt11: Some(bolt11.trim().to_string()),
                     created_at: now,
+                    is_restore: false,
                 };
 
                 match self.approval.request_spend_approval(approval_req).await {
                     Ok(appr) => {
                         let Some(preimage) = appr.nwc_preimage.as_deref() else {
-                            let _ = self.ledger.update_status(
+                            warn_ledger_err(
+                                "pay_nwc_missing_preimage",
                                 &intent_id,
-                                "reconciling",
-                                None,
-                                Some(&appr.approval_id),
-                                now_unix_secs(),
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    None,
+                                    Some(&appr.approval_id),
+                                    now_unix_secs(),
+                                ),
                             );
                             return Err(WalletError::Approval(ApprovalError::InvalidResponse(
                                 "editor NWC approval omitted preimage; marked reconciling"
@@ -1091,12 +1148,16 @@ impl WalletEngine {
                         if verify_preimage_matches_payment_hash(preimage, &decoded.payment_hash)
                             .is_err()
                         {
-                            let _ = self.ledger.update_status(
+                            warn_ledger_err(
+                                "pay_nwc_bad_preimage",
                                 &intent_id,
-                                "reconciling",
-                                None,
-                                Some(&appr.approval_id),
-                                now_unix_secs(),
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    None,
+                                    Some(&appr.approval_id),
+                                    now_unix_secs(),
+                                ),
                             );
                             return Err(WalletError::Approval(ApprovalError::InvalidResponse(
                                 "NWC preimage failed SHA-256 verification against payment_hash"
@@ -1124,32 +1185,44 @@ impl WalletEngine {
                         })
                     }
                     Err(ApprovalError::Timeout(msg)) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_nwc_timeout",
                             &intent_id,
-                            "reconciling",
-                            None,
-                            None,
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "reconciling",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
                         );
                         Err(WalletError::Approval(ApprovalError::Timeout(msg)))
                     }
                     Err(ApprovalError::PaymentFailed(msg)) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_nwc_failed",
                             &intent_id,
-                            "failed",
-                            None,
-                            None,
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "failed",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
                         );
                         Err(WalletError::Approval(ApprovalError::PaymentFailed(msg)))
                     }
                     Err(err) => {
-                        let _ = self.ledger.update_status(
+                        warn_ledger_err(
+                            "pay_nwc_declined",
                             &intent_id,
-                            "declined",
-                            None,
-                            None,
-                            now_unix_secs(),
+                            self.ledger.update_status(
+                                &intent_id,
+                                "declined",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
                         );
                         Err(WalletError::Approval(err))
                     }
@@ -1187,10 +1260,17 @@ impl WalletEngine {
                 existing.status
             )));
         }
-        if self.config.network.is_mainnet() && !self.config.mainnet_enabled {
+        let policy = self.config.to_spend_cap_policy();
+        if policy.network.is_mainnet() && !policy.mainnet_enabled {
             return Err(WalletError::PolicyDenied(
                 "mainnet spending is disabled (kask.wallet.mainnet_enabled is false)".to_string(),
             ));
+        }
+        if Satoshis::new(amount_sats) > policy.per_tx_cap_sats {
+            return Err(WalletError::PolicyDenied(format!(
+                "spend amount ({amount_sats} sats) exceeds per-transaction cap ({})",
+                policy.per_tx_cap_sats
+            )));
         }
 
         let resolved_mint = self
@@ -1222,6 +1302,13 @@ impl WalletEngine {
             .await
             .map_err(|e| WalletError::Cashu(format!("prepare_send failed: {e}")))?;
         let fee_sats = u64::from(prepared.fee());
+        if Satoshis::new(fee_sats) > policy.max_fee_sats {
+            let _ = prepared.cancel().await;
+            return Err(WalletError::PolicyDenied(format!(
+                "send fee ({fee_sats} sats) exceeds configured max_fee_sats ({})",
+                policy.max_fee_sats
+            )));
+        }
 
         let now = now_unix_secs();
         let intent_id = uuid::Uuid::new_v4().to_string();
@@ -1268,6 +1355,7 @@ impl WalletEngine {
             destination_hash: dest_hash,
             bolt11: None,
             created_at: now,
+            is_restore: false,
         };
 
         let approval = match self.approval.request_spend_approval(approval_req).await {
@@ -1275,9 +1363,12 @@ impl WalletEngine {
             Err(err) => {
                 // Cancel prepared send to release reserved proofs immediately!
                 let _ = prepared.cancel().await;
-                let _ =
+                warn_ledger_err(
+                    "send_ecash_declined",
+                    &intent_id,
                     self.ledger
-                        .update_status(&intent_id, "declined", None, None, now_unix_secs());
+                        .update_status(&intent_id, "declined", None, None, now_unix_secs()),
+                );
                 return Err(WalletError::Approval(err));
             }
         };
@@ -1301,19 +1392,45 @@ impl WalletEngine {
                         .filter_map(|p| serde_json::to_string(p).ok())
                         .collect(),
                     Token::TokenV4(v4) => {
-                        let keysets = wallet
+                        let keysets = match wallet
                             .localstore
                             .get_mint_keysets(wallet.mint_url.clone())
                             .await
-                            .ok()
-                            .flatten()
-                            .unwrap_or_default();
-                        v4.proofs(&keysets)
-                            .ok()
-                            .unwrap_or_default()
-                            .iter()
-                            .filter_map(|p| serde_json::to_string(p).ok())
-                            .collect()
+                        {
+                            Ok(Some(ks)) => ks,
+                            Ok(None) => {
+                                tracing::warn!(
+                                    target: "hkask.wallet",
+                                    intent_id = %intent_id,
+                                    "no local mint keysets cached while extracting TokenV4 proofs_json"
+                                );
+                                Vec::new()
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    target: "hkask.wallet",
+                                    intent_id = %intent_id,
+                                    %err,
+                                    "failed to load local mint keysets while extracting TokenV4 proofs_json"
+                                );
+                                Vec::new()
+                            }
+                        };
+                        match v4.proofs(&keysets) {
+                            Ok(proofs) => proofs
+                                .iter()
+                                .filter_map(|p| serde_json::to_string(p).ok())
+                                .collect(),
+                            Err(err) => {
+                                tracing::warn!(
+                                    target: "hkask.wallet",
+                                    intent_id = %intent_id,
+                                    %err,
+                                    "failed to decode TokenV4 proofs into proofs_json; bearer token string is still returned"
+                                );
+                                Vec::new()
+                            }
+                        }
                     }
                 };
                 self.ledger.update_status(
@@ -1335,12 +1452,16 @@ impl WalletEngine {
                 })
             }
             Err(err) => {
-                let _ = self.ledger.update_status(
+                warn_ledger_err(
+                    "send_ecash_reconciling",
                     &intent_id,
-                    "reconciling",
-                    None,
-                    Some(&approval.approval_id),
-                    now_unix_secs(),
+                    self.ledger.update_status(
+                        &intent_id,
+                        "reconciling",
+                        None,
+                        Some(&approval.approval_id),
+                        now_unix_secs(),
+                    ),
                 );
                 Err(WalletError::Cashu(format!(
                     "send confirm failed (marked reconciling — run wallet_reconcile): {err}"
@@ -1376,7 +1497,7 @@ impl WalletEngine {
             idempotency_key: format!("restore-{intent_id}"),
             rail: "cashu".to_string(),
             network: self.config.network.as_str().to_string(),
-            amount_sats: 1,
+            amount_sats: 0,
             max_fee_sats: 0,
             mint_url: Some(targets[0].clone()),
             destination_summary: format!(
@@ -1386,6 +1507,7 @@ impl WalletEngine {
             destination_hash: sha256_hex(targets.join(",").as_bytes()),
             bolt11: None,
             created_at: now,
+            is_restore: true,
         };
         let approval = self.approval.request_spend_approval(req).await?;
 
