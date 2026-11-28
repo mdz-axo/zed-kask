@@ -593,6 +593,19 @@ pub struct PublishListRequest {
     pub preserved_content: Option<String>,
 }
 
+/// Request for `nostr_publish_kanban` (Kanbanstr NIP-100 `kind: 30301` Board or `kind: 30302` Card).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishKanbanRequest {
+    /// NIP-100 event kind: `30301` (Kanban Board) or `30302` (Kanban Card).
+    pub kind: u16,
+    /// NIP-100 tags (`d`, `title`, `col`/`s`/`a`/`rank`/`u`/`t`/`kask:*`).
+    pub tags: Vec<Vec<String>>,
+    /// Optional Markdown body (`content`, at most 32 KiB).
+    #[serde(default)]
+    pub content: Option<String>,
+}
+
 fn npub_of(public_key: &PublicKey) -> String {
     hkask_nostr_core::encode_npub(&public_key.to_bytes())
 }
@@ -2646,6 +2659,66 @@ impl NostrClientServer {
                     source_author_hex,
                     source_url,
                     comment,
+                    relays: targets,
+                })
+                .await
+            })
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a Kanbanstr NIP-100 event: kind 30301 (Kanban Board) or kind 30302 (Kanban Card). Board publications (kind 30301) always require explicit native editor confirmation (never bypassed by kask.nostr.autopublish); Algedonic review boards are refused. Contacts the local relay and usable seed relays, and reads the signed event back by id."
+    )]
+    pub async fn nostr_publish_kanban(
+        &self,
+        Parameters(request): Parameters<PublishKanbanRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_kanban", async {
+            if !matches!(request.kind, 30_301 | 30_302) {
+                return Err(McpToolError::invalid_argument(
+                    "kind must be 30301 (NIP-100 kanban board) or 30302 (NIP-100 kanban card)",
+                ));
+            }
+            let content = request.content.unwrap_or_default();
+            if content.len() > 32 * 1024 {
+                return Err(McpToolError::invalid_argument(
+                    "content exceeds 32 KiB NIP-100 limit",
+                ));
+            }
+            let first_tag = |name: &str| {
+                request
+                    .tags
+                    .iter()
+                    .find(|t| t.len() >= 2 && t[0] == name && !t[1].trim().is_empty())
+                    .map(|t| t[1].trim())
+            };
+            if first_tag("d").is_none() || first_tag("title").is_none() {
+                return Err(McpToolError::invalid_argument(
+                    "NIP-100 kanban events require non-empty `d` and `title` tags",
+                ));
+            }
+            if request.kind == 30_301
+                && first_tag("title").is_some_and(|t| t.eq_ignore_ascii_case("Algedonic review"))
+            {
+                return Err(McpToolError::permission_denied(
+                    "Algedonic review boards are permanently local-only and cannot be published to Nostr",
+                ));
+            }
+            if request.kind == 30_302 && !first_tag("a").is_some_and(|a| a.starts_with("30301:")) {
+                return Err(McpToolError::invalid_argument(
+                    "kind 30302 kanban card requires an `a` tag referencing a `30301:` board coordinate",
+                ));
+            }
+            let kind = request.kind;
+            let tags = request.tags;
+            self.publish_signed_event("kanban", |ipc, now_secs, targets| async move {
+                ipc.sign_nostr_kanban(hkask_ipc_wire::nostr_wire::NostrKanbanNip100Wire {
+                    kind,
+                    created_at: now_secs,
+                    content,
+                    tags,
                     relays: targets,
                 })
                 .await

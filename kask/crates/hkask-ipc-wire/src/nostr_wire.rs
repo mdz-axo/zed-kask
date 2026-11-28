@@ -63,6 +63,7 @@ pub const CLIENT_TOOL_NAMES: &[&str] = &[
     "nostr_publish_deletion",
     "nostr_publish_follows",
     "nostr_publish_highlight",
+    "nostr_publish_kanban",
     "nostr_publish_list",
     "nostr_publish_note",
     "nostr_publish_nutzap",
