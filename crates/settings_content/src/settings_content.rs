@@ -2386,6 +2386,7 @@ pub const DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &[
     "nostr-relay",
     "nostr-client",
     "nostr-blossom",
+    "nostr-grasp",
     "wallet",
 ];
 

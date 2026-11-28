@@ -135,6 +135,7 @@ fn nostr_client_registration_entry_is_pinned() {
         "HKASK_NOSTR_CLIENT_SEED_RELAYS",
         "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
         "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
+        "HKASK_NOSTR_GRASP_PUBLIC_URL",
     ];
     assert_eq!(server.config_env, expected_config);
 }
@@ -168,6 +169,39 @@ fn nostr_blossom_is_disabled_on_private_threads_by_default() {
     );
     assert!(
         BUILT_IN_MCP_SERVERS.iter().any(|s| s.id == "nostr-blossom"),
+        "the disabled-set entry must name a registered server"
+    );
+}
+
+#[test]
+fn nostr_grasp_registration_entry_is_pinned() {
+    let server = BUILT_IN_MCP_SERVERS
+        .iter()
+        .find(|s| s.id == "nostr-grasp")
+        .expect("nostr-grasp server registered");
+    assert_eq!(server.binary, "hkask-mcp-nostr-grasp");
+    assert!(
+        server.credentials.is_empty(),
+        "the Grasp sidecar holds no key and never signs; it receives no credential"
+    );
+    let expected_config: &[&str] = &[
+        "HKASK_DATA_DIR",
+        "HKASK_NOSTR_GRASP_PORT",
+        "HKASK_NOSTR_GRASP_MAX_BYTES",
+        "HKASK_NOSTR_GRASP_PUBLIC_URL",
+        "HKASK_NOSTR_GRASP_AUTHORS",
+    ];
+    assert_eq!(server.config_env, expected_config);
+}
+
+#[test]
+fn nostr_grasp_is_disabled_on_private_threads_by_default() {
+    assert!(
+        settings_content::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS.contains(&"nostr-grasp"),
+        "nostr-grasp must be in the default private-thread disabled set"
+    );
+    assert!(
+        BUILT_IN_MCP_SERVERS.iter().any(|s| s.id == "nostr-grasp"),
         "the disabled-set entry must name a registered server"
     );
 }
@@ -214,7 +248,12 @@ fn wallet_is_disabled_on_private_threads_by_default() {
 /// an operator override sends them to different directories.
 #[test]
 fn nostr_client_and_relay_are_given_the_same_data_dir() {
-    for id in ["nostr-relay", "nostr-client", "nostr-blossom"] {
+    for id in [
+        "nostr-relay",
+        "nostr-client",
+        "nostr-blossom",
+        "nostr-grasp",
+    ] {
         let server = BUILT_IN_MCP_SERVERS
             .iter()
             .find(|server| server.id == id)
