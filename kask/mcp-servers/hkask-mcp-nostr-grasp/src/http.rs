@@ -263,7 +263,10 @@ async fn handle_request(
                         StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                         format!("git error: {err}"),
                     );
-                    Ok(text_response(StatusCode::INTERNAL_SERVER_ERROR, err))
+                    Ok(text_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        err.to_string(),
+                    ))
                 }
             }
         }
@@ -314,7 +317,10 @@ async fn handle_request(
                         StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                         format!("git-upload-pack error: {err}"),
                     );
-                    Ok(text_response(StatusCode::INTERNAL_SERVER_ERROR, err))
+                    Ok(text_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        err.to_string(),
+                    ))
                 }
             }
         }
@@ -371,7 +377,10 @@ async fn handle_request(
                         StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                         format!("git-receive-pack error: {err}"),
                     );
-                    Ok(text_response(StatusCode::INTERNAL_SERVER_ERROR, err))
+                    Ok(text_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        err.to_string(),
+                    ))
                 }
             }
         }
@@ -481,10 +490,22 @@ async fn collect_bounded_body(req: Request<Incoming>) -> Result<Vec<u8>, StatusC
     Ok(bytes.to_vec())
 }
 
+#[derive(Debug, thiserror::Error)]
+enum GitRpcError {
+    #[error("failed to spawn git: {0}")]
+    Spawn(#[source] std::io::Error),
+    #[error("failed writing git stdin: {0}")]
+    WriteStdin(#[source] std::io::Error),
+    #[error("failed awaiting git: {0}")]
+    Wait(#[source] std::io::Error),
+    #[error("{0}")]
+    Failed(String),
+}
+
 async fn run_git_advertise_refs(
     repo_path: &std::path::Path,
     service: GitService,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, GitRpcError> {
     let output = Command::new("git")
         .arg(service.as_git_subcommand())
         .arg("--stateless-rpc")
@@ -492,9 +513,11 @@ async fn run_git_advertise_refs(
         .arg(repo_path)
         .output()
         .await
-        .map_err(|err| format!("failed to spawn git: {err}"))?;
+        .map_err(GitRpcError::Spawn)?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        return Err(GitRpcError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
     }
     let header_line = format!("# service={}\n", service.service_name());
     let pkt_len = header_line.len() + 4;
@@ -507,7 +530,7 @@ async fn run_git_rpc(
     repo_path: &std::path::Path,
     service: GitService,
     input: &[u8],
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, GitRpcError> {
     let mut child = Command::new("git")
         .arg(service.as_git_subcommand())
         .arg("--stateless-rpc")
@@ -516,20 +539,19 @@ async fn run_git_rpc(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("failed to spawn git: {err}"))?;
+        .map_err(GitRpcError::Spawn)?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(input)
             .await
-            .map_err(|err| format!("failed writing git stdin: {err}"))?;
+            .map_err(GitRpcError::WriteStdin)?;
     }
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|err| format!("failed awaiting git: {err}"))?;
+    let output = child.wait_with_output().await.map_err(GitRpcError::Wait)?;
     if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        return Err(GitRpcError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
     }
     Ok(output.stdout)
 }

@@ -241,21 +241,21 @@ The **concept model and server implementation already satisfy** R1 (partially
 — see G9), R5, R7 (name-first), and R8:
 
 - `Board` carries a required human `name`
-  (`kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:12-24@Board`),
+  (`kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:45-57@Board`),
   and `board_create` rejects an empty name, a zero-column board, and a
   name longer than the 128-character cap (`validate_board_name`,
   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:247@KanbanService::validate_board_name`).
 - `task_create` verifies the board exists and returns `NotFound` otherwise
-  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:680@KanbanService::task_create`) — R5 is enforced at the service
+  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:702@KanbanService::task_create`) — R5 is enforced at the service
   seam, not just the schema; `task_create_rejects_unknown_board` pins this.
 - `kanban_task_create` requires a `board_id`
-  (`kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:577@KanbanServer::kanban_task_create`),
+  (`kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:583@KanbanServer::kanban_task_create`),
   and the board index prefix `BOARD_TASKS_PREFIX`
   (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:74@BOARD_TASKS_PREFIX`) ties tasks to their board.
 - The panel's create-board form is name-first (placeholder "Board name",
   `crates/kanban_panel/src/kanban_panel.rs:1622`; submit trims and refuses an
   all-whitespace or over-cap name client-side,
-  `crates/kanban_panel/src/task_actions.rs:639-667@KanbanPanel::submit_create_board`).
+  `crates/kanban_panel/src/task_actions.rs:641-669@KanbanPanel::submit_create_board`).
 - Board identity and workflow topology round-trip through export/import: the
   current Mermaid format writes `%% kanban board: <name>` plus one explicit
   `%% kanban column status: <wire-status>` before every section. The parser
@@ -347,7 +347,7 @@ created date), the way the thread picker shows timestamps.
   rename), ownership check mirroring `kanban_board_delete`
   (`hkask_mcp_kata_kanban.rs:366-377`), update the board h_mem **value**
   preserving the PKO procedure ontology (the update path task moves already
-  use, `service_impl/service.rs:1405@mutate_task`), and emit a `board_renamed` REG span
+  use, `service_impl/service.rs:1469@mutate_task`), and emit a `board_renamed` REG span
   mirroring `board_created` (`service_impl/service.rs:331@board_create`).
 - Tool: thin `kanban_board_update` wrapper.
 - **Replay safety (refined in v1.1.0):** rename is convergent by
@@ -460,7 +460,7 @@ name-validation tests finds none):
 - **T2 (R1)**: the panel's create gesture sends the trimmed name (red-first:
   `task_actions.rs:638-644` sends untrimmed today).
 - **T3 (R5)**: `task_create` with an unknown board returns `NotFound`
-  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:680@KanbanService::task_create`) — correction (2026-09-18): this was already pinned
+  (`kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:702@KanbanService::task_create`) — correction (2026-09-18): this was already pinned
   by `task_create_rejects_unknown_board` in
   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/tests.rs`;
   verified passing, no new test needed.

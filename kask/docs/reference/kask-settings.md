@@ -20,7 +20,7 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 
 ## Top-level struct (`KaskSettings`)
 
-`KaskSettings` has 13 subsections plus two top-level storage-root fields (`kask/crates/kask_bridge/src/settings.rs:36-94@KaskSettings`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
+`KaskSettings` has 13 subsections plus two top-level storage-root fields (`kask/crates/kask_bridge/src/settings.rs:38-96@KaskSettings`; `affordance` is additionally serialized on `KaskSettingsContent` at `crates/settings_content/src/settings_content.rs:1697` and read directly per turn):
 
 | Field | Type | Default source |
 |-------|------|---------------|
@@ -56,13 +56,13 @@ capacity returns `Overloaded` before provider dispatch; full active utilization
 alone is healthy. Expiry returns `Timeout`. Caller/channel closure cancels local
 queued or running work and releases capacity.
 
-`general.inference_circuit_failure_threshold` (default 3) consecutive transient failures opens the local inference circuit. While open, requests return `CircuitOpen` before dispatch. After `general.inference_circuit_open_secs` (default 30), one half-open probe is admitted; success closes and transient failure reopens the circuit. Permanent authorization, configuration, model, and provider failures do not open the transient circuit; Regulation escalates them with typed evidence. Unknown-effect requests are not automatically replayed. The settings/default contract is at `kask/crates/kask_bridge/src/settings.rs:110-139@KaskGeneralSettings`; the state machine and receipt path are at `kask/crates/kask_bridge/src/inference_resilience.rs:44-160`.
+`general.inference_circuit_failure_threshold` (default 3) consecutive transient failures opens the local inference circuit. While open, requests return `CircuitOpen` before dispatch. After `general.inference_circuit_open_secs` (default 30), one half-open probe is admitted; success closes and transient failure reopens the circuit. Permanent authorization, configuration, model, and provider failures do not open the transient circuit; Regulation escalates them with typed evidence. Unknown-effect requests are not automatically replayed. The settings/default contract is at `kask/crates/kask_bridge/src/settings.rs:112-141@KaskGeneralSettings`; the state machine and receipt path are at `kask/crates/kask_bridge/src/inference_resilience.rs:44-160`.
 
 ## MCP Servers (`KaskMcpSettings`)
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:454@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:468@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
 `nostr-relay`, `prediction-markets`, `research`, `scenarios`. The crates live under
 `kask/mcp-servers/` (11 `hkask-mcp-*` crates).
@@ -235,7 +235,7 @@ There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side 
 | `distillation_idle_secs` | `u64` | `300` | A thread counts as finished when its newest turn is at least this many seconds old |
 | `forgetting_days` | `u64` | `7` | Distillation-gated forgetting age in days (0 = disabled). Default matches the curator server's `DEFAULT_FORGETTING_DAYS`. Since 2026-11-06 (D100 item 4) the same knob also drives the BRIDGE-SIDE private-store forgetting leg: an age-gated sweep over the private store's turn storage (`curator:thread:` rows only), sparing rows recalled within the window — the private store has no child-side forgetting, so this and the consolidation twin are its only forgetting surfaces |
 
-These are the only `KaskMemorySettings` fields (`kask/crates/kask_bridge/src/settings.rs:203-269@KaskMemorySettings`).
+These are the only `KaskMemorySettings` fields (`kask/crates/kask_bridge/src/settings.rs:205-271@KaskMemorySettings`).
 
 **Settings-flow closure (2026-09-08):** the content schema and `KaskMemorySettings` conversion feed the bridge's `RealMemoryPort::new` → `CuratorStore` → `MemoryStore::with_memory_life_days`. `emit_curator_distillation_env` emits a non-default value; the curator server's config allowlist admits it; `memory_life_days_from_env` validates it (malformed/non-positive/non-finite values warn and use the canonical default). The bridge regulation sensor reads the applied store, using a default estimate if the store is unavailable. These are constructor/reopen settings, not a new live bridge-reconfiguration mechanism.
 
@@ -252,7 +252,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:300-305@KaskResearchSettings`) |
+| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:302-307@KaskResearchSettings`) |
 
 ## Corpus (`KaskCorpusSettings`)
 
@@ -262,7 +262,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 | `embedding_model` | `String` | `"OpenRouter/qwen/qwen3-embedding-8b"` | Corpus-layer default (moved from `ollama/qwen3-embedding:0.6b` on 2026-09-28); `models.embedding_model` overrides it; the OpenRouter route needs `OPENROUTER_API_KEY` |
 | `template_root` | `String` | `"kask/registry"` | Jinja2 registry root; `mcp_env()` publishes the effective root to MCP servers and `KaskSettings::resolved_template_root()` resolves the same rule in-process (curator memory chunk tagging) |
 
-These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:309-330@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
+These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:311-332@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
 
 ### Embedding model lifecycle (2026-09-28 migration)
 
@@ -301,7 +301,7 @@ No fields — the scenarios data dir is derived from the global `data_dir` as `m
 
 ## Prediction Markets (`KaskPredictionMarketsSettings`)
 
-Prediction-markets data-service configuration (`kask/crates/kask_bridge/src/settings.rs:348-351@KaskPredictionMarketsSettings`). Its data directory is derived from the top-level `data_dir`; there is no subsection `data_dir` field.
+Prediction-markets data-service configuration (`kask/crates/kask_bridge/src/settings.rs:350-353@KaskPredictionMarketsSettings`). Its data directory is derived from the top-level `data_dir`; there is no subsection `data_dir` field.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -310,7 +310,7 @@ Prediction-markets data-service configuration (`kask/crates/kask_bridge/src/sett
 ## Nostr (`KaskNostrSettings`)
 
 Public data only; no key is stored in settings, and no field of this section
-may hold one (`nostr_section_has_exactly_its_four_public_fields` in `crates/settings_content/src/settings_content.rs:2464`; `kask/crates/kask_bridge/src/settings.rs:355-379@KaskNostrSettings`).
+may hold one (`nostr_section_has_exactly_its_four_public_fields` in `crates/settings_content/src/settings_content.rs:2464`; `kask/crates/kask_bridge/src/settings.rs:357-381@KaskNostrSettings`).
 
 Three top-level fields configure the public account and Blossom upload targets (`npub`, `seed_relays`, `blossom_servers`), one is the `autopublish` switch, and two nested subsections configure the local loopback sidecars (`relay` and `blossom`). They have rows on Settings > Kask > Nostr and are editable in `settings.json`. No agent tool
 changes them: an agent file edit to the user `settings.json` always prompts
@@ -371,7 +371,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:461-468@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:433-450@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:554-561@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:526-543@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -484,12 +484,12 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:579-666@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:672-759@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 
 The private-thread policy (D9, D100)
-(`kask/crates/kask_bridge/src/settings.rs:705-757@KaskPrivateInferenceSettings`). Private inference is
+(`kask/crates/kask_bridge/src/settings.rs:798-850@KaskPrivateInferenceSettings`). Private inference is
 served by the local Ollama or llama.cpp install through the editor's
 built-in providers: kask launches no model server, registers no provider and
 fetches no weights. Install and serve models with Ollama or llama.cpp, and
@@ -642,7 +642,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:851-914@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:944-1007@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage

@@ -12,7 +12,7 @@ mds_categories: [domain, composition, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-research`
 **Tools:** 11 — 4 web tools (`web_ping`, `web_search`, `web_find_similar`, `web_extract`), 2 evidence tools (`cite_sources`, `evaluate_evidence`), and 5 research-run/paper tools (`begin_research_run`, `get_research_run`, `finish_research_run`, `annotate_research_run`, `resolve_paper`). (2026-09-03 consolidation: `web_recommend_provider` folded into `web_search` — set `intent` and the tool scores the configured providers, picks the top recommendation, and surfaces the ranking in `provider_recommendations`. 2026-11-12: the 15 `rss_` feed tools were removed by operator decision — see [Feed tools removed](#feed-tools-removed-2026-11-12); `web_browse` was removed the same day — see [web_browse removed](#web_browse-removed-2026-11-12).)
-**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:148-169@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:192-255@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes with the default built-in set. Free providers work without provider credentials; encrypted research-run persistence requires `HKASK_DB_PASSPHRASE` (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:192-255@BUILT_IN_MCP_SERVERS`).
 
 The research server is the web-research surface: a provider pool
 (Exa/Tavily/Brave/SerpAPI/Firecrawl plus free Semantic Scholar/arXiv/OpenAlex/RawFetch)

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! NIP-100 Kanban-on-Nostr pure codec and privacy/path leak gate.
 //!
 //! Mirroring `hkask-git-nostr` (NIP-34), this crate performs zero network I/O,

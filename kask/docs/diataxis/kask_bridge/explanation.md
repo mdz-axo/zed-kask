@@ -84,7 +84,7 @@ server's credential allowlist, then adds the inference socket and timeout
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
 callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:284@build_mcp_server_env`). The ordering is
 load-bearing because configuration and credentials are disjoint key sets
-(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:1501@build_mcp_server_env_composed_path_credential_survives_config_filter`).
+(`kask/crates/kask_bridge/src/mcp_servers/tests.rs:1540@build_mcp_server_env_composed_path_credential_survives_config_filter`).
 
 Every built-in descriptor carries explicit `credentials` and `config_env`
 allowlists. Unknown server IDs fail closed in both filters
@@ -99,7 +99,7 @@ The settings hierarchy has one source of default values: each settings type's
 MCP environment emitters compare against them
 (`kask/crates/kask_bridge/src/settings.rs:30-34,127-136,796-859`). The general
 settings contain concurrency, timeout, and circuit-breaker controls—there is no
-batch-size setting (`kask/crates/kask_bridge/src/settings.rs:110-139@KaskGeneralSettings`). No
+batch-size setting (`kask/crates/kask_bridge/src/settings.rs:112-141@KaskGeneralSettings`). No
 settings section carries a separate passphrase field — one shared
 `HKASK_DB_PASSPHRASE` covers every SQLCipher database.
 

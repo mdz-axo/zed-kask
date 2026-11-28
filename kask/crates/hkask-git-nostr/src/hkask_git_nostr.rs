@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! NIP-34 Git-on-Nostr control plane for `zed-kask`.
 //!
 //! Deep module (`DM-1: EXTRACT`, `DM-2: <= 5 public functions`, 1 unified error
