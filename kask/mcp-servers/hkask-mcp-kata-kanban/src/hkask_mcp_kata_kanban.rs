@@ -340,6 +340,12 @@ impl KanbanServer {
                             column_count: b.columns.len(),
                             columns: column_infos(&b.columns),
                             done_requires_verification: b.done_requires_verification,
+                            mode: match b.mode {
+                                kanban::BoardMode::Local => "local",
+                                kanban::BoardMode::NostrPublic => "nostr_public",
+                                kanban::BoardMode::ReadOnlyMirror => "read_only_mirror",
+                            }
+                            .to_string(),
                             ontology: Some(PROCEDURE.to_string()),
                         })
                         .collect(),
@@ -1521,6 +1527,240 @@ impl KanbanServer {
         )
         .await
     }
+
+    #[tool(
+        description = "Export an opted-in board and its eligible tasks as unsigned Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) events behind the privacy/path leak gate. Refuses Local boards unless publish_opt_in is true; permanently refuses Algedonic review and verification-gated boards; strips local file-path deliverables and canonical goal citations. Performs zero network I/O."
+    )]
+    pub async fn kanban_board_export_nip100(
+        &self,
+        Parameters(request): Parameters<BoardExportNip100Request>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "kanban_board_export_nip100", async {
+            let bid = parse_board_id(&request.board_id)?;
+            let mut board = self
+                .service
+                .board_get(bid)
+                .map_err(map_kanban_error)?
+                .ok_or_else(|| McpToolError::not_found(format!("board {bid} not found")))?;
+            if board.owner != self.webid {
+                return Err(McpToolError::permission_denied(format!(
+                    "board {bid} is not owned by caller — cannot export"
+                )));
+            }
+            if board.mode == kanban::BoardMode::ReadOnlyMirror {
+                return Err(McpToolError::permission_denied(
+                    "read-only Nostr mirror boards cannot be re-exported as owned NIP-100 boards",
+                ));
+            }
+            if board.mode == kanban::BoardMode::Local && request.publish_opt_in {
+                let d_tag = board.id.to_string();
+                let relays = request.relay_hint.clone().into_iter().collect();
+                board = self
+                    .service
+                    .board_set_nostr_link(
+                        bid,
+                        kanban::BoardMode::NostrPublic,
+                        Some(kanban::NostrBoardLink {
+                            d_tag,
+                            creator_pubkey_hex: Some(request.creator_pubkey_hex.clone()),
+                            relays,
+                            dirty: true,
+                            last_synced_at: None,
+                        }),
+                    )
+                    .map_err(map_kanban_error)?;
+            }
+            let visibility = if board.mode == kanban::BoardMode::NostrPublic {
+                hkask_kanban_nostr::BoardVisibility::NostrPublic
+            } else {
+                hkask_kanban_nostr::BoardVisibility::Local
+            };
+            let policy = hkask_kanban_nostr::NostrBoardPublishPolicy {
+                visibility,
+                creator_pubkey_hex: request.creator_pubkey_hex.clone(),
+                relay_hint: request.relay_hint.clone(),
+                allow_reserved_tasks: request.allow_reserved_tasks,
+            };
+            let board_event = hkask_kanban_nostr::encode_board_event(&board, &policy)
+                .map_err(|e| McpToolError::permission_denied(e.to_string()))?;
+            let coord = hkask_kanban_nostr::BoardCoordinate::new(
+                request.creator_pubkey_hex,
+                board.id.to_string(),
+                request.relay_hint,
+            )
+            .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+            let report = self
+                .service
+                .task_list(bid, None)
+                .map_err(map_kanban_error)?;
+            let mut tasks = report.tasks;
+            tasks.sort_by_key(|t| t.created_at);
+            let mut card_events = Vec::new();
+            let mut skipped_reserved_count = 0usize;
+            for (idx, task) in tasks.iter().enumerate() {
+                if task.reserved && !request.allow_reserved_tasks {
+                    skipped_reserved_count += 1;
+                    continue;
+                }
+                let rank = ((idx + 1) as i64) * 10;
+                let card =
+                    hkask_kanban_nostr::encode_card_event(task, &board, &coord, rank, &policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                card_events.push(card);
+            }
+            Ok(serde_json::json!({
+                "board_id": bid.to_string(),
+                "board_name": board.name,
+                "board_a_tag": coord.to_a_tag(),
+                "board_event": board_event,
+                "card_events": card_events,
+                "skipped_reserved_count": skipped_reserved_count,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Cryptographically verify and import signed Kanbanstr NIP-100 (kind 30301 Board + kind 30302 Card) JSON events as a local ReadOnlyMirror board. All local mutations and agent claims are refused at the service seam on imported mirrors. Performs zero network I/O."
+    )]
+    pub async fn kanban_board_import_nip100(
+        &self,
+        Parameters(request): Parameters<BoardImportNip100Request>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "kanban_board_import_nip100", async {
+            let foreign_policy = match request.foreign_column_policy.as_deref() {
+                None | Some("strict") => hkask_kanban_nostr::ForeignColumnPolicy::Strict,
+                Some("fold_overflow") => hkask_kanban_nostr::ForeignColumnPolicy::FoldOverflow,
+                Some(other) => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "invalid foreign_column_policy `{other}`; expected `strict` or `fold_overflow`"
+                    )));
+                }
+            };
+            let verified_board = hkask_nostr_core::Event::from_json(&request.board_event_json)
+                .map_err(|e| {
+                    McpToolError::invalid_argument(format!("board_event_json failed verification: {e}"))
+                })?;
+            let decoded_board =
+                hkask_kanban_nostr::decode_board_event(&verified_board, foreign_policy)
+                    .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+            let creator_hex = verified_board
+                .pubkey()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            let coord = hkask_kanban_nostr::BoardCoordinate::new(
+                creator_hex.clone(),
+                decoded_board.d_tag.clone(),
+                None,
+            )
+            .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+
+            let mut warnings = decoded_board.warnings.clone();
+            let mut decoded_cards = Vec::with_capacity(request.card_events_json.len());
+            for raw_card in &request.card_events_json {
+                let verified_card = hkask_nostr_core::Event::from_json(raw_card).map_err(|e| {
+                    McpToolError::invalid_argument(format!("card event failed verification: {e}"))
+                })?;
+                let card =
+                    hkask_kanban_nostr::decode_card_event(&verified_card, &decoded_board, &coord)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                warnings.extend(card.warnings.clone());
+                decoded_cards.push(card);
+            }
+            decoded_cards.sort_by_key(|c| c.rank.unwrap_or(i64::MAX));
+
+            let mut columns = if decoded_board.columns.is_empty() {
+                kanban::KanbanService::standard_columns()
+            } else {
+                let mut seen = std::collections::HashSet::new();
+                let mut cols = Vec::new();
+                for col in &decoded_board.columns {
+                    if seen.insert(col.status) {
+                        let mut def = kanban::ColumnDef::new(
+                            col.name.clone(),
+                            col.status,
+                            cols.len() as u32,
+                        );
+                        if let Some(wip) = col.wip_limit {
+                            def = def.with_wip_limit(wip);
+                        }
+                        cols.push(def);
+                    }
+                }
+                cols
+            };
+            if columns.is_empty() {
+                columns = kanban::KanbanService::standard_columns();
+            }
+
+            let board = self
+                .service
+                .board_create_with_policy(
+                    self.webid,
+                    &decoded_board.title,
+                    &columns,
+                    Some(false),
+                )
+                .map_err(map_kanban_error)?;
+
+            let mut task_count = 0usize;
+            for card in &decoded_cards {
+                let mut spec = kanban::TaskSpec::new(card.title.clone());
+                if let Some(ref desc) = card.description {
+                    spec = spec.with_description(desc.clone());
+                }
+                let created = self
+                    .service
+                    .task_create(board.id, spec, self.webid)
+                    .map_err(map_kanban_error)?;
+                if card.mapped_status != kanban::TaskStatus::Backlog {
+                    let mut updated = created;
+                    updated.status = card.mapped_status;
+                    updated.labels = card.labels.clone();
+                    updated.deliverables = card.deliverable_urls.clone();
+                    updated.kata_state = card.kata_state.clone();
+                    let val = serde_json::to_value(&updated)
+                        .map_err(|e| McpToolError::internal(e.to_string()))?;
+                    let _ = self
+                        .service
+                        .store
+                        .update_value_atomic::<(), hkask_storage::HMemError>(
+                            "kanban:task",
+                            &updated.id.to_string(),
+                            |_| Ok((Some(val.clone()), ())),
+                        )
+                        .map_err(|e| McpToolError::internal(e.to_string()))?;
+                }
+                task_count += 1;
+            }
+
+            let mirrored = self
+                .service
+                .board_set_nostr_link(
+                    board.id,
+                    kanban::BoardMode::ReadOnlyMirror,
+                    Some(kanban::NostrBoardLink {
+                        d_tag: decoded_board.d_tag,
+                        creator_pubkey_hex: Some(creator_hex),
+                        relays: request.relays,
+                        dirty: false,
+                        last_synced_at: Some(chrono::Utc::now()),
+                    }),
+                )
+                .map_err(map_kanban_error)?;
+
+            Ok(serde_json::json!({
+                "board_id": mirrored.id.to_string(),
+                "board_name": mirrored.name,
+                "mode": "read_only_mirror",
+                "column_count": mirrored.columns.len(),
+                "task_count": task_count,
+                "warnings": warnings,
+            }))
+        })
+        .await
+    }
 }
 
 /// Inject `%% kanban board done_requires_verification: true` right after the
@@ -1752,8 +1992,8 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 hkask_mcp_server::tool_surface_pin!(
     KanbanServer::tool_router(),
     "tool_router",
-    26,
-    tool_surface_is_exactly_26_registered_tools,
+    28,
+    tool_surface_is_exactly_28_registered_tools,
 );
 
 /// P12.1 pin: `hkask_kata_kanban::wire::TOOL_NAMES` (the constant panels

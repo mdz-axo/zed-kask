@@ -144,6 +144,9 @@ pub struct BoardInfo {
     /// this board; an ordinary move to Done is refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub done_requires_verification: bool,
+    /// Board operating mode: `"local"` (default), `"nostr_public"`, or `"read_only_mirror"`.
+    #[serde(default = "default_board_mode_str")]
+    pub mode: String,
     /// Ontology concept: <https://w3id.org/pko#Procedure>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ontology: Option<String>,
@@ -753,4 +756,45 @@ pub(crate) struct BoardImportResponse {
     pub column_count: usize,
     /// Number of tasks created across all columns.
     pub task_count: usize,
+}
+
+fn default_board_mode_str() -> String {
+    "local".to_string()
+}
+
+/// Request for `kanban_board_export_nip100` — export a local board and its
+/// eligible cards as unsigned Kanbanstr NIP-100 (`30301`/`30302`) events.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BoardExportNip100Request {
+    pub board_id: String,
+    /// Creator's 64-char lowercase hex Nostr public key (used for card `#a` coordinates).
+    pub creator_pubkey_hex: String,
+    /// Optional public `wss://` relay hint embedded in card `#a` tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_hint: Option<String>,
+    /// Explicit opt-in to mark a `Local` board as `nostr_public` before export
+    /// (default false — refuses `Local` boards unless opted in; Algedonic review
+    /// and verification-gated boards are always refused).
+    #[serde(default)]
+    pub publish_opt_in: bool,
+    /// Whether to include `reserved: true` operator tasks (default false — skipped).
+    #[serde(default)]
+    pub allow_reserved_tasks: bool,
+}
+
+/// Request for `kanban_board_import_nip100` — verify and import signed NIP-100
+/// (`30301` Board + `30302` Card) JSON events as a `read_only_mirror` board.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BoardImportNip100Request {
+    /// Raw NIP-01 JSON string of the signed `kind: 30301` board event.
+    pub board_event_json: String,
+    /// Raw NIP-01 JSON strings of signed `kind: 30302` card events belonging to this board.
+    #[serde(default)]
+    pub card_events_json: Vec<String>,
+    /// Foreign column mapping policy: `"strict"` (default, refuses >5 columns) or `"fold_overflow"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreign_column_policy: Option<String>,
+    /// Optional relay URLs recorded on the imported mirror link.
+    #[serde(default)]
+    pub relays: Vec<String>,
 }

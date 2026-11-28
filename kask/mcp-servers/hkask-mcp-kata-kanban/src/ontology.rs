@@ -51,7 +51,9 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         "kanban_board_create"
         | "kanban_board_delete"
         | "kanban_board_import"
+        | "kanban_board_import_nip100"
         | "kanban_board_export"
+        | "kanban_board_export_nip100"
         | "kanban_board_list"
         | "kanban_board_update" => Some(STEP_EXECUTION),
         // Worker declaration/progress are verification steps; native closure
@@ -111,6 +113,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         // reading of stored records (mcp-tool-review KK-12 — both were
         // stamped as datasets under "writes").
         | "kanban_board_export"
+        | "kanban_board_export_nip100"
         | "kanban_task_kata_prompt"
         // A judge call validates a verdict and stores nothing (KK-17).
         | "kanban_goal_judge" => Some(REPORT),
@@ -118,6 +121,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         "kanban_board_create"
         | "kanban_board_delete"
         | "kanban_board_import"
+        | "kanban_board_import_nip100"
         | "kanban_board_update"
         | "kanban_goal_create"
         | "kanban_task_create"

@@ -7,6 +7,8 @@ description = "Kata-Kanban workflow coordination MCP server"
 
 [dependencies]
 hkask-kata-kanban.workspace = true
+hkask-kanban-nostr.workspace = true
+hkask-nostr-core.workspace = true
 hkask-mcp-server = { workspace = true, features = ["storage"] }
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
@@ -21,6 +23,7 @@ rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 serde.workspace = true
 serde_json.workspace = true
+chrono.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 schemars.workspace = true
