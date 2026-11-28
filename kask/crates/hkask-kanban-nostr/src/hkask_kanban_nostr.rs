@@ -10,8 +10,9 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+use hkask_ipc_wire::nostr_wire::WireEvent;
 use hkask_kata_kanban::kanban::{Board, Task, TaskKataState, TaskStatus};
-use hkask_nostr_core::Event;
+use hkask_nostr_core::{Event, event_id};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -330,6 +331,17 @@ pub fn decode_board_event(
     decode_board_parts(event.kind(), event.tags(), foreign_policy)
 }
 
+/// Decode a server-verified `WireEvent` (`nostr_fetch_events` / `nostr_relay_query`)
+/// carrying a NIP-100 `kind: 30301` board, verifying its NIP-01 `id` hash against
+/// `author`, `created_at`, `kind`, `tags`, and `content`.
+pub fn decode_board_wire_event(
+    event: &WireEvent,
+    foreign_policy: ForeignColumnPolicy,
+) -> Result<DecodedNip100Board, KanbanNostrError> {
+    verify_wire_event_id(event)?;
+    decode_board_parts(event.kind, &event.tags, foreign_policy)
+}
+
 /// Decode a cryptographically verified NIP-100 `kind: 30302` card event
 /// against its parent board and expected coordinate.
 pub fn decode_card_event(
@@ -338,6 +350,41 @@ pub fn decode_card_event(
     expected_coord: &BoardCoordinate,
 ) -> Result<DecodedNip100Card, KanbanNostrError> {
     decode_card_parts(event.kind(), event.tags(), board, expected_coord)
+}
+
+/// Decode a server-verified `WireEvent` carrying a NIP-100 `kind: 30302` card,
+/// verifying its NIP-01 `id` hash against its payload.
+pub fn decode_card_wire_event(
+    event: &WireEvent,
+    board: &DecodedNip100Board,
+    expected_coord: &BoardCoordinate,
+) -> Result<DecodedNip100Card, KanbanNostrError> {
+    verify_wire_event_id(event)?;
+    decode_card_parts(event.kind, &event.tags, board, expected_coord)
+}
+
+fn verify_wire_event_id(event: &WireEvent) -> Result<(), KanbanNostrError> {
+    validate_hex_pubkey(&event.author)?;
+    let mut pubkey_bytes = [0u8; 32];
+    for i in 0..32 {
+        pubkey_bytes[i] = u8::from_str_radix(&event.author[i * 2..i * 2 + 2], 16)
+            .map_err(|_| KanbanNostrError::InvalidPubkey(event.author.clone()))?;
+    }
+    let computed = event_id(
+        &pubkey_bytes,
+        event.created_at,
+        event.kind,
+        &event.tags,
+        &event.content,
+    );
+    let computed_hex: String = computed.iter().map(|b| format!("{b:02x}")).collect();
+    if computed_hex != event.id {
+        return Err(KanbanNostrError::InvalidBoardTitle(format!(
+            "wire event id mismatch: claimed {}, computed {computed_hex}",
+            event.id
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) fn decode_board_parts(

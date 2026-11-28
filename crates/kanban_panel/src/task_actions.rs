@@ -20,8 +20,10 @@ use ui::prelude::*;
 
 use crate::KanbanPanel;
 use crate::{
-    BOARD_CREATE_TOOL, BOARD_DELETE_TOOL, BOARD_EXPORT_TOOL, BOARD_IMPORT_TOOL, BOARD_UPDATE_TOOL,
-    KANBAN_SERVER, RefreshTarget, TASK_ASSIGN_TOOL, TASK_CREATE_TOOL, TASK_DELETE_TOOL,
+    BOARD_CREATE_TOOL, BOARD_DELETE_TOOL, BOARD_EXPORT_NIP100_TOOL, BOARD_EXPORT_TOOL,
+    BOARD_IMPORT_NIP100_TOOL, BOARD_IMPORT_TOOL, BOARD_UPDATE_TOOL, KANBAN_SERVER,
+    NOSTR_ACCOUNT_TOOL, NOSTR_CLIENT_SERVER, NOSTR_DECODE_TOOL, NOSTR_FETCH_EVENTS_TOOL,
+    NOSTR_PUBLISH_KANBAN_TOOL, RefreshTarget, TASK_ASSIGN_TOOL, TASK_CREATE_TOOL, TASK_DELETE_TOOL,
     TASK_SPAWN_TOOL, TASK_UNASSIGN_TOOL, TASK_UPDATE_TOOL, TaskActionKind, board_name_cap_error,
 };
 
@@ -851,6 +853,427 @@ impl KanbanPanel {
             true,
             cx,
         );
+    }
+
+    /// Two-server Phase 1 NIP-100 publish:
+    /// 1. `nostr-client::nostr_account` (checks configured identity & availability)
+    /// 2. `kata-kanban::kanban_board_export_nip100` (leak gate + opt-in)
+    /// 3. `nostr-client::nostr_publish_kanban` for the `30301` board (native approval)
+    ///    and each `30302` card, reporting partial/full receipts cleanly.
+    pub(crate) fn publish_board_to_nostr(&mut self, cx: &mut Context<Self>) {
+        let Some(board_id) = self.selected_board_id.clone() else {
+            return;
+        };
+        let Some(invoker) = shared_tool_invoker() else {
+            self.error = Some(hkask_tool_invoker::NOT_WIRED_MESSAGE.into());
+            cx.notify();
+            return;
+        };
+        self.fetching = true;
+        self.error = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let account_out = match invoker
+                .invoke_tool(NOSTR_CLIENT_SERVER, NOSTR_ACCOUNT_TOOL, json!({}))
+                .await
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(
+                            format!(
+                                "Nostr client unavailable ({err}); enable nostr-client in Settings > Kask > Nostr"
+                            )
+                            .into(),
+                        );
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if let Some(err) = parse_tool_error(&account_out) {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error =
+                        Some(format!("Nostr account check failed: {}", err.message).into());
+                    cx.notify();
+                });
+                return;
+            }
+            let pubkey_hex = parse_tool_response(&account_out).and_then(|v| {
+                v.get("identity")?
+                    .get("public_key_hex")?
+                    .as_str()
+                    .map(str::to_string)
+            });
+            let Some(creator_pubkey_hex) = pubkey_hex else {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some(
+                        "No Nostr identity configured — set your key in Settings > Kask > Nostr first"
+                            .into(),
+                    );
+                    cx.notify();
+                });
+                return;
+            };
+
+            let export_out = match invoker
+                .invoke_tool(
+                    KANBAN_SERVER,
+                    BOARD_EXPORT_NIP100_TOOL,
+                    json!({
+                        "board_id": board_id,
+                        "creator_pubkey_hex": creator_pubkey_hex,
+                        "publish_opt_in": true,
+                    }),
+                )
+                .await
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("NIP-100 export failed: {err}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if let Some(err) = parse_tool_error(&export_out) {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some(format!("NIP-100 export refused: {}", err.message).into());
+                    cx.notify();
+                });
+                return;
+            }
+            let Some(export_val) = parse_tool_response(&export_out) else {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some("Failed to parse NIP-100 export response".into());
+                    cx.notify();
+                });
+                return;
+            };
+
+            let Some(board_ev) = export_val.get("board_event").cloned() else {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some("NIP-100 export omitted board_event".into());
+                    cx.notify();
+                });
+                return;
+            };
+            let card_events = export_val
+                .get("card_events")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+
+            let board_pub = invoker
+                .invoke_tool(
+                    NOSTR_CLIENT_SERVER,
+                    NOSTR_PUBLISH_KANBAN_TOOL,
+                    json!({
+                        "kind": board_ev["kind"],
+                        "tags": board_ev["tags"],
+                        "content": board_ev["content"].as_str().unwrap_or(""),
+                    }),
+                )
+                .await;
+            match board_pub {
+                Ok(out) if parse_tool_error(&out).is_none() => {}
+                Ok(out) => {
+                    let msg = parse_tool_error(&out)
+                        .map(|e| e.message)
+                        .unwrap_or_else(|| "board publish refused".to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("Board publish failed: {msg}").into());
+                        this.fetch_boards(cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("Board publish failed: {err}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
+
+            let total_cards = card_events.len();
+            let mut failed_cards = 0usize;
+            for card in card_events {
+                let res = invoker
+                    .invoke_tool(
+                        NOSTR_CLIENT_SERVER,
+                        NOSTR_PUBLISH_KANBAN_TOOL,
+                        json!({
+                            "kind": card["kind"],
+                            "tags": card["tags"],
+                            "content": card["content"].as_str().unwrap_or(""),
+                        }),
+                    )
+                    .await;
+                let ok = matches!(res, Ok(ref out) if parse_tool_error(out).is_none());
+                if !ok {
+                    failed_cards += 1;
+                }
+            }
+
+            let _ = this.update(cx, |this, cx| {
+                this.fetching = false;
+                if failed_cards > 0 {
+                    this.error = Some(
+                        format!(
+                            "Published board to Nostr, but {failed_cards}/{total_cards} cards failed — retry Publish Board to Nostr"
+                        )
+                        .into(),
+                    );
+                } else {
+                    this.error = None;
+                }
+                this.fetch_boards(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Two-server Phase 1 NIP-100 import from clipboard (`naddr1…` or `30301:<hex>:<d>`):
+    /// fetches verified `30301`/`30302` events via `nostr-client`, imports them offline
+    /// via `kata-kanban::kanban_board_import_nip100` as a `ReadOnlyMirror`, and opens
+    /// the imported board immediately (R7).
+    pub(crate) fn import_nostr_board(&mut self, cx: &mut Context<Self>) {
+        let Some(raw) = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        else {
+            self.error = Some(
+                "Clipboard is empty — copy a NIP-100 board naddr1… or 30301:<pubkey>:<d> coordinate first"
+                    .into(),
+            );
+            cx.notify();
+            return;
+        };
+        let Some(invoker) = shared_tool_invoker() else {
+            self.error = Some(hkask_tool_invoker::NOT_WIRED_MESSAGE.into());
+            cx.notify();
+            return;
+        };
+        self.fetching = true;
+        self.error = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let (author_hex, d_tag) = if let Some(rest) = raw.strip_prefix("30301:") {
+                let mut parts = rest.splitn(2, ':');
+                match (parts.next(), parts.next()) {
+                    (Some(pk), Some(d)) if pk.len() == 64 && !d.is_empty() => {
+                        (pk.to_string(), d.to_string())
+                    }
+                    _ => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.fetching = false;
+                            this.error = Some(
+                                "Invalid coordinate; expected naddr1… or 30301:<64-hex-pubkey>:<d-tag>"
+                                    .into(),
+                            );
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
+            } else {
+                let decoded_out = match invoker
+                    .invoke_tool(
+                        NOSTR_CLIENT_SERVER,
+                        NOSTR_DECODE_TOOL,
+                        json!({ "identifier": raw }),
+                    )
+                    .await
+                {
+                    Ok(out) => out,
+                    Err(err) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.fetching = false;
+                            this.error = Some(format!("Nostr decode failed: {err}").into());
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                if let Some(err) = parse_tool_error(&decoded_out) {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("Invalid Nostr address: {}", err.message).into());
+                        cx.notify();
+                    });
+                    return;
+                }
+                let parsed = parse_tool_response(&decoded_out);
+                let kind = parsed.as_ref().and_then(|v| v.get("kind")?.as_u64());
+                let author = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("author")?.as_str())
+                    .map(str::to_string);
+                let ident = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("identifier")?.as_str())
+                    .map(str::to_string);
+                match (kind, author, ident) {
+                    (Some(30_301), Some(pk), Some(d)) if !d.is_empty() => (pk, d),
+                    _ => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.fetching = false;
+                            this.error = Some(
+                                "Clipboard address is not a NIP-100 kind:30301 board naddr".into(),
+                            );
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
+            };
+
+            let fetch_out = match invoker
+                .invoke_tool(
+                    NOSTR_CLIENT_SERVER,
+                    NOSTR_FETCH_EVENTS_TOOL,
+                    json!({
+                        "authors": [author_hex],
+                        "kinds": [30301, 30302],
+                        "limit": 100,
+                        "use_outbox": true,
+                    }),
+                )
+                .await
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("Failed to fetch Nostr board: {err}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if let Some(err) = parse_tool_error(&fetch_out) {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some(format!("Nostr fetch failed: {}", err.message).into());
+                    cx.notify();
+                });
+                return;
+            }
+            let events = parse_tool_response(&fetch_out)
+                .and_then(|v| v.get("events")?.as_array().cloned())
+                .unwrap_or_default();
+            let target_a = format!("30301:{author_hex}:{d_tag}");
+            let board_ev = events.iter().find(|e| {
+                e.get("kind").and_then(|k| k.as_u64()) == Some(30_301)
+                    && e.get("tags").and_then(|t| t.as_array()).is_some_and(|tags| {
+                        tags.iter().any(|t| {
+                            t.as_array().is_some_and(|a| {
+                                a.len() >= 2
+                                    && a[0].as_str() == Some("d")
+                                    && a[1].as_str() == Some(d_tag.as_str())
+                            })
+                        })
+                    })
+            });
+            let Some(board_ev) = board_ev else {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some(
+                        format!("No NIP-100 board event found on relays for `{target_a}`").into(),
+                    );
+                    cx.notify();
+                });
+                return;
+            };
+            let card_jsons: Vec<String> = events
+                .iter()
+                .filter(|e| {
+                    e.get("kind").and_then(|k| k.as_u64()) == Some(30_302)
+                        && e.get("tags").and_then(|t| t.as_array()).is_some_and(|tags| {
+                            tags.iter().any(|t| {
+                                t.as_array().is_some_and(|a| {
+                                    a.len() >= 2
+                                        && a[0].as_str() == Some("a")
+                                        && a[1].as_str() == Some(target_a.as_str())
+                                })
+                            })
+                        })
+                })
+                .filter_map(|e| serde_json::to_string(e).ok())
+                .collect();
+            let board_json = match serde_json::to_string(board_ev) {
+                Ok(s) => s,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error =
+                            Some(format!("Failed to serialize board event: {err}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+
+            let import_out = match invoker
+                .invoke_tool(
+                    KANBAN_SERVER,
+                    BOARD_IMPORT_NIP100_TOOL,
+                    json!({
+                        "board_event_json": board_json,
+                        "card_events_json": card_jsons,
+                    }),
+                )
+                .await
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.fetching = false;
+                        this.error = Some(format!("NIP-100 import failed: {err}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if let Some(err) = parse_tool_error(&import_out) {
+                let _ = this.update(cx, |this, cx| {
+                    this.fetching = false;
+                    this.error = Some(format!("NIP-100 import refused: {}", err.message).into());
+                    cx.notify();
+                });
+                return;
+            }
+            let imported_id = parse_tool_response(&import_out)
+                .and_then(|v| v.get("board_id")?.as_str().map(str::to_string));
+
+            let _ = this.update(cx, |this, cx| {
+                this.fetching = false;
+                this.error = None;
+                if let Some(id) = imported_id {
+                    this.pending_select_board = Some(id);
+                }
+                this.fetch_boards(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

@@ -9,6 +9,7 @@ description = "NIP-100 Kanban-on-Nostr pure codec and privacy/path leak gate. Ho
 path = "src/hkask_kanban_nostr.rs"
 
 [dependencies]
+hkask-ipc-wire.workspace = true
 hkask-kata-kanban.workspace = true
 hkask-nostr-core.workspace = true
 hkask-types.workspace = true

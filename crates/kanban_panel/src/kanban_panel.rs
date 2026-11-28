@@ -84,6 +84,15 @@ const BOARD_UPDATE_TOOL: &str = "kanban_board_update";
 const BOARD_EXPORT_TOOL: &str = "kanban_board_export";
 /// The tool name for importing a board from mermaid markdown.
 const BOARD_IMPORT_TOOL: &str = "kanban_board_import";
+/// Offline NIP-100 board export / import tools on `kata-kanban`.
+pub(crate) const BOARD_EXPORT_NIP100_TOOL: &str = "kanban_board_export_nip100";
+pub(crate) const BOARD_IMPORT_NIP100_TOOL: &str = "kanban_board_import_nip100";
+/// Nostr client MCP server name and tools used for two-server NIP-100 orchestration.
+pub(crate) const NOSTR_CLIENT_SERVER: &str = "nostr-client";
+pub(crate) const NOSTR_ACCOUNT_TOOL: &str = "nostr_account";
+pub(crate) const NOSTR_DECODE_TOOL: &str = "nostr_decode";
+pub(crate) const NOSTR_FETCH_EVENTS_TOOL: &str = "nostr_fetch_events";
+pub(crate) const NOSTR_PUBLISH_KANBAN_TOOL: &str = "nostr_publish_kanban";
 /// The tool name for creating a task.
 const TASK_CREATE_TOOL: &str = "kanban_task_create";
 /// The tool name for deleting a task.
@@ -1286,6 +1295,10 @@ impl KanbanPanel {
         let is_read_only_mirror = selected_board
             .as_ref()
             .is_some_and(|b| b.mode == "read_only_mirror");
+        let is_done_gated = selected_board
+            .as_ref()
+            .is_some_and(|b| b.done_requires_verification);
+        let can_publish_nostr = has_board && !is_read_only_mirror && !is_done_gated;
         let can_mutate_board = has_board && !is_read_only_mirror;
         let scope_badge = selected_board.as_ref().map(board_scope_badge);
         // Captured before the switcher render — `.render(window, cx)` holds a
@@ -1368,6 +1381,16 @@ impl KanbanPanel {
                                         let _ = panel.update(cx, |this, cx| this.export_board(cx));
                                     }
                                 });
+                                if can_publish_nostr {
+                                    menu = menu.entry("Publish Board to Nostr (NIP-100)", None, {
+                                        let panel = panel.clone();
+                                        move |_, cx| {
+                                            let _ = panel.update(cx, |this, cx| {
+                                                this.publish_board_to_nostr(cx)
+                                            });
+                                        }
+                                    });
+                                }
                                 menu = menu.entry("Delete Board…", None, {
                                     let panel = panel.clone();
                                     move |_, cx| {
@@ -1388,6 +1411,13 @@ impl KanbanPanel {
                                 let panel = panel.clone();
                                 move |_, cx| {
                                     let _ = panel.update(cx, |this, cx| this.import_board(cx));
+                                }
+                            });
+                            menu = menu.entry("Import Nostr Board (Clipboard naddr)", None, {
+                                let panel = panel.clone();
+                                move |_, cx| {
+                                    let _ =
+                                        panel.update(cx, |this, cx| this.import_nostr_board(cx));
                                 }
                             });
                             menu = menu.separator();

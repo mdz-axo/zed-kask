@@ -1637,18 +1637,32 @@ impl KanbanServer {
                     )));
                 }
             };
-            let verified_board = hkask_nostr_core::Event::from_json(&request.board_event_json)
-                .map_err(|e| {
-                    McpToolError::invalid_argument(format!("board_event_json failed verification: {e}"))
-                })?;
-            let decoded_board =
-                hkask_kanban_nostr::decode_board_event(&verified_board, foreign_policy)
-                    .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
-            let creator_hex = verified_board
-                .pubkey()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>();
+            let (decoded_board, creator_hex) = if let Ok(verified_board) =
+                hkask_nostr_core::Event::from_json(&request.board_event_json)
+            {
+                let decoded =
+                    hkask_kanban_nostr::decode_board_event(&verified_board, foreign_policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                let hex = verified_board
+                    .pubkey()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                (decoded, hex)
+            } else if let Ok(wire_board) =
+                serde_json::from_str::<hkask_ipc_wire::nostr_wire::WireEvent>(
+                    &request.board_event_json,
+                )
+            {
+                let decoded =
+                    hkask_kanban_nostr::decode_board_wire_event(&wire_board, foreign_policy)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                (decoded, wire_board.author)
+            } else {
+                return Err(McpToolError::invalid_argument(
+                    "board_event_json failed verification: expected a signed NIP-01 event or server-verified WireEvent JSON",
+                ));
+            };
             let coord = hkask_kanban_nostr::BoardCoordinate::new(
                 creator_hex.clone(),
                 decoded_board.d_tag.clone(),
@@ -1659,12 +1673,19 @@ impl KanbanServer {
             let mut warnings = decoded_board.warnings.clone();
             let mut decoded_cards = Vec::with_capacity(request.card_events_json.len());
             for raw_card in &request.card_events_json {
-                let verified_card = hkask_nostr_core::Event::from_json(raw_card).map_err(|e| {
-                    McpToolError::invalid_argument(format!("card event failed verification: {e}"))
-                })?;
-                let card =
+                let card = if let Ok(verified_card) = hkask_nostr_core::Event::from_json(raw_card) {
                     hkask_kanban_nostr::decode_card_event(&verified_card, &decoded_board, &coord)
-                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
+                } else if let Ok(wire_card) =
+                    serde_json::from_str::<hkask_ipc_wire::nostr_wire::WireEvent>(raw_card)
+                {
+                    hkask_kanban_nostr::decode_card_wire_event(&wire_card, &decoded_board, &coord)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
+                } else {
+                    return Err(McpToolError::invalid_argument(
+                        "card event failed verification: expected a signed NIP-01 event or server-verified WireEvent JSON",
+                    ));
+                };
                 warnings.extend(card.warnings.clone());
                 decoded_cards.push(card);
             }

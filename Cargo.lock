@@ -8409,6 +8409,7 @@ dependencies = [
 name = "hkask-kanban-nostr"
 version = "0.42.0"
 dependencies = [
+ "hkask-ipc-wire",
  "hkask-kata-kanban",
  "hkask-nostr-core",
  "hkask-types",
