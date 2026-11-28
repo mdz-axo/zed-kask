@@ -90,6 +90,13 @@ pub const GIT_GRASP_LIST_KIND: u16 = 10_317;
 /// NIP-34 recommended upper bound for inline patch content (60 KiB).
 pub const MAX_GIT_PATCH_BYTES: usize = 60 * 1024;
 
+/// Kanbanstr NIP-100 addressable Kanban Board kind (`30301`).
+pub const KANBAN_BOARD_KIND: u16 = 30_301;
+/// Kanbanstr NIP-100 addressable Kanban Card kind (`30302`).
+pub const KANBAN_CARD_KIND: u16 = 30_302;
+/// Maximum Markdown content bytes for one NIP-100 board or card event (32 KiB).
+pub const MAX_KANBAN_CONTENT_BYTES: usize = 32 * 1024;
+
 /// Maximum `imeta` attachments signed onto one kind 1 note.
 pub const MAX_IMETA_ATTACHMENTS: usize = 4;
 
@@ -155,6 +162,9 @@ pub enum SignError {
     /// A NIP-34 Git-on-Nostr payload violated its protocol invariants.
     #[error("invalid NIP-34 git payload: {reason}")]
     InvalidNip34 { reason: &'static str },
+    /// A NIP-100 Kanban-on-Nostr payload violated its protocol invariants.
+    #[error("invalid NIP-100 kanban payload: {reason}")]
+    InvalidNip100 { reason: &'static str },
     /// The operating system did not supply random bytes for the signature's
     /// auxiliary randomness.
     #[error("the operating system did not supply random bytes")]
@@ -559,6 +569,68 @@ pub fn sign_nip34_git(
             }
         }
         GIT_GRASP_LIST_KIND => {}
+        other => return Err(SignError::KindNotAllowed { kind: other }),
+    }
+    sign_verified_parts(key, kind, created_at, tags, content)
+}
+
+/// Sign one NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
+///
+/// Refuses any other kind, enforces required tags (`d`, `title`, and `a` for
+/// cards), enforces the 32 KiB content cap, and refuses `"Algedonic review"`
+/// board titles as defense-in-depth before touching the signing key.
+pub fn sign_nip100_kanban(
+    key: &SecretKey,
+    kind: u16,
+    created_at: u64,
+    tags: Vec<Vec<String>>,
+    content: &str,
+) -> Result<Event, SignError> {
+    if content.len() > MAX_KANBAN_CONTENT_BYTES {
+        return Err(SignError::InvalidNip100 {
+            reason: "NIP-100 content exceeds 32 KiB limit",
+        });
+    }
+    let first_tag = |name: &str| {
+        tags.iter()
+            .find(|t| t.len() >= 2 && t[0] == name && !t[1].trim().is_empty())
+            .map(|t| t[1].trim())
+    };
+    match kind {
+        KANBAN_BOARD_KIND => {
+            if first_tag("d").is_none() {
+                return Err(SignError::InvalidNip100 {
+                    reason: "kind 30301 kanban board requires a non-empty d tag",
+                });
+            }
+            let Some(title) = first_tag("title") else {
+                return Err(SignError::InvalidNip100 {
+                    reason: "kind 30301 kanban board requires a non-empty title tag",
+                });
+            };
+            if title.eq_ignore_ascii_case("Algedonic review") {
+                return Err(SignError::InvalidNip100 {
+                    reason: "Algedonic review boards are permanently local-only",
+                });
+            }
+        }
+        KANBAN_CARD_KIND => {
+            if first_tag("d").is_none() || first_tag("title").is_none() {
+                return Err(SignError::InvalidNip100 {
+                    reason: "kind 30302 kanban card requires non-empty d and title tags",
+                });
+            }
+            let Some(a_tag) = first_tag("a") else {
+                return Err(SignError::InvalidNip100 {
+                    reason: "kind 30302 kanban card requires an a tag referencing kind 30301",
+                });
+            };
+            if !a_tag.starts_with("30301:") {
+                return Err(SignError::InvalidNip100 {
+                    reason: "kind 30302 card a tag must reference a 30301 board coordinate",
+                });
+            }
+        }
         other => return Err(SignError::KindNotAllowed { kind: other }),
     }
     sign_verified_parts(key, kind, created_at, tags, content)
@@ -1476,6 +1548,77 @@ mod tests {
             ]
         );
         assert_eq!(Event::from_json(&event.to_json()).expect("verifies"), event);
+    }
+
+    #[test]
+    fn sign_nip100_kanban_signs_board_and_card_and_refuses_algedonic() {
+        let key = SecretKey::from_nsec(NIP19_NSEC).expect("published nsec parses");
+        let board = sign_nip100_kanban(
+            &key,
+            KANBAN_BOARD_KIND,
+            1_700_000_000,
+            vec![
+                vec!["d".into(), "board-1".into()],
+                vec!["title".into(), "Public Roadmap".into()],
+                vec!["col".into(), "c1".into(), "Backlog".into(), "0".into()],
+            ],
+            "",
+        )
+        .expect("valid 30301 board signs");
+        assert_eq!(board.kind(), KANBAN_BOARD_KIND);
+        assert_eq!(Event::from_json(&board.to_json()).expect("verifies"), board);
+
+        let card = sign_nip100_kanban(
+            &key,
+            KANBAN_CARD_KIND,
+            1_700_000_001,
+            vec![
+                vec!["d".into(), "card-1".into()],
+                vec!["title".into(), "Task A".into()],
+                vec!["a".into(), format!("30301:{NIP19_PUBKEY_HEX}:board-1")],
+            ],
+            "details",
+        )
+        .expect("valid 30302 card signs");
+        assert_eq!(card.kind(), KANBAN_CARD_KIND);
+        assert_eq!(Event::from_json(&card.to_json()).expect("verifies"), card);
+
+        // Defense-in-depth: Algedonic review refused at signer.
+        assert!(matches!(
+            sign_nip100_kanban(
+                &key,
+                KANBAN_BOARD_KIND,
+                1_700_000_002,
+                vec![
+                    vec!["d".into(), "alg".into()],
+                    vec!["title".into(), "Algedonic review".into()],
+                ],
+                "",
+            ),
+            Err(SignError::InvalidNip100 { .. })
+        ));
+
+        // Card missing 30301: a-tag refused.
+        assert!(matches!(
+            sign_nip100_kanban(
+                &key,
+                KANBAN_CARD_KIND,
+                1_700_000_003,
+                vec![
+                    vec!["d".into(), "c2".into()],
+                    vec!["title".into(), "Bad card".into()],
+                    vec!["a".into(), "30023:abc:slug".into()],
+                ],
+                "",
+            ),
+            Err(SignError::InvalidNip100 { .. })
+        ));
+
+        // Wrong kind refused.
+        assert_eq!(
+            sign_nip100_kanban(&key, NOTE_KIND, 1_700_000_004, vec![], "hi"),
+            Err(SignError::KindNotAllowed { kind: NOTE_KIND })
+        );
     }
 
     #[test]

@@ -275,4 +275,24 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn nip100_kanban_kinds_are_admitted_for_allowlisted_authors_and_refused_for_strangers() {
+        let allowed = Keys::generate();
+        let stranger = Keys::generate();
+        let gate = Gate::new(BTreeSet::from([allowed.public_key()]));
+        for raw in [30301u16, 30302, 1111] {
+            let kind = Kind::from(raw);
+            assert_eq!(
+                gate.check(&note(&allowed, kind)),
+                Ok(()),
+                "NIP-100/NIP-22 kind {raw} from an allowlisted author must be admitted"
+            );
+            assert_eq!(
+                gate.check(&note(&stranger, kind)),
+                Err(Refusal::AuthorNotAllowed),
+                "NIP-100/NIP-22 kind {raw} from a non-allowlisted author must be refused"
+            );
+        }
+    }
 }
