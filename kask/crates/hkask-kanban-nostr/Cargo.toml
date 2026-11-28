@@ -1,0 +1,21 @@
+[package]
+name = "hkask-kanban-nostr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NIP-100 Kanban-on-Nostr pure codec and privacy/path leak gate. Holds no secret keys and performs no network I/O."
+
+[lib]
+path = "src/hkask_kanban_nostr.rs"
+
+[dependencies]
+hkask-kata-kanban.workspace = true
+hkask-nostr-core.workspace = true
+hkask-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

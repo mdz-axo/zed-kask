@@ -8404,6 +8404,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-kanban-nostr"
+version = "0.42.0"
+dependencies = [
+ "hkask-kata-kanban",
+ "hkask-nostr-core",
+ "hkask-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "hkask-kanban-widget"
 version = "0.42.0"
 dependencies = [
@@ -8692,6 +8705,34 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "hkask-mcp-nostr-grasp"
+version = "0.42.0"
+dependencies = [
+ "bytes 1.12.2",
+ "hex",
+ "hkask-bridge-ontology",
+ "hkask-ipc-wire",
+ "hkask-mcp-server",
+ "hkask-mcp-test-support",
+ "hkask-nostr-core",
+ "hkask-types",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "regex",
+ "rmcp",
+ "schemars 1.0.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
  "zed-reqwest",
 ]
 
