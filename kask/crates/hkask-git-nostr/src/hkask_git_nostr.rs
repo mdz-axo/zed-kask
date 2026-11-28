@@ -1,0 +1,483 @@
+//! NIP-34 Git-on-Nostr control plane for `zed-kask`.
+//!
+//! Deep module (`DM-1: EXTRACT`, `DM-2: <= 5 public functions`, 1 unified error
+//! enum, 1 validated config struct). Decouples `repository_identity` (NIP-34
+//! signed Nostr events) from `repository_object_store` (backing Git host) and
+//! enforces the Private-vs-Public relay and URL leak gate before any event
+//! reaches the editor signer (`kask_bridge::nostr_signing`).
+//!
+//! Holds no secret keys and depends on no Zed crates (§13.1).
+
+mod nip34;
+mod url_parse;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// NIP-34 addressable Repository Announcement.
+pub const KIND_REPO_ANNOUNCEMENT: u16 = 30617;
+/// NIP-34 addressable Repository State (branch/tag tips and `HEAD`).
+pub const KIND_REPO_STATE: u16 = 30618;
+/// NIP-34 Patch event (`git format-patch` body, recommended `< 60 KiB`).
+pub const KIND_PATCH: u16 = 1617;
+/// NIP-34 Pull Request event.
+pub const KIND_PULL_REQUEST: u16 = 1618;
+/// NIP-34 Pull Request Update event.
+pub const KIND_PULL_REQUEST_UPDATE: u16 = 1619;
+/// NIP-34 Issue event.
+pub const KIND_ISSUE: u16 = 1621;
+/// NIP-34 Status: Open.
+pub const KIND_STATUS_OPEN: u16 = 1630;
+/// NIP-34 Status: Applied / Merged / Resolved.
+pub const KIND_STATUS_APPLIED: u16 = 1631;
+/// NIP-34 Status: Closed.
+pub const KIND_STATUS_CLOSED: u16 = 1632;
+/// NIP-34 Status: Draft.
+pub const KIND_STATUS_DRAFT: u16 = 1633;
+/// NIP-34 User Grasp Server list.
+pub const KIND_GRASP_LIST: u16 = 10317;
+/// NIP-34 recommended upper bound for inline patch events (60 KiB).
+pub const MAX_PATCH_BYTES: usize = 60 * 1024;
+
+/// Visibility mode for a Git-on-Nostr connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionVisibility {
+    /// Publish NIP-34 events strictly to local/private relays; refuse public broadcast.
+    #[default]
+    Private,
+    /// Publish NIP-34 events to configured public Git relays (and require public URLs).
+    Public,
+}
+
+/// Unified error enum for `hkask-git-nostr`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum GitNostrError {
+    #[error("invalid nostr:// remote URL: {0}")]
+    InvalidNostrUrl(String),
+    #[error("invalid repository identifier: {0}")]
+    InvalidRepoId(String),
+    #[error("invalid commit id (expected 40- or 64-char lowercase hex): {0}")]
+    InvalidCommitId(String),
+    #[error("invalid public key or event id (expected 64-char lowercase hex): {0}")]
+    InvalidPubkey(String),
+    #[error("invalid Git ref name: {0}")]
+    InvalidRef(String),
+    #[error("invalid clone or web URL: {0}")]
+    InvalidCloneUrl(String),
+    #[error("invalid relay URL: {0}")]
+    InvalidRelayUrl(String),
+    #[error("missing required field: {0}")]
+    MissingField(&'static str),
+    #[error(
+        "patch size ({bytes} bytes) exceeds NIP-34 60 KiB limit ({limit} bytes); use a pull request (kind: 1618) instead"
+    )]
+    PatchTooLarge { bytes: usize, limit: usize },
+    #[error("visibility leak blocked: {reason}")]
+    VisibilityLeakBlocked { reason: String },
+    #[error("no target relays configured for {0:?} connection")]
+    NoTargetRelays(ConnectionVisibility),
+    #[error("unsupported NIP-34 event kind: {0}")]
+    UnsupportedKind(u16),
+}
+
+/// Validated routing configuration for `hkask-git-nostr`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitNostrConfig {
+    /// Loopback URL of the local relay (`ws://127.0.0.1:<port>`), if running.
+    pub local_relay_url: Option<String>,
+    /// Public `wss://` relays for Public NIP-34 connections.
+    pub public_relays: Vec<String>,
+    /// Additional private relays for Private NIP-34 connections.
+    pub private_relays: Vec<String>,
+}
+
+/// Owner component of a named `nostr://` remote URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NostrRemoteOwner {
+    Npub { npub: String, pubkey_hex: String },
+    Nip05(String),
+}
+
+/// Parsed NIP-34 `nostr://` clone URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NostrRemoteRef {
+    Address {
+        naddr: String,
+    },
+    Named {
+        owner: NostrRemoteOwner,
+        relay_hint: Option<String>,
+        identifier: String,
+    },
+}
+
+/// Input for building a NIP-34 `kind: 30617` repository announcement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoAnnouncementInput {
+    pub repo_id: String,
+    pub visibility: ConnectionVisibility,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub clone_urls: Vec<String>,
+    pub web_urls: Vec<String>,
+    pub relays_override: Vec<String>,
+    pub earliest_unique_commit: Option<String>,
+    pub maintainers: Vec<String>,
+    pub upstream_fork: Option<String>,
+    pub hashtags: Vec<String>,
+}
+
+/// Input for building a NIP-34 `kind: 30618` repository state event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoStateInput {
+    pub repo_id: String,
+    pub visibility: ConnectionVisibility,
+    pub refs: Vec<(String, String)>,
+    pub head_branch: Option<String>,
+    pub relays_override: Vec<String>,
+}
+
+/// Contribution payload for `build_contribution`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContributionKind {
+    Patch {
+        patch_body: String,
+        commit_id: Option<String>,
+        is_root: bool,
+    },
+    PullRequest {
+        subject: String,
+        body_markdown: String,
+        tip_commit: String,
+        clone_urls: Vec<String>,
+        branch_name: Option<String>,
+        merge_base: Option<String>,
+    },
+    PullRequestUpdate {
+        pr_event_id: String,
+        pr_author_pubkey: String,
+        tip_commit: String,
+        clone_urls: Vec<String>,
+        merge_base: Option<String>,
+    },
+}
+
+/// Input for building a NIP-34 patch (`1617`), PR (`1618`), or PR update (`1619`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContributionInput {
+    pub repo_address: String,
+    pub repo_owner_pubkey: String,
+    pub earliest_unique_commit: Option<String>,
+    pub visibility: ConnectionVisibility,
+    pub relays_override: Vec<String>,
+    pub kind: ContributionKind,
+}
+
+/// Unsigned NIP-34 event ready for editor-gated signing (`kask_bridge::nostr_signing`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsignedNip34Event {
+    pub kind: u16,
+    pub content: String,
+    pub tags: Vec<Vec<String>>,
+    pub visibility: ConnectionVisibility,
+    pub target_relays: Vec<String>,
+}
+
+/// Minimal raw Nostr event shape accepted by `parse_nip34_event`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Nip34RawEvent {
+    pub kind: u16,
+    pub content: String,
+    pub tags: Vec<Vec<String>>,
+}
+
+/// Parsed NIP-34 status value (`1630`–`1633`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nip34StatusKind {
+    Open,
+    Applied,
+    Closed,
+    Draft,
+}
+
+/// Parsed NIP-34 record returned by `parse_nip34_event`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Nip34Record {
+    RepoAnnouncement {
+        repo_id: String,
+        name: Option<String>,
+        description: Option<String>,
+        clone_urls: Vec<String>,
+        web_urls: Vec<String>,
+        relays: Vec<String>,
+        earliest_unique_commit: Option<String>,
+        maintainers: Vec<String>,
+    },
+    RepoState {
+        repo_id: String,
+        refs: Vec<(String, String)>,
+        head: Option<String>,
+    },
+    Patch {
+        repo_address: Option<String>,
+        commit_id: Option<String>,
+        content: String,
+    },
+    PullRequest {
+        repo_address: Option<String>,
+        subject: Option<String>,
+        tip_commit: Option<String>,
+        clone_urls: Vec<String>,
+        body: String,
+    },
+    PullRequestUpdate {
+        repo_address: Option<String>,
+        pr_event_id: Option<String>,
+        tip_commit: Option<String>,
+        clone_urls: Vec<String>,
+    },
+    Issue {
+        repo_address: Option<String>,
+        subject: Option<String>,
+        body: String,
+    },
+    Status {
+        status: Nip34StatusKind,
+        target_event_id: Option<String>,
+        note: String,
+    },
+    GraspList {
+        servers: Vec<String>,
+    },
+}
+
+/// 1. Parse a NIP-34 `nostr://` clone URL (`naddr`, `owner/id`, or `owner/relay-hint/id`).
+pub fn parse_nostr_remote(url: &str) -> Result<NostrRemoteRef, GitNostrError> {
+    url_parse::parse_nostr_remote_url(url)
+}
+
+/// 2. Build an unsigned NIP-34 `kind: 30617` repository announcement under visibility leak gates.
+pub fn build_repo_announcement(
+    spec: RepoAnnouncementInput,
+    cfg: &GitNostrConfig,
+) -> Result<UnsignedNip34Event, GitNostrError> {
+    nip34::build_announcement(spec, cfg)
+}
+
+/// 3. Build an unsigned NIP-34 `kind: 30618` repository ref-state event under visibility leak gates.
+pub fn build_repo_state(
+    spec: RepoStateInput,
+    cfg: &GitNostrConfig,
+) -> Result<UnsignedNip34Event, GitNostrError> {
+    nip34::build_state(spec, cfg)
+}
+
+/// 4. Build an unsigned NIP-34 patch (`1617`), PR (`1618`), or PR update (`1619`).
+pub fn build_contribution(
+    spec: ContributionInput,
+    cfg: &GitNostrConfig,
+) -> Result<UnsignedNip34Event, GitNostrError> {
+    nip34::build_contribution(spec, cfg)
+}
+
+/// 5. Parse a raw NIP-34 event into a typed domain record.
+pub fn parse_nip34_event(raw: &Nip34RawEvent) -> Result<Nip34Record, GitNostrError> {
+    nip34::parse_event(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const SAMPLE_PUBKEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn sample_cfg() -> GitNostrConfig {
+        GitNostrConfig {
+            local_relay_url: Some("ws://127.0.0.1:7447".to_string()),
+            public_relays: vec!["wss://relay.ngit.dev".to_string()],
+            private_relays: vec!["wss://private.tailnet.ts.net".to_string()],
+        }
+    }
+
+    #[test]
+    fn parses_nip34_nostr_remote_urls() {
+        let bare_domain = parse_nostr_remote("nostr://purplekarrot.net/git-nostr")
+            .expect("bare NIP-05 domain parses");
+        assert_eq!(
+            bare_domain,
+            NostrRemoteRef::Named {
+                owner: NostrRemoteOwner::Nip05("purplekarrot.net".to_string()),
+                relay_hint: None,
+                identifier: "git-nostr".to_string(),
+            }
+        );
+
+        let with_relay =
+            parse_nostr_remote("nostr://danconwaydev.com/ws%3A%2F%2Flocalhost%3A7334/my%20repo")
+                .expect("percent-encoded relay hint and id parse");
+        assert_eq!(
+            with_relay,
+            NostrRemoteRef::Named {
+                owner: NostrRemoteOwner::Nip05("danconwaydev.com".to_string()),
+                relay_hint: Some("ws://localhost:7334".to_string()),
+                identifier: "my repo".to_string(),
+            }
+        );
+
+        let host_relay = parse_nostr_remote("nostr://alice@example.com/relay.ngit.dev/project")
+            .expect("bare relay host normalizes to wss://");
+        assert_eq!(
+            host_relay,
+            NostrRemoteRef::Named {
+                owner: NostrRemoteOwner::Nip05("alice@example.com".to_string()),
+                relay_hint: Some("wss://relay.ngit.dev".to_string()),
+                identifier: "project".to_string(),
+            }
+        );
+
+        assert!(parse_nostr_remote("https://github.com/org/repo").is_err());
+    }
+
+    #[test]
+    fn private_announcement_stays_on_private_relays_and_blocks_public_leak() {
+        let cfg = sample_cfg();
+        let private_ok = build_repo_announcement(
+            RepoAnnouncementInput {
+                repo_id: "my-local-repo".to_string(),
+                visibility: ConnectionVisibility::Private,
+                name: Some("My Local Repo".to_string()),
+                description: None,
+                clone_urls: vec!["http://127.0.0.1:8080/npub1abc/my-local-repo.git".to_string()],
+                web_urls: vec![],
+                relays_override: vec![],
+                earliest_unique_commit: Some(SAMPLE_COMMIT.to_string()),
+                maintainers: vec![],
+                upstream_fork: None,
+                hashtags: vec![],
+            },
+            &cfg,
+        )
+        .expect("private announcement builds with loopback clone URL");
+        assert_eq!(private_ok.kind, KIND_REPO_ANNOUNCEMENT);
+        assert_eq!(
+            private_ok.target_relays,
+            vec!["ws://127.0.0.1:7447", "wss://private.tailnet.ts.net"]
+        );
+
+        let leak = build_repo_announcement(
+            RepoAnnouncementInput {
+                repo_id: "my-local-repo".to_string(),
+                visibility: ConnectionVisibility::Private,
+                name: None,
+                description: None,
+                clone_urls: vec!["http://127.0.0.1:8080/repo.git".to_string()],
+                web_urls: vec![],
+                relays_override: vec!["wss://relay.ngit.dev".to_string()],
+                earliest_unique_commit: None,
+                maintainers: vec![],
+                upstream_fork: None,
+                hashtags: vec![],
+            },
+            &cfg,
+        );
+        assert!(
+            matches!(leak, Err(GitNostrError::VisibilityLeakBlocked { .. })),
+            "private connection must refuse publishing to configured public relay"
+        );
+    }
+
+    #[test]
+    fn public_announcement_refuses_loopback_clone_urls_and_embedded_credentials() {
+        let cfg = sample_cfg();
+        let loopback = build_repo_announcement(
+            RepoAnnouncementInput {
+                repo_id: "pub-repo".to_string(),
+                visibility: ConnectionVisibility::Public,
+                name: None,
+                description: None,
+                clone_urls: vec!["http://127.0.0.1:8080/pub-repo.git".to_string()],
+                web_urls: vec![],
+                relays_override: vec![],
+                earliest_unique_commit: None,
+                maintainers: vec![],
+                upstream_fork: None,
+                hashtags: vec![],
+            },
+            &cfg,
+        );
+        assert!(matches!(
+            loopback,
+            Err(GitNostrError::VisibilityLeakBlocked { .. })
+        ));
+
+        let with_creds = build_repo_announcement(
+            RepoAnnouncementInput {
+                repo_id: "pub-repo".to_string(),
+                visibility: ConnectionVisibility::Public,
+                name: None,
+                description: None,
+                clone_urls: vec!["https://user:pass@github.com/org/repo.git".to_string()],
+                web_urls: vec![],
+                relays_override: vec![],
+                earliest_unique_commit: None,
+                maintainers: vec![],
+                upstream_fork: None,
+                hashtags: vec![],
+            },
+            &cfg,
+        );
+        assert!(matches!(with_creds, Err(GitNostrError::InvalidCloneUrl(_))));
+    }
+
+    #[test]
+    fn repo_state_and_contribution_round_trip_through_parser() {
+        let cfg = sample_cfg();
+        let state = build_repo_state(
+            RepoStateInput {
+                repo_id: "zed-kask".to_string(),
+                visibility: ConnectionVisibility::Public,
+                refs: vec![("refs/heads/main".to_string(), SAMPLE_COMMIT.to_string())],
+                head_branch: Some("main".to_string()),
+                relays_override: vec![],
+            },
+            &cfg,
+        )
+        .expect("repo state builds");
+        let parsed = parse_nip34_event(&Nip34RawEvent {
+            kind: state.kind,
+            content: state.content,
+            tags: state.tags,
+        })
+        .expect("repo state parses");
+        assert_eq!(
+            parsed,
+            Nip34Record::RepoState {
+                repo_id: "zed-kask".to_string(),
+                refs: vec![("refs/heads/main".to_string(), SAMPLE_COMMIT.to_string())],
+                head: Some("ref: refs/heads/main".to_string()),
+            }
+        );
+
+        let oversized_patch = build_contribution(
+            ContributionInput {
+                repo_address: format!("30617:{SAMPLE_PUBKEY}:zed-kask"),
+                repo_owner_pubkey: SAMPLE_PUBKEY.to_string(),
+                earliest_unique_commit: Some(SAMPLE_COMMIT.to_string()),
+                visibility: ConnectionVisibility::Public,
+                relays_override: vec![],
+                kind: ContributionKind::Patch {
+                    patch_body: "x".repeat(MAX_PATCH_BYTES + 1),
+                    commit_id: Some(SAMPLE_COMMIT.to_string()),
+                    is_root: true,
+                },
+            },
+            &cfg,
+        );
+        assert!(matches!(
+            oversized_patch,
+            Err(GitNostrError::PatchTooLarge { .. })
+        ));
+    }
+}

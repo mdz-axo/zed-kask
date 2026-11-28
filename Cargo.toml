@@ -293,6 +293,7 @@ members = [
     "kask/crates/hkask-steer-core",
     "kask/crates/dme-harness",
     "kask/crates/hkask-nostr-core",
+    "kask/crates/hkask-git-nostr",
     "kask/crates/hkask-nostr-signer",
     "kask/crates/hkask-wallet-core",
     "kask/crates/hkask-experimentation",
@@ -990,6 +991,7 @@ hkask-inference = { path = "kask/crates/hkask-inference" }
 hkask-bridge-ontology = { path = "kask/crates/hkask-bridge-ontology" }
 hkask-steer-core = { path = "kask/crates/hkask-steer-core" }
 hkask-nostr-core = { path = "kask/crates/hkask-nostr-core" }
+hkask-git-nostr = { path = "kask/crates/hkask-git-nostr" }
 # Editor process only: the Nostr settings page (key entry) and the editor's
 # signer. No MCP server may depend on it.
 hkask-nostr-signer = { path = "kask/crates/hkask-nostr-signer" }

@@ -8349,6 +8349,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-git-nostr"
+version = "0.42.0"
+dependencies = [
+ "hkask-nostr-core",
+ "hkask-types",
+ "serde",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "hkask-graph-widget"
 version = "0.42.0"
 dependencies = [

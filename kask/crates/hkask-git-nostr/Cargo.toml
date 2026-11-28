@@ -1,0 +1,19 @@
+[package]
+name = "hkask-git-nostr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NIP-34 Git-on-Nostr control plane: nostr:// remote parsing, event construction/parsing, and Private-vs-Public leak prevention. Holds no secret keys."
+
+[lib]
+path = "src/hkask_git_nostr.rs"
+
+[dependencies]
+hkask-nostr-core.workspace = true
+hkask-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
