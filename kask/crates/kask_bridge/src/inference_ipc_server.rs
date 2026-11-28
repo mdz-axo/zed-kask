@@ -1031,6 +1031,7 @@ async fn dispatch(
             | InferenceMethod::SignNostrList
             | InferenceMethod::SignNostrProfile
             | InferenceMethod::SignNostrHighlight
+            | InferenceMethod::SignNostrKanban
     ) {
         let admitted = match request.method {
             InferenceMethod::SignNostrNote => crate::nostr_signing::admit_note(
@@ -1089,6 +1090,10 @@ async fn dispatch(
             InferenceMethod::SignNostrHighlight => crate::nostr_signing::admit_highlight(
                 params.tool_grant.as_deref(),
                 params.nostr_highlight.as_ref(),
+            ),
+            InferenceMethod::SignNostrKanban => crate::nostr_signing::admit_nip100_kanban(
+                params.tool_grant.as_deref(),
+                params.nostr_kanban.as_ref(),
             ),
             InferenceMethod::SignNostrList => crate::nostr_signing::admit_list(
                 params.tool_grant.as_deref(),
@@ -1525,6 +1530,7 @@ async fn dispatch(
         | InferenceMethod::SignNostrList
         | InferenceMethod::SignNostrProfile
         | InferenceMethod::SignNostrHighlight
+        | InferenceMethod::SignNostrKanban
         | InferenceMethod::WalletDbUnlock
         | InferenceMethod::WalletSpendApprove
         | InferenceMethod::WalletNwcQuery => {

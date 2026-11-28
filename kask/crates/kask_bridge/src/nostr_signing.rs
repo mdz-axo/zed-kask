@@ -21,8 +21,8 @@ use hkask_ipc_wire::inference_ipc::InferenceErrorPayload;
 use hkask_ipc_wire::nostr_wire::{
     BlossomBlobSummary, MAX_BLOSSOM_UPLOAD_BYTES, MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS,
     NostrArticleWire, NostrDeletionWire, NostrFollowsWire, NostrGitNip34Wire, NostrHighlightWire,
-    NostrListWire, NostrMediaAttachment, NostrNutzapWire, NostrProfileWire, NostrQuoteWire,
-    NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrZapRequestWire,
+    NostrKanbanNip100Wire, NostrListWire, NostrMediaAttachment, NostrNutzapWire, NostrProfileWire,
+    NostrQuoteWire, NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrZapRequestWire,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -79,6 +79,9 @@ pub(crate) enum NostrSignOperation {
     /// Announcements, patches, PRs, Grasp lists, and any Private->Public
     /// escalation are NEVER bypassed by `autopublish`.
     Nip34Git(NostrGitNip34Wire),
+    /// Sign a NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
+    /// Board publications (`30301`) are NEVER bypassed by `autopublish`.
+    Nip100Kanban(NostrKanbanNip100Wire),
 }
 
 /// The admitted sign request, carried from the tokio dispatch task to the
@@ -611,6 +614,77 @@ pub(crate) fn admit_nip34_git(
     Ok(NostrSignOperation::Nip34Git(payload.clone()))
 }
 
+/// Admit a NIP-100 Kanban-on-Nostr signing request (`kind: 30301` Board or
+/// `kind: 30302` Card) after checking the `host/sign_nostr_note` grant and
+/// required NIP-100 invariants.
+pub(crate) fn admit_nip100_kanban(
+    grant: Option<&str>,
+    payload: Option<&NostrKanbanNip100Wire>,
+) -> Result<NostrSignOperation, InferenceErrorPayload> {
+    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
+        return Err(refusal(
+            "Auth",
+            "Signing a NIP-100 Kanban event requires the parent-granted host/sign_nostr_note authority",
+        ));
+    }
+    let Some(payload) = payload else {
+        return Err(refusal(
+            "InvalidArgument",
+            "nostr_kanban payload is required for SignNostrKanban",
+        ));
+    };
+    if payload.content.len() > hkask_nostr_signer::MAX_KANBAN_CONTENT_BYTES {
+        return Err(refusal(
+            "InvalidArgument",
+            "NIP-100 content exceeds 32 KiB limit",
+        ));
+    }
+    let first_tag = |name: &str| {
+        payload
+            .tags
+            .iter()
+            .find(|t| t.len() >= 2 && t[0] == name && !t[1].trim().is_empty())
+            .map(|t| t[1].trim())
+    };
+    match payload.kind {
+        hkask_nostr_signer::KANBAN_BOARD_KIND => {
+            if first_tag("d").is_none() || first_tag("title").is_none() {
+                return Err(refusal(
+                    "InvalidArgument",
+                    "kind 30301 kanban board requires non-empty d and title tags",
+                ));
+            }
+            if first_tag("title").is_some_and(|t| t.eq_ignore_ascii_case("Algedonic review")) {
+                return Err(refusal(
+                    "PermissionDenied",
+                    "Algedonic review boards are permanently local-only and cannot be signed for Nostr",
+                ));
+            }
+        }
+        hkask_nostr_signer::KANBAN_CARD_KIND => {
+            if first_tag("d").is_none() || first_tag("title").is_none() {
+                return Err(refusal(
+                    "InvalidArgument",
+                    "kind 30302 kanban card requires non-empty d and title tags",
+                ));
+            }
+            if !first_tag("a").is_some_and(|a| a.starts_with("30301:")) {
+                return Err(refusal(
+                    "InvalidArgument",
+                    "kind 30302 kanban card requires an a tag referencing a 30301 board coordinate",
+                ));
+            }
+        }
+        other => {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("unsupported NIP-100 kanban kind {other}; expected 30301 or 30302"),
+            ));
+        }
+    }
+    Ok(NostrSignOperation::Nip100Kanban(payload.clone()))
+}
+
 /// Validate a NIP-34 Git-on-Nostr sign payload against the allowed kind set
 /// and the dual-layer Private-vs-Public relay/URL leak gate.
 pub fn validate_nip34_git_payload(
@@ -1139,6 +1213,14 @@ fn sign_operation_with_key(
             &git.content,
         )
         .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
+        NostrSignOperation::Nip100Kanban(kanban) => hkask_nostr_signer::sign_nip100_kanban(
+            &key,
+            kanban.kind,
+            kanban.created_at,
+            kanban.tags.clone(),
+            &kanban.content,
+        )
+        .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
         NostrSignOperation::List(list) => match list.kind {
             hkask_nostr_signer::RELAY_LIST_KIND => {
                 hkask_nostr_signer::sign_relay_list(&key, list.created_at, &list.relay_urls)
@@ -1229,6 +1311,10 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
             if git.kind != hkask_nostr_signer::GIT_REPO_STATE_KIND
                 || git.visibility_escalation
                 || git.visibility == "public"
+    ) || matches!(
+        &operation,
+        NostrSignOperation::Nip100Kanban(kanban)
+            if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND
     );
     if is_zap_op || always_prompt_op || !autopublish {
         let Some(window) = cx.update(|cx| {
@@ -1499,6 +1585,29 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                     ),
                     [APPROVE_LABEL, DECLINE_LABEL],
                     "the operator did not approve the NIP-34 Git event; nothing was signed",
+                )
+            }
+            NostrSignOperation::Nip100Kanban(kanban) => {
+                let kind_label = if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND {
+                    "NIP-100 Kanban Board (kind:30301)"
+                } else {
+                    "NIP-100 Kanban Card (kind:30302)"
+                };
+                let title = kanban
+                    .tags
+                    .iter()
+                    .find_map(|t| (t.len() >= 2 && t[0] == "title").then(|| t[1].as_str()))
+                    .unwrap_or("<untitled>");
+                (
+                    format!("Publish {kind_label} to Nostr?"),
+                    format!(
+                        "Title: {title}\nRelays: {}\nTags: {} | Content bytes: {}\n\nNote: Published Nostr events are public and permanent on external relays.",
+                        kanban.relays.join(", "),
+                        kanban.tags.len(),
+                        kanban.content.len()
+                    ),
+                    [APPROVE_LABEL, DECLINE_LABEL],
+                    "the operator did not approve the NIP-100 kanban publish; nothing was signed",
                 )
             }
             NostrSignOperation::List(list) => match list.kind {
@@ -2031,7 +2140,8 @@ mod tests {
             | NostrSignOperation::List(_)
             | NostrSignOperation::Profile(_)
             | NostrSignOperation::Highlight(_)
-            | NostrSignOperation::Nip34Git(_) => panic!("expected BlossomUpload"),
+            | NostrSignOperation::Nip34Git(_)
+            | NostrSignOperation::Nip100Kanban(_) => panic!("expected BlossomUpload"),
         }
     }
 
@@ -2205,6 +2315,61 @@ mod tests {
         let parsed_nz = hkask_nostr_core::parse_nutzap(&parsed_nz_ev).expect("parse nutzap");
         assert_eq!(parsed_nz.mint_url, "https://mint.example.com");
         assert_eq!(parsed_nz.proofs_json.len(), 1);
+
+        crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn admit_nip100_kanban_enforces_grant_kind_and_algedonic_gate() {
+        let server = format!("nip100-gate-test-{}", uuid::Uuid::new_v4());
+        let grant = crate::delegation_grants::grant_for_server(
+            &server,
+            &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+        )
+        .expect("nostr sign grant");
+
+        let board_wire = NostrKanbanNip100Wire {
+            kind: hkask_nostr_signer::KANBAN_BOARD_KIND,
+            created_at: 1_700_000_000,
+            content: String::new(),
+            tags: vec![
+                vec!["d".into(), "board-1".into()],
+                vec!["title".into(), "Public Roadmap".into()],
+            ],
+            relays: vec!["wss://nos.lol".into()],
+        };
+
+        // Missing grant refused.
+        assert_eq!(
+            admit_nip100_kanban(None, Some(&board_wire))
+                .unwrap_err()
+                .code,
+            "Auth"
+        );
+
+        // Algedonic review refused with PermissionDenied.
+        let alg_wire = NostrKanbanNip100Wire {
+            tags: vec![
+                vec!["d".into(), "alg".into()],
+                vec!["title".into(), "Algedonic review".into()],
+            ],
+            ..board_wire.clone()
+        };
+        assert_eq!(
+            admit_nip100_kanban(Some(&grant), Some(&alg_wire))
+                .unwrap_err()
+                .code,
+            "PermissionDenied"
+        );
+
+        // Valid 30301 board admitted and signs cleanly.
+        let op = admit_nip100_kanban(Some(&grant), Some(&board_wire)).expect("board admitted");
+        let enc = encrypted_example("correct horse");
+        let signed = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &op)
+            .expect("sign kind 30301");
+        let parsed =
+            hkask_nostr_core::Event::from_json(&signed.to_string()).expect("kind 30301 verifies");
+        assert_eq!(parsed.kind(), hkask_nostr_signer::KANBAN_BOARD_KIND);
 
         crate::delegation_grants::revoke_delegation_grant(&server);
     }

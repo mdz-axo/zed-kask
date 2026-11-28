@@ -359,6 +359,20 @@ pub struct NostrGitNip34Wire {
     pub visibility_escalation: bool,
 }
 
+/// Wire payload for signing a NIP-100 Kanban-on-Nostr event (`30301` Board or
+/// `30302` Card) in the editor process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrKanbanNip100Wire {
+    pub kind: u16,
+    pub created_at: u64,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<Vec<String>>,
+    #[serde(default)]
+    pub relays: Vec<String>,
+}
+
 /// One Nostr event as any tool reports it.
 ///
 /// `content` and `tags` are text written by the event's author, not by this
