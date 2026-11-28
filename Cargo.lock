@@ -7294,6 +7294,7 @@ dependencies = [
  "git",
  "git_ui_core",
  "gpui",
+ "hkask-git-nostr",
  "indoc",
  "itertools 0.14.0",
  "language",

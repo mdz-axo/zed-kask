@@ -6,6 +6,7 @@ use workspace::{Toast, notifications::NotificationId};
 
 mod blame_ui;
 pub mod clone;
+mod nostr_remote_ui;
 
 use git::{
     Oid, normalize_branch_name,
@@ -1419,7 +1420,11 @@ impl GitCloneModal {
     pub fn show(panel: Entity<GitPanel>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let repo_input = cx.new(|cx| {
             let mut editor = Editor::single_line(window, cx);
-            editor.set_placeholder_text("Enter repository URL…", window, cx);
+            editor.set_placeholder_text(
+                "Enter repository URL (https://, ssh://, or nostr://)…",
+                window,
+                cx,
+            );
             editor
         });
         let focus_handle = repo_input.focus_handle(cx);
@@ -1463,7 +1468,9 @@ impl Render for GitCloneModal {
                     .rounded_b_sm()
                     .bg(cx.theme().colors().editor_background)
                     .child(
-                        Label::new("Clone a repository from GitHub or other sources.")
+                        Label::new(
+                            "Clone a repository from GitHub, Git on Nostr (nostr://), or other sources.",
+                        )
                             .color(Color::Muted)
                             .size(LabelSize::Small),
                     )

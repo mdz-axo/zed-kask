@@ -10456,11 +10456,24 @@ impl RenderOnce for PanelRepoFooter {
                     })
                     .child(div().child(branch_selector).min_w_0()),
             )
-            .children(if let Some(git_panel) = self.git_panel {
-                git_panel.update(cx, |git_panel, cx| git_panel.render_remote_button(cx))
-            } else {
-                None
-            })
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .when_some(self.git_panel.clone(), |this, panel| {
+                        let panel_ref = panel.read(cx);
+                        let repo = panel_ref.active_repository.clone();
+                        let fs = panel_ref.fs.clone();
+                        this.child(crate::nostr_remote_ui::render_nostr_remote_menu(
+                            repo, fs, cx,
+                        ))
+                    })
+                    .children(if let Some(git_panel) = self.git_panel {
+                        git_panel.update(cx, |git_panel, cx| git_panel.render_remote_button(cx))
+                    } else {
+                        None
+                    }),
+            )
     }
 }
 

@@ -589,7 +589,7 @@ pub(crate) fn admit_highlight(
 
 /// Admit a NIP-34 Git-on-Nostr sign request, enforcing both grant authorization
 /// and the dual-layer Private-vs-Public relay/URL leak gate.
-#[allow(dead_code)] // Wired by Stage 1 Wave 4 GitPanel UI actions.
+#[cfg(test)]
 pub(crate) fn admit_nip34_git(
     grant: Option<&str>,
     payload: Option<&NostrGitNip34Wire>,
@@ -607,6 +607,16 @@ pub(crate) fn admit_nip34_git(
             "nostr_git_nip34 payload is required",
         ));
     };
+    validate_nip34_git_payload(payload, public_relays)?;
+    Ok(NostrSignOperation::Nip34Git(payload.clone()))
+}
+
+/// Validate a NIP-34 Git-on-Nostr sign payload against the allowed kind set
+/// and the dual-layer Private-vs-Public relay/URL leak gate.
+pub fn validate_nip34_git_payload(
+    payload: &NostrGitNip34Wire,
+    public_relays: &[String],
+) -> Result<(), InferenceErrorPayload> {
     let allowed_kind = matches!(
         payload.kind,
         hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND
@@ -706,7 +716,7 @@ pub(crate) fn admit_nip34_git(
             ));
         }
     }
-    Ok(NostrSignOperation::Nip34Git(payload.clone()))
+    Ok(())
 }
 
 /// Admit a NIP-01 `kind: 0` profile metadata sign request.
