@@ -1807,6 +1807,24 @@ pub struct KaskNostrSettingsContent {
     /// Git-on-Nostr (NIP-34) configuration (`"kask.nostr.git"`).
     #[serde(default)]
     pub git: Option<KaskNostrGitSettingsContent>,
+    /// The local Grasp Git-Smart-HTTP sidecar's policy (`"kask.nostr.grasp"`).
+    #[serde(default)]
+    pub grasp: Option<KaskNostrGraspSettingsContent>,
+}
+
+/// Policy for the local Grasp Git-Smart-HTTP sidecar (`"kask.nostr.grasp"`).
+///
+/// Mirrors `KaskNostrBlossomSettingsContent` (D109): reuses
+/// `kask.nostr.relay.allowed_authors` (+ `kask.nostr.npub`) as its push
+/// allowlist. Public policy only — zero secrets.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskNostrGraspSettingsContent {
+    /// Loopback HTTP port the Grasp sidecar listens on (`0` = free port at each start).
+    pub port: Option<u16>,
+    /// Maximum total bytes stored in the local bare-repo directory (default 10 GiB; `0` = unlimited).
+    pub max_bytes: Option<u64>,
+    /// Optional public `https://` base URL when fronted by a reverse proxy or Tailscale Funnel.
+    pub public_base_url: Option<String>,
 }
 
 /// Visibility mode for a Git-on-Nostr (NIP-34) repository connection.
@@ -2618,6 +2636,7 @@ mod nostr_settings_tests {
                 "blossom",
                 "blossom_servers",
                 "git",
+                "grasp",
                 "npub",
                 "relay",
                 "seed_relays",

@@ -452,6 +452,20 @@ fn git_content(
     nostr_content(settings).git.get_or_insert_default()
 }
 
+fn grasp_content(
+    settings: &mut settings::SettingsContent,
+) -> &mut settings::KaskNostrGraspSettingsContent {
+    nostr_content(settings).grasp.get_or_insert_default()
+}
+
+fn parse_grasp_max_bytes_row(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Some(kask_bridge::DEFAULT_NOSTR_GRASP_MAX_BYTES);
+    }
+    trimmed.parse::<u64>().ok()
+}
+
 fn parse_backing_host_row(text: &str) -> Option<settings::NostrGitBackingHostContent> {
     match text.trim().to_ascii_lowercase().as_str() {
         "" | "local_grasp" | "local-grasp" => {
@@ -713,6 +727,45 @@ pub(crate) fn render_nostr_page(
         0,
         |enabled, settings| {
             git_content(settings).announce_state_on_push = Some(enabled);
+        },
+    );
+
+    let grasp = &nostr.grasp;
+    let grasp_port_input = kask_input_field(
+        "kask-nostr-grasp-port",
+        0,
+        if grasp.port > 0 {
+            grasp.port.to_string()
+        } else {
+            String::new()
+        },
+        "free port at each start",
+        "Grasp Port",
+        parse_port_row,
+        |parsed, settings| {
+            grasp_content(settings).port = Some(parsed);
+        },
+    );
+    let grasp_max_bytes_input = kask_input_field(
+        "kask-nostr-grasp-max-bytes",
+        0,
+        grasp.max_bytes.to_string(),
+        "10737418240 (10 GiB; 0 = unlimited)",
+        "Grasp Quota (bytes)",
+        parse_grasp_max_bytes_row,
+        |parsed, settings| {
+            grasp_content(settings).max_bytes = Some(parsed);
+        },
+    );
+    let grasp_public_url_input = kask_input_field(
+        "kask-nostr-grasp-public-url",
+        0,
+        grasp.public_base_url.clone(),
+        "https://git.example.com (optional)",
+        "Grasp Public Base URL",
+        parse_optional_url_row,
+        |parsed, settings| {
+            grasp_content(settings).public_base_url = Some(parsed);
         },
     );
 
@@ -1012,6 +1065,67 @@ pub(crate) fn render_nostr_page(
         )
         .child(Divider::horizontal())
         .child(git_announce_state_toggle)
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(SettingsSectionHeader::new("Local Grasp Sidecar"))
+                .child(
+                    Label::new(
+                        "A dedicated loopback Git Smart-HTTP server (127.0.0.1) alongside the \
+                         local relay, storing bare Git repositories on disk. Reuses the relay's \
+                         Allowed Authors allowlist. Local 127.0.0.1 clone URLs stay on Private \
+                         connections unless fronted by a Public Base URL.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                ),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Grasp Port"))
+                .child(
+                    Label::new(
+                        "Loopback HTTP port for the local Grasp sidecar (empty or 0 picks a free \
+                         port at each start).",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(grasp_port_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Grasp Quota (bytes)"))
+                .child(
+                    Label::new(
+                        "Maximum total bytes stored in the local Grasp bare-repository directory \
+                         (default 10 GiB; 0 disables the quota).",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(grasp_max_bytes_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Grasp Public Base URL"))
+                .child(
+                    Label::new(
+                        "Optional public https:// URL when fronting the local Grasp sidecar with \
+                         a reverse proxy or Tailscale Funnel.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(grasp_public_url_input),
+        )
         .into_any_element()
 }
 
