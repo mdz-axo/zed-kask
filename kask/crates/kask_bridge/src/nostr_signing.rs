@@ -20,9 +20,9 @@ use gpui::{AppContext as _, AsyncApp, PromptLevel};
 use hkask_ipc_wire::inference_ipc::InferenceErrorPayload;
 use hkask_ipc_wire::nostr_wire::{
     BlossomBlobSummary, MAX_BLOSSOM_UPLOAD_BYTES, MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS,
-    NostrArticleWire, NostrDeletionWire, NostrFollowsWire, NostrHighlightWire, NostrListWire,
-    NostrMediaAttachment, NostrNutzapWire, NostrProfileWire, NostrQuoteWire, NostrReactionWire,
-    NostrReplyWire, NostrRepostWire, NostrZapRequestWire,
+    NostrArticleWire, NostrDeletionWire, NostrFollowsWire, NostrGitNip34Wire, NostrHighlightWire,
+    NostrListWire, NostrMediaAttachment, NostrNutzapWire, NostrProfileWire, NostrQuoteWire,
+    NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrZapRequestWire,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -75,6 +75,10 @@ pub(crate) enum NostrSignOperation {
     Profile(NostrProfileWire),
     /// Sign a NIP-84 `kind: 9802` highlight event (<https://nostr-nips.com/nip-84>).
     Highlight(NostrHighlightWire),
+    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`–`1619`, `10317`).
+    /// Announcements, patches, PRs, Grasp lists, and any Private->Public
+    /// escalation are NEVER bypassed by `autopublish`.
+    Nip34Git(NostrGitNip34Wire),
 }
 
 /// The admitted sign request, carried from the tokio dispatch task to the
@@ -583,6 +587,128 @@ pub(crate) fn admit_highlight(
     Ok(NostrSignOperation::Highlight(payload.clone()))
 }
 
+/// Admit a NIP-34 Git-on-Nostr sign request, enforcing both grant authorization
+/// and the dual-layer Private-vs-Public relay/URL leak gate.
+#[allow(dead_code)] // Wired by Stage 1 Wave 4 GitPanel UI actions.
+pub(crate) fn admit_nip34_git(
+    grant: Option<&str>,
+    payload: Option<&NostrGitNip34Wire>,
+    public_relays: &[String],
+) -> Result<NostrSignOperation, InferenceErrorPayload> {
+    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
+        return Err(refusal(
+            "Auth",
+            "Signing a NIP-34 Git event requires the parent-granted host/sign_nostr_note authority",
+        ));
+    }
+    let Some(payload) = payload else {
+        return Err(refusal(
+            "InvalidArgument",
+            "nostr_git_nip34 payload is required",
+        ));
+    };
+    let allowed_kind = matches!(
+        payload.kind,
+        hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND
+            | hkask_nostr_signer::GIT_REPO_STATE_KIND
+            | hkask_nostr_signer::GIT_PATCH_KIND
+            | hkask_nostr_signer::GIT_PULL_REQUEST_KIND
+            | hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND
+            | hkask_nostr_signer::GIT_GRASP_LIST_KIND
+    );
+    if !allowed_kind {
+        return Err(refusal(
+            "InvalidArgument",
+            format!("kind {} is not an admitted NIP-34 Git kind", payload.kind),
+        ));
+    }
+    if payload.relays.is_empty() {
+        return Err(refusal(
+            "InvalidArgument",
+            "NIP-34 Git event must specify at least one target relay",
+        ));
+    }
+    match payload.visibility.as_str() {
+        "private" => {
+            for relay in &payload.relays {
+                let norm = relay.trim().trim_end_matches('/');
+                if public_relays
+                    .iter()
+                    .any(|p| p.trim().trim_end_matches('/').eq_ignore_ascii_case(norm))
+                {
+                    return Err(refusal(
+                        "PermissionDenied",
+                        format!(
+                            "Private git-nostr connection refused to sign for public relay `{relay}`"
+                        ),
+                    ));
+                }
+            }
+        }
+        "public" => {
+            for relay in &payload.relays {
+                let parsed = url::Url::parse(relay.trim()).map_err(|err| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("invalid relay URL `{relay}`: {err}"),
+                    )
+                })?;
+                let host = parsed.host().ok_or_else(|| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("relay URL `{relay}` has no host"),
+                    )
+                })?;
+                if parsed.scheme() != "wss" || !hkask_types::net_guard::is_public_host(host) {
+                    return Err(refusal(
+                        "PermissionDenied",
+                        format!("Public git-nostr connection refused non-public relay `{relay}`"),
+                    ));
+                }
+            }
+            for tag in &payload.tags {
+                if tag.len() >= 2 && matches!(tag[0].as_str(), "clone" | "web") {
+                    for raw_url in &tag[1..] {
+                        let parsed = url::Url::parse(raw_url.trim()).map_err(|err| {
+                            refusal(
+                                "PermissionDenied",
+                                format!(
+                                    "Public NIP-34 {} URL `{raw_url}` is invalid: {err}",
+                                    tag[0]
+                                ),
+                            )
+                        })?;
+                        let host = parsed.host().ok_or_else(|| {
+                            refusal(
+                                "PermissionDenied",
+                                format!("Public NIP-34 {} URL `{raw_url}` has no host", tag[0]),
+                            )
+                        })?;
+                        if parsed.scheme() != "https"
+                            || !hkask_types::net_guard::is_public_host(host)
+                        {
+                            return Err(refusal(
+                                "PermissionDenied",
+                                format!(
+                                    "Public git-nostr event refused non-public {} URL `{raw_url}`",
+                                    tag[0]
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("visibility must be `private` or `public`, got `{other}`"),
+            ));
+        }
+    }
+    Ok(NostrSignOperation::Nip34Git(payload.clone()))
+}
+
 /// Admit a NIP-01 `kind: 0` profile metadata sign request.
 pub(crate) fn admit_profile(
     grant: Option<&str>,
@@ -995,6 +1121,14 @@ fn sign_operation_with_key(
             hkask_nostr_signer::sign_highlight(&key, hl.created_at, &hl.quoted_text, &draft)
                 .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?
         }
+        NostrSignOperation::Nip34Git(git) => hkask_nostr_signer::sign_nip34_git(
+            &key,
+            git.kind,
+            git.created_at,
+            git.tags.clone(),
+            &git.content,
+        )
+        .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
         NostrSignOperation::List(list) => match list.kind {
             hkask_nostr_signer::RELAY_LIST_KIND => {
                 hkask_nostr_signer::sign_relay_list(&key, list.created_at, &list.relay_urls)
@@ -1073,12 +1207,18 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
     // D110, NIP-09 & NIP-02 rulings: `autopublish` NEVER applies to zaps,
     // nutzaps, deletions, or replaceable kind:3 follow list updates.
     let always_prompt_op = matches!(
-        operation,
+        &operation,
         NostrSignOperation::Deletion(_)
             | NostrSignOperation::Follows(_)
             | NostrSignOperation::Article(_)
             | NostrSignOperation::List(_)
             | NostrSignOperation::Profile(_)
+    ) || matches!(
+        &operation,
+        NostrSignOperation::Nip34Git(git)
+            if git.kind != hkask_nostr_signer::GIT_REPO_STATE_KIND
+                || git.visibility_escalation
+                || git.visibility == "public"
     );
     if is_zap_op || always_prompt_op || !autopublish {
         let Some(window) = cx.update(|cx| {
@@ -1305,6 +1445,50 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                     ),
                     [APPROVE_LABEL, DECLINE_LABEL],
                     "the operator did not approve the highlight; nothing was signed",
+                )
+            }
+            NostrSignOperation::Nip34Git(git) => {
+                let kind_label = match git.kind {
+                    hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND => {
+                        "NIP-34 Repository Announcement (kind:30617)"
+                    }
+                    hkask_nostr_signer::GIT_REPO_STATE_KIND => {
+                        "NIP-34 Repository State (kind:30618)"
+                    }
+                    hkask_nostr_signer::GIT_PATCH_KIND => "NIP-34 Patch (kind:1617)",
+                    hkask_nostr_signer::GIT_PULL_REQUEST_KIND => "NIP-34 Pull Request (kind:1618)",
+                    hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND => {
+                        "NIP-34 Pull Request Update (kind:1619)"
+                    }
+                    hkask_nostr_signer::GIT_GRASP_LIST_KIND => {
+                        "NIP-34 User Grasp List (kind:10317)"
+                    }
+                    _ => "NIP-34 Git Event",
+                };
+                let visibility_line = if git.visibility_escalation {
+                    "Visibility: PRIVATE -> PUBLIC ESCALATION"
+                } else if git.visibility == "public" {
+                    "Visibility: PUBLIC"
+                } else {
+                    "Visibility: PRIVATE (local/private relays only)"
+                };
+                let repo_id = git
+                    .tags
+                    .iter()
+                    .find_map(|t| {
+                        (t.len() >= 2 && (t[0] == "d" || t[0] == "a")).then(|| t[1].as_str())
+                    })
+                    .unwrap_or("<unspecified>");
+                (
+                    format!("Sign {kind_label}?"),
+                    format!(
+                        "{visibility_line}\nRepository: {repo_id}\nRelays: {}\nTags: {} | Content bytes: {}",
+                        git.relays.join(", "),
+                        git.tags.len(),
+                        git.content.len()
+                    ),
+                    [APPROVE_LABEL, DECLINE_LABEL],
+                    "the operator did not approve the NIP-34 Git event; nothing was signed",
                 )
             }
             NostrSignOperation::List(list) => match list.kind {
@@ -1836,8 +2020,73 @@ mod tests {
             | NostrSignOperation::Article(_)
             | NostrSignOperation::List(_)
             | NostrSignOperation::Profile(_)
-            | NostrSignOperation::Highlight(_) => panic!("expected BlossomUpload"),
+            | NostrSignOperation::Highlight(_)
+            | NostrSignOperation::Nip34Git(_) => panic!("expected BlossomUpload"),
         }
+    }
+
+    #[test]
+    fn admit_nip34_git_enforces_private_and_public_leak_gates() {
+        let server = format!("nip34-gate-test-{}", uuid::Uuid::new_v4());
+        let grant = crate::delegation_grants::grant_for_server(
+            &server,
+            &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+        )
+        .expect("mints grant");
+        let public_relays = vec!["wss://relay.ngit.dev".to_string()];
+
+        // Private connection targeting a configured public relay MUST be refused.
+        let private_leak = NostrGitNip34Wire {
+            kind: hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND,
+            created_at: 1_700_000_000,
+            content: String::new(),
+            tags: vec![
+                vec!["d".to_string(), "local-repo".to_string()],
+                vec![
+                    "clone".to_string(),
+                    "http://127.0.0.1:8080/repo.git".to_string(),
+                ],
+            ],
+            visibility: "private".to_string(),
+            relays: vec!["wss://relay.ngit.dev".to_string()],
+            visibility_escalation: false,
+        };
+        assert_eq!(
+            admit_nip34_git(Some(&grant), Some(&private_leak), &public_relays)
+                .unwrap_err()
+                .code,
+            "PermissionDenied"
+        );
+
+        // Public connection carrying a loopback clone URL MUST be refused.
+        let public_loopback = NostrGitNip34Wire {
+            kind: hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND,
+            created_at: 1_700_000_000,
+            content: String::new(),
+            tags: vec![
+                vec!["d".to_string(), "pub-repo".to_string()],
+                vec![
+                    "clone".to_string(),
+                    "http://127.0.0.1:8080/repo.git".to_string(),
+                ],
+            ],
+            visibility: "public".to_string(),
+            relays: vec!["wss://relay.ngit.dev".to_string()],
+            visibility_escalation: false,
+        };
+        assert_eq!(
+            admit_nip34_git(Some(&grant), Some(&public_loopback), &public_relays)
+                .unwrap_err()
+                .code,
+            "PermissionDenied"
+        );
+
+        // Valid Private connection targeting local loopback relay is admitted.
+        let private_ok = NostrGitNip34Wire {
+            relays: vec!["ws://127.0.0.1:7447".to_string()],
+            ..private_leak
+        };
+        assert!(admit_nip34_git(Some(&grant), Some(&private_ok), &public_relays).is_ok());
     }
 
     #[test]

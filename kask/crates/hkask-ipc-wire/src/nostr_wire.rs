@@ -329,6 +329,26 @@ pub struct NostrHighlightWire {
     pub relays: Vec<String>,
 }
 
+/// Wire payload for signing a NIP-34 Git-on-Nostr event (`30617`, `30618`,
+/// `1617`, `1618`, `1619`, or `10317`) in the editor process.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrGitNip34Wire {
+    pub kind: u16,
+    pub created_at: u64,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<Vec<String>>,
+    /// `"private"` or `"public"`.
+    pub visibility: String,
+    #[serde(default)]
+    pub relays: Vec<String>,
+    /// True when transitioning a repository connection from Private to Public
+    /// (always prompts the operator, never bypassed by `autopublish`).
+    #[serde(default)]
+    pub visibility_escalation: bool,
+}
+
 /// One Nostr event as any tool reports it.
 ///
 /// `content` and `tags` are text written by the event's author, not by this

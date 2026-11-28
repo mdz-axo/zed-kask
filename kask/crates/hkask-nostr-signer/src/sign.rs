@@ -75,6 +75,21 @@ pub const ZAP_REQUEST_KIND: u16 = hkask_nostr_core::ZAP_REQUEST_KIND;
 /// NIP-61 Cashu nutzap kind.
 pub const NUTZAP_KIND: u16 = hkask_nostr_core::NUTZAP_KIND;
 
+/// NIP-34 Repository Announcement kind (`30617`).
+pub const GIT_REPO_ANNOUNCEMENT_KIND: u16 = 30_617;
+/// NIP-34 Repository State kind (`30618`).
+pub const GIT_REPO_STATE_KIND: u16 = 30_618;
+/// NIP-34 Patch kind (`1617`).
+pub const GIT_PATCH_KIND: u16 = 1_617;
+/// NIP-34 Pull Request kind (`1618`).
+pub const GIT_PULL_REQUEST_KIND: u16 = 1_618;
+/// NIP-34 Pull Request Update kind (`1619`).
+pub const GIT_PULL_REQUEST_UPDATE_KIND: u16 = 1_619;
+/// NIP-34 User Grasp Server List kind (`10317`).
+pub const GIT_GRASP_LIST_KIND: u16 = 10_317;
+/// NIP-34 recommended upper bound for inline patch content (60 KiB).
+pub const MAX_GIT_PATCH_BYTES: usize = 60 * 1024;
+
 /// Maximum `imeta` attachments signed onto one kind 1 note.
 pub const MAX_IMETA_ATTACHMENTS: usize = 4;
 
@@ -137,6 +152,9 @@ pub enum SignError {
     /// A NIP-51 list (`kind: 10000` / `kind: 10003`) violated its protocol invariants.
     #[error("invalid list payload: {reason}")]
     InvalidList { reason: &'static str },
+    /// A NIP-34 Git-on-Nostr payload violated its protocol invariants.
+    #[error("invalid NIP-34 git payload: {reason}")]
+    InvalidNip34 { reason: &'static str },
     /// The operating system did not supply random bytes for the signature's
     /// auxiliary randomness.
     #[error("the operating system did not supply random bytes")]
@@ -490,6 +508,60 @@ pub fn sign_highlight(
         tags.push(vec!["comment".to_string(), comment.to_string()]);
     }
     sign_verified_parts(key, HIGHLIGHT_KIND, created_at, tags, trimmed)
+}
+
+/// Sign one NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`, `1618`,
+/// `1619`, or `10317`). Refuses any other kind and checks required tags/size
+/// bounds before touching the signing key.
+pub fn sign_nip34_git(
+    key: &SecretKey,
+    kind: u16,
+    created_at: u64,
+    tags: Vec<Vec<String>>,
+    content: &str,
+) -> Result<Event, SignError> {
+    let has_tag = |name: &str| {
+        tags.iter()
+            .any(|t| t.len() >= 2 && t[0] == name && !t[1].trim().is_empty())
+    };
+    match kind {
+        GIT_REPO_ANNOUNCEMENT_KIND => {
+            if !has_tag("d") || !has_tag("clone") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 30617 repo announcement requires non-empty d and clone tags",
+                });
+            }
+        }
+        GIT_REPO_STATE_KIND => {
+            if !has_tag("d") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 30618 repo state requires non-empty d tag",
+                });
+            }
+        }
+        GIT_PATCH_KIND => {
+            if content.trim().is_empty() || content.len() > MAX_GIT_PATCH_BYTES {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1617 patch content must be non-empty and at most 60 KiB",
+                });
+            }
+            if !has_tag("a") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1617 patch requires an a tag referencing the target repository",
+                });
+            }
+        }
+        GIT_PULL_REQUEST_KIND | GIT_PULL_REQUEST_UPDATE_KIND => {
+            if !has_tag("a") || !has_tag("c") || !has_tag("clone") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1618/1619 pull request requires a, c, and clone tags",
+                });
+            }
+        }
+        GIT_GRASP_LIST_KIND => {}
+        other => return Err(SignError::KindNotAllowed { kind: other }),
+    }
+    sign_verified_parts(key, kind, created_at, tags, content)
 }
 
 /// Sign one untagged event with `key` and return it verified.
@@ -1788,6 +1860,42 @@ mod tests {
                 Err(SignError::InvalidHighlight { .. })
             ));
         }
+    }
+
+    #[test]
+    fn sign_nip34_git_signs_valid_kinds_and_rejects_disallowed_or_oversized() {
+        let key = SecretKey::from_bytes(&[19u8; 32]).expect("valid test key");
+        let announcement = sign_nip34_git(
+            &key,
+            GIT_REPO_ANNOUNCEMENT_KIND,
+            1_700_000_000,
+            vec![
+                vec!["d".to_string(), "zed-kask".to_string()],
+                vec![
+                    "clone".to_string(),
+                    "https://github.com/org/zed-kask.git".to_string(),
+                ],
+            ],
+            "",
+        )
+        .expect("30617 signs");
+        assert_eq!(announcement.kind(), GIT_REPO_ANNOUNCEMENT_KIND);
+        Event::from_json(&announcement.to_json()).expect("30617 verifies");
+
+        assert!(matches!(
+            sign_nip34_git(&key, 4, 1_700_000_000, vec![], "dm"),
+            Err(SignError::KindNotAllowed { kind: 4 })
+        ));
+        assert!(matches!(
+            sign_nip34_git(
+                &key,
+                GIT_PATCH_KIND,
+                1_700_000_000,
+                vec![vec!["a".to_string(), "30617:abc:repo".to_string()]],
+                &"x".repeat(MAX_GIT_PATCH_BYTES + 1),
+            ),
+            Err(SignError::InvalidNip34 { .. })
+        ));
     }
 
     #[test]

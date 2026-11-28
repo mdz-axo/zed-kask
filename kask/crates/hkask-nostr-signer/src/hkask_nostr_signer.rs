@@ -20,13 +20,15 @@ pub use nip49::{
 pub use secret::{NsecError, SecretKey};
 pub use sign::{
     ARTICLE_KIND, ArticleDraft, BLOSSOM_AUTH_KIND, BOOKMARK_LIST_KIND, COMMENT_KIND, DELETION_KIND,
-    DM_RELAYS_KIND, FOLLOWS_KIND, GENERIC_REPOST_KIND, HIGHLIGHT_KIND, HighlightDraft,
-    ImetaAttachment, MAX_ARTICLE_CHARS, MAX_BLOSSOM_SERVERS, MAX_DELETION_TARGETS, MAX_FOLLOWS,
+    DM_RELAYS_KIND, FOLLOWS_KIND, GENERIC_REPOST_KIND, GIT_GRASP_LIST_KIND, GIT_PATCH_KIND,
+    GIT_PULL_REQUEST_KIND, GIT_PULL_REQUEST_UPDATE_KIND, GIT_REPO_ANNOUNCEMENT_KIND,
+    GIT_REPO_STATE_KIND, HIGHLIGHT_KIND, HighlightDraft, ImetaAttachment, MAX_ARTICLE_CHARS,
+    MAX_BLOSSOM_SERVERS, MAX_DELETION_TARGETS, MAX_FOLLOWS, MAX_GIT_PATCH_BYTES,
     MAX_IMETA_ATTACHMENTS, MAX_LIST_ITEMS, MUTE_LIST_KIND, NOTE_KIND, NUTZAP_INFO_KIND,
     NUTZAP_KIND, PROFILE_KIND, ProfileMetadata, QuoteTarget, REACTION_KIND, RELAY_LIST_KIND,
     REPOST_KIND, ReplyTarget, SignError, ZAP_REQUEST_KIND, sign_article, sign_blossom_upload_auth,
     sign_deletion, sign_dm_relays, sign_event, sign_follows, sign_highlight, sign_list,
-    sign_list_with_preserved, sign_note_with_imeta, sign_note_with_imeta_and_quote,
+    sign_list_with_preserved, sign_nip34_git, sign_note_with_imeta, sign_note_with_imeta_and_quote,
     sign_note_with_imeta_quote_and_pow, sign_nutzap, sign_nutzap_info, sign_profile, sign_reaction,
     sign_relay_list, sign_reply, sign_reply_with_pow, sign_repost, sign_zap_request,
 };

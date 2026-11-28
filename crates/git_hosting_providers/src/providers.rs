@@ -8,6 +8,7 @@ mod gitee;
 mod github;
 mod gitiles;
 mod gitlab;
+mod nostr;
 mod sourcehut;
 mod tangled;
 
@@ -21,5 +22,6 @@ pub use gitee::*;
 pub use github::*;
 pub use gitiles::*;
 pub use gitlab::*;
+pub use nostr::*;
 pub use sourcehut::*;
 pub use tangled::*;
