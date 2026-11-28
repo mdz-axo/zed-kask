@@ -2,15 +2,15 @@
 title: "Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-11-28
-version: "0.1.0"
-status: "Proposed"
+version: "0.2.0"
+status: "Phase 1 Implemented"
 domain: "Nostr / Kata-Kanban integration"
 mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan
 
-> **Lifecycle status note (IS vs. OUGHT):** **Proposed** — awaiting operator `RA-1` decision (`proceed_to_refactor` / `need_more_data` / `defer_or_reject`). Every existing codebase fact below is grounded at its cited `file:line` (**IS**); every new crate, event-kind allowlist entry, MCP tool, board visibility field, UI affordance, and verification command is planned work (**OUGHT — not yet built or run**).
+> **Lifecycle status note (IS vs. OUGHT):** **Phase 1 Implemented** (commits `3180947`, `ac7f932`, `771c514`, `4d76b20`, `51147e4`, `980e172`, `a218ec5`, 2026-11-28; rebuilt & live-verified on PIDs `67654`/`67833`/`67860`). **Phase 2** remains **OUGHT — deferred** until Phase 1 settles in live use.
 
 **Scope.** Review and plan the opt-in Nostr Kanban capability for `zed-kask` using the `refactor-architecture` methodology (`ra-explore` → `ra-deepen` → `ra-audit` → `ra-strangle` preview), anchored on `derived:kanban` (Ohno, 1988; Anderson, 2010 — operator ruling 2026-10-14) and Kanbanstr's de-facto community spec **`NIP-100`** (`kind: 30301` Board, `kind: 30302` Card) composed with **NIP-22** (`kind: 1111` Comments) and **NIP-34** (`kind: 1621`/`1617` Tracker Cards):
 - **Phase 1 (`Strong` recommendation):** Pure, zero-network NIP-100 codec & leak gate (`kask/crates/hkask-kanban-nostr`), editor-gated signing (`hkask-nostr-signer` + `kask_bridge`), relay transport via `hkask-mcp-nostr-client`, local relay admission/replacement pins (`hkask-mcp-nostr-relay`), and opt-in per-board visibility/export/import on `hkask-kata-kanban` + `kanban_panel`.
