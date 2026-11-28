@@ -212,6 +212,9 @@ pub enum InferenceMethod {
     /// Sign a NIP-84 `kind: 9802` highlight event (<https://nostr-nips.com/nip-84>).
     SignNostrHighlight,
 
+    /// Sign a NIP-34 Git-on-Nostr event (`30617`, `30618`, `1617`-`1619`, `10317`).
+    SignNostrGitNip34,
+
     /// Sign a NIP-100 Kanban-on-Nostr event (`kind: 30301` Board or `kind: 30302` Card).
     SignNostrKanban,
 
@@ -376,6 +379,9 @@ pub struct InferenceParams {
     /// NIP-84 `kind: 9802` highlight payload for `InferenceMethod::SignNostrHighlight`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_highlight: Option<crate::nostr_wire::NostrHighlightWire>,
+    /// NIP-34 Git-on-Nostr payload for `InferenceMethod::SignNostrGitNip34`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nostr_git_nip34: Option<crate::nostr_wire::NostrGitNip34Wire>,
     /// NIP-100 Kanban (`30301`/`30302`) payload for `InferenceMethod::SignNostrKanban`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_kanban: Option<crate::nostr_wire::NostrKanbanNip100Wire>,

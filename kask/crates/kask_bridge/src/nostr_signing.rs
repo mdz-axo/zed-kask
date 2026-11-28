@@ -592,7 +592,6 @@ pub(crate) fn admit_highlight(
 
 /// Admit a NIP-34 Git-on-Nostr sign request, enforcing both grant authorization
 /// and the dual-layer Private-vs-Public relay/URL leak gate.
-#[cfg(test)]
 pub(crate) fn admit_nip34_git(
     grant: Option<&str>,
     payload: Option<&NostrGitNip34Wire>,
@@ -1291,10 +1290,22 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         return;
     }
 
-    let (autopublish, configured_npub) = cx.update(|cx| {
+    let (autopublish, configured_npub, configured_public_relays) = cx.update(|cx| {
         let nostr = &KaskSettings::get_global(cx).nostr;
-        (nostr.autopublish, nostr.npub.clone())
+        let mut pub_relays = nostr.git.public_relays.clone();
+        pub_relays.extend(nostr.seed_relays.iter().cloned());
+        (nostr.autopublish, nostr.npub.clone(), pub_relays)
     });
+
+    // Re-check NIP-34 Private-vs-Public leak gate against live editor settings
+    // (including `kask.nostr.git.public_relays` and `kask.nostr.seed_relays`)
+    // before prompting or touching the keychain.
+    if let NostrSignOperation::Nip34Git(git) = &operation
+        && let Err(err) = validate_nip34_git_payload(git, &configured_public_relays)
+    {
+        let _ = reply.send(Err(err));
+        return;
+    }
 
     // D110, NIP-09 & NIP-02 rulings: `autopublish` NEVER applies to zaps,
     // nutzaps, deletions, or replaceable kind:3 follow list updates.

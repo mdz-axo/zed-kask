@@ -213,6 +213,49 @@ pub(crate) fn parse_blossom_status(content: &Value) -> Option<BlossomStatusSumma
     })
 }
 
+/// Parsed summary of `nostr_grasp_status` (strictly local sidecar state).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraspStatusSummary {
+    pub listener: String,
+    pub repo_count: u64,
+    pub total_bytes: u64,
+    pub quota_bytes: u64,
+    pub public_base_url: Option<String>,
+}
+
+pub fn parse_grasp_status(content: &Value) -> Option<GraspStatusSummary> {
+    let listener = content
+        .pointer("/listener/address")
+        .and_then(Value::as_str)
+        .or_else(|| content.pointer("/listener/state").and_then(Value::as_str))
+        .unwrap_or("unknown")
+        .to_string();
+    let repo_count = content
+        .pointer("/store/repo_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total_bytes = content
+        .pointer("/store/total_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let quota_bytes = content
+        .pointer("/store/quota_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let public_base_url = content
+        .get("public_base_url")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    Some(GraspStatusSummary {
+        listener,
+        repo_count,
+        total_bytes,
+        quota_bytes,
+        public_base_url,
+    })
+}
+
 /// Parsed seed-relay probe result from an explicit opt-in `nostr_account` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SeedRelayProbe {

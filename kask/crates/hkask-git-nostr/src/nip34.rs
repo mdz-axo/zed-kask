@@ -51,10 +51,28 @@ pub(crate) fn build_announcement(
         tag.extend(validated_clones);
         tags.push(tag);
     }
-    if !target_relays.is_empty() {
-        let mut tag = Vec::with_capacity(1 + target_relays.len());
+    // For Private announcements, omit ephemeral loopback relays from the signed
+    // `relays` tag (they remain in `target_relays` for local delivery) so
+    // restart-volatile ports are not baked into addressable kind:30617 events.
+    let signed_relays: Vec<String> = target_relays
+        .iter()
+        .filter(|r| {
+            if spec.visibility == ConnectionVisibility::Private {
+                url::Url::parse(r)
+                    .ok()
+                    .and_then(|u| u.host().map(hkask_types::net_guard::is_loopback_host))
+                    .map(|is_lb| !is_lb)
+                    .unwrap_or(true)
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    if !signed_relays.is_empty() {
+        let mut tag = Vec::with_capacity(1 + signed_relays.len());
         tag.push("relays".to_string());
-        tag.extend(target_relays.iter().cloned());
+        tag.extend(signed_relays);
         tags.push(tag);
     }
     if let Some(euc) = non_empty_trimmed(spec.earliest_unique_commit.as_deref()) {

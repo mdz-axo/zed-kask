@@ -984,6 +984,23 @@ impl InferenceIpcClient {
         }
     }
 
+    pub async fn sign_nostr_git_nip34(
+        &self,
+        payload: hkask_ipc_wire::nostr_wire::NostrGitNip34Wire,
+    ) -> Result<serde_json::Value, InferenceError> {
+        let method = InferenceMethod::SignNostrGitNip34;
+        let params = InferenceParams {
+            tool_grant: std::env::var(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV).ok(),
+            nostr_git_nip34: Some(payload),
+            ..Default::default()
+        };
+        let response = self.ipc_roundtrip(&method, params).await?;
+        match response.outcome {
+            InferenceOutcome::NostrSignedEvent { event } => Ok(event),
+            other => Err(unexpected_outcome_error(&method, other)),
+        }
+    }
+
     pub async fn sign_nostr_kanban(
         &self,
         payload: hkask_ipc_wire::nostr_wire::NostrKanbanNip100Wire,
