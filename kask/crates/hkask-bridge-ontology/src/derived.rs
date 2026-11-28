@@ -2606,6 +2606,22 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         ],
         authority: "operator ruling 2026-11-25 (fish-papers study Gate 1 / A1); Karpowicz, arXiv:2506.06382 (2026); Labra & Pfeifer, Building Trust into Agentic Work (2026)",
     },
+    DerivedConcept {
+        term: "repository_identity",
+        aliases: &["nostr repository identity", "nip-34 repository"],
+        identity: "cryptographically signed Nostr addressable identity (NIP-34 kind: 30617) and ref-state/contribution signaling (kinds 30618, 1617-1619, 1621, 1630-1633) decoupled from Git object storage",
+        definition: "The portable, key-anchored identity and collaboration signaling layer of a Git-on-Nostr repository (NIP-34). A repository can move backing hosts or add mirrors while preserving the same nostr:// address. Distinct from repository_object_store: relays carry signed metadata, refs, patches, and pull-request pointers, not Git packfiles.",
+        constituents: &["event", "distributed system", "software"],
+        authority: "operator ruling 2026-11-28 (git-nostr integration); NIP-34 (git stuff)",
+    },
+    DerivedConcept {
+        term: "repository_object_store",
+        aliases: &["git object store", "backing git host"],
+        identity: "the Git packfile and object hosting endpoint (local Grasp sidecar, external Grasp server, GitHub, GitLab, or SSH/HTTPS bare Git host) referenced by a repository_identity",
+        definition: "The physical or network Git server that stores commits, trees, and blobs for a repository. Under NIP-34 (git-nostr.dev), repository_object_store is replaceable and user-selectable (local Grasp, remote Grasp, GitHub, GitLab) without altering repository_identity. The nameable violation: conflating a Nostr event relay or Blossom media sidecar with Git packfile hosting.",
+        constituents: &["software", "distributed system"],
+        authority: "operator ruling 2026-11-28 (git-nostr integration); NIP-34 (git stuff)",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase alphanumeric
 /// characters only, separators and case folded away.
@@ -4510,6 +4526,54 @@ mod tests {
             assert!(
                 concept.authority.contains("operator ruling 2026-11-25"),
                 "{expected_term} must cite the 2026-11-25 operator ruling"
+            );
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to core"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn git_nostr_derived_concepts_resolve_above_core_with_authority() {
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "repository_identity",
+                &[
+                    "repository identity",
+                    "nostr repository identity",
+                    "nip-34 repository",
+                ],
+            ),
+            (
+                "repository_object_store",
+                &[
+                    "repository object store",
+                    "git object store",
+                    "backing git host",
+                ],
+            ),
+        ];
+        for (expected_term, candidates) in cases {
+            for candidate in *candidates {
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung: {resolved:?}"
+                );
+            }
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            assert!(
+                concept.authority.contains("operator ruling 2026-11-28"),
+                "{expected_term} must cite the 2026-11-28 operator ruling"
             );
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);

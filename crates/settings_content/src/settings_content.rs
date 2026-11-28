@@ -1804,6 +1804,62 @@ pub struct KaskNostrSettingsContent {
     /// The local Blossom media sidecar's policy (`"kask.nostr.blossom"`).
     #[serde(default)]
     pub blossom: Option<KaskNostrBlossomSettingsContent>,
+    /// Git-on-Nostr (NIP-34) configuration (`"kask.nostr.git"`).
+    #[serde(default)]
+    pub git: Option<KaskNostrGitSettingsContent>,
+}
+
+/// Visibility mode for a Git-on-Nostr (NIP-34) repository connection.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NostrGitVisibilityContent {
+    /// Publish NIP-34 events strictly to local/private relays; refuse public broadcast.
+    #[default]
+    Private,
+    /// Publish NIP-34 events to configured public Git relays (and archive locally).
+    Public,
+}
+
+/// Default backing Git object host for new Git-on-Nostr connections.
+#[derive(
+    Debug, PartialEq, Eq, Default, Clone, Copy, Serialize, Deserialize, JsonSchema, MergeFrom,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NostrGitBackingHostContent {
+    #[default]
+    LocalGrasp,
+    RemoteGrasp,
+    Github,
+    Gitlab,
+    Custom,
+}
+
+/// Git-on-Nostr (NIP-34) settings (`"kask.nostr.git"`).
+///
+/// Public policy only — zero secrets. Signing always runs in the editor
+/// process through `kask_bridge::nostr_signing`.
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskNostrGitSettingsContent {
+    /// Default visibility for new Git-on-Nostr connections (`"private"` by default).
+    #[serde(default)]
+    pub default_visibility: Option<NostrGitVisibilityContent>,
+    /// Default backing Git object store (`"local_grasp"` by default).
+    #[serde(default)]
+    pub default_backing_host: Option<NostrGitBackingHostContent>,
+    /// Public `wss://` relays used when publishing Public NIP-34 events.
+    #[serde(default)]
+    pub public_relays: Option<Vec<String>>,
+    /// Private relays used for Private NIP-34 connections (in addition to the local loopback relay).
+    #[serde(default)]
+    pub private_relays: Option<Vec<String>>,
+    /// User Grasp server WebSocket URLs (`kind: 10317`).
+    #[serde(default)]
+    pub grasp_servers: Option<Vec<String>>,
+    /// Offer/publish `kind: 30618` repository state updates on push (`false` by default).
+    #[serde(default)]
+    pub announce_state_on_push: Option<bool>,
 }
 
 /// Bitcoin/Lightning network for `kask.wallet.network` (D110).
@@ -2535,11 +2591,11 @@ mod nostr_settings_tests {
     /// expect: `kask.nostr` holds public data only. A Nostr key cannot be
     /// rotated, so no field of this section may ever hold one; a field added
     /// here fails this test and needs a ruling first. `autopublish` was added
-    /// under the operator ruling of 2026-11-13, and `blossom_servers` under
-    /// the operator direction of 2026-11-17 (media upload + `imeta` post).
+    /// under the operator ruling of 2026-11-13, `blossom_servers` under
+    /// 2026-11-17, `use_remote_bunker`/`auto_zap_*` under D110, and `git`
+    /// under the operator ruling of 2026-11-28 (NIP-34 Git-on-Nostr).
     /// pre: the section's generated JSON schema.
-    /// post: its fields are `autopublish`, `blossom_servers`, `npub`, `relay`
-    /// and `seed_relays`.
+    /// post: its fields are strictly the ratified public fields.
     #[test]
     fn nostr_section_has_exactly_its_four_public_fields() {
         let schema = serde_json::to_value(schemars::schema_for!(KaskNostrSettingsContent))
@@ -2554,13 +2610,54 @@ mod nostr_settings_tests {
         assert_eq!(
             fields,
             [
+                "auto_zap_daily_cap_sats",
+                "auto_zap_enabled",
+                "auto_zap_max_sats",
+                "auto_zap_sats",
                 "autopublish",
                 "blossom",
                 "blossom_servers",
+                "git",
                 "npub",
                 "relay",
-                "seed_relays"
+                "seed_relays",
+                "use_remote_bunker",
             ]
+        );
+    }
+
+    #[test]
+    fn nostr_git_settings_round_trip_and_default_private() {
+        let parsed: KaskSettingsContent = serde_json::from_value(serde_json::json!({
+            "nostr": {
+                "git": {
+                    "default_visibility": "private",
+                    "default_backing_host": "local_grasp",
+                    "public_relays": ["wss://relay.ngit.dev"],
+                    "private_relays": ["wss://private.tailnet.ts.net"],
+                    "grasp_servers": ["wss://grasp.example.org"],
+                    "announce_state_on_push": true
+                }
+            }
+        }))
+        .expect("kask.nostr.git parses");
+        let git = parsed
+            .nostr
+            .as_ref()
+            .and_then(|n| n.git.as_ref())
+            .expect("git section present");
+        assert_eq!(
+            git.default_visibility,
+            Some(NostrGitVisibilityContent::Private)
+        );
+        assert_eq!(
+            git.default_backing_host,
+            Some(NostrGitBackingHostContent::LocalGrasp)
+        );
+        assert_eq!(git.announce_state_on_push, Some(true));
+        assert_eq!(
+            NostrGitVisibilityContent::default(),
+            NostrGitVisibilityContent::Private
         );
     }
 

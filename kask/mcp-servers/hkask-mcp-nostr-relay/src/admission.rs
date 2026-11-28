@@ -252,4 +252,27 @@ mod tests {
             recent[0].at
         );
     }
+
+    #[test]
+    fn nip34_git_kinds_are_admitted_for_allowlisted_authors_and_refused_for_strangers() {
+        let allowed = Keys::generate();
+        let stranger = Keys::generate();
+        let gate = Gate::new(BTreeSet::from([allowed.public_key()]));
+        let nip34_kinds: [u16; 11] = [
+            30617, 30618, 1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 10317,
+        ];
+        for raw in nip34_kinds {
+            let kind = Kind::from(raw);
+            assert_eq!(
+                gate.check(&note(&allowed, kind)),
+                Ok(()),
+                "NIP-34 kind {raw} from an allowlisted author must be admitted"
+            );
+            assert_eq!(
+                gate.check(&note(&stranger, kind)),
+                Err(Refusal::AuthorNotAllowed),
+                "NIP-34 kind {raw} from a non-allowlisted author must be refused"
+            );
+        }
+    }
 }

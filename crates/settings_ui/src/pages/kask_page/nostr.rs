@@ -446,6 +446,36 @@ fn blossom_content(
     nostr_content(settings).blossom.get_or_insert_default()
 }
 
+fn git_content(
+    settings: &mut settings::SettingsContent,
+) -> &mut settings::KaskNostrGitSettingsContent {
+    nostr_content(settings).git.get_or_insert_default()
+}
+
+fn parse_backing_host_row(text: &str) -> Option<settings::NostrGitBackingHostContent> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "" | "local_grasp" | "local-grasp" => {
+            Some(settings::NostrGitBackingHostContent::LocalGrasp)
+        }
+        "remote_grasp" | "remote-grasp" => Some(settings::NostrGitBackingHostContent::RemoteGrasp),
+        "github" => Some(settings::NostrGitBackingHostContent::Github),
+        "gitlab" => Some(settings::NostrGitBackingHostContent::Gitlab),
+        "custom" => Some(settings::NostrGitBackingHostContent::Custom),
+        _ => None,
+    }
+}
+
+fn format_backing_host(host: kask_bridge::NostrGitBackingHost) -> String {
+    match host {
+        kask_bridge::NostrGitBackingHost::LocalGrasp => "local_grasp",
+        kask_bridge::NostrGitBackingHost::RemoteGrasp => "remote_grasp",
+        kask_bridge::NostrGitBackingHost::Github => "github",
+        kask_bridge::NostrGitBackingHost::Gitlab => "gitlab",
+        kask_bridge::NostrGitBackingHost::Custom => "custom",
+    }
+    .to_string()
+}
+
 fn parse_max_bytes_row(text: &str) -> Option<u64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -603,6 +633,86 @@ pub(crate) fn render_nostr_page(
         parse_optional_url_row,
         |parsed, settings| {
             blossom_content(settings).public_base_url = Some(parsed);
+        },
+    );
+
+    let git = &nostr.git;
+    let git_public_default_toggle = kask_toggle(
+        "kask-nostr-git-default-public",
+        Some("Default to Public Git-on-Nostr Connections"),
+        Some(
+            "Off (default): new Git-on-Nostr connections are Private — NIP-34 events stay on \
+             your local and private relays and never broadcast to public seed relays. On: new \
+             connections default to Public."
+                .into(),
+        ),
+        git.default_visibility == kask_bridge::NostrGitVisibility::Public,
+        0,
+        |is_public, settings| {
+            git_content(settings).default_visibility = Some(if is_public {
+                settings::NostrGitVisibilityContent::Public
+            } else {
+                settings::NostrGitVisibilityContent::Private
+            });
+        },
+    );
+    let git_backing_host_input = kask_input_field(
+        "kask-nostr-git-backing-host",
+        0,
+        format_backing_host(git.default_backing_host),
+        "local_grasp | remote_grasp | github | gitlab | custom",
+        "Default Backing Git Host",
+        parse_backing_host_row,
+        |parsed, settings| {
+            git_content(settings).default_backing_host = Some(parsed);
+        },
+    );
+    let git_public_relays_input = kask_input_field(
+        "kask-nostr-git-public-relays",
+        0,
+        git.public_relays.join(", "),
+        "wss://relay.ngit.dev, wss://…",
+        "Public Git Relays",
+        parse_list_row,
+        |parsed, settings| {
+            git_content(settings).public_relays = Some(parsed);
+        },
+    );
+    let git_private_relays_input = kask_input_field(
+        "kask-nostr-git-private-relays",
+        0,
+        git.private_relays.join(", "),
+        "wss://private-relay.tailnet.ts.net (local relay is always included)",
+        "Private Git Relays",
+        parse_list_row,
+        |parsed, settings| {
+            git_content(settings).private_relays = Some(parsed);
+        },
+    );
+    let git_grasp_servers_input = kask_input_field(
+        "kask-nostr-git-grasp-servers",
+        0,
+        git.grasp_servers.join(", "),
+        "wss://grasp.example.org, wss://…",
+        "Grasp Servers (NIP-34 kind: 10317)",
+        parse_list_row,
+        |parsed, settings| {
+            git_content(settings).grasp_servers = Some(parsed);
+        },
+    );
+    let git_announce_state_toggle = kask_toggle(
+        "kask-nostr-git-announce-state-on-push",
+        Some("Announce Ref State on Push (kind: 30618)"),
+        Some(
+            "Off (default): pushing updates your Git host without publishing a NIP-34 ref-state \
+             event automatically. On: pushes from Zed offer/publish a signed kind: 30618 state \
+             update according to the connection's Private/Public visibility."
+                .into(),
+        ),
+        git.announce_state_on_push,
+        0,
+        |enabled, settings| {
+            git_content(settings).announce_state_on_push = Some(enabled);
         },
     );
 
@@ -823,6 +933,85 @@ pub(crate) fn render_nostr_page(
                 )
                 .child(blossom_public_url_input),
         )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(SettingsSectionHeader::new("Git on Nostr (NIP-34)"))
+                .child(
+                    Label::new(
+                        "Decentralized repository identity, ref state, and patches/PRs over \
+                         NIP-34 while Git objects live on your chosen backing host (local Grasp, \
+                         remote Grasp, GitHub, GitLab, or custom Git remote). All NIP-34 signing \
+                         runs in the editor — no secret key is ever passed to git subprocesses.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                ),
+        )
+        .child(Divider::horizontal())
+        .child(git_public_default_toggle)
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Default Backing Git Host"))
+                .child(
+                    Label::new(
+                        "One of: local_grasp (default), remote_grasp, github, gitlab, or custom.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(git_backing_host_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Public Git Relays"))
+                .child(
+                    Label::new(
+                        "Public wss:// relays used when publishing Public NIP-34 repository \
+                         announcements, ref states, patches, and pull requests.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(git_public_relays_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Private Git Relays"))
+                .child(
+                    Label::new(
+                        "Additional private relays for Private NIP-34 connections (your local \
+                         loopback relay is always included; public seed relays are never used).",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(git_private_relays_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Grasp Servers (NIP-34 kind: 10317)"))
+                .child(
+                    Label::new(
+                        "Preferred Grasp server WebSocket URLs for combined Nostr relay + Git \
+                         object hosting, separated by commas.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(git_grasp_servers_input),
+        )
+        .child(Divider::horizontal())
+        .child(git_announce_state_toggle)
         .into_any_element()
 }
 
@@ -1035,5 +1224,55 @@ mod tests {
         assert_eq!(relay.allowed_authors, Some(vec!["npub1a".to_string()]));
         assert_eq!(relay.port, Some(7447));
         assert_eq!(relay.sync_relays, None);
+    }
+
+    #[test]
+    fn git_backing_host_row_parser_and_settings_writer_round_trip() {
+        assert_eq!(
+            parse_backing_host_row(""),
+            Some(settings::NostrGitBackingHostContent::LocalGrasp)
+        );
+        assert_eq!(
+            parse_backing_host_row("local_grasp"),
+            Some(settings::NostrGitBackingHostContent::LocalGrasp)
+        );
+        assert_eq!(
+            parse_backing_host_row("remote-grasp"),
+            Some(settings::NostrGitBackingHostContent::RemoteGrasp)
+        );
+        assert_eq!(
+            parse_backing_host_row("GitHub"),
+            Some(settings::NostrGitBackingHostContent::Github)
+        );
+        assert_eq!(
+            parse_backing_host_row("gitlab"),
+            Some(settings::NostrGitBackingHostContent::Gitlab)
+        );
+        assert_eq!(
+            parse_backing_host_row("custom"),
+            Some(settings::NostrGitBackingHostContent::Custom)
+        );
+        assert_eq!(parse_backing_host_row("unknown_host"), None);
+
+        let mut settings = settings::SettingsContent::default();
+        git_content(&mut settings).default_visibility =
+            Some(settings::NostrGitVisibilityContent::Private);
+        git_content(&mut settings).default_backing_host =
+            Some(settings::NostrGitBackingHostContent::Github);
+        git_content(&mut settings).announce_state_on_push = Some(true);
+        let git = settings
+            .kask
+            .and_then(|kask| kask.nostr)
+            .and_then(|nostr| nostr.git)
+            .expect("kask.nostr.git written");
+        assert_eq!(
+            git.default_visibility,
+            Some(settings::NostrGitVisibilityContent::Private)
+        );
+        assert_eq!(
+            git.default_backing_host,
+            Some(settings::NostrGitBackingHostContent::Github)
+        );
+        assert_eq!(git.announce_state_on_push, Some(true));
     }
 }

@@ -14,9 +14,10 @@ use settings_content::{
     KaskCondenserSettingsContent, KaskCorpusSettingsContent, KaskCuratorSettingsContent,
     KaskGeneralSettingsContent, KaskMcpSettingsContent, KaskMediaSettingsContent,
     KaskMemorySettingsContent, KaskModelsSettingsContent, KaskNostrBlossomSettingsContent,
-    KaskNostrRelaySettingsContent, KaskNostrSettingsContent, KaskPredictionMarketsSettingsContent,
-    KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent, KaskScenariosSettingsContent,
-    KaskSettingsContent, KaskWalletSettingsContent,
+    KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent, KaskNostrSettingsContent,
+    KaskPredictionMarketsSettingsContent, KaskPrivateInferenceSettingsContent,
+    KaskResearchSettingsContent, KaskScenariosSettingsContent, KaskSettingsContent,
+    KaskWalletSettingsContent, NostrGitBackingHostContent, NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -392,6 +393,9 @@ pub struct KaskNostrSettings {
     /// The local Blossom media sidecar's policy.
     #[serde(default)]
     pub blossom: KaskNostrBlossomSettings,
+    /// Git-on-Nostr (NIP-34) configuration (`kask.nostr.git`).
+    #[serde(default)]
+    pub git: KaskNostrGitSettings,
 }
 
 /// Default per-zap satoshi amount/cap for opt-in auto-zap.
@@ -413,8 +417,68 @@ impl Default for KaskNostrSettings {
             auto_zap_daily_cap_sats: DEFAULT_NOSTR_AUTO_ZAP_DAILY_CAP_SATS,
             relay: KaskNostrRelaySettings::default(),
             blossom: KaskNostrBlossomSettings::default(),
+            git: KaskNostrGitSettings::default(),
         }
     }
+}
+
+/// Visibility mode for Git-on-Nostr (NIP-34) repository connections.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NostrGitVisibility {
+    #[default]
+    Private,
+    Public,
+}
+
+impl From<NostrGitVisibilityContent> for NostrGitVisibility {
+    fn from(value: NostrGitVisibilityContent) -> Self {
+        match value {
+            NostrGitVisibilityContent::Private => Self::Private,
+            NostrGitVisibilityContent::Public => Self::Public,
+        }
+    }
+}
+
+/// Default backing Git object store for Git-on-Nostr connections.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NostrGitBackingHost {
+    #[default]
+    LocalGrasp,
+    RemoteGrasp,
+    Github,
+    Gitlab,
+    Custom,
+}
+
+impl From<NostrGitBackingHostContent> for NostrGitBackingHost {
+    fn from(value: NostrGitBackingHostContent) -> Self {
+        match value {
+            NostrGitBackingHostContent::LocalGrasp => Self::LocalGrasp,
+            NostrGitBackingHostContent::RemoteGrasp => Self::RemoteGrasp,
+            NostrGitBackingHostContent::Github => Self::Github,
+            NostrGitBackingHostContent::Gitlab => Self::Gitlab,
+            NostrGitBackingHostContent::Custom => Self::Custom,
+        }
+    }
+}
+
+/// Resolved Git-on-Nostr (NIP-34) settings (`kask.nostr.git`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct KaskNostrGitSettings {
+    #[serde(default)]
+    pub default_visibility: NostrGitVisibility,
+    #[serde(default)]
+    pub default_backing_host: NostrGitBackingHost,
+    #[serde(default)]
+    pub public_relays: Vec<String>,
+    #[serde(default)]
+    pub private_relays: Vec<String>,
+    #[serde(default)]
+    pub grasp_servers: Vec<String>,
+    #[serde(default)]
+    pub announce_state_on_push: bool,
 }
 
 fn default_auto_zap_sats() -> u64 {
@@ -1144,6 +1208,19 @@ impl From<KaskNostrBlossomSettingsContent> for KaskNostrBlossomSettings {
     }
 }
 
+impl From<KaskNostrGitSettingsContent> for KaskNostrGitSettings {
+    fn from(c: KaskNostrGitSettingsContent) -> Self {
+        Self {
+            default_visibility: c.default_visibility.map(Into::into).unwrap_or_default(),
+            default_backing_host: c.default_backing_host.map(Into::into).unwrap_or_default(),
+            public_relays: clean_list(c.public_relays.unwrap_or_default()),
+            private_relays: clean_list(c.private_relays.unwrap_or_default()),
+            grasp_servers: clean_list(c.grasp_servers.unwrap_or_default()),
+            announce_state_on_push: c.announce_state_on_push.unwrap_or(false),
+        }
+    }
+}
+
 impl From<KaskNostrSettingsContent> for KaskNostrSettings {
     fn from(c: KaskNostrSettingsContent) -> Self {
         Self {
@@ -1160,6 +1237,7 @@ impl From<KaskNostrSettingsContent> for KaskNostrSettings {
                 .unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_DAILY_CAP_SATS),
             relay: c.relay.map(Into::into).unwrap_or_default(),
             blossom: c.blossom.map(Into::into).unwrap_or_default(),
+            git: c.git.map(Into::into).unwrap_or_default(),
         }
     }
 }

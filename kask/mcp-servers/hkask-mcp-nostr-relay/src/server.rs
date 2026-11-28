@@ -44,11 +44,14 @@ pub const ACCESS_LIMITS: [&str; 5] = [
 
 /// The NIPs the relay actually implements end to end, stated in its NIP-11
 /// document. 1 (the protocol), 9 and 62 (the store processes an author's own
-/// deletion and vanish requests; see `ACCESS_LIMITS`) and 11 (this document).
+/// deletion and vanish requests; see `ACCESS_LIMITS`), 11 (this document),
+/// and 34 (admits and serves allowlisted authors' NIP-34 Git collaboration
+/// events: repository announcements/state `30617`/`30618`, patches/PRs/issues
+/// `1617`-`1619`/`1621`/`1630`-`1633`, and Grasp lists `10317`).
 /// Not listed: 42 and 70. The engine is built with no NIP-42 mode, so it never
 /// issues an AUTH challenge and no key confers access; a NIP-70 protected
 /// event is refused as unauthenticated, not published.
-pub const SUPPORTED_NIPS: [u16; 4] = [1, 9, 11, 62];
+pub const SUPPORTED_NIPS: [u16; 5] = [1, 9, 11, 34, 62];
 
 /// How the relay's listener ended up at startup.
 #[derive(Debug, Clone)]
