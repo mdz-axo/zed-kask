@@ -24,7 +24,6 @@ pub(crate) mod nostr_composer;
 pub(crate) mod nostr_composer_view;
 pub(crate) mod nostr_dm_view;
 pub(crate) mod nostr_event_model;
-pub use nostr_event_model::{GraspStatusSummary, parse_grasp_status};
 pub(crate) mod nostr_relay_view;
 pub(crate) mod nostr_zap_view;
 
@@ -34,9 +33,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Task, WeakEntity,
     Window, actions,
 };
-use hkask_ipc_wire::nostr_wire::{
-    BLOSSOM_TOOL_NAMES, CLIENT_TOOL_NAMES, GRASP_TOOL_NAMES, RELAY_TOOL_NAMES,
-};
+use hkask_ipc_wire::nostr_wire::{BLOSSOM_TOOL_NAMES, CLIENT_TOOL_NAMES, RELAY_TOOL_NAMES};
 use ui::{Icon, IconName, prelude::*};
 use util::ResultExt as _;
 use workspace::{
@@ -200,7 +197,6 @@ fn all_tool_names() -> Vec<&'static str> {
         .iter()
         .chain(RELAY_TOOL_NAMES)
         .chain(BLOSSOM_TOOL_NAMES)
-        .chain(GRASP_TOOL_NAMES)
         .copied()
         .collect()
 }
@@ -224,13 +220,6 @@ fn steer_system_prompt() -> SharedString {
             TOOL_PREFIXES,
         )],
     );
-    let grasp_tools = hkask_steer::render_grouped_tool_advertisement(
-        GRASP_TOOL_NAMES,
-        &[(
-            "Local Grasp sidecar tools (this machine's Git Smart-HTTP bare-repo store)",
-            TOOL_PREFIXES,
-        )],
-    );
     let prompt = format!(
         "## Nostr Panel — Steer Mode\n\
          You are operating in the Nostr panel's Steer mode. The full MCP tool \
@@ -244,7 +233,6 @@ fn steer_system_prompt() -> SharedString {
          {client_tools}\
          {relay_tools}\
          {blossom_tools}\
-         {grasp_tools}\
          \n\
          Read tools contact relays or local archives only. Writing and signing \
          tools (notes, replies/comments, reactions, reposts, deletions, follows, \
@@ -436,8 +424,8 @@ mod tests {
         let tools = all_tool_names();
         assert_eq!(
             tools.len(),
-            34,
-            "24 client tools, 4 relay tools, 3 Blossom tools, and 3 Grasp tools"
+            31,
+            "24 client tools, 4 relay tools, and 3 Blossom tools"
         );
         for tool in tools {
             assert!(prompt.contains(tool), "the prompt never names `{tool}`");
@@ -478,7 +466,10 @@ mod tests {
             "nostr_publish_article",
             "nostr_publish_deletion",
             "nostr_publish_follows",
+            "nostr_publish_git_announcement",
+            "nostr_publish_git_state",
             "nostr_publish_highlight",
+            "nostr_publish_kanban",
             "nostr_publish_list",
             "nostr_publish_note",
             "nostr_publish_profile",

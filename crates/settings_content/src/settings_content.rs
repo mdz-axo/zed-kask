@@ -1807,24 +1807,6 @@ pub struct KaskNostrSettingsContent {
     /// Git-on-Nostr (NIP-34) configuration (`"kask.nostr.git"`).
     #[serde(default)]
     pub git: Option<KaskNostrGitSettingsContent>,
-    /// The local Grasp Git-Smart-HTTP sidecar's policy (`"kask.nostr.grasp"`).
-    #[serde(default)]
-    pub grasp: Option<KaskNostrGraspSettingsContent>,
-}
-
-/// Policy for the local Grasp Git-Smart-HTTP sidecar (`"kask.nostr.grasp"`).
-///
-/// Mirrors `KaskNostrBlossomSettingsContent` (D109): reuses
-/// `kask.nostr.relay.allowed_authors` (+ `kask.nostr.npub`) as its push
-/// allowlist. Public policy only — zero secrets.
-#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
-pub struct KaskNostrGraspSettingsContent {
-    /// Loopback HTTP port the Grasp sidecar listens on (`0` = free port at each start).
-    pub port: Option<u16>,
-    /// Maximum total bytes stored in the local bare-repo directory (default 10 GiB; `0` = unlimited).
-    pub max_bytes: Option<u64>,
-    /// Optional public `https://` base URL when fronted by a reverse proxy or Tailscale Funnel.
-    pub public_base_url: Option<String>,
 }
 
 /// Visibility mode for a Git-on-Nostr (NIP-34) repository connection.
@@ -1847,10 +1829,9 @@ pub enum NostrGitVisibilityContent {
 #[serde(rename_all = "snake_case")]
 pub enum NostrGitBackingHostContent {
     #[default]
-    LocalGrasp,
-    RemoteGrasp,
     Github,
     Gitlab,
+    RemoteGrasp,
     Custom,
 }
 
@@ -1863,7 +1844,7 @@ pub struct KaskNostrGitSettingsContent {
     /// Default visibility for new Git-on-Nostr connections (`"private"` by default).
     #[serde(default)]
     pub default_visibility: Option<NostrGitVisibilityContent>,
-    /// Default backing Git object store (`"local_grasp"` by default).
+    /// Default backing Git object store (`"github"` by default).
     #[serde(default)]
     pub default_backing_host: Option<NostrGitBackingHostContent>,
     /// Public `wss://` relays used when publishing Public NIP-34 events.
@@ -2386,7 +2367,6 @@ pub const DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &[
     "nostr-relay",
     "nostr-client",
     "nostr-blossom",
-    "nostr-grasp",
     "wallet",
 ];
 
@@ -2637,7 +2617,6 @@ mod nostr_settings_tests {
                 "blossom",
                 "blossom_servers",
                 "git",
-                "grasp",
                 "npub",
                 "relay",
                 "seed_relays",
@@ -2652,7 +2631,7 @@ mod nostr_settings_tests {
             "nostr": {
                 "git": {
                     "default_visibility": "private",
-                    "default_backing_host": "local_grasp",
+                    "default_backing_host": "github",
                     "public_relays": ["wss://relay.ngit.dev"],
                     "private_relays": ["wss://private.tailnet.ts.net"],
                     "grasp_servers": ["wss://grasp.example.org"],
@@ -2672,12 +2651,16 @@ mod nostr_settings_tests {
         );
         assert_eq!(
             git.default_backing_host,
-            Some(NostrGitBackingHostContent::LocalGrasp)
+            Some(NostrGitBackingHostContent::Github)
         );
         assert_eq!(git.announce_state_on_push, Some(true));
         assert_eq!(
             NostrGitVisibilityContent::default(),
             NostrGitVisibilityContent::Private
+        );
+        assert_eq!(
+            NostrGitBackingHostContent::default(),
+            NostrGitBackingHostContent::Github
         );
     }
 

@@ -328,7 +328,6 @@ members = [
     "kask/mcp-servers/hkask-mcp-nostr-relay",
     "kask/mcp-servers/hkask-mcp-nostr-client",
     "kask/mcp-servers/hkask-mcp-nostr-blossom",
-    "kask/mcp-servers/hkask-mcp-nostr-grasp",
     "kask/mcp-servers/hkask-mcp-wallet",
 ]
 default-members = ["crates/zed"]

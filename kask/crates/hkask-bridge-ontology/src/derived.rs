@@ -2617,8 +2617,8 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
     DerivedConcept {
         term: "repository_object_store",
         aliases: &["git object store", "backing git host"],
-        identity: "the Git packfile and object hosting endpoint (local Grasp sidecar, external Grasp server, GitHub, GitLab, or SSH/HTTPS bare Git host) referenced by a repository_identity",
-        definition: "The physical or network Git server that stores commits, trees, and blobs for a repository. Under NIP-34 (git-nostr.dev), repository_object_store is replaceable and user-selectable (local Grasp, remote Grasp, GitHub, GitLab) without altering repository_identity. The nameable violation: conflating a Nostr event relay or Blossom media sidecar with Git packfile hosting.",
+        identity: "the Git packfile and object hosting endpoint (GitHub, GitLab, external Grasp server, or SSH/HTTPS bare Git host) referenced by a repository_identity",
+        definition: "The physical or network Git server that stores commits, trees, and blobs for a repository. Under NIP-34 (git-nostr.dev), repository_object_store is replaceable and user-selectable (GitHub, GitLab, remote Grasp, or custom Git host) without altering repository_identity. The nameable violation: conflating a Nostr event relay or Blossom media sidecar with Git packfile hosting.",
         constituents: &["software", "distributed system"],
         authority: "operator ruling 2026-11-28 (git-nostr integration); NIP-34 (git stuff)",
     },

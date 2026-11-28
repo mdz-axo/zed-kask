@@ -10,7 +10,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 # zed-kask Documentation
 
-> **zed-kask** is a minimal-divergence fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process. The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 13 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-460@BUILT_IN_MCP_SERVERS`).
+> **zed-kask** is a minimal-divergence fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process. The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 12 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
 
 **Canonical reference:** [`architecture/zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) describes the composition root and current crate inventory. The authoritative integration surface is [`DIVERGENCE.md`](../../DIVERGENCE.md), which lists current and retired numbered seams (retired numbers are never reused).
 
@@ -18,7 +18,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-11-28):** 73 Markdown documents, one live YAML inventory, and 10 reference PDFs under `fish-papers/`, 84 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number) — under the formal **fewer-than-85** cap (working target 75; cap and target history: operator rulings 2026-09-30 and 2026-10-07, [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) §3; the target is condensation direction, not a gate). `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
+**Corpus size (measured 2026-11-28):** 72 Markdown documents, one live YAML inventory, and 10 reference PDFs under `fish-papers/`, 83 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number) — under the formal **fewer-than-85** cap (working target 75; cap and target history: operator rulings 2026-09-30 and 2026-10-07, [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) §3; the target is condensation direction, not a gate). `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
 
@@ -32,7 +32,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Document | Description |
 | --- | --- |
-| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — numbered D-seam integration authority, composition root, `kask/crates/` inventory, 13 MCP servers, deletion history. |
+| [`zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) | **Canonical architecture** — numbered D-seam integration authority, composition root, `kask/crates/` inventory, 12 MCP servers, deletion history. |
 | [`standardized-artifact-storage.md`](architecture/standardized-artifact-storage.md) | **D28** — canonical path layout for persistent Kask databases (`data_dir`) and visible artifacts (`artifacts_dir`). |
 | [`memory-system-specification.md`](architecture/memory-system-specification.md) | **Memory system specification** — dual-lane `curator.db` + `curator-private.db`, INT8 `vec0` schema, ingestion, recall, consolidation, decay, hygiene, sovereignty, and embedded diagrams. |
 | [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system** — five prompt surfaces (base + four overlays), skill body injection, composition principles, and testing. |
@@ -59,7 +59,6 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | [`reference/mcp-servers/kata-kanban.md`](reference/mcp-servers/kata-kanban.md) | Kata-kanban server — Toyota Kata task boards, NIP-100 export/import, and persistent-until-resolved functional goals (28 tools). |
 | [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research-evidence ingestion, gallery, transcription, educt, media layers, voice, and reading-image fetch (91 tools). |
 | [`reference/mcp-servers/nostr-blossom.md`](reference/mcp-servers/nostr-blossom.md) | Nostr Blossom server — local content-addressed Blossom media sidecar with reference-counted deletes (3 tools). |
-| [`reference/mcp-servers/nostr-grasp.md`](reference/mcp-servers/nostr-grasp.md) | Nostr Grasp server — local loopback Git Smart-HTTP bare-repository sidecar with two-tier push perimeter (3 tools). |
 | [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client server — Nostr reads, editor-signed publish (including NIP-34 Git and NIP-100 Kanban), and Blossom archive/mirror (24 tools). |
 | [`reference/mcp-servers/nostr-relay.md`](reference/mcp-servers/nostr-relay.md) | Nostr Relay server — loopback LMDB event archive for allowlisted authors, NIP-34 admitted (4 tools). |
 | [`reference/mcp-servers/prediction-markets.md`](reference/mcp-servers/prediction-markets.md) | Prediction-markets server — Polymarket/Kalshi calibration, economic data, EQM, and Decisions API MCDA (28 tools). |
@@ -104,7 +103,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 - [x] Internal links target retained documents — zero broken relative links across all 69 Markdown files.
 - [x] Diagram metadata has unique-ID/location registry parity (74 records, tree-verified 2026-11-18).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 line-drift warnings`, `0 ambiguous-name warnings`, `0 @sym mismatches`, 2026-11-18).
-- [x] Document count is 84 in the working tree (measured 2026-11-28: 73 Markdown, 1 live `principle-constraints.yaml`, and 10 reference PDFs under `fish-papers/`), under the fewer-than-85 cap (working target 75).
+- [x] Document count is 83 in the working tree (measured 2026-11-28: 72 Markdown, 1 live `principle-constraints.yaml`, and 10 reference PDFs under `fish-papers/`), under the fewer-than-85 cap (working target 75).
 
 ## See also
 

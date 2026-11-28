@@ -33,7 +33,6 @@ Startup reads four environment variables once via `Config::from_env` (`kask/mcp-
 | `HKASK_NOSTR_CLIENT_SEED_RELAYS` | `kask.nostr.seed_relays` | Comma-joined public `wss://` relays (up to 8 contacted; literal loopback, private, link-local, unspecified, broadcast, or credentialed URLs are refused) |
 | `HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS` | `kask.nostr.blossom_servers` | Comma-joined public `https://` Blossom servers (up to 4 targets for `BUD-02` `PUT /upload`) |
 | `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | `kask.nostr.blossom.public_base_url` | Optional public `https://` URL fronting the local Blossom sidecar |
-| `HKASK_NOSTR_GRASP_PUBLIC_URL` | `kask.nostr.grasp.public_base_url` | Optional public `https://` URL fronting the local Grasp Git-Smart-HTTP sidecar |
 
 By default, relays named inside untrusted events (NIP-65 `kind: 10002` relay lists or NIP-19 relay hints) are surfaced as data and **never contacted**. On `nostr_fetch_events`, callers have three explicit routing extensions — each SSRF-validated against the public `wss://` policy and labeled distinctly in `relays[]` and `relay_scope`:
 - **Opt-in NIP-65 outbox (`use_outbox: true`):** resolves up to 8 public `wss://` write relays from the newest `kind: 10002` per queried author, reuses the open local/seed session without re-handshaking seed relays, labels added relays `role: "outbox"`, and lists them in `outbox_relays_contacted`.
@@ -80,7 +79,6 @@ Dual-axis P5.4 ontology annotation is wired through `hkask_mcp_server::dual_axis
 - [MCP Server Registry](README.md) — fleet catalog and `tool_surface_pin!` summary
 - [Nostr Relay MCP Server Reference](nostr-relay.md) — loopback event archive (`hkask-mcp-nostr-relay`)
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
-- [Nostr Grasp MCP Server Reference](nostr-grasp.md) — local Grasp Git Smart-HTTP sidecar (`hkask-mcp-nostr-grasp`)
 - [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr` settings, NIP-49 keychain slots, and `host/sign_nostr_note` delegation
 - [Curator Nostr Client Design](../../research/curator-nostr-client-design-2026-11-11.md) — threat model and D106 design record
 

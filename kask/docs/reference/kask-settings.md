@@ -326,8 +326,7 @@ file without that prompt.
 | `autopublish` | `bool` | `false` | none | Operator ruling 2026-11-13: off, the editor shows each publication the Curator initiates (text, signing `npub`, target relays) in a window prompt and signs only when the operator chooses `Publish`; on, that step is removed. Read in the editor where the signature is made (`kask_bridge/src/nostr_signing.rs`), before any keychain read, and delivered to no MCP server (`nostr_autopublish_reaches_no_mcp_server`, `nostr_autopublish_resolves_off_unless_written_on`). The sign path and the client's publish tool are built (2026-11-14): `nostr_publish_note` sends the signed note to the local relay and the usable seed relays — the local relay only when none is set — reports each relay's answer, and reads the event back by id |
 | `relay` | `KaskNostrRelaySettings` | `{ port: 0, allowed_authors: [], sync_relays: [] }` | `HKASK_NOSTR_RELAY_*` | Local relay policy (see below). `allowed_authors` is also delivered to `nostr-blossom` as `HKASK_NOSTR_BLOSSOM_AUTHORS` |
 | `blossom` | `KaskNostrBlossomSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_BLOSSOM_*` | Local Blossom media sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
-| `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "local_grasp", public_relays: [], private_relays: [], grasp_servers: [], announce_state_on_push: false }` | none (editor-side) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`local_grasp`, `remote_grasp`, `github`, `gitlab`, `custom`), public/private Git relays, Grasp servers (`kind: 10317`), and opt-in `kind: 30618` ref-state publishing on push |
-| `grasp` | `KaskNostrGraspSettings` | `{ port: 0, max_bytes: 10737418240, public_base_url: "" }` | `HKASK_NOSTR_GRASP_*` | D113 local Grasp Git-Smart-HTTP sidecar policy (`port`, `max_bytes` 10 GiB default / `0` unlimited, optional `https://` `public_base_url` fronting the sidecar) |
+| `git` | `KaskNostrGitSettings` | `{ default_visibility: "private", default_backing_host: "github", public_relays: [], private_relays: [], grasp_servers: [], announce_state_on_push: false }` | none (editor-side) | D112 Git-on-Nostr (NIP-34) policy: Private-by-default connection visibility, selectable backing Git host (`github` default, `gitlab`, `remote_grasp`, `custom`), public/private Git relays, remote Grasp servers (`kind: 10317`), and opt-in `kind: 30618` ref-state publishing on push |
 
 **The key (not a setting).** The same page's Key block takes the `nsec` and
 an encryption password. The editor encrypts the key under the password
@@ -694,10 +693,6 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_NOSTR_BLOSSOM_MAX_BYTES` | nostr-blossom | `nostr.blossom.max_bytes` (always emitted; default 10 GiB; 0 = unlimited) |
 | `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | nostr-blossom, nostr-client | `nostr.blossom.public_base_url` (always emitted) |
 | `HKASK_NOSTR_BLOSSOM_AUTHORS` | nostr-blossom | `nostr.relay.allowed_authors` (+ `nostr.npub` when valid), comma-joined (always emitted) |
-| `HKASK_NOSTR_GRASP_PORT` | nostr-grasp | `nostr.grasp.port` (always emitted; 0 = a free port at each start) |
-| `HKASK_NOSTR_GRASP_MAX_BYTES` | nostr-grasp | `nostr.grasp.max_bytes` (always emitted; default 10 GiB; 0 = unlimited) |
-| `HKASK_NOSTR_GRASP_PUBLIC_URL` | nostr-grasp, nostr-client | `nostr.grasp.public_base_url` (always emitted) |
-| `HKASK_NOSTR_GRASP_AUTHORS` | nostr-grasp | `nostr.relay.allowed_authors` (+ `nostr.npub` when valid), comma-joined (always emitted) |
 | `HKASK_DEFAULT_MODEL` | all | `models.default_model` |
 | `HKASK_EMBEDDING_MODEL` | all | `models.embedding_model` / `corpus.embedding_model` |
 | `HKASK_CLASSIFIER_MODEL` | all | `models.classifier_model` |

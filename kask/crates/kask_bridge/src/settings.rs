@@ -14,11 +14,10 @@ use settings_content::{
     KaskCondenserSettingsContent, KaskCorpusSettingsContent, KaskCuratorSettingsContent,
     KaskGeneralSettingsContent, KaskMcpSettingsContent, KaskMediaSettingsContent,
     KaskMemorySettingsContent, KaskModelsSettingsContent, KaskNostrBlossomSettingsContent,
-    KaskNostrGitSettingsContent, KaskNostrGraspSettingsContent, KaskNostrRelaySettingsContent,
-    KaskNostrSettingsContent, KaskPredictionMarketsSettingsContent,
-    KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent, KaskScenariosSettingsContent,
-    KaskSettingsContent, KaskWalletSettingsContent, NostrGitBackingHostContent,
-    NostrGitVisibilityContent,
+    KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent, KaskNostrSettingsContent,
+    KaskPredictionMarketsSettingsContent, KaskPrivateInferenceSettingsContent,
+    KaskResearchSettingsContent, KaskScenariosSettingsContent, KaskSettingsContent,
+    KaskWalletSettingsContent, NostrGitBackingHostContent, NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -397,9 +396,6 @@ pub struct KaskNostrSettings {
     /// Git-on-Nostr (NIP-34) configuration (`kask.nostr.git`).
     #[serde(default)]
     pub git: KaskNostrGitSettings,
-    /// The local Grasp Git-Smart-HTTP sidecar's policy (`kask.nostr.grasp`).
-    #[serde(default)]
-    pub grasp: KaskNostrGraspSettings,
 }
 
 /// Default per-zap satoshi amount/cap for opt-in auto-zap.
@@ -422,31 +418,6 @@ impl Default for KaskNostrSettings {
             relay: KaskNostrRelaySettings::default(),
             blossom: KaskNostrBlossomSettings::default(),
             git: KaskNostrGitSettings::default(),
-            grasp: KaskNostrGraspSettings::default(),
-        }
-    }
-}
-
-/// Default local Grasp bare-repository disk quota: 10 GiB.
-pub const DEFAULT_NOSTR_GRASP_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
-
-/// Policy for the local Grasp Git-Smart-HTTP sidecar (`kask.nostr.grasp`).
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct KaskNostrGraspSettings {
-    /// Loopback HTTP port (`0` = free port picked at each start).
-    pub port: u16,
-    /// Maximum total bytes stored in the local bare-repo directory (`0` = unlimited).
-    pub max_bytes: u64,
-    /// Optional public `https://` base URL fronting the sidecar.
-    pub public_base_url: String,
-}
-
-impl Default for KaskNostrGraspSettings {
-    fn default() -> Self {
-        Self {
-            port: 0,
-            max_bytes: DEFAULT_NOSTR_GRASP_MAX_BYTES,
-            public_base_url: String::new(),
         }
     }
 }
@@ -474,20 +445,18 @@ impl From<NostrGitVisibilityContent> for NostrGitVisibility {
 #[serde(rename_all = "snake_case")]
 pub enum NostrGitBackingHost {
     #[default]
-    LocalGrasp,
-    RemoteGrasp,
     Github,
     Gitlab,
+    RemoteGrasp,
     Custom,
 }
 
 impl From<NostrGitBackingHostContent> for NostrGitBackingHost {
     fn from(value: NostrGitBackingHostContent) -> Self {
         match value {
-            NostrGitBackingHostContent::LocalGrasp => Self::LocalGrasp,
-            NostrGitBackingHostContent::RemoteGrasp => Self::RemoteGrasp,
             NostrGitBackingHostContent::Github => Self::Github,
             NostrGitBackingHostContent::Gitlab => Self::Gitlab,
+            NostrGitBackingHostContent::RemoteGrasp => Self::RemoteGrasp,
             NostrGitBackingHostContent::Custom => Self::Custom,
         }
     }
@@ -999,7 +968,6 @@ impl KaskSettings {
         crate::mcp_env::emit_media_env(&self.media, &mut env);
         crate::mcp_env::emit_nostr_relay_env(&self.nostr.relay, &mut env);
         crate::mcp_env::emit_nostr_blossom_env(&self.nostr, &mut env);
-        crate::mcp_env::emit_nostr_grasp_env(&self.nostr, &mut env);
         crate::mcp_env::emit_nostr_client_env(&self.nostr, &mut env);
         crate::mcp_env::emit_wallet_env(&self.wallet, &mut env);
         crate::mcp_env::emit_models_env(&self.models, &mut env);
@@ -1238,16 +1206,6 @@ impl From<KaskNostrBlossomSettingsContent> for KaskNostrBlossomSettings {
     }
 }
 
-impl From<KaskNostrGraspSettingsContent> for KaskNostrGraspSettings {
-    fn from(c: KaskNostrGraspSettingsContent) -> Self {
-        Self {
-            port: c.port.unwrap_or_default(),
-            max_bytes: c.max_bytes.unwrap_or(DEFAULT_NOSTR_GRASP_MAX_BYTES),
-            public_base_url: c.public_base_url.unwrap_or_default().trim().to_string(),
-        }
-    }
-}
-
 impl From<KaskNostrGitSettingsContent> for KaskNostrGitSettings {
     fn from(c: KaskNostrGitSettingsContent) -> Self {
         Self {
@@ -1278,7 +1236,6 @@ impl From<KaskNostrSettingsContent> for KaskNostrSettings {
             relay: c.relay.map(Into::into).unwrap_or_default(),
             blossom: c.blossom.map(Into::into).unwrap_or_default(),
             git: c.git.map(Into::into).unwrap_or_default(),
-            grasp: c.grasp.map(Into::into).unwrap_or_default(),
         }
     }
 }

@@ -278,32 +278,6 @@ pub(crate) fn emit_nostr_blossom_env(
     );
 }
 
-/// Local Grasp Git-Smart-HTTP sidecar policy (`kask.nostr.grasp`). Mirrors
-/// [`emit_nostr_blossom_env`]: always emitted so the editor's own environment
-/// never supplies defaults, and reuses `relay.allowed_authors` (+ `npub`).
-pub(crate) fn emit_nostr_grasp_env(
-    nostr: &KaskNostrSettings,
-    env: &mut std::collections::HashMap<String, String>,
-) {
-    env.insert(
-        "HKASK_NOSTR_GRASP_PORT".to_string(),
-        nostr.grasp.port.to_string(),
-    );
-    env.insert(
-        "HKASK_NOSTR_GRASP_MAX_BYTES".to_string(),
-        nostr.grasp.max_bytes.to_string(),
-    );
-    env.insert(
-        "HKASK_NOSTR_GRASP_PUBLIC_URL".to_string(),
-        nostr.grasp.public_base_url.clone(),
-    );
-    let mut authors = nostr.relay.allowed_authors.clone();
-    if !nostr.npub.is_empty() && !authors.iter().any(|a| a == &nostr.npub) {
-        authors.push(nostr.npub.clone());
-    }
-    env.insert("HKASK_NOSTR_GRASP_AUTHORS".to_string(), authors.join(","));
-}
-
 pub(crate) fn emit_nostr_client_env(
     nostr: &KaskNostrSettings,
     env: &mut std::collections::HashMap<String, String>,
@@ -435,10 +409,6 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_NOSTR_BLOSSOM_MAX_BYTES",
     "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
     "HKASK_NOSTR_BLOSSOM_AUTHORS",
-    "HKASK_NOSTR_GRASP_PORT",
-    "HKASK_NOSTR_GRASP_MAX_BYTES",
-    "HKASK_NOSTR_GRASP_PUBLIC_URL",
-    "HKASK_NOSTR_GRASP_AUTHORS",
     "HKASK_NOSTR_CLIENT_NPUB",
     "HKASK_NOSTR_CLIENT_SEED_RELAYS",
     "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",

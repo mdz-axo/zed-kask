@@ -31,10 +31,6 @@ pub const NOSTR_CLIENT_SERVER: &str = "nostr-client";
 /// `kask_bridge::mcp_servers::BUILT_IN_MCP_SERVERS`.
 pub const NOSTR_BLOSSOM_SERVER: &str = "nostr-blossom";
 
-/// The Grasp Git-Smart-HTTP sidecar server's id — MUST match its `id` in
-/// `kask_bridge::mcp_servers::BUILT_IN_MCP_SERVERS`.
-pub const NOSTR_GRASP_SERVER: &str = "nostr-grasp";
-
 /// The relay server's tools. Pinned against the server's generated
 /// `TOOL_NAMES` by `wire_tool_names_match_the_generated_list` there.
 pub const RELAY_TOOL_NAMES: &[&str] = &[
@@ -83,12 +79,6 @@ pub const BLOSSOM_TOOL_NAMES: &[&str] = &[
     "nostr_blossom_log",
     "nostr_blossom_status",
 ];
-
-/// The Grasp Git-Smart-HTTP sidecar server's tools. Pinned against the
-/// server's generated `TOOL_NAMES` by `wire_tool_names_match_the_generated_list`
-/// there.
-pub const GRASP_TOOL_NAMES: &[&str] =
-    &["nostr_grasp_list", "nostr_grasp_log", "nostr_grasp_status"];
 
 /// The most content characters a tool returns per event.
 pub const MAX_CONTENT_CHARS: usize = 4_000;
@@ -471,19 +461,6 @@ pub struct LocalRelayAnnouncement {
 /// [`hkask_types::agent_paths::resolve_under_data_dir`].
 pub fn local_blossom_announcement_path() -> PathBuf {
     hkask_types::agent_paths::mcp_server_subdir(NOSTR_BLOSSOM_SERVER, LOCAL_RELAY_ANNOUNCEMENT_FILE)
-}
-
-/// Relative path under `HKASK_DATA_DIR` where `hkask-mcp-nostr-grasp` writes
-/// its active loopback HTTP address on startup.
-pub fn local_grasp_announcement_path() -> PathBuf {
-    hkask_types::agent_paths::mcp_server_subdir(NOSTR_GRASP_SERVER, LOCAL_RELAY_ANNOUNCEMENT_FILE)
-}
-
-/// What the Grasp sidecar writes to [`local_grasp_announcement_path`] on start.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LocalGraspAnnouncement {
-    /// The listener's address, `http://127.0.0.1:<port>`.
-    pub address: String,
 }
 
 /// What the Blossom sidecar writes when its listener is up. The client

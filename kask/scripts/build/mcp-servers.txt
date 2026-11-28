@@ -18,5 +18,4 @@ hkask-mcp-experimentation
 hkask-mcp-nostr-relay
 hkask-mcp-nostr-client
 hkask-mcp-nostr-blossom
-hkask-mcp-nostr-grasp
 hkask-mcp-wallet

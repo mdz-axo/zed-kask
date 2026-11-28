@@ -410,7 +410,6 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_CLIENT_SEED_RELAYS",
             "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
             "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
-            "HKASK_NOSTR_GRASP_PUBLIC_URL",
         ],
     },
     BuiltinMcpServer {
@@ -424,19 +423,6 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_BLOSSOM_MAX_BYTES",
             "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
             "HKASK_NOSTR_BLOSSOM_AUTHORS",
-        ],
-    },
-    BuiltinMcpServer {
-        id: "nostr-grasp",
-        binary: "hkask-mcp-nostr-grasp",
-        description: "Nostr Grasp sidecar — local loopback Git Smart-HTTP server for bare repositories with allowlisted author paths, two-tier push perimeter, and disk quota",
-        credentials: &[],
-        config_env: &[
-            "HKASK_DATA_DIR",
-            "HKASK_NOSTR_GRASP_PORT",
-            "HKASK_NOSTR_GRASP_MAX_BYTES",
-            "HKASK_NOSTR_GRASP_PUBLIC_URL",
-            "HKASK_NOSTR_GRASP_AUTHORS",
         ],
     },
     BuiltinMcpServer {
