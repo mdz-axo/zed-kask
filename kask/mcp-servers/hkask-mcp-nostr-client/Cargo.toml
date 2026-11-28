@@ -29,6 +29,7 @@ hkask-mcp-server = { workspace = true, features = ["http-guard"] }
 # must never depend on hkask-nostr-signer; `pin hkask-mcp-nostr-client
 # hkask-nostr-signer` (plan, "Tested commands") checks that.
 hkask-nostr-core.workspace = true
+hkask-git-nostr.workspace = true
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }

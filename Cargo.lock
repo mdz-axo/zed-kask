@@ -8690,6 +8690,7 @@ dependencies = [
  "futures 0.3.34",
  "hex",
  "hkask-bridge-ontology",
+ "hkask-git-nostr",
  "hkask-inference",
  "hkask-ipc-wire",
  "hkask-mcp-nostr-relay",

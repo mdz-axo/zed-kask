@@ -54,8 +54,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         crate::server::NostrClientServer::nostr_client_router(),
         "nostr_client_router",
-        22,
-        tool_surface_is_exactly_22_registered_tools,
+        24,
+        tool_surface_is_exactly_24_registered_tools,
     );
 
     /// The panel names this server's tools from `hkask-types` so it need not
@@ -89,7 +89,7 @@ mod tool_surface_tests {
     #[test]
     fn live_router_schemas_are_strict_for_all_registered_tools() {
         let tools = crate::server::NostrClientServer::nostr_client_router().list_all();
-        assert_eq!(tools.len(), 22);
+        assert_eq!(tools.len(), 24);
         for tool in tools {
             let schema =
                 serde_json::to_value(&tool.input_schema).expect("router schema serializes");
@@ -121,6 +121,8 @@ mod tool_surface_tests {
             "nostr_publish_article",
             "nostr_publish_deletion",
             "nostr_publish_follows",
+            "nostr_publish_git_announcement",
+            "nostr_publish_git_state",
             "nostr_publish_highlight",
             "nostr_publish_kanban",
             "nostr_publish_list",

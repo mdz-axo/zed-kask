@@ -593,6 +593,58 @@ pub struct PublishListRequest {
     pub preserved_content: Option<String>,
 }
 
+/// Request for `nostr_publish_git_announcement`: publish a NIP-34 `kind: 30617`
+/// repository announcement. Defaults to `private` visibility (local relay only,
+/// never broadcast to public seed relays).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitAnnouncementRequest {
+    /// Repository identifier (`d` tag, e.g. `"zed-kask"`).
+    pub repo_id: String,
+    /// Connection visibility: `"private"` (default — local relay only) or `"public"`.
+    pub visibility: Option<String>,
+    /// Optional human-readable project name (`name` tag).
+    pub name: Option<String>,
+    /// Optional brief project description (`description` tag).
+    pub description: Option<String>,
+    /// One or more Git clone URLs (`clone` tag). Public connections require public `https://` URLs.
+    pub clone_urls: Vec<String>,
+    /// Optional browsing URLs (`web` tag).
+    #[serde(default)]
+    pub web_urls: Vec<String>,
+    /// Optional earliest unique commit SHA (`r` tag with `"euc"` marker).
+    pub earliest_unique_commit: Option<String>,
+    /// Optional additional maintainer 64-hex public keys (`maintainers` tag).
+    #[serde(default)]
+    pub maintainers: Vec<String>,
+    /// Optional upstream fork coordinate (`u` tag).
+    pub upstream_fork: Option<String>,
+    /// Optional hashtags (`t` tags).
+    #[serde(default)]
+    pub hashtags: Vec<String>,
+    /// True when escalating a repository from Private to Public.
+    #[serde(default)]
+    pub visibility_escalation: bool,
+}
+
+/// Request for `nostr_publish_git_state`: publish a NIP-34 `kind: 30618`
+/// repository branch/tag ref-state event. Defaults to `private` visibility.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitStateRequest {
+    /// Repository identifier (`d` tag).
+    pub repo_id: String,
+    /// Connection visibility: `"private"` (default — local relay only) or `"public"`.
+    pub visibility: Option<String>,
+    /// Branch/tag tips as `[ref_name, commit_sha]` pairs (e.g. `["refs/heads/main", "<40-hex>"]`).
+    pub refs: Vec<[String; 2]>,
+    /// Optional HEAD branch name (e.g. `"main"` -> `ref: refs/heads/main`).
+    pub head_branch: Option<String>,
+    /// True when escalating a repository from Private to Public.
+    #[serde(default)]
+    pub visibility_escalation: bool,
+}
+
 /// Request for `nostr_publish_kanban` (Kanbanstr NIP-100 `kind: 30301` Board or `kind: 30302` Card).
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -656,6 +708,21 @@ impl NostrClientServer {
         E: std::fmt::Display,
     {
         let session = self.open_session().await?;
+        self.publish_signed_event_in_session(session, label, sign)
+            .await
+    }
+
+    async fn publish_signed_event_in_session<F, Fut, E>(
+        &self,
+        session: Session,
+        label: &str,
+        sign: F,
+    ) -> Result<Value, McpToolError>
+    where
+        F: FnOnce(InferenceIpcClient, u64, Vec<String>) -> Fut,
+        Fut: std::future::Future<Output = Result<Value, E>>,
+        E: std::fmt::Display,
+    {
         let targets = session.connected_target_addresses();
         if targets.is_empty() {
             return Err(McpToolError::unavailable(format!(
@@ -708,6 +775,22 @@ impl NostrClientServer {
             "local_relay": session.local_relay_state(),
             "relay_scope": RELAY_SCOPE,
         }))
+    }
+
+    /// Connect strictly to the announced local loopback relay (zero public seed
+    /// relays) — used for Private NIP-34 Git-on-Nostr publications.
+    async fn open_local_only_session(&self) -> Result<Session, McpToolError> {
+        let mut local_cfg = (*self.config).clone();
+        local_cfg.seed_relays.clear();
+        let session = Session::open(&local_cfg, BUILD_ADDRESS_POLICY).await;
+        if session.has_targets() {
+            Ok(session)
+        } else {
+            Err(McpToolError::failed_precondition(
+                "private git-nostr publish requires the local nostr-relay server to be running \
+                 (no listener announced); private events are never sent to public seed relays",
+            ))
+        }
     }
 
     /// Connect to the relays this server reads from. With none to ask, the
@@ -2723,6 +2806,184 @@ impl NostrClientServer {
                 })
                 .await
             })
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a NIP-34 kind 30617 Git repository announcement. Defaults to visibility='private' (publishes strictly to the local loopback relay, never public seed relays). Public announcements enforce public https:// clone/web URLs and always require explicit native editor approval (never bypassed by kask.nostr.autopublish)."
+    )]
+    pub async fn nostr_publish_git_announcement(
+        &self,
+        Parameters(request): Parameters<PublishGitAnnouncementRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_git_announcement", async {
+            let visibility_str = request
+                .visibility
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("private")
+                .to_ascii_lowercase();
+            let visibility = match visibility_str.as_str() {
+                "private" => hkask_git_nostr::ConnectionVisibility::Private,
+                "public" => hkask_git_nostr::ConnectionVisibility::Public,
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "visibility must be `private` or `public`, got `{other}`"
+                    )));
+                }
+            };
+            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                self.open_local_only_session().await?
+            } else {
+                self.open_session().await?
+            };
+            let targets = session.connected_target_addresses();
+            let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                hkask_git_nostr::GitNostrConfig {
+                    local_relay_url: targets.first().cloned(),
+                    public_relays: self.config.seed_relays.clone(),
+                    private_relays: Vec::new(),
+                }
+            } else {
+                let public_targets: Vec<String> = targets
+                    .iter()
+                    .filter(|r| r.starts_with("wss://"))
+                    .cloned()
+                    .collect();
+                hkask_git_nostr::GitNostrConfig {
+                    local_relay_url: targets
+                        .iter()
+                        .find(|r| r.starts_with("ws://127.0.0.1:"))
+                        .cloned(),
+                    public_relays: public_targets,
+                    private_relays: Vec::new(),
+                }
+            };
+            let unsigned = hkask_git_nostr::build_repo_announcement(
+                hkask_git_nostr::RepoAnnouncementInput {
+                    repo_id: request.repo_id,
+                    visibility,
+                    name: request.name,
+                    description: request.description,
+                    clone_urls: request.clone_urls,
+                    web_urls: request.web_urls,
+                    relays_override: Vec::new(),
+                    earliest_unique_commit: request.earliest_unique_commit,
+                    maintainers: request.maintainers,
+                    upstream_fork: request.upstream_fork,
+                    hashtags: request.hashtags,
+                },
+                &cfg,
+            )
+            .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
+
+            let escalation = request.visibility_escalation;
+            self.publish_signed_event_in_session(
+                session,
+                "git announcement",
+                |ipc, now_secs, _| async move {
+                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
+                        kind: unsigned.kind,
+                        created_at: now_secs,
+                        content: unsigned.content,
+                        tags: unsigned.tags,
+                        visibility: visibility_str,
+                        relays: unsigned.target_relays,
+                        visibility_escalation: escalation,
+                    })
+                    .await
+                },
+            )
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a NIP-34 kind 30618 Git repository ref-state event (branch/tag commit tips and HEAD). Defaults to visibility='private' (local loopback relay only, never public seed relays). Signed inside the editor process via SignNostrGitNip34."
+    )]
+    pub async fn nostr_publish_git_state(
+        &self,
+        Parameters(request): Parameters<PublishGitStateRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_git_state", async {
+            let visibility_str = request
+                .visibility
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("private")
+                .to_ascii_lowercase();
+            let visibility = match visibility_str.as_str() {
+                "private" => hkask_git_nostr::ConnectionVisibility::Private,
+                "public" => hkask_git_nostr::ConnectionVisibility::Public,
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "visibility must be `private` or `public`, got `{other}`"
+                    )));
+                }
+            };
+            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                self.open_local_only_session().await?
+            } else {
+                self.open_session().await?
+            };
+            let targets = session.connected_target_addresses();
+            let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                hkask_git_nostr::GitNostrConfig {
+                    local_relay_url: targets.first().cloned(),
+                    public_relays: self.config.seed_relays.clone(),
+                    private_relays: Vec::new(),
+                }
+            } else {
+                let public_targets: Vec<String> = targets
+                    .iter()
+                    .filter(|r| r.starts_with("wss://"))
+                    .cloned()
+                    .collect();
+                hkask_git_nostr::GitNostrConfig {
+                    local_relay_url: targets
+                        .iter()
+                        .find(|r| r.starts_with("ws://127.0.0.1:"))
+                        .cloned(),
+                    public_relays: public_targets,
+                    private_relays: Vec::new(),
+                }
+            };
+            let refs: Vec<(String, String)> =
+                request.refs.into_iter().map(|[r, c]| (r, c)).collect();
+            let unsigned = hkask_git_nostr::build_repo_state(
+                hkask_git_nostr::RepoStateInput {
+                    repo_id: request.repo_id,
+                    visibility,
+                    refs,
+                    head_branch: request.head_branch,
+                    relays_override: Vec::new(),
+                },
+                &cfg,
+            )
+            .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
+
+            let escalation = request.visibility_escalation;
+            self.publish_signed_event_in_session(
+                session,
+                "git state",
+                |ipc, now_secs, _| async move {
+                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
+                        kind: unsigned.kind,
+                        created_at: now_secs,
+                        content: unsigned.content,
+                        tags: unsigned.tags,
+                        visibility: visibility_str,
+                        relays: unsigned.target_relays,
+                        visibility_escalation: escalation,
+                    })
+                    .await
+                },
+            )
             .await
         })
         .await

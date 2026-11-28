@@ -62,6 +62,8 @@ pub const CLIENT_TOOL_NAMES: &[&str] = &[
     "nostr_publish_article",
     "nostr_publish_deletion",
     "nostr_publish_follows",
+    "nostr_publish_git_announcement",
+    "nostr_publish_git_state",
     "nostr_publish_highlight",
     "nostr_publish_kanban",
     "nostr_publish_list",
