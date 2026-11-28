@@ -1,7 +1,7 @@
 ---
 title: "Nostr Relay MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-11-28
 version: "0.1.0"
 status: "Active"
 domain: "Composition"
@@ -20,7 +20,7 @@ The Nostr relay server (D105) runs an in-process loopback WebSocket relay (`127.
 
 Three internal modules enforce the loopback archive boundary (`kask/mcp-servers/hkask-mcp-nostr-relay/src/hkask_mcp_nostr_relay.rs:9-27`):
 
-1. **HTTP/WebSocket listener (`accept.rs`):** Binds `127.0.0.1` (`port = 0` selects an OS-assigned port unless `kask.nostr.relay.port` fixes one), serves NIP-11 relay metadata (`SUPPORTED_NIPS = [1, 9, 11, 62]`, `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:51@SUPPORTED_NIPS`), and rejects browser-originated requests carrying an `Origin` header before WebSocket upgrade (`kask/mcp-servers/hkask-mcp-nostr-relay/src/accept.rs:197@serve`).[^nip-09][^nip-62]
+1. **HTTP/WebSocket listener (`accept.rs`):** Binds `127.0.0.1` (`port = 0` selects an OS-assigned port unless `kask.nostr.relay.port` fixes one), serves NIP-11 relay metadata (`SUPPORTED_NIPS = [1, 9, 11, 34, 62]`, `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:55@SUPPORTED_NIPS` — including NIP-34 Git collaboration kinds `30617`, `30618`, `1617`–`1619`, `1621`, `1630`–`1633`, and `10317` from allowlisted authors, D112), and rejects browser-originated requests carrying an `Origin` header before WebSocket upgrade (`kask/mcp-servers/hkask-mcp-nostr-relay/src/accept.rs:197@serve`).[^nip-09][^nip-62]
 2. **Single admission rule (`admission.rs`):** Both WebSocket `EVENT` frames and `nostr_relay_sync` pulls pass through the same allowlist and kind gate (`allowed_authors` only; empty allowlist admits nothing; direct-message kinds refused; every decision recorded in a bounded ring buffer).
 3. **Listener announcement (`AnnouncementGuard`):** On bind, writes `mcp/nostr-relay/listener.json` under `HKASK_DATA_DIR` so `hkask-mcp-nostr-client` discovers `ws://127.0.0.1:<port>` without manual configuration, removing the file on shutdown (`kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:129@AnnouncementGuard`, `:598@run`).
 
