@@ -41,8 +41,8 @@ use super::types::{BoardFault, BoardListReport, KanbanError, TaskIndexFault, Tas
 
 use crate::kanban::mermaid::{ParsedBoard, columns_from_parsed};
 use crate::kanban::{
-    Board, ColumnDef, CriterionCitation, Priority, Task, TaskSpec, TaskStatus, Verification,
-    VerificationCriterion,
+    Board, BoardMode, ColumnDef, CriterionCitation, NostrBoardLink, Priority, Task, TaskSpec,
+    TaskStatus, Verification, VerificationCriterion,
 };
 
 /// Core kanban coordination service.
@@ -520,6 +520,61 @@ impl KanbanService {
     ///       within the cap
     /// post: the board h_mem's name is updated in place (same h_mem id, PKO
     ///       procedure anchoring preserved); returns the renamed Board
+    fn require_mutable_board(board: &Board) -> Result<(), KanbanError> {
+        if board.mode == BoardMode::ReadOnlyMirror {
+            return Err(KanbanError::PermissionDenied(format!(
+                "board {} is a read-only Nostr mirror and cannot be mutated locally",
+                board.id
+            )));
+        }
+        Ok(())
+    }
+
+    /// Update a board's Nostr visibility mode and publication/mirror link.
+    ///
+    /// Refuses promoting `"Algedonic review"` or `done_requires_verification`
+    /// boards to `BoardMode::NostrPublic` at the service seam, and bumps the
+    /// monotonic change counter so `kanban_panel` repaints immediately.
+    #[must_use = "result must be used"]
+    pub fn board_set_nostr_link(
+        &self,
+        board_id: BoardId,
+        mode: BoardMode,
+        link: Option<NostrBoardLink>,
+    ) -> Result<Board, KanbanError> {
+        let mut board = self.board_get(board_id)?.ok_or_else(|| {
+            KanbanError::NotFound(NotFound {
+                entity_type: "board".to_string(),
+                id: board_id.to_string(),
+            })
+        })?;
+        if mode == BoardMode::NostrPublic
+            && (board.done_requires_verification
+                || board.name.trim().eq_ignore_ascii_case(ALGEDONIC_BOARD_NAME))
+        {
+            return Err(KanbanError::PermissionDenied(
+                "Algedonic review and verification-gated boards are permanently local-only"
+                    .to_string(),
+            ));
+        }
+        board.mode = mode;
+        board.nostr_publication = link;
+        let value = serde_json::to_value(&board)
+            .map_err(|e| KanbanError::Internal(format!("serialization failed: {e}")))?;
+        let updated = self.store.update_value_atomic::<(), TaskWriteError>(
+            BOARD_ENTITY,
+            &board_id.to_string(),
+            |_| Ok((Some(value), ())),
+        )?;
+        if updated.is_none() {
+            return Err(KanbanError::Internal(format!(
+                "board {board_id} has no h_mem row to update"
+            )));
+        }
+        self.bump_changes(board.owner);
+        Ok(board)
+    }
+
     #[must_use = "result must be used"]
     pub fn board_rename(&self, board_id: BoardId, new_name: &str) -> Result<Board, KanbanError> {
         let new_name = Self::validate_board_name(new_name)?;
@@ -529,7 +584,11 @@ impl KanbanService {
                 id: board_id.to_string(),
             })
         })?;
+        Self::require_mutable_board(&board)?;
         board.name = new_name.to_string();
+        if let Some(ref mut link) = board.nostr_publication {
+            link.dirty = true;
+        }
         let value = serde_json::to_value(&board)
             .map_err(|e| KanbanError::Internal(format!("serialization failed: {e}")))?;
         // Atomic stable-key write — the same h_mem row (ID and confidence
@@ -647,6 +706,9 @@ impl KanbanService {
         owner: WebID,
     ) -> Result<Task, KanbanError> {
         Self::validate_task_title(&spec.title)?;
+        if let Some(board) = self.board_get(board_id)? {
+            Self::require_mutable_board(&board)?;
+        }
         self.validate_goal_citations(&spec.advances, owner)?;
         let task = Task::new(board_id, spec, owner);
         let records = Self::task_h_mems(&task)?;
@@ -847,6 +909,7 @@ impl KanbanService {
             })
         })?;
         let (task, from_status) = self.mutate_task_scanning(task_id, |task, reads| {
+            Self::require_mutable_board(&board)?;
             Self::require_task_actor(task, actor)?;
             // On verification-gated boards, the Done status is a
             // verification outcome, never an ordinary column move.
@@ -970,6 +1033,7 @@ impl KanbanService {
                 id: board_id.to_string(),
             })
         })?;
+        Self::require_mutable_board(&board)?;
         let (mut tasks, faults) = self.board_tasks_with_faults(board_id)?;
         if !faults.is_empty() {
             // Fail closed, the WIP admission's rule: an unreadable indexed

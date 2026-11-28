@@ -2,7 +2,8 @@ use super::service::KanbanService;
 use crate::VerificationCriterion;
 use crate::kanban::mermaid::{export_board_to_mermaid, parse_mermaid_kanban};
 use crate::kanban::{
-    Board, ColumnDef, CriterionCitation, KataExperimentRecord, Task, TaskSpec, TaskStatus,
+    Board, BoardMode, ColumnDef, CriterionCitation, KataExperimentRecord, NostrBoardLink, Task,
+    TaskSpec, TaskStatus,
 };
 use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS};
 use hkask_storage::HMemStore;
@@ -2857,5 +2858,70 @@ fn task_criteria_store_only_their_description_and_older_rows_still_read() -> any
     let listed = svc.task_list(board.id, None)?;
     assert_eq!(listed.tasks.len(), 1);
     assert!(listed.undecodable.is_empty(), "{:?}", listed.undecodable);
+    Ok(())
+}
+
+#[test]
+fn nostr_board_mode_guards_readonly_mirror_and_algedonic_and_marks_rename_dirty()
+-> Result<(), KanbanError> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+
+    // Algedonic review cannot be promoted to NostrPublic.
+    let alg =
+        svc.board_create_with_policy(owner, "Algedonic review", &make_default_columns(), None)?;
+    assert!(matches!(
+        svc.board_set_nostr_link(
+            alg.id,
+            BoardMode::NostrPublic,
+            Some(NostrBoardLink {
+                d_tag: alg.id.to_string(),
+                creator_pubkey_hex: None,
+                relays: vec!["wss://nos.lol".into()],
+                dirty: false,
+                last_synced_at: None,
+            }),
+        ),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+
+    // Normal board promoted to NostrPublic keeps immutable d_tag and marks dirty on rename.
+    let board = svc.board_create(owner, "Public Roadmap", &make_default_columns())?;
+    let rev_before = svc.changes_revision()?;
+    let d_tag = board.id.to_string();
+    let linked = svc.board_set_nostr_link(
+        board.id,
+        BoardMode::NostrPublic,
+        Some(NostrBoardLink {
+            d_tag: d_tag.clone(),
+            creator_pubkey_hex: None,
+            relays: vec!["wss://nos.lol".into()],
+            dirty: false,
+            last_synced_at: None,
+        }),
+    )?;
+    assert_eq!(linked.mode, BoardMode::NostrPublic);
+    assert!(svc.changes_revision()? > rev_before);
+
+    let renamed = svc.board_rename(board.id, "Renamed Public Roadmap")?;
+    let link = renamed.nostr_publication.expect("link preserved");
+    assert_eq!(link.d_tag, d_tag);
+    assert!(link.dirty);
+
+    // ReadOnlyMirror refuses mutations at the service seam.
+    let mirror = svc.board_create(owner, "Imported External", &make_default_columns())?;
+    let _ = svc.board_set_nostr_link(mirror.id, BoardMode::ReadOnlyMirror, None)?;
+    assert!(matches!(
+        svc.board_rename(mirror.id, "Attempted Rename"),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        svc.task_create(mirror.id, TaskSpec::new("Blocked".into()), owner),
+        Err(KanbanError::PermissionDenied(_))
+    ));
+    assert!(matches!(
+        svc.claim_next(mirror.id, owner),
+        Err(KanbanError::PermissionDenied(_))
+    ));
     Ok(())
 }

@@ -106,6 +106,9 @@ pub struct Comment {
     pub task_id: TaskId,
     pub author: WebID,
     pub body: String,
+    /// Optional NIP-22 `kind: 1111` event ID for idempotent comment deduplication on Nostr sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nostr_event_id: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -119,6 +122,7 @@ impl Comment {
             task_id,
             author,
             body,
+            nostr_event_id: None,
             created_at: Utc::now(),
         }
     }

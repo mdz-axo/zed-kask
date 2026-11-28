@@ -2,6 +2,39 @@ use super::*;
 
 // ── Board ──────────────────────────────────────────────────────────────────
 
+/// Operating mode of a Kanban board.
+///
+/// Structural seam (matching `done_requires_verification` and `Task::reserved`):
+/// enforced at the `KanbanService` boundary, never by UI or instructions alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardMode {
+    /// Strictly local SQLCipher board (default for all boards).
+    #[default]
+    Local,
+    /// Opted-in public Nostr board published as NIP-100 `kind: 30301` / `30302`.
+    NostrPublic,
+    /// Imported remote Nostr board; all local mutations and agent claims are refused.
+    ReadOnlyMirror,
+}
+
+/// Persisted NIP-100 publication/mirror link for a board.
+///
+/// `d_tag` is anchored immutably to `Board.id` across renames (R6) so card `#a`
+/// coordinates never break when a board is renamed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrBoardLink {
+    pub d_tag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_pubkey_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relays: Vec<String>,
+    #[serde(default)]
+    pub dirty: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<DateTime<Utc>>,
+}
+
 /// Board — a kanban board containing columns and tasks.
 ///
 /// Every board carries an `owner: WebID` for P12 compliance.
@@ -25,6 +58,12 @@ pub struct Board {
     /// (explicitly, or by the reserved algedonic review name convention)
     /// and persisted on the row, so the gate survives a rename.
     pub done_requires_verification: bool,
+    /// Operating mode (`Local` default, `NostrPublic`, or `ReadOnlyMirror`).
+    #[serde(default)]
+    pub mode: BoardMode,
+    /// Optional NIP-100 Nostr publication/mirror metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nostr_publication: Option<NostrBoardLink>,
     /// When the board was created.
     pub created_at: DateTime<Utc>,
 }
@@ -40,6 +79,8 @@ impl Board {
             owner,
             columns,
             done_requires_verification: false,
+            mode: BoardMode::Local,
+            nostr_publication: None,
             created_at: Utc::now(),
         }
     }

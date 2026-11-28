@@ -16,8 +16,8 @@ pub mod types;
 
 // Re-export the public API from types
 pub use types::{
-    Board, ColumnDef, Comment, CriterionCitation, KataExperimentRecord, Priority, Task,
-    TaskKataState, TaskSpec, TaskStatus, Verification, VerificationCriterion,
+    Board, BoardMode, ColumnDef, Comment, CriterionCitation, KataExperimentRecord, NostrBoardLink,
+    Priority, Task, TaskKataState, TaskSpec, TaskStatus, Verification, VerificationCriterion,
 };
 
 // Re-export the service and errors from service_impl

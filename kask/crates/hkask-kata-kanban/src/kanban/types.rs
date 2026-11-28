@@ -21,7 +21,7 @@ pub mod verification;
 // Re-export all public types. `TaskStatus` lives in `hkask_types` (the shared
 // single source of truth for the widget and the server); re-exported here so
 // existing `crate::kanban::TaskStatus` paths keep working.
-pub use board::Board;
+pub use board::{Board, BoardMode, NostrBoardLink};
 pub use column::ColumnDef;
 pub use goal::CriterionCitation;
 pub use kata::{KataExperimentRecord, TaskKataState};
