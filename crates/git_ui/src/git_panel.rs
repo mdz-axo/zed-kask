@@ -10461,12 +10461,8 @@ impl RenderOnce for PanelRepoFooter {
                     .gap_1()
                     .flex_shrink_0()
                     .when_some(self.git_panel.clone(), |this, panel| {
-                        let panel_ref = panel.read(cx);
-                        let repo = panel_ref.active_repository.clone();
-                        let fs = panel_ref.fs.clone();
-                        this.child(crate::nostr_remote_ui::render_nostr_remote_menu(
-                            repo, fs, cx,
-                        ))
+                        let repo = panel.read(cx).active_repository.clone();
+                        this.child(crate::nostr_remote_ui::render_nostr_remote_menu(repo, cx))
                     })
                     .children(if let Some(git_panel) = self.git_panel {
                         git_panel.update(cx, |git_panel, cx| git_panel.render_remote_button(cx))

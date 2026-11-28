@@ -182,3 +182,85 @@ fn hex_encode_32(bytes: &[u8; 32]) -> String {
     }
     out
 }
+
+/// Normalize a GitHub HTTPS or SSH remote URL into a credential-free
+/// `https://github.com/<owner>/<repo>.git` clone URL suitable for a NIP-34
+/// `kind: 30617` announcement.
+pub(crate) fn normalize_github_clone_url(remote_url: &str) -> Option<String> {
+    let trimmed = remote_url.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return None;
+    }
+
+    let raw_path = if let Some((prefix, rest)) = trimmed.split_once(':')
+        && !rest.starts_with("//")
+    {
+        if !prefix.eq_ignore_ascii_case("git@github.com") {
+            return None;
+        }
+        rest
+    } else {
+        let parsed = url::Url::parse(trimmed).ok()?;
+        let host = parsed.host_str()?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return None;
+        }
+        match parsed.scheme() {
+            "https" => {
+                if !parsed.username().is_empty()
+                    || parsed.password().is_some()
+                    || parsed.port().is_some()
+                {
+                    return None;
+                }
+            }
+            "ssh" => {
+                if parsed.username() != "git"
+                    || parsed.password().is_some()
+                    || !matches!(parsed.port(), None | Some(22))
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        // `parsed` borrows nothing from `trimmed`, so extract the path slice below.
+        let path_str = parsed.path();
+        return format_github_owner_repo(path_str);
+    };
+
+    if raw_path.contains('@') || raw_path.contains('?') || raw_path.contains('#') {
+        return None;
+    }
+    format_github_owner_repo(raw_path)
+}
+
+fn format_github_owner_repo(raw_path: &str) -> Option<String> {
+    let clean = raw_path.trim_matches('/').trim_end_matches(".git");
+    let mut parts = clean.split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    if owner.is_empty()
+        || repo.is_empty()
+        || parts.next().is_some()
+        || !is_safe_github_segment(owner)
+        || !is_safe_github_segment(repo)
+    {
+        return None;
+    }
+    Some(format!("https://github.com/{owner}/{repo}.git"))
+}
+
+fn is_safe_github_segment(seg: &str) -> bool {
+    !matches!(seg, "." | "..")
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}

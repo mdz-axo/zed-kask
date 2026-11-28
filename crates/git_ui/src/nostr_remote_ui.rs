@@ -11,11 +11,10 @@
 //!   its normalized `https://github.com/<owner>/<repo>.git` clone URL for a
 //!   NIP-34 `kind: 30617` announcement without needing a local Grasp server.
 
-use std::sync::Arc;
-
 use gpui::{Action, Anchor, AnyElement, App, ClipboardItem, Entity, Point, ReadGlobal, Window, px};
-use hkask_git_nostr::{NostrRemoteOwner, NostrRemoteRef, parse_nostr_remote};
-use project::Fs;
+use hkask_git_nostr::{
+    NostrRemoteOwner, NostrRemoteRef, normalize_github_clone_url, parse_nostr_remote,
+};
 use project::git_store::Repository;
 use settings::{NostrGitBackingHostContent, NostrGitVisibilityContent, SettingsStore};
 use ui::{ContextMenu, IconButton, IconName, IconSize, PopoverMenu, Tooltip, prelude::*};
@@ -52,34 +51,6 @@ pub(crate) fn format_visibility_summary(
     format!("{vis} · {host}")
 }
 
-/// Normalize a GitHub HTTPS or SSH remote URL into a credential-free
-/// `https://github.com/<owner>/<repo>.git` clone URL suitable for a NIP-34
-/// `kind: 30617` announcement.
-pub(crate) fn normalize_github_quickstart_clone_url(remote_url: &str) -> Option<String> {
-    let trimmed = remote_url.trim();
-    let path = if let Some(rest) = trimmed.strip_prefix("git@github.com:") {
-        rest
-    } else if let Some(rest) = trimmed.strip_prefix("ssh://git@github.com/") {
-        rest
-    } else if let Some(rest) = trimmed.strip_prefix("https://github.com/") {
-        rest
-    } else {
-        return None;
-    };
-
-    if path.contains('@') || path.contains('?') || path.contains('#') {
-        return None;
-    }
-    let clean = path.trim_matches('/').trim_end_matches(".git");
-    let mut parts = clean.split('/');
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    if owner.is_empty() || repo.is_empty() || parts.next().is_some() {
-        return None;
-    }
-    Some(format!("https://github.com/{owner}/{repo}.git"))
-}
-
 fn current_git_nostr_policy(cx: &App) -> (NostrGitVisibilityContent, NostrGitBackingHostContent) {
     let git = SettingsStore::global(cx)
         .raw_user_settings()
@@ -93,7 +64,6 @@ fn current_git_nostr_policy(cx: &App) -> (NostrGitVisibilityContent, NostrGitBac
 
 pub(crate) fn render_nostr_remote_menu(
     repository: Option<Entity<Repository>>,
-    _fs: Arc<dyn Fs>,
     cx: &App,
 ) -> AnyElement {
     let (visibility, backing_host) = current_git_nostr_policy(cx);
@@ -105,9 +75,7 @@ pub(crate) fn render_nostr_remote_menu(
     });
     let nostr_label = remote_url.as_deref().and_then(detect_nostr_remote_label);
     let github_clone_url = if nostr_label.is_none() {
-        remote_url
-            .as_deref()
-            .and_then(normalize_github_quickstart_clone_url)
+        remote_url.as_deref().and_then(normalize_github_clone_url)
     } else {
         None
     };
@@ -214,30 +182,6 @@ mod tests {
                 NostrGitBackingHostContent::RemoteGrasp,
             ),
             "Public · remote_grasp"
-        );
-    }
-
-    #[test]
-    fn normalizes_github_remotes_for_nip34_quickstart() {
-        assert_eq!(
-            normalize_github_quickstart_clone_url("git@github.com:zed-industries/zed.git"),
-            Some("https://github.com/zed-industries/zed.git".to_string())
-        );
-        assert_eq!(
-            normalize_github_quickstart_clone_url("ssh://git@github.com/owner/repo"),
-            Some("https://github.com/owner/repo.git".to_string())
-        );
-        assert_eq!(
-            normalize_github_quickstart_clone_url("https://github.com/owner/repo"),
-            Some("https://github.com/owner/repo.git".to_string())
-        );
-        assert_eq!(
-            normalize_github_quickstart_clone_url("https://user:pass@github.com/owner/repo.git"),
-            None
-        );
-        assert_eq!(
-            normalize_github_quickstart_clone_url("nostr://purplekarrot.net/git-nostr"),
-            None
         );
     }
 }

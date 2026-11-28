@@ -258,6 +258,13 @@ pub fn parse_nostr_remote(url: &str) -> Result<NostrRemoteRef, GitNostrError> {
     url_parse::parse_nostr_remote_url(url)
 }
 
+/// Normalize a GitHub HTTPS or SSH remote URL into a credential-free
+/// `https://github.com/<owner>/<repo>.git` clone URL for a NIP-34 `kind: 30617`
+/// announcement.
+pub fn normalize_github_clone_url(remote_url: &str) -> Option<String> {
+    url_parse::normalize_github_clone_url(remote_url)
+}
+
 /// 2. Build an unsigned NIP-34 `kind: 30617` repository announcement under visibility leak gates.
 pub fn build_repo_announcement(
     spec: RepoAnnouncementInput,
@@ -339,6 +346,38 @@ mod tests {
         );
 
         assert!(parse_nostr_remote("https://github.com/org/repo").is_err());
+    }
+
+    #[test]
+    fn normalizes_github_clone_urls_and_rejects_credentials_or_invalid_segments() {
+        assert_eq!(
+            normalize_github_clone_url("git@github.com:zed-industries/zed.git"),
+            Some("https://github.com/zed-industries/zed.git".to_string())
+        );
+        assert_eq!(
+            normalize_github_clone_url("git@GITHUB.COM:Owner/Repo"),
+            Some("https://github.com/Owner/Repo.git".to_string())
+        );
+        assert_eq!(
+            normalize_github_clone_url("ssh://git@github.com:22/owner/repo"),
+            Some("https://github.com/owner/repo.git".to_string())
+        );
+        assert_eq!(
+            normalize_github_clone_url("HTTPS://GitHub.com/owner/repo/"),
+            Some("https://github.com/owner/repo.git".to_string())
+        );
+        assert_eq!(
+            normalize_github_clone_url("https://user:pass@github.com/owner/repo.git"),
+            None
+        );
+        assert_eq!(
+            normalize_github_clone_url("https://github.com/owner/my repo"),
+            None
+        );
+        assert_eq!(
+            normalize_github_clone_url("nostr://purplekarrot.net/git-nostr"),
+            None
+        );
     }
 
     #[test]
