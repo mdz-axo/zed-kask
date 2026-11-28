@@ -31,6 +31,8 @@ pub(crate) type BoardSelectHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) struct PickerBoard {
     pub board_id: String,
     pub name: String,
+    /// Board operating mode: `"local"`, `"nostr_public"`, or `"read_only_mirror"`.
+    pub mode: String,
     /// Whether another board in the same list shares this name.
     pub duplicate_name: bool,
 }
@@ -50,21 +52,45 @@ where
 }
 
 /// Build the picker's rows from (id, name) pairs, marking duplicates.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rows_from_names<I>(boards: I) -> Vec<PickerBoard>
 where
     I: IntoIterator<Item = (String, String)>,
 {
-    let boards: Vec<(String, String)> = boards.into_iter().collect();
-    let flags = duplicate_name_flags(boards.iter().map(|(_, name)| name.as_str()));
+    rows_from_boards(
+        boards
+            .into_iter()
+            .map(|(board_id, name)| (board_id, name, "local".to_string())),
+    )
+}
+
+/// Build the picker's rows from (id, name, mode) triples, marking duplicates.
+pub(crate) fn rows_from_boards<I>(boards: I) -> Vec<PickerBoard>
+where
+    I: IntoIterator<Item = (String, String, String)>,
+{
+    let boards: Vec<(String, String, String)> = boards.into_iter().collect();
+    let flags = duplicate_name_flags(boards.iter().map(|(_, name, _)| name.as_str()));
     boards
         .into_iter()
         .zip(flags)
-        .map(|((board_id, name), duplicate_name)| PickerBoard {
+        .map(|((board_id, name, mode), duplicate_name)| PickerBoard {
             board_id,
             name,
+            mode,
             duplicate_name,
         })
         .collect()
+}
+
+/// Optional Nostr visibility sub-label shown in the board picker row.
+/// Local boards carry no extra noise; Nostr boards are visibly distinguished.
+pub(crate) fn mode_badge(board: &PickerBoard) -> Option<SharedString> {
+    match board.mode.as_str() {
+        "nostr_public" => Some("Nostr · Public".into()),
+        "read_only_mirror" => Some("Nostr · Read-Only".into()),
+        _ => None,
+    }
 }
 
 /// The id-suffix sub-label shown for a board whose name is duplicated in
@@ -237,6 +263,15 @@ impl PickerDelegate for BoardPickerDelegate {
                     .size(LabelSize::Small)
                     .truncate(),
             )
+            .when_some(mode_badge(board), |this, badge| {
+                this.child(Label::new(badge).size(LabelSize::XSmall).color(
+                    if board.mode == "nostr_public" {
+                        Color::Accent
+                    } else {
+                        Color::Warning
+                    },
+                ))
+            })
             .when_some(disambiguation_label(board), |this, suffix| {
                 this.child(
                     Label::new(suffix)
@@ -259,6 +294,18 @@ mod tests {
         let flags = duplicate_name_flags(["Alpha", "Beta", "Alpha", "Gamma"]);
         assert_eq!(flags, [true, false, true, false]);
         assert_eq!(duplicate_name_flags(["Only", "Child"]), [false, false]);
+    }
+
+    #[test]
+    fn mode_badge_distinguishes_nostr_public_and_readonly_mirror_from_local() {
+        let rows = rows_from_boards([
+            ("1".into(), "Local".into(), "local".into()),
+            ("2".into(), "Roadmap".into(), "nostr_public".into()),
+            ("3".into(), "External".into(), "read_only_mirror".into()),
+        ]);
+        assert_eq!(mode_badge(&rows[0]), None);
+        assert_eq!(mode_badge(&rows[1]).as_deref(), Some("Nostr · Public"));
+        assert_eq!(mode_badge(&rows[2]).as_deref(), Some("Nostr · Read-Only"));
     }
 
     /// Rows carry the duplicate flag; duplicated rows show an id-suffix

@@ -429,6 +429,37 @@ pub(crate) struct BoardInfo {
     /// `kanban_board_list` response so the panel can render WIP limits.
     #[serde(default)]
     columns: Vec<ColumnDef>,
+    /// True when Done is reachable only through `kanban_task_verify`.
+    #[serde(default)]
+    done_requires_verification: bool,
+    /// Board operating mode: `"local"` (default), `"nostr_public"`, or `"read_only_mirror"`.
+    #[serde(default = "default_board_mode")]
+    mode: String,
+}
+
+fn default_board_mode() -> String {
+    "local".to_string()
+}
+
+/// Human-readable scope badge for the selected board (Local vs Nostr).
+pub(crate) fn board_scope_badge(board: &BoardInfo) -> (&'static str, Color) {
+    match board.mode.as_str() {
+        "nostr_public" => ("Nostr Public", Color::Accent),
+        "read_only_mirror" => ("Nostr Mirror (Read-Only)", Color::Warning),
+        _ if board.done_requires_verification => ("Local only (protected)", Color::Muted),
+        _ => ("Local only", Color::Muted),
+    }
+}
+
+/// Delete-board confirmation copy (R8: discloses public relay permanence for `nostr_public`).
+pub(crate) fn delete_board_confirmation_text(board_name: &str, mode: &str) -> String {
+    if mode == "nostr_public" {
+        format!(
+            "Delete local copy of '{board_name}' and all its tasks? Already-published Nostr events remain on public relays."
+        )
+    } else {
+        format!("Delete board '{board_name}' and all its tasks?")
+    }
 }
 
 /// One column definition from the server. Mirrors the subset of the
@@ -1176,12 +1207,19 @@ impl KanbanPanel {
     /// Build the picker's rows from the fetched board list. Duplicate names
     /// are allowed (operator decision, reference doc §8.2) — rows carrying
     /// a shared name get a disambiguating id suffix.
+    fn selected_board_info(&self) -> Option<&BoardInfo> {
+        let id = self.selected_board_id.as_deref()?;
+        self.boards.iter().find(|b| b.board_id == id)
+    }
+
     fn picker_rows(&self) -> Vec<PickerBoard> {
-        board_picker::rows_from_names(
-            self.boards
-                .iter()
-                .map(|board| (board.board_id.clone(), board.name.clone())),
-        )
+        board_picker::rows_from_boards(self.boards.iter().map(|board| {
+            (
+                board.board_id.clone(),
+                board.name.clone(),
+                board.mode.clone(),
+            )
+        }))
     }
 
     /// Render the error strip. An error takes the strip; otherwise it
@@ -1244,6 +1282,12 @@ impl KanbanPanel {
     /// label-row selector that hid itself at one board.
     fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_board = self.selected_board_id.is_some();
+        let selected_board = self.selected_board_info().cloned();
+        let is_read_only_mirror = selected_board
+            .as_ref()
+            .is_some_and(|b| b.mode == "read_only_mirror");
+        let can_mutate_board = has_board && !is_read_only_mirror;
+        let scope_badge = selected_board.as_ref().map(board_scope_badge);
         // Captured before the switcher render — `.render(window, cx)` holds a
         // mutable borrow of cx until its element is consumed.
         let panel = cx.entity().downgrade();
@@ -1307,15 +1351,17 @@ impl KanbanPanel {
                         cx,
                         move |mut menu, _window, _cx| {
                             if has_board {
-                                menu = menu.entry("Rename Board", None, {
-                                    // An update failure means the panel is
-                                    // dropped — expected absence, nothing to do.
-                                    let panel = panel.clone();
-                                    move |_, cx| {
-                                        let _ = panel
-                                            .update(cx, |this, cx| this.start_rename_board(cx));
-                                    }
-                                });
+                                if !is_read_only_mirror {
+                                    menu = menu.entry("Rename Board", None, {
+                                        // An update failure means the panel is
+                                        // dropped — expected absence, nothing to do.
+                                        let panel = panel.clone();
+                                        move |_, cx| {
+                                            let _ = panel
+                                                .update(cx, |this, cx| this.start_rename_board(cx));
+                                        }
+                                    });
+                                }
                                 menu = menu.entry("Export Board (Mermaid)", None, {
                                     let panel = panel.clone();
                                     move |_, cx| {
@@ -1362,25 +1408,40 @@ impl KanbanPanel {
                 }
             });
 
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(div().min_w_0().flex_1().child(board_control))
+        v_flex()
+            .gap_1()
             .child(
-                IconButton::new("kanban-create-task-btn", IconName::Plus)
-                    .icon_size(IconSize::Small)
-                    .icon_color(if has_board {
-                        Color::Accent
-                    } else {
-                        Color::Muted
-                    })
-                    .disabled(!has_board)
-                    .tooltip(Tooltip::text("Create task"))
-                    .on_click(move |_, _, cx| {
-                        let _ = panel.update(cx, |this, cx| this.start_create_task(cx));
-                    }),
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().min_w_0().flex_1().child(board_control))
+                    .child(
+                        IconButton::new("kanban-create-task-btn", IconName::Plus)
+                            .icon_size(IconSize::Small)
+                            .icon_color(if can_mutate_board {
+                                Color::Accent
+                            } else {
+                                Color::Muted
+                            })
+                            .disabled(!can_mutate_board)
+                            .tooltip(Tooltip::text(if is_read_only_mirror {
+                                "Read-only Nostr mirror — local mutations disabled"
+                            } else {
+                                "Create task"
+                            }))
+                            .on_click(move |_, _, cx| {
+                                let _ = panel.update(cx, |this, cx| this.start_create_task(cx));
+                            }),
+                    )
+                    .child(options_menu),
             )
-            .child(options_menu)
+            .when_some(scope_badge, |this, (label, color)| {
+                this.child(
+                    h_flex()
+                        .px_1()
+                        .child(Label::new(label).size(LabelSize::XSmall).color(color)),
+                )
+            })
     }
 
     /// Render the active action form (if any).
@@ -1423,18 +1484,20 @@ impl KanbanPanel {
                     .as_ref()
                     .map(|s| s.to_string())
                     .unwrap_or_default();
+                let mode = self
+                    .selected_board_info()
+                    .map(|b| b.mode.as_str())
+                    .unwrap_or("local");
+                let prompt = delete_board_confirmation_text(&board_name, mode);
                 Some(
-                    confirm_panel(
-                        cx,
-                        &format!("Delete board '{board_name}' and all its tasks?"),
-                    )
-                    .child(confirm_row(
-                        cx,
-                        "delete-board",
-                        "Delete Board",
-                        |this, cx| this.execute_delete_board(cx),
-                    ))
-                    .into_any_element(),
+                    confirm_panel(cx, &prompt)
+                        .child(confirm_row(
+                            cx,
+                            "delete-board",
+                            "Delete Board",
+                            |this, cx| this.execute_delete_board(cx),
+                        ))
+                        .into_any_element(),
                 )
             }
         }
@@ -2363,6 +2426,8 @@ mod tests {
             board_id: "xyz".into(),
             name: "Other Board".into(),
             columns: vec![],
+            done_requires_verification: false,
+            mode: "local".into(),
         }];
 
         // The invariant the fix checks: is the selected id in the list?
@@ -2386,6 +2451,8 @@ mod tests {
             board_id: "abc".into(),
             name: "Alpha Board".into(),
             columns: vec![],
+            done_requires_verification: false,
+            mode: "local".into(),
         }];
 
         let selected_still_exists = selected_board_id
@@ -2478,6 +2545,8 @@ mod tests {
                     wip_limit: Some(1),
                 },
             ],
+            done_requires_verification: false,
+            mode: "local".into(),
         }];
         let (name, columns) = selected_identity_from_boards(Some("abc"), &boards)
             .expect("a selected board present in the list must reconcile");
@@ -2504,6 +2573,8 @@ mod tests {
             board_id: "b-1".into(),
             name: "New Board".into(),
             columns: vec![],
+            done_requires_verification: false,
+            mode: "local".into(),
         }];
         assert_eq!(
             pending_board_to_select(Some("b-1"), &boards),
@@ -2516,5 +2587,46 @@ mod tests {
             "a created board that has not landed yet stays pending for a later tick"
         );
         assert_eq!(pending_board_to_select(None, &boards), None);
+    }
+
+    #[test]
+    fn board_scope_badge_and_r8_delete_text_distinguish_local_and_nostr() {
+        let local = BoardInfo {
+            board_id: "1".into(),
+            name: "Local".into(),
+            columns: vec![],
+            done_requires_verification: false,
+            mode: "local".into(),
+        };
+        assert_eq!(super::board_scope_badge(&local).0, "Local only");
+
+        let protected = BoardInfo {
+            done_requires_verification: true,
+            ..local.clone()
+        };
+        assert_eq!(
+            super::board_scope_badge(&protected).0,
+            "Local only (protected)"
+        );
+
+        let public = BoardInfo {
+            mode: "nostr_public".into(),
+            ..local.clone()
+        };
+        assert_eq!(super::board_scope_badge(&public).0, "Nostr Public");
+
+        let mirror = BoardInfo {
+            mode: "read_only_mirror".into(),
+            ..local
+        };
+        assert_eq!(
+            super::board_scope_badge(&mirror).0,
+            "Nostr Mirror (Read-Only)"
+        );
+
+        let pub_del = super::delete_board_confirmation_text("Roadmap", "nostr_public");
+        assert!(pub_del.contains("Already-published Nostr events remain on public relays"));
+        let loc_del = super::delete_board_confirmation_text("Private", "local");
+        assert!(!loc_del.contains("public relays"));
     }
 }
