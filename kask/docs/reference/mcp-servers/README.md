@@ -1,7 +1,7 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-11-28
 version: "0.46.0"
 status: "Active"
 domain: "Composition"
@@ -24,11 +24,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-445@BUILT_IN_MCP_SERVERS` enumerates the 12 on-disk servers.
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-460@BUILT_IN_MCP_SERVERS` enumerates the 13 on-disk servers.
 
 ## Server Catalog
 
-12 built-in MCP servers, **264 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all twelve auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:148-169@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-445@BUILT_IN_MCP_SERVERS`).
+13 built-in MCP servers, **267 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all thirteen auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:148-169@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-460@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -38,6 +38,7 @@ mds_categories: [composition, domain]
 | [Kata Kanban](kata-kanban.md) | `kask/mcp-servers/hkask-mcp-kata-kanban` | Toyota Kata task boards and retained canonical goals with separate human closure | 26 |
 | [Media](media.md) | `kask/mcp-servers/hkask-mcp-media` | Research evidence ingestion, annotation, transcription, source-linked excerpts, content-addressed reading-image fetch, and time-keyed media layers | 91 |
 | [Nostr Blossom](nostr-blossom.md) | `kask/mcp-servers/hkask-mcp-nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs with reference-counted deletes and announcing its loopback HTTP listener at `mcp/nostr-blossom/listener.json`: status, stored-blob listing, and decision log. Holds no key; refused on private threads | 3 |
+| [Nostr Grasp](nostr-grasp.md) | `kask/mcp-servers/hkask-mcp-nostr-grasp` | Local Grasp Git Smart-HTTP sidecar (D113) hosting bare repositories for allowlisted authors with two-tier push perimeter, disk quota, and `mcp/nostr-grasp/listener.json` announcement: status, repository listing, and decision log. Holds no key; refused on private threads | 3 |
 | [Nostr Client](nostr-client.md) | `kask/mcp-servers/hkask-mcp-nostr-client` | Reads Nostr for the identity configured in `kask.nostr` across the local relay and up to 8 `wss://` seed relays (account/relay probes, events with `#e` references, NIP-50 `search`, and opt-in NIP-65 `use_outbox`, NIP-10/NIP-22 conversations, profiles with opt-in NIP-05 verification, NIP-65 relay lists, notifications, NIP-19 decoding), plus editor-signed IPC steps (`nostr_publish_note` with optional Blossom `media_paths` and NIP-10 quote target, `nostr_publish_article`, `nostr_publish_profile`, `nostr_publish_highlight`, `nostr_publish_list` for NIP-51/NIP-65/NIP-17/NIP-61 replaceable lists, `nostr_publish_reaction`, `nostr_publish_reply`, `nostr_publish_repost`, `nostr_publish_follows`, `nostr_publish_deletion`, `nostr_blossom_archive`, `nostr_blossom_mirror`, `nostr_prepare_zap`, `nostr_publish_nutzap`). Holds no key and does not sign; refused on private threads | 21 |
 | [Nostr Relay](nostr-relay.md) | `kask/mcp-servers/hkask-mcp-nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB: status, archive query, pull-only sync from public relays, admission log. Announces its listener address at `mcp/nostr-relay/listener.json` under the data dir so the client server can read it as a redundant copy. Holds no key; refused on private threads | 4 |
 | [Prediction Markets](prediction-markets.md) | `kask/mcp-servers/hkask-mcp-prediction-markets` | Polymarket/Kalshi base rates, calibration, residuals, and macroeconomic data | 28 |
@@ -51,7 +52,7 @@ Every server pins its exact tool surface with the shared `tool_surface_pin!` mac
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `24 + 16 + 8 + 26 + 91 + 3 + 21 + 4 + 28 + 11 + 22 + 10 = 264`.
+Arithmetic: `24 + 16 + 8 + 26 + 91 + 3 + 3 + 21 + 4 + 28 + 11 + 22 + 10 = 267`.
 
 ## Common Patterns
 
