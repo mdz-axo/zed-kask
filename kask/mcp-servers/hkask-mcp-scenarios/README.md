@@ -10,8 +10,8 @@ Scenario-planning MCP server. It turns a framed decision into candidate events, 
 
 ## Tools
 
-Twenty-two registered tools (pinned against the live `combined_router()` by
-`tool_surface_is_exactly_22_registered_tools` in the crate's tests).
+Twenty-four registered tools (pinned against the live `combined_router()` by
+`tool_surface_is_exactly_24_registered_tools` in the crate's tests).
 
 ### Frame and explore
 
@@ -50,6 +50,22 @@ Twenty-two registered tools (pinned against the live `combined_router()` by
 | Tool | Description |
 |---|---|
 | `scenario_from_markets_set` | Compose prediction-market records into a validated event tree. |
+
+### Equity forecast loop & risk
+
+| Tool | Description |
+|---|---|
+| `forecast_persist` | Persist a pre-computed equity price target for later Brier scoring. |
+| `forecast_record` | Record a forecast outcome to close the superforecasting loop. |
+| `forecast_list` | List stored equity forecasts for a symbol (pending and resolved). |
+| `scenario_risk_measure` | Compute probability-weighted expected return, scenario sigma, and optional fused volatility over caller-supplied branches. |
+
+### Decision & rationale scoring
+
+| Tool | Description |
+|---|---|
+| `market_score_rationale` | Score a forecast rationale against the 12 predictive Explanation Quality Markers (EQMs) via the configured decision model (`kask.models.decision_model`). |
+| `mcda_weight_score` | Weight decision criteria and score alternatives via the decision model (direct or swing weighting). |
 
 ## Forecast eligibility and interpretation
 

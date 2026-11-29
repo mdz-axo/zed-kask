@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Diataxis Documentation Index"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-11-18
-version: "1.8.0"
+last_updated: 2026-11-28
+version: "1.9.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -69,13 +69,14 @@ The authoritative managed registry contains the same 11 IDs at
 `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-445@BUILT_IN_MCP_SERVERS` (the companies server was removed
 2026-10-18, commit `3439db5e00`; the prediction-markets server was removed 2026-11-28, commit `fae272a`).
 
-### hKask library and composition crates — complete 23-crate inventory
+### hKask library and composition crates — complete 25-crate inventory
 
 The composition-root inventory under `kask/crates/` is:
 
 `dme-harness`, `hkask-bridge-ontology`, `hkask-condenser`,
-`hkask-experimentation`, `hkask-forecast`, `hkask-inference`,
-`hkask-ipc-wire`, `hkask-kata-kanban`, `hkask-keystore`, `hkask-lisp`,
+`hkask-experimentation`, `hkask-forecast`, `hkask-git-nostr`,
+`hkask-inference`, `hkask-ipc-wire`, `hkask-kanban-nostr`,
+`hkask-kata-kanban`, `hkask-keystore`, `hkask-lisp`,
 `hkask-mcp`, `hkask-mcp-server`, `hkask-mcp-test-support`, `hkask-media`,
 `hkask-memory`, `hkask-nostr-core`, `hkask-nostr-signer`,
 `hkask-regulation`, `hkask-steer-core`, `hkask-storage`, `hkask-types`,

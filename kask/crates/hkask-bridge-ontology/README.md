@@ -55,7 +55,7 @@ let corp = sumo::CORPORATION;          // "sumo:Corporation"
 let quantity = sumo::QUANTITY;         // "sumo:Quantity"
 
 // Domain selection.
-let anchor = axis::select_ontology_anchor("prediction-markets");
+let anchor = axis::select_ontology_anchor("research");
 
 // Model output supplies descriptive candidates only; the bridge owns authority.
 let terms = hkask_bridge_ontology::term_resolution::canonicalize_terms([

@@ -691,7 +691,7 @@ workspace's transcript sub-surface — never a standalone destination.
   transcripts nested beneath the recording's row
   (`educt_list_transcripts` at the server's 500 cap; media path + words +
   timings + the five-state alignment per row, lifecycle-protected at
-  `load_transcript_listing`, media_viewer.rs:3200) — hand-annotatable rows
+  `load_transcript_listing`, `crates/media_panel/src/media_viewer/transcript.rs:862`) — hand-annotatable rows
   (original/aligned) carry no extra flag; gated rows say so before the
   click (`transcript_alignment_note`: "re-anchored — read view (annotation
   gated)", "unaligned — needs a realignment layer"; untimed rows carry the
@@ -709,8 +709,8 @@ workspace's transcript sub-surface — never a standalone destination.
   visible in the inspector pane's Transcripts tab alongside reel
   provenance, carrying the same alignment note.
 - **Workspace**: one strict-parsed `educt_get_transcript` dispatch
-  (`parse_transcript_payload`, media_viewer.rs:8769) drives everything:
-  paragraph blocks (`build_pane_blocks`, :8657), speaker labels, the layers
+  (`parse_transcript_payload`, `crates/media_panel/src/media_viewer/wire.rs:1840`) drives everything:
+  paragraph blocks (`build_pane_blocks`, `crates/media_panel/src/media_viewer/wire.rs:1725`), speaker labels, the layers
   strip, highlight overlays, and strike line-through marks. The bound player is the same shared widget
   the workspace and inline renders use (one player per media identity);
   clicking a word seeks to its start (`seek_workspace_transcript`, :4142);
@@ -722,7 +722,7 @@ workspace's transcript sub-surface — never a standalone destination.
   workspace: Back renders above the player, the error shows as a
   dismissible status line, and range selection stays reachable (pinned by
   `transcript_media_failure_keeps_navigation_and_curation_reachable`,
-  media_viewer.rs:16338).
+  `crates/media_panel/src/media_viewer/viewer_layout_tests.rs:1326`).
 - **Annotate**: an explicit Select-range mode turns word clicks into a
   two-click range (`handle_word_selection`, :3281) that opens a label
   editor (`open_label_editor`, :3860; `render_label_editor`, :3990) — a

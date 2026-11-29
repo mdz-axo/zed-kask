@@ -4,6 +4,9 @@ Kata-Kanban workflow coordination MCP server — task management with WIP limits
 
 ## Tools
 
+Twenty-eight registered tools (pinned against the live `tool_router()` by
+`tool_surface_is_exactly_28_registered_tools` in `src/hkask_mcp_kata_kanban.rs`).
+
 ### Board management
 | Tool | Description |
 |------|-------------|
@@ -13,6 +16,8 @@ Kata-Kanban workflow coordination MCP server — task management with WIP limits
 | `kanban_board_delete` | Delete a kanban board and all its tasks |
 | `kanban_board_export` | Export a kanban board as mermaid kanban markdown |
 | `kanban_board_import` | Import current-format mermaid kanban markdown as one atomic board aggregate; every section requires explicit `%% kanban column status: <wire-status>` metadata. Refused, with nothing created, when a column lists more tasks than the WIP limit it declares or a task title is blank |
+| `kanban_board_export_nip100` | Export an opted-in board and its eligible tasks as unsigned Kanbanstr NIP-100 (`kind: 30301` Board + `kind: 30302` Card) events behind the privacy/path leak gate |
+| `kanban_board_import_nip100` | Cryptographically verify and import signed Kanbanstr NIP-100 (`kind: 30301` + `kind: 30302`) JSON events as a local `ReadOnlyMirror` board |
 
 ### Task CRUD
 | Tool | Description |
@@ -156,8 +161,7 @@ mutations — `board_created`, `board_renamed`, `board_imported`,
 ## Quick Start
 
 ```bash
-# The server starts automatically with kask
-the zed-kask editor
+# The server starts automatically with the zed-kask editor
 # Or standalone:
 hkask-mcp-kata-kanban
 ```

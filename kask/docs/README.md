@@ -2,7 +2,7 @@
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
 last_updated: 2026-11-28
-version: "2.13.0"
+version: "2.14.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -25,6 +25,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | Document | Status and purpose |
 | --- | --- |
 | [`hKask core and MCP repair plan`](plans/hkask-core-mcp-repair-improvement-plan.md) | Active, operator-authorized repair plan; no backward-compatibility requirements. §9 separates verified gallery/packaging slices from unfinished authority, cancellation, containment, attribution and recovery work; P6 separates skill evaluation (algedonic review with operator and Curator) from skill execution; P8 records the experimentation program's execution records — the reference model is promoted to [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) (2026-10-05) with the locked operator decisions. |
+| [`Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan`](plans/nostr-kanban-improvement-plan-2026-11-28.md) | Active — Phase 1 implemented (`hkask-kanban-nostr` codec/leak gate, editor-gated signing, NIP-100 export/import on `kata-kanban` and publish on `nostr-client`); Phase 2 (bidirectional multi-author sync and tracker cards) deferred. |
 | [`Private-Inference MCP Server: functional requirements (D-2)`](plans/private-inference-mcp-requirements-2026-10-30.md) | Proposed — FR-3 (private-thread routing) and FR-4 (memory privacy) remain in force and are cited by the code while the kask-side serving stack (FR-1, FR-2, FR-5) was superseded 2026-11-11; every requirement is a falsifiable outcome claim tied to P1–P12 or V1–V8. |
 | [`Private-inference M5 — the recall/export filters`](plans/private-inference-m5-recall-export-filters-plan-2026-11-05.md) | Proposed — designs the open recall/export filter legs against the post-D100/FR-4 tree (M5-A read-side provenance landed; remaining legs await separate engagement). |
 
@@ -38,6 +39,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | [`skills-and-composition.md`](architecture/skills-and-composition.md) | **Agent system** — five prompt surfaces (base + four overlays), skill body injection, composition principles, and testing. |
 | [`functional-interaction-spec.md`](architecture/functional-interaction-spec.md) | **Functional interaction design record** — the Division of Responsibilities / four-moves agreement (prompt-side implementation retired 2026-10-31); §9's user–Curator dyad levels remain live. |
 | [`compaction-pipeline-spec.md`](architecture/compaction-pipeline-spec.md) | **Compaction pipeline specification** — ratified 2026-09-29: the three entry points and the always-succeed, deterministic-stage-first pipeline contract. |
+| [`longitudinal-agent-harness-bindings.md`](architecture/longitudinal-agent-harness-bindings.md) | **Longitudinal agent harness bindings** — maps zed-kask's live runtime authority, memory legibility, and non-delegable human PI closure seams onto Adoption Bar Conditions 2, 3, and 6. |
 | [`core/PRINCIPLES.md`](architecture/core/PRINCIPLES.md) | Architecture principles P1–P12. |
 | [`core/magna-carta.md`](architecture/core/magna-carta.md) | The Magna Carta — four sovereignty principles and their `principle-constraints.yaml` enforcement ledger. |
 | [`core/magnifica-humanitas.md`](architecture/core/magnifica-humanitas.md) | Magnifica Humanitas — the values charter grounding P1–P12 in human dignity (source: Leo XIV, 2026). |
@@ -77,7 +79,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 75 current `DIAGRAM_ALIGNMENT` records representing 75 unique IDs; 15 records are in the four consolidated diagram files and 60 are inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 76 current `DIAGRAM_ALIGNMENT` records representing 76 unique IDs; 15 records are in the four consolidated diagram files and 61 are inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture diagrams. |
 | [`diagrams/kanban.md`](diagrams/kanban.md) | Kata-kanban state machines: task status, move controller, and the goal lifecycle (create → progress → human closure → assessment → current recall). |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures. |
@@ -94,14 +96,15 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | [`research/curator-nostr-client-design-2026-11-11.md`](research/curator-nostr-client-design-2026-11-11.md) | Curator Nostr client design authority and key-isolation threat model (D106). |
 | [`research/curator-nostr-relay-design-2026-11-11.md`](research/curator-nostr-relay-design-2026-11-11.md) | Curator Nostr loopback relay design authority and admission perimeter (D105). |
 | [`research/tree-sitter-adoption-proposal.md`](research/tree-sitter-adoption-proposal.md) | Tree-sitter code-graph capability research, ast-grep structural gates, and `@symbol` citation resolver. |
+| [`research/wallet-cashu-lightning-design.md`](research/wallet-cashu-lightning-design.md) | Cashu e-cash + Lightning NWC wallet design authority, key custody, and mandatory GPUI spend-approval threat model (D110). |
 
 ## Verification gate
 
-- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green, 2026-11-18).
-- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`74 fences = 74 records = 74 index rows`, zero `TOMBSTONED` table rows, zero inline HTML).
-- [x] Internal links target retained documents — zero broken relative links across all 69 Markdown files.
-- [x] Diagram metadata has unique-ID/location registry parity (74 records, tree-verified 2026-11-18).
-- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 line-drift warnings`, `0 ambiguous-name warnings`, `0 @sym mismatches`, 2026-11-18).
+- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 71 Markdown files, 2026-11-28).
+- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`76 fences = 76 records = 76 index rows`, zero `TOMBSTONED` table rows, zero inline HTML).
+- [x] Internal links target retained documents — zero broken relative links across all 71 Markdown files.
+- [x] Diagram metadata has unique-ID/location registry parity (76 records, tree-verified 2026-11-28).
+- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 @sym mismatches`, 2026-11-28).
 - [x] Document count is 82 in the working tree (measured 2026-11-28: 71 Markdown, 1 live `principle-constraints.yaml`, and 10 reference PDFs under `fish-papers/`), under the fewer-than-85 cap (working target 75).
 
 ## See also

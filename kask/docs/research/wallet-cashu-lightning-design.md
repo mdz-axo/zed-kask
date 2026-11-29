@@ -1,11 +1,11 @@
 ---
 title: "Cashu + Lightning Wallet MCP Server — Architecture, Threat Model & Implementation Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-11-19
-version: "0.1.0"
-status: "Approved Design (Phase 0 Complete — Ready for Phase 1)"
+last_updated: 2026-11-28
+version: "0.2.0"
+status: "Active"
 domain: "Wallet / Nostr / Payments"
-mds_categories: [domain, composition, trust, security, lifecycle]
+mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Cashu + Lightning Wallet MCP Server (`hkask-mcp-wallet`)

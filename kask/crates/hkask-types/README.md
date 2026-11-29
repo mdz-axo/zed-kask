@@ -6,9 +6,9 @@ traits, visibility primitives, and shared domain types (loops, regulation,
 curator, wallet, transcript, corpus, document, templates) used by all
 downstream hKask crates.
 
-`hkask-types` is the dependency root of the hKask crate tree: it must not
-depend on `hkask-tool-port` (would create a cycle). Domain types that need
-capability types live in their owning domain crates.
+`hkask-types` is the dependency root of the hKask crate tree: it depends on no
+other hKask crate. Domain types that need capability or transport types live in
+their owning domain crates.
 
 ## Public Modules
 

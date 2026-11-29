@@ -14,8 +14,8 @@ The media viewer has two task modes backed by live state — Library and the
 Asset workspace (`ViewerTab`, `crates/media_panel/src/media_viewer.rs:670`) —
 plus one ambient activity layer, never a navigation destination: an
 "Activity (N)" toolbar chip over any mode (live-job count,
-`crates/media_panel/src/media_viewer.rs:11381`) opening an on-demand
-drawer at the viewer root (`render_activity_drawer`, :6471), and per-asset
+`crates/media_panel/src/media_viewer.rs:1712`) opening an on-demand
+drawer at the viewer root (`render_activity_drawer`, `crates/media_panel/src/media_viewer/activity.rs:326`), and per-asset
 job badges on the Library rows (`asset_activity_verb`, :9012). The workspace
 is the selected asset in one screen — the player and derivative-edit toolbar
 as the primary area, with a toggleable inspector pane whose pane-internal
@@ -223,7 +223,7 @@ file — the panel shows it on the status line like any other refused edit.
 Published assets, imports, transcript renders, and deletions carry
 `gallery_changed: true` only after their durable gallery transition succeeds —
 the viewer reads the completed-result field
-(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer.rs:11578`)
+(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer/wire.rs:2478`)
 inside `ingest_tool_result`
 (`crates/media_panel/src/media_viewer.rs:1277`). The panel observes that
 completed-result field rather than classifying tool names; read-only
@@ -240,8 +240,8 @@ The Library requests 100 rows per page (`GALLERY_PAGE_LIMIT`,
 `crates/media_panel/src/media_viewer.rs:55`). A response commits only
 when its gallery ID, total, requested offset, positive limit, row count, row
 indices, and required asset fields validate (`parse_gallery_listing`,
-`crates/media_panel/src/media_viewer.rs:9106`). Failed or superseded page
-requests preserve the prior page and cursor (`apply_gallery_listing` :1581).
+`crates/media_panel/src/media_viewer/wire.rs:36`). Failed or superseded page
+requests preserve the prior page and cursor (`apply_gallery_listing`, `crates/media_panel/src/media_viewer/gallery.rs:56`).
 
 Previous/next navigation uses the server-confirmed page size and total, with
 saturating cursor arithmetic (`previous_gallery_page`/`next_gallery_page`,
@@ -264,7 +264,7 @@ stateDiagram-v2
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-002
 verified_date: 2026-11-06
-verified_against: crates/media_panel/src/media_viewer.rs:1535-1698 (request, apply, commit, navigation); crates/media_panel/src/media_viewer.rs:9106 (parse_gallery_listing validation)
+verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-120 (request, apply, commit, navigation); crates/media_panel/src/media_viewer/wire.rs:36 (parse_gallery_listing validation)
 status: VERIFIED
 -->
 
@@ -283,8 +283,8 @@ calling `video_concat` (`dispatch_concat`,
 
 Job state is ambient process state — never a place the operator visits. The
 toolbar's "Activity (N)" chip shows the live-job count over any mode
-(`crates/media_panel/src/media_viewer.rs:11381`) and opens an on-demand
-drawer at the viewer root (`render_activity_drawer`, :6471): the observed
+(`crates/media_panel/src/media_viewer.rs:1712`) and opens an on-demand
+drawer at the viewer root (`render_activity_drawer`, `crates/media_panel/src/media_viewer/activity.rs:326`): the observed
 live set under an "Active" heading, the page's recent history under
 "Recent", and Cancel on queued/running rows (`cancel_job`, :5673). The
 drawer footer carries the process-local history disclosure verbatim from the
@@ -300,7 +300,7 @@ consume one strict `JobListPayload` carrying `jobs`, `total`, `limit`,
 (`kask/crates/hkask-media/src/jobs_contract.rs:46@JobListPayload`). Legacy arrays,
 incomplete objects, incoherent counts, and unknown statuses surface degradation
 while the last-good page remains visible (`parse_job_listing`,
-`crates/media_panel/src/media_viewer.rs:11331`).
+`crates/media_panel/src/media_viewer/wire.rs:2332`).
 
 While any nonterminal job is observed — anywhere in the bounded store, on any
 mode — one single-flight GPUI-native one-second poll task is armed
@@ -326,10 +326,10 @@ Job history is process-local, so a server restart may produce an empty page.
 The workspace's inspector pane addresses the selected asset by stable gallery
 ID, never by its positional index. Assets not yet indexed surface a remediation
 message instead of dispatching (`load_detail`,
-`crates/media_panel/src/media_viewer.rs:1989`). Only an owned, object-shaped
+`crates/media_panel/src/media_viewer/inspector.rs:169`). Only an owned, object-shaped
 `gallery_asset_detail` response replaces the last-good detail; stale and
 failed responses do not blank it (`apply_detail_result`,
-`crates/media_panel/src/media_viewer.rs:2047`). The pane is a supporting pane
+`crates/media_panel/src/media_viewer/inspector.rs:227`). The pane is a supporting pane
 of the workspace — the header's toggle hides or returns it in one click
 without touching the player or selection (`toggle_inspector`, :1129;
 `workspace_inspector_toggle`, :6051) — and its pane-internal tabs
@@ -338,7 +338,7 @@ Annotations, Reel) are alternate views of the same selected object, rendering
 the image record, tags, lineage, faces when present, linked transcripts
 (words/timings per row), reel provenance, and — since 2026-10-27 — the
 researcher tags & notes CRUD surface (`render_inspector`,
-`crates/media_panel/src/media_viewer.rs:6659`). The Annotations tab lists
+`crates/media_panel/src/media_viewer/inspector.rs:872`). The Annotations tab lists
 `gallery_annotation_list` rows under its own request lifecycle
 (`load_detail_annotations`, :2164), offers add tag / add note editors
 (the label editor's modal input pattern), per-row value replacement through
@@ -355,8 +355,8 @@ section and the asset workspace — never a standalone destination. The
 Library lists the recordings' stored transcripts nested beneath each
 recording's row (`educt_list_transcripts` at the server's 500 cap,
 lifecycle-protected at `load_transcript_listing`,
-`crates/media_panel/src/media_viewer.rs:3372`); rows carry the five-state
-alignment note before the click (`transcript_alignment_note` :9485). The
+`crates/media_panel/src/media_viewer/transcript.rs:862`); rows carry the five-state
+alignment note before the click (`transcript_alignment_note`, `crates/media_panel/src/media_viewer/wire.rs:371`). The
 alignment is the same working-transcript computation the workspace gate uses,
 so the rows never disagree with the opened view. Unlinked transcripts —
 their recordings left the gallery index — trail in their own section below
@@ -374,17 +374,17 @@ screen share on open; the header toggle restores it in one click (:2488).
 
 - **Workspace**: one strict `educt_get_transcript` dispatch drives paragraph
   blocks (`build_pane_blocks`,
-  crates/media_panel/src/media_viewer.rs:10783), speaker
+  `crates/media_panel/src/media_viewer/wire.rs:1725`), speaker
   labels, highlight overlays, and cut line-through marks. The sub-surface's
   media body is the RECORDING's (`workspace_media_body`,
-  crates/media_panel/src/media_viewer.rs:7073`):
+  `crates/media_panel/src/media_viewer/transcript.rs:3423`):
   a transcript linked to a live gallery recording renders the recording's
   asset body — a video-keyed transcript plays the video; an unlinked
   transcript falls to its stored media path, keeping the transcript and
   its durable exports reachable. The sub-surface composes as a PINNED
   INTERACTION BAND above ONE virtualized `gpui::list` (the composed
   two-pane fix, 2026-11-07 — `render_transcript_workspace`,
-  crates/media_panel/src/media_viewer.rs:7094): the bounded player row,
+  `crates/media_panel/src/media_viewer/transcript.rs:3444`): the bounded player row,
   the surface/mode chips (Words/Events, Select-text, Follow), and the
   search input pin at the top as the persistent master object, while the
   status row, the section label, the transcript blocks, the
@@ -407,7 +407,7 @@ screen share on open; the header toggle restores it in one click (:2488).
   workflow; technical lineage remains available in the inspector.
 - **Sync**: clicking a word seeks the bound shared player to its start
   (`seek_workspace_transcript`,
-  crates/media_panel/src/media_viewer.rs:5463 over
+  `crates/media_panel/src/media_viewer/transcript.rs:3248` over
   `MediaWidget::seek_to_secs`); while playing, a 4 Hz GPUI-native follow-along
   marks the containing word and KEEPS IT VISIBLE — the marked paragraph block
   is scrolled into the list's viewport by an item-anchored scroll
@@ -670,7 +670,7 @@ transcript sub-surface the close affordance and recording name live in the
 header row above the workspace list — the first thing in view — and a failed
 player never dead-ends navigation or transcript text
 (`render_workspace_header_item`,
-crates/media_panel/src/media_viewer.rs:7484). Playback speed is a
+`crates/media_panel/src/media_viewer/transcript.rs:3867`). Playback speed is a
 transport affordance on both media kinds (2026-11-06, S4): the transport's
 speed button cycles 0.5×/1×/1.25×/1.5×/2× (`SPEED_STEPS`/`next_speed`,
 `crates/hkask-media-widget/src/transport.rs:18,23`), and the widget applies

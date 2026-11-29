@@ -14,7 +14,7 @@ mds_categories: [domain, lifecycle]
 bounded in-memory spillover (`cso:cache_memory`, `cso:access_control`,
 `dpv:HashFunctions` / `cso:hash_functions`) domain logic. Public modules are
 `engine`, `spillover`, and `types`; algorithms, ontology graph, and saliency
-remain crate-private (`kask/crates/hkask-condenser/src/hkask_condenser.rs:44-49`).
+remain crate-private (`kask/crates/hkask-condenser/src/hkask_condenser.rs:39-43`).
 
 ## Public types and methods
 

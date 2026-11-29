@@ -3,7 +3,7 @@ title: "Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-11-28
 version: "0.2.0"
-status: "Phase 1 Implemented"
+status: "Active"
 domain: "Nostr / Kata-Kanban integration"
 mds_categories: [domain, composition, trust, lifecycle]
 ---
@@ -49,7 +49,7 @@ Enumerated from root `Cargo.toml` workspace members:
 #### In-Scope Crates (8)
 | Package Name | Path | Verified Live Role (IS) |
 | --- | --- | --- |
-| `hkask-kata-kanban` | `kask/crates/hkask-kata-kanban` | Domain types (`Board` at `src/kanban/types/board.rs:12-30`, `Task` & `Comment` at `task.rs:9-110`), SQLCipher service, Mermaid export/import (`src/kanban/mermaid.rs:1-41`). |
+| `hkask-kata-kanban` | `kask/crates/hkask-kata-kanban` | Domain types (`Board` at `kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:12-30`, `Task` & `Comment` at `kask/crates/hkask-kata-kanban/src/kanban/types/task.rs:9-110`), SQLCipher service, Mermaid export/import (`kask/crates/hkask-kata-kanban/src/kanban/mermaid.rs:1-41`). |
 | `hkask-mcp-kata-kanban` | `kask/mcp-servers/hkask-mcp-kata-kanban` | Local SQLCipher MCP server (`Cargo.toml:8-26`). Zero network/WebSocket deps; never links `hkask-nostr-signer`. |
 | `hkask-mcp-nostr-client` | `kask/mcp-servers/hkask-mcp-nostr-client` | Relay I/O (`relays.rs`, `read.rs`), NIP-19 (`identifiers.rs`), NIP-22 `kind: 1111` threads (`thread.rs`), `host/sign_nostr_note` consumer. Never links `hkask-nostr-signer`. |
 | `hkask-mcp-nostr-relay` | `kask/mcp-servers/hkask-mcp-nostr-relay` | Loopback LMDB relay (`src/admission.rs:25-30` rejects only DM kinds `[4, 13, 14, 1059]`; admits allowlisted authors). |
@@ -76,7 +76,7 @@ Enumerated from root `Cargo.toml` workspace members:
 1. **F1 — Per-Kind Signing IPC Proliferation (`high`, Signal 1 & 2):** `kask/crates/kask_bridge/src/inference_ipc_server.rs:1019-1095` already dispatches **13** separate `InferenceMethod::SignNostr*` variants, each with its own `InferenceParams` field and `admit_*` wrapper in `nostr_signing.rs`. Adding NIP-34 (6 kinds) and NIP-100 (`30301`/`30302`) repeats the same 4-file boilerplate.
 2. **F2 — Network & Custody Bleed Risk into `hkask-mcp-kata-kanban` (`high`, Signal 4 & 6):** `hkask-mcp-kata-kanban/Cargo.toml:8-26` has zero WebSocket/TLS dependencies and no signing grant. Embedding relay I/O directly inside it would duplicate `hkask-mcp-nostr-client`'s relay/SSRF/outbox stack and widen the network surface onto the server holding canonical goals and `Algedonic review`.
 3. **F3 — Domain Impedance Mismatch & Governance Boundary (`high`, Signal 4):** `Board` (`owner: WebID`, `done_requires_verification`, `ColumnDef::wip_limit`, closed `TaskStatus`) and `Task` (`criteria`, `advances`, `verification`, `kata_state`, `reserved`, local-path `deliverables`) carry invariants NIP-100 does not model. Local paths in `Task.deliverables` would leak host paths if serialized naively to `u` tags.
-4. **F4 — Serialization Seam Coupling (`medium`, Signal 3 & 5):** Placing NIP-100 cryptographic verification inside `hkask-kata-kanban` (beside `mermaid.rs:1-41`) would pull `hkask-nostr-core` into the local Kanban domain crate even when Nostr is disabled.
+4. **F4 — Serialization Seam Coupling (`medium`, Signal 3 & 5):** Placing NIP-100 cryptographic verification inside `hkask-kata-kanban` (beside `kask/crates/hkask-kata-kanban/src/kanban/mermaid.rs:1-41`) would pull `hkask-nostr-core` into the local Kanban domain crate even when Nostr is disabled.
 
 ### 3.2 Deletion Test Results
 | Suspected / Proposed Module | Deletion Test Result | Verdict |
@@ -169,6 +169,13 @@ flowchart TD
     BRDG --> SIGN
 ```
 
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-PLAN-NIP100-001
+verified_date: 2026-11-28
+verified_against: kask/crates/hkask-kanban-nostr/Cargo.toml; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs
+status: VERIFIED
+-->
+
 ### 4.4 Five-Force Constraint Classification → Magna Carta Mapping
 | Force | Rule | Magna Carta |
 | --- | --- | --- |
@@ -190,7 +197,7 @@ Audited against `kask/docs/research/kanban-board-reference-models.md:213-223` (`
 2. **R7 & `fetch.rs:76-89` — Select-after-import & monotonic `changes` counter:**
    - `kanban_board_import_nip100` and Nostr refresh writes increment SQLCipher's monotonic `changes` counter so `kanban_panel`'s `tasks_should_refetch(last_seen_changes, response.changes)` gate always repaints updated cards/comments.
    - Panel-initiated imports register the returned `board_id` with `pending_board_to_select` so the newly imported board opens immediately (`R7`).
-3. **R5 & Closed 5-Status Lifecycle (`mermaid.rs:49-50`, `board.rs:50-66`) — Foreign NIP-100 column policy:**
+3. **R5 & Closed 5-Status Lifecycle (`kask/crates/hkask-kata-kanban/src/kanban/mermaid.rs:49-50`, `kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:50-66`) — Foreign NIP-100 column policy:**
    - ≤5 foreign columns without `kask:col_status`: map positionally into `TaskStatus::STANDARD_ORDER`.
    - >5 foreign columns: refuse by default with a clear error naming the 5-status bound (with an optional explicit fold mode that surfaces a lossiness warning — never silent truncation).
    - Cards with an unrecognized `s` tag land in the first column with a surfaced `unmapped_status` warning; remote card counts exceeding a column's `wip_limit` surface an over-WIP indicator rather than aborting import.
@@ -199,7 +206,7 @@ Audited against `kask/docs/research/kanban-board-reference-models.md:213-223` (`
    - All mutation tools (`kanban_task_create`, `kanban_task_move`, `kanban_task_update`, `kanban_task_delete`, `kanban_task_claim_next`, `kanban_board_update`) refuse `ReadOnlyMirror` boards at the service seam with a typed error, and `kanban_task_claim_next` skips them automatically so agents never claim work off external public boards.
 5. **R8 — Local board deletion vs. public relay permanence:**
    - `kanban_board_delete` deletes local SQLCipher rows and tasks (`R8`), and for `NostrPublic` boards `kanban_panel` explicitly discloses *"Deletes local copy only; already-published Nostr events remain on public relays"* with an optional, best-effort NIP-09 (`kind: 5`) deletion request.
-6. **Card `rank` & Comment Deduplication (`task.rs:9-110`):**
+6. **Card `rank` & Comment Deduplication (`kask/crates/hkask-kata-kanban/src/kanban/types/task.rs:9-110`):**
    - Add `#[serde(default, skip_serializing_if = "Option::is_none")] pub nostr_event_id: Option<String>` on `Comment` so re-fetching NIP-22 `kind: 1111` comments is idempotent and never duplicates existing comments.
    - Emit deterministic ascending `rank` values (`10, 20, 30…` by creation order, or an optional `#[serde(default)] pub rank: Option<i64>` on `Task`) so external NIP-100 clients preserve column order.
 7. **Two-Server Orchestration, Partial-Publish Receipts & Disabled-Server Fallback (`kanban_panel`):**
