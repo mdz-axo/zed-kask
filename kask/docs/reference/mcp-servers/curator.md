@@ -31,7 +31,7 @@ The server reads from the same `agents/curator/curator.db` the editor writes
 turn chunks to — one store, two processes, no sync
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:98-102`). `HKASK_WEBID` is mapped to
 this server only, so its writes carry the curator's identity
-(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2735-2738@run`), and the path
+(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2763-2766@run`), and the path
 resolution finds the same root the editor uses (`resolve_curator_db_path`,
 `kask/crates/hkask-memory/src/curator_store.rs:63`; `open_curator_stores`,
 `kask/mcp-servers/hkask-mcp-curator/src/db.rs:219`).
