@@ -11,7 +11,7 @@
 # directional hypothesis (the association with forecasting accuracy).
 # The 12 most predictive are marked `predictive: true` and are the
 # default subset implemented in the market_score_rationale MCP tool
-# (hkask-mcp-prediction-markets/src/eqm.rs::KEY_EQMS).
+# (hkask-mcp-scenarios/src/eqm.rs::KEY_EQMS).
 #
 # Directional hypothesis:
 #   helps — positively correlated with forecasting accuracy (a "good habit")

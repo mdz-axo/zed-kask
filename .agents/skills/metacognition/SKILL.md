@@ -48,7 +48,7 @@ unmeasured, not zero. The goal-tool calls are D recordings of specification and 
 
 - Coaching a human or agent through the kata — use `kata-improvement`'s Coaching Kata section (the five coach questions); this skill is the practitioner's own reflection loop.
 - Executing a specific improvement — `kata-improvement` owns the act; this skill measures the gap and compares expectation with observation.
-- Forecast-calibration tracking in the prediction-market domain — `superforecasting` owns that loop (its Market-prior calibration check and stage 6).
+- Forecast-calibration tracking across resolved forecasts — `superforecasting` owns that loop (via `scenario_calibration` and stage 6).
 
 ## Instructions
 

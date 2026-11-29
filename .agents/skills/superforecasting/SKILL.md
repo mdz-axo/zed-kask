@@ -33,10 +33,10 @@ Tetlock & Gardner, *Superforecasting: The Art and Science of Prediction* (2015) 
 
 ## D/P labelling
 
-Every stage heading below carries its label. **D**: the eight `lisp_eval` forms
+Every stage heading below carries its label. **D**: the seven `lisp_eval` forms
 (the stage-0 triage gate `SF-1`, the stage-2 rate check and anchor check, the stage-4 posterior, the stage-5
 weighted average, the stage-6 defensible-range gate `SF-2`, the
-quality-gate weighted totals and pass rule `SF-3`, the market-prior gate); the
+quality-gate weighted totals and pass rule `SF-3`); the
 `scenario_*` server oracles (triage classification, quantify rejection,
 calibration); `forecast_persist`; Brier at resolution; and the authored jq record-binding/assembly and raw-quality-shape filters below. **P**: triage,
 Fermi decomposition, outside-view comparability, and dragonfly-eye
@@ -47,7 +47,7 @@ one outcome.
 
 ## Initial and target condition
 
-- **Initial condition (T1):** the admitted question, its resolution criteria and deadline, any sourced historical observations, `market_context` / `expert_prior`, the optional EQM-derived `overconfidence_bias`, and — when resolved forecasts exist — the `scenario_calibration` curve for the bucket. A historical base rate is not presumed to exist.
+- **Initial condition (T1):** the admitted question, its resolution criteria and deadline, any sourced historical observations, optional `expert_prior`, the optional EQM-derived `overconfidence_bias`, and — when resolved forecasts exist — the `scenario_calibration` curve for the bucket. A historical base rate is not presumed to exist.
 - **Target condition (T2):** either a sourced starting anchor followed by a probability with a defensible range and a record preserving the stage-0 resolution criteria/deadline, or an explicit evidence-gap exit with no numeric forecast. For a produced forecast, `SF-3`'s `gate_pass = true` (over `forecast-quality-gate`'s raw criterion judgments) is the local target; accuracy is judged only by Brier over resolved forecasts, never by one outcome.
 
 ## When to Use
@@ -59,13 +59,11 @@ one outcome.
 - When you need to synthesize multiple causal models and dissenting views into a single calibrated probability.
 - When you need to record a forecast with resolution criteria for later tracking, Brier scoring, and post-mortem analysis.
 - When evaluating generated forecasts through an independent quality gate to assess calibration realism, confidence justification, evidence trail, and record completeness without self-assessment bias.
-- When LEAP expert-judgment forecasts are available for the forecasting question or a close reference class, and you want to anchor the outside view on FRI's longitudinal expert panel rather than (or in addition to) market-implied probabilities.
-- When the prediction-market calibration store needs a health check (scan cadence, per-bucket raw loss and observation coverage) or a resolution needs recording, or before relying on a market reliability tier (the Market-prior calibration check).
+- When LEAP expert-judgment forecasts are available for the forecasting question or a close reference class, and you want to anchor the outside view on FRI's longitudinal expert panel.
 
 ## When NOT to Use
 
 - Questions outside the Goldilocks zone — already-resolved facts and pure-chance events get no value from the pipeline; answer directly.
-- Reading a market's current probability — the market price IS the aggregate estimate; use the prediction-markets tools, don't re-derive it.
 - Scoring a forecast with no recorded prior — post-hoc Brier scoring requires a persisted forecast (forecast_record); reconstructing one after the fact is fabrication.
 - Quick one-off estimates where the question is trivially decomposable — the eight-stage pipeline costs more than the answer is worth.
 
@@ -105,8 +103,6 @@ one outcome.
 2. For each reported historical rate, call `lisp_eval` with `(if (and (numberp outcomes) (numberp sample_size) (> sample_size 0) (<= 0 outcomes) (<= outcomes sample_size)) (/ outcomes sample_size) (quote invalid))`, binding `outcomes` to `outcome_count`. Reject `invalid`, rates that disagree with the computed value, or rates without a source. This deterministic check verifies arithmetic, not the comparability or truth of the source.
 3. When a measured rate or a reliably matched market/expert prior fits the outcome, horizon, and conditioning, choose one source for `starting_probability` and record `anchor_source.kind`, source and rationale; do not average unlike sources. If none qualifies, require `starting_probability: null` and `anchor_source: null`. Stop before stage 3 and report the evidence gap; do not create a 0.5 or other synthetic prior.
 4. Before invoking stage 3, check that `anchor_source` is present and its `kind` is `historical`, `market`, or `expert`, and call `lisp_eval` with `(and (numberp p) (<= 0 p) (<= p 1))` on the selected `starting_probability`. If false, stop; stage 3 requires a number and must never render `null * 100`.
-
-> **MCP tool step (call `market_match` directly — no template):** fetch candidates for the question. A returned market price is an observed market prior, not a historical rate; inspect match confidence, reliability, spread and deadline before using it. An empty result means no matched market, not a 0.5 estimate. Before selecting a market prior as the anchor, run the "Market-prior calibration check" below on its bucket: a stale bucket means the reliability tier carries no calibration evidence — say so in `anchor_source.rationale`.
 
 ### stage_3_probability_estimate (delegated split — node estimates P, combination D via `scenario_quantify`)
 
@@ -272,38 +268,14 @@ then .crit else error("quality critic must emit a crit object and gate_findings 
 - **Check (D):** re-render the gate and re-run `SF-3`; pass iff `gate_pass` (the conjunction of all four weighted totals ≥ 0.60) is `true`.
 - **Act:** stop on pass, or after 2 gate cycles. On a second failure, deliver the forecast with the failing dimensions and their scores recorded as the remaining gap.
 
-### Market-prior calibration check (formerly calibration-stewardship)
-
-Market reliability tiers describe liquidity/spread, not empirical forecast accuracy. Read snapshots and raw loss/counts to inspect observation coverage; no raw-Brier demotion is supported. Tool arithmetic is D, interpretation and scan-cadence recommendations are P. A named source rule is provenance, not authenticated ground truth.
-
-Why it is two-phase: `market_check_resolutions` (1) snapshots every OPEN market's current price as the pre-resolution probability-at-observation (the earliest snapshot per market is kept) and (2) scores newly resolved markets against their snapshot. A market that resolves before its first scan is counted in `resolved_without_snapshot` and skipped — its terminal price is the outcome declaration, and scoring it would give Brier ≈ 0 by construction. Scans must therefore run often enough that open markets are snapshotted before they resolve; a high too-late rate is the primary signal this check manages.
-
-1. **Scan.** Call `market_check_resolutions` (default limit 100; raise toward 500 for a catch-up after a gap; `series` scopes the Kalshi phases only). Read `snapshotted`, `recorded`, `resolved_without_snapshot`, `skipped_ambiguous` (50-50 resolutions, never fabricated), `already_known`, `zero_scan_reason` and `warnings`. The scan is idempotent.
-2. **Read the signal.** Call `market_calibration` for the market prior's bucket (a domain such as "politics" or a series ticker) and any other bucket of interest. `stale: true` means no resolved data — report it as unknown, never as well calibrated. For a non-stale bucket report raw binary loss, sample size, observation horizon and missing-resolution limitations. No universal quality band or calibration certification follows.
-3. **Record resolutions honestly.** A `market_subscribe_resolutions` notification carries NO pre-resolution probability. To record one, take the probability-at-observation from the scan's snapshot or the operator's own recorded pre-resolution observation, then call `market_record_resolution` (bucket, probability, outcome). Never pass the terminal price as the probability.
-4. **Separate liquidity from accuracy.** Inspect volume/spread as market access signals only. Preserve raw forecast history for a matched-cohort analysis; do not demote or certify reliability from a raw score.
-
-5. **Gate.** Call `lisp_eval` over raw counts (never pre-divide outside `lisp_eval`):
-   - form: `(if (and (numberp buckets_checked) (> buckets_checked 0) (numberp stale_buckets) (>= stale_buckets 0) (numberp recorded) (>= recorded 0) (numberp resolved_without_snapshot) (>= resolved_without_snapshot 0) (> (+ recorded resolved_without_snapshot) 0)) (and (= stale_buckets 0) (< (/ resolved_without_snapshot (+ recorded resolved_without_snapshot)) 0.2)) "unknown_or_invalid")`
-   - env: `{ "buckets_checked": <count of buckets inspected>, "stale_buckets": <buckets reporting stale>, "recorded": <scan.recorded>, "resolved_without_snapshot": <scan.resolved_without_snapshot> }`
-   - receipts:
-     ```lisp-receipts
-     {"gate": "SF-MKT", "case": "healthy-coverage-passes", "env": {"buckets_checked": 2, "stale_buckets": 0, "recorded": 9, "resolved_without_snapshot": 1}, "expected": true}
-     {"gate": "SF-MKT", "case": "high-too-late-rate-fails", "env": {"buckets_checked": 2, "stale_buckets": 0, "recorded": 8, "resolved_without_snapshot": 2}, "expected": false}
-     {"gate": "SF-MKT", "case": "empty-denominator-stays-unknown", "env": {"buckets_checked": 1, "stale_buckets": 0, "recorded": 0, "resolved_without_snapshot": 0}, "expected": "unknown_or_invalid"}
-     {"gate": "SF-MKT", "case": "zero-buckets-checked-refused", "env": {"buckets_checked": 0, "stale_buckets": 0, "recorded": 5, "resolved_without_snapshot": 0}, "expected": "unknown_or_invalid"}
-     ```
-   True: this scan-coverage heuristic passes, not a calibration certificate. `"unknown_or_invalid"` keeps empty denominators or unchecked buckets unknown rather than treating them as zero. False: recommend a more frequent scan cadence to the operator and re-run step 1 once; if the rate is still ≥ 0.2, report the cadence problem instead of re-running. When a bucket stays stale, a market prior from it may still anchor stage 2, but its tier is volume/spread-only and the rationale must say so.
-
-Never record a post-resolution price as the probability-at-observation, and never retry an ambiguous (50-50) resolution hoping for a different result. This check scores market buckets; scoring your own forecasts is the Brier loop below.
+### Cross-question calibration check
 
 Across questions, inspect `scenario_calibration` as descriptive eligible-history bins with counts and uncertainty, not a certificate or an automatic correction. `scenario_calibrate` does not apply learned historical bias. Review both successful and failed forecasts; lower loss alone cannot demonstrate learning across a changed task mix.
 
 ## LEAP Integration
 
-The superforecasting process accepts an optional `expert_prior` array input
-alongside `market_context`. Before invoking the process, the invoking agent
-should:
+The superforecasting process accepts an optional `expert_prior` array input.
+Before invoking the process, the invoking agent should:
 
 1. Get the URL of the LEAP report that covers the forecasting question: from
    the operator, or with `web_search`. Read the page with `web_extract` (pass
@@ -317,15 +289,13 @@ should:
    `public_median` (if available), `interquartile_range` (if available),
    `time_horizon`, `scenario` ('rapid AI progress' / 'slow AI progress' /
    'unconditional'), `rationale_excerpt` (optional), `source_url`, `wave`.
-3. Pass the `expert_prior` array alongside `market_context` when invoking the
-   superforecasting skill.
+3. Pass the `expert_prior` array when invoking the superforecasting skill.
 
 The process does not fetch LEAP itself — the invoking agent does, because the
 process is a single skill invocation and should not reach out to MCP servers
-mid-process (per the existing `market_context` pattern). If no LEAP page was
-found, the page could not be read, or it states no forecast for the question,
-`expert_prior` is empty and the process runs without it. Do not fabricate
-LEAP data.
+mid-process. If no LEAP page was found, the page could not be read, or it states
+no forecast for the question, `expert_prior` is empty and the process runs
+without it. Do not fabricate LEAP data.
 
 ## EQM Feedback Integration
 
@@ -336,15 +306,14 @@ LEAP data.
 Render `superforecasting/stage_0_triage` twice — once with a representative
 goldilocks-zone question carrying resolution criteria and a deadline (pass),
 once with the deadline omitted (the triage must refuse to proceed rather
-than invent one). Run the eight pinned `lisp_eval` forms with representative
+than invent one). Run the seven pinned `lisp_eval` forms with representative
 envs: `SF-1` passes only when `triage_zone` is `"goldilocks"`, `scenario_triage_class` is `"well_specified"` or `"goldilocks"`, and `resolution_criteria`/`resolution_deadline` are non-empty; the stage-2 rate check returns `invalid` on a zero sample and the
 computed rate otherwise; the anchor check bounds `p` to [0, 1]; the stage-4
 posterior form updates a prior; the stage-5 raw-model form derives composites,
 normalized weights and synthesized probability for valid 3-, 4- and 5-model
 arrays, and returns `[null, "invalid_models"]` for an out-of-range score,
 probability, blank model name or wrong model count; `SF-2` verifies `range_low <= final_probability <= range_high` inside `[0, 1]` with `range_low < range_high`; `SF-3` computes the four weighted dimension totals from the criterion judgments and passes only
-when all four are >= 0.60 (a below-threshold dimension returns `gate_pass` false); the market-prior gate requires
-`stale_buckets = 0` and `without_snapshot_rate < 0.2`. SF-3 also refuses malformed/out-of-range scores and preserves the exact .60 boundary. Run both authored jq filters on positive and negative handoffs: source-bound dependent marginal, stale events/changed final estimate, metadata injection, null versus mismatched receipts, and wrong raw critic shapes. Native renderer and authored-rule tests pin these boundaries; they do not certify semantic forecasting quality.
+when all four are >= 0.60 (a below-threshold dimension returns `gate_pass` false). SF-3 also refuses malformed/out-of-range scores and preserves the exact .60 boundary. Run both authored jq filters on positive and negative handoffs: source-bound dependent marginal, stale events/changed final estimate, metadata injection, null versus mismatched receipts, and wrong raw critic shapes. Native renderer and authored-rule tests pin these boundaries; they do not certify semantic forecasting quality.
 
 ## Registry Templates
 
@@ -387,7 +356,6 @@ Copyable `render_template` context blocks (variable names from each template's `
   "forecasting_question": "<the question being forecast>",
   "sub_questions": ["<tractable sub-question>"],
   "knowns": ["<established fact>"],
-  "market_context": [{ "market": { "source": "<venue>", "question": "<market question>", "probability": 0.4, "reliability_tier": "<high|low>", "spread": 0.02, "deadline": "<date>" }, "match_confidence": "<high|medium|low>" }],
   "expert_prior": [{ "wave": "<wave>", "question": "<question>", "median_probability": 0.4, "interquartile_range": "<IQR>", "time_horizon": "<horizon>", "scenario": "<conditioning>" }]
 }
 ```
@@ -413,7 +381,6 @@ Copyable `render_template` context blocks (variable names from each template's `
   "prior_probability": 0.35,
   "hypothesis_analysis": { "primary_hypothesis": "<highest-probability hypothesis>", "primary_probability": 0.4 },
   "new_evidence": ["<genuinely new evidence item>"],
-  "market_context": [{ "market": { "source": "<venue>", "question": "<market question>", "probability": 0.4, "reliability_tier": "<high|low>", "spread": 0.02, "volume": 1000, "deadline": "<date>" }, "match_confidence": "<high|medium|low>" }],
   "expert_prior": [{ "wave": "<wave>", "question": "<question>", "scenario": "<conditioning>", "time_horizon": "<horizon>", "rationale_excerpt": "<expert rationale>" }]
 }
 ```
@@ -463,4 +430,4 @@ Copyable `render_template` context blocks (variable names from each template's `
 ## Constraints
 
 - `stage_4_evidence_update.j2`: (Only genuinely new evidence after the selected stage-2 anchor warrants an update; current quotes and repeated expert medians do not.)
-- If a prediction-markets tool call fails during the Market-prior calibration check, call `curator_report_skill_use_issue` with skill_name "superforecasting", the tool name and the error, and continue with the best available information.
+- If an MCP tool call fails, call `curator_report_skill_use_issue` with skill_name "superforecasting", the tool name and the error, and continue with the best available information.

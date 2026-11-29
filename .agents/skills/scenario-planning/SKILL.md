@@ -102,8 +102,7 @@ the Schwartz narrative set; the event tree from Phase 2 remains the
 quantified backbone.
 
 10. Render `scenario-planning/driving-forces` with the FramingDocument's
-   `focal_question`, `planning_horizon`, `domain`, and any `market_match`
-   candidates as `market_context` (single `market` record shape) to enumerate
+   `focal_question`, `planning_horizon`, and `domain` to enumerate
    microenvironment key forces, map STEEP driving forces (rated 1–5 on
    importance and uncertainty), and select two independent critical
    uncertainties as axes. Then run `lisp_eval` `SP-1` to partition
@@ -285,8 +284,7 @@ Copyable `render_template` context blocks (field names and types from each templ
 {
   "focal_question": "<focal question>",
   "planning_horizon": "<tactical|strategic|long_term>",
-  "domain": "<domain>",
-  "market_context": null
+  "domain": "<domain>"
 }
 ```
 
@@ -328,9 +326,8 @@ Copyable `render_template` context blocks (field names and types from each templ
 - Probabilities outside [0,1], conditionals whose length is not
   2^parents, and cycles are rejected by the server — fix the input,
   never work around the rejection.
-- Withhold is honest: a market-derived base rate from a low-confidence
-  `market_match` is an unknown, not a base rate. Report withheld
-  inputs as unknowns.
+- Withhold is honest: an unverified or low-confidence external prior is
+  an unknown, not a base rate. Report withheld inputs as unknowns.
 - If any MCP tool call fails, call `curator_report_skill_use_issue`
   with skill_name "scenario-planning", the tool name, and the error;
   continue with the best available information.

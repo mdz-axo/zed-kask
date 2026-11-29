@@ -5,7 +5,6 @@ contract:
     prior_probability: float
     hypothesis_analysis: object
     new_evidence: array|null
-    market_context: array
     expert_prior: array
   output:
     evidence_items: array
@@ -36,20 +35,6 @@ Hypothesis Probability: {{ hypothesis_analysis.primary_probability }}
 {% endfor %}
 {% else %}
 [No new evidence provided - evaluate based on existing hypothesis analysis]
-{% endif %}
-
-{% if market_context %}
-## Prediction-Market Price Moves as Evidence
-A single current market price is context, not a measured price move or a
-likelihood ratio. Update only if dated before/after observations establish a
-new move *after* the stage-2 anchor and an evidence-grounded likelihood ratio
-is available; otherwise make no market-derived update. A `low` reliability
-tier or `stale` calibration also remains context. Never count the same quote
-once as a starting prior and again as new evidence.
-{% for m in market_context %}
-{% set market = m.market | default(m) %}
-- [{{ market.source }}] {{ market.question }} — p={{ market.probability }} (tier: {{ market.reliability_tier }}, spread: {{ market.spread }}, volume: {{ market.volume }}, deadline: {{ market.deadline }}, match_confidence: {{ m.match_confidence | default("unknown") }})
-{% endfor %}
 {% endif %}
 
 {% if expert_prior %}

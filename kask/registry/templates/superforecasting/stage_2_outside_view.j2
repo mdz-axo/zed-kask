@@ -4,7 +4,6 @@ contract:
     forecasting_question: string
     sub_questions: array
     knowns: array
-    market_context: array
     expert_prior: array
   output:
     reference_classes: array
@@ -29,20 +28,6 @@ You are an outside view analyst. Your task is to establish base rates by identif
 - {{ known }}
 {% endfor %}
 
-{% if market_context %}
-## Prediction-Market Anchors
-The following annotated market records were resolved for this question. Each
-carries a market-implied probability with reliability metadata — treat a
-`high` reliability tier with tight spread as a candidate market prior,
-not a historical base rate. Treat `low` reliability, wide spread, or `stale`
-calibration as weak evidence and say so. Record any measured domain bias;
-do not invent a numerical correction to the observed price.
-{% for m in market_context %}
-{% set market = m.market | default(m) %}
-- [{{ market.source }}] {{ market.question }} — p={{ market.probability }} (tier: {{ market.reliability_tier }}, spread: {{ market.spread }}, bias: {{ market.calibration.domain_bias | default("none") }}, deadline: {{ market.deadline }}, match_confidence: {{ m.match_confidence | default("unknown") }})
-{% endfor %}
-{% endif %}
-
 {% if expert_prior %}
 ## Expert-Judgment Anchors (LEAP)
 The following expert-judgment forecasts were read from a LEAP
@@ -50,12 +35,9 @@ The following expert-judgment forecasts were read from a LEAP
 source. Each carries a median expert forecast, optionally a superforecaster
 median and public median, an interquartile range, and a scenario
 conditioning (e.g. 'rapid AI progress', 'slow AI progress',
-'unconditional'). These are epistemically distinct from market-implied
-probabilities: they represent structured expert judgment, not betting
-demand. Report each as an expert prior, not a historical reference-class
-frequency; retain its IQR and scenario conditioning. When both
-`expert_prior` and `market_context` are present, report them separately —
-do not average them, as they measure different things.
+'unconditional'). These represent structured expert judgment, not observed
+historical frequencies. Report each as an expert prior, not a historical
+reference-class frequency; retain its IQR and scenario conditioning.
 {% for ep in expert_prior %}
 - [LEAP/{{ ep.wave | default("unknown") }}] {{ ep.question }} — median={{ ep.median_probability }} (superforecaster={{ ep.superforecaster_median | default("n/a") }}, public={{ ep.public_median | default("n/a") }}, IQR={{ ep.interquartile_range | default("n/a") }}, horizon={{ ep.time_horizon | default("n/a") }}, scenario={{ ep.scenario | default("unconditional") }}, source={{ ep.source_url | default("n/a") }})
 {% endfor %}
