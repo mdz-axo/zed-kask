@@ -134,7 +134,7 @@ impl AffordanceInjector {
 
         // Memoized continuation round: same prompt, same result.
         {
-            let memo = self.last_result.lock().expect("affordance memo lock");
+            let memo = lock_or_recover(&self.last_result, "affordance memo");
             if let Some((memo_prompt, memo_result)) = memo.as_ref() {
                 if memo_prompt.as_str() == prompt {
                     return memo_result.clone();
@@ -144,10 +144,7 @@ impl AffordanceInjector {
 
         // Embed only the descriptions not yet cached (one batch).
         let missing: Vec<(String, String)> = {
-            let cache = self
-                .description_vectors
-                .lock()
-                .expect("affordance cache lock");
+            let cache = lock_or_recover(&self.description_vectors, "affordance cache");
             catalog
                 .iter()
                 .filter(|entry| !cache.contains_key(*entry))
@@ -158,10 +155,7 @@ impl AffordanceInjector {
             let texts: Vec<String> = missing.iter().map(|(_, d)| d.clone()).collect();
             match self.embedding.embed(&texts).await {
                 Ok(vectors) => {
-                    let mut cache = self
-                        .description_vectors
-                        .lock()
-                        .expect("affordance cache lock");
+                    let mut cache = lock_or_recover(&self.description_vectors, "affordance cache");
                     for (entry, vector) in missing.into_iter().zip(vectors) {
                         cache.insert(entry, vector);
                     }
@@ -205,10 +199,7 @@ impl AffordanceInjector {
         // above the floor. No lock is held across an await anywhere above.
         let mut best_by_name: HashMap<&str, (f64, &str)> = HashMap::new();
         {
-            let cache = self
-                .description_vectors
-                .lock()
-                .expect("affordance cache lock");
+            let cache = lock_or_recover(&self.description_vectors, "affordance cache");
             for (name, description) in catalog {
                 let Some(vector) = cache.get(&(name.clone(), description.clone())) else {
                     continue;
@@ -236,7 +227,7 @@ impl AffordanceInjector {
             vec![system_message(format_block(&matches))]
         };
         {
-            let mut memo = self.last_result.lock().expect("affordance memo lock");
+            let mut memo = lock_or_recover(&self.last_result, "affordance memo");
             *memo = Some((prompt.to_string(), result.clone()));
         }
         result
@@ -250,10 +241,24 @@ impl AffordanceInjector {
         let result = vec![system_message(format!(
             "--- THIS TURN'S INSTRUMENTS: unavailable (skill-catalog embedding failed: {error}) — no task-matched affordances this turn ---"
         ))];
-        let mut memo = self.last_result.lock().expect("affordance memo lock");
+        let mut memo = lock_or_recover(&self.last_result, "affordance memo");
         *memo = Some((prompt.to_string(), result.clone()));
         result
     }
+}
+
+fn lock_or_recover<'a, T>(
+    mutex: &'a Mutex<T>,
+    label: &'static str,
+) -> std::sync::MutexGuard<'a, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        tracing::warn!(
+            target: "reg.affordance",
+            lock = label,
+            "affordance mutex was poisoned; recovering inner state"
+        );
+        poisoned.into_inner()
+    })
 }
 
 impl agent::AffordanceInjector for AffordanceInjector {

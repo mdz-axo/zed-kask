@@ -73,6 +73,20 @@ pub fn revoke_delegation_grant(server: &str) {
     }
 }
 
+/// Constant-time equality over UTF-8 bearer capability tokens (`B1-SEC-03`).
+fn ct_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(x ^ y);
+    }
+    std::hint::black_box(diff) == 0
+}
+
 /// Whether the grant behind `token` names the host effect `effect`. A
 /// missing token, a revoked or replaced grant, or a grant without the effect
 /// is `false`; nothing here widens.
@@ -85,7 +99,7 @@ pub(crate) fn grant_holds(token: Option<&str>, effect: &str) -> bool {
     };
     grants
         .values()
-        .any(|grant| grant.token == token && grant.tools.iter().any(|tool| tool == effect))
+        .any(|grant| ct_eq(&grant.token, token) && grant.tools.iter().any(|tool| tool == effect))
 }
 
 /// Derive the child's ceiling from the parent grant and the requested narrowing.
@@ -97,7 +111,7 @@ pub(crate) fn worktree_tools(
     let token = token?;
     let requested = requested?;
     let grants = GRANTS.lock().ok()?;
-    let grant = grants.values().find(|grant| grant.token == token)?;
+    let grant = grants.values().find(|grant| ct_eq(&grant.token, token))?;
     if !grant.tools.iter().any(|tool| tool == WORKTREE_SPAWN) {
         return None;
     }
@@ -203,5 +217,14 @@ mod tests {
 
         revoke_delegation_grant(&server);
         assert!(!grant_holds(Some(&wallet), WALLET_SPEND_APPROVE));
+    }
+
+    #[test]
+    fn ct_eq_matches_only_exact_strings() {
+        assert!(ct_eq("abc-123", "abc-123"));
+        assert!(!ct_eq("abc-123", "abc-124"));
+        assert!(!ct_eq("abc-123", "abc-12"));
+        assert!(!ct_eq("", "a"));
+        assert!(ct_eq("", ""));
     }
 }

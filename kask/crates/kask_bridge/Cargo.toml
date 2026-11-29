@@ -29,7 +29,6 @@ hkask-keystore.workspace = true
 # The editor signs Nostr notes for the client server (D106); the signer
 # crate's consumers are the editor process only.
 hkask-nostr-core.workspace = true
-hkask-git-nostr.workspace = true
 hkask-nostr-signer.workspace = true
 hkask-wallet-core.workspace = true
 nostr.workspace = true

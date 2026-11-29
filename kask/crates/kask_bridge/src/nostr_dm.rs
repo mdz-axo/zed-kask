@@ -516,12 +516,50 @@ pub fn extract_dm_inbox_relays(events: &[Event]) -> Vec<String> {
     out
 }
 
+/// Filter configured seed relays to SSRF-validated public `wss://` relays
+/// before opening outbound DM discovery connections (`B1-SEC-01`).
+fn filter_public_wss_seed_relays(seed_relays: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in seed_relays {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !is_public_wss_relay(trimmed) {
+            tracing::warn!(
+                target: "hkask.nostr.dm",
+                "skipping non-public or non-wss seed relay during DM inbox discovery"
+            );
+            continue;
+        }
+        let normalized = trimmed.trim_end_matches('/').to_string();
+        if !out
+            .iter()
+            .any(|seen: &String| seen.eq_ignore_ascii_case(&normalized))
+        {
+            out.push(normalized);
+        }
+    }
+    out
+}
+
 /// Look up a recipient's NIP-17 `kind: 10050` DM inbox relays using the
 /// operator's configured `seed_relays` (bounded 5s read; SSRF-filtered).
 async fn discover_recipient_dm_relays(recipient: PublicKey, seed_relays: &[String]) -> Vec<String> {
+    let valid_relays = filter_public_wss_seed_relays(seed_relays);
+    if valid_relays.is_empty() {
+        return Vec::new();
+    }
     let client = Client::new();
-    for relay in seed_relays {
-        let _ = client.add_relay(relay.as_str()).await;
+    for relay in &valid_relays {
+        if let Err(err) = client.add_relay(relay.as_str()).await {
+            tracing::warn!(
+                target: "hkask.nostr.dm",
+                %relay,
+                %err,
+                "failed to register seed relay for DM inbox discovery"
+            );
+        }
     }
     client.connect().await;
     let filter = Filter::new()
@@ -810,5 +848,18 @@ mod tests {
                 "wss://inbox3.example.com".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn filter_public_wss_seed_relays_blocks_loopback_private_and_ws() {
+        let filtered = filter_public_wss_seed_relays(&[
+            "ws://127.0.0.1:7447".to_string(),
+            "wss://169.254.169.254/".to_string(),
+            "wss://10.0.0.5".to_string(),
+            "wss://relay.example.com/".to_string(),
+            "wss://RELAY.example.com".to_string(),
+            "".to_string(),
+        ]);
+        assert_eq!(filtered, vec!["wss://relay.example.com".to_string()]);
     }
 }

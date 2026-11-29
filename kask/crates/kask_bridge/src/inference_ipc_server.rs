@@ -553,8 +553,17 @@ impl InferenceIpcServer {
                     .await;
                 match result {
                     Ok(Some((_username, password_bytes))) => {
-                        let password = String::from_utf8_lossy(&password_bytes).to_string();
-                        let _ = reply.send(Ok(password));
+                        let password_bytes = zeroize::Zeroizing::new(password_bytes);
+                        match std::str::from_utf8(&password_bytes) {
+                            Ok(password) => {
+                                let _ = reply.send(Ok(password.to_owned()));
+                            }
+                            Err(_) => {
+                                let _ = reply.send(Err(format!(
+                                    "credential '{credential_url}' contains invalid UTF-8 bytes"
+                                )));
+                            }
+                        }
                     }
                     Ok(None) => {
                         let _ = reply.send(Err(format!(

@@ -81,7 +81,17 @@ where
         let resolved_val: Option<String> = {
             #[cfg(feature = "keystore")]
             {
-                resolve_credential(&cred.env_var).ok()
+                match resolve_credential(&cred.env_var) {
+                    Ok(val) => Some(val),
+                    Err(err) => {
+                        tracing::warn!(
+                            credential = %cred.env_var,
+                            error = %err,
+                            "Credential lookup via keystore failed"
+                        );
+                        None
+                    }
+                }
             }
             #[cfg(not(feature = "keystore"))]
             {

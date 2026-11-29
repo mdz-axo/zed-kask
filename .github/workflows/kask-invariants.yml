@@ -78,6 +78,7 @@ jobs:
           run_gate "MCP tool-behavior contract tests — Parameters seam coverage" bash kask/scripts/check-mcp-tool-tests.sh
           run_gate "MCP packaging — installer inventory matches runtime" bash kask/scripts/check-mcp-servers.sh
           run_gate "MCP registration pins — every server carries tool_surface_pin!" bash kask/scripts/check-mcp-registration.sh
+          run_gate "MCP config_env delivery — every src/config.rs HKASK_* var is allowlisted in catalog.rs" bash kask/scripts/check-mcp-config-env.sh
           run_gate "Regulation namespaces — reg.* spans are canonical" bash kask/scripts/check-reg-canonical.sh
           run_gate "Provider profiles — every adopted vendor has a registry profile" bash kask/scripts/check-provider-profiles.sh
           run_gate "Crate hygiene — unsafe gated" bash kask/scripts/check-unsafe-forbid.sh
