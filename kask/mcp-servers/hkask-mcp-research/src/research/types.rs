@@ -451,6 +451,11 @@ pub struct PaperMetadata {
     pub oa_pdf_url: Option<String>,
 }
 
+/// Empty closed request for `web_ping` (R-22: rejects unknown arguments).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PingRequest {}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluateEvidenceRequest {
@@ -905,6 +910,7 @@ pub(crate) struct FindSimilarResultOutput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FindSimilarOutput {
     pub source_url: String,
+    pub provider: String,
     pub results: Vec<FindSimilarResultOutput>,
     pub count: usize,
 }

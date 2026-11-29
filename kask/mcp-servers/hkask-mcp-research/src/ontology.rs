@@ -225,7 +225,9 @@ mod tests {
             None,
         );
         let response = server
-            .web_ping()
+            .web_ping(rmcp::handler::server::wrapper::Parameters(
+                crate::research::types::PingRequest::default(),
+            ))
             .await
             .expect("web_ping succeeds on a stub port");
         let value: serde_json::Value = serde_json::from_str(&response)

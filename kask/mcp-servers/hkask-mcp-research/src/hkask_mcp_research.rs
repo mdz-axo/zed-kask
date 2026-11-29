@@ -32,8 +32,8 @@ use crate::research::{
     MAX_CACHE_MAX_ENTRIES, MAX_CACHE_TTL_SECS, MAX_EXTRACT_CONTENT_BYTES, MAX_JSON_PROMPT_LENGTH,
     MAX_JSON_SCHEMA_BYTES, MAX_QUERY_LENGTH, MAX_SEARCH_ANSWER_BOX_BYTES,
     MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES, MAX_URL_LENGTH, NewResearchRun,
-    PingOutput, ProviderProfileOutput, ProviderRecommendation, RateLimiter, RerankInfo,
-    RerankOutcome, ResolvePaperRequest, ResponseCache, RunSourceRecord, SearchMetadata,
+    PingOutput, PingRequest, ProviderProfileOutput, ProviderRecommendation, RateLimiter,
+    RerankInfo, RerankOutcome, ResolvePaperRequest, ResponseCache, RunSourceRecord, SearchMetadata,
     SearchOutput, SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy, WebSearchPort,
     build_provider_pool, cache_key, clamp_utf8_bytes, llm_rerank, normalize_closed_vocab,
     parse_closed_vocab, parse_closed_vocab_const, provider_profile, score_evidence_set,
@@ -182,7 +182,7 @@ impl ResearchServer {
     // ═══════════════════ Web tools ═══════════════════
 
     #[tool(description = "Liveness and provider health check")]
-    pub async fn web_ping(&self) -> Result<String, McpToolError> {
+    pub async fn web_ping(&self, _params: Parameters<PingRequest>) -> Result<String, McpToolError> {
         execute_tool(self, "web_ping", async {
             if let Err(e) = self.rate_limiter.check("web_ping") {
                 tracing::warn!(
@@ -635,6 +635,7 @@ impl ResearchServer {
 
             let fs_output = FindSimilarOutput {
                 source_url: url,
+                provider: "exa".to_string(),
                 count: results.len(),
                 results,
             };
@@ -1308,6 +1309,13 @@ impl ResearchServer {
                 return Err(McpToolError::invalid_argument(
                     "artifacts must not be empty",
                 ));
+            }
+            const MAX_EVALUATE_ARTIFACTS: usize = 200;
+            if artifacts.len() > MAX_EVALUATE_ARTIFACTS {
+                return Err(McpToolError::invalid_argument(format!(
+                    "artifacts exceeds maximum of {MAX_EVALUATE_ARTIFACTS} items (got {})",
+                    artifacts.len()
+                )));
             }
             // Duplication is a closed vocabulary: parse_closed_vocab
             // normalizes emission noise and rejects unknown values (the
@@ -2101,7 +2109,10 @@ mod search_order_tests {
         assert_eq!(brave["configured"], true);
 
         let ping = hkask_mcp_test_support::parse_envelope(
-            &server.web_ping().await.expect("ping succeeds"),
+            &server
+                .web_ping(Parameters(super::PingRequest::default()))
+                .await
+                .expect("ping succeeds"),
         );
         let profile = ping["provider_profiles"]
             .as_array()

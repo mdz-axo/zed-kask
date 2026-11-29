@@ -472,7 +472,7 @@ impl ScenariosServer {
                 },
                 "methodology": {
                     "framework": "Cross-validation between LLM reasoning (superforecasting skill) and computational verification (scenarios server)",
-                    "threshold_rationale": "0.15 divergence threshold based on Tetlock's incremental belief updating (Commandment 4): superforecasters typically move probabilities in 0.05-0.10 increments. A 0.15 divergence suggests fundamentally different assumptions, not just calibration noise.",
+                    "threshold_rationale": "Configurable divergence review threshold (default 0.15). Tetlock & Gardner (2015) report that rounding forecasts to the nearest 0.05 loses accuracy (granularity); a divergence above the threshold flags meaningfully different underlying assumptions for review.",
                     "reference": "Tetlock & Gardner, Superforecasting (2015), Ch. 5-6"
                 }
             });
@@ -805,12 +805,13 @@ impl ScenariosServer {
                         "2. Fermi-ize: break into tractable sub-questions",
                         "3. Balance inside and outside views",
                         "4. Incremental belief updating",
-                        "5. Dragonfly-eye: synthesize multiple perspectives",
+                        "5. Look for the clashing causal forces (dragonfly-eye synthesis)",
                         "6. Distinguish degrees of doubt (use full 0-100% scale)",
                         "7. Balance under/overconfidence",
                         "8. Postmortem successes and failures",
                         "9. Bring out best in others",
-                        "10. Master error-balancing"
+                        "10. Master error-balancing",
+                        "11. Don't treat commandments as commandments"
                     ],
                     "reference": "Tetlock & Gardner, Superforecasting (2015); Schwartz, The Art of the Long View (1991)"
                 }
@@ -1436,7 +1437,7 @@ impl ScenariosServer {
                     "weighting": "equal: historical raw losses do not determine weights",
                     "disagreement": "normalized standard deviation of probabilities (0=perfect consensus, 1=maximum polarization)",
                 },
-                "reference": "Tetlock & Gardner, Superforecasting (2015), Ch. 7 — Dragonfly-Eye"
+                "reference": "Tetlock & Gardner, Superforecasting (2015), Ch. 3 (Keeping Score — Dragonfly Eye) & Ch. 5 (Supersmart? — Dragonfly Forecasting)"
             });
 
             Ok(output)
@@ -1511,7 +1512,7 @@ impl ScenariosServer {
                 "signed_probability_error_bin_min_count": types::SIGNED_PROBABILITY_ERROR_MIN_BIN_COUNT,
                 "headline_min_bin_count": hkask_forecast::MIN_N_FOR_HEADLINE,
                 "interval_note": "Wilson binomial intervals assume independent trials; these intervals do not adjust for dependent events or repeated forecast versions.",
-                "reference": "Brier (1950); Murphy (1973) — decomposition of Brier score into reliability, resolution, and uncertainty components"
+                "reference": "Brier (1950) — binned calibration curve with Wilson binomial intervals (no Murphy decomposition is computed)"
             });
 
             Ok(output)

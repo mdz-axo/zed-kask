@@ -30,9 +30,9 @@ use hkask_mcp_research::research::providers::{
 use hkask_mcp_research::research::types::{
     AnnotateResearchRunRequest, BeginResearchRunRequest, CompoundSearchResult, EvaluateArtifact,
     EvaluateEvidenceRequest, ExtractOptions, ExtractRequest, ExtractedContent, FindSimilarRequest,
-    FinishResearchRunRequest, GetResearchRunRequest, ProviderFailureRecord, ProviderHealthEntry,
-    ProviderInfo, ProviderRecommendation, ProviderSkipRecord, RankedResult, RateLimiter,
-    ResolvePaperRequest, SearchQuery, SearchRequest, SearchStrategy, WebError,
+    FinishResearchRunRequest, GetResearchRunRequest, PingRequest, ProviderFailureRecord,
+    ProviderHealthEntry, ProviderInfo, ProviderRecommendation, ProviderSkipRecord, RankedResult,
+    RateLimiter, ResolvePaperRequest, SearchQuery, SearchRequest, SearchStrategy, WebError,
 };
 use hkask_mcp_server::server::McpToolError;
 use hkask_mcp_test_support::{invoke_tool, parse_envelope};
@@ -882,7 +882,7 @@ const LITERAL_IP_URL: &str = "http://1.2.3.4/path";
 #[tokio::test]
 async fn web_ping_returns_ok_with_provider_health() {
     let server = make_server_without_db();
-    let out = ok(server.web_ping().await);
+    let out = ok(server.web_ping(Parameters(PingRequest::default())).await);
     let json = parse_envelope(&out);
     assert_eq!(
         json.get("status").and_then(|status| status.as_str()),
@@ -902,7 +902,9 @@ async fn web_ping_lists_the_free_scholarly_providers_in_the_profile_table() {
     // metacognitive table lists them — an agent reading the ping sees the
     // full set of selectable providers, not just the paid ones.
     let server = make_server_with_pool(Arc::new(FreeProvidersPool));
-    let json = parse_envelope(&ok(server.web_ping().await));
+    let json = parse_envelope(&ok(server
+        .web_ping(Parameters(PingRequest::default()))
+        .await));
     let rows: Vec<&serde_json::Value> = json
         .get("provider_profiles")
         .and_then(|p| p.as_array())
@@ -3661,11 +3663,47 @@ async fn web_ping_carries_the_static_provider_profiles() {
     // web_ping — the per-server-version metacognitive lookup lives where a
     // health-check consumer reads it.
     let server = make_server_without_db();
-    let json = parse_envelope(&ok(server.web_ping().await));
+    let json = parse_envelope(&ok(server
+        .web_ping(Parameters(PingRequest::default()))
+        .await));
     assert!(
         json["provider_profiles"].is_array(),
         "ping carries the profile table (possibly empty on a stub pool): {json}"
     );
+}
+
+#[tokio::test]
+async fn evaluate_evidence_refuses_artifact_count_above_cap() {
+    let server = make_server_without_db();
+    let artifacts = (0..201)
+        .map(|i| EvaluateArtifact {
+            url: format!("https://example.com/{i}"),
+            title: Some(format!("T{i}")),
+            source: Some("example.com".to_string()),
+            published: None,
+            content: None,
+        })
+        .collect();
+    let err = server
+        .evaluate_evidence(Parameters(EvaluateEvidenceRequest {
+            question: "Does the cap hold?".to_string(),
+            artifacts,
+            duplication: None,
+        }))
+        .await
+        .expect_err("201 artifacts must be refused");
+    assert_eq!(err.kind, hkask_types::McpErrorKind::InvalidArgument);
+    assert!(
+        err.message.contains("maximum of 200"),
+        "expected cap named in refusal, got: {}",
+        err.message
+    );
+}
+
+#[test]
+fn web_ping_request_rejects_unknown_arguments() {
+    let parsed: Result<PingRequest, _> = serde_json::from_value(serde_json::json!({"bogus": 1}));
+    assert!(parsed.is_err(), "PingRequest must reject unknown fields");
 }
 
 // ── Semantic duplication tier (Commit 6) ───────────────────────────────────
