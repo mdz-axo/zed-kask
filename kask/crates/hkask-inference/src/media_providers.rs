@@ -979,7 +979,21 @@ async fn download_audio_bytes(
     _client: &reqwest::Client,
     url: &str,
 ) -> Result<Vec<u8>, InferenceError> {
-    if url.starts_with("http://") || url.starts_with("https://") {
+    let trimmed = url.trim();
+    let is_http = trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    if is_http {
+        let parsed = reqwest::Url::parse(trimmed)
+            .map_err(|_| InferenceError::Connection("invalid audio download URL".to_string()))?;
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(InferenceError::Connection(
+                "audio download URL must not contain embedded credentials".to_string(),
+            ));
+        }
         let safe_client = reqwest::Client::builder()
             .no_proxy()
             .redirect_policy(reqwest::redirect::Policy::none())
@@ -988,7 +1002,7 @@ async fn download_audio_bytes(
             .build()
             .map_err(|e| InferenceError::Connection(format!("audio client build failed: {e}")))?;
         let mut resp = safe_client
-            .get(url)
+            .get(parsed)
             .send()
             .await
             .map_err(|e| InferenceError::Connection(format!("audio download failed: {e}")))?;
@@ -1025,10 +1039,44 @@ async fn download_audio_bytes(
         }
         Ok(out)
     } else {
-        let path = url.strip_prefix("file://").unwrap_or(url);
-        std::fs::read(path).map_err(|e| {
-            InferenceError::Connection(format!("audio file read failed ({path}): {e}"))
+        let path = trimmed
+            .strip_prefix("file://")
+            .unwrap_or(trimmed)
+            .to_string();
+        tokio::task::spawn_blocking(move || -> Result<Vec<u8>, InferenceError> {
+            use std::io::Read as _;
+            let file = std::fs::File::open(&path).map_err(|e| {
+                InferenceError::Connection(format!("audio file read failed ({path}): {e}"))
+            })?;
+            let meta = file.metadata().map_err(|e| {
+                InferenceError::Connection(format!("audio file metadata failed ({path}): {e}"))
+            })?;
+            if !meta.is_file() {
+                return Err(InferenceError::Connection(format!(
+                    "audio path is not a regular file ({path})"
+                )));
+            }
+            if meta.len() > MAX_AUDIO_DOWNLOAD_BYTES as u64 {
+                return Err(InferenceError::Connection(format!(
+                    "audio file size {} exceeds {MAX_AUDIO_DOWNLOAD_BYTES}-byte limit ({path})",
+                    meta.len()
+                )));
+            }
+            let mut out = Vec::with_capacity(meta.len() as usize);
+            file.take((MAX_AUDIO_DOWNLOAD_BYTES as u64).saturating_add(1))
+                .read_to_end(&mut out)
+                .map_err(|e| {
+                    InferenceError::Connection(format!("audio file read failed ({path}): {e}"))
+                })?;
+            if out.len() > MAX_AUDIO_DOWNLOAD_BYTES {
+                return Err(InferenceError::Connection(format!(
+                    "audio file exceeded {MAX_AUDIO_DOWNLOAD_BYTES}-byte limit ({path})"
+                )));
+            }
+            Ok(out)
         })
+        .await
+        .map_err(|e| InferenceError::Connection(format!("audio file reader task failed: {e}")))?
     }
 }
 
@@ -1270,6 +1318,54 @@ mod tests {
         assert!(
             err.to_string().contains("audio download failed"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn download_audio_bytes_rejects_credentials_uppercase_scheme_and_directories() {
+        let client = reqwest::Client::new();
+        let cred_err = download_audio_bytes(&client, "https://user:pass@example.com/audio.wav")
+            .await
+            .expect_err("embedded credentials must be refused");
+        assert!(
+            cred_err.to_string().contains("credentials"),
+            "expected credentials refusal, got: {cred_err}"
+        );
+
+        let upper_err = download_audio_bytes(&client, "HTTP://127.0.0.1:9/audio.wav")
+            .await
+            .expect_err("uppercase HTTP loopback must be refused by HTTP SSRF guard");
+        assert!(
+            upper_err.to_string().contains("audio download failed"),
+            "expected HTTP SSRF refusal (not local file read), got: {upper_err}"
+        );
+
+        let dir_err = download_audio_bytes(
+            &client,
+            std::env::temp_dir().to_str().expect("temp dir utf-8"),
+        )
+        .await
+        .expect_err("directory path must be refused");
+        assert!(
+            dir_err.to_string().contains("not a regular file"),
+            "expected regular-file refusal, got: {dir_err}"
+        );
+
+        let oversized_path = std::env::temp_dir().join("hkask_audio_oversized_sparse_test.wav");
+        let file = std::fs::File::create(&oversized_path).expect("create sparse file");
+        file.set_len((MAX_AUDIO_DOWNLOAD_BYTES as u64) + 1)
+            .expect("set sparse length");
+        drop(file);
+        let size_err = download_audio_bytes(
+            &client,
+            oversized_path.to_str().expect("oversized path utf-8"),
+        )
+        .await
+        .expect_err("oversized local audio file must be refused");
+        let _ = std::fs::remove_file(&oversized_path);
+        assert!(
+            size_err.to_string().contains("exceeds"),
+            "expected size-cap refusal, got: {size_err}"
         );
     }
 }

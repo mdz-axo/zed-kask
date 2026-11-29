@@ -3,7 +3,15 @@
 # reading owned by the provider-audit skill.
 id: fred
 name: FRED
-status: active
+status: retired
+retired:
+  date: "2026-11-28"
+  reason: >-
+    FRED credential registration was removed from kask_bridge::DATA_SERVICES in
+    fae272a (prediction-markets Option B retirement); archived in place per
+    provider-audit Step 9.
+  purged:
+    - kask_bridge::DATA_SERVICES (fae272a)
 roles:
   - prediction-markets-reference
 keychain:
