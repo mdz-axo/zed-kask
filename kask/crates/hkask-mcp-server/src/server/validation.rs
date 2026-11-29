@@ -425,12 +425,11 @@ fn contain(path: &std::path::Path, write: bool) -> Result<std::path::PathBuf, Mc
         allowed_roots.push(artifacts_dir);
     }
 
-    let resolved = if write {
-        canonicalize_lenient(path)
-    } else {
-        path.canonicalize()
-    }
-    .map_err(|e| {
+    // CO2-20: resolve leniently and check containment FIRST so any path outside
+    // all allowed roots returns the same containment error whether or not it
+    // exists (no existence oracle, CWE-200). Only after containment passes do
+    // we distinguish a missing read target (`not_found`) from an existing one.
+    let resolved = canonicalize_lenient(path).map_err(|e| {
         McpToolError::invalid_argument(format!("Cannot resolve path '{}': {e}", path.display()))
     })?;
 
@@ -447,6 +446,33 @@ fn contain(path: &std::path::Path, write: bool) -> Result<std::path::PathBuf, Mc
                 roots_display.join(", ")
             ),
         ));
+    }
+    if !write {
+        let canonical = resolved.canonicalize().map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                McpToolError::not_found(format!("Path does not exist: '{}'", resolved.display()))
+            } else {
+                McpToolError::invalid_argument(format!(
+                    "Cannot resolve path '{}': {e}",
+                    resolved.display()
+                ))
+            }
+        })?;
+        if !allowed_roots.iter().any(|root| canonical.starts_with(root)) {
+            let roots_display: Vec<String> = allowed_roots
+                .iter()
+                .map(|r| r.display().to_string())
+                .collect();
+            return Err(rejection(
+                path,
+                &allowed_roots[0],
+                &format!(
+                    "path escapes all allowed roots: {}",
+                    roots_display.join(", ")
+                ),
+            ));
+        }
+        return Ok(canonical);
     }
     Ok(resolved)
 }
@@ -806,8 +832,15 @@ mod tests {
     /// the target to exist for canonicalization).
     #[test]
     fn contain_rejects_nonexistent_read_path() {
-        let result = contain_for_read("/definitely/does/not/exist.txt");
-        assert!(result.is_err(), "nonexistent read path must be rejected");
+        // Outside all allowed roots: same containment refusal (no existence oracle).
+        let outside = contain_for_read("/definitely/does/not/exist.txt")
+            .expect_err("nonexistent outside read path must be rejected");
+        assert_eq!(outside.kind, hkask_types::McpErrorKind::InvalidArgument);
+
+        // Inside an allowed root (CWD): clearly reported as NotFound (CO2-20).
+        let inside = contain_for_read("definitely-does-not-exist-co2-20.txt")
+            .expect_err("nonexistent inside read path must be NotFound");
+        assert_eq!(inside.kind, hkask_types::McpErrorKind::NotFound);
     }
 }
 

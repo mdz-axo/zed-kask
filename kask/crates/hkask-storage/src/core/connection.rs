@@ -513,7 +513,7 @@ impl Database {
             probe.execute_batch(&key_pragma)?;
             probe
                 .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
-                .map_err(|_| DatabaseError::PassphraseMismatch(self.path.clone()))?;
+                .map_err(|_| classify_open_probe_failure(&self.path))?;
         }
 
         let key_for_connections = key_pragma;
@@ -539,7 +539,7 @@ impl Database {
         let connection = pool.get().map_err(|error| {
             let message = error.to_string().to_lowercase();
             if message.contains("file is not a database") || message.contains("not a database") {
-                DatabaseError::PassphraseMismatch(self.path.clone())
+                classify_open_probe_failure(&self.path)
             } else {
                 DatabaseError::ReadOnlyOpen {
                     path: self.path.clone(),
@@ -583,7 +583,7 @@ impl Database {
             probe.execute_batch(&key_pragma)?;
             probe
                 .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
-                .map_err(|_| DatabaseError::PassphraseMismatch(self.path.clone()))?;
+                .map_err(|_| classify_open_probe_failure(&self.path))?;
         }
 
         let path = self.path.clone();
@@ -638,7 +638,7 @@ impl Database {
         let conn = pool.get().map_err(|e| {
             let msg = e.to_string().to_lowercase();
             if msg.contains("file is not a database") || msg.contains("not a database") {
-                DatabaseError::PassphraseMismatch(self.path.clone())
+                classify_open_probe_failure(&self.path)
             } else {
                 DatabaseError::SqlCipher(e.to_string())
             }
@@ -759,6 +759,35 @@ impl Drop for Database {
 ///      a successful open applies schema migrations.
 /// \[P4\] Constraining: Clear Boundaries — recovery is an explicit operation, not an implicit side effect.
 ///
+/// Classify a SQLCipher key-probe failure (`file is not a database`):
+/// a valid SQLCipher DB is at least one page (4096 bytes) and 512-byte-aligned
+/// with an opaque encrypted header, so a real wrong-passphrase DB returns
+/// `PassphraseMismatch`. A non-empty file that is smaller than one page,
+/// unaligned, or carries the plaintext `"SQLite format 3\0"` header cannot be
+/// a valid SQLCipher DB with a wrong passphrase and returns `Corrupted` (CO2-30).
+fn classify_open_probe_failure(path: &str) -> DatabaseError {
+    if let Ok(meta) = std::fs::metadata(path) {
+        let len = meta.len();
+        if len > 0 && (len < 4096 || !len.is_multiple_of(512)) {
+            return DatabaseError::Corrupted(format!(
+                "{path} ({len} bytes is not a valid SQLCipher database)"
+            ));
+        }
+        if len >= 16
+            && let Ok(mut file) = std::fs::File::open(path)
+        {
+            use std::io::Read as _;
+            let mut header = [0u8; 16];
+            if file.read_exact(&mut header).is_ok() && &header == b"SQLite format 3\0" {
+                return DatabaseError::Corrupted(format!(
+                    "{path} (plaintext SQLite header, not a SQLCipher-encrypted database)"
+                ));
+            }
+        }
+    }
+    DatabaseError::PassphraseMismatch(path.to_string())
+}
+
 /// With the native SQLCipher KDF there is no external key material to lose,
 /// so there is nothing to "repair": a wrong passphrase returns
 /// `PassphraseMismatch` (the DB is preserved for manual recovery) and a
@@ -1026,6 +1055,27 @@ mod tests {
             .ok_or_else(|| anyhow::anyhow!("non-UTF-8 test path"))?;
         assert!(Database::open_read_only(path_str, "test_passphrase").is_err());
         assert!(!parent.exists());
+        Ok(())
+    }
+
+    /// CO2-30 pin: a garbage non-DB file classifies as `Corrupted`, never a
+    /// misleading `PassphraseMismatch` credential error.
+    #[test]
+    fn garbage_non_db_file_classifies_as_corrupted_not_passphrase_mismatch() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("garbage.db");
+        std::fs::write(&path, b"not a database at all\n")?;
+        let path_str = path
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("non-UTF-8 test path"))?;
+        let err = match Database::open(path_str, "any_passphrase").and_then(|db| db.sqlite_pool()) {
+            Ok(_) => panic!("garbage file must not open"),
+            Err(e) => e,
+        };
+        assert!(
+            matches!(err, DatabaseError::Corrupted(_)),
+            "garbage file must classify as Corrupted, got: {err:?}"
+        );
         Ok(())
     }
 
