@@ -21,6 +21,14 @@
 # where the next agent reads it. Removals never fail the gate — they leave
 # the baseline stale-high, refreshable anytime.
 #
+# Noise floor & symmetric reproduction protocol (card 30796b8c):
+# jscpd's token scanner has an observed ±2-4 cluster noise floor on large
+# unchanged trees (live 2026-11-05/06: two scans of an identical tree read
+# 5605 and 5603; 2026-11-28 characterization: 3 consecutive scans of an
+# unchanged tree read [2993, 2993, 2993], spread 0). Both directions —
+# above-baseline breaches and below-baseline tightenings — therefore require
+# a re-scan to reproduce before failing CI or recommending a baseline tighten.
+#
 # Run locally: bash kask/scripts/check-duplication-ratchet.sh
 # Refresh baseline: bash kask/scripts/check-duplication-ratchet.sh --refresh
 # Exit codes: 0 = at or below baseline, 1 = new clusters / tooling unavailable
@@ -151,10 +159,23 @@ if [[ ! "$CURRENT" =~ ^[0-9]+$ ]]; then
 fi
 
 if [ "$CURRENT" -gt "$BASE_COUNT" ]; then
-  echo "FAIL: $CURRENT duplication clusters exceed the baseline $BASE_COUNT."
-  echo "  Deduplicate, or justify the addition and bump the baseline in the same commit:"
-  echo "  bash kask/scripts/check-duplication-ratchet.sh --refresh"
-  exit 1
+  # Symmetric with the below-baseline flap guard: an above-baseline reading
+  # must reproduce on re-scan before failing CI (guards against jscpd's
+  # noise floor and concurrent in-flight edits on the shared working tree).
+  CONFIRM="$(count_clusters)" || exit 1
+  if [[ ! "$CONFIRM" =~ ^[0-9]+$ ]]; then
+    echo "FAIL: count_clusters re-scan returned non-integer '$CONFIRM'." >&2
+    exit 1
+  fi
+  if [ "$CONFIRM" -gt "$BASE_COUNT" ]; then
+    echo "FAIL: $CURRENT duplication clusters exceed the baseline $BASE_COUNT (reproduced on re-scan: $CONFIRM)."
+    echo "  Deduplicate, or justify the addition and bump the baseline in the same commit:"
+    echo "  bash kask/scripts/check-duplication-ratchet.sh --refresh"
+    exit 1
+  else
+    echo "OK: $CURRENT duplication clusters exceeded baseline $BASE_COUNT on first scan, but re-scan read $CONFIRM (at or below baseline) — transient flap, not a reproduced breach."
+    exit 0
+  fi
 fi
 
 if [ "$CURRENT" -lt "$BASE_COUNT" ]; then

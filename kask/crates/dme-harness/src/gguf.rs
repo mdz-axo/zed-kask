@@ -105,6 +105,10 @@ pub const GGML_F32: u32 = 0;
 pub const GGML_F16: u32 = 1;
 pub const GGML_Q8_0: u32 = 8;
 pub const GGML_BF16: u32 = 30;
+/// Ternary Q2_0 ggml type (`GGML_TYPE_Q2_0 = 42` in llama.cpp `ggml/include/ggml.h`).
+/// Named for inspection only; omitted from `known_block_size`/`known_type_size`
+/// so exact-size validation and writer ops stay fail-closed.
+pub const GGML_Q2_0: u32 = 42;
 
 pub fn type_name(ty: u32) -> &'static str {
     match ty {
@@ -112,6 +116,7 @@ pub fn type_name(ty: u32) -> &'static str {
         GGML_F16 => "f16",
         GGML_Q8_0 => "q8_0",
         GGML_BF16 => "bf16",
+        GGML_Q2_0 => "q2_0",
         2 => "q4_0",
         3 => "q4_1",
         6 => "q5_0",
@@ -615,5 +620,12 @@ mod tests {
             GgufError::Tensor { name, .. } => assert_eq!(name, "blk.0.attn_q.weight"),
             other => panic!("corrupt directory is a Tensor refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn names_q2_0_ternary_ggml_type() {
+        assert_eq!(type_name(GGML_Q2_0), "q2_0");
+        assert!(known_block_size(GGML_Q2_0).is_none());
+        assert!(known_type_size(GGML_Q2_0).is_none());
     }
 }

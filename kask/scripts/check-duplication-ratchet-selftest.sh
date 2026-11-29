@@ -119,4 +119,61 @@ bash "$WORK/scripts/check-duplication-ratchet.sh" --refresh >/dev/null
 gate_exit
 expect $? 0 "refresh re-baselines the tree"
 
-selftest_finish "duplication ratchet is alive (RED + cleanup + below-baseline + refresh all pinned)"
+# Cases 6-9: pin symmetric re-scan reproduction for both breach and tighten
+# directions using a PATH-local fake npx that emits scripted clone counts
+# (no test hooks in production script).
+FAKE_BIN="$WORK/fake-bin"
+mkdir -p "$FAKE_BIN"
+cat > "$FAKE_BIN/npx" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--output" ]; then
+    out="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+seq_file="${FAKE_JSCPD_SEQ:?}"
+count="$(head -n1 "$seq_file")"
+tail -n +2 "$seq_file" > "$seq_file.next"
+mv "$seq_file.next" "$seq_file"
+mkdir -p "$out"
+printf '{"statistics":{"total":{"clones":%s}}}\n' "$count" > "$out/jscpd-report.json"
+EOF
+chmod +x "$FAKE_BIN/npx"
+
+printf '10\n' > "$WORK/scripts/duplication-ratchet-baseline.txt"
+SEQ="$WORK/fake-seq.txt"
+
+# Case 6: transient above-baseline flap (11 then 10 vs baseline 10) → pass.
+printf '11\n10\n' > "$SEQ"
+OUT="$(PATH="$FAKE_BIN:$PATH" FAKE_JSCPD_SEQ="$SEQ" bash "$WORK/scripts/check-duplication-ratchet.sh" 2>&1)"
+expect $? 0 "transient above-baseline flap passes on non-reproducing re-scan"
+[[ "$OUT" == *"transient flap"* ]]
+expect $? 0 "transient above-baseline flap reports transient flap"
+
+# Case 7: reproduced above-baseline breach (11 then 12 vs baseline 10) → FAIL.
+printf '11\n12\n' > "$SEQ"
+OUT="$(PATH="$FAKE_BIN:$PATH" FAKE_JSCPD_SEQ="$SEQ" bash "$WORK/scripts/check-duplication-ratchet.sh" 2>&1)"
+expect $? 1 "reproduced above-baseline breach fails"
+[[ "$OUT" == *"reproduced on re-scan"* ]]
+expect $? 0 "reproduced breach names re-scan reproduction"
+
+# Case 8: transient below-baseline flap (9 then 10 vs baseline 10) → pass, not tightenable.
+printf '9\n10\n' > "$SEQ"
+OUT="$(PATH="$FAKE_BIN:$PATH" FAKE_JSCPD_SEQ="$SEQ" bash "$WORK/scripts/check-duplication-ratchet.sh" 2>&1)"
+expect $? 0 "transient below-baseline flap passes"
+[[ "$OUT" == *"measurement instability"* ]]
+expect $? 0 "transient below-baseline flap reports measurement instability"
+
+# Case 9: reproduced below-baseline reading (9 then 9 vs baseline 10) → pass, tightenable.
+printf '9\n9\n' > "$SEQ"
+OUT="$(PATH="$FAKE_BIN:$PATH" FAKE_JSCPD_SEQ="$SEQ" bash "$WORK/scripts/check-duplication-ratchet.sh" 2>&1)"
+expect $? 0 "reproduced below-baseline reading passes"
+[[ "$OUT" == *"can tighten"* ]]
+expect $? 0 "reproduced below-baseline reading reports tightenable"
+
+selftest_finish "duplication ratchet is alive (RED + cleanup + below-baseline + refresh + symmetric re-scan reproduction all pinned)"
