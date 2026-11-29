@@ -124,53 +124,7 @@ pub fn default_announcement_path() -> PathBuf {
     )
 }
 
-/// Withdraws this process's `listener.json` announcement on clean shutdown if
-/// the file still names the address this process wrote. Non-owning guards
-/// (returned when another live relay already owned `listener.json`, or when
-/// this listener was down) leave the file untouched.
-#[must_use = "dropping the guard withdraws this relay's listener.json announcement"]
-pub struct AnnouncementGuard {
-    owned: Option<(PathBuf, String)>,
-}
-
-impl AnnouncementGuard {
-    /// A guard that owns no announcement file.
-    #[must_use]
-    pub fn empty() -> Self {
-        Self { owned: None }
-    }
-}
-
-impl Drop for AnnouncementGuard {
-    fn drop(&mut self) {
-        let Some((path, expected_address)) = self.owned.take() else {
-            return;
-        };
-        if read_announced_loopback(&path)
-            .as_ref()
-            .map(|(raw, _)| raw.as_str())
-            == Some(expected_address.as_str())
-        {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-}
-
-fn read_announced_loopback(path: &Path) -> Option<(String, SocketAddr)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let announcement: hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement =
-        serde_json::from_str(&text).ok()?;
-    let host_port = announcement.address.strip_prefix("ws://")?;
-    let addr: SocketAddr = host_port.parse().ok()?;
-    if addr.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) || addr.port() == 0 {
-        return None;
-    }
-    Some((announcement.address, addr))
-}
-
-fn loopback_listener_is_live(addr: SocketAddr) -> bool {
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok()
-}
+pub use hkask_mcp_server::loopback_announcement::AnnouncementGuard;
 
 /// Tell the client server where the relay listens, or that it does not.
 ///
@@ -185,46 +139,11 @@ pub fn announce_listener(
     listener: &ListenerState,
     path: &Path,
 ) -> std::io::Result<AnnouncementGuard> {
-    match listener {
-        ListenerState::Listening(address) => {
-            if let Some((_, existing_addr)) = read_announced_loopback(path)
-                && existing_addr != *address
-                && loopback_listener_is_live(existing_addr)
-            {
-                return Ok(AnnouncementGuard { owned: None });
-            }
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let address_text = format!("ws://{address}");
-            let announcement = hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement {
-                address: address_text.clone(),
-            };
-            let text = serde_json::to_string(&announcement).map_err(std::io::Error::other)?;
-            // Written beside the target and renamed over it, so a reader
-            // never sees half an address.
-            let staging = path.with_extension("json.new");
-            std::fs::write(&staging, text)?;
-            std::fs::rename(&staging, path)?;
-            Ok(AnnouncementGuard {
-                owned: Some((path.to_path_buf(), address_text)),
-            })
-        }
-        ListenerState::Down(_) => {
-            if let Some((_, existing_addr)) = read_announced_loopback(path)
-                && loopback_listener_is_live(existing_addr)
-            {
-                return Ok(AnnouncementGuard { owned: None });
-            }
-            match std::fs::remove_file(path) {
-                Ok(()) => Ok(AnnouncementGuard { owned: None }),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    Ok(AnnouncementGuard { owned: None })
-                }
-                Err(error) => Err(error),
-            }
-        }
-    }
+    let address = match listener {
+        ListenerState::Listening(address) => Some(*address),
+        ListenerState::Down(_) => None,
+    };
+    hkask_mcp_server::loopback_announcement::announce_loopback_listener(address, "ws", path)
 }
 
 fn parse_author(raw: &str) -> Result<PublicKey, McpToolError> {

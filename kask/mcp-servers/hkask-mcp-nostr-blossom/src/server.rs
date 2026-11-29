@@ -139,34 +139,7 @@ impl BlossomState {
     }
 }
 
-/// Withdraws `mcp/nostr-blossom/listener.json` on clean shutdown if this
-/// process still owns it.
-#[must_use = "dropping the guard withdraws this server's listener.json announcement"]
-pub struct AnnouncementGuard {
-    owned: Option<(PathBuf, String)>,
-}
-
-impl AnnouncementGuard {
-    #[must_use]
-    pub fn empty() -> Self {
-        Self { owned: None }
-    }
-}
-
-impl Drop for AnnouncementGuard {
-    fn drop(&mut self) {
-        let Some((path, expected_address)) = self.owned.take() else {
-            return;
-        };
-        if read_announced_loopback(&path)
-            .as_ref()
-            .map(|(raw, _)| raw.as_str())
-            == Some(expected_address.as_str())
-        {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-}
+pub use hkask_mcp_server::loopback_announcement::AnnouncementGuard;
 
 pub fn default_announcement_path() -> PathBuf {
     hkask_types::agent_paths::resolve_under_data_dir(
@@ -174,58 +147,15 @@ pub fn default_announcement_path() -> PathBuf {
     )
 }
 
-fn read_announced_loopback(path: &Path) -> Option<(String, SocketAddr)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let announcement: hkask_ipc_wire::nostr_wire::LocalBlossomAnnouncement =
-        serde_json::from_str(&text).ok()?;
-    let host_port = announcement.address.strip_prefix("http://")?;
-    let addr: SocketAddr = host_port.parse().ok()?;
-    if addr.ip() != std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) || addr.port() == 0 {
-        return None;
-    }
-    Some((announcement.address, addr))
-}
-
-fn loopback_listener_is_live(addr: SocketAddr) -> bool {
-    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok()
-}
-
 pub fn announce_listener(
     listener: &ListenerState,
     path: &Path,
 ) -> std::io::Result<AnnouncementGuard> {
-    match listener {
-        ListenerState::Listening(address) => {
-            if let Some((_, existing_addr)) = read_announced_loopback(path)
-                && existing_addr != *address
-                && loopback_listener_is_live(existing_addr)
-            {
-                return Ok(AnnouncementGuard { owned: None });
-            }
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let address_text = format!("http://{address}");
-            let announcement = hkask_ipc_wire::nostr_wire::LocalBlossomAnnouncement {
-                address: address_text.clone(),
-            };
-            let text = serde_json::to_string(&announcement).map_err(std::io::Error::other)?;
-            let staging = path.with_extension("json.new");
-            std::fs::write(&staging, text)?;
-            std::fs::rename(&staging, path)?;
-            Ok(AnnouncementGuard {
-                owned: Some((path.to_path_buf(), address_text)),
-            })
-        }
-        ListenerState::Down(_) => {
-            if let Some((_, existing_addr)) = read_announced_loopback(path)
-                && !loopback_listener_is_live(existing_addr)
-            {
-                let _ = std::fs::remove_file(path);
-            }
-            Ok(AnnouncementGuard::empty())
-        }
-    }
+    let address = match listener {
+        ListenerState::Listening(address) => Some(*address),
+        ListenerState::Down(_) => None,
+    };
+    hkask_mcp_server::loopback_announcement::announce_loopback_listener(address, "http", path)
 }
 
 hkask_mcp_server::mcp_server!(

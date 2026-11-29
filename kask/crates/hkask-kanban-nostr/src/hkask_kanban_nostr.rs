@@ -690,6 +690,18 @@ fn validate_hex_pubkey(hex: &str) -> Result<(), KanbanNostrError> {
     Ok(())
 }
 
+fn is_public_url_host(host_raw: &str) -> bool {
+    let host = hkask_types::net_guard::normalize_host(host_raw);
+    if host.is_empty() {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        hkask_types::net_guard::is_public_ip(ip)
+    } else {
+        hkask_types::net_guard::is_public_fqdn(&host)
+    }
+}
+
 fn validate_public_wss_relay(raw: &str) -> Result<(), KanbanNostrError> {
     let parsed = Url::parse(raw).map_err(|_| KanbanNostrError::InvalidRelayUrl(raw.to_string()))?;
     if parsed.scheme() != "wss" {
@@ -701,7 +713,7 @@ fn validate_public_wss_relay(raw: &str) -> Result<(), KanbanNostrError> {
     let Some(host) = parsed.host_str() else {
         return Err(KanbanNostrError::InvalidRelayUrl(raw.to_string()));
     };
-    if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+    if !is_public_url_host(host) {
         return Err(KanbanNostrError::InvalidRelayUrl(raw.to_string()));
     }
     Ok(())
@@ -717,7 +729,7 @@ fn sanitize_public_https_url(raw: &str) -> Option<String> {
         return None;
     }
     let host = parsed.host_str()?;
-    if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+    if !is_public_url_host(host) {
         return None;
     }
     Some(parsed.to_string())
@@ -967,5 +979,36 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("unmapped_status"))
         );
+    }
+
+    #[test]
+    fn ssrf_and_privacy_gate_rejects_ipv6_loopback_rfc1918_metadata_and_local_hosts() {
+        for bad_wss in [
+            "wss://[::1]:7447",
+            "wss://10.0.0.1/relay",
+            "wss://192.168.1.5/relay",
+            "wss://169.254.169.254/relay",
+            "wss://intranet.local/relay",
+        ] {
+            assert!(
+                validate_public_wss_relay(bad_wss).is_err(),
+                "expected refusal for non-public wss relay: {bad_wss}"
+            );
+        }
+        assert!(validate_public_wss_relay("wss://relay.example.com").is_ok());
+
+        for bad_https in [
+            "https://[::1]/secret",
+            "https://10.0.0.1/internal",
+            "https://192.168.1.10/doc",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://nas.local/report",
+        ] {
+            assert!(
+                sanitize_public_https_url(bad_https).is_none(),
+                "expected None for non-public https deliverable: {bad_https}"
+            );
+        }
+        assert!(sanitize_public_https_url("https://example.com/report").is_some());
     }
 }

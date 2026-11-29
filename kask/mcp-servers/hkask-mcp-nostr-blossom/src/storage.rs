@@ -270,7 +270,10 @@ impl BlobStore {
             .unwrap_or(0);
 
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
-        let existing: Option<BlobRecord> = conn
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(StorageError::db("failed to begin blob commit transaction"))?;
+        let existing: Option<BlobRecord> = tx
             .query_row(
                 "SELECT sha256, mime_type, size, uploaded_at FROM blobs WHERE sha256 = ?1",
                 params![sha256],
@@ -286,12 +289,13 @@ impl BlobStore {
             .optional()
             .map_err(StorageError::db("lookup failed"))?;
 
+        let mut moved_new_file = false;
         let record = if let Some(rec) = existing {
             let _ = std::fs::remove_file(temp_file);
             rec
         } else {
             if max_bytes > 0 {
-                let total: i64 = conn
+                let total: i64 = tx
                     .query_row("SELECT COALESCE(SUM(size), 0) FROM blobs", [], |r| r.get(0))
                     .map_err(StorageError::db("quota query failed"))?;
                 let current_bytes = total.max(0) as u64;
@@ -306,11 +310,14 @@ impl BlobStore {
             }
             std::fs::rename(temp_file, &dest)
                 .map_err(StorageError::io("failed to move staged blob into place"))?;
-            conn.execute(
+            moved_new_file = true;
+            if let Err(err) = tx.execute(
                 "INSERT INTO blobs (sha256, mime_type, size, uploaded_at) VALUES (?1, ?2, ?3, ?4)",
                 params![sha256, mime_type, size as i64, now as i64],
-            )
-            .map_err(StorageError::db("failed to insert blob row"))?;
+            ) {
+                let _ = std::fs::remove_file(&dest);
+                return Err(StorageError::db("failed to insert blob row")(err));
+            }
             BlobRecord {
                 sha256: sha256.to_string(),
                 mime_type: mime_type.to_string(),
@@ -319,11 +326,22 @@ impl BlobStore {
             }
         };
 
-        conn.execute(
+        if let Err(err) = tx.execute(
             "INSERT OR IGNORE INTO owners (sha256, pubkey_hex) VALUES (?1, ?2)",
             params![sha256, pubkey_hex],
-        )
-        .map_err(StorageError::db("failed to record blob owner"))?;
+        ) {
+            if moved_new_file {
+                let _ = std::fs::remove_file(&dest);
+            }
+            return Err(StorageError::db("failed to record blob owner")(err));
+        }
+
+        if let Err(err) = tx.commit() {
+            if moved_new_file {
+                let _ = std::fs::remove_file(&dest);
+            }
+            return Err(StorageError::db("failed to commit blob transaction")(err));
+        }
 
         Ok(record)
     }
@@ -336,7 +354,10 @@ impl BlobStore {
         pubkey_hex: &str,
     ) -> Result<DeleteOutcome, StorageError> {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
-        let exists: bool = conn
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(StorageError::db("failed to begin delete transaction"))?;
+        let exists: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM blobs WHERE sha256 = ?1)",
                 params![sha256],
@@ -346,7 +367,7 @@ impl BlobStore {
         if !exists {
             return Ok(DeleteOutcome::NotFound);
         }
-        let deleted_refs = conn
+        let deleted_refs = tx
             .execute(
                 "DELETE FROM owners WHERE sha256 = ?1 AND pubkey_hex = ?2",
                 params![sha256, pubkey_hex],
@@ -355,7 +376,7 @@ impl BlobStore {
         if deleted_refs == 0 {
             return Ok(DeleteOutcome::NotOwner);
         }
-        let remaining: i64 = conn
+        let remaining: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM owners WHERE sha256 = ?1",
                 params![sha256],
@@ -363,14 +384,18 @@ impl BlobStore {
             )
             .map_err(StorageError::db("remaining owners query failed"))?;
         if remaining == 0 {
-            conn.execute("DELETE FROM blobs WHERE sha256 = ?1", params![sha256])
+            tx.execute("DELETE FROM blobs WHERE sha256 = ?1", params![sha256])
                 .map_err(StorageError::db("delete blob row failed"))?;
+            tx.commit()
+                .map_err(StorageError::db("failed to commit blob deletion"))?;
             let path = self.blob_path(sha256);
             if path.exists() {
                 let _ = std::fs::remove_file(&path);
             }
             Ok(DeleteOutcome::BlobDeleted)
         } else {
+            tx.commit()
+                .map_err(StorageError::db("failed to commit owner removal"))?;
             Ok(DeleteOutcome::RefRemoved {
                 remaining_owners: remaining as u64,
             })

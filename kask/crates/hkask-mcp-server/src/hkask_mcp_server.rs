@@ -7,6 +7,7 @@
 //! - URL validation, identifier validation, and path containment
 //! - Macros for tool-surface pins, ontology annotation, and server construction
 
+pub mod loopback_announcement;
 pub(crate) mod security;
 pub mod server;
 
