@@ -38,8 +38,7 @@ mod validation;
 // ── Re-exports ─────────────────────────────────────────────────────────────
 
 pub use crate::security::{
-    validate_resolved_addresses, validate_tool_url_literal, validate_tool_url_permissive,
-    validate_tool_url_with_dns,
+    validate_resolved_addresses, validate_tool_url_literal, validate_tool_url_with_dns,
 };
 pub use call_provenance::{
     ProvenanceScopedService, current_call_provenance, request_meta_provenance, with_call_provenance,

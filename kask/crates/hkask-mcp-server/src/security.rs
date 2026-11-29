@@ -32,35 +32,14 @@ pub(crate) enum SecurityError {
 }
 
 /// URL validation configuration
-///
-/// Controls whether private IP ranges and loopback addresses are allowed.
-/// The default (`UrlValidationConfig::default()`) is strict: both are
-/// rejected. Use `UrlValidationConfig::permissive()` to allow both, for
-/// user-curated URL lists like RSS subscriptions where the user has
-/// explicitly chosen to fetch from a local network address.
+/// URL validation configuration (strict by default: rejects private IP ranges
+/// and loopback addresses).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UrlValidationConfig {
     /// Allow private IP addresses (10.x, 172.16-31.x, 192.168.x, 169.254.x)
     pub allow_private_ips: bool,
     /// Allow loopback addresses (127.x.x.x, ::1)
     pub allow_loopback: bool,
-}
-
-impl UrlValidationConfig {
-    /// Permissive config: allows private IPs and loopback.
-    ///
-    /// Use this for user-curated URL lists (e.g., RSS subscriptions) where
-    /// the user has explicitly chosen to fetch from a local address (e.g.,
-    /// a self-hosted RSS aggregator at `http://localhost:4000/feed.xml`).
-    /// Do NOT use this for arbitrary user-supplied URLs from untrusted
-    /// sources (e.g., `web_extract` tool input).
-    #[must_use]
-    pub fn permissive() -> Self {
-        Self {
-            allow_private_ips: true,
-            allow_loopback: true,
-        }
-    }
 }
 
 /// Parse a URL via the WHATWG `url::Url` parser and return `(scheme, host)`
@@ -290,16 +269,6 @@ pub async fn validate_tool_url_with_dns(url: &str) -> Result<(), McpToolError> {
         .map_err(|e| McpToolError::invalid_argument(format!("URL validation failed: {e}")))
 }
 
-/// Validate a tool URL with permissive SSRF config (allows private IPs + loopback).
-///
-/// For user-curated URL lists (e.g. RSS subscriptions) where the user has
-/// explicitly chosen a local address. Do NOT use for arbitrary untrusted URLs.
-#[must_use = "result must be used"]
-pub fn validate_tool_url_permissive(url: &str) -> Result<(), McpToolError> {
-    validate_url(url, &UrlValidationConfig::permissive())
-        .map_err(|e| McpToolError::invalid_argument(format!("URL validation failed: {e}")))
-}
-
 /// Validate a tool URL with the strict config, synchronously, literal-IPs only.
 ///
 /// For contexts that cannot await — e.g. a reqwest redirect-policy callback
@@ -470,7 +439,6 @@ mod tests {
                 validate_tool_url_with_dns(&url).await.is_err(),
                 "strict validation admitted {url}"
             );
-            assert!(validate_tool_url_permissive(&url).is_ok());
         }
         assert!(
             validate_tool_url_with_dns("https://[::ffff:8.8.8.8]/")
@@ -585,17 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn validate_url_permissive_allows_private_and_loopback() {
-        let permissive = UrlValidationConfig::permissive();
-        assert!(validate_url("http://10.0.0.1", &permissive).is_ok());
-        assert!(validate_url("http://127.0.0.1", &permissive).is_ok());
-        assert!(validate_url("http://169.254.169.254", &permissive).is_ok());
-        // permissive still rejects bad schemes / embedded creds
-        assert!(validate_url("file:///etc/passwd", &permissive).is_err());
-        assert!(validate_url("https://user:pass@host", &permissive).is_err());
-    }
-
-    #[test]
     fn validate_url_hostname_passes_literal_check() {
         // A non-literal hostname is not an IP — the sync check cannot catch a
         // DNS-rebind to 127.0.0.1; that gap is validate_url_with_dns's job (which
@@ -619,12 +576,6 @@ mod tests {
             assert!(
                 strict.unwrap_err().message.contains("Unspecified"),
                 "error must name the unspecified rejection: {url}"
-            );
-            // The permissive (user-curated RSS) policy is unchanged: local
-            // destinations remain allowed when the user chose them.
-            assert!(
-                validate_tool_url_permissive(url).is_ok(),
-                "permissive validation must keep allowing {url}"
             );
         }
     }

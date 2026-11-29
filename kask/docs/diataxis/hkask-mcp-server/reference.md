@@ -69,7 +69,7 @@ Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-32`.
 | `parse_env_warn`, `resolve_credential`, `resolve_db_passphrase` | `kask/crates/hkask-mcp-server/src/server/credentials.rs:8-144` |
 | `run_stdio_server` | `kask/crates/hkask-mcp-server/src/server/transport.rs` (`run_stdio_server`) |
 | `validate_identifier`, `validate_path` | `kask/crates/hkask-mcp-server/src/server/validation.rs:5-69` |
-| `validate_tool_url_permissive`, `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/security.rs:339-366` |
+| `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/security.rs` |
 | `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `read_capped` | `kask/crates/hkask-mcp-server/src/server/validation.rs:498-500`, `kask/crates/hkask-mcp-server/src/server/validation.rs:440-442`, `kask/crates/hkask-mcp-server/src/server/validation.rs:778-799` |
 | `map_infra_error`, `map_io_error`, `map_join_error`, `map_memory_store_error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:71-163` |
 | `AnyJsonValue`, `find_boolean_schema_positions` | `kask/crates/hkask-types/src/tool_schema.rs` (`AnyJsonValue`, `find_boolean_schema_positions`) |
@@ -80,7 +80,7 @@ Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-32`.
 
 | Export | Facade location |
 |---|---|
-| `validate_resolved_addresses`, `validate_tool_url_literal`, `validate_tool_url_permissive`, `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/server.rs:38-41` |
+| `validate_resolved_addresses`, `validate_tool_url_literal`, `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/server.rs:38-41` |
 | `CredentialRequirement`, `ServerContext` | `kask/crates/hkask-mcp-server/src/server.rs:45` (`pub use context`) |
 | `parse_env_warn`, `resolve_credential`, `resolve_db_passphrase` | `kask/crates/hkask-mcp-server/src/server.rs:46` |
 | `McpError`, `McpToolError` | `kask/crates/hkask-mcp-server/src/server.rs:47` |
@@ -235,9 +235,8 @@ Allowed roots are the process current directory, hKask data directory, and hKask
 
 | API | Behavior | Evidence |
 |---|---|---|
-| `validate_tool_url_with_dns` | strict syntax/literal checks plus DNS address validation | `kask/crates/hkask-mcp-server/src/security.rs:339-353` |
-| `validate_tool_url_permissive` | allows private and loopback addresses | `kask/crates/hkask-mcp-server/src/security.rs:356-366` |
-| `validate_tool_url_literal` | strict synchronous literal-address checks, no DNS | `kask/crates/hkask-mcp-server/src/security.rs:371-383` |
+| `validate_tool_url_with_dns` | strict syntax/literal checks plus DNS address validation | `kask/crates/hkask-mcp-server/src/security.rs` |
+| `validate_tool_url_literal` | strict synchronous literal-address checks, no DNS | `kask/crates/hkask-mcp-server/src/security.rs` |
 | `validate_resolved_addresses` | strict policy over exact connection addresses | `kask/crates/hkask-mcp-server/src/security.rs:385-397` |
 
 The strict policy rejects non-HTTP(S) schemes, embedded credentials, loopback, private, and unspecified destinations, including mapped/embedded IPv4 forms (`kask/crates/hkask-mcp-server/src/security.rs:65-183`, `kask/crates/hkask-mcp-server/src/security.rs:185-275`).[^cwe918]
@@ -373,9 +372,9 @@ This root-exported helper checks scheme, embedded credentials, literal destinati
 For a user-curated local URL, opt into the permissive helper:
 
 ```rust
-use hkask_mcp_server::validate_tool_url_permissive;
+use hkask_mcp_server::validate_tool_url_with_dns;
 
-validate_tool_url_permissive(&feed_url)?;
+validate_tool_url_with_dns(&target_url).await?;
 ```
 
 It permits private and loopback addresses and must not gate arbitrary untrusted input (`kask/crates/hkask-mcp-server/src/security.rs:49-62`, `kask/crates/hkask-mcp-server/src/security.rs:356-366`).
