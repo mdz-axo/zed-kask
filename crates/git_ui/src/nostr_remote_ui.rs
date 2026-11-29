@@ -45,7 +45,6 @@ pub(crate) fn format_visibility_summary(
     let host = match backing_host {
         NostrGitBackingHostContent::Github => "github",
         NostrGitBackingHostContent::Gitlab => "gitlab",
-        NostrGitBackingHostContent::RemoteGrasp => "remote_grasp",
         NostrGitBackingHostContent::Custom => "custom",
     };
     format!("{vis} · {host}")
@@ -179,9 +178,9 @@ mod tests {
         assert_eq!(
             format_visibility_summary(
                 NostrGitVisibilityContent::Public,
-                NostrGitBackingHostContent::RemoteGrasp,
+                NostrGitBackingHostContent::Custom,
             ),
-            "Public · remote_grasp"
+            "Public · custom"
         );
     }
 }

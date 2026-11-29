@@ -1827,7 +1827,6 @@ pub enum NostrGitBackingHostContent {
     #[default]
     Github,
     Gitlab,
-    RemoteGrasp,
     Custom,
 }
 
@@ -1849,9 +1848,6 @@ pub struct KaskNostrGitSettingsContent {
     /// Private relays used for Private NIP-34 connections (in addition to the local loopback relay).
     #[serde(default)]
     pub private_relays: Option<Vec<String>>,
-    /// User Grasp server WebSocket URLs (`kind: 10317`).
-    #[serde(default)]
-    pub grasp_servers: Option<Vec<String>>,
     /// Offer/publish `kind: 30618` repository state updates on push (`false` by default).
     #[serde(default)]
     pub announce_state_on_push: Option<bool>,
@@ -2624,7 +2620,6 @@ mod nostr_settings_tests {
                     "default_backing_host": "github",
                     "public_relays": ["wss://relay.ngit.dev"],
                     "private_relays": ["wss://private.tailnet.ts.net"],
-                    "grasp_servers": ["wss://grasp.example.org"],
                     "announce_state_on_push": true
                 }
             }

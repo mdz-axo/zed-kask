@@ -456,7 +456,6 @@ fn parse_backing_host_row(text: &str) -> Option<settings::NostrGitBackingHostCon
     match text.trim().to_ascii_lowercase().as_str() {
         "" | "github" => Some(settings::NostrGitBackingHostContent::Github),
         "gitlab" => Some(settings::NostrGitBackingHostContent::Gitlab),
-        "remote_grasp" | "remote-grasp" => Some(settings::NostrGitBackingHostContent::RemoteGrasp),
         "custom" => Some(settings::NostrGitBackingHostContent::Custom),
         _ => None,
     }
@@ -466,7 +465,6 @@ fn format_backing_host(host: kask_bridge::NostrGitBackingHost) -> String {
     match host {
         kask_bridge::NostrGitBackingHost::Github => "github",
         kask_bridge::NostrGitBackingHost::Gitlab => "gitlab",
-        kask_bridge::NostrGitBackingHost::RemoteGrasp => "remote_grasp",
         kask_bridge::NostrGitBackingHost::Custom => "custom",
     }
     .to_string()
@@ -656,7 +654,7 @@ pub(crate) fn render_nostr_page(
         "kask-nostr-git-backing-host",
         0,
         format_backing_host(git.default_backing_host),
-        "github | gitlab | remote_grasp | custom",
+        "github | gitlab | custom",
         "Default Backing Git Host",
         parse_backing_host_row,
         |parsed, settings| {
@@ -683,17 +681,6 @@ pub(crate) fn render_nostr_page(
         parse_list_row,
         |parsed, settings| {
             git_content(settings).private_relays = Some(parsed);
-        },
-    );
-    let git_grasp_servers_input = kask_input_field(
-        "kask-nostr-git-grasp-servers",
-        0,
-        git.grasp_servers.join(", "),
-        "wss://grasp.example.org, wss://…",
-        "Grasp Servers (NIP-34 kind: 10317)",
-        parse_list_row,
-        |parsed, settings| {
-            git_content(settings).grasp_servers = Some(parsed);
         },
     );
     let git_announce_state_toggle = kask_toggle(
@@ -938,7 +925,7 @@ pub(crate) fn render_nostr_page(
                     Label::new(
                         "Decentralized repository identity, ref state, and patches/PRs over \
                          NIP-34 while Git objects live on your chosen backing host (GitHub, \
-                         GitLab, remote Grasp, or custom Git remote). All NIP-34 signing \
+                         GitLab, or a custom Git remote). All NIP-34 signing \
                          runs in the editor — no secret key is ever passed to git subprocesses.",
                     )
                     .size(LabelSize::Small)
@@ -954,7 +941,7 @@ pub(crate) fn render_nostr_page(
                 .child(Label::new("Default Backing Git Host"))
                 .child(
                     Label::new(
-                        "One of: github (default), gitlab, remote_grasp, or custom.",
+                        "One of: github (default), gitlab, or custom.",
                     )
                     .size(LabelSize::Small)
                     .color(Color::Muted),
@@ -990,21 +977,6 @@ pub(crate) fn render_nostr_page(
                     .color(Color::Muted),
                 )
                 .child(git_private_relays_input),
-        )
-        .child(Divider::horizontal())
-        .child(
-            v_flex()
-                .gap_1()
-                .child(Label::new("Grasp Servers (NIP-34 kind: 10317)"))
-                .child(
-                    Label::new(
-                        "Preferred Grasp server WebSocket URLs for combined Nostr relay + Git \
-                         object hosting, separated by commas.",
-                    )
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-                .child(git_grasp_servers_input),
         )
         .child(Divider::horizontal())
         .child(git_announce_state_toggle)
@@ -1233,10 +1205,6 @@ mod tests {
             Some(settings::NostrGitBackingHostContent::Github)
         );
         assert_eq!(
-            parse_backing_host_row("remote-grasp"),
-            Some(settings::NostrGitBackingHostContent::RemoteGrasp)
-        );
-        assert_eq!(
             parse_backing_host_row("gitlab"),
             Some(settings::NostrGitBackingHostContent::Gitlab)
         );
@@ -1244,6 +1212,8 @@ mod tests {
             parse_backing_host_row("custom"),
             Some(settings::NostrGitBackingHostContent::Custom)
         );
+        assert_eq!(parse_backing_host_row("remote-grasp"), None);
+        assert_eq!(parse_backing_host_row("remote_grasp"), None);
         assert_eq!(parse_backing_host_row("local_grasp"), None);
         assert_eq!(parse_backing_host_row("unknown_host"), None);
 

@@ -434,7 +434,6 @@ pub enum NostrGitBackingHost {
     #[default]
     Github,
     Gitlab,
-    RemoteGrasp,
     Custom,
 }
 
@@ -443,7 +442,6 @@ impl From<NostrGitBackingHostContent> for NostrGitBackingHost {
         match value {
             NostrGitBackingHostContent::Github => Self::Github,
             NostrGitBackingHostContent::Gitlab => Self::Gitlab,
-            NostrGitBackingHostContent::RemoteGrasp => Self::RemoteGrasp,
             NostrGitBackingHostContent::Custom => Self::Custom,
         }
     }
@@ -460,8 +458,6 @@ pub struct KaskNostrGitSettings {
     pub public_relays: Vec<String>,
     #[serde(default)]
     pub private_relays: Vec<String>,
-    #[serde(default)]
-    pub grasp_servers: Vec<String>,
     #[serde(default)]
     pub announce_state_on_push: bool,
 }
@@ -1190,7 +1186,6 @@ impl From<KaskNostrGitSettingsContent> for KaskNostrGitSettings {
             default_backing_host: c.default_backing_host.map(Into::into).unwrap_or_default(),
             public_relays: clean_list(c.public_relays.unwrap_or_default()),
             private_relays: clean_list(c.private_relays.unwrap_or_default()),
-            grasp_servers: clean_list(c.grasp_servers.unwrap_or_default()),
             announce_state_on_push: c.announce_state_on_push.unwrap_or(false),
         }
     }
