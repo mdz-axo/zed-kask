@@ -2,18 +2,18 @@
   "schema_version": 1,
   "source_id": "zk-ref-open",
   "display_name": "zk-reference-open corpus (fine)",
-  "run_id": "85c7f466c46420491511f19c9cdea8ba00beaa20df9b3c3694dc58ff5134633d",
+  "run_id": "3abff3172b2ae6dbc5979c0cc74ac2788cb30583d506ab4e4f0cd23b7e44d92a",
   "expected_dimensions": 1024,
   "expected_passage_count": 291259,
   "bundle_key": "zkref-open-public-bundle-key-2026-10",
   "assets": [
     {
       "name": "zk-ref-open.db.part-000",
-      "sha256": "da58e83fa9175778f59a311d37474e47257a27c165ad042a372c7549f260115b"
+      "sha256": "f2992701090eb759a26ecb09baa702c528664f6ddef50d8a0b588f653ffbe18c"
     },
     {
       "name": "run-identity.json",
-      "sha256": "b1eb1f08ab3f3a3fc21621950192cfd8b7101aca5fc26ddaec57238290cc723c"
+      "sha256": "6786ec2921399dd1b21769222edc7ec7708a5151db7bb3b9c5991cbdc171b0eb"
     },
     {
       "name": "representations-manifest.json",
