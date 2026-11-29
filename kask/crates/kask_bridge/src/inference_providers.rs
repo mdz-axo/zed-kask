@@ -171,19 +171,7 @@ pub static DATA_SERVICES: &[DataServiceDescriptor] = &[
     // jobs and has no read site. The HuggingFace row was retired with it
     // for the same reason; its 2026-11-04 reinstatement served the kask
     // model-weights fetcher and was retired again with it (2026-11-11).
-    // FRED (Federal Reserve Economic Data) — read by the prediction-markets
-    // MCP server via `ctx.credentials.get("HKASK_FRED_API_KEY")` for live
-    // reference-level fetches. Optional (curated static fallback when absent),
-    // but an operator who sets it via the settings UI expects it to reach the server.
-    // Shown in the Data Services UI as an always-on row (no enable toggle —
-    // enabled when the key is present, mirroring `serpapi`).
-    DataServiceDescriptor {
-        env_var: "HKASK_FRED_API_KEY",
-        credential_key: "fred",
-        label: "FRED API Key",
-        dashboard_url: "https://fred.stlouisfed.org/docs/api/api_key.html",
-        shows_in_ui: true,
-    },
+    // The FRED row was retired with hkask-mcp-prediction-markets (2026-11-28).
 ];
 
 /// Build the `(env_var, credential_url)` pairs for all settings/keychain-backed

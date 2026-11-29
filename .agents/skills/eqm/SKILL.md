@@ -113,7 +113,7 @@ Every Brier score and correlation in this skill is computed with these definitio
 
 ### eqm-score (P scorer, tool-owned — direct `market_score_rationale`; calibrated by eqm-validate against outcomes)
 
-1. Call `market_score_rationale` (hkask-mcp-prediction-markets) directly per rationale (no LLM wrapper template). The calls are independent; issue them together.
+1. Call `market_score_rationale` (hkask-mcp-scenarios) directly per rationale (no LLM wrapper template). The calls are independent; issue them together.
 2. Keep each EqmResult whole — composite_score, scores, red_flags, green_flags, interpretation, model, caveat, missing_eqms — and build one `per_rationale_scores` record from it: the corpus row's `rationale_index`, `question` and `forecaster_id`, plus the result's `composite_score`, `scores` (each `{id, score}`) and `missing_eqms`, copied unchanged.
 3. The MCP tool is the single source of truth for the 12-EQM LLM scoring; do not reimplement it. A failed tool call propagates as a batch failure: stop, and do not render the aggregate. Zero-filled missing markers are not observed low-quality scores.
 

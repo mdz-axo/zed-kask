@@ -8741,33 +8741,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hkask-mcp-prediction-markets"
-version = "0.42.0"
-dependencies = [
- "async-tungstenite",
- "chrono",
- "futures 0.3.34",
- "hkask-bridge-ontology",
- "hkask-forecast",
- "hkask-inference",
- "hkask-ipc-wire",
- "hkask-mcp-server",
- "hkask-mcp-test-support",
- "hkask-types",
- "proptest",
- "regex",
- "rmcp",
- "schemars 1.0.4",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "zed-reqwest",
-]
-
-[[package]]
 name = "hkask-mcp-research"
 version = "0.42.0"
 dependencies = [
@@ -8806,6 +8779,8 @@ dependencies = [
  "chrono",
  "hkask-bridge-ontology",
  "hkask-forecast",
+ "hkask-inference",
+ "hkask-ipc-wire",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
  "hkask-types",
@@ -10463,7 +10438,6 @@ dependencies = [
  "hkask-bridge-ontology",
  "hkask-condenser",
  "hkask-experimentation",
- "hkask-git-nostr",
  "hkask-inference",
  "hkask-ipc-wire",
  "hkask-kata-kanban",

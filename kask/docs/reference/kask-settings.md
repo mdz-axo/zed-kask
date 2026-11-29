@@ -147,7 +147,6 @@ and injects them as environment variables into the MCP server child process.
 | `kask://credentials/serpapi` | `HKASK_SERPAPI_API_KEY` |
 | `kask://credentials/firecrawl` | `HKASK_FIRECRAWL_API_KEY` |
 | `https://api.runpod.io` (provider slot) | `RUNPOD_API_KEY` |
-| `kask://credentials/fred` | `HKASK_FRED_API_KEY` |
 
 **To configure**: Enter the API key via Settings → Kask → Data Services.
 The key is written to the keychain immediately and the MCP server restarts
@@ -665,7 +664,6 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_SERPAPI_API_KEY` | SerpAPI |
 | `HKASK_FIRECRAWL_API_KEY` | Firecrawl |
 | `RUNPOD_API_KEY` | RunPod native provider (serverless OCR endpoint discovery) |
-| `HKASK_FRED_API_KEY` | FRED economic data (`prediction-markets`) |
 
 ### Inference Providers
 

@@ -317,7 +317,6 @@ members = [
     # kask/mcp-servers/ — MCP server source crates (on-disk set)
     #
     "kask/mcp-servers/hkask-mcp-scenarios",
-    "kask/mcp-servers/hkask-mcp-prediction-markets",
     "kask/mcp-servers/hkask-mcp-research",
     "kask/mcp-servers/hkask-mcp-curator",
     "kask/mcp-servers/hkask-mcp-kata-kanban",

@@ -82,6 +82,7 @@ fn make_server() -> ScenariosServer {
         forecast_store,
         equity_forecast_store(),
         project_store,
+        Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
     )
 }
 
@@ -91,6 +92,7 @@ fn file_backed_server(path: &std::path::Path) -> ScenariosServer {
         Arc::new(Mutex::new(clocked_store(Some(path.to_path_buf())))),
         equity_forecast_store(),
         Mutex::new(ProjectStore::new(None)),
+        Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
     )
 }
 
@@ -102,6 +104,7 @@ fn project_backed_server(path: &std::path::Path) -> ScenariosServer {
         Arc::new(Mutex::new(clocked_store(None))),
         equity_forecast_store(),
         Mutex::new(ProjectStore::new(Some(path.to_path_buf()))),
+        Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
     )
 }
 

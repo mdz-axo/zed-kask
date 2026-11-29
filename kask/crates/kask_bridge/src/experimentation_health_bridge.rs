@@ -124,24 +124,24 @@ mod tests {
         let store = ExperimentationStore::with_driver(SqliteDriver::in_memory_driver())
             .expect("in-memory experimentation store");
         let experiment = store
-            .propose_experiment(
-                "Variant B beats the baseline",
-                "skill",
-                &[".agents/skills/x/SKILL.md".to_string()],
-                &serde_json::json!({"task_set": "fixed"}),
-                "pass rate",
-                &serde_json::json!({"cost_band_pct": 10}),
-                &rubrics(),
-                &Prediction {
+            .propose_experiment(hkask_experimentation::store::ExperimentProposal {
+                hypothesis: "Variant B beats the baseline",
+                layer: "skill",
+                genotype_refs: &[".agents/skills/x/SKILL.md".to_string()],
+                eval_set: &serde_json::json!({"task_set": "fixed"}),
+                fitness_fn: "pass rate",
+                noise_band: &serde_json::json!({"cost_band_pct": 10}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "variant B wins".to_string(),
                     confidence: 0.5,
                 },
-                &serde_json::json!({"max_runs": 9}),
-                9,
-                None,
-                None,
-                None,
-            )
+                budget: &serde_json::json!({"max_runs": 9}),
+                max_runs: 9,
+                linked_goal_id: None,
+                experiment_key: None,
+                design_spec: None,
+            })
             .expect("propose");
         // The baseline measures pre-seal (P2) — 9 runs at the ceiling.
         let variant = store

@@ -367,8 +367,7 @@ pub(crate) fn uses_compact_profile(model: &LanguageModel) -> bool {
 /// refuses by (the review's F5 — the perimeter is a PI-owned policy; its
 /// decision text belongs next to the lock).
 pub fn private_thread_disabled_servers(cx: &App) -> Vec<String> {
-    const EXTRA_DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] =
-        &["research", "prediction-markets"];
+    const EXTRA_DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &["research"];
 
     let section = cx
         .global::<settings::SettingsStore>()

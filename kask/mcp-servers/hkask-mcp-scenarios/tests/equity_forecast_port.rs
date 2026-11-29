@@ -34,6 +34,7 @@ fn server_using(
         Arc::new(Mutex::new(ForecastStore::new(None))),
         forecasts,
         Mutex::new(ProjectStore::new(None)),
+        Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
     )
 }
 

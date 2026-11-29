@@ -93,11 +93,13 @@ authenticate the reports).
    The server stores the resolution and computes no score from it.
 
 Readback: `lineage_read` takes an experiment id or a variant id and returns
-the experiment, its seal, fitness records, final evaluations and selections;
-with an experiment id also all variants, with a variant id that variant's
-ancestry chain. `population_query` lists full declarations, newest first
-(50 by default, at most 200) — the registry's population view for the
-algedonic agenda and the curator's ORIENT.
+the full experiment declaration, its seal, fitness records, final evaluations
+and selections; with an experiment id also all variants, with a variant id
+that variant's ancestry chain. `population_query` lists compact summaries
+(`id`, `hypothesis`, `layer`, `status`, `created_at`, `max_runs`,
+`prediction`, optional `linked_goal_id`), newest first (50 by default, at
+most 200) — the registry's population view for the algedonic agenda and the
+curator's ORIENT.
 
 Every tool refuses an unknown parameter, and the closed vocabularies (layer,
 role, verdict, scientific outcome, rubric kind, status) are enumerated in

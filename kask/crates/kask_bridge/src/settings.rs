@@ -15,9 +15,9 @@ use settings_content::{
     KaskGeneralSettingsContent, KaskMcpSettingsContent, KaskMediaSettingsContent,
     KaskMemorySettingsContent, KaskModelsSettingsContent, KaskNostrBlossomSettingsContent,
     KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent, KaskNostrSettingsContent,
-    KaskPredictionMarketsSettingsContent, KaskPrivateInferenceSettingsContent,
-    KaskResearchSettingsContent, KaskScenariosSettingsContent, KaskSettingsContent,
-    KaskWalletSettingsContent, NostrGitBackingHostContent, NostrGitVisibilityContent,
+    KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent, KaskScenariosSettingsContent,
+    KaskSettingsContent, KaskWalletSettingsContent, NostrGitBackingHostContent,
+    NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -77,8 +77,6 @@ pub struct KaskSettings {
 
     /// Scenarios MCP server configuration.
     pub scenarios: KaskScenariosSettings,
-    /// Prediction-markets data-service configuration.
-    pub prediction_markets: KaskPredictionMarketsSettings,
 
     /// Media MCP server configuration: research transcription and vision models.
     pub media: KaskMediaSettings,
@@ -338,17 +336,6 @@ fn default_embedding_model() -> String {
     // needs OPENROUTER_API_KEY, surfaced visibly when missing.
     // `kask.corpus.embedding_model` / `kask.models.embedding_model` override it.
     hkask_inference::model_constants::DEFAULT_EMBEDDING_MODEL.to_string()
-}
-
-/// Prediction-markets data-service configuration.
-///
-/// No path fields — the prediction-markets data dir is derived from the
-/// global `KaskSettings::data_dir` as `mcp/prediction-markets/` by
-/// `mcp_env()`. The server reads it via `HKASK_PREDICTION_MARKETS_DATA`.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, Default)]
-pub struct KaskPredictionMarketsSettings {
-    /// Cache TTL in seconds for market-data responses (0 = server default).
-    pub cache_ttl_secs: u64,
 }
 
 /// Nostr configuration (`kask.nostr`).
@@ -964,7 +951,6 @@ impl KaskSettings {
             self.private_inference.classifier_model.clone(),
         );
         crate::mcp_env::emit_scenarios_env(&data_dir, &mut env);
-        crate::mcp_env::emit_prediction_markets_env(&data_dir, &self.prediction_markets, &mut env);
         crate::mcp_env::emit_media_env(&self.media, &mut env);
         crate::mcp_env::emit_nostr_relay_env(&self.nostr.relay, &mut env);
         crate::mcp_env::emit_nostr_blossom_env(&self.nostr, &mut env);
@@ -1177,15 +1163,6 @@ impl From<KaskCorpusSettingsContent> for KaskCorpusSettings {
     }
 }
 
-impl From<KaskPredictionMarketsSettingsContent> for KaskPredictionMarketsSettings {
-    fn from(c: KaskPredictionMarketsSettingsContent) -> Self {
-        let default = Self::default();
-        Self {
-            cache_ttl_secs: c.cache_ttl_secs.unwrap_or(default.cache_ttl_secs),
-        }
-    }
-}
-
 impl From<KaskNostrRelaySettingsContent> for KaskNostrRelaySettings {
     fn from(c: KaskNostrRelaySettingsContent) -> Self {
         Self {
@@ -1370,7 +1347,6 @@ impl From<KaskSettingsContent> for KaskSettings {
             research: c.research.map(Into::into).unwrap_or_default(),
             corpus: c.corpus.map(Into::into).unwrap_or_default(),
             scenarios: c.scenarios.map(Into::into).unwrap_or_default(),
-            prediction_markets: c.prediction_markets.map(Into::into).unwrap_or_default(),
             models: c.models.map(Into::into).unwrap_or_default(),
             private_inference: c.private_inference.map(Into::into).unwrap_or_default(),
             nostr: c.nostr.map(Into::into).unwrap_or_default(),

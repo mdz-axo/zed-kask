@@ -256,7 +256,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "scenarios",
         binary: "hkask-mcp-scenarios",
-        description: "Scenarios — scenario planning and forecasting",
+        description: "Scenarios — scenario planning, forecasting, EQM rationale scoring, and MCDA weighting",
         credentials: &[],
         config_env: &[
             // Data dir — needed so the scenarios server's fallback
@@ -266,21 +266,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // `HKASK_DATA_DIR` override is silently dropped.
             "HKASK_DATA_DIR",
             "HKASK_SCENARIOS_DATA",
-        ],
-    },
-    BuiltinMcpServer {
-        id: "prediction-markets",
-        binary: "hkask-mcp-prediction-markets",
-        description: "Prediction markets — annotated Polymarket/Kalshi market-implied probabilities",
-        credentials: &["HKASK_FRED_API_KEY"],
-        config_env: &[
-            // Data dir — needed so the prediction-markets server's fallback
-            // (`resolve_under_data_dir(MCP_DIR).join("prediction-markets")`)
-            // resolves under the same root as the parent process when
-            // `HKASK_PREDICTION_MARKETS_DATA` is unset.
-            "HKASK_DATA_DIR",
-            "HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS",
-            "HKASK_PREDICTION_MARKETS_DATA",
+            // IPC bridge socket & decision model — required by the re-homed
+            // decision-model tools (`market_score_rationale`, `mcda_weight_score`).
+            "HKASK_INFERENCE_SOCKET",
             "HKASK_DECISION_MODEL",
         ],
     },

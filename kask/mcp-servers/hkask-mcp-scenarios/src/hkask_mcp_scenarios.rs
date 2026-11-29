@@ -11,7 +11,7 @@
 //! Shared engine: Fermi decomposition, outside/inside view, Bayesian updating,
 //! Brier scoring, dragonfly-eye synthesis, calibration tracking, cross-validation.
 //!
-//! ## Tools (22) — pinned by `tool_surface_is_exactly_22_registered_tools`
+//! ## Tools (24) — pinned by `tool_surface_is_exactly_24_registered_tools`
 //! - `scenario_status` — Server state: pipeline overview, calibration summary, last stored tree
 //! - `scenario_frame_document` — Structure framing answers into FramingDocument, persisted under the project record
 //! - `scenario_frame` — 7-turn conversational framing interview
@@ -34,11 +34,16 @@
 //! - `forecast_record` — Record a forecast outcome and close the Brier loop (ported from the companies server)
 //! - `forecast_list` — List durable equity forecasts for a symbol (ported from the companies server)
 //! - `scenario_risk_measure` — Probability-weighted risk measure over caller-supplied scenario branches
+//! - `market_score_rationale` — Score a forecast rationale against the predictive 12 EQMs via the decision model
+//! - `mcda_weight_score` — Weight decision criteria and score alternatives via the decision model
 
 use hkask_mcp_server::server::{McpToolError, execute_tool};
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
 
+pub mod decision_tools;
+pub mod eqm;
 pub mod equity_forecast;
+pub mod mcda;
 // `#[tool_router(..., vis = "pub")]` in equity_forecast.rs makes
 // `equity_forecast_router()` an inherent method on ScenariosServer — no
 // re-export needed; `combined_router()` below merges it.
@@ -131,6 +136,10 @@ hkask_mcp_server::mcp_server!(
             std::sync::Mutex<superforecast::JournalStore<equity_forecast::StoredEquityForecast>>,
         >,
         pub project_store: std::sync::Mutex<superforecast::ProjectStore>,
+        /// Inference port for decision-model scoring (`market_score_rationale`,
+        /// `mcda_weight_score`). Resolved once in `run()` before the sync
+        /// server-construction closure.
+        pub inference_port: std::sync::Arc<dyn hkask_types::InferencePort>,
     } = crate::ontology::annotate;
 );
 
@@ -1713,7 +1722,7 @@ impl ScenariosServer {
     /// Phase A P1). Merged with `+` per the rmcp router-composition
     /// pattern (the companies server's `combined_router()`).
     pub fn combined_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::scenario_router() + Self::equity_forecast_router()
+        Self::scenario_router() + Self::equity_forecast_router() + Self::decision_tools_router()
     }
 }
 
@@ -1770,8 +1779,8 @@ mod tests {
     hkask_mcp_server::tool_surface_pin!(
         ScenariosServer::combined_router(),
         "combined_router",
-        22,
-        tool_surface_is_exactly_22_registered_tools,
+        24,
+        tool_surface_is_exactly_24_registered_tools,
     );
 
     /// Supplied framing answers are independent of process call history.
@@ -1785,6 +1794,7 @@ mod tests {
             Arc::new(Mutex::new(ForecastStore::new(None))),
             Arc::new(Mutex::new(JournalStore::new(None))),
             Mutex::new(ProjectStore::new(Some(projects_path.clone()))),
+            Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
         );
         let parse = |output: &str| {
             hkask_types::tool_response::parse_tool_response(output).expect("valid tool response")
@@ -1877,6 +1887,9 @@ mod tests {
                 None,
             ))),
             std::sync::Mutex::new(superforecast::ProjectStore::new(None)),
+            std::sync::Arc::new(
+                hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort,
+            ),
         );
         let error = server
             .scenario_calibration(rmcp::handler::server::wrapper::Parameters(
@@ -1901,10 +1914,11 @@ mod tests {
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
+    let inference_port = hkask_inference::resolve_inference_port().await;
     hkask_mcp_server::run_server(
         "hkask-mcp-scenarios",
         SERVER_VERSION,
-        |ctx| {
+        move |ctx| {
             // D28 — Standardized Artifact Storage. Default data dir is
             // `{kask_data_dir}/mcp/scenarios/`. Override via
             // `HKASK_SCENARIOS_DATA`.
@@ -1937,6 +1951,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 std::sync::Mutex::new(superforecast::ProjectStore::new(Some(
                     scenarios_data_dir.join("projects.json"),
                 ))),
+                inference_port.clone(),
             ))
         },
         vec![],

@@ -87,6 +87,7 @@ pub struct McdaAlternative {
 /// The mcda weight-and-score request — the identify-criteria pass-through
 /// the skill's weight-and-score step forwards.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WeightScoreRequest {
     /// The decision question the alternatives answer.
     pub decision_question: String,

@@ -12,7 +12,6 @@ hkask-mcp-corpus
 hkask-mcp-kata-kanban
 hkask-mcp-curator
 hkask-mcp-scenarios
-hkask-mcp-prediction-markets
 hkask-mcp-media
 hkask-mcp-experimentation
 hkask-mcp-nostr-relay

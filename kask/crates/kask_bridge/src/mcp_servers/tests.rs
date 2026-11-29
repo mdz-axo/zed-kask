@@ -67,8 +67,9 @@ fn non_curator_non_kanban_servers_receive_distinct_deterministic_webids() {
             server.id
         );
     }
-    assert!(
-        seen.len() >= 10,
+    assert_eq!(
+        seen.len(),
+        BUILT_IN_MCP_SERVERS.len() - 2,
         "expected distinct WebIDs for all non-curator, non-kanban built-in servers"
     );
 }
@@ -310,11 +311,10 @@ fn qa_generation_setting_round_trips_and_reaches_only_its_consumer() {
 
 /// The decision default (operator adoption 2026-11-06: TypeSafe's Jev
 /// 1.14, `DEFAULT_DECISION_MODEL` — a System One decision model served
-/// over the Decisions API) must reach the prediction-markets server's
-/// filtered env, and only it — the eqm scoring's consumer-scoping
-/// discipline (the rerank pin's shape).
+/// over the Decisions API) must reach the scenarios server's filtered env,
+/// and only it (re-homed from retired prediction-markets, 2026-11-28).
 #[test]
-fn decision_default_reaches_only_the_prediction_markets_server() {
+fn decision_default_reaches_only_the_scenarios_server() {
     use hkask_inference::model_constants::DEFAULT_DECISION_MODEL;
     let settings: crate::KaskSettings = settings::KaskSettingsContent::default().into();
     assert_eq!(settings.models.decision_model, DEFAULT_DECISION_MODEL);
@@ -327,7 +327,7 @@ fn decision_default_reaches_only_the_prediction_markets_server() {
         let filtered = filter_config_env_for_server(server.id, &env);
         assert_eq!(
             filtered.get("HKASK_DECISION_MODEL").map(String::as_str),
-            (server.id == "prediction-markets").then_some(DEFAULT_DECISION_MODEL),
+            (server.id == "scenarios").then_some(DEFAULT_DECISION_MODEL),
             "{}",
             server.id
         );
@@ -393,40 +393,12 @@ fn builtin_mcp_server_pairs_match_main_registry() {
 }
 
 #[test]
-fn prediction_markets_allowlist_matches_actual_reads() {
-    let s = server_by_id("prediction-markets");
-    // Read site: ctx.credentials.get("HKASK_FRED_API_KEY") in `run()` for
-    // live reference-level fetches (FRED API). Optional — curated static
-    // defaults used when absent.
-    assert_eq!(
-        s.credentials.to_vec(),
-        vec!["HKASK_FRED_API_KEY"],
-        "prediction-markets credentials allowlist drifted — HKASK_FRED_API_KEY \
-         is read in run() for live reference-level fetches; add a credential \
-         only with a read site in hkask-mcp-prediction-markets"
-    );
-    // Read site: std::env::var("HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS")
-    // in `run()` (with a malformed-value warn, not silent fallback).
-    // HKASK_DATA_DIR is read transitively via `resolve_under_data_dir` →
-    // `resolve_data_dir` in hkask-types (the server's fallback when
-    // HKASK_PREDICTION_MARKETS_DATA is unset). Allowlisted so an
-    // operator `HKASK_DATA_DIR` override is not silently dropped by
-    // `filter_config_env_for_server`.
-    // HKASK_DECISION_MODEL is read at the eqm scoring site via
-    // `hkask_inference::model_constants::resolve_decision_model`
-    // (eqm.rs `score_rationale` — the decision model for the 12 typed
-    // EQM score questions; unset refuses typed, never the chat model).
-    assert_eq!(
-        s.config_env.to_vec(),
-        vec![
-            "HKASK_DATA_DIR",
-            "HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS",
-            "HKASK_PREDICTION_MARKETS_DATA",
-            "HKASK_DECISION_MODEL",
-        ],
-        "prediction-markets config_env allowlist drifted — every entry must \
-         have a read site in hkask-mcp-prediction-markets (HKASK_DATA_DIR is \
-         read transitively via resolve_under_data_dir)"
+fn prediction_markets_server_is_not_registered() {
+    assert!(
+        !BUILT_IN_MCP_SERVERS
+            .iter()
+            .any(|s| s.id == "prediction-markets"),
+        "prediction-markets was retired (2026-11-28, Option B); its EQM/MCDA tools live on scenarios"
     );
 }
 
@@ -749,10 +721,15 @@ fn scenarios_allowlist_matches_actual_reads() {
     // `filter_config_env_for_server`.
     assert_eq!(
         s.config_env.to_vec(),
-        vec!["HKASK_DATA_DIR", "HKASK_SCENARIOS_DATA"],
-        "scenarios config_env allowlist drifted — HKASK_SCENARIOS_DATA is \
-         its direct std::env::var read; HKASK_DATA_DIR is read transitively \
-         via resolve_under_data_dir"
+        vec![
+            "HKASK_DATA_DIR",
+            "HKASK_SCENARIOS_DATA",
+            "HKASK_INFERENCE_SOCKET",
+            "HKASK_DECISION_MODEL",
+        ],
+        "scenarios config_env allowlist drifted — HKASK_SCENARIOS_DATA, \
+         HKASK_INFERENCE_SOCKET, and HKASK_DECISION_MODEL are direct reads; \
+         HKASK_DATA_DIR is read transitively via resolve_under_data_dir"
     );
 }
 

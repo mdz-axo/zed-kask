@@ -13,8 +13,7 @@
 
 use crate::settings::{
     KaskCorpusSettings, KaskGeneralSettings, KaskMediaSettings, KaskMemorySettings,
-    KaskModelsSettings, KaskNostrRelaySettings, KaskNostrSettings, KaskPredictionMarketsSettings,
-    KaskResearchSettings,
+    KaskModelsSettings, KaskNostrRelaySettings, KaskNostrSettings, KaskResearchSettings,
 };
 
 // Defaults are read from each subsection's `Default` impl so there's a
@@ -199,34 +198,6 @@ pub(crate) fn emit_scenarios_env(
     env.insert("HKASK_SCENARIOS_DATA".to_string(), scenarios_data_dir);
 }
 
-pub(crate) fn emit_prediction_markets_env(
-    data_dir: &str,
-    prediction_markets: &KaskPredictionMarketsSettings,
-    env: &mut std::collections::HashMap<String, String>,
-) {
-    // D28 — Standardized Artifact Storage. The prediction-markets data dir
-    // is derived from the global `data_dir` as `mcp/prediction-markets/`.
-    // No per-server override — one global data root, each server owns its
-    // subfolder.
-    let prediction_markets_data_dir = std::path::Path::new(data_dir)
-        .join(hkask_types::agent_paths::mcp_server_subdir(
-            "prediction-markets",
-            "",
-        ))
-        .to_string_lossy()
-        .to_string();
-    env.insert(
-        "HKASK_PREDICTION_MARKETS_DATA".to_string(),
-        prediction_markets_data_dir,
-    );
-    if prediction_markets.cache_ttl_secs > 0 {
-        env.insert(
-            "HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS".to_string(),
-            prediction_markets.cache_ttl_secs.to_string(),
-        );
-    }
-}
-
 /// The local Nostr relay's policy, from `kask.nostr.relay`.
 ///
 /// All three keys are emitted for every settings state, empty or zero
@@ -400,8 +371,6 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_EMBEDDING_MODEL",
     "HKASK_TEMPLATE_ROOT",
     "HKASK_SCENARIOS_DATA",
-    "HKASK_PREDICTION_MARKETS_DATA",
-    "HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS",
     "HKASK_NOSTR_RELAY_PORT",
     "HKASK_NOSTR_RELAY_AUTHORS",
     "HKASK_NOSTR_RELAY_SYNC_RELAYS",
@@ -634,19 +603,14 @@ mod tests {
             "HKASK_SCENARIOS_DATA must always be emitted — the scenarios server resolves its persistence dir from it"
         );
         assert!(
-            env.contains_key("HKASK_PREDICTION_MARKETS_DATA"),
-            "HKASK_PREDICTION_MARKETS_DATA must always be emitted — the prediction-markets server resolves its calibration journal from it"
+            !env.contains_key("HKASK_PREDICTION_MARKETS_DATA"),
+            "HKASK_PREDICTION_MARKETS_DATA was retired with hkask-mcp-prediction-markets"
         );
     }
 
-    // The per-server data-dir env vars (`HKASK_SCENARIOS_DATA`,
-    // `HKASK_PREDICTION_MARKETS_DATA`) must ALWAYS be
-    // emitted by `mcp_env()`. They resolve from `data_dir` per
-    // the Standardized Artifact Storage layout. Without this, an operator
-    // override is silently dropped for those servers — the per-server env
-    // var is the canonical delivery path and the server's fallback only
-    // works when the root env var is also allowlisted (which it now is for
-    // scenarios/prediction-markets).
+    // The per-server data-dir env var (`HKASK_SCENARIOS_DATA`) must ALWAYS be
+    // emitted by `mcp_env()`. It resolves from `data_dir` per the Standardized
+    // Artifact Storage layout.
     #[test]
     fn mcp_env_always_emits_per_server_data_dirs() {
         let settings = KaskSettings::default();
@@ -664,17 +628,6 @@ mod tests {
             env.get("HKASK_SCENARIOS_DATA").map(String::as_str),
             Some(expected_scenarios.as_str()),
             "default scenarios_data must resolve to `{{data_dir}}/mcp/scenarios`"
-        );
-        // Prediction-markets data dir resolves under its server's subtree.
-        let expected_pm = std::path::Path::new(data_dir)
-            .join("mcp")
-            .join("prediction-markets")
-            .to_string_lossy()
-            .to_string();
-        assert_eq!(
-            env.get("HKASK_PREDICTION_MARKETS_DATA").map(String::as_str),
-            Some(expected_pm.as_str()),
-            "default prediction_markets_data must resolve to `{{data_dir}}/mcp/prediction-markets`"
         );
     }
 

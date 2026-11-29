@@ -115,9 +115,9 @@ pub use settings::{
     DEFAULT_WALLET_PER_TX_CAP_SATS, KaskCondenserSettings, KaskCorpusSettings, KaskCuratorSettings,
     KaskGeneralSettings, KaskMcpSettings, KaskMediaSettings, KaskMemorySettings,
     KaskModelsSettings, KaskNostrBlossomSettings, KaskNostrGitSettings, KaskNostrRelaySettings,
-    KaskNostrSettings, KaskPredictionMarketsSettings, KaskPrivateInferenceSettings,
-    KaskResearchSettings, KaskScenariosSettings, KaskSettings, KaskWalletSettings,
-    NostrGitBackingHost, NostrGitVisibility, WalletNetworkContent,
+    KaskNostrSettings, KaskPrivateInferenceSettings, KaskResearchSettings, KaskScenariosSettings,
+    KaskSettings, KaskWalletSettings, NostrGitBackingHost, NostrGitVisibility,
+    WalletNetworkContent,
 };
 
 mod metacognition_bridge;

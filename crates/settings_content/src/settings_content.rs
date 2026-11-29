@@ -1716,10 +1716,6 @@ pub struct KaskSettingsContent {
     #[serde(default)]
     pub scenarios: Option<KaskScenariosSettingsContent>,
 
-    /// Prediction-markets MCP server configuration.
-    #[serde(default)]
-    pub prediction_markets: Option<KaskPredictionMarketsSettingsContent>,
-
     /// Media MCP server configuration: research transcription and vision models.
     #[serde(default)]
     pub media: Option<KaskMediaSettingsContent>,
@@ -2071,12 +2067,6 @@ pub struct KaskCorpusSettingsContent {
 
 #[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct KaskScenariosSettingsContent {}
-
-#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
-pub struct KaskPredictionMarketsSettingsContent {
-    /// Cache TTL in seconds for market-data responses.
-    pub cache_ttl_secs: Option<u64>,
-}
 
 /// Media MCP server configuration (the `"kask.media"` section in settings.json).
 ///

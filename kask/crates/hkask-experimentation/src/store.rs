@@ -19,9 +19,9 @@ use hkask_storage::database::value::{DbRow, DbValue};
 use sha2::{Digest, Sha256};
 
 use crate::types::{
-    DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentationError,
-    ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord, Prediction,
-    RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
+    DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentSummary,
+    ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
+    Prediction, RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
     SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
     STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom, SealRecord,
     SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VERDICT_REJECTED,
@@ -87,6 +87,38 @@ fn db_int(value: u64) -> Result<DbValue, ExperimentationError> {
             "integer {value} exceeds the i64 storage range"
         ))
     })
+}
+
+/// Input declaration for [`ExperimentationStore::propose_experiment`] (EX-17
+/// item 7: replaces 13 positional arguments).
+pub struct ExperimentProposal<'a> {
+    pub hypothesis: &'a str,
+    pub layer: &'a str,
+    pub genotype_refs: &'a [String],
+    pub eval_set: &'a serde_json::Value,
+    pub fitness_fn: &'a str,
+    pub noise_band: &'a serde_json::Value,
+    pub rubrics: &'a [Rubric],
+    pub prediction: &'a Prediction,
+    pub budget: &'a serde_json::Value,
+    pub max_runs: u64,
+    pub linked_goal_id: Option<&'a str>,
+    pub experiment_key: Option<&'a str>,
+    pub design_spec: Option<&'a serde_json::Value>,
+}
+
+/// Strip `max_runs` from the stored `budget` JSON object so the run ceiling
+/// lives solely in the `max_runs` column (EX-17 item 3). Non-object values and
+/// all other budget metadata keys pass through unchanged.
+fn strip_max_runs_from_budget(budget: &serde_json::Value) -> serde_json::Value {
+    match budget.as_object() {
+        Some(map) if map.contains_key("max_runs") => {
+            let mut stripped = map.clone();
+            stripped.remove("max_runs");
+            serde_json::Value::Object(stripped)
+        }
+        _ => budget.clone(),
+    }
 }
 
 fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationError> {
@@ -308,23 +340,26 @@ impl ExperimentationStore {
 
     /// Register an experiment. When `experiment_key` is supplied and already
     /// present, the existing experiment is returned (replay convergence).
-    #[allow(clippy::too_many_arguments)]
     pub fn propose_experiment(
         &self,
-        hypothesis: &str,
-        layer: &str,
-        genotype_refs: &[String],
-        eval_set: &serde_json::Value,
-        fitness_fn: &str,
-        noise_band: &serde_json::Value,
-        rubrics: &[Rubric],
-        prediction: &Prediction,
-        budget: &serde_json::Value,
-        max_runs: u64,
-        linked_goal_id: Option<&str>,
-        experiment_key: Option<&str>,
-        design_spec: Option<&serde_json::Value>,
+        proposal: ExperimentProposal<'_>,
     ) -> Result<ExperimentRecord, ExperimentationError> {
+        let ExperimentProposal {
+            hypothesis,
+            layer,
+            genotype_refs,
+            eval_set,
+            fitness_fn,
+            noise_band,
+            rubrics,
+            prediction,
+            budget,
+            max_runs,
+            linked_goal_id,
+            experiment_key,
+            design_spec,
+        } = proposal;
+        let stored_budget = strip_max_runs_from_budget(budget);
         let id = format!("exp_{}", uuid::Uuid::new_v4().simple());
         let created_at = chrono::Utc::now().to_rfc3339();
         let inserted = self.driver.execute(
@@ -343,7 +378,7 @@ impl ExperimentationStore {
                 DbValue::Text(fitness_fn.to_string()),
                 DbValue::Text(value_column(noise_band)?),
                 DbValue::Text(value_column(prediction)?),
-                DbValue::Text(value_column(budget)?),
+                DbValue::Text(value_column(&stored_budget)?),
                 db_int(max_runs)?,
                 text_or_null(linked_goal_id),
                 DbValue::Text(value_column(rubrics)?),
@@ -370,6 +405,8 @@ impl ExperimentationStore {
                 )
             })?;
             let existing = self.experiment_by_key(key)?;
+            // Compare stripped budget JSON so legacy rows written with
+            // `max_runs` inside `budget` still converge on identical replay.
             let declaration_matches = existing.hypothesis == hypothesis
                 && existing.layer == layer
                 && existing.genotype_refs.as_slice() == genotype_refs
@@ -377,7 +414,7 @@ impl ExperimentationStore {
                 && existing.fitness_fn == fitness_fn
                 && existing.noise_band == *noise_band
                 && value_column(&existing.prediction)? == value_column(prediction)?
-                && existing.budget == *budget
+                && strip_max_runs_from_budget(&existing.budget) == stored_budget
                 && existing.max_runs == max_runs
                 && existing.linked_goal_id.as_deref() == linked_goal_id
                 && value_column(&existing.rubrics)? == value_column(rubrics)?
@@ -1414,6 +1451,58 @@ impl ExperimentationStore {
         rows.iter().map(experiment_from_row).collect()
     }
 
+    /// Query compact experiment summaries, newest first (EX-17 item 4).
+    /// Reads only the summary columns, leaving large declaration blobs to
+    /// `lineage_read`.
+    pub fn population_summaries(
+        &self,
+        layer: Option<&str>,
+        status: Option<&str>,
+        created_since: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<ExperimentSummary>, ExperimentationError> {
+        let mut clauses: Vec<String> = Vec::new();
+        let mut params: Vec<DbValue> = Vec::new();
+        if let Some(layer) = layer {
+            params.push(DbValue::Text(layer.to_string()));
+            clauses.push(format!("layer = ?{}", params.len()));
+        }
+        if let Some(status) = status {
+            params.push(DbValue::Text(status.to_string()));
+            clauses.push(format!("status = ?{}", params.len()));
+        }
+        if let Some(created_since) = created_since {
+            params.push(DbValue::Text(created_since.to_string()));
+            clauses.push(format!("created_at >= ?{}", params.len()));
+        }
+        let where_clause = if clauses.is_empty() {
+            "1 = 1".to_string()
+        } else {
+            clauses.join(" AND ")
+        };
+        let rows = self.driver.query(
+            &format!(
+                "SELECT id, hypothesis, layer, status, created_at, max_runs, prediction, linked_goal_id \
+                 FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}",
+            ),
+            &params,
+        )?;
+        rows.iter()
+            .map(|row| {
+                Ok(ExperimentSummary {
+                    id: row.get_str(0)?.to_string(),
+                    hypothesis: row.get_str(1)?.to_string(),
+                    layer: row.get_str(2)?.to_string(),
+                    status: row.get_str(3)?.to_string(),
+                    created_at: row.get_str(4)?.to_string(),
+                    max_runs: required_int(row, 5)?,
+                    prediction: row.get_json(6)?,
+                    linked_goal_id: optional_text(row, 7),
+                })
+            })
+            .collect()
+    }
+
     // ── Regulation health (§P8.9 step 1) ────────────────────────────────
 
     /// The Layer-A afferent view: every experiment with its recorded-run
@@ -1489,24 +1578,24 @@ mod tests {
 
     fn propose(store: &ExperimentationStore, layer: &str, key: Option<&str>) -> ExperimentRecord {
         store
-            .propose_experiment(
-                "Variant B beats the baseline on the fixed task set",
+            .propose_experiment(ExperimentProposal {
+                hypothesis: "Variant B beats the baseline on the fixed task set",
                 layer,
-                &[".agents/skills/self-improvement/SKILL.md".to_string()],
-                &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
-                "evaluator pass rate on the fixed set",
-                &serde_json::json!({"cost_band_pct": 10}),
-                &rubrics(),
-                &Prediction {
+                genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+                eval_set: &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
+                fitness_fn: "evaluator pass rate on the fixed set",
+                noise_band: &serde_json::json!({"cost_band_pct": 10}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "variant B wins".to_string(),
                     confidence: 0.7,
                 },
-                &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
-                18,
-                None,
-                key,
-                None,
-            )
+                budget: &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
+                max_runs: 18,
+                linked_goal_id: None,
+                experiment_key: key,
+                design_spec: None,
+            })
             .expect("propose")
     }
 
@@ -1671,24 +1760,24 @@ mod tests {
         let store = store();
         let first = propose(&store, "skill", Some("key-1"));
         let error = store
-            .propose_experiment(
-                "A DIFFERENT hypothesis under the same key",
-                "skill",
-                &[".agents/skills/self-improvement/SKILL.md".to_string()],
-                &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
-                "evaluator pass rate on the fixed set",
-                &serde_json::json!({"cost_band_pct": 10}),
-                &rubrics(),
-                &Prediction {
+            .propose_experiment(ExperimentProposal {
+                hypothesis: "A DIFFERENT hypothesis under the same key",
+                layer: "skill",
+                genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+                eval_set: &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
+                fitness_fn: "evaluator pass rate on the fixed set",
+                noise_band: &serde_json::json!({"cost_band_pct": 10}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "variant B wins".to_string(),
                     confidence: 0.7,
                 },
-                &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
-                18,
-                None,
-                Some("key-1"),
-                None,
-            )
+                budget: &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
+                max_runs: 18,
+                linked_goal_id: None,
+                experiment_key: Some("key-1"),
+                design_spec: None,
+            })
             .expect_err("a different payload under a converged key is refused");
         assert!(
             matches!(error, ExperimentationError::ExperimentKeyDiffers(_)),
@@ -1918,24 +2007,24 @@ mod tests {
         let store = store();
         let oversized = i64::MAX as u64 + 1; // 9223372036854775808 — wraps to i64::MIN
         let error = store
-            .propose_experiment(
-                "Hypothesis",
-                "skill",
-                &[".agents/skills/self-improvement/SKILL.md".to_string()],
-                &serde_json::json!({"task_set": "fixed-5"}),
-                "evaluator pass rate on the fixed set",
-                &serde_json::json!({"cost_band_pct": 10}),
-                &rubrics(),
-                &Prediction {
+            .propose_experiment(ExperimentProposal {
+                hypothesis: "Hypothesis",
+                layer: "skill",
+                genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+                eval_set: &serde_json::json!({"task_set": "fixed-5"}),
+                fitness_fn: "evaluator pass rate on the fixed set",
+                noise_band: &serde_json::json!({"cost_band_pct": 10}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "variant B wins".to_string(),
                     confidence: 0.7,
                 },
-                &serde_json::json!({"max_runs": 18}),
-                oversized,
-                None,
-                None,
-                None,
-            )
+                budget: &serde_json::json!({"max_runs": 18}),
+                max_runs: oversized,
+                linked_goal_id: None,
+                experiment_key: None,
+                design_spec: None,
+            })
             .expect_err("oversized max_runs rejected, never wrapped");
         assert!(
             matches!(&error, ExperimentationError::Serialization(_)),
@@ -2843,24 +2932,24 @@ mod tests {
 
         // A different contract seals to a different fingerprint.
         let third = store
-            .propose_experiment(
-                "Different contract",
-                "skill",
-                &[".agents/skills/self-improvement/SKILL.md".to_string()],
-                &serde_json::json!({"task_set": "fixed-5"}),
-                "evaluator pass rate on the fixed set",
-                &serde_json::json!({"cost_band_pct": 20}),
-                &rubrics(),
-                &Prediction {
+            .propose_experiment(ExperimentProposal {
+                hypothesis: "Different contract",
+                layer: "skill",
+                genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+                eval_set: &serde_json::json!({"task_set": "fixed-5"}),
+                fitness_fn: "evaluator pass rate on the fixed set",
+                noise_band: &serde_json::json!({"cost_band_pct": 20}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "c".to_string(),
                     confidence: 0.7,
                 },
-                &serde_json::json!({"max_runs": 18}),
-                18,
-                None,
-                None,
-                None,
-            )
+                budget: &serde_json::json!({"max_runs": 18}),
+                max_runs: 18,
+                linked_goal_id: None,
+                experiment_key: None,
+                design_spec: None,
+            })
             .expect("propose");
         let third_seal = seal_baseline(&third);
         assert_ne!(first_seal.fingerprint, third_seal.fingerprint);
@@ -2982,24 +3071,24 @@ mod tests {
         design_spec: &serde_json::Value,
     ) -> ExperimentRecord {
         store
-            .propose_experiment(
-                "Carrier exposure versus targeting dominates ADC efficacy",
-                "scientific_hypothesis",
-                &["experimental-design/design-spec-v1".to_string()],
-                &serde_json::json!({"schema": "experimental-design-registry-adapter-v1"}),
-                "primary interaction confidence width relative to the ratified margin",
-                &serde_json::json!({"tie_rule": "within the practical margin"}),
-                &rubrics(),
-                &Prediction {
+            .propose_experiment(ExperimentProposal {
+                hypothesis: "Carrier exposure versus targeting dominates ADC efficacy",
+                layer: "scientific_hypothesis",
+                genotype_refs: &["experimental-design/design-spec-v1".to_string()],
+                eval_set: &serde_json::json!({"schema": "experimental-design-registry-adapter-v1"}),
+                fitness_fn: "primary interaction confidence width relative to the ratified margin",
+                noise_band: &serde_json::json!({"tie_rule": "within the practical margin"}),
+                rubrics: &rubrics(),
+                prediction: &Prediction {
                     claim: "targeting contributes a practically meaningful advantage".to_string(),
                     confidence: 0.6,
                 },
-                &serde_json::json!({"max_runs": 24}),
-                24,
-                None,
-                None,
-                Some(design_spec),
-            )
+                budget: &serde_json::json!({"max_runs": 24}),
+                max_runs: 24,
+                linked_goal_id: None,
+                experiment_key: None,
+                design_spec: Some(design_spec),
+            })
             .expect("propose with design")
     }
 
@@ -3271,6 +3360,78 @@ mod tests {
         assert_eq!(selection.verdict, VERDICT_SELECTED);
         assert!(selection.scientific_outcome.is_none());
         assert_eq!(updated.status, STATUS_RESOLVED);
+    }
+
+    /// EX-17 item 3 pin: `max_runs` is stored in its dedicated column only,
+    /// stripped from the stored `budget` JSON (while preserving all other
+    /// budget keys), and legacy rows that still carry `max_runs` inside
+    /// `budget` converge on identical replay.
+    #[test]
+    fn budget_json_does_not_duplicate_max_runs_and_legacy_rows_still_replay() {
+        let store = store();
+        let created = propose(&store, "skill", Some("ex17-key"));
+        assert_eq!(created.max_runs, 18);
+        assert!(
+            created.budget.get("max_runs").is_none(),
+            "stored budget JSON must not duplicate max_runs: {}",
+            created.budget
+        );
+        assert_eq!(created.budget["energy_budget"], "one eval run");
+
+        // Replaying with the original caller payload (including max_runs)
+        // converges onto the existing experiment.
+        let replayed = propose(&store, "skill", Some("ex17-key"));
+        assert_eq!(replayed.id, created.id);
+
+        // Simulate a legacy row whose `budget` JSON still carries `max_runs`:
+        // replay must still converge and read `max_runs` from the column.
+        store
+            .driver
+            .execute(
+                "UPDATE experiments SET budget = ?1 WHERE id = ?2",
+                &[
+                    DbValue::Text(r#"{"energy_budget":"one eval run","max_runs":18}"#.to_string()),
+                    DbValue::Text(created.id.clone()),
+                ],
+            )
+            .expect("simulate legacy row");
+        let legacy_replayed = propose(&store, "skill", Some("ex17-key"));
+        assert_eq!(legacy_replayed.id, created.id);
+        assert_eq!(legacy_replayed.max_runs, 18);
+    }
+
+    /// EX-17 item 4 pin: `population_summaries` returns compact rows without
+    /// large declaration blobs.
+    #[test]
+    fn population_summaries_returns_compact_fields() {
+        let store = store();
+        let created = propose(&store, "skill", None);
+        let summaries = store
+            .population_summaries(Some("skill"), None, None, 10)
+            .expect("summaries");
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.id, created.id);
+        assert_eq!(summary.hypothesis, created.hypothesis);
+        assert_eq!(summary.layer, "skill");
+        assert_eq!(summary.status, STATUS_PROPOSED);
+        assert_eq!(summary.max_runs, 18);
+        assert_eq!(summary.prediction.confidence, 0.7);
+        let json = serde_json::to_value(summary).expect("serialize summary");
+        for omitted in [
+            "eval_set",
+            "rubrics",
+            "genotype_refs",
+            "noise_band",
+            "budget",
+            "design_spec",
+            "fitness_fn",
+        ] {
+            assert!(
+                json.get(omitted).is_none(),
+                "summary must omit heavy field {omitted}"
+            );
+        }
     }
 
     #[test]

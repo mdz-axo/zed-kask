@@ -1180,7 +1180,6 @@ impl SettingsStore {
                         "kata-kanban",
                         "research",
                         "scenarios",
-                        "prediction-markets",
                         "media",
                         "experimentation",
                         "nostr-relay",

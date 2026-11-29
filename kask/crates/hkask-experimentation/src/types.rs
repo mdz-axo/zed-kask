@@ -313,6 +313,27 @@ pub struct ExperimentRecord {
     pub created_at: String,
 }
 
+/// Compact summary row returned by `population_query` (EX-17 item 4).
+///
+/// Omits the large declaration blobs (`eval_set`, `rubrics`, `genotype_refs`,
+/// `noise_band`, `budget`, `design_spec`, `fitness_fn`) so listing up to 200
+/// experiments stays compact; callers use `lineage_read` for the full
+/// declaration, variants, fitness records, and resolution. Retains `prediction`
+/// so `eureka-cycle`'s `EUR-1` reconciliation check can verify pre-seal
+/// confidence directly from the population readback.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExperimentSummary {
+    pub id: String,
+    pub hypothesis: String,
+    pub layer: String,
+    pub status: String,
+    pub created_at: String,
+    pub max_runs: u64,
+    pub prediction: Prediction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_goal_id: Option<String>,
+}
+
 /// Variant roles (P4): the baseline is the pre-registered comparison
 /// point — exactly one per experiment; a challenger is a candidate
 /// replacement; an ablation derives from a parent variant to isolate one

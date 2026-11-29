@@ -1144,7 +1144,24 @@ async fn design_spec_is_exposed_through_lineage_and_population() {
         .iter()
         .find(|row| row["id"] == experiment_id.as_str())
         .expect("row present");
-    assert_eq!(row["design_spec"]["spec_id"], "adc-factorial-v1");
+    // EX-17 item 4: population_query returns compact summaries; heavy
+    // declaration blobs like design_spec, rubrics and eval_set live on
+    // lineage_read.
+    assert_eq!(row["layer"], "scientific_hypothesis");
+    assert!(row["max_runs"].as_u64().is_some());
+    assert!(row["prediction"]["confidence"].as_f64().is_some());
+    for omitted in [
+        "design_spec",
+        "rubrics",
+        "eval_set",
+        "genotype_refs",
+        "budget",
+    ] {
+        assert!(
+            row.get(omitted).is_none(),
+            "population_query summary must omit {omitted}"
+        );
+    }
 }
 
 /// Criterion 3: a typed scientific outcome resolves through the tool seam and

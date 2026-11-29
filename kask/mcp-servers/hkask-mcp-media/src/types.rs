@@ -1094,6 +1094,13 @@ pub struct LayersExportRequest {
     pub media_path: String,
     /// Optional kind filter (same closed set as layers_store).
     pub kind: Option<crate::layer_store::MediaLayerKind>,
+    /// Maximum items exported per page (default 500, 1..=1000); a larger
+    /// recording returns a `next_from` resume cursor.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// Item index to resume from (the `next_from` cursor of a prior call).
+    #[serde(default)]
+    pub resume_from: Option<u32>,
 }
 
 /// Request to read a recording's visual transcript: every stored layer
@@ -1110,7 +1117,7 @@ pub struct LayersTranscriptRequest {
     /// returned (point-in-time items intersect it); omitted reads the
     /// full recording.
     pub time_range: Option<LayersTimeRangeRequest>,
-    /// Maximum events returned (default 500, 1..=5000); a longer
+    /// Maximum events returned (default 200, 1..=1000); a longer
     /// transcript returns a resume cursor.
     pub limit: Option<u32>,
     /// Event index to resume from (the resume cursor of a prior call).

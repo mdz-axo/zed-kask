@@ -67,9 +67,8 @@ The `media` MCP server is the fleet's largest (**91 tools**): research-evidence 
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |
 | `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed note publishing and Blossom archive/mirror | 10 |
 | `nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB (pull-only sync, admission log) | 4 |
-| `prediction-markets` | Polymarket/Kalshi base rates, calibration, residuals, EQM rationale scoring, MCDA weighting, and FRED/World Bank/DBnomics macro data | 28 |
 | `research` | Web search, extraction, evidence scoring, APA citation, server-ledgered research runs, paper identity resolution | 11 |
-| `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, and equity forecast persistence | 22 |
+| `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, equity forecast persistence, EQM rationale scoring, and MCDA weighting | 24 |
 
 All eleven servers auto-load by default (`load_default: true`) unless disabled in Settings → AI → MCP Servers (D45); `list_mcp_tools` lets any session inspect hidden registered tools on demand (D44), and external-network servers (including the Nostr trio) are refused on privacy-marked threads by default (D100). See [`kask/docs/reference/mcp-servers/README.md`](./kask/docs/reference/mcp-servers/README.md) for the full registry, architecture, and per-server pins.
 

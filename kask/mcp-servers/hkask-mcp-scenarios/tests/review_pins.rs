@@ -43,6 +43,7 @@ fn server_at(dir: Option<&Path>, clock: Clock) -> ScenariosServer {
             "equity_forecasts.json",
         )))),
         Mutex::new(ProjectStore::new(file("projects.json"))),
+        Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
     )
 }
 

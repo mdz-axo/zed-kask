@@ -26,7 +26,6 @@ pub(crate) use {
     data_services::render_data_services_page, general::render_general_page,
     mcp_servers::render_mcp_servers_page, media::render_media_page, memory::render_memory_page,
     models::render_models_page, nostr::render_nostr_page,
-    prediction_markets::render_prediction_markets_page,
     private_inference::render_private_inference_page, research::render_research_page,
     scenarios::render_scenarios_page, security::render_security_page, wallet::render_wallet_page,
 };
@@ -36,7 +35,6 @@ mod media;
 mod memory;
 mod models;
 mod nostr;
-mod prediction_markets;
 mod private_inference;
 mod research;
 mod scenarios;
@@ -376,18 +374,6 @@ pub(crate) fn kask_string_input(
                     // The data dir is derived from the global
                     // `data_dir` as `mcp/scenarios/`.
                 }
-                ("prediction_markets", "data_dir") => {
-                    // No-op — prediction_markets has no per-server
-                    // path field. The data dir is derived from the
-                    // global `data_dir` as `mcp/prediction-markets/`.
-                }
-                ("prediction_markets", "cache_ttl_secs") => {
-                    if let Ok(v) = parsed.parse::<u64>() {
-                        kask.prediction_markets
-                            .get_or_insert_default()
-                            .cache_ttl_secs = Some(v);
-                    }
-                }
 
                 ("media", "stt_model") => {
                     kask.media.get_or_insert_default().stt_model = Some(parsed);
@@ -668,18 +654,6 @@ pub(crate) fn kask_page() -> SettingsPage {
             in_json: true,
             files: USER,
             render: render_scenarios_page,
-        }),
-        SettingsPageItem::SubPageLink(SubPageLink {
-            title: "Prediction Markets".into(),
-            r#type: Default::default(),
-            json_path: Some("kask.prediction_markets"),
-            description: Some(
-                "Configure the prediction-markets MCP server: market-data cache TTL and the calibration data directory.".into(),
-            ),
-            search_aliases: &["prediction", "markets", "polymarket", "kalshi", "forecasting"],
-            in_json: true,
-            files: USER,
-            render: render_prediction_markets_page,
         }),
         SettingsPageItem::SubPageLink(SubPageLink {
             title: "Media".into(),

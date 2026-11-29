@@ -34,7 +34,7 @@ use hkask_storage::database::value::{DbRow, DbValue};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use hkask_storage::database::helpers::{count_rows, opt_param, opt_text, table_exists};
+use hkask_storage::database::helpers::{opt_param, opt_text, table_exists};
 
 /// Schema DDL — idempotent (`IF NOT EXISTS`), run by every public function
 /// so the store is bootstrap-free against any driver (file or in-memory).
@@ -205,13 +205,6 @@ pub struct MediaLayerRecord {
     pub created_at: String,
     /// Ordered by `start_sec`, then id — a stable playback/search order.
     pub items: Vec<StoredMediaLayerItem>,
-}
-
-/// Row counts a `delete_layer` removed — the cascade receipt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct DeleteLayerCounts {
-    pub layers_removed: usize,
-    pub items_removed: usize,
 }
 
 /// One recording in the unified lexical search's corpus (t6): the media
@@ -637,25 +630,6 @@ pub fn recording_layers(
     Ok(records)
 }
 
-/// Delete one layer. The FK cascade removes its items inside the same
-/// parent-row statement; the counts are taken first so the receipt reports
-/// what the cascade removed.
-pub fn delete_layer(
-    driver: &dyn DatabaseDriver,
-    layer_id: &str,
-) -> Result<DeleteLayerCounts, LayerStoreError> {
-    ensure_schema(driver)?;
-    let items_removed = count_rows(driver, "media_layer_items", "layer_id", layer_id)?;
-    let layers_removed = driver.execute(
-        "DELETE FROM media_layers WHERE id = ?1",
-        &[DbValue::Text(layer_id.to_string())],
-    )?;
-    Ok(DeleteLayerCounts {
-        layers_removed,
-        items_removed,
-    })
-}
-
 fn summary_from_row(row: &DbRow) -> Result<MediaLayerSummary, LayerStoreError> {
     let stored_kind = row.get_named("kind")?.as_text()?;
     let kind = MediaLayerKind::parse(stored_kind).ok_or_else(|| {
@@ -1025,29 +999,5 @@ mod tests {
             detached.detached_at
         );
         assert_eq!(detached.items.len(), 1, "items survive with the layer");
-    }
-
-    #[test]
-    fn deleting_a_layer_cascades_its_items() {
-        let driver = driver();
-        let stored = store_layer(
-            &*driver,
-            &new_layer("/tmp/a.mp4", vec![item(0.0, Some(0.5)), item(1.0, None)]),
-        )
-        .expect("store");
-        let counts = delete_layer(&*driver, &stored.id).expect("delete");
-        assert_eq!(counts.layers_removed, 1);
-        assert_eq!(counts.items_removed, 2);
-        assert!(
-            get_layer(&*driver, &stored.id)
-                .expect("get after delete")
-                .is_none()
-        );
-        let listed =
-            list_layers(&*driver, &MediaLayerFilter::default()).expect("list after delete");
-        assert!(listed.is_empty());
-        let items =
-            count_rows(&*driver, "media_layer_items", "layer_id", &stored.id).expect("count items");
-        assert_eq!(items, 0, "the cascade removed every item row");
     }
 }

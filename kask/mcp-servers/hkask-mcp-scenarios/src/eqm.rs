@@ -140,6 +140,7 @@ pub const KEY_EQMS: &[EqmDefinition] = &[
 // ── Request types ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ScoreRationaleRequest {
     /// The written reasoning/rationale behind a forecast.
     pub rationale: String,

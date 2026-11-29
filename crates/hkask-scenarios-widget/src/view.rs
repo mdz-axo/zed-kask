@@ -9,9 +9,6 @@ use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, IntoElement, ParentElement, Render, Styled,
     Window, div,
 };
-use gpui_util::ResultExt as _;
-use hkask_tool_invoker::shared_tool_invoker;
-use hkask_types::BlockProvenance;
 use theme::ActiveTheme;
 use ui::{Color, Label, LabelCommon, LabelSize, prelude::*};
 
@@ -51,28 +48,11 @@ fn signed_probability_error_text(calibration: &CalibrationSummary) -> String {
     }
 }
 
-/// Server that hosts the scenario pipeline tools. Used as the fallback dispatch
-/// target when a block carries no dispatchable provenance.
-const DEFAULT_SERVER: &str = "hkask-mcp-scenarios";
-
-/// Visible hint surfaced when the process-global `ToolInvoker` has not been
-/// wired (e.g. before the post-login deferred task runs). Per the repo `.rules`
-/// startup-failure-signal trap, this is a visible state, not a silent no-op.
-const INVOKER_NOT_WIRED_MSG: &str = "tool invoker not wired";
-
 /// The scenarios widget view. Renders inline in agent markdown (via the D18
 /// seam composed by `hkask-viz-core`).
 pub struct ScenariosWidget {
     body: ScenariosBlockBody,
     focus_handle: FocusHandle,
-    /// The tool name currently being dispatched, if a rung click is in flight.
-    dispatch_in_flight: Option<String>,
-    /// Visible error/hint surfaced when dispatch cannot proceed (missing
-    /// invoker, provenance mismatch). Never silently dropped per repo `.rules`.
-    dispatch_error: Option<String>,
-    /// Text returned by the most recent successful dispatch, if any. Kept
-    /// minimal — the agent conversation is the durable record.
-    dispatch_result: Option<String>,
 }
 
 impl ScenariosWidget {
@@ -91,16 +71,12 @@ impl ScenariosWidget {
         Self {
             body,
             focus_handle: cx.focus_handle(),
-            dispatch_in_flight: None,
-            dispatch_error: None,
-            dispatch_result: None,
         }
     }
 
     fn render_scaffolding(&self, cx: &mut Context<Self>) -> AnyElement {
         let border_color = cx.theme().colors().border;
         let prompt = scaffolding_for_state(&self.body);
-        let rung_tool = prompt.tool_hint.clone();
 
         v_flex()
             .gap_2()
@@ -109,23 +85,18 @@ impl ScenariosWidget {
             .border_1()
             .border_color(border_color)
             .child(
-                h_flex().gap_2().child(
-                    div()
-                        .id("scenarios-scaffolding-next")
-                        .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
-                            this.dispatch_rung(&rung_tool.clone(), cx);
-                        }))
-                        .child(
-                            Label::new(format!("Next: {}", prompt.stage))
-                                .size(LabelSize::Small)
-                                .color(Color::Accent),
-                        )
-                        .child(
-                            Label::new(format!("→ /{}", prompt.tool_hint))
-                                .size(LabelSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                ),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Label::new(format!("Next: {}", prompt.stage))
+                            .size(LabelSize::Small)
+                            .color(Color::Accent),
+                    )
+                    .child(
+                        Label::new(format!("→ /{}", prompt.tool_hint))
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted),
+                    ),
             )
             .child(
                 Label::new(prompt.prompt)
@@ -140,13 +111,8 @@ impl ScenariosWidget {
         let stages: Vec<AnyElement> = PIPELINE_STAGES
             .iter()
             .map(|(stage, tool, desc)| {
-                let rung_tool = (*tool).to_string();
                 v_flex()
                     .gap_0p5()
-                    .id((*tool).to_string())
-                    .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
-                        this.dispatch_rung(&rung_tool.clone(), cx);
-                    }))
                     .child(
                         h_flex()
                             .gap_1()
@@ -492,111 +458,6 @@ impl ScenariosWidget {
             .children(rows)
             .into_any_element()
     }
-
-    /// Render a visible dispatch status row: pending spinner label, error/hint,
-    /// or the truncated result of the last successful dispatch. Emits nothing
-    /// when idle so the widget stays compact.
-    fn render_dispatch_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(tool) = &self.dispatch_in_flight {
-            return Some(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Label::new(format!("Dispatching /{tool} …"))
-                            .size(LabelSize::XSmall)
-                            .color(Color::Accent),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if let Some(error) = &self.dispatch_error {
-            let border_color = cx.theme().colors().border;
-            return Some(
-                div()
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border_color)
-                    .child(
-                        Label::new(error.clone())
-                            .size(LabelSize::XSmall)
-                            .color(Color::Warning),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if let Some(result) = &self.dispatch_result {
-            // Unwrap the MCP `{"content": …}` envelope (repo `.rules` single
-            // seam) so the user sees the payload, not the wrapper.
-            let payload = hkask_types::tool_response::parse_tool_response(result)
-                .and_then(|value| serde_json::to_string_pretty(&value).ok())
-                .unwrap_or_else(|| result.clone());
-            // Truncate long tool output so the conversation remains the durable record.
-            let preview = if payload.chars().count() > 120 {
-                let truncated: String = payload.chars().take(120).collect();
-                format!("{truncated}…")
-            } else {
-                payload
-            };
-            return Some(
-                Label::new(format!("Dispatched: {preview}"))
-                    .size(LabelSize::XSmall)
-                    .color(Color::Muted)
-                    .into_any_element(),
-            );
-        }
-        None
-    }
-
-    /// Shared `on_click` body for the scaffolding `Next:` label and each
-    /// `PIPELINE_STAGES` rung. Resolves the dispatch plan from the block's
-    /// provenance and the rung's tool, then routes through the governed
-    /// `shared_tool_invoker()` (OCAP/gas-budgeted in production via
-    /// `McpRuntime`).
-    ///
-    /// Surfaced states (never silent per repo `.rules`):
-    /// - `INVOKER_NOT_WIRED_MSG` when `shared_tool_invoker()` returns `None`.
-    pub(crate) fn dispatch_rung(&mut self, rung_tool: &str, cx: &mut Context<Self>) {
-        let (server, tool, args) = build_dispatch_args(
-            &self.body.provenance,
-            rung_tool,
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-
-        let invoker = match shared_tool_invoker() {
-            None => {
-                self.dispatch_error = Some(INVOKER_NOT_WIRED_MSG.to_string());
-                self.dispatch_in_flight = None;
-                cx.notify();
-                return;
-            }
-            Some(invoker) => invoker,
-        };
-
-        self.dispatch_error = None;
-        self.dispatch_in_flight = Some(tool.clone());
-        let task = invoker.invoke_tool(&server, &tool, args);
-        cx.spawn(async move |this, cx| {
-            let outcome = task.await;
-            this.update(cx, |this, cx| {
-                this.dispatch_in_flight = None;
-                match outcome {
-                    Ok(text) => {
-                        this.dispatch_result = Some(text);
-                        this.dispatch_error = None;
-                    }
-                    Err(error) => {
-                        this.dispatch_error = Some(error.message());
-                        this.dispatch_result = None;
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        })
-        .detach();
-    }
 }
 
 impl Focusable for ScenariosWidget {
@@ -620,9 +481,6 @@ impl Render for ScenariosWidget {
                 ),
             )
             .child(self.render_scaffolding(cx))
-            .when_some(self.render_dispatch_status(cx), |this, status| {
-                this.child(status)
-            })
             .child(self.render_pipeline_stages(cx))
             .child(self.render_pipeline_overview(cx))
             .child(self.render_calibration(cx))
@@ -733,33 +591,6 @@ const PIPELINE_STAGES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-// ── Pure dispatch-planning logic (T2/T4) ──────────────────────────────────
-//
-// Kept free of GPUI executor / global state so the dispatch decision is
-// unit-testable directly (the repo `.rules` racy-global trap: never unit-test by
-// mutating `set_tool_invoker`). The `on_click` handler in `dispatch_rung`
-// composes this pure function with `shared_tool_invoker()`.
-
-/// Build the dispatch tuple for a pipeline-rung click.
-///
-/// Rungs *advance* to a different pipeline tool than the one that produced
-/// the block (a `scenario_status` block's "Frame" rung dispatches
-/// `scenario_frame`), so `provenance.tool` is NOT a dispatch guard — the
-/// rung's own tool is authoritative. Provenance contributes only its `server`
-/// (for alias dispatch); the args come from the rung, not the producer.
-fn build_dispatch_args(
-    provenance: &BlockProvenance,
-    rung_tool: &str,
-    default_server: &str,
-    default_args: serde_json::Value,
-) -> (String, String, serde_json::Value) {
-    let server = provenance
-        .server
-        .clone()
-        .unwrap_or_else(|| default_server.to_string());
-    (server, rung_tool.to_string(), default_args)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -849,287 +680,28 @@ mod tests {
         assert_eq!(prompt.tool_hint, "scenario_assess");
     }
 
-    // ── build_dispatch_args pure-logic tests (required minimum) ────────────
-
-    fn provenance_with(
-        tool: Option<&str>,
-        server: Option<&str>,
-        args: serde_json::Value,
-    ) -> BlockProvenance {
-        BlockProvenance {
-            tool: tool.map(str::to_string),
-            server: server.map(str::to_string),
-            args,
-            span_id: None,
-        }
-    }
-
     #[test]
-    fn dispatch_args_empty_provenance_falls_back_to_hardcoded() {
-        // T2 fallback: a block with no provenance dispatches the rung's tool
-        // against the default server with the hardcoded default args.
-        let provenance = BlockProvenance::default();
-        assert!(!provenance.is_dispatchable());
-
-        let (server, tool, args) = build_dispatch_args(
-            &provenance,
-            "scenario_frame",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios");
-        assert_eq!(tool, "scenario_frame");
-        assert_eq!(args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn dispatch_args_frame_rung_yields_scenario_frame_default() {
-        // Pins the T2 acceptance shape: the Frame rung dispatches the
-        // `scenario_frame` tool against the scenarios server with empty args.
-        let provenance = BlockProvenance::default();
-        let (server, tool, args) = build_dispatch_args(
-            &provenance,
-            "scenario_frame",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios");
-        assert_eq!(tool, "scenario_frame");
-        assert_eq!(args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn dispatch_args_dispatchable_uses_provenance_server_and_rung_args() {
-        // Provenance is now server-only: provenance.tool is NOT a dispatch
-        // guard (rungs advance to a different tool than the producer), and
-        // provenance.args is ignored for rungs — the rung's own tool and the
-        // default args are authoritative.
-        let provenance = provenance_with(
-            Some("scenario_quantify"),
-            Some("hkask-mcp-scenarios"),
-            serde_json::json!({"event_id": "e1", "subject": "AAPL"}),
-        );
-        assert!(provenance.is_dispatchable());
-
-        let (server, tool, args) = build_dispatch_args(
-            &provenance,
-            "scenario_quantify",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios");
-        assert_eq!(tool, "scenario_quantify");
-        // provenance.args is NOT merged into the rung dispatch — rung args win.
-        assert_eq!(args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn dispatch_args_dispatchable_match_uses_provenance_server_not_default() {
-        // Provenance.server is used for alias dispatch; the default server is
-        // only the fallback when provenance.server is absent.
-        let provenance = provenance_with(
-            Some("scenario_quantify"),
-            Some("hkask-mcp-scenarios-staging"),
-            serde_json::json!({}),
-        );
-        let (server, tool, _args) = build_dispatch_args(
-            &provenance,
-            "scenario_quantify",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios-staging");
-        assert_eq!(tool, "scenario_quantify");
-    }
-
-    #[test]
-    fn dispatch_args_status_block_rung_dispatches_not_mismatch() {
-        // D1 regression: a `scenario_status`-produced block (provenance.tool
-        // = "scenario_status", server = "hkask-mcp-scenarios") + a
-        // `scenario_frame` rung must DISPATCH, not surface a mismatch error.
-        // Rungs advance to a different tool than the producer; provenance.tool
-        // is NOT a guard. Provenance contributes only its server.
-        let provenance = provenance_with(
-            Some("scenario_status"),
-            Some("hkask-mcp-scenarios"),
-            serde_json::json!({}),
-        );
-        assert!(provenance.is_dispatchable());
-
-        let (server, tool, args) = build_dispatch_args(
-            &provenance,
-            "scenario_frame",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios");
-        assert_eq!(tool, "scenario_frame");
-        assert_eq!(args, serde_json::json!({}));
-    }
-
-    #[test]
-    fn dispatch_args_non_dispatchable_with_tool_some_falls_back() {
-        // tool is Some but server is None → provenance.server is None →
-        // fallback to default server. The rung's own tool + args are still
-        // authoritative.
-        let provenance = provenance_with(Some("scenario_status"), None, serde_json::json!({}));
-        assert!(!provenance.is_dispatchable());
-
-        let (server, tool, args) = build_dispatch_args(
-            &provenance,
-            "scenario_frame",
-            DEFAULT_SERVER,
-            serde_json::json!({}),
-        );
-        assert_eq!(server, "hkask-mcp-scenarios");
-        assert_eq!(tool, "scenario_frame");
-        assert_eq!(args, serde_json::json!({}));
-    }
-
-    // ── GPUI integration tests via the governed `shared_tool_invoker()` ──────
-    //
-    // These mutate the process-global `ToolInvoker`, which is racy across
-    // parallel tests (the repo `.rules` racy-global trap). `GLOBAL_TEST_LOCK`
-    // serializes the two tests below within this crate's test binary so they
-    // never observe each other's invoker.
-    static GLOBAL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Records `(server, tool, args)` for every `invoke_tool` call and returns
-    /// canned JSON. Implements `Send + Sync` so it can be stored behind the
-    /// `Arc<dyn ToolInvoker>` process global.
-    #[derive(Default)]
-    struct MockToolInvoker {
-        calls: std::sync::Mutex<Vec<(String, String, serde_json::Value)>>,
-    }
-
-    impl hkask_tool_invoker::ToolInvoker for MockToolInvoker {
-        fn invoke_tool(
-            &self,
-            server: &str,
-            tool: &str,
-            args: serde_json::Value,
-        ) -> gpui::Task<Result<String, hkask_tool_invoker::InvokeError>> {
-            self.calls
-                .lock()
-                .expect("MockToolInvoker calls mutex poisoned")
-                .push((server.to_string(), tool.to_string(), args));
-            gpui::Task::ready(Ok("{}".to_string()))
-        }
-    }
-
-    /// RAII guard that restores the global invoker to `None` on drop so a test
-    /// failure cannot leak a mock into sibling tests.
-    struct InvokerGuard;
-    impl Drop for InvokerGuard {
-        fn drop(&mut self) {
-            hkask_tool_invoker::set_tool_invoker(None);
-        }
-    }
-
-    #[gpui::test]
-    async fn dispatch_rung_routes_frame_rung_through_invoker(cx: &mut gpui::TestAppContext) {
-        let _guard = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _restore = InvokerGuard;
-        let mock = std::sync::Arc::new(MockToolInvoker::default());
-        hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
-
-        // Empty body → empty (non-dispatchable) provenance → T2 hardcoded fallback.
-        let widget =
-            cx.update(|cx| cx.new(|cx| ScenariosWidget::new(ScenariosBlockBody::default(), cx)));
-        cx.update(|cx| {
-            widget.update(cx, |widget, cx| widget.dispatch_rung("scenario_frame", cx));
-        });
-        cx.run_until_parked();
-
-        let calls = mock.calls.lock().expect("calls poisoned").clone();
-        assert_eq!(calls.len(), 1, "exactly one dispatch");
-        assert_eq!(calls[0].0, "hkask-mcp-scenarios");
-        assert_eq!(calls[0].1, "scenario_frame");
-        assert_eq!(calls[0].2, serde_json::json!({}));
-
-        // The widget cleared in-flight and recorded the canned result.
-        let (in_flight, has_result) = cx.update(|cx| {
-            widget.read_with(cx, |widget, _cx| {
-                (
-                    widget.dispatch_in_flight.clone(),
-                    widget.dispatch_result.is_some(),
-                )
-            })
-        });
-        assert!(in_flight.is_none(), "in-flight cleared after completion");
-        assert!(has_result, "successful dispatch stored a result");
-    }
-
-    #[gpui::test]
-    async fn dispatch_rung_surfaces_missing_invoker_as_visible_error(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let _guard = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _restore = InvokerGuard;
-        hkask_tool_invoker::set_tool_invoker(None);
-
-        let widget =
-            cx.update(|cx| cx.new(|cx| ScenariosWidget::new(ScenariosBlockBody::default(), cx)));
-        cx.update(|cx| {
-            widget.update(cx, |widget, cx| widget.dispatch_rung("scenario_frame", cx));
-        });
-        cx.run_until_parked();
-
-        let (error, in_flight) = cx.update(|cx| {
-            widget.read_with(cx, |widget, _cx| {
-                (
-                    widget.dispatch_error.clone(),
-                    widget.dispatch_in_flight.clone(),
-                )
-            })
-        });
-        assert_eq!(error.as_deref(), Some(INVOKER_NOT_WIRED_MSG));
-        assert!(in_flight.is_none());
-    }
-
-    #[gpui::test]
-    async fn dispatch_rung_routes_rung_for_server_produced_block(cx: &mut gpui::TestAppContext) {
-        // D1 GPUI regression: a `scenario_status`-produced block + a
-        // `scenario_frame` rung click must dispatch through the invoker
-        // against the provenance server with the rung's tool and empty args —
-        // NOT surface a provenance-mismatch error and dispatch nothing.
-        let _guard = GLOBAL_TEST_LOCK.lock().expect("test lock poisoned");
-        let _restore = InvokerGuard;
-        let mock = std::sync::Arc::new(MockToolInvoker::default());
-        hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
-
-        let body = ScenariosBlockBody {
-            provenance: BlockProvenance {
-                tool: Some("scenario_status".into()),
-                server: Some("hkask-mcp-scenarios".into()),
-                args: serde_json::json!({}),
-                span_id: None,
-            },
-            ..Default::default()
-        };
-        let widget = cx.update(|cx| cx.new(|cx| ScenariosWidget::new(body, cx)));
-        cx.update(|cx| {
-            widget.update(cx, |widget, cx| widget.dispatch_rung("scenario_frame", cx));
-        });
-        cx.run_until_parked();
-
-        let (error, in_flight) = cx.update(|cx| {
-            widget.read_with(cx, |widget, _cx| {
-                (
-                    widget.dispatch_error.clone(),
-                    widget.dispatch_in_flight.clone(),
-                )
-            })
-        });
+    fn scenarios_widget_has_no_rung_dispatch_surface() {
+        let source = include_str!("view.rs");
+        let prod = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("view.rs has a test module");
         assert!(
-            error.is_none(),
-            "no dispatch error for rung on produced block"
+            !prod.contains("dispatch_rung"),
+            "SC-18: ScenariosWidget must not define or call dispatch_rung"
         );
-        assert!(in_flight.is_none(), "in-flight cleared after completion");
-        let calls = mock.calls.lock().expect("calls poisoned").clone();
-        assert_eq!(calls.len(), 1, "exactly one dispatch for the rung");
-        assert_eq!(calls[0].0, "hkask-mcp-scenarios");
-        assert_eq!(calls[0].1, "scenario_frame");
-        assert_eq!(calls[0].2, serde_json::json!({}));
+        assert!(
+            !prod.contains(".on_click("),
+            "SC-18: ScenariosWidget must not wire clickable rung dispatches"
+        );
+        assert!(
+            !prod.contains("shared_tool_invoker"),
+            "SC-18: ScenariosWidget must not invoke tools from rung clicks"
+        );
+        assert!(
+            !prod.contains("json!({})"),
+            "SC-18: ScenariosWidget must not dispatch tools with empty {{}} arguments"
+        );
     }
 }

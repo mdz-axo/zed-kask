@@ -6909,66 +6909,6 @@ async fn layers_store_rejects_reversed_and_out_of_bounds_ranges_naming_the_bound
     Ok(())
 }
 
-/// t1 AC3: deleting a layer cascades its items and never touches the
-/// source media file. Deletion is a store-level operation (the t1 tool
-/// surface is store/list/get), called through the same gallery driver
-/// the tools use.
-#[tokio::test]
-async fn deleting_a_layer_cascades_items_and_never_touches_source_media()
--> Result<(), Box<dyn std::error::Error>> {
-    let env = video_server_env().await?;
-    let media_path = env.source.to_string_lossy().into_owned();
-    let source_before = std::fs::read(&env.source)?;
-    let stored = content_of(
-        &env.server
-            .layers_store(Parameters(researcher_layer_request(
-                media_path.clone(),
-                vec![wire_item(0.0, Some(0.5)), wire_item(1.0, None)],
-            )))
-            .await?,
-    );
-    let layer_id = stored["id"].as_str().ok_or("layer id")?.to_string();
-
-    let driver = &**env.server.gallery_store.driver();
-    let counts = crate::layer_store::delete_layer(driver, &layer_id)
-        .map_err(|error| format!("delete layer: {error}"))?;
-    assert_eq!(counts.layers_removed, 1);
-    assert_eq!(
-        counts.items_removed, 2,
-        "the cascade receipt names both items"
-    );
-
-    let gone = env
-        .server
-        .layers_get(Parameters(crate::types::LayersGetRequest {
-            layer_id: layer_id.clone(),
-        }))
-        .await
-        .expect_err("deleted layer is gone");
-    let message = gone.to_string();
-    assert!(
-        message.contains("not_found") && message.contains(&layer_id),
-        "names the deleted layer id: {message}"
-    );
-
-    let row = driver
-        .query_optional(
-            "SELECT COUNT(*) FROM media_layer_items WHERE layer_id = ?1",
-            &[hkask_storage::database::value::DbValue::Text(
-                layer_id.clone(),
-            )],
-        )?
-        .ok_or("count row")?;
-    assert_eq!(row.get_int(0)?, 0, "the cascade removed every item row");
-
-    let source_after = std::fs::read(&env.source)?;
-    assert_eq!(
-        source_before, source_after,
-        "layers never write source media bytes"
-    );
-    Ok(())
-}
-
 /// t1 AC4: unknown layer ids and nonexistent media paths classify
 /// not_found naming the id/path (the typed-error contract — a
 /// caller-named resource that is absent is never invalid_argument or
@@ -10236,16 +10176,16 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
         .await
         .expect_err("limit 0");
     assert_eq!(error.kind, InvalidArgument);
-    for limit in [0u64, 5001, 4_000_000_000] {
+    for limit in [0u64, 1001, 4_000_000_000] {
         let error = server
             .layers_transcript(wire(
                 serde_json::json!({"media_path": media, "limit": limit}),
             )?)
             .await
-            .expect_err("a limit outside 1..=5000");
+            .expect_err("a limit outside 1..=1000");
         assert_eq!(error.kind, InvalidArgument, "limit {limit}");
         assert!(
-            error.message.contains("between 1 and 5000"),
+            error.message.contains("between 1 and 1000"),
             "{}",
             error.message
         );
@@ -10253,11 +10193,43 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
     let page = content_of(
         &server
             .layers_transcript(wire(
-                serde_json::json!({"media_path": media, "limit": 5000}),
+                serde_json::json!({"media_path": media, "limit": 1000}),
             )?)
             .await?,
     );
     assert_eq!(page["events_page"], page["events_total"]);
+
+    // Export page-cap bounds (b548e910): 1..=1000 enforced, pagination via next_from.
+    for limit in [0u64, 1001] {
+        let error = server
+            .layers_export(wire(
+                serde_json::json!({"media_path": media, "limit": limit}),
+            )?)
+            .await
+            .expect_err("export limit outside 1..=1000");
+        assert_eq!(error.kind, InvalidArgument, "export limit {limit}");
+        assert!(
+            error.message.contains("between 1 and 1000"),
+            "{}",
+            error.message
+        );
+    }
+    let export_page1 = content_of(
+        &server
+            .layers_export(wire(serde_json::json!({"media_path": media, "limit": 1}))?)
+            .await?,
+    );
+    assert_eq!(export_page1["items"], 1);
+    assert!(export_page1["items_total"].as_u64().unwrap_or(0) >= 2);
+    assert_eq!(export_page1["next_from"], 1);
+    let export_page2 = content_of(
+        &server
+            .layers_export(wire(
+                serde_json::json!({"media_path": media, "limit": 1000, "resume_from": 1}),
+            )?)
+            .await?,
+    );
+    assert_eq!(export_page2["next_from"], serde_json::Value::Null);
 
     // Compose.
     for (arguments, kind, names) in [
@@ -11276,6 +11248,8 @@ async fn layers_export_ids_resolve_through_layers_get() -> Result<(), Box<dyn st
             .layers_export(Parameters(crate::types::LayersExportRequest {
                 media_path: media_path.clone(),
                 kind: None,
+                limit: None,
+                resume_from: None,
             }))
             .await?,
     );
@@ -11320,6 +11294,8 @@ async fn layers_export_reads_detached_media_layers() -> Result<(), Box<dyn std::
             .layers_export(Parameters(crate::types::LayersExportRequest {
                 media_path: media_path.clone(),
                 kind: None,
+                limit: None,
+                resume_from: None,
             }))
             .await?,
     );

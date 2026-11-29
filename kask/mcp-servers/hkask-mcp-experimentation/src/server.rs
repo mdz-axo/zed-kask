@@ -398,21 +398,21 @@ impl ExperimentationServer {
                 })?;
             let record = self
                 .store
-                .propose_experiment(
-                    &hypothesis,
-                    &layer,
-                    &genotype_refs,
-                    &eval_set,
-                    &fitness_fn,
-                    &noise_band,
-                    &rubrics,
-                    &prediction,
-                    &budget,
+                .propose_experiment(hkask_experimentation::store::ExperimentProposal {
+                    hypothesis: &hypothesis,
+                    layer: &layer,
+                    genotype_refs: &genotype_refs,
+                    eval_set: &eval_set,
+                    fitness_fn: &fitness_fn,
+                    noise_band: &noise_band,
+                    rubrics: &rubrics,
+                    prediction: &prediction,
+                    budget: &budget,
                     max_runs,
-                    linked_goal_id.as_deref(),
-                    experiment_key.as_deref(),
-                    design_spec_value.as_ref(),
-                )
+                    linked_goal_id: linked_goal_id.as_deref(),
+                    experiment_key: experiment_key.as_deref(),
+                    design_spec: design_spec_value.as_ref(),
+                })
                 .map_err(map_experimentation_error)?;
             Ok(crate::ontology::annotate(
                 "experiment_propose",
@@ -763,7 +763,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "List experiments, newest first, with optional layer, status and created_since filters. Returns each experiment's full declaration, 50 by default and at most 200; use lineage_read for one experiment's variants, records and resolution."
+        description = "List experiments, newest first, with optional layer, status and created_since filters. Returns compact summaries (id, hypothesis, layer, status, created_at, max_runs, prediction, optional linked_goal_id), 50 by default and at most 200; use lineage_read for the full declaration, variants, records and resolution."
     )]
     pub async fn population_query(
         &self,
@@ -797,7 +797,7 @@ impl ExperimentationServer {
             let limit = limit.unwrap_or(50).clamp(1, 200);
             let experiments = self
                 .store
-                .population(
+                .population_summaries(
                     layer.as_deref(),
                     status.map(ExperimentStatus::as_str),
                     created_since.as_deref(),

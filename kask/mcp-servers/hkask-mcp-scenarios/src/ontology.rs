@@ -88,6 +88,9 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         "forecast_persist" | "forecast_record" => Some(STEP_EXECUTION),
         // Revising a scenario event's prior — an update step.
         "scenario_update" => Some(STEP_EXECUTION),
+        // Decision-model scoring tools (re-homed from retired prediction-markets).
+        "market_score_rationale" => Some(STEP_VERIFICATION),
+        "mcda_weight_score" => Some(STEP_EXECUTION),
         _ => None,
     }
 }
@@ -101,8 +104,10 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
 /// stored records — reports.
 pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
-        // Reads: status, calibration curve, forecast list — reports.
-        "scenario_status" | "scenario_calibration" | "forecast_list" => Some(REPORT),
+        // Reads: status, calibration curve, forecast list, rationale score — reports.
+        "scenario_status" | "scenario_calibration" | "forecast_list" | "market_score_rationale" => {
+            Some(REPORT)
+        }
         // Writes and computations: framing, brainstorming, building,
         // bridging, quantification, calibration, cross-validation,
         // synthesis, propagation, posteriors, risk measure, scoring,
@@ -126,7 +131,8 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "scenario_triage"
         | "forecast_persist"
         | "forecast_record"
-        | "scenario_update" => Some(DATASET),
+        | "scenario_update"
+        | "mcda_weight_score" => Some(DATASET),
         _ => None,
     }
 }
@@ -142,7 +148,7 @@ hkask_mcp_server::dual_axis_annotate!(
     PkoConcept,
     DcConcept,
     &["scenario_", "forecast_"],
-    &[],
+    &["market_score_rationale", "mcda_weight_score"],
 );
 
 #[cfg(test)]
@@ -183,6 +189,7 @@ mod tests {
             Arc::new(Mutex::new(crate::superforecast::ForecastStore::new(None))),
             Arc::new(Mutex::new(crate::superforecast::JournalStore::new(None))),
             Mutex::new(crate::superforecast::ProjectStore::new(None)),
+            Arc::new(hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort),
         );
         let response = server
             .scenario_status(Parameters(crate::requests::StatusRequest {}))

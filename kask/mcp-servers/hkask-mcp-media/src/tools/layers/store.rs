@@ -72,10 +72,10 @@ fn validate_transcript_request(
             }
         }
     }
-    let limit = limit.unwrap_or(500);
-    if !(1..=5000).contains(&limit) {
+    let limit = limit.unwrap_or(200);
+    if !(1..=1000).contains(&limit) {
         return Err(McpToolError::invalid_argument(format!(
-            "limit must be between 1 and 5000, got {limit}"
+            "limit must be between 1 and 1000, got {limit}"
         )));
     }
     Ok(limit as usize)
@@ -392,7 +392,7 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Read a recording's visual transcript: every stored layer item merged into one time-ordered event list across layer kinds — the media sibling of reading a word transcript. Events carry stable item ids (resolvable via layers_get), source-PTS second ranges, kind, layer label, searchable text, payload, frame asset ids and provenance (researcher layers record model \"user\" — the human/machine distinction), plus read-time cross-stream corroboration `evidence` — the sensory badges of every overlapping event in the returned page plus its own (the S1 refinement: a door slam \"heard\" via audio_event AND \"seen\" via object/semantic at overlapping PTS ranges shows both badges; single-stream hits show one). The corroboration derives only at read time — nothing is stored, and a human-confirmed corroboration can be authored as a researcher item if wanted. No stored layers is the named no_layers state naming the passes that create layers; nothing is silent. Optional kind filter, source-PTS window (events overlapping the window are returned), limit (default 500, 1..=5000) and resume cursor; a longer transcript returns next_from. Source media bytes are never modified."
+        description = "Read a recording's visual transcript: every stored layer item merged into one time-ordered event list across layer kinds — the media sibling of reading a word transcript. Events carry stable item ids (resolvable via layers_get), source-PTS second ranges, kind, layer label, searchable text, payload, frame asset ids and provenance (researcher layers record model \"user\" — the human/machine distinction), plus read-time cross-stream corroboration `evidence` — the sensory badges of every overlapping event in the returned page plus its own (the S1 refinement: a door slam \"heard\" via audio_event AND \"seen\" via object/semantic at overlapping PTS ranges shows both badges; single-stream hits show one). The corroboration derives only at read time — nothing is stored, and a human-confirmed corroboration can be authored as a researcher item if wanted. No stored layers is the named no_layers state naming the passes that create layers; nothing is silent. Optional kind filter, source-PTS window (events overlapping the window are returned), limit (default 200, 1..=1000) and resume cursor; a longer transcript returns next_from. Source media bytes are never modified."
     )]
     pub async fn layers_transcript(
         &self,
