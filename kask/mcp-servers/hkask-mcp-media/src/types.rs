@@ -292,6 +292,11 @@ pub struct EductGetTranscriptRequest {
     pub transcript_id: String,
     /// Include stored layers in the response (default true).
     pub include_layers: Option<bool>,
+    /// Include per-word timing arrays in `transcript` and `working_transcript`
+    /// (default true — required by the Media panel; pass `false` for a
+    /// lightweight text-only summary in chat).
+    #[serde(default)]
+    pub include_words: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

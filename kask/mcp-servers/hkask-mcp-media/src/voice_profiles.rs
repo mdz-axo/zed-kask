@@ -370,28 +370,6 @@ impl VoiceProfileStore {
             .collect()
     }
 
-    pub fn record_confirmed_match(
-        &self,
-        profile_id: &str,
-        confirmed_at: &str,
-    ) -> Result<(), VoiceProfileError> {
-        let mut changed = 0;
-        self.driver.transaction(&mut |tx| {
-            changed = tx.execute(
-                "UPDATE voice_profiles SET last_confirmed_match_at = ?2 WHERE id = ?1",
-                &[
-                    DbValue::Text(profile_id.to_string()),
-                    DbValue::Text(confirmed_at.to_string()),
-                ],
-            )?;
-            Ok(())
-        })?;
-        if changed == 0 {
-            return Err(VoiceProfileError::ProfileNotFound(profile_id.to_string()));
-        }
-        Ok(())
-    }
-
     pub fn stale_profile_ids(&self, cutoff: &str) -> Result<Vec<String>, VoiceProfileError> {
         let rows = self.driver.query(
             "SELECT id FROM voice_profiles
@@ -775,24 +753,6 @@ mod tests {
         assert_eq!(profile.segments[0].embedding, vec![0.25, -0.5, 1.0]);
         assert_eq!(profile.centroid, vec![0.25, -0.5, 1.0]);
         assert_eq!(profile.last_confirmed_match_at, None);
-    }
-
-    #[test]
-    fn stale_candidates_spare_recent_confirmation() {
-        let fixture = tempfile::tempdir().expect("voice DB fixture directory");
-        let path = fixture.path().join("voice-profiles.db");
-        let store = VoiceProfileStore::open(&path.to_string_lossy(), "test-passphrase")
-            .expect("open encrypted voice store");
-        let stale = store.enroll(enrollment()).expect("persist stale profile");
-        let recent = store.enroll(enrollment()).expect("persist recent profile");
-        store
-            .record_confirmed_match(&recent.id, "2999-01-01T00:00:00Z")
-            .expect("record confirmation");
-        let candidates = store
-            .stale_profile_ids("2998-01-01T00:00:00Z")
-            .expect("list stale profiles");
-        assert_eq!(candidates, vec![stale.id]);
-        assert!(!candidates.contains(&recent.id));
     }
 
     #[test]

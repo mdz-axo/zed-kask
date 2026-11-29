@@ -2826,6 +2826,7 @@ async fn transcribe_and_store_returns_summary_and_stores_word_timed_bundle() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id,
             include_layers: Some(false),
+            include_words: None,
         }))
         .await
         .expect("get transcript succeeds");
@@ -2902,6 +2903,7 @@ async fn deepinfra_nemotron_response_parses_into_word_timed_bundle() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id,
             include_layers: Some(false),
+            include_words: None,
         }))
         .await
         .expect("get transcript succeeds");
@@ -3404,6 +3406,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id: transcript_id.clone(),
             include_layers: Some(false),
+            include_words: None,
         }))
         .await
         .expect("transcript inspection");
@@ -5294,6 +5297,7 @@ async fn educt_get_transcript_derives_review_flags() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id,
             include_layers: None,
+            include_words: None,
         }))
         .await
         .expect("get transcript succeeds");
@@ -5334,6 +5338,7 @@ async fn educt_get_transcript_review_names_missing_layers() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id,
             include_layers: None,
+            include_words: None,
         }))
         .await
         .expect("get transcript succeeds");
@@ -5652,6 +5657,7 @@ async fn educt_retranscribe_section_lands_a_candidate_correction() {
         .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
             transcript_id,
             include_layers: Some(false),
+            include_words: None,
         }))
         .await
         .expect("get transcript succeeds");
@@ -6383,6 +6389,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         .educt_get_transcript(Parameters(EductGetTranscriptRequest {
             transcript_id: transcript_id.clone(),
             include_layers: Some(true),
+            include_words: None,
         }))
         .await
         .expect("educt_get_transcript succeeds");
@@ -10161,15 +10168,19 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
             ))?)
             .await?,
     );
-    let object = stored(
-        server
-            .layers_store(wire(store(
-                &media,
-                "object",
-                serde_json::json!([item(0.0, Some(1.0))]),
-            ))?)
-            .await?,
-    );
+    // MD-47: detector layer kind "object" cannot be stored under model="user".
+    let user_object_err = server
+        .layers_store(wire(store(
+            &media,
+            "object",
+            serde_json::json!([item(0.0, Some(1.0))]),
+        ))?)
+        .await
+        .expect_err("detector kind under model=user must be refused");
+    assert_eq!(user_object_err.kind, InvalidArgument);
+    let mut object_req = store(&media, "object", serde_json::json!([item(0.0, Some(1.0))]));
+    object_req["provenance"]["model"] = serde_json::json!("openrouter/test-vision");
+    let object = stored(server.layers_store(wire(object_req)?).await?);
 
     let error = server
         .layers_list(wire(serde_json::json!({"limit": 0}))?)

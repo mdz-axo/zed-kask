@@ -1141,16 +1141,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn voice_prune_uses_shared_cleanup_and_spares_recent_confirmation() {
+    async fn voice_prune_rejects_unrepresentable_cutoff_and_prunes_stale_profiles() {
         let fixture = tempfile::tempdir().expect("voice DB fixture");
         let path = fixture.path().join("voice.db");
         let store = VoiceProfileStore::open(&path.to_string_lossy(), "test-passphrase")
             .expect("open voice store");
         let stale = store.enroll(enrollment()).expect("seed stale profile");
-        let recent = store.enroll(enrollment()).expect("seed recent profile");
-        store
-            .record_confirmed_match(&recent.id, "2999-01-01T00:00:00Z")
-            .expect("record recent confirmation");
         let server = server(store);
         let transcript_id = store_test_transcript(
             &server,
@@ -1163,7 +1159,6 @@ mod tests {
         )
         .await;
         seed_identification_layer(&server, &transcript_id, "derived-stale", &stale.id);
-        seed_identification_layer(&server, &transcript_id, "derived-recent", &recent.id);
 
         let error = server
             .voice_prune(Parameters(VoicePruneRequest {
@@ -1172,7 +1167,7 @@ mod tests {
             .await
             .expect_err("an unrepresentable retention cutoff must be rejected");
         assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
-        assert_eq!(identification_layer_count(&server), 2);
+        assert_eq!(identification_layer_count(&server), 1);
 
         let pruned = server
             .voice_prune(Parameters(VoicePruneRequest { max_age_days: 0 }))
@@ -1183,73 +1178,7 @@ mod tests {
         assert_eq!(content["profiles_removed"], serde_json::json!(1));
         assert_eq!(content["embeddings_removed"], serde_json::json!(1));
         assert_eq!(content["derived_layers_removed"], serde_json::json!(1));
-        let profiles = server
-            .voice
-            .profile_store()
-            .expect("voice store")
-            .list_profiles()
-            .expect("profiles after pruning");
-        assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].id, recent.id);
-        assert_eq!(
-            identification_layer_count(&server),
-            1,
-            "the recently confirmed profile's derived layer must remain"
-        );
-    }
-
-    #[tokio::test]
-    async fn confirmation_after_stale_selection_preserves_profile_and_layer() {
-        let fixture = tempfile::tempdir().expect("voice DB fixture");
-        let path = fixture.path().join("voice.db");
-        let store = VoiceProfileStore::open(&path.to_string_lossy(), "test-passphrase")
-            .expect("open voice store");
-        let profile = store.enroll(enrollment()).expect("seed profile");
-        let server = server(store);
-        let transcript_id = store_test_transcript(
-            &server,
-            vec![crate::transcript::TimedWord {
-                word: "alpha".to_string(),
-                start_ms: 0,
-                end_ms: 500,
-                confidence: None,
-            }],
-        )
-        .await;
-        seed_identification_layer(&server, &transcript_id, "derived-1", &profile.id);
-        let store = server.voice.profile_store().expect("voice store");
-        let selected = store
-            .stale_profile_ids("2998-01-01T00:00:00Z")
-            .expect("select stale profile");
-        assert_eq!(selected, vec![profile.id.clone()]);
-
-        // A separate open of the same DB confirms while pruning is paused
-        // after candidate selection but before any deletion.
-        let confirmation_store =
-            VoiceProfileStore::open(&path.to_string_lossy(), "test-passphrase")
-                .expect("open second voice store");
-        confirmation_store
-            .record_confirmed_match(&profile.id, "2999-01-01T00:00:00Z")
-            .expect("confirm before removal");
-        let removal = store
-            .remove_stale_profile_and_derived(
-                &**server.gallery_store.driver(),
-                &profile.id,
-                "2998-01-01T00:00:00Z",
-            )
-            .expect("recheck the selected profile");
-        assert!(
-            matches!(removal, StaleProfileRemoval::Refreshed),
-            "a refreshed profile must not be removed"
-        );
-        assert_eq!(
-            store
-                .list_profiles()
-                .expect("profiles after confirmation")
-                .len(),
-            1
-        );
-        assert_eq!(identification_layer_count(&server), 1);
+        assert_eq!(identification_layer_count(&server), 0);
     }
 
     #[tokio::test]

@@ -1131,13 +1131,14 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Get a stored transcript by ID: its summary, immutable source TranscriptBundle, timing-aware working transcript after the latest correction, durable exports/renders, and (by default) its layers."
+        description = "Get a stored transcript by ID: its summary, immutable source TranscriptBundle, timing-aware working transcript after the latest correction, durable exports/renders, and (by default) its layers. Pass include_words=false for a lightweight chat summary without per-word timings."
     )]
     pub async fn educt_get_transcript(
         &self,
         Parameters(EductGetTranscriptRequest {
             transcript_id,
             include_layers,
+            include_words,
         }): Parameters<EductGetTranscriptRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "educt_get_transcript", async {
@@ -1157,12 +1158,24 @@ impl MediaServer {
             // missing layer or uncovered block is named in the view —
             // never a fabricated green.
             let review = crate::transcript_review::derive_review_flags(bundle.words.len(), &layers);
-            let mut result = serde_json::json!({
-                "summary": summary,
-                "transcript": bundle,
-                "working_transcript": working,
-                "review": review,
-            });
+            let mut result = if include_words.unwrap_or(true) {
+                serde_json::json!({
+                    "summary": summary,
+                    "transcript": bundle,
+                    "working_transcript": working,
+                    "review": review,
+                })
+            } else {
+                // MD-30: lightweight summary mode omits the ~2 MB per-word arrays.
+                serde_json::json!({
+                    "summary": summary,
+                    "full_text": bundle.full_text,
+                    "working_text": working.text,
+                    "words_count": bundle.words.len(),
+                    "words_omitted": true,
+                    "review": review,
+                })
+            };
             if include_layers.unwrap_or(true) {
                 result["layers"] = serde_json::json!(layers);
             }

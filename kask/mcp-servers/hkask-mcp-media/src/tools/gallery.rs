@@ -1109,34 +1109,35 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Name a face group from gallery_analyze. Provide either a free-text 'name' or a 'face_id' from the face registry (which auto-resolves to 'First Last'). After naming, gallery_search can find photos of that person by name."
+        description = "Name a face group from gallery_analyze using a registered face_id from the face registry (auto-resolves to 'First Last'). After naming, gallery_search can find photos of that person by name."
     )]
     pub async fn gallery_name_face(
         &self,
         Parameters(GalleryNameFaceRequest {
             face_group,
-            name,
+            name: _,
             face_id,
         }): Parameters<GalleryNameFaceRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "gallery_name_face", async {
-            let resolved_name = if let Some(ref fid) = face_id {
-                self.gallery_store
-                    .get_face(fid)
-                    .map(|face| format!("{} {}", face.first_name, face.last_name))
-                    .map_err(|e| {
-                        McpToolError::not_found(format!("Face registry ID not found: {e}"))
-                    })?
-            } else {
-                match name {
-                    Some(n) if !n.trim().is_empty() => n,
-                    _ => {
-                        return Err(McpToolError::invalid_argument(
-                            "Either 'name' or 'face_id' must be provided.",
-                        ));
-                    }
-                }
-            };
+            // MD-C7: require a registered face_id from face_registry so face
+            // naming is anchored to a registry identity rather than bare text.
+            let fid = face_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    McpToolError::invalid_argument(
+                        "face_id from the face registry is required to name faces; register the person first with face_register",
+                    )
+                })?;
+            let resolved_name = self
+                .gallery_store
+                .get_face(fid)
+                .map(|face| format!("{} {}", face.first_name, face.last_name))
+                .map_err(|e| {
+                    McpToolError::not_found(format!("Face registry ID not found: {e}"))
+                })?;
 
             let ga = self.access_gallery().map_err(map_media_error)?;
 
@@ -1157,6 +1158,7 @@ impl MediaServer {
                 {
                     let mut new_value = serde_json::json!({
                         "face_index": face_group,
+                        "face_id": fid,
                         "name": resolved_name,
                     });
                     if let Some(bbox) = parsed.get("bbox").cloned() {
@@ -2670,18 +2672,21 @@ pub(super) mod tests {
         let server = research_server();
         let dir = crate::test_support::contained_tempdir()?;
         organize(&server, dir.path(), 1, "read-only").await?;
-        let unnamed = server
+        // MD-C7: bare free-text name without face_id is refused.
+        let missing_id = server
             .gallery_name_face(wire(
                 serde_json::json!({"face_group": 42, "name": "Zz Probe"}),
             )?)
             .await
-            .expect_err("no face carries that group");
-        assert_eq!(unnamed.kind, hkask_types::McpErrorKind::NotFound);
-        assert!(
-            unnamed.message.contains("face_group 42"),
-            "{}",
-            unnamed.message
-        );
+            .expect_err("face_id is required");
+        assert_eq!(missing_id.kind, hkask_types::McpErrorKind::InvalidArgument);
+        let unknown_id = server
+            .gallery_name_face(wire(
+                serde_json::json!({"face_group": 42, "face_id": "nonexistent-face-id"}),
+            )?)
+            .await
+            .expect_err("unknown face_id is not_found");
+        assert_eq!(unknown_id.kind, hkask_types::McpErrorKind::NotFound);
         let blank = server
             .face_register(wire(serde_json::json!({
                 "image_index": 0, "first_name": "  ", "last_name": "", "force": true,

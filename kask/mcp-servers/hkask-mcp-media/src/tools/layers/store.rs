@@ -285,6 +285,23 @@ impl MediaServer {
                     "provenance.model and provenance.prompt_template must be nonblank",
                 ));
             }
+            // MD-47: detector layer kinds (shot, semantic, object, ocr,
+            // audio_event) are pass-owned and cannot be stored under
+            // provenance.model = "user"; researcher and edl stay open.
+            let pass_owned_kind = matches!(
+                request.kind,
+                layer_store::MediaLayerKind::Shot
+                    | layer_store::MediaLayerKind::Semantic
+                    | layer_store::MediaLayerKind::Object
+                    | layer_store::MediaLayerKind::Ocr
+                    | layer_store::MediaLayerKind::AudioEvent
+            );
+            if pass_owned_kind && request.provenance.model.trim().eq_ignore_ascii_case("user") {
+                return Err(McpToolError::invalid_argument(format!(
+                    "kind '{}' is a detector layer and cannot be stored with provenance.model=\"user\"; use kind=\"researcher\" or kind=\"edl\" for manual annotations",
+                    request.kind.as_str()
+                )));
+            }
             if request.items.is_empty() {
                 return Err(McpToolError::invalid_argument(
                     "items is empty: a layer with no items annotates nothing",
