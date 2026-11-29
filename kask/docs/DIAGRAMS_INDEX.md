@@ -76,7 +76,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-REG-006` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-11-10 | VERIFIED |
 | `DIAG-REG-007` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-09-28 | VERIFIED |
 | `DIAG-RF-003` | [`reference/mcp-servers/README.md`](./reference/mcp-servers/README.md) | 2026-11-28 | VERIFIED |
-| `DIAG-RF-005` | [`reference/mcp-servers/scenarios.md`](./reference/mcp-servers/scenarios.md) | 2026-10-06 | VERIFIED |
+| `DIAG-RF-005` | [`reference/mcp-servers/scenarios.md`](./reference/mcp-servers/scenarios.md) | 2026-11-28 | VERIFIED |
 | `DIAG-RF-006` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-11-18 | VERIFIED |
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-10-14 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-10-14 | VERIFIED |
@@ -106,7 +106,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-WALLET-001` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-11-26 | VERIFIED |
 | `DIAG-WALLET-002` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-11-26 | VERIFIED |
 
-Metadata-date distribution: 1 record verified 2026-11-28 (`DIAG-RF-003`), 4 records verified 2026-11-26 (skill inventory/composition + wallet design diagrams), 34 records verified 2026-11-18, 18 at 2026-09-28, 4 at 2026-10-23, 2 each at 2026-10-14, 2026-10-22, 2026-10-28, and 2026-11-06, and 1 each at 2026-10-06, 2026-10-13, 2026-10-19, 2026-10-21, 2026-11-10, and 2026-11-13 (total: 75). All 75 active records carry `status: VERIFIED`.
+Metadata-date distribution: 2 records verified 2026-11-28 (`DIAG-RF-003`, `DIAG-RF-005`), 4 records verified 2026-11-26 (skill inventory/composition + wallet design diagrams), 34 records verified 2026-11-18, 18 at 2026-09-28, 4 at 2026-10-23, 2 each at 2026-10-14, 2026-10-22, 2026-10-28, and 2026-11-06, and 1 each at 2026-10-13, 2026-10-19, 2026-10-21, 2026-11-10, and 2026-11-13 (total: 75). All 75 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 

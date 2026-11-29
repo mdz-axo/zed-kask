@@ -68,8 +68,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-005
-verified_date: 2026-10-06
-verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs (the 22 #[tool] handlers; tool_surface_is_exactly_22_registered_tools pin); kask/mcp-servers/hkask-mcp-scenarios/src/superforecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/types.rs
+verified_date: 2026-11-28
+verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs (24 #[tool] handlers across scenario_router + equity_forecast_router + decision_tools_router; tool_surface_is_exactly_24_registered_tools pin); kask/mcp-servers/hkask-mcp-scenarios/src/decision_tools.rs; kask/mcp-servers/hkask-mcp-scenarios/src/superforecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/types.rs
 status: VERIFIED
 -->
 
@@ -189,7 +189,8 @@ full derivation is in git history — see the Redesign record):
 - **Standard pipeline:** `scenario_frame` → `scenario_frame_document` → `scenario_brainstorm` → `scenario_build` → `scenario_quantify` → `scenario_calibrate` → `scenario_synthesize` → `scenario_declare` → `scenario_score` → `scenario_assess`[^tetlock-key-paths]
 - **Research entry:** `scenario_build` with research text (skip brainstorming if events are extracted from web text)
 - **Valuation bridge (skill layer):** `scenario_quantify` → the caller authors per-node impact mappings and branch returns → the `scenario-planning` skill composes them with the scenario tree; the shared `hkask_forecast` risk core (`scenario_risk_measure`, `fuse_volatility`) is exposed by the scenarios server's `scenario_risk_measure` tool over caller-supplied branch returns. (The former companies-server `scenario_impact_valuation` DCF bridge retired 2026-10-18.)
-- **Markets bridge:** `scenario_from_markets_set` (a single market is a set-of-1) → `scenario_quantify`; market records come from `hkask-mcp-prediction-markets` (`market_lookup` / `market_match`)
+- **Markets bridge:** `scenario_from_markets_set` (a single market is a set-of-1) → `scenario_quantify`; accepts caller-supplied annotated `MarketRecord` JSON (`hkask-mcp-prediction-markets` was retired 2026-11-28)
+- **Decision-model scoring (re-homed 2026-11-28):** `market_score_rationale` scores forecast rationales against the predictive 12 EQMs (`src/eqm.rs`) and `mcda_weight_score` weights decision criteria and scores alternatives (`src/mcda.rs`), both routed through `kask.models.decision_model` over the Decisions API (`src/decision_tools.rs`, never a chat endpoint; private-provenance calls refused before dispatch)
 - **Update loop:** `scenario_propagate` re-propagates a tree after a prior revision; `scenario_update` applies a one-off Bayesian revision; `scenario_recompute_posteriors` recomputes under evidence in both directions (the shared `hkask_forecast::posterior` engine — the graph widget delegates to the same implementation)
 - **Independent:** `scenario_triage`, `scenario_status` callable at any point
 
@@ -380,7 +381,6 @@ is this section plus the commits (the curator-memory batch record
 
 ## Cross-links
 
-- [Prediction Markets MCP Server Reference](prediction-markets.md) — market records consumed by `scenario_from_markets_set`
 - [The Forecasting Stack: Three-Layer Architecture](README.md#the-forecasting-stack-three-layer-architecture) — three-layer model (skill, math, servers)
 - [MCP Server Registry](README.md) — built-in server index
 - [Diagram Index](../../DIAGRAMS_INDEX.md) — DIAG-RF-005 registration

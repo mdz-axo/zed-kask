@@ -67,7 +67,7 @@ carrier of the loop itself.
 |---------|-------|-------|
 | `SKILL.md` directories (`.agents/skills/*/`, repo root) | **61** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Template namespaces (`kask/registry/templates/*/`) | **56** (**224** `.j2` templates) | Companion Jinja2 resources for `render_template` (54 skill namespaces + `docproc` [6] + `experimentation` [1]); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **59 / 61 skills** (**203** blocks, **288** Lisp candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
+| Executable Lisp gate receipts (`lisp-receipts`) | **59 / 61 skills** (**203** blocks, **290** Lisp candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
