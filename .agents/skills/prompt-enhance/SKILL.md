@@ -8,10 +8,17 @@ audience: user
 
 Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Computer Science* 20(3), 2003601, 2026, doi:10.1007/s11704-025-50058-z), rewrites it with an inline audit, verifies at `medium`/`high` via a decoupled `grill-me` critic (`spawn_agent`), and delivers the result directly.
 
-## Target Condition & Delivery Guarantee
+## Initial and target condition
 
-- **Preserve intent:** missing user intent is a clarifying question (`clarify_first`), never invented scope. Proposed checks in an enhanced prompt are marked **not run** unless executed.
-- **Delivery guarantee (operator ruling 2026-10-30):** every invocation terminates by delivering an enhanced prompt. A `pass` delivers with its verdict; a `fail`, exhausted, pending, or blocked verify delivers the last rewrite with that state honestly labeled. On interruption, the next turn's first action is delivering the last rewrite with its verify state labeled. File output (`file`/`both`) counts only after a successful `write_file`.
+- **Initial condition:** the user's original prompt, intended use, effort tier (`low`|`medium`|`high`), output format (`inline`|`file`|`both`), and `unfold_mode`. Missing user intent is a clarifying question (`clarify_first`), never invented scope.
+- **Target condition:** a self-contained enhanced prompt preserving user intent, resolving all `Prohibition`-tier defects, marking proposed checks **not run** unless executed, and delivering with an honest verdict (`pass` at `medium`/`high` via decoupled critic + `PE-State`; `skipped` at `low`). File output (`file`/`both`) counts only after a successful `write_file`.
+- **Delivery guarantee (operator ruling 2026-10-30):** every invocation terminates by delivering an enhanced prompt. A `pass` delivers with its verdict; a `fail`, exhausted, pending, or blocked verify delivers the last rewrite with that state honestly labeled. On interruption, the next turn's first action is delivering the last rewrite with its verify state labeled.
+
+## When to Use
+
+- When enhancing a prompt destined for zed-kask (skill `.j2` template, agent system prompt, chat/REPL prompt) using typed moves across the 7-type taxonomy.
+- When you want effort-scaled verification: `low` (1 pass, no critic), `medium` (1 pass + decoupled critic), or `high` (reference-model unfolding + up to 3 gated critic attempts).
+- **When NOT to use:** training-config prompts (out of scope for the co-researcher mandate).
 
 ## Inputs & Effort Tiers
 
@@ -34,6 +41,16 @@ Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Compute
 | `extraction` | knowledge | schema-first output, field definitions, missing-field policy | underspecified schema |
 | `agent-task` | reliability | tool contracts, failure modes, bounded loops, termination criteria | unbounded tool loops |
 | `meta` | reliability | self-reference safety, eval harness, critic decoupling, convergence | self-confirming loop |
+
+## Step types (D/P labelling)
+
+| Step | Type | Oracle / critique |
+|---|---|---|
+| 1 Classify & Rewrite | P | decoupled critic in Step 2 (`medium`/`high`); generator Lens-0 check at `low` (`skipped`) |
+| 1.5 Anchor (`onto_anchor` + `zk-ref-open`) | D+P | `onto_anchor` (D) + `curator_federated_search` filtered to `zk-ref-open` (D retrieval, P binding); skipped at `low` or `rewrite_only` |
+| 2.5 DAG validation (`unfold_plan`) | D | `unfold_plan` validates acyclicity, unique IDs, and ≤7 cap (skipped when `unfolded_plan` is empty) |
+| 2 Verify (`spawn_agent` critic + `PE-State`) | P + D | critic ratings/findings are P; `PE-State` (`lisp_eval`) validates attempt budget, transition rules, digest match, and pass eligibility (D) |
+| 3 Direct Delivery & optional `write_file` | D | `PE-State` SHA-256 digest binding + `write_file` receipt |
 
 ## Instructions
 
@@ -133,6 +150,13 @@ Deliver the enhanced prompt directly in Markdown—never spend a `render_templat
 - **Artifact placement:** write working files (`revisions/rev-<n>.txt`, `review-state.json`, optional context JSON) only under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`—never inside `.agents/skills/prompt-enhance/`.
 - **Large contexts (`>2 KB`):** if calling `render_template` (e.g., `high` tier), write the context to an absolute path (expand `~` to `/home/...`) and pass `context_path`.
 - **Stop bound:** stop after 3 consecutive identical tool failures and deliver the last rewrite with the blocker labeled.
+
+## Constraints
+
+- Never silently downgrade a requested `high` effort tier to save cost.
+- Never fabricate a reference-model citation on a `coarse_anchor` or `unanchored_in_zk_ref_open` result; disclose it and note that an operator ruling is required.
+- Never upgrade a `fail`, `rewrite_needed`, pending, or stale verdict to `pass`, and never claim a proposed check ran unless executed.
+- Retained artifacts per run live only in `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/` (`revisions/rev-<n>.txt`, `review-state.json`, optional `enhanced-<type>.md`); delete any ad-hoc scratch files before closing.
 
 ## Registry Templates & Reference
 
