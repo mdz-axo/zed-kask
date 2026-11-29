@@ -49,7 +49,6 @@ fn loop_view_reads_the_live_cycle_demand() {
         total_cycles: 10,
         last_cycle_deviations: 1,
         last_cycle_undispositioned: 1,
-        ..Default::default()
     };
     let view = MetacognitionLoop::compute_loop_view(&defect);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);

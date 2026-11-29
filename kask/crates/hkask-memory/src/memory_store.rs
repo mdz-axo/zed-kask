@@ -1587,36 +1587,6 @@ mod tests {
         MemoryStore::new(h_mem_store, embedding_store)
     }
 
-    /// A test store whose vec0 table declares the pre-quantization float32
-    /// column — for tests whose synthetic fixture vectors carry values
-    /// outside the int8 quantizer's [-1, 1] range (9.0, 99.0, 0..dim) or
-    /// assert byte-exact round-trips. The int8 default (the wave-6
-    /// quantization layer) has dedicated coverage in hkask-storage's
-    /// `tests/int8_vec0_quantization.rs`; these tests pin the centroid
-    /// math and the rollback/replace choreography, which need exact
-    /// fixtures. The rebuild must precede `EmbeddingStore::from_driver` —
-    /// element-type detection reads the declared column at construction.
-    fn float32_test_store() -> MemoryStore {
-        let driver = SqliteDriver::in_memory_driver();
-        let dim = hkask_storage::embedding_dim();
-        driver
-            .sqlite_pool()
-            .expect("in-memory pool")
-            .get()
-            .expect("connection")
-            .execute_batch(&format!(
-                "DROP TABLE vec_embeddings; \
-                 CREATE VIRTUAL TABLE vec_embeddings USING vec0(\
-                 embedding float[{dim}] distance_metric=cosine);"
-            ))
-            .expect("rebuild float32 vec0");
-        let h_mem_store =
-            hkask_storage::HMemStore::from_driver(Arc::clone(&driver)).expect("h_mem store");
-        let embedding_store =
-            hkask_storage::EmbeddingStore::from_driver(driver, dim).expect("embedding store");
-        MemoryStore::new(h_mem_store, embedding_store)
-    }
-
     #[test]
     fn semantic_write_derives_missing_passages_and_preserves_explicit_text() -> anyhow::Result<()> {
         let store = test_store();
@@ -2969,7 +2939,7 @@ mod tests {
 
     #[test]
     fn compute_centroid_averages_prefix_embeddings_and_stores() {
-        let store = float32_test_store();
+        let store = test_store();
         let dim = hkask_storage::embedding_dim();
         let flat = |x: f32| vec![x; dim];
         store
@@ -2983,7 +2953,7 @@ mod tests {
             .expect("seed 3");
         // Off-prefix embeddings must not count toward the mean.
         store
-            .store_embedding("other:chunk:1", &flat(9.0), "m", None)
+            .store_embedding("other:chunk:1", &flat(-0.9), "m", None)
             .expect("seed off-prefix");
 
         let result = store
@@ -3000,8 +2970,8 @@ mod tests {
         assert!(result.stored);
         for value in &result.centroid {
             assert!(
-                (value - 0.4).abs() < 1e-6,
-                "mean of 0.2/0.4/0.6 is 0.4, got {value}"
+                (value - 0.4).abs() < 0.02,
+                "mean of 0.2/0.4/0.6 is ~0.4 (within int8 quantum), got {value}"
             );
         }
 
@@ -3021,19 +2991,19 @@ mod tests {
             "a stored centroid must never fold into its own successor"
         );
         for value in &again.centroid {
-            assert!((value - 0.4).abs() < 1e-6);
+            assert!((value - 0.4).abs() < 0.02);
         }
     }
 
     #[test]
     fn compute_centroid_excludes_rule_refs() {
-        let store = float32_test_store();
+        let store = test_store();
         let dim = hkask_storage::embedding_dim();
         store
             .store_embedding("style:test:chunk:1", &vec![0.5; dim], "m", None)
             .expect("seed passage");
         store
-            .store_embedding("style:test:rule:1", &vec![9.0; dim], "m", None)
+            .store_embedding("style:test:rule:1", &vec![-0.9; dim], "m", None)
             .expect("seed rule");
 
         let result = store
@@ -3043,8 +3013,8 @@ mod tests {
         assert!(!result.stored, "no store_as → nothing stored");
         for value in &result.centroid {
             assert!(
-                (value - 0.5).abs() < 1e-6,
-                "rule ref must not skew the mean"
+                (value - 0.5).abs() < 0.02,
+                "rule ref must not skew the mean, got {value}"
             );
         }
     }
@@ -3075,21 +3045,38 @@ mod tests {
     /// expect: "Selected refs contribute once, without duplicating or altering source embeddings." [P3]
     #[test]
     fn compute_centroid_for_refs_math_and_exclusions() {
-        let store = float32_test_store();
+        let store = test_store();
         let dim = hkask_storage::embedding_dim();
-        let first: Vec<f32> = (0..dim).map(|i| i as f32).collect();
-        let second: Vec<f32> = first.iter().map(|v| v + 4.0).collect();
+        let first: Vec<f32> = (0..dim)
+            .map(|i| -0.5 + (i as f32 / dim as f32) * 0.5)
+            .collect();
+        let second: Vec<f32> = first.iter().map(|v| v + 0.4).collect();
         for (entity_ref, vector) in [
-            ("corpus:first", first.clone()),
-            ("other:second", second.clone()),
-            ("corpus:unselected", vec![99.0; dim]),
-            ("style:test:rule:1", vec![99.0; dim]),
-            ("style:test:centroid", vec![99.0; dim]),
+            ("corpus:first", first),
+            ("other:second", second),
+            ("corpus:unselected", vec![-0.9; dim]),
+            ("style:test:rule:1", vec![-0.9; dim]),
+            ("style:test:centroid", vec![-0.9; dim]),
         ] {
             store
                 .store_embedding(entity_ref, &vector, "m", None)
                 .expect("seed");
         }
+        let stored_first = store
+            .embedding
+            .get("corpus:first")
+            .expect("stored first")
+            .vector;
+        let stored_second = store
+            .embedding
+            .get("other:second")
+            .expect("stored second")
+            .vector;
+        let expected_centroid: Vec<f32> = stored_first
+            .iter()
+            .zip(&stored_second)
+            .map(|(a, b)| (a + b) / 2.0)
+            .collect();
         let refs: Vec<String> = [
             "corpus:first",
             "other:second",
@@ -3114,10 +3101,12 @@ mod tests {
                 .expect("selected centroid");
             assert_eq!(result.passage_count, 2);
             assert!(result.stored);
-            assert_eq!(
-                result.centroid,
-                first.iter().map(|v| v + 2.0).collect::<Vec<_>>()
-            );
+            for (actual, expected) in result.centroid.iter().zip(&expected_centroid) {
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "centroid mismatch: got {actual}, expected {expected}"
+                );
+            }
             assert_eq!(store.embedding_count().expect("count"), 6);
         }
         assert_eq!(
@@ -3126,7 +3115,7 @@ mod tests {
                 .get("corpus:first")
                 .expect("original")
                 .vector,
-            first
+            stored_first
         );
         assert_eq!(
             store
@@ -3134,7 +3123,7 @@ mod tests {
                 .get("other:second")
                 .expect("original")
                 .vector,
-            second
+            stored_second
         );
         let prefix = store.compute_centroid("style:test:", "style:test:centroid", dim, None, None);
         assert!(matches!(
@@ -3198,32 +3187,22 @@ mod tests {
             "CREATE TRIGGER fail_centroid_vec_insert AFTER INSERT ON embeddings
              WHEN NEW.entity_ref = 'style:test:hopper:centroid'
              BEGIN INSERT INTO vec_embeddings (rowid, embedding)
-                 VALUES (NEW.rowid, NEW.vector); END;",
+                 VALUES (NEW.rowid, vec_quantize_int8(NEW.vector, 'unit')); END;",
         ] {
-            // This test pins the rollback choreography with byte-exact
-            // fixtures (values at/above 1.0 clamp under int8), so the
-            // fixture rebuilds the pre-quantization float32 column.
             let driver = SqliteDriver::in_memory_driver();
             let dim = hkask_storage::embedding_dim();
-            driver
-                .sqlite_pool()
-                .expect("SQLite pool")
-                .get()?
-                .execute_batch(&format!(
-                    "DROP TABLE vec_embeddings; \
-                     CREATE VIRTUAL TABLE vec_embeddings USING vec0(\
-                     embedding float[{dim}] distance_metric=cosine);"
-                ))?;
             let store = MemoryStore::new(
                 hkask_storage::HMemStore::from_driver(Arc::clone(&driver))?,
                 hkask_storage::EmbeddingStore::from_driver(Arc::clone(&driver), dim)?,
             );
             let destination = "style:test:hopper:centroid";
-            let source = vec![2.0; dim];
-            let original = vec![1.0; dim];
+            let source = vec![0.6; dim];
+            let original = vec![0.3; dim];
             let source_id = store.store_embedding("corpus:source", &source, "m", Some("source"))?;
             let original_id =
                 store.store_embedding(destination, &original, "old", Some("original"))?;
+            let stored_source = store.embedding.get("corpus:source")?.vector;
+            let stored_original = store.embedding.get(destination)?.vector;
             let pool = driver.sqlite_pool().expect("SQLite pool");
             pool.get()?.execute_batch(trigger)?;
 
@@ -3245,19 +3224,19 @@ mod tests {
             );
             let retained = store.embedding.get(destination)?;
             assert_eq!(retained.id, original_id);
-            assert_eq!(retained.vector, original);
+            assert_eq!(retained.vector, stored_original);
             assert_eq!(retained.model, "old");
             assert_eq!(retained.passage_text.as_deref(), Some("original"));
             assert_eq!(store.embedding_count()?, 2);
             assert_eq!(store.embedding.get("corpus:source")?.id, source_id);
-            assert_eq!(store.embedding.get("corpus:source")?.vector, source);
+            assert_eq!(store.embedding.get("corpus:source")?.vector, stored_source);
             let nearest = store.search_similar(&original, 1, "old", None)?;
             let nearest = nearest
                 .results
                 .first()
                 .expect("old centroid remains indexed");
             assert_eq!(nearest.embedding.id, original_id);
-            assert_eq!(nearest.distance, 0.0);
+            assert!(nearest.distance < 1e-4, "got distance {}", nearest.distance);
             let vectors: i64 =
                 pool.get()?
                     .query_row("SELECT COUNT(*) FROM vec_embeddings", [], |row| row.get(0))?;
@@ -3269,14 +3248,15 @@ mod tests {
     /// expect: "Concurrent recomputations leave one centroid without copying source embeddings." [P3]
     #[test]
     fn compute_centroid_concurrently_keeps_one_destination() -> anyhow::Result<()> {
-        let store = Arc::new(float32_test_store());
+        let store = Arc::new(test_store());
         let dim = hkask_storage::embedding_dim();
         let destination = "style:test:hopper:centroid";
-        let source = vec![2.0; dim];
+        let source = vec![0.5; dim];
         let source_id = store.store_embedding("corpus:source", &source, "m", Some("source"))?;
+        let stored_source = store.embedding.get("corpus:source")?.vector;
         // Ordinary embedding writes must still append, including old duplicate destinations.
         store.store_embedding(destination, &vec![0.0; dim], "old", None)?;
-        store.store_embedding(destination, &vec![1.0; dim], "old", None)?;
+        store.store_embedding(destination, &vec![0.2; dim], "old", None)?;
         assert_eq!(store.embedding_count()?, 3);
         let barrier = std::sync::Barrier::new(8);
         std::thread::scope(|scope| {
@@ -3294,7 +3274,7 @@ mod tests {
                             )?;
                             assert!(result.stored);
                             assert_eq!(result.passage_count, 1);
-                            assert_eq!(result.centroid, source);
+                            assert_eq!(result.centroid, stored_source);
                         }
                         Ok::<_, MemoryStoreError>(())
                     })
@@ -3307,9 +3287,20 @@ mod tests {
         })?;
         assert_eq!(store.embeddings_by_prefix(destination)?.len(), 1);
         assert_eq!(store.embedding_count()?, 2);
-        assert_eq!(store.embedding.get(destination)?.vector, source);
+        for (actual, expected) in store
+            .embedding
+            .get(destination)?
+            .vector
+            .iter()
+            .zip(&stored_source)
+        {
+            assert!(
+                (actual - expected).abs() < 0.02,
+                "stored centroid drifted beyond int8 quantum: got {actual}, expected {expected}"
+            );
+        }
         assert_eq!(store.embedding.get("corpus:source")?.id, source_id);
-        assert_eq!(store.embedding.get("corpus:source")?.vector, source);
+        assert_eq!(store.embedding.get("corpus:source")?.vector, stored_source);
         assert_eq!(
             store.search_similar(&source, 10, "m", None)?.results.len(),
             1,

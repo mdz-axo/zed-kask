@@ -477,7 +477,7 @@ impl AlgedonicManager {
         let coalesce_index = self.alerts.iter().rposition(|existing| {
             existing.domain == alert.domain && existing.severity == alert.severity
         });
-        let target_index = match coalesce_index {
+        match coalesce_index {
             Some(index) => {
                 let existing = &mut self.alerts[index];
                 existing.occurrence_count = existing.occurrence_count.saturating_add(1);
@@ -485,19 +485,16 @@ impl AlgedonicManager {
                 existing.threshold = alert.threshold;
                 existing.message = alert.message;
                 existing.timestamp = alert.timestamp;
-                index
+                &self.alerts[index]
             }
             None => {
-                if self.alerts.len() >= self.max_alerts {
+                if self.alerts.len() >= self.max_alerts && !self.alerts.is_empty() {
                     self.alerts.remove(0);
                 }
                 self.alerts.push(alert);
-                self.alerts.len().saturating_sub(1)
+                &self.alerts[self.alerts.len() - 1]
             }
-        };
-        self.alerts
-            .get(target_index)
-            .expect("the surviving alert is present")
+        }
     }
 
     /// Number of alerts currently in the log.
