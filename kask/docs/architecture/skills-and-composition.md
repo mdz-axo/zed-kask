@@ -1,7 +1,7 @@
 ---
 title: "Agent System and Skills — Prompt Surfaces, Skill Anatomy, and Composition"
 audience: [architects, developers, agents]
-last_updated: 2026-11-26
+last_updated: 2026-11-29
 version: "2.4.0"
 status: "Active"
 domain: "architecture"
@@ -454,7 +454,13 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
 └── SKILL.md          ← YAML frontmatter + markdown body (process instructions)
 ```
 
-- **`SKILL.md`** has YAML frontmatter (`name`, `description`, and optional metadata) and a markdown body. The body is the process instructions the model reads and follows when the skill is invoked. This is the source of truth — there is no derived manifest.
+- **`SKILL.md`** has YAML frontmatter and a markdown body. The body is the process instructions the model reads and follows when the skill is invoked. This is the source of truth — there is no derived manifest.
+  - **Frontmatter contract (`crates/agent_skills/build.rs`, `crates/agent_skills/agent_skills.rs`):**
+    - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
+    - `audience` (required on all shipped skills): `user` (35), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
+    - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
+    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 17/61 skills). Validated at build time in `build.rs` for target existence and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
+    - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
 - **Development skill identity:** when this checkout exists, discovery reads authored skills directly from `.agents/skills/<name>/` as global catalog entries and skips those files in project discovery. Redundant global copies of authored skills are removed, not linked or archived. The model and `skill` tool therefore see one body per authored skill name; global-only user skills remain separate. Installed binaries without a source checkout seed a disk body from the bundled payload.
 
@@ -525,6 +531,7 @@ Create `.agents/skills/my-skill/SKILL.md`:
 ---
 name: my-skill
 description: A custom skill for automated code review
+audience: user
 ---
 
 # My Skill
@@ -641,24 +648,28 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (61 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent`, while sharing `render_template` (224 `.j2` resources across 56 namespaces) and `lisp_eval` (59/61 skills with 203 executable `lisp-receipts` blocks) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (17 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (224 `.j2` resources across 56 namespaces) and `lisp_eval` (59/61 skills with 203 executable `lisp-receipts` blocks) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
     subgraph Discovery["Discovery & Bundling"]
         tb["task-breakdown"] --> sd["skill-discovery"]
         mc["metacognition"] --> sd
+        mc --> fal["falsifiability"]
         sb["skill-bundler"]
     end
 
     subgraph Science["Research & Hypothesis Orchestration"]
         ec["eureka-cycle"] --> ht["hypothesis-testing"]
+        ec --> si["self-improvement"]
         ec --> sf["superforecasting"]
         ec --> sp["scenario-planning"]
+        sf --> fal
         ht --> hf["hypothesis-framer"]
-        ht --> fal["falsifiability"]
+        ht --> fal
         ht --> ed["experimental-design"]
         ht --> gv["grounding-verify"]
+        hf --> fal
     end
 
     subgraph Engineering["Engineering & Audit Composition"]
@@ -666,12 +677,15 @@ flowchart TD
         ra --> cg["coding-guidelines"]
         ra --> dm["deep-module"]
         ra --> ps["pragmatic-semantics"]
+        ess["essentialist"] --> dm
         ksa["kask-seam-audit"] --> ra
-        ksa --> ess["essentialist"]
+        ksa --> ess
         ksa --> cr["code-review"]
-        vc["verification-compression"] --> lp["lean-prover"]
+        vc["verification-compression"] --> ki["kata-improvement"]
         vc --> fal
+        vc --> ra
         vc --> ess
+        vc --> lp["lean-prover"]
         diag["diagnose"] --> fal
         pm["product-manager"] --> pgm["program-manager"]
     end
@@ -685,16 +699,16 @@ flowchart TD
     subgraph Governance["Governance & Learning Loop"]
         ar["algedonic-review"]
         sm["skill-maintenance"] --> ar
-        si["self-improvement"] --> ar
-        si --> ki["kata-improvement"]
+        si --> ar
+        si --> ki
         th["therapy"] --> sm
     end
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SKILL-COMPOSITION-001
-verified_date: 2026-11-26
-verified_against: .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/skill-discovery/SKILL.md; .agents/skills/skill-bundler/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
+verified_date: 2026-11-29
+verified_against: crates/agent_skills/build.rs; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
 status: VERIFIED
 -->
 

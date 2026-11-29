@@ -11,7 +11,6 @@
 use crate::federated_recall::{FederatedSourceSpec, FederatedSourcesManifest, sealed_run_id};
 use crate::memory_store::MemoryStore;
 use anyhow::anyhow;
-use sha2::Digest as _;
 use std::path::{Path, PathBuf};
 
 /// One document in a multi-document sealed fixture: `passages` are its
@@ -315,15 +314,5 @@ pub fn reseal_fixture_identity(identity: &mut serde_json::Value) -> anyhow::Resu
 }
 
 pub fn sha256_file(path: &Path) -> anyhow::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = sha2::Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let read = std::io::Read::read(&mut file, &mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        sha2::Digest::update(&mut hasher, &buffer[..read]);
-    }
-    Ok(format!("{:x}", sha2::Digest::finalize(hasher)))
+    Ok(hkask_types::hashing::sha256_file(path)?)
 }

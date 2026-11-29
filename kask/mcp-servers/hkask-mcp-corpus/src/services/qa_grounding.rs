@@ -26,10 +26,10 @@ use hkask_bridge_ontology::term_resolution::{
     TERM_RESOLUTION_PROTOCOL, TermResolution, resolve_term,
 };
 use hkask_mcp_server::server::McpToolError;
+use hkask_types::hashing::sha256_bytes;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::helpers::read_text_capped;
 use crate::services::cluster::read_tagged_chunks;
@@ -209,10 +209,6 @@ pub(crate) struct GroundingGateReport {
 
 fn invalid(message: impl Into<String>) -> McpToolError {
     McpToolError::invalid_argument(message.into())
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// `row_key` binds one candidate to one grounding row: prompt identity, level,
@@ -649,19 +645,19 @@ pub(crate) fn build_grounding_bundle(request: &GroundQaRequest) -> Result<Value,
         inputs: QaBundleInputs {
             candidates: QaBundleInput {
                 path: request.generated_jsonl.clone(),
-                sha256: sha256_hex(&candidates_bytes),
+                sha256: sha256_bytes(&candidates_bytes),
                 rows: candidates.len(),
             },
             source_chunks: QaBundleInput {
                 path: request.source_chunks_jsonl.clone(),
-                sha256: sha256_hex(&chunks_bytes),
+                sha256: sha256_bytes(&chunks_bytes),
                 rows: chunks.len(),
             },
         },
         artifacts: QaBundleArtifacts {
             grounding_rows: QaBundleArtifact {
                 path: GROUNDING_ROWS_FILE.to_string(),
-                sha256: sha256_hex(rows_body.as_bytes()),
+                sha256: sha256_bytes(rows_body.as_bytes()),
                 rows: rows.len(),
             },
         },
@@ -706,7 +702,7 @@ pub(crate) fn build_grounding_bundle(request: &GroundQaRequest) -> Result<Value,
         "protocol": QA_GROUNDING_PROTOCOL,
         "manifest": output_path.join(MANIFEST_FILE).to_string_lossy(),
         "malformed_source_lines_skipped": dropped_malformed,
-        "manifest_sha256": sha256_hex(manifest_body.as_bytes()),
+        "manifest_sha256": sha256_bytes(manifest_body.as_bytes()),
         "grounding_rows": output_path.join(GROUNDING_ROWS_FILE).to_string_lossy(),
         "candidates": manifest.counts.candidates,
         "tool_verified_answers": manifest.counts.tool_verified_answers,
@@ -745,7 +741,7 @@ pub(crate) fn verify_grounding_gate(
     source_chunks_path: &str,
 ) -> Result<GroundingGateReport, McpToolError> {
     let manifest_bytes = read_text_capped(manifest_path, "grounding_manifest")?;
-    let manifest_sha256 = sha256_hex(manifest_bytes.as_bytes());
+    let manifest_sha256 = sha256_bytes(manifest_bytes.as_bytes());
     let manifest: QaGroundingManifest = serde_json::from_str(&manifest_bytes).map_err(|error| {
         invalid(format!(
             "Grounding manifest '{manifest_path}' is not a valid {QA_GROUNDING_PROTOCOL} \
@@ -761,7 +757,7 @@ pub(crate) fn verify_grounding_gate(
     }
     let rows_path = resolve_rows_path(manifest_path, &manifest.artifacts.grounding_rows.path)?;
     let rows_bytes = read_text_capped(&rows_path.to_string_lossy(), "grounding_rows_jsonl")?;
-    if sha256_hex(rows_bytes.as_bytes()) != manifest.artifacts.grounding_rows.sha256 {
+    if sha256_bytes(rows_bytes.as_bytes()) != manifest.artifacts.grounding_rows.sha256 {
         return Err(invalid(
             "Grounding rows do not match the manifest SHA-256; the bundle was modified \
              after it was written",

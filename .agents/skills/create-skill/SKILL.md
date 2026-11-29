@@ -38,7 +38,7 @@ instructions, calling tools at each step.
 
 The SKILL.md contains:
 
-1. **Frontmatter**: `name`, `description`, `core` (optional). No `visibility`.
+1. **Frontmatter**: `name`, `description`, `audience` (`user` | `platform` | `curator`, required on shipped skills), `dependencies` (optional YAML list of composed skill names, build-validated), `core` (optional, reserved for `CORE_SKILL_NAMES`). No `visibility`.
 2. **When to Use / When NOT to Use**: triggers and anti-triggers.
 3. **Instructions**: numbered steps the agent follows. Each step says what
    tool to call, what inputs to provide, and what to do with the result.
@@ -253,7 +253,7 @@ Run once, before any research or writing. A new skill that duplicates or belongs
 Generate the skill artifacts:
 
 1. **SKILL.md** with:
-   - Frontmatter: `name`, `description`
+   - Frontmatter: `name`, `description`, `audience` (`user` | `platform` | `curator`), and `dependencies: [...]` when composing peer skills
    - "When to Use" / "When NOT to Use" sections
    - "Instructions" section with numbered steps. Each step specifies:
      - What tool to call (`lisp_eval`, MCP tool, `read_file`, `skill`)
@@ -534,7 +534,9 @@ Copyable `render_template` context blocks (field names and types from each templ
   noun-noun, no reserved prefixes.
 - Core skills (`core: true` in frontmatter) are always-on, re-seeded on
   every startup, and cannot be shadowed by project-local skills of the
-  same name. Only names in `CORE_SKILL_NAMES` may declare `core: true`.
+  same name. Only names in `CORE_SKILL_NAMES` may declare `core: true`,
+  and every skill listed in a core skill's `dependencies:` must also be
+  `core: true` (enforced at build time by `crates/agent_skills/build.rs`).
 - A skill that proposes manual intervention in a self-maintaining system
   (memory, regulation, distillation) must first inventory that system's
   automatic mechanisms and reconcile the store's state against them —

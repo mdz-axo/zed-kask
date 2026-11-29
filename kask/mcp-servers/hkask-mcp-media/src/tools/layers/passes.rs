@@ -33,6 +33,88 @@ pub(crate) const MAX_CHUNKS_CAP: u32 = 64;
 /// caller-size error, not a plan to iterate.
 const MAX_PLANNED_CHUNKS: usize = 10_000;
 
+fn validate_chunk_params(
+    max_chunks: Option<u32>,
+    chunk_duration_secs: Option<f64>,
+) -> Result<(u32, f64), McpToolError> {
+    let max_chunks = max_chunks.unwrap_or(DEFAULT_MAX_CHUNKS);
+    crate::validate_item_count(
+        "max_chunks",
+        max_chunks as usize,
+        1,
+        MAX_CHUNKS_CAP as usize,
+    )?;
+    let chunk_duration = chunk_duration_secs.unwrap_or(DEFAULT_CHUNK_DURATION_SECS);
+    if !chunk_duration.is_finite() || chunk_duration <= 0.0 {
+        return Err(McpToolError::invalid_argument(format!(
+            "chunk_duration_secs must be finite and > 0, got {chunk_duration}"
+        )));
+    }
+    Ok((max_chunks, chunk_duration))
+}
+
+fn validate_time_range(
+    start_sec: f64,
+    end_sec: Option<f64>,
+    duration_secs: f64,
+) -> Result<(f64, f64), McpToolError> {
+    let end = end_sec.unwrap_or(duration_secs);
+    if !start_sec.is_finite() || start_sec < 0.0 {
+        return Err(McpToolError::invalid_argument(format!(
+            "time_range start_sec must be >= 0, got {start_sec}"
+        )));
+    }
+    if end <= start_sec {
+        return Err(McpToolError::invalid_argument(format!(
+            "reversed time_range: start_sec {start_sec} >= end_sec {end}"
+        )));
+    }
+    if end > duration_secs + 1e-6 {
+        return Err(McpToolError::invalid_argument(format!(
+            "time_range end_sec {end} exceeds the probed duration {duration_secs}"
+        )));
+    }
+    Ok((start_sec, end))
+}
+
+fn plan_time_range_chunks(
+    range_start: f64,
+    range_end: f64,
+    chunk_duration: f64,
+    range_label: &str,
+) -> Result<Vec<(f64, f64)>, McpToolError> {
+    let mut plan = Vec::new();
+    let mut start = range_start;
+    while start < range_end - 1e-9 {
+        let chunk_end = (start + chunk_duration).min(range_end);
+        plan.push((start, chunk_end));
+        start = chunk_end;
+    }
+    if plan.len() > MAX_PLANNED_CHUNKS {
+        return Err(McpToolError::invalid_argument(format!(
+            "{range_label} with chunk_duration_secs {chunk_duration} yields {} chunks \
+             — raise chunk_duration_secs",
+            plan.len()
+        )));
+    }
+    Ok(plan)
+}
+
+fn slice_chunk_window(
+    plan_len: usize,
+    resume_from: Option<u32>,
+    max_chunks: u32,
+) -> Result<(usize, usize), McpToolError> {
+    let resume_from = resume_from.unwrap_or(0) as usize;
+    if resume_from > plan_len {
+        return Err(McpToolError::invalid_argument(format!(
+            "resume_from {resume_from} is past the chunk plan ({plan_len} chunks)"
+        )));
+    }
+    let slice_end = (resume_from + max_chunks as usize).min(plan_len);
+    Ok((resume_from, slice_end))
+}
+
 /// The semantic vision pass's attempts and rejections — the per-pass
 /// measurement (the transcript-pass counter pattern).
 static SEMANTIC_PASS_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
@@ -505,21 +587,8 @@ impl MediaServer {
                 1,
                 MAX_FRAMES_PER_CHUNK as usize,
             )?;
-            let max_chunks = request.max_chunks.unwrap_or(DEFAULT_MAX_CHUNKS);
-            crate::validate_item_count(
-                "max_chunks",
-                max_chunks as usize,
-                1,
-                MAX_CHUNKS_CAP as usize,
-            )?;
-            let chunk_duration = request
-                .chunk_duration_secs
-                .unwrap_or(DEFAULT_CHUNK_DURATION_SECS);
-            if !chunk_duration.is_finite() || chunk_duration <= 0.0 {
-                return Err(McpToolError::invalid_argument(format!(
-                    "chunk_duration_secs must be finite and > 0, got {chunk_duration}"
-                )));
-            }
+            let (max_chunks, chunk_duration) =
+                validate_chunk_params(request.max_chunks, request.chunk_duration_secs)?;
             let structured = request.structured.unwrap_or(false);
             let mode = if structured {
                 PassMode::Structured
@@ -566,39 +635,9 @@ impl MediaServer {
                     ));
                 }
                 (Some(range), None) => {
-                    let end = range.end_sec.unwrap_or(duration_secs);
-                    if !range.start_sec.is_finite() || range.start_sec < 0.0 {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "time_range start_sec must be >= 0, got {}",
-                            range.start_sec
-                        )));
-                    }
-                    if end <= range.start_sec {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "reversed time_range: start_sec {} >= end_sec {}",
-                            range.start_sec, end
-                        )));
-                    }
-                    if end > duration_secs + 1e-6 {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "time_range end_sec {end} exceeds the probed duration {duration_secs}"
-                        )));
-                    }
-                    let mut plan = Vec::new();
-                    let mut start = range.start_sec;
-                    while start < end - 1e-9 {
-                        let chunk_end = (start + chunk_duration).min(end);
-                        plan.push((start, chunk_end));
-                        start = chunk_end;
-                    }
-                    if plan.len() > MAX_PLANNED_CHUNKS {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "time_range with chunk_duration_secs {chunk_duration} yields {} chunks \
-                             — raise chunk_duration_secs",
-                            plan.len()
-                        )));
-                    }
-                    plan
+                    let (range_start, range_end) =
+                        validate_time_range(range.start_sec, range.end_sec, duration_secs)?;
+                    plan_time_range_chunks(range_start, range_end, chunk_duration, "time_range")?
                 }
                 (None, Some(layer_id)) => {
                     let Some(record) = layer_store::get_layer(driver, layer_id)
@@ -654,14 +693,8 @@ impl MediaServer {
             } else {
                 "time_range"
             };
-            let resume_from = request.resume_from.unwrap_or(0) as usize;
-            if resume_from > plan.len() {
-                return Err(McpToolError::invalid_argument(format!(
-                    "resume_from {resume_from} is past the chunk plan ({} chunks)",
-                    plan.len()
-                )));
-            }
-            let slice_end = (resume_from + max_chunks as usize).min(plan.len());
+            let (resume_from, slice_end) =
+                slice_chunk_window(plan.len(), request.resume_from, max_chunks)?;
 
             // Sample and publish the bounded slice's frames chunk by chunk —
             // the extraction machinery's stamping, once per chunk.
@@ -1019,21 +1052,8 @@ impl MediaServer {
                 validate_tool_url_with_dns(&request.media_path).await?;
             }
             let ffmpeg = self.require_ffmpeg()?;
-            let max_chunks = request.max_chunks.unwrap_or(DEFAULT_MAX_CHUNKS);
-            crate::validate_item_count(
-                "max_chunks",
-                max_chunks as usize,
-                1,
-                MAX_CHUNKS_CAP as usize,
-            )?;
-            let chunk_duration = request
-                .chunk_duration_secs
-                .unwrap_or(DEFAULT_CHUNK_DURATION_SECS);
-            if !chunk_duration.is_finite() || chunk_duration <= 0.0 {
-                return Err(McpToolError::invalid_argument(format!(
-                    "chunk_duration_secs must be finite and > 0, got {chunk_duration}"
-                )));
-            }
+            let (max_chunks, chunk_duration) =
+                validate_chunk_params(request.max_chunks, request.chunk_duration_secs)?;
             let structured = request.structured.unwrap_or(false);
             let mode = if structured {
                 PassMode::Structured
@@ -1055,51 +1075,13 @@ impl MediaServer {
             let duration_secs = probe.duration_secs as f64;
 
             let (range_start, range_end) = match &request.time_range {
-                Some(range) => {
-                    let end = range.end_sec.unwrap_or(duration_secs);
-                    if !range.start_sec.is_finite() || range.start_sec < 0.0 {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "time_range start_sec must be >= 0, got {}",
-                            range.start_sec
-                        )));
-                    }
-                    if end <= range.start_sec {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "reversed time_range: start_sec {} >= end_sec {}",
-                            range.start_sec, end
-                        )));
-                    }
-                    if end > duration_secs + 1e-6 {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "time_range end_sec {end} exceeds the probed duration {duration_secs}"
-                        )));
-                    }
-                    (range.start_sec, end)
-                }
+                Some(range) => validate_time_range(range.start_sec, range.end_sec, duration_secs)?,
                 None => (0.0, duration_secs),
             };
-            let mut plan: Vec<(f64, f64)> = Vec::new();
-            let mut start = range_start;
-            while start < range_end - 1e-9 {
-                let chunk_end = (start + chunk_duration).min(range_end);
-                plan.push((start, chunk_end));
-                start = chunk_end;
-            }
-            if plan.len() > MAX_PLANNED_CHUNKS {
-                return Err(McpToolError::invalid_argument(format!(
-                    "the range with chunk_duration_secs {chunk_duration} yields {} chunks \
-                     — raise chunk_duration_secs",
-                    plan.len()
-                )));
-            }
-            let resume_from = request.resume_from.unwrap_or(0) as usize;
-            if resume_from > plan.len() {
-                return Err(McpToolError::invalid_argument(format!(
-                    "resume_from {resume_from} is past the chunk plan ({} chunks)",
-                    plan.len()
-                )));
-            }
-            let slice_end = (resume_from + max_chunks as usize).min(plan.len());
+            let plan =
+                plan_time_range_chunks(range_start, range_end, chunk_duration, "the range")?;
+            let (resume_from, slice_end) =
+                slice_chunk_window(plan.len(), request.resume_from, max_chunks)?;
 
             // Extract each chunk's audio span to a transient wav (the
             // runner's temp dir — tracked for removal) and render its

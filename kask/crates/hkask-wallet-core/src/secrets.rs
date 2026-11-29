@@ -3,7 +3,6 @@
 //! Error variants never echo raw mnemonics, passphrases, or NWC secrets.
 
 use rand::TryRngCore as _;
-use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use url::Url;
 use zeroize::Zeroizing;
@@ -153,8 +152,7 @@ pub fn validate_nwc_uri(raw: &str) -> Result<NwcUriSummary, SecretValidationErro
 
 /// Compute lowercase 64-char hex SHA-256 of arbitrary bytes.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    hex::encode(digest)
+    hkask_types::hashing::sha256_bytes(bytes)
 }
 
 #[cfg(test)]

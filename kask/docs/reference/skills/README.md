@@ -1,7 +1,7 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-11-26
+last_updated: 2026-11-29
 version: "0.45.1"
 status: "Active"
 domain: "Core"
@@ -42,8 +42,10 @@ mds_categories: [domain, composition]
 > `render_template` for structured prompt scaffolding. There is no runtime that drives the loop.
 >
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
-> containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, and optional metadata)
-> plus a markdown body of process instructions. **61 skills** are authored here and available in every zed-kask install. **224 Jinja2 templates across 56
+> containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
+> `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **61 skills** are
+> authored here and available in every zed-kask install. **224 Jinja2 templates across 56
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -61,11 +63,14 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-11-26)
+## Registry counts (re-verified 2026-11-29)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
 | `SKILL.md` directories (`.agents/skills/*/`, repo root) | **61** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
+| Audience breakdown (`audience:`) | **35 `user` · 19 `platform` · 7 `curator`** | Enforced on all 61 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **17 / 61 skills** | Validated for target existence and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
 | Template namespaces (`kask/registry/templates/*/`) | **56** (**224** `.j2` templates) | Companion Jinja2 resources for `render_template` (54 skill namespaces + `docproc` [6] + `experimentation` [1]); counts come directly from the current tree. |
 | Executable Lisp gate receipts (`lisp-receipts`) | **59 / 61 skills** (**203** blocks, **290** Lisp candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
 
@@ -79,7 +84,9 @@ is available to every install and every user. Skills and templates have no relea
 draft flag or developer-only tier: they change weekly or monthly through measured proposals,
 not releases. Release vocabulary belongs to the Rust code, whose cadence is quarterly or
 annual. The embedded seed payload equals the authored tree (pinned in
-`crates/agent_skills/agent_skills.rs`).
+`crates/agent_skills/agent_skills.rs`). Marking a skill `core: true` locks it at runtime
+against local edits and project-local shadowing (not in git); `audience` labels purpose for
+discovery and Settings > Skills grouping without gating availability.
 
 ---
 
