@@ -462,13 +462,19 @@ impl FfmpegRunner {
         let ffmpeg_path = "ffmpeg".to_string();
         let available = {
             #[allow(clippy::disallowed_methods)]
-            std::process::Command::new(&ffmpeg_path)
-                .arg("-version")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
+            {
+                let mut cmd = std::process::Command::new(&ffmpeg_path);
+                cmd.env_clear();
+                if let Some(sys_path) = std::env::var_os("PATH") {
+                    cmd.env("PATH", sys_path);
+                }
+                cmd.arg("-version")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            }
         };
 
         // Per-runner subdirectory — concurrent runners (parallel tests,

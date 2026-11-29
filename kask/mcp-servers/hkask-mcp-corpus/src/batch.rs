@@ -367,13 +367,19 @@ impl AdaptiveLimiter {
         }
     }
 
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, AdaptiveLimiterState> {
+        self.inner.state.lock().unwrap_or_else(|poisoned| {
+            tracing::warn!(
+                target: "reg.batch.concurrency",
+                "Adaptive limiter state mutex poisoned; recovering inner state"
+            );
+            poisoned.into_inner()
+        })
+    }
+
     /// Current concurrency allowance — observability for logs and tests.
     pub(crate) fn current(&self) -> usize {
-        self.inner
-            .state
-            .lock()
-            .expect("adaptive limiter state mutex poisoned")
-            .current
+        self.lock_state().current
     }
 
     /// Acquire an execution slot, waiting while in-flight work is at the
@@ -387,11 +393,7 @@ impl AdaptiveLimiter {
             // a `MutexGuard` is not `Send`, and every consumer spawns this
             // future onto tokio workers.
             let pause_sleep = {
-                let mut state = self
-                    .inner
-                    .state
-                    .lock()
-                    .expect("adaptive limiter state mutex poisoned");
+                let mut state = self.lock_state();
                 let pause_sleep = if let Some(paused_until) = state.paused_until {
                     let now = std::time::Instant::now();
                     if now < paused_until {
@@ -425,11 +427,7 @@ impl AdaptiveLimiter {
 
     fn report_success(&self) {
         let grew = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .expect("adaptive limiter state mutex poisoned");
+            let mut state = self.lock_state();
             if state.current < self.inner.ceiling {
                 state.current += 1;
                 true
@@ -449,11 +447,7 @@ impl AdaptiveLimiter {
     }
 
     fn report_failure(&self) {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .expect("adaptive limiter state mutex poisoned");
+        let mut state = self.lock_state();
         let backed_off = (state.current / 2).max(self.inner.floor);
         if backed_off != state.current {
             state.current = backed_off;
@@ -474,11 +468,7 @@ impl AdaptiveLimiter {
     pub(crate) fn report_breaker_open(&self, retry_after: std::time::Duration) {
         let paused_until = std::time::Instant::now() + retry_after;
         {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .expect("adaptive limiter state mutex poisoned");
+            let mut state = self.lock_state();
             state.current = self.inner.floor;
             state.paused_until = Some(match state.paused_until {
                 Some(existing) => existing.max(paused_until),
@@ -534,12 +524,7 @@ impl AdaptiveSlot {
 
 impl Drop for AdaptiveSlot {
     fn drop(&mut self) {
-        let mut state = self
-            .limiter
-            .inner
-            .state
-            .lock()
-            .expect("adaptive limiter state mutex poisoned");
+        let mut state = self.limiter.lock_state();
         state.in_flight = state.in_flight.saturating_sub(1);
         drop(state);
         self.limiter.inner.slot_open.notify_one();
