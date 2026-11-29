@@ -155,7 +155,7 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
   `curator_memory_backfill_embeddings` (`:1889`),
   `curator_memory_extract` (`:1939`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2479@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2520@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from
@@ -234,7 +234,7 @@ binary after the change, 51–125 ms (5 passes) against 1.2–3.1 s before, with
   the 90-day default, and a malformed value warns naming the value rather
   than silently falling back.
 - **Credentials**: `HKASK_DB_PASSPHRASE` is declared **required**: when it
-  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2735@run`; the canonical
+  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2763@run`; the canonical
   2-tier chain at `kask/crates/hkask-mcp-server/src/server/credentials.rs:76`).
   A passphrase that resolves but does not fit the database does not stop
   startup: the server runs with both stores down, re-attempts the open on
@@ -248,7 +248,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2951@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2979@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:126`, shared by every
