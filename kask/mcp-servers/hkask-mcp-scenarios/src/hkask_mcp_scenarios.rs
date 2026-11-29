@@ -29,7 +29,7 @@
 //! - `scenario_calibration` — Frequencies and descriptive signed probability error
 //! - `scenario_cross_validate` — LLM vs computation cross-validation
 //! - `scenario_assess` — Chermack five-phase project evaluation, anchored on the project record
-//! - `scenario_from_markets_set` — Bridge from prediction-markets (multi-record EventTree)
+//! - `scenario_from_markets_set` — Compose annotated MarketRecord JSON into a multi-record EventTree
 //! - `forecast_persist` — Persist a pre-computed equity price target for later Brier scoring (ported from the companies server)
 //! - `forecast_record` — Record a forecast outcome and close the Brier loop (ported from the companies server)
 //! - `forecast_list` — List durable equity forecasts for a symbol (ported from the companies server)
@@ -350,7 +350,7 @@ impl ScenariosServer {
     /// which events actually condition each other. The flat-tree mode is
     /// retained as a first-class citizen, not a legacy path.
     #[tool(
-        description = "Compose a set of prediction-market records (from hkask-mcp-prediction-markets) into a validated EventTree with caller-authored dependency edges. Each record passes the per-record market-bridge gates: a closed or resolved market is refused; a low reliability tier or a match confidence of low withholds that record's base rate and leaves a 0.5 scaffold. Question-overlap duplicates are flagged; cycles, more than 4 parents per edge and wrong-length conditional tables are rejected. Returns the resolved tree (marginals, joint probability) plus composition warnings; approximation_note is set when an event's parents share an ancestor. Detailed-mode tool: the simpler path (scenario_quantify, then scenario_risk_measure over caller-supplied branch returns) is the intended on-ramp before wiring full trees."
+        description = "Compose a set of annotated prediction-market records (MarketRecord JSON) into a validated EventTree with caller-authored dependency edges. Each record passes the per-record market-bridge gates: a closed or resolved market is refused; a low reliability tier or a match confidence of low withholds that record's base rate and leaves a 0.5 scaffold. Question-overlap duplicates are flagged; cycles, more than 4 parents per edge and wrong-length conditional tables are rejected. Returns the resolved tree (marginals, joint probability) plus composition warnings; approximation_note is set when an event's parents share an ancestor. Detailed-mode tool: the simpler path (scenario_quantify, then scenario_risk_measure over caller-supplied branch returns) is the intended on-ramp before wiring full trees."
     )]
     pub async fn scenario_from_markets_set(
         &self,

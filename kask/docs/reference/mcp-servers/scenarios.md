@@ -1,8 +1,8 @@
 ---
 title: "Scenarios MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-11-18
-version: "0.41.1"
+last_updated: 2026-11-28
+version: "0.46.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, lifecycle]
@@ -11,14 +11,14 @@ mds_categories: [composition, lifecycle]
 # Scenarios MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-scenarios`
-**Tools:** 22 — `scenario_frame`, `scenario_frame_document`, `scenario_brainstorm`, `scenario_build`, `scenario_quantify`, `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_calibrate`, `scenario_update`, `scenario_synthesize`, `scenario_cross_validate`, `scenario_declare`, `scenario_score`, `scenario_calibration`, `scenario_assess`, `scenario_triage`, `scenario_status`, `scenario_from_markets_set`, `forecast_persist`, `forecast_record`, `forecast_list`, `scenario_risk_measure`. The direct market-record bridge is `scenario_from_markets_set`; a single record is passed as a set of one. The four forecast tools were ported from the retired companies server (2026-10-18).
+**Tools:** 24 — `scenario_frame`, `scenario_frame_document`, `scenario_brainstorm`, `scenario_build`, `scenario_quantify`, `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_calibrate`, `scenario_update`, `scenario_synthesize`, `scenario_cross_validate`, `scenario_declare`, `scenario_score`, `scenario_calibration`, `scenario_assess`, `scenario_triage`, `scenario_status`, `scenario_from_markets_set`, `forecast_persist`, `forecast_record`, `forecast_list`, `scenario_risk_measure`, `market_score_rationale`, `mcda_weight_score`. The direct market-record bridge is `scenario_from_markets_set`; a single record is passed as a set of one. The four forecast tools were ported from the retired companies server (2026-10-18), and the two decision-model scoring tools (`market_score_rationale`, `mcda_weight_score`) were re-homed from the retired prediction-markets server (2026-11-28, Option B).
 **Auto-start:** Yes by default with the full built-in set; operators can disable the fleet or this server through `kask.mcp` (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:256-270@BUILT_IN_MCP_SERVERS`).
 
-Tool count is pinned against the live `combined_router()` by `tool_surface_is_exactly_22_registered_tools` (the `mod tests` pin in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:1779`).
+Tool count is pinned against the live `combined_router()` by `tool_surface_is_exactly_24_registered_tools` (the `mod tests` pin in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:1780`).
 
 ## Pipeline Architecture (DIAG-RF-005)
 
-This diagram shows the recommended flow between the 22 MCP tools, grouped by methodology phase. Arrows describe how outputs can feed later work, not an enforced tool-call order; dashed arrows show optional or independent paths. Tools process caller-supplied inputs without session-order advisories. Framing guidance remains available through `scenario_frame`, but supplied answers can go directly to `scenario_frame_document`; actual input and persisted-state requirements still apply.[^tetlock-scenarios-ref][^schwartz-scenarios-ref]
+This diagram shows the recommended flow between the scenario MCP tools, grouped by methodology phase. Arrows describe how outputs can feed later work, not an enforced tool-call order; dashed arrows show optional or independent paths. Tools process caller-supplied inputs without session-order advisories. Framing guidance remains available through `scenario_frame`, but supplied answers can go directly to `scenario_frame_document`; actual input and persisted-state requirements still apply.[^tetlock-scenarios-ref][^schwartz-scenarios-ref]
 
 ```mermaid
 flowchart TD

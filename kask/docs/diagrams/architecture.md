@@ -71,9 +71,9 @@ flowchart TD
         nblossom["hkask-mcp-nostr-blossom"]
         nclient["hkask-mcp-nostr-client"]
         nrelay["hkask-mcp-nostr-relay"]
-        pm["hkask-mcp-prediction-markets"]
         research["hkask-mcp-research"]
         scenarios["hkask-mcp-scenarios"]
+        wallet["hkask-mcp-wallet"]
     end
     kask_deps --> shared
     zed_deps --> shared
@@ -218,8 +218,8 @@ dispatch MCP tools deterministically.
 
 The 11 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
 `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`: `corpus`,
-`curator`, `experimentation`, `kata-kanban`, `research`, `scenarios`,
-`prediction-markets`, `media`, `nostr-relay`, `nostr-client`, `nostr-blossom`.
+`curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`,
+`nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 
 ## Credential Resolution Chain
 

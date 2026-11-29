@@ -122,11 +122,11 @@ Every artifact in hKask has both a state identity and a process identity — it 
 | **kata-kanban** | PKO | DC+BIBO | — |
 | **research** | PKO | DC+BIBO | — |
 | **scenarios** | PKO | DC+BIBO | — |
-| **prediction-markets** | PKO | DC+BIBO | — (CMP economic-object mapping; the base objects carry plain labels, not ontology URIs) |
 | **media** | PKO | DC+BIBO | OMC (MovieLabs Ontology for Media Creation — `hkask-bridge-ontology/src/omc.rs`; added 2026-08-28) |
 | **nostr-relay** | PKO | DC+BIBO | — (loopback Nostr relay archive; dual-axis dispatch at `kask/mcp-servers/hkask-mcp-nostr-relay/src/ontology.rs`; added 2026-11-12) |
 | **nostr-client** | PKO | DC+BIBO | — (reads the configured Nostr identity and events from the local relay and the seed relays, stages/mirrors Blossom media, and initiates editor-approved note publication; dual-axis dispatch at `kask/mcp-servers/hkask-mcp-nostr-client/src/ontology.rs`; added 2026-11-12) |
 | **nostr-blossom** | PKO | DC+BIBO | — (local loopback Blossom `BUD-01`/`BUD-02`/`BUD-06` media sidecar; dual-axis dispatch at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/ontology.rs`; added 2026-11-17) |
+| **wallet** | PKO | DC+BIBO | — (Cashu e-cash + NWC Lightning; dual-axis dispatch at `kask/mcp-servers/hkask-mcp-wallet/src/ontology.rs`) |
 
 
 > **Note (v0.44.0, current 2026-11-18):** The 11 servers above (243 registered tools) are the on-disk set, registered in `BUILT_IN_MCP_SERVERS` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`; curator may be unloaded via `kask.mcp.overrides`). The companies server and the FIBO ontology rung were removed on 2026-10-18 (operator ruling: the platform is a general co-researcher, not a financial-research tool) — no FMP/EODHD call path survives and no credential is requested for either. Model training and its LoRA-adapter inference path were removed with the training server on 2026-10-17 because they are outside the co-researcher mandate; the spreadsheet and portfolio servers were removed with their capabilities on 2026-10-15. Skill lifecycle uses the in-process `SkillTool`; memory lives in SQLCipher stores (`curator.db` and `curator-private.db`); `docproc` and `replica` remain folded into `corpus`. The shared ML-Schema vocabulary is retained for classifying research content, not as an executable training domain. The condenser library crate (`kask/crates/hkask-condenser`) remains for in-process thread condensation via `kask_bridge::BridgeThreadCondenser`.

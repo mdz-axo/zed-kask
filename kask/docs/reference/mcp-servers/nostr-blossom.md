@@ -20,12 +20,12 @@ The Nostr Blossom server (D109) is a local content-addressed media sidecar imple
 
 1. **Content-addressed store (`BlobStore`):** Stores verified blobs under `{data_dir}/mcp/nostr-blossom/blobs/<aa>/<sha256>` alongside a SQLite metadata index at `{data_dir}/mcp/nostr-blossom/index.db` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/storage.rs:74@BlobStore`, `kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:51-59@default_store_dir`). Uploads stream to disk while hashing so digests are verified before commit; `DELETE /<sha256>` is reference-counted per owning author (`DeleteOutcome` removes bytes from disk only when the last owner deletes the blob).
 2. **Loopback HTTP listener & `Host` check (`http.rs`):** Binds `127.0.0.1:<port>` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/http.rs:901@bind`, `:919@serve`), enforces browser/DNS-rebinding `Host` header checks (accepting loopback or the configured `public_host`), and requires allowlisted `kind: 24242` Nostr signatures for uploads and deletes.
-3. **Listener announcement (`AnnouncementGuard`):** Writes `mcp/nostr-blossom/listener.json` under `HKASK_DATA_DIR` on bind so `hkask-mcp-nostr-client` discovers the active loopback endpoint (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:30-66@start_with`, `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:145@AnnouncementGuard`).
+3. **Listener announcement (`AnnouncementGuard`):** Writes `mcp/nostr-blossom/listener.json` under `HKASK_DATA_DIR` on bind so `hkask-mcp-nostr-client` discovers the active loopback endpoint (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:30-66@start_with`, `kask/crates/hkask-mcp-server/src/loopback_announcement.rs:25@AnnouncementGuard`).
 4. **Zero credentials:** Receives `credentials: &[]` — verifies `kind: 24242` signatures and holds no secret key or SQLCipher passphrase (`index.db` indexes public Nostr blobs only).
 
 ## Configuration
 
-Startup reads five environment variables via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:22-35@Config`, `:115-183`), emitted by `emit_nostr_blossom_env` (`kask/crates/kask_bridge/src/mcp_env.rs:259@emit_nostr_blossom_env`):
+Startup reads five environment variables via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:22-35@Config`, `:115-183`), emitted by `emit_nostr_blossom_env` (`kask/crates/kask_bridge/src/mcp_env.rs:230@emit_nostr_blossom_env`):
 
 | Env var | Source setting | Default / validation |
 |---------|----------------|----------------------|
@@ -41,9 +41,9 @@ All tool handlers live on `NostrBlossomServer` in `kask/mcp-servers/hkask-mcp-no
 
 | Tool | Handler | PKO / DC-BIBO | Contract |
 |------|---------|---------------|----------|
-| `nostr_blossom_status` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:262@NostrBlossomServer::nostr_blossom_status` | `pko:ProcedureExecution` / `bibo:Report` | Reports HTTP listener state/URL, blob count, disk usage vs `max_bytes` quota, optional `public_base_url`, allowlisted author count, refused config entries, and `ACCESS_LIMITS`. |
-| `nostr_blossom_list` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:315@NostrBlossomServer::nostr_blossom_list` | `pko:ProcedureExecution` / `dcterms:Dataset` | Lists stored blobs newest-first (`DEFAULT_LIST_BLOBS = 50`, `MAX_LIST_BLOBS = 200`), optionally filtered by owning author (`npub` or 64-hex). |
-| `nostr_blossom_log` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:358@NostrBlossomServer::nostr_blossom_log` | `pko:ProcedureExecution` / `bibo:Report` | Reads recent in-memory HTTP admission, upload, and delete decisions newest-first (`DEFAULT_LOG_DECISIONS = 50`, `DECISION_LOG_CAPACITY = 200`). |
+| `nostr_blossom_status` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:192@NostrBlossomServer::nostr_blossom_status` | `pko:ProcedureExecution` / `bibo:Report` | Reports HTTP listener state/URL, blob count, disk usage vs `max_bytes` quota, optional `public_base_url`, allowlisted author count, refused config entries, and `ACCESS_LIMITS`. |
+| `nostr_blossom_list` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:245@NostrBlossomServer::nostr_blossom_list` | `pko:ProcedureExecution` / `dcterms:Dataset` | Lists stored blobs newest-first (`DEFAULT_LIST_BLOBS = 50`, `MAX_LIST_BLOBS = 200`), optionally filtered by owning author (`npub` or 64-hex). |
+| `nostr_blossom_log` | `kask/mcp-servers/hkask-mcp-nostr-blossom/src/server.rs:288@NostrBlossomServer::nostr_blossom_log` | `pko:ProcedureExecution` / `bibo:Report` | Reads recent in-memory HTTP admission, upload, and delete decisions newest-first (`DEFAULT_LOG_DECISIONS = 50`, `DECISION_LOG_CAPACITY = 200`). |
 
 Dual-axis P5.4 ontology annotation is wired in `kask/mcp-servers/hkask-mcp-nostr-blossom/src/ontology.rs:10-35`.
 

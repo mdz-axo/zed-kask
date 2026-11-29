@@ -28,7 +28,7 @@ Map a research institution onto zed-kask and every seat is occupied:
 
 | Research institution | zed-kask |
 | --- | --- |
-| Instruments & labs | The MCP servers — research (evidence ledgers, verification states), corpus, scenarios, experimentation, prediction-markets |
+| Instruments & labs | The MCP servers — research (evidence ledgers, verification states), corpus, scenarios, experimentation |
 | Methods & protocols | The skills — superforecasting, hypothesis-framer, falsifiability, experimental-design, hypothesis-testing, grounding-verify, program-manager |
 | Lab notebook & pre-registration | The experimentation server (sealed eval contracts, fitness records) and verification-primary goals with optional eligible forecasts |
 | Library & institutional memory | The corpus and curator memory; therapy reorganizes curator memory |
@@ -40,7 +40,7 @@ Map a research institution onto zed-kask and every seat is occupied:
 
 ## Two Distinguishing Properties
 
-1. **Measured epistemics, not asserted ones.** Forecasts are Brier-scored, rationales are EQM-scored, claims carry verification states, and calibration is tracked against real prediction markets. A claim with no ground is noise; the platform instruments the grounding.
+1. **Measured epistemics, not asserted ones.** Forecasts are Brier-scored, rationales are EQM-scored, claims carry verification states, and calibration is tracked against resolved outcomes. A claim with no ground is noise; the platform instruments the grounding.
 2. **Self-hosting.** The platform's own primary research subject is the platform — self-improvement, skill-maintenance, therapy, and experimentation-on-skills run the scientific method on the system itself.
 
 ## The Lineage

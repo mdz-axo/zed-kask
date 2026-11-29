@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-11-26
-version: "2.11.0"
+last_updated: 2026-11-28
+version: "2.12.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -10,9 +10,9 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-11-26 the corpus contains **77 Mermaid fences, 77 active alignment records, and 77 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 parity): 17 records in the four consolidated diagram files and 60 inline records.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-11-28 the corpus contains **75 Mermaid fences, 75 active alignment records, and 75 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 parity): 15 records in the four consolidated diagram files and 60 inline records.
 
-Retired diagram records are retained in git history rather than as table rows (including the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
+Retired diagram records are retained in git history rather than as table rows (including `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
 ## Consolidated files
 
@@ -21,8 +21,8 @@ Retired diagram records are retained in git history rather than as table rows (i
 | [`diagrams/architecture.md`](./diagrams/architecture.md) | 7 |
 | [`diagrams/kanban.md`](./diagrams/kanban.md) | 3 |
 | [`diagrams/mcp-dispatch.md`](./diagrams/mcp-dispatch.md) | 2 |
-| [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 5 |
-| **Total** | **17** |
+| [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 3 |
+| **Total** | **15** |
 
 ## Current metadata registry
 
@@ -75,13 +75,11 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-REG-005` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-10-22 | VERIFIED |
 | `DIAG-REG-006` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-11-10 | VERIFIED |
 | `DIAG-REG-007` | [`diataxis/hkask-regulation/explanation.md`](./diataxis/hkask-regulation/explanation.md) | 2026-09-28 | VERIFIED |
-| `DIAG-RF-003` | [`reference/mcp-servers/README.md`](./reference/mcp-servers/README.md) | 2026-11-18 | VERIFIED |
+| `DIAG-RF-003` | [`reference/mcp-servers/README.md`](./reference/mcp-servers/README.md) | 2026-11-28 | VERIFIED |
 | `DIAG-RF-005` | [`reference/mcp-servers/scenarios.md`](./reference/mcp-servers/scenarios.md) | 2026-10-06 | VERIFIED |
 | `DIAG-RF-006` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-11-18 | VERIFIED |
 | `DIAG-RF-007` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-10-14 | VERIFIED |
 | `DIAG-RF-008` | [`reference/mcp-servers/media.md`](./reference/mcp-servers/media.md) | 2026-10-14 | VERIFIED |
-| `DIAG-RF-PM-PIPELINE-001` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-11-18 | VERIFIED |
-| `DIAG-RF-PM` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-11-18 | VERIFIED |
 | `DIAG-SEQ-MCP-TOOL-CALL-001` | [`diagrams/mcp-dispatch.md`](./diagrams/mcp-dispatch.md) | 2026-11-18 | VERIFIED |
 | `DIAG-SKILL-COMPOSITION-001` | [`architecture/skills-and-composition.md`](./architecture/skills-and-composition.md) | 2026-11-26 | VERIFIED |
 | `DIAG-STATE-GOAL-LIFECYCLE` | [`diagrams/kanban.md`](./diagrams/kanban.md) | 2026-11-18 | VERIFIED |
@@ -108,7 +106,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-WALLET-001` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-11-26 | VERIFIED |
 | `DIAG-WALLET-002` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-11-26 | VERIFIED |
 
-Metadata-date distribution: 4 records verified 2026-11-26 (skill inventory/composition + wallet design diagrams), 37 records verified 2026-11-18, 18 at 2026-09-28, 4 at 2026-10-23, 2 each at 2026-10-14, 2026-10-22, 2026-10-28, and 2026-11-06, and 1 each at 2026-10-06, 2026-10-13, 2026-10-19, 2026-10-21, 2026-11-10, and 2026-11-13 (total: 77). All 77 active records carry `status: VERIFIED`.
+Metadata-date distribution: 1 record verified 2026-11-28 (`DIAG-RF-003`), 4 records verified 2026-11-26 (skill inventory/composition + wallet design diagrams), 34 records verified 2026-11-18, 18 at 2026-09-28, 4 at 2026-10-23, 2 each at 2026-10-14, 2026-10-22, 2026-10-28, and 2026-11-06, and 1 each at 2026-10-06, 2026-10-13, 2026-10-19, 2026-10-21, 2026-11-10, and 2026-11-13 (total: 75). All 75 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 

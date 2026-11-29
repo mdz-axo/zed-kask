@@ -24,11 +24,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS` enumerates the 12 on-disk servers.
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS` enumerates the 11 on-disk servers.
 
 ## Server Catalog
 
-12 built-in MCP servers, **269 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all twelve auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
+11 built-in MCP servers, **243 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -50,7 +50,7 @@ Every server pins its exact tool surface with the shared `tool_surface_pin!` mac
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `24 + 16 + 8 + 28 + 91 + 3 + 24 + 4 + 28 + 11 + 22 + 10 = 269`.
+Arithmetic: `24 + 16 + 8 + 28 + 91 + 3 + 24 + 4 + 11 + 24 + 10 = 243`.
 
 ## Common Patterns
 
@@ -72,9 +72,8 @@ Every MCP server MUST include **tool-behavior contract tests** that invoke tools
 ## The Forecasting Stack: Three-Layer Architecture
 
 > Folded from the deleted `explanation/forecasting-and-scenarios.md` (2026-08-28). This section
-> explains how the [scenarios](scenarios.md) and [prediction-markets](prediction-markets.md)
-> servers layer with the superforecasting skill and the
-> `hkask-forecast` library.
+> explains how the [scenarios](scenarios.md) server layers with the superforecasting skill and the
+> `hkask-forecast` library. (`hkask-mcp-prediction-markets` was retired 2026-11-28, Option B; its EQM and MCDA tools were re-homed into `hkask-mcp-scenarios`.)
 
 Forecasting in hKask appears in four places — a natural-language skill, a pure-math Rust
 library, and domain MCP servers — all describing the same Tetlock methodology at different
@@ -123,19 +122,16 @@ stays where it is entangled with domain types and I/O.[^ousterhout-deep]
 flowchart TD
     Skill["Superforecasting skill - judgment"]
     Math["hkask-forecast - math primitives"]
-    Scenarios["hkask-mcp-scenarios - event trees"]
-    Markets["hkask-mcp-prediction-markets - markets"]
+    Scenarios["hkask-mcp-scenarios - event trees, EQM, MCDA"]
 
     Skill -->|"conformance contract"| Math
     Math --> Scenarios
-    Math --> Markets
-    Markets -->|"scenario_from_markets_set"| Scenarios
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-003
-verified_date: 2026-11-18
-verified_against: kask/crates/hkask-forecast/src/hkask_forecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs; kask/mcp-servers/hkask-mcp-prediction-markets/src/hkask_mcp_prediction_markets.rs:70
+verified_date: 2026-11-28
+verified_against: kask/crates/hkask-forecast/src/hkask_forecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs
 status: VERIFIED
 -->
 
@@ -154,13 +150,10 @@ confidence-weighted averaging (Fermi), shrinkage estimation (outside view), Baye
 (evidence update), and Brier scoring (calibration tracking). Pure math, no domain types, no
 NLP, no I/O. The MCP servers consume it via `hkask_forecast::*`.
 
-**Domain MCP servers** (`hkask-mcp-scenarios`,
-`hkask-mcp-prediction-markets`) — own the domain applications that compose the canonical
-primitives with domain-specific types and I/O. Domain logic stays here, not in
+**Domain MCP server** (`hkask-mcp-scenarios`) — owns the domain applications that compose the canonical
+primitives with domain-specific types and I/O (event-tree forecasting, equity forecast persistence, EQM rationale scoring, and Decisions API MCDA weighting). Domain logic stays here, not in
 `hkask-forecast`, because it is entangled with domain types and I/O — moving it up would
-violate the deep-module discipline. The prediction-markets server is the outside-view sense
-arm: its `MarketRecord`s feed `scenario_from_markets_set` in the scenarios server, and
-its economic-data tools (FRED, World Bank, DBnomics) supply the macro context.
+violate the deep-module discipline. (`hkask-mcp-prediction-markets` was retired on 2026-11-28 under Option B.)
 
 ### Why `SubQuestion` survives in scenarios
 
@@ -214,7 +207,7 @@ asserts:[^fagan-inspection]
 The deterministic `hkask_forecast::*` primitives are invoked by the model directly via the
 `lisp_eval` agent tool (wrapping `hkask_lisp::eval_sandboxed_with_budget`) when a SKILL.md
 instructs it to. Within the superforecasting skill's eight-stage pipeline, `lisp_eval` drives
-six deterministic checks (executed live through `lisp_eval`; receipts in the skill-audit records):
+deterministic checks (executed live through `lisp_eval`; receipts in the skill-audit records):
 
 | Stage | Tool | Form | Role |
 |-------|------|------|------|
@@ -223,7 +216,6 @@ six deterministic checks (executed live through `lisp_eval`; receipts in the ski
 | stage 4 | `lisp_eval` | Bayes posterior | `(/ (* prior likelihood_ratio) (+ (* prior likelihood_ratio) (- 1 prior)))` — the LR-form update; the template's `evidence_likelihood`/`evidence_base_rate` feed `scenario_update` when the forecast is tracked in the event tree |
 | stage 5 | `lisp_eval` | MCDA weighted average | `(/ (+ (* m1 c1) ...) (+ c1 ...))` — the dragonfly-eye synthesis over model probabilities weighted by criterion-score composites |
 | gate | `lisp_eval` | pass rule | `(and (>= s1 0.6) ...)` — all four quality dimensions ≥ 0.60 |
-| Market-prior check | `lisp_eval` | calibration gate | `(and (= stale_buckets 0) (< without_snapshot_rate 0.2))` — the scan-cadence health check |
 
 The server-side deterministic computations: `scenario_quantify` (the tree
 marginalization — the outcome node's `marginal_probability` is stage 4's

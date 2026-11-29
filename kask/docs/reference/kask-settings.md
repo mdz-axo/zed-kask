@@ -34,7 +34,6 @@ system deserializes `SettingsContent`, not `KaskSettings`).
 | `research` | `KaskResearchSettings` | derived `Default` |
 | `corpus` | `KaskCorpusSettings` | `Default` |
 | `scenarios` | `KaskScenariosSettings` | derived `Default` |
-| `prediction_markets` | `KaskPredictionMarketsSettings` | derived `Default` |
 | `media` | `KaskMediaSettings` | `Default` |
 | `models` | `KaskModelsSettings` | `Default` |
 | `private_inference` | `KaskPrivateInferenceSettings` | `Default` |
@@ -62,9 +61,9 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:457@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:445@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
-`nostr-relay`, `prediction-markets`, `research`, `scenarios`. The crates live under
+`nostr-relay`, `research`, `scenarios`, `wallet`. The crates live under
 `kask/mcp-servers/` (11 `hkask-mcp-*` crates).
 
 | Field | Type | Default |
@@ -298,14 +297,6 @@ re-embeds them with the new model after the restart).
 
 No fields — the scenarios data dir is derived from the global `data_dir` as `mcp/scenarios/` by `mcp_env()`. The server reads it via `HKASK_SCENARIOS_DATA`.
 
-## Prediction Markets (`KaskPredictionMarketsSettings`)
-
-Prediction-markets data-service configuration (`kask/crates/kask_bridge/src/settings.rs:350-353@KaskPredictionMarketsSettings`). Its data directory is derived from the top-level `data_dir`; there is no subsection `data_dir` field.
-
-| Field | Type | Default | Env var injected | Notes |
-|-------|------|---------|-------------------|-------|
-| `cache_ttl_secs` | `u64` | `0` | `HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS` | Market-data cache TTL; 0 = server default |
-
 ## Nostr (`KaskNostrSettings`)
 
 Public data only; no key is stored in settings, and no field of this section
@@ -369,7 +360,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:523-530@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:495-512@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:510@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:482@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -679,8 +670,6 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 
 | `HKASK_TEMPLATE_ROOT` | corpus | `corpus.template_root` |
 | `HKASK_SCENARIOS_DATA` | scenarios | derived from `data_dir` as `mcp/scenarios/` |
-| `HKASK_PREDICTION_MARKETS_DATA` | prediction-markets | derived from `data_dir` as `mcp/prediction-markets/` |
-| `HKASK_PREDICTION_MARKETS_CACHE_TTL_SECS` | prediction-markets | `prediction_markets.cache_ttl_secs` |
 | `HKASK_NOSTR_RELAY_PORT` | nostr-relay | `nostr.relay.port` (always emitted; 0 = a free port at each start) |
 | `HKASK_NOSTR_RELAY_AUTHORS` | nostr-relay | `nostr.relay.allowed_authors`, comma-joined (always emitted; empty admits nothing) |
 | `HKASK_NOSTR_RELAY_SYNC_RELAYS` | nostr-relay | `nostr.relay.sync_relays`, comma-joined (always emitted) |
@@ -694,7 +683,7 @@ environment. Shell env vars take precedence over keychain values. `KaskSettings:
 | `HKASK_DEFAULT_MODEL` | all | `models.default_model` |
 | `HKASK_EMBEDDING_MODEL` | all | `models.embedding_model` / `corpus.embedding_model` |
 | `HKASK_CLASSIFIER_MODEL` | all | `models.classifier_model` |
-| `HKASK_DECISION_MODEL` | prediction-markets | `models.decision_model` |
+| `HKASK_DECISION_MODEL` | scenarios | `models.decision_model` |
 | `HKASK_PRIVATE_EMBEDDING_MODEL` | curator | `private_inference.embedding_model` (always emitted; empty = explicit opt-out) |
 | `HKASK_PRIVATE_CLASSIFIER_MODEL` | curator | `private_inference.classifier_model` (the distillation pass's private-batch routing, CU-19 b) |
 | `HKASK_PRIVATE_RERANK_MODEL` | research | `private_inference.rerank_model` (always emitted; empty = explicit opt-out) |

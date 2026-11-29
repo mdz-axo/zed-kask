@@ -441,7 +441,7 @@ impl hkask_types::InferencePort for LazyInferencePort {
             // never sees it), so a direct HTTP decision call is impossible
             // from here. Without this override the trait default returns
             // NotConfigured("decision not supported") and the
-            // prediction-markets EQM scoring can never reach the bridge.
+            // scenarios EQM/MCDA decision-model scoring can never reach the bridge.
             if let Some(client) = bridge_client_or_warn().await {
                 return client.decide_questions(&model, &state, &questions).await;
             }

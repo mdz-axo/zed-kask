@@ -340,7 +340,7 @@ pub async fn score_rationale(
     // usage in the tool envelope so the billed-token axis is observable
     // at the caller. The envelope aggregates every record a handler
     // makes; this and the mcda weight-and-score call are the
-    // prediction-markets server's two inference calls.
+    // scenarios server's two decision-model inference calls.
     hkask_mcp_server::server::record_tool_usage(batch.usage.clone());
 
     // Build the EQM scores from the decision answers.
@@ -360,7 +360,7 @@ pub async fn score_rationale(
             Some(level) if (level as usize) < DECISION_LEVELS.len() => level,
             _ => {
                 tracing::warn!(
-                    target: "hkask.mcp.prediction_markets.eqm",
+                    target: "hkask.mcp.scenarios.eqm",
                     eqm = eqm.id,
                     "decision answer unusable (absent, levelless, or out of range) — recording as missing, not zero-filling"
                 );
@@ -401,7 +401,7 @@ pub async fn score_rationale(
 
     if !missing_eqms.is_empty() {
         tracing::warn!(
-            target: "hkask.mcp.prediction_markets.eqm",
+            target: "hkask.mcp.scenarios.eqm",
             missing = ?missing_eqms,
             missing_count = missing_eqms.len(),
             total_eqms = KEY_EQMS.len(),

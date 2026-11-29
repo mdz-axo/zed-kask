@@ -480,7 +480,7 @@ fn assemble_result(
 
     if !missing.is_empty() {
         tracing::warn!(
-            target: "hkask.mcp.prediction_markets.mcda",
+            target: "hkask.mcp.scenarios.mcda",
             missing = ?missing,
             "decision answers missing or levelless — refusing rather than fabricating weights or scores"
         );

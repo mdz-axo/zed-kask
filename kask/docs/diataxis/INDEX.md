@@ -54,7 +54,7 @@ How-to quadrant alone.
 
 ## Out of scope for additional per-crate sets
 
-### MCP server crates — complete 12-server inventory
+### MCP server crates — complete 11-server inventory
 
 The managed server crates are documented cross-cuttingly under
 [`kask/docs/reference/mcp-servers/`](../reference/mcp-servers/README.md) rather
@@ -63,12 +63,11 @@ than receiving another per-crate set:
 `hkask-mcp-corpus`, `hkask-mcp-curator`,
 `hkask-mcp-experimentation`, `hkask-mcp-kata-kanban`, `hkask-mcp-media`,
 `hkask-mcp-nostr-blossom`, `hkask-mcp-nostr-client`, `hkask-mcp-nostr-relay`,
-`hkask-mcp-prediction-markets`, `hkask-mcp-research`, `hkask-mcp-scenarios`,
-and `hkask-mcp-wallet`.
+`hkask-mcp-research`, `hkask-mcp-scenarios`, and `hkask-mcp-wallet`.
 
-The authoritative managed registry contains the same 12 IDs at
+The authoritative managed registry contains the same 11 IDs at
 `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-445@BUILT_IN_MCP_SERVERS` (the companies server was removed
-2026-10-18, commit `3439db5e00`).
+2026-10-18, commit `3439db5e00`; the prediction-markets server was removed 2026-11-28, commit `fae272a`).
 
 ### hKask library and composition crates — complete 23-crate inventory
 
