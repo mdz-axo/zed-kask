@@ -14,6 +14,7 @@
 //! the *implementation* (YAML manifests + Jinja2 templates) is seeded to disk
 //! separately by the skill seeding path.
 
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -58,6 +59,7 @@ fn main() {
     // compile error, catching the regression before it ships.
     let mut failures = Vec::new();
     let mut core_names = Vec::new();
+    let mut dependencies_by_skill: Vec<(String, Vec<String>)> = Vec::new();
 
     for (name, path) in &entries {
         let content = match fs::read_to_string(path) {
@@ -68,7 +70,7 @@ fn main() {
             }
         };
         match validate_embedded_skill_frontmatter(name, &content) {
-            Ok(frontmatter) => {
+            Ok((frontmatter, deps)) => {
                 // The core list is DERIVED from the same frontmatter the
                 // validator already parsed — the frontmatter is the single
                 // source of truth; the constant is generated, never
@@ -76,17 +78,37 @@ fn main() {
                 if extract_raw_yaml_scalar(frontmatter, "core").as_deref() == Some("true") {
                     core_names.push(name.clone());
                 }
+                dependencies_by_skill.push((name.clone(), deps));
             }
             Err(msg) => failures.push(format!("{name}: {msg}")),
         }
     }
+
+    // Validate dependency existence and core delegation closure (Rule 3:
+    // all delegation targets of a core skill must also be core).
+    let known_names: HashSet<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    let core_set: HashSet<&str> = core_names.iter().map(|name| name.as_str()).collect();
+    for (skill_name, deps) in &dependencies_by_skill {
+        let is_core = core_set.contains(skill_name.as_str());
+        for dep in deps {
+            if !known_names.contains(dep.as_str()) {
+                failures.push(format!(
+                    "{skill_name}: declared dependency `{dep}` does not exist in .agents/skills/"
+                ));
+            } else if is_core && !core_set.contains(dep.as_str()) {
+                failures.push(format!(
+                    "{skill_name}: core skill declares non-core dependency `{dep}` \
+                     (all delegation targets of a core skill must also be core)"
+                ));
+            }
+        }
+    }
+
     if !failures.is_empty() {
         panic!(
-            "Shipped skill seed validation failed ({} failure(s)):\n  - {}
-  \
-             Fix by trimming the description in the SKILL.md frontmatter to be \
-             at most {MAX_SKILL_DESCRIPTION_LEN} bytes, or update \
-             MAX_SKILL_DESCRIPTION_LEN in both build.rs and agent_skills.rs.",
+            "Shipped skill seed validation failed ({} failure(s)):\n  - {}\n\
+             Fix the offending SKILL.md frontmatter (description <= {MAX_SKILL_DESCRIPTION_LEN} bytes, \
+             valid audience in {{user, platform, curator}}, valid dependencies, and core delegation closure).",
             failures.len(),
             failures.join("\n  - "),
         );
@@ -201,7 +223,7 @@ fn collect_template_files(base: &PathBuf, dir: &PathBuf, out: &mut Vec<(String, 
 fn validate_embedded_skill_frontmatter<'a>(
     name: &str,
     content: &'a str,
-) -> Result<&'a str, String> {
+) -> Result<(&'a str, Vec<String>), String> {
     let content = content.trim_start();
     if !content.starts_with("---") {
         return Err("SKILL.md must start with YAML frontmatter (---)".into());
@@ -281,7 +303,85 @@ fn validate_embedded_skill_frontmatter<'a>(
         }
     }
 
-    Ok(frontmatter)
+    // Validate `audience:` on every shipped skill. Must be one of the three
+    // closed purpose classes: user, platform, or curator.
+    let audience = extract_yaml_scalar(frontmatter, "audience").ok_or_else(|| {
+        "SKILL.md frontmatter missing `audience:` field (expected `user`, `platform`, or `curator`)"
+            .to_string()
+    })?;
+    if !matches!(audience.as_str(), "user" | "platform" | "curator") {
+        return Err(format!(
+            "SKILL.md `audience:` must be `user`, `platform`, or `curator` (got `{audience}`)"
+        ));
+    }
+
+    // Parse optional `dependencies:` list for cross-skill validation.
+    let dependencies = extract_yaml_string_list(frontmatter, "dependencies")?;
+
+    Ok((frontmatter, dependencies))
+}
+
+/// Extract an optional YAML string list (`key: [a, b]` or block `- a\n- b`)
+/// from frontmatter. Returns an empty Vec if the key is absent.
+fn extract_yaml_string_list(frontmatter: &str, key: &str) -> Result<Vec<String>, String> {
+    let lines: Vec<&str> = frontmatter.lines().collect();
+    let prefix = format!("{key}:");
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with(&prefix) {
+            continue;
+        }
+        let rest = trimmed[prefix.len()..].trim();
+        if rest.is_empty() {
+            // Block sequence form: indented `- item` lines.
+            let mut items = Vec::new();
+            for cont in &lines[i + 1..] {
+                let cont_trimmed = cont.trim();
+                if cont_trimmed.is_empty() {
+                    continue;
+                }
+                if !cont.starts_with(' ') && !cont.starts_with('\t') {
+                    break;
+                }
+                if let Some(item) = cont_trimmed.strip_prefix('-') {
+                    let unquoted = unquote_yaml_item(item.trim());
+                    if !unquoted.is_empty() {
+                        items.push(unquoted);
+                    }
+                } else {
+                    break;
+                }
+            }
+            return Ok(items);
+        }
+        if rest.starts_with('[') && rest.ends_with(']') {
+            let inner = rest[1..rest.len() - 1].trim();
+            if inner.is_empty() {
+                return Ok(Vec::new());
+            }
+            let items = inner
+                .split(',')
+                .map(|s| unquote_yaml_item(s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            return Ok(items);
+        }
+        return Err(format!(
+            "SKILL.md `{key}:` must be a YAML list (`[a, b]` or block `- a`), got `{rest}`"
+        ));
+    }
+    Ok(Vec::new())
+}
+
+fn unquote_yaml_item(item: &str) -> String {
+    if ((item.starts_with('"') && item.ends_with('"'))
+        || (item.starts_with('\'') && item.ends_with('\'')))
+        && item.len() >= 2
+    {
+        item[1..item.len() - 1].to_string()
+    } else {
+        item.to_string()
+    }
 }
 
 /// Extract a simple YAML scalar value (`key: value`) from frontmatter.

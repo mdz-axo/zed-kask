@@ -311,6 +311,8 @@ pub(crate) fn render_skills_setup_page(
                         ),
                 )
             } else {
+                let sections = group_skills_by_audience(&skills);
+
                 this.track_scroll(scroll_handle)
                     .overflow_y_scroll()
                     .when_some(remote_host, |this, remote_host| {
@@ -322,28 +324,79 @@ pub(crate) fn render_skills_setup_page(
                             ),
                         )
                     })
-                    .children(skills.iter().enumerate().flat_map(|(i, skill)| {
-                        let mut elements: Vec<AnyElement> = vec![render_skill_row(
-                            skill,
-                            remote_project.clone(),
-                            settings_window,
-                            cx,
-                        )];
-
-                        if i + 1 < skills.len() {
+                    .children(sections.into_iter().enumerate().flat_map(
+                        |(section_idx, (heading, group_skills))| {
+                            let mut elements: Vec<AnyElement> = Vec::new();
                             elements.push(
                                 div()
                                     .px_8()
-                                    .child(Divider::horizontal().flex_grow_1())
+                                    .pt(if section_idx == 0 {
+                                        rems_from_px(4.0_f32)
+                                    } else {
+                                        rems_from_px(16.0_f32)
+                                    })
+                                    .pb_1()
+                                    .child(
+                                        Label::new(format!("{heading} ({})", group_skills.len()))
+                                            .size(LabelSize::Small)
+                                            .weight(FontWeight::SEMIBOLD)
+                                            .color(Color::Muted),
+                                    )
                                     .into_any_element(),
                             );
-                        }
 
-                        elements
-                    }))
+                            for (i, skill) in group_skills.iter().enumerate() {
+                                elements.push(render_skill_row(
+                                    skill,
+                                    remote_project.clone(),
+                                    settings_window,
+                                    cx,
+                                ));
+
+                                if i + 1 < group_skills.len() {
+                                    elements.push(
+                                        div()
+                                            .px_8()
+                                            .child(Divider::horizontal().flex_grow_1())
+                                            .into_any_element(),
+                                    );
+                                }
+                            }
+
+                            elements
+                        },
+                    ))
             }
         })
         .into_any_element()
+}
+
+/// Group skills into ordered audience sections for the Settings > Skills page.
+/// Empty sections are omitted so project tabs with only custom skills stay clean.
+fn group_skills_by_audience(skills: &[Skill]) -> Vec<(&'static str, Vec<&Skill>)> {
+    let mut user = Vec::new();
+    let mut platform = Vec::new();
+    let mut curator = Vec::new();
+    let mut other = Vec::new();
+
+    for skill in skills {
+        match skill.audience.as_deref() {
+            Some("user") => user.push(skill),
+            Some("platform") => platform.push(skill),
+            Some("curator") => curator.push(skill),
+            _ => other.push(skill),
+        }
+    }
+
+    [
+        ("User", user),
+        ("Platform", platform),
+        ("Curator", curator),
+        ("Other", other),
+    ]
+    .into_iter()
+    .filter(|(_, group)| !group.is_empty())
+    .collect()
 }
 
 /// `remote_project` is the one this row was rendered for. Its actions use it
@@ -558,4 +611,54 @@ fn render_skill_row(
                 })
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skill_with_audience(name: &str, audience: Option<&str>) -> Skill {
+        Skill {
+            name: name.to_string(),
+            description: format!("Description for {name}"),
+            source: SkillSource::Global,
+            directory_path: PathBuf::from(format!("/skills/{name}")),
+            skill_file_path: PathBuf::from(format!("/skills/{name}/SKILL.md")),
+            load_warnings: Vec::new(),
+            disable_model_invocation: false,
+            dependencies: Vec::new(),
+            core: false,
+            audience: audience.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn group_skills_by_audience_orders_sections_and_omits_empty() {
+        let skills = vec![
+            skill_with_audience("alpha", Some("curator")),
+            skill_with_audience("beta", None),
+            skill_with_audience("gamma", Some("user")),
+            skill_with_audience("delta", Some("user")),
+        ];
+
+        let grouped = group_skills_by_audience(&skills);
+        let summary: Vec<(&str, Vec<&str>)> = grouped
+            .into_iter()
+            .map(|(heading, items)| {
+                (
+                    heading,
+                    items.into_iter().map(|s| s.name.as_str()).collect(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            summary,
+            vec![
+                ("User", vec!["gamma", "delta"]),
+                ("Curator", vec!["alpha"]),
+                ("Other", vec!["beta"]),
+            ]
+        );
+    }
 }

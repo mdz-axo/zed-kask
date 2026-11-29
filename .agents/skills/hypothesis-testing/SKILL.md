@@ -2,6 +2,7 @@
 name: hypothesis-testing
 description: "Orchestrate one human-gated hypothesis-testing lifecycle: framing, falsifiability, experimental design, preregistration, executor-backed measurement, sealed findings, independent grounding audit, and human review."
 audience: user
+dependencies: [hypothesis-framer, falsifiability, experimental-design, grounding-verify]
 ---
 
 # Hypothesis Testing

@@ -3776,10 +3776,51 @@ description: A skill with no body content
         // `is_reserved_skill_name` is an alias for `is_core_skill` — the
         // reserved-name set is exactly the core-skill-name set.
         assert!(is_reserved_skill_name("metacognition"));
-        assert!(is_reserved_skill_name("bug-hunt"));
+        assert!(is_reserved_skill_name("algedonic-review"));
+        assert!(is_reserved_skill_name("skill-maintenance"));
+        assert!(is_reserved_skill_name("therapy"));
+        assert!(is_reserved_skill_name("skill-discovery"));
+        assert!(is_reserved_skill_name("falsifiability"));
+        assert!(!is_reserved_skill_name("bug-hunt"));
         assert!(!is_reserved_skill_name("create-skill"));
         assert!(!is_reserved_skill_name("my-user-skill"));
         assert!(!is_reserved_skill_name(""));
+    }
+
+    #[test]
+    fn shipped_skills_satisfy_audience_and_core_dependency_invariants() {
+        let mut parsed_skills = HashMap::default();
+        for (name, content) in shipped_skill_seed() {
+            let skill = parse_skill_frontmatter(
+                &PathBuf::from(format!("/skills/{name}/SKILL.md")),
+                content,
+                SkillSource::Global,
+            )
+            .unwrap_or_else(|err| panic!("shipped skill '{name}' failed to parse: {err}"));
+            assert!(
+                matches!(
+                    skill.audience.as_deref(),
+                    Some("user" | "platform" | "curator")
+                ),
+                "shipped skill '{name}' must declare audience in {{user, platform, curator}}, got {:?}",
+                skill.audience
+            );
+            parsed_skills.insert(*name, skill);
+        }
+
+        for (name, skill) in &parsed_skills {
+            for dep in &skill.dependencies {
+                let target = parsed_skills.get(dep.as_str()).unwrap_or_else(|| {
+                    panic!("shipped skill '{name}' declares unknown dependency '{dep}'")
+                });
+                if skill.core {
+                    assert!(
+                        target.core,
+                        "core skill '{name}' declares non-core dependency '{dep}'"
+                    );
+                }
+            }
+        }
     }
 
     // Core skills are always overwritten on every startup so user edits

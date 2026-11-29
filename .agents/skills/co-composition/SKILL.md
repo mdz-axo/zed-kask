@@ -1,6 +1,8 @@
 ---
 name: co-composition
 description: Human-in-the-loop co-composition for narrative fiction and expository prose, anchored in GOLEM v1.1 post-draft story/document state, Flower & Hayes recursive writing processes, Mann & Thompson RST, Genette narratology, Phelan character dimensions, Williams cohesion, and Leech & Short stylistics. Preserves authorial agency with human-preserved Markdown state lines, deterministic lisp_eval epistemic-leak and line-preservation gates, and optional delegation to writing-style.
+audience: user
+dependencies: [writing-style]
 ---
 
 # Co-Composition

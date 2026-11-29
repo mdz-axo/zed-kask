@@ -1,6 +1,7 @@
 ---
 name: zk-ref-open-sync
 description: "Synchronize the zk-ref-open reference-model corpus with codebase citation changes (expansions, edits, and contractions): codebase-to-corpus delta census, operator D10 licensing and commentary gate via zk-ref-license-gate.sh, incremental purge/re-embed/reseal over the calibration run, and Stage 11 bundle export/release verification."
+audience: platform
 ---
 
 # zk-ref-open Sync

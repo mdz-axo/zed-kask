@@ -1,6 +1,7 @@
 ---
 name: direct-model-edit
 description: "Direct weight-space model editing: check a run against a named vendor-card row, route blocker vs capability gap, localize a candidate direction by contrast, test it by intervention (random-direction control, strength series), edit under a surface budget, and attribute the measured change from paired answers. Anchored on MIT CSAIL's 'Sparks of Weight-Space Programming' (2026-11-02), whose edit of about 0.017% of Qwen3.5-0.8B's weights lifted MATH-500 from 7.9% to 48.1%."
+audience: user
 ---
 
 # Direct Model Edit

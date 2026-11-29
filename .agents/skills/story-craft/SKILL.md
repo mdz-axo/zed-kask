@@ -1,6 +1,8 @@
 ---
 name: story-craft
 description: Human-led fiction co-composition and editorial critique anchored in GOLEM v1.1, Flower & Hayes cognitive writing processes, Genette narrative discourse, Phelan character dimensions, Reza et al. agency-preserving co-writing (S1/S2/S4), and VeriForge mixed-initiative domain discovery. Keeps the human author in control of sentence-level prose, separates planning, domain research, optional voice contrast, and decoupled line-cited critique, and enforces deterministic prose-budget, citation-grounding, and convergence gates via lisp_eval.
+audience: user
+dependencies: [writing-style, grounding-verify]
 ---
 
 # Story Craft
