@@ -476,6 +476,8 @@ fn comparable_payload(value: &serde_json::Value) -> serde_json::Value {
         object.remove("recall_text");
         object.remove("_note");
         object.remove("evidence");
+        object.remove("valid_from");
+        object.remove("valid_to");
         if object.len() == 1 {
             if let Some(inner) = object.remove("value") {
                 return inner;
@@ -1841,23 +1843,62 @@ impl CuratorServer {
                     json!([req.evidence_h_mem_id.clone()]),
                 );
             }
+            let incoming_span = hkask_memory::ValiditySpan::from_json_payload(&incoming);
+            if incoming_span.is_empty() {
+                return Err(McpToolError::invalid_argument(
+                    "valid_from must be strictly earlier than valid_to (half-open [valid_from, valid_to) interval)",
+                ));
+            }
             let new_payload = comparable_payload(&incoming);
-            let contradictions: Vec<&hkask_storage::HMem> = existing
+            let new_hash = hkask_memory::canonical_json_hash(&new_payload);
+            const INCOMING_SENTINEL: &str = "__incoming__";
+            let same_key_rows: Vec<(String, [u8; 32], hkask_memory::ValiditySpan)> = existing
                 .iter()
                 .filter(|h| {
                     h.inference_provenance == effective_provenance
                         && h.attribute == req.attribute
-                        && comparable_payload(&h.value) != new_payload
+                })
+                .map(|h| {
+                    let payload = comparable_payload(&h.value);
+                    (
+                        h.id.to_string(),
+                        hkask_memory::canonical_json_hash(&payload),
+                        hkask_memory::ValiditySpan::from_json_payload(&h.value),
+                    )
                 })
                 .collect();
-            if !contradictions.is_empty() {
-                let ids: Vec<String> = contradictions.iter().map(|h| h.id.to_string()).collect();
+            let mut timed_facts: Vec<hkask_memory::TimedFact<'_>> =
+                Vec::with_capacity(same_key_rows.len() + 1);
+            for (id, hash, span) in &same_key_rows {
+                timed_facts.push(hkask_memory::TimedFact {
+                    id: id.as_str(),
+                    entity: &req.entity,
+                    attribute: &req.attribute,
+                    value_hash: *hash,
+                    span: *span,
+                });
+            }
+            timed_facts.push(hkask_memory::TimedFact {
+                id: INCOMING_SENTINEL,
+                entity: &req.entity,
+                attribute: &req.attribute,
+                value_hash: new_hash,
+                span: incoming_span,
+            });
+            let clash_groups = hkask_memory::detect_temporal_clashes(&timed_facts);
+            let ids: Vec<String> = clash_groups
+                .into_iter()
+                .filter(|g| g.fact_ids.iter().any(|id| id == INCOMING_SENTINEL))
+                .flat_map(|g| g.fact_ids)
+                .filter(|id| id != INCOMING_SENTINEL)
+                .collect();
+            if !ids.is_empty() {
                 return Err(McpToolError::failed_precondition(format!(
                     "contradiction: {} existing h_mem(s) for '{}/{}' hold a different value ({ids:?}). \
                      Resolve via memory_resolve_contradiction (forget or update_confidence on the \
                      wrong one) or memory_update (revise by id); a differing value for the same \
                      key may not coexist silently",
-                    contradictions.len(),
+                    ids.len(),
                     req.entity,
                     req.attribute
                 )));

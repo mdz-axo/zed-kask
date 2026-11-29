@@ -6,7 +6,7 @@
 //! an instance-fact graph or an OWL reasoner: no transitive or inferred edge is
 //! ever added. A path proves only the stated relations between concept IDs.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,228 @@ pub fn graph() -> &'static OntologyGraph {
     GRAPH.get_or_init(OntologyGraph::build)
 }
 
+/// Static TBox self-consistency defect detected over stated ontology relations.
+///
+/// Grounded in W3C OWL 2 Direct Semantics (2012) and Tarjan (1972) SCC cycle
+/// localization (`kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md`
+/// §§5–6). This audit inspects only stated edges in [`OntologyGraph`]; it never
+/// adds inferred edges or alters traversal behavior.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GraphDefect {
+    /// A directed cycle of `Relation::HasParent` edges (`A -> ... -> A`).
+    /// Canonicalized so `path[0]` is the lexicographically smallest concept ID.
+    ParentCycle { path: Vec<String> },
+    /// A concept declares `Relation::InverseOf` pointing to itself (disguised
+    /// symmetric property).
+    InverseOfSelf { concept: String },
+    /// `concept` declares `Relation::InverseOf` pointing to `target`, but
+    /// `target` does not state the reciprocal `InverseOf` back to `concept`.
+    InverseNotMutual {
+        concept: String,
+        target: String,
+        target_inverses: Vec<String>,
+    },
+}
+
+/// Run a deterministic static TBox self-consistency audit over stated edges in
+/// `graph`: checks `Relation::HasParent` acyclicity via iterative Tarjan SCC
+/// and `Relation::InverseOf` non-reflexivity and mutuality.
+pub fn audit_graph_consistency(graph: &OntologyGraph) -> Vec<GraphDefect> {
+    let mut defects = Vec::new();
+
+    // 1. InverseOf non-reflexivity and mutuality.
+    let mut inverses: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (from, edges) in &graph.outgoing {
+        for edge in edges {
+            if edge.relation == Relation::InverseOf {
+                inverses
+                    .entry(from.as_str())
+                    .or_default()
+                    .insert(edge.to.as_str());
+            }
+        }
+    }
+    for (&concept, targets) in &inverses {
+        for &target in targets {
+            if target == concept {
+                defects.push(GraphDefect::InverseOfSelf {
+                    concept: concept.to_string(),
+                });
+            } else {
+                let back = inverses.get(target);
+                if !back.is_some_and(|set| set.contains(concept)) {
+                    defects.push(GraphDefect::InverseNotMutual {
+                        concept: concept.to_string(),
+                        target: target.to_string(),
+                        target_inverses: back
+                            .map(|set| set.iter().map(|s| (*s).to_string()).collect())
+                            .unwrap_or_default(),
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. HasParent cycle localization via iterative Tarjan SCC (O(|V| + |E|)).
+    let mut parent_adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (from, edges) in &graph.outgoing {
+        for edge in edges {
+            if edge.relation == Relation::HasParent {
+                parent_adj
+                    .entry(from.as_str())
+                    .or_default()
+                    .push(edge.to.as_str());
+            }
+        }
+    }
+    for targets in parent_adj.values_mut() {
+        targets.sort_unstable();
+        targets.dedup();
+    }
+
+    let sccs = tarjan_sccs(&parent_adj);
+    for mut scc in sccs {
+        scc.sort_unstable();
+        if scc.len() == 1 {
+            let only = scc[0];
+            if parent_adj
+                .get(only)
+                .is_some_and(|targets| targets.contains(&only))
+            {
+                defects.push(GraphDefect::ParentCycle {
+                    path: vec![only.to_string()],
+                });
+            }
+            continue;
+        }
+        // Extract one canonical shortest cycle starting and ending at the
+        // lexicographically smallest node in this SCC.
+        let scc_set: HashSet<&str> = scc.iter().copied().collect();
+        let start = scc[0];
+        if let Some(cycle) = shortest_cycle_in_scc(start, &scc_set, &parent_adj) {
+            defects.push(GraphDefect::ParentCycle { path: cycle });
+        }
+    }
+
+    defects.sort();
+    defects.dedup();
+    defects
+}
+
+/// Iterative Tarjan SCC over a sorted adjacency map (avoids call-stack overflow
+/// on deep taxonomies).
+fn tarjan_sccs<'a>(adj: &BTreeMap<&'a str, Vec<&'a str>>) -> Vec<Vec<&'a str>> {
+    let mut index_map: HashMap<&'a str, usize> = HashMap::new();
+    let mut lowlink: HashMap<&'a str, usize> = HashMap::new();
+    let mut on_stack: HashSet<&'a str> = HashSet::new();
+    let mut stack: Vec<&'a str> = Vec::new();
+    let mut sccs: Vec<Vec<&'a str>> = Vec::new();
+    let mut next_index = 0usize;
+
+    for &root in adj.keys() {
+        if index_map.contains_key(root) {
+            continue;
+        }
+        index_map.insert(root, next_index);
+        lowlink.insert(root, next_index);
+        next_index += 1;
+        stack.push(root);
+        on_stack.insert(root);
+
+        let mut frames: Vec<(&'a str, usize)> = vec![(root, 0)];
+        while let Some(&(v, idx)) = frames.last() {
+            let neighbors = adj.get(v).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(&w) = neighbors.get(idx) {
+                if let Some(frame) = frames.last_mut() {
+                    frame.1 += 1;
+                }
+                if !index_map.contains_key(w) {
+                    index_map.insert(w, next_index);
+                    lowlink.insert(w, next_index);
+                    next_index += 1;
+                    stack.push(w);
+                    on_stack.insert(w);
+                    frames.push((w, 0));
+                } else if on_stack.contains(w) {
+                    let w_idx = index_map[w];
+                    if let Some(lv) = lowlink.get_mut(v) {
+                        *lv = (*lv).min(w_idx);
+                    }
+                }
+                continue;
+            }
+            frames.pop();
+            let lv = lowlink[v];
+            if let Some(&(parent, _)) = frames.last() {
+                if let Some(lp) = lowlink.get_mut(parent) {
+                    *lp = (*lp).min(lv);
+                }
+            }
+            if lv == index_map[v] {
+                let mut component = Vec::new();
+                while let Some(w) = stack.pop() {
+                    on_stack.remove(w);
+                    component.push(w);
+                    if w == v {
+                        break;
+                    }
+                }
+                sccs.push(component);
+            }
+        }
+    }
+    sccs
+}
+
+/// Shortest directed cycle from `start` back to `start` restricted to `scc`.
+fn shortest_cycle_in_scc<'a>(
+    start: &'a str,
+    scc: &HashSet<&'a str>,
+    adj: &BTreeMap<&'a str, Vec<&'a str>>,
+) -> Option<Vec<String>> {
+    let mut queue: VecDeque<&'a str> = VecDeque::new();
+    let mut prev: HashMap<&'a str, &'a str> = HashMap::new();
+    for &next in adj.get(start)? {
+        if !scc.contains(next) {
+            continue;
+        }
+        if next == start {
+            return Some(vec![start.to_string()]);
+        }
+        if prev.insert(next, start).is_none() {
+            queue.push_back(next);
+        }
+    }
+    while let Some(node) = queue.pop_front() {
+        let Some(neighbors) = adj.get(node) else {
+            continue;
+        };
+        for &next in neighbors {
+            if !scc.contains(next) {
+                continue;
+            }
+            if next == start {
+                let mut path = vec![node.to_string()];
+                let mut cursor = node;
+                while let Some(&p) = prev.get(cursor) {
+                    path.push(p.to_string());
+                    if p == start {
+                        break;
+                    }
+                    cursor = p;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            if prev.insert(next, node).is_none() {
+                queue.push_back(next);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,6 +644,101 @@ mod tests {
                 .traverse("schema:isPartOf", Some("net margin"), 2)
                 .status,
             TraversalStatus::NoSupportedPath
+        );
+    }
+
+    fn edge(from: &str, relation: Relation, to: &str) -> RelationEdge {
+        RelationEdge {
+            from: from.to_string(),
+            relation,
+            to: to.to_string(),
+            authority: "test".to_string(),
+        }
+    }
+
+    #[test]
+    fn tbox_audit_detects_parent_cycle_once_in_canonical_order() {
+        let forward = OntologyGraph::from_edges(vec![
+            edge("ex:B", Relation::HasParent, "ex:C"),
+            edge("ex:C", Relation::HasParent, "ex:A"),
+            edge("ex:A", Relation::HasParent, "ex:B"),
+        ]);
+        let reversed = OntologyGraph::from_edges(vec![
+            edge("ex:A", Relation::HasParent, "ex:B"),
+            edge("ex:C", Relation::HasParent, "ex:A"),
+            edge("ex:B", Relation::HasParent, "ex:C"),
+        ]);
+        let defects = audit_graph_consistency(&forward);
+        assert_eq!(
+            defects,
+            vec![GraphDefect::ParentCycle {
+                path: vec!["ex:A".into(), "ex:B".into(), "ex:C".into()],
+            }]
+        );
+        assert_eq!(defects, audit_graph_consistency(&reversed));
+    }
+
+    #[test]
+    fn tbox_audit_accepts_diamond_dag_without_cycles() {
+        let dag = OntologyGraph::from_edges(vec![
+            edge("ex:Leaf", Relation::HasParent, "ex:Left"),
+            edge("ex:Leaf", Relation::HasParent, "ex:Right"),
+            edge("ex:Left", Relation::HasParent, "ex:Root"),
+            edge("ex:Right", Relation::HasParent, "ex:Root"),
+        ]);
+        assert!(audit_graph_consistency(&dag).is_empty());
+    }
+
+    #[test]
+    fn tbox_audit_detects_self_inverse_and_non_mutual_inverse() {
+        let g = OntologyGraph::from_edges(vec![
+            edge("ex:sym", Relation::InverseOf, "ex:sym"),
+            edge("ex:p", Relation::InverseOf, "ex:q"),
+            edge("ex:q", Relation::InverseOf, "ex:r"),
+            edge("ex:goodA", Relation::InverseOf, "ex:goodB"),
+            edge("ex:goodB", Relation::InverseOf, "ex:goodA"),
+        ]);
+        let defects = audit_graph_consistency(&g);
+        assert_eq!(
+            defects,
+            vec![
+                GraphDefect::InverseOfSelf {
+                    concept: "ex:sym".into(),
+                },
+                GraphDefect::InverseNotMutual {
+                    concept: "ex:p".into(),
+                    target: "ex:q".into(),
+                    target_inverses: vec!["ex:r".into()],
+                },
+                GraphDefect::InverseNotMutual {
+                    concept: "ex:q".into(),
+                    target: "ex:r".into(),
+                    target_inverses: vec![],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn live_compiled_ontology_graph_has_zero_derived_defects() {
+        let defects = audit_graph_consistency(graph());
+        let derived_terms: HashSet<&str> =
+            derived::DERIVED_CONCEPTS.iter().map(|c| c.term).collect();
+        let derived_defects: Vec<&GraphDefect> = defects
+            .iter()
+            .filter(|d| match d {
+                GraphDefect::ParentCycle { path } => {
+                    path.iter().any(|n| derived_terms.contains(n.as_str()))
+                }
+                GraphDefect::InverseOfSelf { concept }
+                | GraphDefect::InverseNotMutual { concept, .. } => {
+                    derived_terms.contains(concept.as_str())
+                }
+            })
+            .collect();
+        assert!(
+            derived_defects.is_empty(),
+            "DERIVED_CONCEPTS must have zero TBox defects: {derived_defects:?}"
         );
     }
 }

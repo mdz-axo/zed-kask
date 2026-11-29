@@ -2649,6 +2649,42 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["digital signature", "distributed system", "software"],
         authority: "operator ruling 2026-11-28 (Batch 2 security & reference-model audit); Blossom BUD specifications (hzrd149/blossom, held in zk-ref-open)",
     },
+    DerivedConcept {
+        term: "bitemporal_database",
+        aliases: &["bitemporal", "bitemporal data", "bitemporal model"],
+        identity: "a temporal data model tracking two orthogonal clocks per fact — valid time (when the fact held in the modeled world) and transaction time (when the system recorded or superseded it)",
+        definition: "Jensen & Snodgrass, 'Temporal Data Management', IEEE TKDE 11(1):36–44 (1999), doi:10.1109/69.755613; Snodgrass, Developing Time-Oriented Database Applications in SQL (2000); ISO/IEC 9075:2011 (SQL:2011) via Kulkarni & Michels, ACM SIGMOD Record 41(3):34–43 (2012): separating valid time from transaction time allows a system to distinguish temporal succession in the world from epistemic corrections in the record without overwriting history. The nameable violation: treating a contiguous valid-time successor as a contradiction, or overwriting historical assertions in place.",
+        constituents: &["valid_time", "transaction_time", "interval_algebra"],
+        authority: "operator ruling 2026-11-29 (temporal & TBox reference-model plan, kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md); Jensen & Snodgrass (1999); Snodgrass (2000); Kulkarni & Michels (2012)",
+    },
+    DerivedConcept {
+        term: "valid_time",
+        aliases: &["world time", "application time", "effectivity"],
+        identity: "the half-open time period [valid_from, valid_to) during which a fact is true in the modeled reality, independent of when the database learned it",
+        definition: "Jensen & Snodgrass (1999), SQL:2011 APPLICATION TIME (Kulkarni & Michels, 2012), and Fowler's Effectivity pattern: each mutable-state assertion carries an optional half-open validity interval [valid_from, valid_to) where None denotes an unbounded endpoint. Touching intervals [a, b) and [b, c) represent succession (Allen's meets), not overlap.",
+        constituents: &["interval_algebra", "bitemporal_database"],
+        authority: "operator ruling 2026-11-29 (kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md); Jensen & Snodgrass (1999); ISO/IEC 9075:2011; Fowler Temporal Patterns",
+    },
+    DerivedConcept {
+        term: "transaction_time",
+        aliases: &["record time", "system time", "belief time"],
+        identity: "the append-only time period during which a fact is recorded as current in the database, from recorded_at/observed_at until invalidated_at or supersession",
+        definition: "Jensen & Snodgrass (1999) and SQL:2011 SYSTEM TIME (Kulkarni & Michels, 2012): transaction time is system-assigned and immutable, recording when the system came to hold or retract an assertion so historical belief states can be audited AS OF a past timestamp.",
+        constituents: &["bitemporal_database", "provenance"],
+        authority: "operator ruling 2026-11-29 (kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md); Jensen & Snodgrass (1999); ISO/IEC 9075:2011",
+    },
+    DerivedConcept {
+        term: "interval_algebra",
+        aliases: &[
+            "allen interval algebra",
+            "allen's interval algebra",
+            "temporal interval algebra",
+        ],
+        identity: "the 13 mutually exclusive qualitative relations between non-empty convex time intervals (before, meets, overlaps, finished-by, contains, starts, equals, and their inverses)",
+        definition: "James F. Allen, 'Maintaining Knowledge about Temporal Intervals', Communications of the ACM 26(11):832–843 (1983), doi:10.1145/182.358434: formalizes qualitative interval relations and composition. In half-open [from, to) coordinates, two non-empty intervals overlap iff max(from_a, from_b) < min(to_a, to_b); touching bounds [a, b) and [b, c) satisfy meets rather than overlaps. In zed-kask it grounds hkask-memory::temporal_conflicts::ValiditySpan::overlap.",
+        constituents: &["valid_time"],
+        authority: "operator ruling 2026-11-29 (kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md); Allen, CACM 26(11):832–843 (1983), doi:10.1145/182.358434",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase alphanumeric
 /// characters only, separators and case folded away.

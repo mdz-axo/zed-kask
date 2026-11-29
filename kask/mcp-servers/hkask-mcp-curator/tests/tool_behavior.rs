@@ -1982,6 +1982,102 @@ async fn memory_insert_collision_surfaces_the_contradiction_and_routes_to_resolu
     );
 }
 
+/// Disjoint half-open `[valid_from, valid_to)` intervals represent temporal
+/// succession (Allen's `meets` / `before`), not a contradiction; overlapping
+/// differing payloads are still refused and name the conflicting row.
+#[tokio::test]
+async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
+    let (server, memory) = make_server_with_embeddings();
+    let evidence_id = seed_h_mem(&memory, "curator:thread:t1", "turn", "evidence".to_string());
+
+    let first_raw = server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: "company:acme".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Alice",
+                "valid_from": "2024-01-01T00:00:00Z",
+                "valid_to": "2025-01-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id.clone(),
+            note: None,
+        }))
+        .await
+        .expect("first bounded fact inserts cleanly");
+    let first_id =
+        serde_json::from_str::<serde_json::Value>(&first_raw).unwrap()["content"]["h_mem_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+    // Contiguous successor [2025-01-01, None) meets [2024-01-01, 2025-01-01):
+    // succeeds without contradiction.
+    let second_raw = server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: "company:acme".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Bob",
+                "valid_from": "2025-01-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id.clone(),
+            note: None,
+        }))
+        .await
+        .expect("contiguous temporal successor must not be refused as contradiction");
+    let second_id =
+        serde_json::from_str::<serde_json::Value>(&second_raw).unwrap()["content"]["h_mem_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+    // Overlapping differing value [2024-06-01, 2024-12-01) clashes with first_id only.
+    let err = server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: "company:acme".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Carol",
+                "valid_from": "2024-06-01T00:00:00Z",
+                "valid_to": "2024-12-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id.clone(),
+            note: None,
+        }))
+        .await
+        .expect_err("overlapping differing value must be refused");
+    assert!(matches!(
+        err.kind,
+        hkask_types::McpErrorKind::FailedPrecondition
+    ));
+    assert!(err.message.contains(&first_id), "got: {err:?}");
+    assert!(!err.message.contains(&second_id), "got: {err:?}");
+
+    // Inverted/empty validity interval is refused as invalid argument.
+    let inverted = server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: "company:acme".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Dave",
+                "valid_from": "2025-01-01T00:00:00Z",
+                "valid_to": "2025-01-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id,
+            note: None,
+        }))
+        .await
+        .expect_err("empty/inverted validity span must be refused");
+    assert!(matches!(
+        inverted.kind,
+        hkask_types::McpErrorKind::InvalidArgument
+    ));
+}
+
 /// A same-value insert is a re-assertion, not a contradiction — it proceeds.
 /// The payload comparison strips the derived keys (`recall_text`, `_note`),
 /// so a re-assertion whose stored form gained a recall passage still matches.

@@ -28,6 +28,7 @@ pub mod lexical; // Rare-term inverted index — the lexical leg of hybrid retri
 pub mod memory_store; // Unified store (ontology-discriminated)
 pub mod recall_dedup;
 pub mod salience;
+pub mod temporal_conflicts; // Pure-Rust temporal interval overlap & sweep-line clash grouper
 #[cfg(feature = "test-fixture")]
 pub mod test_support;
 pub mod text_chunking; // Pure chunking helpers (no store access)
@@ -50,6 +51,9 @@ pub use federated_recall::{
 
 pub use memory_store::{
     MemoryStore, MemoryStoreError, is_canonical_entity_key, semantic_passage_for_h_mem,
+};
+pub use temporal_conflicts::{
+    ConflictGroup, TimedFact, ValiditySpan, canonical_json_hash, detect_temporal_clashes,
 };
 pub use text_chunking::strip_gutenberg_headers;
 pub use vector_math::cosine_distance;
