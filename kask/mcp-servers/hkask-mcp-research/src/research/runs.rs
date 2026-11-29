@@ -140,6 +140,10 @@ pub(crate) fn finish_research_run(
     else {
         return Ok(None);
     };
+    // S-08: a finished run is terminal — refuse re-finishing it.
+    if FINISH_STATUSES.contains(&from_status.as_str()) {
+        return Err(FinishRunError::AlreadyFinished(from_status));
+    }
     let has_server_recorded: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM run_sources WHERE run_id = ?1 \
@@ -195,6 +199,8 @@ pub(crate) enum FinishRunError {
         "status '{0}' requires at least one server-recorded source — finish as blocked or failed instead"
     )]
     RequiresServerSource(String),
+    #[error("research run is already finished with status '{0}'")]
+    AlreadyFinished(String),
     #[error("research run store failure: {0}")]
     Db(#[from] anyhow::Error),
 }

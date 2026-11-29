@@ -95,31 +95,6 @@ impl ExaProvider {
         }
     }
 
-    /// The lightweight liveness probe both trait `health` methods share: a
-    /// minimal search request is healthy on any non-5xx response — 401/403
-    /// means the key is invalid (unhealthy), 429 means the service is alive
-    /// but rate-limited (healthy).
-    async fn health_probe(&self) -> Result<(), WebError> {
-        let payload = serde_json::json!({ "query": "test", "numResults": 1 });
-        let resp = self
-            .client
-            .post(format!("{EXA_API_BASE}/search"))
-            .header("x-api-key", &self.api_key)
-            .header("Content-Type", "application/json")
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| WebError::ProviderUnavailable(format!("Exa health check failed: {e}")))?;
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "Exa health check returned {status}"
-            )))
-        }
-    }
-
     pub async fn find_similar(
         &self,
         url: &str,
@@ -160,10 +135,6 @@ impl WebSearchProvider for ExaProvider {
         }
         let parsed = self.exa_post("search", "/search", payload).await?;
         Ok(Self::parse_search_results(&parsed))
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        self.health_probe().await
     }
 }
 

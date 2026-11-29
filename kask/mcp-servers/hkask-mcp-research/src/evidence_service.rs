@@ -122,7 +122,7 @@ pub(crate) fn sensitivity_json(sensitivity: &SensitivityStatus) -> serde_json::V
 }
 
 impl ResearchServer {
-    /// Append server-observed records to a run's ledger (the non-repudiation path).
+    /// Append server-observed records to a run's ledger (the server-recorded path).
     pub(crate) async fn append_run_ledger(
         &self,
         run_id: &str,

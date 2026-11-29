@@ -103,10 +103,6 @@ pub(crate) fn build_provider_pool(
             key.clone(),
             SerpEngine::Scholar,
         )?));
-        search_providers.push(Box::new(SerapiProvider::with_engine(
-            key.clone(),
-            SerpEngine::Books,
-        )?));
     }
     if let Some(ref exa) = exa_provider {
         search_providers.push(Box::new(exa.clone()));

@@ -395,27 +395,6 @@ impl WebExtractProvider for RawFetchProvider {
             ))),
         }
     }
-
-    async fn health(&self) -> Result<(), WebError> {
-        // Task 1: Liveness check — fetch example.com
-        let resp = self
-            .client
-            .get("https://example.com")
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-            .map_err(|e| {
-                WebError::ProviderUnavailable(format!("RawFetch health check failed: {e}"))
-            })?;
-        if resp.status().is_success() {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "RawFetch health check returned {}",
-                resp.status()
-            )))
-        }
-    }
 }
 
 pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
@@ -880,8 +859,8 @@ mod tests {
     /// reachable." [P4]
     #[test]
     fn redirect_decision_bounds_cycles_and_forbidden_targets() {
-        let public = reqwest::Url::parse("http://203.0.113.7/page").expect("public target");
-        let second = reqwest::Url::parse("http://203.0.113.8/page").expect("public target");
+        let public = reqwest::Url::parse("https://example.com/page").expect("public target");
+        let second = reqwest::Url::parse("https://example.org/page").expect("public target");
 
         // Permitted hop within the bound is followed.
         assert!(check_redirect_target(&public, &[]).is_ok());
@@ -890,7 +869,7 @@ mod tests {
         // Hop bound: a chain already MAX_REDIRECTS long is refused.
         let full_chain: Vec<reqwest::Url> = (0..MAX_REDIRECTS)
             .map(|index| {
-                reqwest::Url::parse(&format!("http://203.0.113.{index}/page"))
+                reqwest::Url::parse(&format!("https://hop-{index}.example.com/page"))
                     .expect("chain target")
             })
             .collect();
@@ -901,11 +880,12 @@ mod tests {
         let cycle = check_redirect_target(&public, &[second, public.clone()]).unwrap_err();
         assert!(cycle.to_string().contains("redirect loop"), "{cycle}");
 
-        // Forbidden literals are refused regardless of chain depth.
+        // Forbidden literals (including RFC 5737 TEST-NET-3 documentation space) are refused regardless of chain depth.
         for forbidden in [
             "http://127.0.0.1:9/x",
             "http://169.254.169.254/latest/",
             "http://0.0.0.0/",
+            "http://203.0.113.7/page",
             "http://[::1]/",
             "http://[64:ff9b::7f00:1]/",
         ] {
@@ -920,14 +900,14 @@ mod tests {
         // Scheme and credential redirects are refused too.
         assert!(
             check_redirect_target(
-                &reqwest::Url::parse("ftp://203.0.113.7/x").expect("scheme target"),
+                &reqwest::Url::parse("ftp://example.com/x").expect("scheme target"),
                 &[]
             )
             .is_err()
         );
         assert!(
             check_redirect_target(
-                &reqwest::Url::parse("http://user:pass@203.0.113.7/x").expect("cred target"),
+                &reqwest::Url::parse("https://user:pass@example.com/x").expect("cred target"),
                 &[]
             )
             .is_err()

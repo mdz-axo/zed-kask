@@ -43,7 +43,14 @@ impl WebSearchProvider for SemanticScholarProvider {
         "semantic_scholar"
     }
     fn capabilities(&self) -> Vec<SearchCapability> {
-        vec![SearchCapability::Semantic, SearchCapability::Keyword]
+        vec![SearchCapability::Keyword]
+    }
+    /// R-08: skip keyless Semantic Scholar during fused/quick/intent searches
+    /// (avoids ~3s 429s on every compound call); still reachable via explicit
+    /// `provider="semantic_scholar"` or whenever `HKASK_SEMANTIC_SCHOLAR_API_KEY`
+    /// is configured.
+    fn explicit_only(&self) -> bool {
+        self.api_key.is_none()
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
@@ -205,27 +212,5 @@ impl WebSearchProvider for SemanticScholarProvider {
             results,
             ..Default::default()
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        // Quick liveness check with a minimal query
-        let mut request = self
-            .client
-            .get(format!("{SEMANTIC_SCHOLAR_API_BASE}/paper/search"))
-            .query(&[("query", "test"), ("limit", "1")]);
-        if let Some(ref key) = self.api_key {
-            request = request.header("x-api-key", key);
-        }
-        let resp = request.send().await.map_err(|e| {
-            WebError::ProviderUnavailable(format!("Semantic Scholar health check failed: {e}"))
-        })?;
-        if resp.status().is_success() || resp.status().as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "Semantic Scholar health check returned {}",
-                resp.status()
-            )))
-        }
     }
 }

@@ -43,7 +43,7 @@ pub(crate) use ranking::{RerankOutcome, heuristic_order, llm_rerank, rrf_score};
 pub use rate_limiter::RateLimiter;
 pub(crate) use validation::{
     COMPOUND_PROVIDER_TIMEOUT_SECS, normalize_closed_vocab, parse_closed_vocab,
-    parse_closed_vocab_const, sanitize_health_error,
+    parse_closed_vocab_const,
 };
 
 // ── Provider profiles (metacognitive lookup table) ──
@@ -315,8 +315,8 @@ pub struct SearchRequest {
     pub intent: Option<String>,
     /// Explicit provider override: "tavily", "brave", "exa", "firecrawl",
     /// "serpapi", and the free scholarly providers "openalex", "arxiv",
-    /// "semantic_scholar". "google_scholar" and "google_books" (SerpAPI key)
-    /// run only when named here. When set, only that provider is queried — no fusion, no
+    /// "semantic_scholar". "google_scholar" (SerpAPI key)
+    /// runs only when named here. When set, only that provider is queried — no fusion, no
     /// fallback. When `None` with an `intent`, the top-recommended provider
     /// is queried; with neither, the `strategy` field selects providers
     /// (quick = best-scored single keyword provider under the live-merged
@@ -326,7 +326,7 @@ pub struct SearchRequest {
     pub provider: Option<String>,
     /// Optional research-run identifier (from `begin_research_run`): when
     /// set, the returned results are appended to that run's ledger with
-    /// `recorded_by='server'` — the non-repudiation path. A run-scoped
+    /// `recorded_by='server'` — the server-recorded path. A run-scoped
     /// search bypasses the response-cache read so the ledger records what
     /// THIS request returned; a ledger write failure is surfaced in the
     /// output as a `run_ledger` note, never swallowed.

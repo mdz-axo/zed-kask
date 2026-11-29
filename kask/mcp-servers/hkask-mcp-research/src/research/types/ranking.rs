@@ -186,11 +186,14 @@ fn parse_fuzzy_date(s: &str) -> f64 {
 ///   the same on every call: fused results arrive in hash-map order.
 pub(crate) fn heuristic_order(results: &mut [RankedResult], fused: bool) {
     for result in results.iter_mut() {
+        // R-18: scale similarity and preview bonuses below one RRF rank step
+        // (1/61 - 1/62 ≈ 0.00026) so they act as tie-breakers without letting
+        // a lower-ranked snippet bury a higher-ranked arXiv/OpenAlex paper.
         if let Some(score) = result.semantic_score {
-            result.rrf_score += score * 0.05;
+            result.rrf_score += score * 0.0001;
         }
         if result.content_preview.is_some() {
-            result.rrf_score += 0.05;
+            result.rrf_score += 0.0001;
         }
     }
     if fused {

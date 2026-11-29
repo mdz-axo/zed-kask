@@ -78,25 +78,4 @@ impl WebSearchProvider for BraveProvider {
             ..Default::default()
         })
     }
-
-    async fn health(&self) -> Result<(), WebError> {
-        let resp = self
-            .client
-            .get(format!("{BRAVE_API_BASE}/web/search"))
-            .header("X-Subscription-Token", &self.api_key)
-            .query(&[("q", "test"), ("count", "1")])
-            .send()
-            .await
-            .map_err(|e| {
-                WebError::ProviderUnavailable(format!("Brave health check failed: {e}"))
-            })?;
-        if resp.status().is_success() || resp.status().as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "Brave health check returned {}",
-                resp.status()
-            )))
-        }
-    }
 }

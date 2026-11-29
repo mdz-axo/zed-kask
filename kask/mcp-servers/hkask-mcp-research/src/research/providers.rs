@@ -130,7 +130,6 @@ pub(crate) trait WebSearchProvider: Send + Sync {
         COMPOUND_PROVIDER_TIMEOUT_SECS
     }
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError>;
-    async fn health(&self) -> Result<(), WebError>;
 }
 
 /// Validate a URL for SSRF safety before making outbound requests.
@@ -287,9 +286,7 @@ pub(crate) fn known_provider_kind(kind: &str) -> KnownProviderKind {
         "brave" => KnownProviderKind::Credential("HKASK_BRAVE_API_KEY"),
         "exa" => KnownProviderKind::Credential("HKASK_EXA_API_KEY"),
         "firecrawl" => KnownProviderKind::Credential("HKASK_FIRECRAWL_API_KEY"),
-        "serpapi" | "google_scholar" | "google_books" => {
-            KnownProviderKind::Credential("HKASK_SERPAPI_API_KEY")
-        }
+        "serpapi" | "google_scholar" => KnownProviderKind::Credential("HKASK_SERPAPI_API_KEY"),
         "openalex" | "arxiv" | "semantic_scholar" => KnownProviderKind::Free,
         _ => KnownProviderKind::Unknown,
     }
@@ -352,7 +349,6 @@ pub(crate) trait WebExtractProvider: Send + Sync {
     fn kind(&self) -> &str;
     async fn extract(&self, url: &str, opts: &ExtractOptions)
     -> Result<ExtractedContent, WebError>;
-    async fn health(&self) -> Result<(), WebError>;
 }
 
 /// The extract chain order for a URL. PDF URLs get the local deterministic
@@ -546,7 +542,7 @@ impl ProviderPool {
                     KnownProviderKind::Unknown => WebError::BadArgs(format!(
                         "Unknown provider '{kind}'. Registered providers: {registered}. \
                          Other recognized names (each needs an API key): tavily, brave, \
-                         exa, firecrawl, serpapi, google_scholar, google_books."
+                         exa, firecrawl, serpapi, google_scholar."
                     )),
                 }
             })?;
@@ -1020,9 +1016,7 @@ impl ProviderPool {
                         let cap_match = match intent {
                             "news" => caps.contains(&SearchCapability::News),
                             "freshness" => caps.contains(&SearchCapability::Freshness),
-                            "semantic" | "academic" | "research" => {
-                                caps.contains(&SearchCapability::Semantic)
-                            }
+                            "semantic" => caps.contains(&SearchCapability::Semantic),
                             "transcript" => caps.contains(&SearchCapability::Transcript),
                             _ => false,
                         };
@@ -1105,33 +1099,41 @@ impl ProviderPool {
         kinds.join(",")
     }
 
+    /// R-13: free local health check — reports registered providers and their
+    /// circuit-breaker state without firing paid search/extract requests.
     pub async fn health_check_all(&self) -> Vec<ProviderHealthEntry> {
         let mut entries = Vec::new();
-        macro_rules! health_them {
-            ($surface:expr, $provs:expr) => {
-                for p in $provs {
-                    let k = p.kind().to_string();
-                    let r = p.health().await;
-                    entries.push(health_entry(k, $surface, r));
-                }
-            };
+        let breaker_reason = |kind: &str| self.breakers.lock().ok().and_then(|reg| reg.check(kind));
+        for p in &self.search_providers {
+            let k = p.kind().to_string();
+            let err = breaker_reason(&k);
+            entries.push(ProviderHealthEntry {
+                kind: k,
+                surface: "search".to_string(),
+                healthy: err.is_none(),
+                error: err,
+            });
         }
-        health_them!("search", &self.search_providers);
-        health_them!("extract", &self.extract_providers);
-        if let Some(ref exa) = self.exa {
-            let r = WebSearchProvider::health(exa).await;
-            entries.push(health_entry("exa-similar".into(), "find_similar", r));
+        for p in &self.extract_providers {
+            let k = p.kind().to_string();
+            let err = breaker_reason(&k);
+            entries.push(ProviderHealthEntry {
+                kind: k,
+                surface: "extract".to_string(),
+                healthy: err.is_none(),
+                error: err,
+            });
+        }
+        if self.exa.is_some() {
+            let err = breaker_reason("exa");
+            entries.push(ProviderHealthEntry {
+                kind: "exa-similar".to_string(),
+                surface: "find_similar".to_string(),
+                healthy: err.is_none(),
+                error: err,
+            });
         }
         entries
-    }
-}
-
-fn health_entry(kind: String, surface: &str, result: Result<(), WebError>) -> ProviderHealthEntry {
-    ProviderHealthEntry {
-        kind,
-        surface: surface.to_string(),
-        healthy: result.is_ok(),
-        error: result.err().map(|e| sanitize_health_error(&e.to_string())),
     }
 }
 
@@ -1290,8 +1292,17 @@ impl WebSearchPort for ProviderPool {
             let extracted = futures_util::future::join_all(futures).await;
             for (url, content) in extracted.into_iter().flatten() {
                 if let Some(r) = compound.results.iter_mut().find(|r| r.url == url) {
-                    let preview: String = content.chars().take(500).collect();
-                    r.content_preview = Some(preview);
+                    // R-07: keep whichever preview is longer (never shrink a
+                    // longer search-engine preview down to 500 chars).
+                    let extracted_preview: String = content.chars().take(500).collect();
+                    let existing_len = r
+                        .content_preview
+                        .as_deref()
+                        .map(|p| p.chars().count())
+                        .unwrap_or(0);
+                    if extracted_preview.chars().count() > existing_len {
+                        r.content_preview = Some(extracted_preview);
+                    }
                 }
             }
         }
@@ -1383,9 +1394,6 @@ mod tests {
         async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
             Err(WebError::NoProvider)
         }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
-        }
     }
 
     /// Extract-surface stub — same fixed kind, for the pool-surface pin.
@@ -1404,9 +1412,6 @@ mod tests {
             _opts: &ExtractOptions,
         ) -> Result<ExtractedContent, WebError> {
             Err(WebError::NoProvider)
-        }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
         }
     }
 
@@ -1463,9 +1468,6 @@ mod tests {
         async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Err(WebError::RateLimited("test throttle".to_string()))
-        }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
         }
     }
 
@@ -1756,9 +1758,6 @@ mod tests {
             _opts: &ExtractOptions,
         ) -> Result<ExtractedContent, WebError> {
             Err(WebError::ProviderError(self.message.to_string()))
-        }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
         }
     }
 
@@ -2192,9 +2191,6 @@ mod tests {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(ProviderSearchOutput::default())
         }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
-        }
     }
 
     /// expect: fused and quick searches never call an explicit-only provider
@@ -2407,9 +2403,6 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 Ok(ProviderSearchOutput::default())
             }
-            async fn health(&self) -> Result<(), WebError> {
-                Ok(())
-            }
         }
 
         let warns = std::sync::Arc::new(AtomicUsize::new(0));
@@ -2461,9 +2454,6 @@ mod tests {
                     ..Default::default()
                 })
             }
-            async fn health(&self) -> Result<(), WebError> {
-                Ok(())
-            }
         }
 
         struct RecordingExtractor {
@@ -2491,9 +2481,6 @@ mod tests {
                     format: "markdown".to_string(),
                     metadata: None,
                 })
-            }
-            async fn health(&self) -> Result<(), WebError> {
-                Ok(())
             }
         }
 

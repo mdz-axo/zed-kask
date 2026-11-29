@@ -39,35 +39,6 @@ impl TavilyProvider {
         }
         Ok(body)
     }
-
-    /// The lightweight liveness check both trait `health` methods delegate
-    /// to: a minimal search request, where 401/403 means the key is invalid
-    /// and 429 means the service is alive but rate-limited (healthy).
-    async fn health_check(&self) -> Result<(), WebError> {
-        let payload = serde_json::json!({
-            "api_key": self.api_key,
-            "query": "test",
-            "max_results": 1,
-        });
-        let resp = self
-            .client
-            .post(format!("{TAVILY_API_BASE}/search"))
-            .header("Content-Type", "application/json")
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| {
-                WebError::ProviderUnavailable(format!("Tavily health check failed: {e}"))
-            })?;
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "Tavily health check returned {status}"
-            )))
-        }
-    }
 }
 #[async_trait]
 impl WebSearchProvider for TavilyProvider {
@@ -75,7 +46,7 @@ impl WebSearchProvider for TavilyProvider {
         "tavily"
     }
     fn capabilities(&self) -> Vec<SearchCapability> {
-        vec![SearchCapability::Keyword, SearchCapability::Semantic]
+        vec![SearchCapability::Keyword]
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
@@ -138,12 +109,5 @@ impl WebSearchProvider for TavilyProvider {
             content_previews,
             ..Default::default()
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        // Lightweight liveness check: a minimal search request where 401/403
-        // means the key is invalid and 429 means the service is alive but
-        // rate-limited (healthy).
-        self.health_check().await
     }
 }

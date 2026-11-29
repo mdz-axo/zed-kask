@@ -111,7 +111,7 @@ impl WebSearchProvider for ArxivProvider {
         "arxiv"
     }
     fn capabilities(&self) -> Vec<SearchCapability> {
-        vec![SearchCapability::Keyword, SearchCapability::Semantic]
+        vec![SearchCapability::Keyword]
     }
     /// arXiv overrides the flat pool budget: see `ARXIV_COMPOUND_TIMEOUT_SECS`.
     fn compound_timeout_secs(&self) -> u64 {
@@ -166,30 +166,6 @@ impl WebSearchProvider for ArxivProvider {
             results,
             ..Default::default()
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        self.pacer
-            .wait_turn(Duration::from_secs(ARXIV_MAX_PACER_WAIT_SECS))
-            .await?;
-        let resp = self
-            .client
-            .get(&self.endpoint)
-            .query(&[("search_query", "all:test"), ("max_results", "1")])
-            .send()
-            .await
-            .map_err(|e| {
-                WebError::ProviderUnavailable(format!("arXiv health check failed: {e}"))
-            })?;
-        if resp.status().is_success() || resp.status().as_u16() == 503 {
-            // 503 is arXiv's "busy" response — still alive
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "arXiv health check returned {}",
-                resp.status()
-            )))
-        }
     }
 }
 
@@ -482,29 +458,5 @@ mod tests {
         assert!(desc.contains("Jane Doe"), "{desc}");
         assert!(!desc.contains("Trailing Feed Author"), "{desc}");
         assert!(desc.contains("A < B &amp; C"), "{desc}");
-    }
-
-    /// expect: health() hits `self.endpoint` (not a hardcoded URL) and treats
-    /// 200 and 503 as healthy while failing on 500.
-    #[tokio::test]
-    async fn health_uses_configured_endpoint_and_maps_status() {
-        let ok_resp =
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec();
-        let (base_ok, _) = crate::test_support::http_fixture_capturing_requests(ok_resp).await;
-        let mut provider = ArxivProvider::new().expect("provider");
-        provider.endpoint = format!("{base_ok}/api/query");
-        provider.health().await.expect("200 is healthy");
-
-        let err_resp =
-            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\nerr"
-                .to_vec();
-        let (base_err, _) = crate::test_support::http_fixture_capturing_requests(err_resp).await;
-        let mut provider_err = ArxivProvider::new().expect("provider");
-        provider_err.endpoint = format!("{base_err}/api/query");
-        let err = provider_err
-            .health()
-            .await
-            .expect_err("500 must fail health");
-        assert!(matches!(err, WebError::ProviderUnavailable(_)));
     }
 }

@@ -233,9 +233,9 @@ impl ResearchServer {
          failures) — skipped providers appear in providers_skipped (not \
          providers_failed; no request was made to a skipped provider, and the \
          breaker's cooldown is 60s). \
-         The google_scholar and google_books engines need operator-qualified \
+         The google_scholar engine needs operator-qualified \
          queries for exact-title lookups (e.g. intitle:\"The Logic of Scientific \
-         Discovery\") — plain titles return generic web noise; their results do \
+         Discovery\") — plain titles return generic web noise; its results do \
          not expose Google Books view status (full view vs preview). For an \
          exact-title paper lookup, prefer resolve_paper's `title` mode.")]
     pub async fn web_search(
@@ -369,7 +369,11 @@ impl ResearchServer {
                     "search provider returned results outside the requested domain boundary"
                 );
             }
-            compound.results.truncate(num_results as usize);
+            // R-06: for Deep search, rerank the wider candidate pool BEFORE
+            // truncating to num_results; other strategies truncate here.
+            if strat != SearchStrategy::Deep {
+                compound.results.truncate(num_results as usize);
+            }
 
             // Deep strategy rerank stage: ONE templated rerank call
             // carrying all candidates as documents, routed through the
@@ -478,6 +482,10 @@ impl ResearchServer {
                 None
             };
 
+            if strat == SearchStrategy::Deep {
+                compound.results.truncate(num_results as usize);
+            }
+
             // Surface which provider was actually used when a single
             // provider was selected (explicit override, intent-driven pick,
             // or quick strategy).
@@ -554,7 +562,7 @@ impl ResearchServer {
                 self.cache.insert(ckey, output.clone()).await;
             }
 
-            // Server-side ledger append (the non-repudiation path): record
+            // Server-side ledger append (server-recorded path): record
             // what this tool actually returned under the run. Best-effort —
             // the outcome is surfaced as a run_ledger note, never swallowed.
             let mut output = output;
@@ -563,6 +571,11 @@ impl ResearchServer {
                     .results
                     .iter()
                     .map(|result| {
+                        // R-14: record every provider that returned the result
+                        // so Brave attribution is preserved even when another
+                        // provider appears first.
+                        let providers =
+                            (!result.providers.is_empty()).then(|| result.providers.join(","));
                         run_source_record(
                             &result.url,
                             &result.title,
@@ -570,7 +583,7 @@ impl ResearchServer {
                             result.source.as_deref(),
                             result.content_preview.as_deref(),
                             result.description.as_deref(),
-                            result.providers.first().cloned(),
+                            providers,
                         )
                     })
                     .collect();
@@ -1024,7 +1037,8 @@ impl ResearchServer {
                     Err(McpToolError::invalid_argument(error.to_string()))
                 }
                 Ok(Ok(Err(
-                    error @ crate::research::runs::FinishRunError::RequiresServerSource(_),
+                    error @ (crate::research::runs::FinishRunError::RequiresServerSource(_)
+                    | crate::research::runs::FinishRunError::AlreadyFinished(_)),
                 ))) => Err(McpToolError::failed_precondition(error.to_string())),
                 Ok(Ok(Err(crate::research::runs::FinishRunError::Db(error)))) => {
                     Err(map_db_error(error))
@@ -1921,9 +1935,6 @@ mod search_order_tests {
                 ..Default::default()
             })
         }
-        async fn health(&self) -> Result<(), WebError> {
-            Ok(())
-        }
     }
 
     fn server(providers: Vec<Box<dyn WebSearchProvider>>) -> ResearchServer {
@@ -2201,9 +2212,6 @@ mod search_order_tests {
                     content_previews,
                     ..Default::default()
                 })
-            }
-            async fn health(&self) -> Result<(), WebError> {
-                Ok(())
             }
         }
 

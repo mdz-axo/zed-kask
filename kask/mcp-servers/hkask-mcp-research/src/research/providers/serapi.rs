@@ -23,7 +23,6 @@ pub(crate) struct SerapiProvider {
 pub(crate) enum SerpEngine {
     Google,
     Scholar,
-    Books,
 }
 
 impl SerapiProvider {
@@ -63,10 +62,6 @@ impl SerapiProvider {
                 params
             }
             SerpEngine::Scholar => vec![("engine", "google_scholar".to_string())],
-            SerpEngine::Books => vec![
-                ("engine", "google".to_string()),
-                ("as_sitesearch", "books.google.com".to_string()),
-            ],
         }
     }
 
@@ -108,11 +103,6 @@ impl SerapiProvider {
                     .map(|s| s.to_string());
                 (description, source, None)
             }
-            SerpEngine::Books => (
-                snippet,
-                Some("google_books".to_string()),
-                item["date"].as_str().map(|s| s.to_string()),
-            ),
         };
         Some(SearchResult {
             title,
@@ -274,7 +264,6 @@ impl WebSearchProvider for SerapiProvider {
         match self.engine {
             SerpEngine::Google => "serpapi",
             SerpEngine::Scholar => "google_scholar",
-            SerpEngine::Books => "google_books",
         }
     }
     fn capabilities(&self) -> Vec<SearchCapability> {
@@ -285,7 +274,7 @@ impl WebSearchProvider for SerapiProvider {
                 SearchCapability::Freshness,
                 SearchCapability::Transcript,
             ],
-            SerpEngine::Scholar | SerpEngine::Books => vec![SearchCapability::Semantic],
+            SerpEngine::Scholar => vec![SearchCapability::Keyword],
         }
     }
     fn explicit_only(&self) -> bool {
@@ -305,7 +294,7 @@ impl WebSearchProvider for SerapiProvider {
         // SerpAPI's Google Scholar engine caps `num` at 20.
         let num = match self.engine {
             SerpEngine::Scholar => query.num_results.min(20),
-            SerpEngine::Google | SerpEngine::Books => query.num_results,
+            SerpEngine::Google => query.num_results,
         };
         let mut params: Vec<(&str, String)> = vec![
             ("q", self.query_text(query)),
@@ -384,38 +373,6 @@ impl WebSearchProvider for SerapiProvider {
             ..Default::default()
         })
     }
-
-    async fn health(&self) -> Result<(), WebError> {
-        // Lightweight liveness check: send a minimal Google search request.
-        // A 429 means the service is alive but rate-limited (healthy).
-        let params: Vec<(&str, String)> = vec![
-            ("q", "test".to_string()),
-            ("api_key", self.api_key.clone()),
-            ("engine", "google".to_string()),
-            ("num", "1".to_string()),
-            ("output", "json".to_string()),
-        ];
-        let resp = self
-            .client
-            .get(self.base)
-            .query(&params)
-            .send()
-            .await
-            .map_err(|e| {
-                WebError::ProviderUnavailable(format!(
-                    "SerpAPI health check failed: {}",
-                    e.without_url()
-                ))
-            })?;
-        let status = resp.status();
-        if status.is_success() || status.as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "SerpAPI health check returned {status}"
-            )))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -444,7 +401,7 @@ mod tests {
     #[tokio::test]
     async fn transport_error_does_not_leak_api_key() -> Result<(), WebError> {
         let mut provider =
-            SerapiProvider::with_engine("secret-serp-key-123".to_string(), SerpEngine::Books)?;
+            SerapiProvider::with_engine("secret-serp-key-123".to_string(), SerpEngine::Scholar)?;
         provider.base = "http://127.0.0.1:9/search";
         let Err(error) = provider.search(&query(&[])).await else {
             panic!("closed port must fail");
@@ -471,13 +428,6 @@ mod tests {
         assert_eq!(
             provider(SerpEngine::Scholar)?.engine_params(&q),
             vec![("engine", "google_scholar".to_string())]
-        );
-        assert_eq!(
-            provider(SerpEngine::Books)?.engine_params(&q),
-            vec![
-                ("engine", "google".to_string()),
-                ("as_sitesearch", "books.google.com".to_string())
-            ]
         );
         Ok(())
     }
@@ -510,14 +460,13 @@ mod tests {
     fn specialty_engines_are_explicit_only_kinds() -> Result<(), WebError> {
         let google = provider(SerpEngine::Google)?;
         let scholar = provider(SerpEngine::Scholar)?;
-        let books = provider(SerpEngine::Books)?;
         assert_eq!(
-            (google.kind(), scholar.kind(), books.kind()),
-            ("serpapi", "google_scholar", "google_books")
+            (google.kind(), scholar.kind()),
+            ("serpapi", "google_scholar")
         );
         assert!(!google.explicit_only());
-        assert!(scholar.explicit_only() && books.explicit_only());
-        assert!(!scholar.capabilities().contains(&SearchCapability::Keyword));
+        assert!(scholar.explicit_only());
+        assert!(!scholar.capabilities().contains(&SearchCapability::Semantic));
         Ok(())
     }
 
@@ -548,12 +497,6 @@ mod tests {
                 .organic_result(&json!({"title": "Circular statistics in biology."}))
                 .is_none()
         );
-        let books = provider(SerpEngine::Books)?;
-        let book = books
-            .organic_result(&json!({"title": "Hidden Champions", "link": "https://books.google.com/books?id=x", "date": "2009"}))
-            .ok_or(WebError::NoProvider)?;
-        assert_eq!(book.source.as_deref(), Some("google_books"));
-        assert_eq!(book.published.as_deref(), Some("2009"));
         Ok(())
     }
 

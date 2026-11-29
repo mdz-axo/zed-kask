@@ -274,7 +274,7 @@ impl WebSearchProvider for OpenAlexProvider {
     }
 
     fn capabilities(&self) -> Vec<SearchCapability> {
-        vec![SearchCapability::Semantic, SearchCapability::Keyword]
+        vec![SearchCapability::Keyword]
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
@@ -302,26 +302,6 @@ impl WebSearchProvider for OpenAlexProvider {
             results: parse_openalex_works(&body),
             ..Default::default()
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        let response = self
-            .client
-            .get(format!("{}/works", self.base))
-            .query(&[("search", "test"), ("per_page", "1")])
-            .send()
-            .await
-            .map_err(|error| {
-                WebError::ProviderUnavailable(format!("OpenAlex health check failed: {error}"))
-            })?;
-        if response.status().is_success() || response.status().as_u16() == 429 {
-            Ok(())
-        } else {
-            Err(WebError::ProviderUnavailable(format!(
-                "OpenAlex health check returned {}",
-                response.status()
-            )))
-        }
     }
 }
 

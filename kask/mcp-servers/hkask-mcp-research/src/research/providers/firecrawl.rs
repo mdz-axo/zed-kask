@@ -123,7 +123,7 @@ impl WebSearchProvider for FirecrawlProvider {
         "firecrawl"
     }
     fn capabilities(&self) -> Vec<SearchCapability> {
-        vec![SearchCapability::Keyword, SearchCapability::Semantic]
+        vec![SearchCapability::Keyword]
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
@@ -168,13 +168,6 @@ impl WebSearchProvider for FirecrawlProvider {
             results,
             ..Default::default()
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        if self.api_key.is_none() {
-            return Err(WebError::NoProvider);
-        }
-        Ok(())
     }
 }
 #[async_trait]
@@ -233,13 +226,6 @@ impl WebExtractProvider for FirecrawlProvider {
             format: opts.format.clone(),
             metadata,
         })
-    }
-
-    async fn health(&self) -> Result<(), WebError> {
-        if self.api_key.is_none() {
-            return Err(WebError::NoProvider);
-        }
-        Ok(())
     }
 }
 
