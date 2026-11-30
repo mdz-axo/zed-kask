@@ -404,7 +404,7 @@ pub(crate) struct TaskMoveResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct TaskAssignRequest {
+pub struct TaskAssignRequest {
     pub task_id: String,
 }
 
@@ -465,7 +465,7 @@ pub(crate) struct TaskCommentsSinceResponse {
 // ── Deliverables ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct TaskAddDeliverableRequest {
+pub struct TaskAddDeliverableRequest {
     pub task_id: String,
     /// File path or URL pointing to work output.
     pub path: String,
@@ -480,7 +480,7 @@ pub(crate) struct TaskAddDeliverableResponse {
 // ── Reopen ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct TaskReopenRequest {
+pub struct TaskReopenRequest {
     pub task_id: String,
 }
 
@@ -558,7 +558,7 @@ pub(crate) struct TaskKataRecordResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct TaskKataPromptRequest {
+pub struct TaskKataPromptRequest {
     pub task_id: String,
     /// Which kata to generate: "coaching" (5-question Coaching Kata
     /// dialogue), "improvement" (Improvement Kata PDCA cycle), or
@@ -634,7 +634,7 @@ pub(crate) struct TaskDeleteResponse {
 // ── Task unassign ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub(crate) struct TaskUnassignRequest {
+pub struct TaskUnassignRequest {
     pub task_id: String,
 }
 

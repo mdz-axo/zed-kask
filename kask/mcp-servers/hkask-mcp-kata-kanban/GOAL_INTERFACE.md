@@ -34,7 +34,7 @@ migration, archive, or compatibility subsystem.
 schema-3 goal rows (written under the pre-removal schema-3 shape; census 10
 obsolete / 0 current) and all
 ten `curator:goal:` recall projections were removed by the env-gated one-time
-reset (`tests/obsolete_goal_reset.rs`). The activation goal
+reset (later retired from the test suite once the migration was closed). The activation goal
 3e024639-c477-4d65-8006-25c845f7801f (human closure accomplished_achieved
 2026-10-21, one completed independent assessment) was among them; its frozen
 specification is preserved in the reset commit message, and re-declaration is
