@@ -3,7 +3,7 @@
 # carried `shipped: false` (a name that never shipped needs no retirement
 # sweep entry) or shipped in a payload (which requires one).
 set -euo pipefail
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+repo_root="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 cd "$repo_root"
 
 for n in "$@"; do

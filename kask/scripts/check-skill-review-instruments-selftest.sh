@@ -117,16 +117,37 @@ printf '%s\n' "$gap_out" | sed -n '/MISSING from the curated record/,/^--- /p' \
   exit 1
 }
 
-# Negative: a name that never shipped is reported as needing no sweep entry,
-# and one that shipped is reported as requiring one.
-never="$(bash "$SHIPPED" sankey-flow 2>&1 || true)"
-printf '%s\n' "$never" | grep -q 'sweep entry REQUIRED' || {
-  echo "FAIL: shipped-status instrument did not flag a shipped retired skill: $never" >&2
+# Hermetic git fixture for check-retired-shipped-status.sh: exercises all three
+# branches (shipped skill deleted → sweep entry REQUIRED, shipped:false skill
+# deleted → no sweep entry needed, unknown skill → no deletion commit found)
+# without depending on live repo git history retaining any historical skill name.
+git_fixture="$fixture/git-repo"
+mkdir -p "$git_fixture/.agents/skills/shipped-skill" \
+         "$git_fixture/.agents/skills/unshipped-skill"
+git -C "$git_fixture" init -q
+git -C "$git_fixture" config user.email "selftest@example.invalid"
+git -C "$git_fixture" config user.name "selftest"
+printf '%s\n' '---' 'name: shipped-skill' '---' > "$git_fixture/.agents/skills/shipped-skill/SKILL.md"
+printf '%s\n' '---' 'name: unshipped-skill' 'shipped: false' '---' > "$git_fixture/.agents/skills/unshipped-skill/SKILL.md"
+git -C "$git_fixture" add .
+git -C "$git_fixture" commit -q -m "add fixture skills"
+git -C "$git_fixture" rm -q -r .agents/skills/shipped-skill .agents/skills/unshipped-skill
+git -C "$git_fixture" commit -q -m "retire fixture skills"
+
+shipped_out="$(REPO_ROOT="$git_fixture" bash "$SHIPPED" shipped-skill 2>&1 || true)"
+printf '%s\n' "$shipped_out" | grep -q 'sweep entry REQUIRED' || {
+  echo "FAIL: shipped-status instrument did not flag a shipped retired skill: $shipped_out" >&2
+  exit 1
+}
+
+unshipped_out="$(REPO_ROOT="$git_fixture" bash "$SHIPPED" unshipped-skill 2>&1 || true)"
+printf '%s\n' "$unshipped_out" | grep -q 'no sweep entry needed' || {
+  echo "FAIL: shipped-status instrument did not exempt a shipped:false retired skill: $unshipped_out" >&2
   exit 1
 }
 
 # Negative: a name with no deletion commit is reported, not silently passed.
-missing="$(bash "$SHIPPED" no-such-skill-ever 2>&1 || true)"
+missing="$(REPO_ROOT="$git_fixture" bash "$SHIPPED" no-such-skill-ever 2>&1 || true)"
 printf '%s\n' "$missing" | grep -q 'no deletion commit found' || {
   echo "FAIL: shipped-status instrument did not report an unknown name: $missing" >&2
   exit 1
