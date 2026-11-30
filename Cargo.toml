@@ -337,7 +337,6 @@ edition = "2024"
 # hKask crates and the zed-kask application inherit these; upstream libraries set their own.
 version = "0.42.0"
 license = "MIT"
-repository = "https://github.com/mdz-axo/zed-kask"
 
 [workspace.dependencies]
 
@@ -349,7 +348,6 @@ acp_thread = { path = "crates/acp_thread" }
 acp_tools = { path = "crates/acp_tools" }
 action_log = { path = "crates/action_log" }
 activity_indicator = { path = "crates/activity_indicator" }
-ab_glyph = "0.2"
 agent = { path = "crates/agent" }
 agent_servers = { path = "crates/agent_servers" }
 agent_settings = { path = "crates/agent_settings" }
@@ -622,7 +620,6 @@ ashpd = { version = "0.13", default-features = false, features = [
 async-channel = { version = "2.5", default-features = false }
 async-compat = "0.2.1"
 async-compression = { version = "0.4", features = ["bzip2", "gzip", "futures-io"] }
-async-dispatcher = "0.1"
 async-fs = "2.1"
 async-io = "2.6.0"
 async-lock = { version = "3.4", default-features = false }
@@ -653,8 +650,6 @@ aws-sdk-bedrockruntime = { version = "1.156.0", default-features = false, featur
     "behavior-version-latest",
     "rt-tokio",
 ] }
-aws-sdk-kinesis = { version = "1.51", default-features = false }
-aws-sdk-s3 = { version = "1.15", default-features = false }
 aws-sigv4 = { version = "1.6.6", features = ["http1"] }
 aws-smithy-runtime-api = { version = "1.22.0", features = ["http-1x", "client"] }
 aws-smithy-types = { version = "1.9.4", features = ["http-body-1-x"] }
@@ -684,15 +679,12 @@ core-foundation-sys = "0.8.6"
 core-graphics = "0.24"
 core-services = "1"
 core-text = "21"
-coreaudio-rs = { version = "0.12", default-features = false }
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7" }
 crash-handler = "0.8"
 criterion = { version = "0.8.2", features = ["html_reports"] }
 perf-event = { package = "perf-event2", version = "0.7.4" }
-crossbeam-queue = "0.3.12"
 ctor = "1.0.12"
 dap-types = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" }
-dashmap = "6.0"
 derive_more = { version = "2.1", features = ["deref", "deref_mut", "from_str"] }
 dialoguer = { version = "0.12", default-features = false }
 diffy = "0.4.2"
@@ -761,9 +753,7 @@ is_executable = "1.0"
 itertools = "0.14.0"
 js-sys = "0.3"
 nom-exif = "3"
-json_dotpath = "1.1"
 jsonschema = { version = "0.51", default-features = false }
-jsonwebtoken = { version = "10.0", default-features = false }
 libc = "0.2"
 libsqlite3-sys = { version = "0.30.1", features = ["bundled"] }
 linkify = "0.10.0"
@@ -777,7 +767,6 @@ merman = { version = "=0.9.3", default-features = false }
 mime = "0.3.17"
 minidumper = "0.11"
 moka = { version = "0.12.10", features = ["sync"] }
-nanoid = "0.4"
 nix = "0.30"
 notify-rust = "4"
 nucleo = { package = "nucleo-matcher", version = "0.3" }
@@ -931,7 +920,6 @@ proptest = { version = "1.12.0", features = ["attr-macro"] }
 proptest-derive = "0.8.0"
 prost = "0.14"
 prost-build = { version = "0.14", default-features = false }
-prost-types = "0.14"
 protox = "0.9"
 proxyvars = "0.2"
 pulldown-cmark = { version = "0.13.0", default-features = false }
@@ -967,7 +955,6 @@ rustls-platform-verifier = "0.7"
 # WARNING: If you change this, you must also publish a new version of zed-scap to crates.io
 scap = { git = "https://github.com/zed-industries/scap", rev = "b5c86ec58dd4b6b7732bf6ac8be03d6b1f190a82", default-features = false, package = "zed-scap", version = "0.0.8-zed" }
 schemars = { version = "1.0", default-features = false, features = ["std", "indexmap2"] }
-sea-orm = { version = "=1.1.10", default-features = false }
 seccompiler = "0.5"
 semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["rc"] }
@@ -1039,7 +1026,6 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["std", "zero
 cdk = { version = "=0.18.3", default-features = false, features = ["wallet"] }
 cdk-common = { version = "=0.18.3", default-features = false, features = ["wallet"] }
 cdk-sql-common = { version = "=0.18.3", default-features = false, features = ["wallet"] }
-cdk-http-client = { version = "=0.18.3", default-features = false, features = ["reqwest"] }
 cdk-fake-wallet = "=0.18.3"
 # NIP-47 Nostr Wallet Connect (NWC) client — ALPHA, pinned exact version (D110 Phase 3).
 # Linked ONLY by `kask_bridge` (editor process) so `wallet_nwc_uri` never leaves
@@ -1064,12 +1050,9 @@ async-wsocket = { version = "=0.17.0", default-features = false }
 hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false }
 sha1 = "0.10"
-ed25519-dalek = "2"
 # `zeroize` feature: without it the GHASH subkey inside a long-lived `Aes256Gcm`
 # is not wiped on drop (upstream gates `ghash_key.zeroize()` behind it), leaving
 # derived key material in freed memory. Key material must be zeroized.
-aes-gcm = { version = "0.10", features = ["zeroize"] }
-argon2 = "0.5"
 hmac = "0.12"
 shellexpand = "3.1"
 shlex = "2.0"
@@ -1080,7 +1063,6 @@ smallvec = { version = "1.6", features = ["union", "const_new"] }
 spin = { version = "0.10", default-features = false, features = ["mutex", "spin_mutex", "lock_api"] }
 smol = "2.0"
 sqlformat = "0.2"
-sqlx = { version = "0.8", default-features = false }
 stacksafe = "1.0"
 streaming-iterator = "0.1"
 strsim = "0.11"
@@ -1109,7 +1091,6 @@ toml_edit = { version = "0.22", default-features = false, features = [
     "parse",
     "serde",
 ] }
-tower-http = "0.4.4"
 tree-sitter = { git = "https://github.com/tree-sitter/tree-sitter", rev = "cf5d3a63f9fa069fc32b9a73dc28830e427d5ee0" }
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
@@ -1187,14 +1168,12 @@ zstd = { version = "0.13", default-features = false, features = ["legacy", "arra
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"] }
-utoipa = { version = "5.5", features = ["axum_extras", "uuid", "chrono"] }
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"
 docx-rs = "0.4"
 calamine = "0.36"
 pptx-to-md = "0.1"
 pdf-extract = "0.12"
-hf-hub = "1.0.0"
 # hkask-bridge-ontology build.rs: reads the vendored RDF ontology sources.
 oxrdf = "0.3"
 oxrdfio = "0.2"
