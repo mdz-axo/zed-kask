@@ -1333,3 +1333,52 @@ async fn reconnect_from_a_non_tokio_executor_does_not_panic() {
     runtime.shutdown_all().await;
     hop_runtime.shutdown_background();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_failure_surfaces_redacted_stderr_tail() {
+    // SAFETY: `--test-threads=1` serializes these tests.
+    unsafe {
+        std::env::set_var("HKASK_MCP_STARTUP_INITIAL_BACKOFF_MS", "10");
+        std::env::set_var("HKASK_MCP_STARTUP_MAX_BACKOFF_SECS", "1");
+    }
+
+    let runtime = McpRuntime::new();
+    let mut env = std::collections::HashMap::new();
+    env.insert(
+        "FIXTURE_STDERR_AND_EXIT".to_string(),
+        "fatal startup error: Bearer top-secret-token api_key=hidden123".to_string(),
+    );
+    let binary = fixture_binary();
+    let result = runtime
+        .start_server_with_env(
+            "stderr-fixture",
+            binary.to_str().expect("fixture path"),
+            hkask_types::ServerEnv::from_canonical(env),
+        )
+        .await;
+
+    unsafe {
+        std::env::remove_var("HKASK_MCP_STARTUP_INITIAL_BACKOFF_MS");
+        std::env::remove_var("HKASK_MCP_STARTUP_MAX_BACKOFF_SECS");
+    }
+
+    match result {
+        Err(hkask_mcp::runtime::ServerStartError::ConnectFailed(detail)) => {
+            assert!(
+                detail.contains("fatal startup error"),
+                "ConnectFailed must carry stderr context, got: {detail}"
+            );
+            assert!(
+                detail.contains("Bearer [REDACTED]") && detail.contains("api_key=[REDACTED]"),
+                "ConnectFailed must redact credentials in stderr tail, got: {detail}"
+            );
+            assert!(
+                !detail.contains("top-secret-token") && !detail.contains("hidden123"),
+                "ConnectFailed must never leak raw secrets, got: {detail}"
+            );
+        }
+        other => panic!("expected ConnectFailed with redacted stderr tail, got: {other:?}"),
+    }
+
+    runtime.shutdown_all().await;
+}

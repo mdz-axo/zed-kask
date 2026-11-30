@@ -6412,7 +6412,6 @@ mod tests {
                 "icon_theme_selector",
                 "image_viewer",
                 "inline_assistant",
-                "journal",
                 "kanban_panel",
                 "keymap_editor",
                 "keystroke_input",
@@ -6427,7 +6426,6 @@ mod tests {
                 "multi_workspace",
                 "new_process_modal",
                 "nostr_panel",
-                "notebook",
                 "onboarding",
                 "outline",
                 "outline_panel",
@@ -6440,7 +6438,6 @@ mod tests {
                 "projects",
                 "recent_projects",
                 "remote_debug",
-                "repl",
                 "search",
                 "settings_editor",
                 "settings_profile_selector",
@@ -6700,8 +6697,6 @@ mod tests {
                 cx,
             );
 
-            repl::init(app_state.fs.clone(), cx);
-            repl::notebook::init(cx);
             tasks_ui::init(cx);
             project::debugger::breakpoint_store::BreakpointStore::init(
                 &app_state.client.clone().into(),

@@ -2893,7 +2893,7 @@ fn main() {
         // memory_port, thread_condenser, tool_invoker, context_injector,
         // curator_context_injector).
 
-        repl::init(app_state.fs.clone(), cx);
+        // zed-kask: D114 — repl/notebook/journal crates removed.
         recent_projects::init(cx);
         dev_container::init(cx);
 
@@ -2903,7 +2903,6 @@ fn main() {
 
         editor::init(cx);
         image_viewer::init(cx);
-        repl::notebook::init(cx);
         diagnostics::init(cx);
 
         audio::init(cx);
@@ -2935,7 +2934,6 @@ fn main() {
         });
         vim::init(cx);
         terminal_view::init(cx);
-        journal::init(app_state.clone(), cx);
         encoding_selector::init(cx);
         language_selector::init(cx);
         line_ending_selector::init(cx);

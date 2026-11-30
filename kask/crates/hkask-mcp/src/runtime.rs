@@ -346,6 +346,133 @@ pub(crate) const PASSTHROUGH_ENV_VARS: &[&str] = &[
     "DISPLAY",
 ];
 
+/// Grace window between SIGTERM and SIGKILL on Unix process-group teardown.
+/// `stop_children` cancels all managed children concurrently before awaiting,
+/// so worst-case `on_app_quit` (D51) latency is bounded by one grace window.
+const DEFAULT_SHUTDOWN_KILL_GRACE: Duration = Duration::from_millis(500);
+
+/// Bounded ring buffer of redacted child stderr lines for startup diagnostics.
+#[derive(Clone, Default)]
+struct StderrTail(Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+
+impl StderrTail {
+    const KEEP_LINES: usize = 6;
+    const KEEP_BYTES: usize = 700;
+
+    fn push(&self, line: &str) {
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        let mut tail = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tail.push_back(line.chars().take(Self::KEEP_BYTES).collect());
+        while tail.len() > Self::KEEP_LINES {
+            tail.pop_front();
+        }
+    }
+
+    fn snapshot(&self) -> Option<String> {
+        let tail = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if tail.is_empty() {
+            return None;
+        }
+        let mut joined = tail.iter().cloned().collect::<Vec<_>>().join("\n");
+        let mut start = joined.len().saturating_sub(Self::KEEP_BYTES * 2);
+        while !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        joined.drain(..start);
+        Some(joined)
+    }
+}
+
+/// Defense-in-depth credential redaction for child stderr diagnostics (P4/V2).
+/// Never substitutes for `env_clear()` + per-server credential allowlists.
+fn redact_secrets(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let markers = [
+        "bearer ", "basic ", "sk-", "ghp_", "xox", "api_key=", "nsec1",
+    ];
+    let mut result = String::with_capacity(text.len());
+    let mut offset = 0;
+    while let Some((start, marker)) = markers
+        .iter()
+        .filter_map(|marker| {
+            lower[offset..]
+                .find(marker)
+                .map(|at| (offset + at, *marker))
+        })
+        .min_by_key(|(at, _)| *at)
+    {
+        let credential = if marker.ends_with(' ') || marker.ends_with('=') {
+            start + marker.len()
+        } else {
+            start
+        };
+        let credential = credential + text[credential..].len()
+            - text[credential..]
+                .trim_start_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+                .len();
+        let end = text[credential..]
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '&' | '<' | '>')
+            })
+            .map_or(text.len(), |at| credential + at);
+        result.push_str(&text[offset..credential]);
+        result.push_str("[REDACTED]");
+        offset = end.max(start + marker.len());
+    }
+    result.push_str(&text[offset..]);
+    result
+}
+
+#[cfg(unix)]
+fn send_signal_to_pgid(pid: i32, sig: nix::sys::signal::Signal) {
+    // Child was spawned with `process_group(0)`, so its process-group id equals its pid.
+    let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), sig);
+}
+
+/// Gracefully terminate a managed MCP child process (and its Unix process group).
+#[cfg_attr(not(unix), allow(unused_variables))]
+async fn shutdown_child(
+    child: &mut tokio::process::Child,
+    kill_grace: Duration,
+) -> std::io::Result<()> {
+    #[cfg(not(unix))]
+    {
+        child.kill().await
+    }
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::Signal;
+
+        let pgid = child.id().and_then(|pid| i32::try_from(pid).ok());
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            if let Some(pgid) = pgid {
+                send_signal_to_pgid(pgid, Signal::SIGKILL);
+            }
+            return Ok(());
+        }
+        if let Some(pgid) = pgid {
+            send_signal_to_pgid(pgid, Signal::SIGTERM);
+            if let Ok(wait_result) = tokio::time::timeout(kill_grace, child.wait()).await {
+                // Ensure no orphaned grandchildren outlive the process-group leader.
+                send_signal_to_pgid(pgid, Signal::SIGKILL);
+                return wait_result.map(|_| ());
+            }
+            send_signal_to_pgid(pgid, Signal::SIGKILL);
+        }
+        let _ = child.start_kill();
+        child.wait().await.map(|_| ())
+    }
+}
+
 /// Error type for MCP server startup.
 #[derive(Debug, Error)]
 #[allow(clippy::enum_variant_names)]
@@ -690,6 +817,8 @@ impl McpRuntime {
             // Fallback if the runtime itself shuts down during rmcp's graceful
             // close: dropping the child must still terminate the process.
             cmd.kill_on_drop(true);
+            #[cfg(unix)]
+            cmd.process_group(0);
             // `Command` inherits the parent env by default, and the parent
             // process may have API keys in its environment (set via shell
             // env vars) and DB passphrases. Inheriting meant every
@@ -762,7 +891,9 @@ impl McpRuntime {
                 tokio::spawn(async move {
                     let result = tokio::select! {
                         biased;
-                        _ = cancel.cancelled() => child.kill().await,
+                        _ = cancel.cancelled() => {
+                            shutdown_child(&mut child, DEFAULT_SHUTDOWN_KILL_GRACE).await
+                        }
                         result = child.wait() => result.map(|_| ()),
                     };
                     if let Err(error) = result {
@@ -784,21 +915,24 @@ impl McpRuntime {
             drop(lifecycle);
 
             // Forward child stderr to tracing, tagged with the server_id so
-            // operator logs attribute diagnostics correctly. Each line is logged
-            // at INFO (most MCP servers emit structured `tracing` output on
-            // stderr, which is informational, not an error).
-            if let Some(stderr) = stderr_handle {
+            // operator logs attribute diagnostics correctly, and retain a
+            // bounded redacted tail for startup error reporting.
+            let stderr_tail = StderrTail::default();
+            let stderr_task = stderr_handle.map(|stderr| {
                 let stderr_server_id = server_id.to_string();
+                let tail = stderr_tail.clone();
                 tokio::spawn(async move {
                     let mut reader = BufReader::new(stderr).lines();
                     loop {
                         match reader.next_line().await {
                             Ok(Some(line)) => {
+                                let redacted = redact_secrets(&line);
+                                tail.push(&redacted);
                                 info!(
                                     target: "hkask.mcp.child",
                                     server_id = %stderr_server_id,
                                     "{}",
-                                    line
+                                    redacted
                                 );
                             }
                             Ok(None) => break, // EOF — child closed stderr
@@ -813,8 +947,8 @@ impl McpRuntime {
                             }
                         }
                     }
-                });
-            }
+                })
+            });
 
             let handshake =
                 tokio::time::timeout(self.config.startup_timeout, ().into_dyn().serve(transport))
@@ -824,12 +958,20 @@ impl McpRuntime {
                         phase: "handshake",
                     })?;
             match handshake {
-                Ok(running) => break Some((running, child_guard)),
+                Ok(running) => break Some((running, child_guard, stderr_tail)),
                 Err(e) => {
-                    last_error = Some(ServerStartError::ConnectFailed(format!(
-                        "Handshake with '{}' failed: {}",
-                        server_id, e
-                    )));
+                    drop(child_guard);
+                    if let Some(stderr_task) = stderr_task {
+                        let _ = tokio::time::timeout(Duration::from_millis(50), stderr_task).await;
+                    }
+                    let detail = match stderr_tail.snapshot() {
+                        Some(tail) => format!(
+                            "Handshake with '{}' failed: {} (stderr: {})",
+                            server_id, e, tail
+                        ),
+                        None => format!("Handshake with '{}' failed: {}", server_id, e),
+                    };
+                    last_error = Some(ServerStartError::ConnectFailed(detail));
                     warn!(
                         target: "hkask.mcp",
                         server_id = %server_id,
@@ -848,7 +990,7 @@ impl McpRuntime {
             }
         };
 
-        let Some((running, child_guard)) = running else {
+        let Some((running, child_guard, stderr_tail)) = running else {
             let error = last_error.unwrap_or_else(|| {
                 ServerStartError::SpawnFailed("exhausted retries without a captured error".into())
             });
@@ -928,10 +1070,14 @@ impl McpRuntime {
                 phase: "tool discovery",
             })?
             .map_err(|e| {
-                ServerStartError::DiscoveryFailed(format!(
-                    "list_all_tools from '{}' failed: {}",
-                    server_id, e
-                ))
+                let detail = match stderr_tail.snapshot() {
+                    Some(tail) => format!(
+                        "list_all_tools from '{}' failed: {} (stderr: {})",
+                        server_id, e, tail
+                    ),
+                    None => format!("list_all_tools from '{}' failed: {}", server_id, e),
+                };
+                ServerStartError::DiscoveryFailed(detail)
             })?;
 
         // Stop/replacement and publication share this lock. A reconnect carries
@@ -2903,6 +3049,85 @@ mod config_tests {
         assert_eq!(
             McpRuntimeConfig::default().health_check_interval,
             DEFAULT_HEALTH_CHECK_INTERVAL
+        );
+    }
+}
+
+#[cfg(test)]
+mod stderr_and_teardown_tests {
+    use super::*;
+
+    #[test]
+    fn redact_secrets_scrubs_credentials_and_preserves_context() {
+        let raw = "auth failed: Bearer secret-one Basic secret-two sk-private ghp_private xoxp-private api_key=private&code=401 nsec1secretkey café";
+        let clean = redact_secrets(raw);
+        assert_eq!(
+            clean,
+            "auth failed: Bearer [REDACTED] Basic [REDACTED] [REDACTED] [REDACTED] [REDACTED] api_key=[REDACTED]&code=401 [REDACTED] café"
+        );
+        assert_eq!(
+            redact_secrets("Authorization: bEaReR token"),
+            "Authorization: bEaReR [REDACTED]"
+        );
+        assert_eq!(
+            redact_secrets("Bearer   hidden api_key=\"secret\""),
+            "Bearer   [REDACTED] api_key=\"[REDACTED]\""
+        );
+        assert!(!clean.contains("secret-one"));
+        assert!(!clean.contains("nsec1secretkey"));
+    }
+
+    #[test]
+    fn stderr_tail_bounds_lines_and_utf8_boundaries() {
+        let tail = StderrTail::default();
+        assert_eq!(tail.snapshot(), None);
+        for index in 0..10 {
+            tail.push(&format!("line-{index}"));
+        }
+        let snapshot = tail.snapshot().expect("non-empty tail");
+        assert!(!snapshot.contains("line-0"));
+        assert!(snapshot.contains("line-4"));
+        assert!(snapshot.ends_with("line-9"));
+
+        let utf8_tail = StderrTail::default();
+        utf8_tail.push(&"界".repeat(700));
+        utf8_tail.push(&"界".repeat(700));
+        utf8_tail.push("last stderr line");
+        let snapshot = utf8_tail.snapshot().expect("utf8 tail");
+        assert!(snapshot.len() <= StderrTail::KEEP_BYTES * 2);
+        assert!(snapshot.ends_with("last stderr line"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_child_sends_sigterm_and_escalates_to_sigkill_on_process_group() {
+        // 1. Cooperative child exits on SIGTERM well before the grace window.
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg("exec sleep 30").process_group(0);
+        let mut cooperative = cmd.spawn().expect("spawn cooperative child");
+        let start = std::time::Instant::now();
+        shutdown_child(&mut cooperative, Duration::from_secs(5))
+            .await
+            .expect("cooperative child reaped");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "SIGTERM-responsive child should exit promptly without waiting for grace"
+        );
+
+        // 2. Stubborn child ignoring SIGTERM is escalated to SIGKILL after grace.
+        let mut stubborn_cmd = Command::new("sh");
+        stubborn_cmd
+            .arg("-c")
+            .arg("trap '' TERM; sleep 30")
+            .process_group(0);
+        let mut stubborn = stubborn_cmd.spawn().expect("spawn stubborn child");
+        let start = std::time::Instant::now();
+        shutdown_child(&mut stubborn, Duration::from_millis(100))
+            .await
+            .expect("stubborn child reaped");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "SIGTERM-ignoring child must be escalated to SIGKILL after grace"
         );
     }
 }

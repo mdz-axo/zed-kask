@@ -35,6 +35,10 @@
 use std::io::{BufRead, Write};
 
 fn main() {
+    if let Ok(stderr_msg) = std::env::var("FIXTURE_STDERR_AND_EXIT") {
+        eprintln!("{stderr_msg}");
+        std::process::exit(1);
+    }
     let marker = std::env::var("FIXTURE_MARKER").unwrap_or_default();
     let exit_after_calls: Option<u32> = std::env::var("FIXTURE_EXIT_AFTER_CALLS")
         .ok()
