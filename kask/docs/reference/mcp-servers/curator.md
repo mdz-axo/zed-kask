@@ -248,7 +248,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2070@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2088@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:126`, shared by every
