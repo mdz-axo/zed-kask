@@ -695,7 +695,8 @@ async fn mcp_declare(
             }))
             .await
             .expect("public MCP create");
-        test_support::parse(&output)
+        hkask_types::tool_response::parse_tool_response(&output)
+            .expect("tool output must be valid JSON")
     });
     let response = cx
         .background_spawn(async move { task.await.expect("MCP create task") })

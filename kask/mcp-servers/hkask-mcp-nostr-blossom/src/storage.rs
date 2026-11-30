@@ -442,3 +442,145 @@ impl BlobStore {
         }
     }
 }
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+    use sha2::{Digest as _, Sha256};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// Reference-counted blob ownership, content-addressed deduplication,
+        /// quota ceiling, and unlink-on-zero-owners conservation across
+        /// arbitrary commit/delete sequences.
+        #[test]
+        fn blob_store_refcount_quota_and_disk_files_conserve(
+            quota in 16u64..=128,
+            ops in prop::collection::vec(
+                (
+                    any::<bool>(),      // true = commit, false = delete_owner
+                    0u8..4,             // owner bucket
+                    0u8..6,             // payload bucket (forces dedup)
+                    4u8..=40,           // payload size for bucket
+                ),
+                1..=20
+            ),
+        ) {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let store = BlobStore::open(dir.path().to_path_buf()).expect("open store");
+            let owners = [
+                "1".repeat(64),
+                "2".repeat(64),
+                "3".repeat(64),
+                "4".repeat(64),
+            ];
+            // Precompute deterministic payloads per bucket so repeated buckets
+            // produce the exact same sha256 (exercising content-addressed dedup).
+            let mut bucket_payloads: BTreeMap<u8, (String, Vec<u8>)> = BTreeMap::new();
+            // Ground-truth model: sha256 -> (size, set of owners)
+            let mut model: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
+
+            for (step, (is_commit, owner_idx, payload_bucket, raw_len)) in
+                ops.into_iter().enumerate()
+            {
+                let owner = &owners[(owner_idx as usize) % owners.len()];
+                let (sha256, bytes) = bucket_payloads
+                    .entry(payload_bucket)
+                    .or_insert_with(|| {
+                        let data: Vec<u8> = (0..raw_len)
+                            .map(|i| payload_bucket.wrapping_mul(31).wrapping_add(i))
+                            .collect();
+                        let digest = hex::encode(Sha256::digest(&data));
+                        (digest, data)
+                    })
+                    .clone();
+                let size = bytes.len() as u64;
+
+                if is_commit {
+                    let temp = store.temp_path(step as u64);
+                    std::fs::write(&temp, &bytes).expect("stage temp");
+                    let already_present = model.contains_key(&sha256);
+                    let current_bytes: u64 = model.values().map(|(s, _)| *s).sum();
+                    let exceeds_quota = !already_present && current_bytes + size > quota;
+
+                    let res = store.commit_blob_with_outcome(
+                        &temp,
+                        &sha256,
+                        "application/octet-stream",
+                        size,
+                        owner,
+                        quota,
+                    );
+                    if exceeds_quota {
+                        prop_assert!(
+                            matches!(res, Err(StorageError::QuotaExceeded { .. })),
+                            "expected QuotaExceeded, got {res:?}"
+                        );
+                    } else {
+                        let outcome = res.expect("commit within quota succeeds");
+                        prop_assert_eq!(outcome.created, !already_present);
+                        model
+                            .entry(sha256.clone())
+                            .or_insert_with(|| (size, BTreeSet::new()))
+                            .1
+                            .insert(owner.clone());
+                    }
+                } else {
+                    let res = store
+                        .delete_owner(&sha256, owner)
+                        .expect("delete_owner succeeds");
+                    match model.get_mut(&sha256) {
+                        None => prop_assert!(
+                            matches!(res, DeleteOutcome::NotFound),
+                            "expected NotFound, got {:?}",
+                            res
+                        ),
+                        Some((_, set)) if !set.contains(owner) => {
+                            prop_assert!(
+                                matches!(res, DeleteOutcome::NotOwner),
+                                "expected NotOwner, got {:?}",
+                                res
+                            );
+                        }
+                        Some((_, set)) => {
+                            set.remove(owner);
+                            if set.is_empty() {
+                                prop_assert!(
+                                    matches!(res, DeleteOutcome::BlobDeleted),
+                                    "expected BlobDeleted, got {:?}",
+                                    res
+                                );
+                                model.remove(&sha256);
+                            } else {
+                                let expected_remaining = set.len() as u64;
+                                prop_assert!(
+                                    matches!(
+                                        res,
+                                        DeleteOutcome::RefRemoved { remaining_owners }
+                                            if remaining_owners == expected_remaining
+                                    ),
+                                    "expected RefRemoved({}), got {:?}",
+                                    expected_remaining,
+                                    res
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // Storage stats & disk presence must match ground truth after every step.
+                let stats = store.stats().expect("stats");
+                let expected_bytes: u64 = model.values().map(|(s, _)| *s).sum();
+                prop_assert_eq!(stats.blob_count, model.len() as u64);
+                prop_assert_eq!(stats.total_bytes, expected_bytes);
+                prop_assert!(stats.total_bytes <= quota);
+                for sha in model.keys() {
+                    prop_assert!(store.blob_path(sha).exists());
+                }
+            }
+        }
+    }
+}

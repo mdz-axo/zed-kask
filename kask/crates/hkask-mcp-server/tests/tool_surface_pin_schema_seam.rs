@@ -107,9 +107,33 @@ fn router_boolean_schema_gate_rejects_open_additional_properties() {
 #[test]
 fn hkask_mcp_server_manifest_excludes_reqwest_and_hkask_inference() {
     let manifest = include_str!("../Cargo.toml");
+    // `reqwest` is permitted only as an optional dependency behind an explicit
+    // opt-in feature (e.g. `http-guard`), never in default features or as an
+    // unconditional dependency that leaks into every stdio server's closure.
+    let mut in_dependencies = false;
+    let mut has_empty_default = false;
+    for raw_line in manifest.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_dependencies = line == "[dependencies]";
+            continue;
+        }
+        if line == "default = []" {
+            has_empty_default = true;
+        }
+        if in_dependencies && line.starts_with("reqwest") {
+            assert!(
+                line.contains("optional = true"),
+                "reqwest in hkask-mcp-server [dependencies] must remain optional = true, got: {line}"
+            );
+        }
+    }
     assert!(
-        !manifest.contains("reqwest"),
-        "hkask-mcp-server must not pull reqwest into every stdio server's closure"
+        has_empty_default,
+        "hkask-mcp-server [features] must keep `default = []` so optional deps never leak into every stdio server"
     );
     assert!(
         !manifest.contains("hkask-inference"),

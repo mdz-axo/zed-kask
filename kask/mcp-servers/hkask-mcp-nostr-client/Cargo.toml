@@ -67,6 +67,7 @@ hkask-mcp-test-support.workspace = true
 # Tests only: the server binary never links the relay.
 hkask-mcp-nostr-relay = { path = "../hkask-mcp-nostr-relay" }
 # The local relay's announcement file, written inside a test.
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }
 

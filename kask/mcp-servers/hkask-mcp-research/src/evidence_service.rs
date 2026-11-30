@@ -189,4 +189,47 @@ mod domain_filter_tests {
             assert!(!search_url_in_domains(url, &official, &[]), "{url}");
         }
     }
+
+    mod prop_tests {
+        use super::search_url_in_domains;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            /// Dot-boundary host matching & exclude precedence:
+            /// 1. Exact host and dot-prefixed subdomains match `include`
+            ///    case-insensitively.
+            /// 2. Lookalike prefixes without a dot (`{prefix}{domain}`) never
+            ///    match `include`.
+            /// 3. `exclude` always overrides `include` when both name the same
+            ///    domain.
+            #[test]
+            fn domain_boundary_and_exclude_precedence_hold(
+                sub in "[a-z0-9]{1,8}",
+                label in "[a-z]{2,8}",
+                tld in prop_oneof![Just("org"), Just("com"), Just("net"), Just("edu")],
+                lookalike_prefix in "[a-z]{1,6}",
+            ) {
+                let domain = format!("{label}.{tld}");
+                let include = vec![domain.clone()];
+
+                let exact_url = format!("https://{}/path", domain.to_ascii_uppercase());
+                prop_assert!(search_url_in_domains(&exact_url, &include, &[]));
+
+                let sub_url = format!("https://{sub}.{domain}/doc");
+                prop_assert!(search_url_in_domains(&sub_url, &include, &[]));
+
+                let lookalike_url = format!("https://{lookalike_prefix}{domain}/doc");
+                prop_assert!(!search_url_in_domains(&lookalike_url, &include, &[]));
+
+                let suffix_hijack_url = format!("https://{domain}.{lookalike_prefix}.test/doc");
+                prop_assert!(!search_url_in_domains(&suffix_hijack_url, &include, &[]));
+
+                // Exclude overrides include even for exact and subdomain matches.
+                prop_assert!(!search_url_in_domains(&exact_url, &include, &include));
+                prop_assert!(!search_url_in_domains(&sub_url, &include, &include));
+            }
+        }
+    }
 }

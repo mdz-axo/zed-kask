@@ -1892,4 +1892,65 @@ mod tests {
 
         server.await.expect("server");
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(64))]
+
+            /// SSRF & scheme perimeter under `AddressPolicy::PublicOnly`:
+            /// 1. Non-`https` schemes are always rejected.
+            /// 2. Private/loopback/link-local IPv4 ranges are always rejected.
+            /// 3. Credentials in the URL are always rejected.
+            /// 4. Clean `https://<public-domain>` URLs are accepted.
+            #[test]
+            fn public_blossom_perimeter_rejects_non_https_private_ips_and_credentials(
+                scheme in prop_oneof![Just("http"), Just("ws"), Just("ftp"), Just("file")],
+                a in 0u8..=255,
+                b in 0u8..=255,
+                c in 0u8..=255,
+                label in "[a-z]{2,10}",
+                tld in prop_oneof![Just("org"), Just("net"), Just("com")],
+                user in "[a-z]{1,8}",
+            ) {
+                let public_host = format!("{label}.{tld}");
+                let non_https = format!("{scheme}://{public_host}");
+                prop_assert!(
+                    validate_blossom_server(&non_https, AddressPolicy::PublicOnly).is_err(),
+                    "non-https URL {non_https} must be refused"
+                );
+
+                for private_ip in [
+                    format!("https://127.{a}.{b}.{c}"),
+                    format!("https://10.{a}.{b}.{c}"),
+                    format!("https://192.168.{b}.{c}"),
+                    format!("https://169.254.{b}.{c}"),
+                    format!("https://172.{}.{b}.{c}", 16 + (a % 16)),
+                ] {
+                    prop_assert_eq!(
+                        validate_blossom_server(&private_ip, AddressPolicy::PublicOnly),
+                        Err(BlossomAddressError::NotPublic),
+                        "private IP {} must be refused",
+                        private_ip
+                    );
+                }
+
+                let with_creds = format!("https://{user}:secret@{public_host}");
+                prop_assert_eq!(
+                    validate_blossom_server(&with_creds, AddressPolicy::PublicOnly),
+                    Err(BlossomAddressError::HasCredentials),
+                    "credentialed URL {} must be refused",
+                    with_creds
+                );
+
+                let clean = format!("https://{public_host}");
+                prop_assert!(
+                    validate_blossom_server(&clean, AddressPolicy::PublicOnly).is_ok(),
+                    "clean public https URL {clean} must be accepted"
+                );
+            }
+        }
+    }
 }
