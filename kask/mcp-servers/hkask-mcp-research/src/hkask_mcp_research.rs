@@ -1862,25 +1862,110 @@ mod tool_surface_tests {
 }
 
 /// Source pin (the D31 register style): the response-cache write is
-/// provenance-gated — a private call's deep-search output (reordered by
-/// the private leg's local rerank) must never populate the shared cache
+/// Behavioral pin: a private call's search output must never populate the
+/// shared response cache, whereas a public call does populate it
 /// (dual-axis review Q4; operator ruling 2026-11-07).
 #[cfg(test)]
 mod provenance_gate_tests {
-    #[test]
-    fn the_cache_write_is_provenance_gated() {
-        let source = include_str!("hkask_mcp_research.rs");
-        let production = source
-            .split("mod tool_surface_tests")
-            .next()
-            .unwrap_or(source);
-        assert!(
-            production.contains("current_call_provenance()"),
-            "the cache write must read the call provenance"
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use hkask_mcp_test_support::fixtures::noop_inference_port::NoopInferencePort;
+    use rmcp::handler::server::wrapper::Parameters;
+
+    use super::ResearchServer;
+    use crate::research::providers::{ProviderSearchOutput, WebSearchProvider};
+    use crate::research::types::{
+        SearchCapability, SearchQuery, SearchRequest, SearchResult, WebError,
+    };
+    use crate::research::{ProviderPool, RateLimiter, ResponseCache};
+
+    struct CountingProvider {
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl WebSearchProvider for CountingProvider {
+        fn kind(&self) -> &str {
+            "brave"
+        }
+        fn capabilities(&self) -> Vec<SearchCapability> {
+            vec![SearchCapability::Keyword]
+        }
+        async fn search(&self, _query: &SearchQuery) -> Result<ProviderSearchOutput, WebError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(ProviderSearchOutput {
+                results: vec![SearchResult {
+                    title: "Result".to_string(),
+                    url: "https://example.org/item".to_string(),
+                    description: None,
+                    source: Some("example.org".to_string()),
+                    published: None,
+                    oa_pdf_url: None,
+                }],
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_cache_write_is_provenance_gated() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let providers: Vec<Box<dyn WebSearchProvider>> = vec![Box::new(CountingProvider {
+            calls: Arc::clone(&calls),
+        })];
+        let server = ResearchServer::new(
+            hkask_types::WebID::new(),
+            Arc::new(ProviderPool::new(providers, Vec::new(), None, None, None)),
+            Arc::new(ResponseCache::new(16, Duration::from_secs(60))),
+            RateLimiter::new(1000, 60),
+            None,
+            Arc::new(NoopInferencePort),
+            None,
+            None,
+            None,
+            None,
         );
-        assert!(
-            production.contains("&& !private_call"),
-            "the cache write must be gated on a public call context"
+        let make_req = || -> SearchRequest {
+            serde_json::from_value(serde_json::json!({
+                "query": "provenance cache gate probe",
+                "provider": "brave",
+            }))
+            .expect("decode request")
+        };
+
+        // 1. Private call executes provider but must NOT populate the shared cache.
+        hkask_mcp_server::with_call_provenance(
+            hkask_types::InferenceProvenance::PrivateInference,
+            server.web_search(Parameters(make_req())),
+        )
+        .await
+        .expect("private search succeeds");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 2. Identical public call must miss the cache (proving private did not write)
+        //    and then populate the shared cache.
+        server
+            .web_search(Parameters(make_req()))
+            .await
+            .expect("first public search succeeds");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "private call must not populate the shared cache"
+        );
+
+        // 3. Second identical public call hits the shared cache (control).
+        server
+            .web_search(Parameters(make_req()))
+            .await
+            .expect("cached public search succeeds");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "public call must populate the shared cache"
         );
     }
 }

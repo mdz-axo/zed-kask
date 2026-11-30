@@ -304,20 +304,22 @@ mod tool_surface_tests {
     /// post: the optional HKASK_DB_PASSPHRASE declaration is present
     #[test]
     fn corpus_declares_its_db_passphrase_optionally_with_degraded_mode() {
-        let source = include_str!("hkask_mcp_corpus.rs");
-        let declaration = [
-            "db_passphrase_requirement_optional_with(",
-            "\n            \"SQLCipher passphrase for the corpus memory DB",
-        ]
-        .concat();
+        let requirements = super::credential_requirements();
+        let passphrase = requirements
+            .iter()
+            .find(|req| req.env_var == "HKASK_DB_PASSPHRASE")
+            .expect("HKASK_DB_PASSPHRASE must be declared in credential_requirements()");
         assert!(
-            source.contains(&declaration),
-            "the corpus must declare HKASK_DB_PASSPHRASE optional — an undeclared \
-             (vec![]) or required form is a surface change requiring a register update"
+            !passphrase.required,
+            "the corpus must declare HKASK_DB_PASSPHRASE optional — a required form blocks \
+             degraded document processing"
         );
         assert!(
-            source.contains("document processing (convert/ocr/is_complex/chunk) runs degraded"),
-            "the declaration's description must name the degraded mode honestly"
+            passphrase
+                .description
+                .contains("document processing (convert/ocr/is_complex/chunk) runs degraded"),
+            "the declaration's description must name the degraded mode honestly, got: {}",
+            passphrase.description
         );
     }
 
@@ -467,6 +469,13 @@ mod tool_surface_tests {
 // ── Entry point ────────────────────────────────────────────────────────────
 
 /// Run the corpus MCP server (used by binary target).
+/// Credential requirements declared by `run()` at server startup.
+pub fn credential_requirements() -> Vec<hkask_mcp_server::CredentialRequirement> {
+    vec![hkask_mcp_server::db_passphrase_requirement_optional_with(
+        "SQLCipher passphrase for the corpus memory DB — DB-backed tools (embed, query, dedup, consolidate, assertions, compose, QA ingest) fail closed with permission_denied without it; document processing (convert/ocr/is_complex/chunk) runs degraded",
+    )]
+}
+
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // Resolve the inference port once, before entering the sync server-construction
     // closure. `resolve_inference_port` is async (it may connect to the zed IPC bridge);
@@ -530,9 +539,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 llm_ocr,
             ))
         },
-        vec![hkask_mcp_server::db_passphrase_requirement_optional_with(
-            "SQLCipher passphrase for the corpus memory DB — DB-backed tools (embed, query, dedup, consolidate, assertions, compose, QA ingest) fail closed with permission_denied without it; document processing (convert/ocr/is_complex/chunk) runs degraded",
-        )],
+        credential_requirements(),
     )
     .await
 }

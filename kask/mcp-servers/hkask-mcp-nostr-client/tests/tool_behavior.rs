@@ -12,8 +12,13 @@ use std::sync::Arc;
 
 use hkask_mcp_nostr_client::config::{Config, Identity};
 use hkask_mcp_nostr_client::server::{
-    AccountRequest, AuthorRelaysRequest, DecodeRequest, FetchEventsRequest, NostrClientServer,
-    NotificationsRequest, ProfileRequest, PublishNoteRequest, ThreadRequest,
+    AccountRequest, ArchiveBlossomRequest, AuthorRelaysRequest, DecodeRequest, FetchEventsRequest,
+    MirrorBlossomRequest, NostrClientServer, NotificationsRequest, PrepareZapRequest,
+    ProfileRequest, PublishArticleRequest, PublishDeletionRequest, PublishFollowsRequest,
+    PublishGitAnnouncementRequest, PublishGitStateRequest, PublishHighlightRequest,
+    PublishKanbanRequest, PublishListRequest, PublishNoteRequest, PublishNutzapRequest,
+    PublishProfileRequest, PublishReactionRequest, PublishReplyRequest, PublishRepostRequest,
+    ThreadRequest,
 };
 use hkask_mcp_test_support::{Parameters, invoke_tool, parse_envelope};
 use hkask_nostr_core::encode_npub;
@@ -347,20 +352,21 @@ async fn the_publish_tool_refuses_bad_notes_and_no_targets_by_name() {
     );
 }
 
-/// expect: when the editor's inference socket is not available, the tool
-/// refuses by name — the editor signs, and only the editor holds the key.
-/// The test process never talks to a real editor, so the refusal's words
-/// are pinned from the source, not driven against the live socket.
+/// expect: when the editor's inference socket is not available, the refusal
+/// produced by the publish path is `FailedPrecondition` naming both the
+/// editor's absence and that only the editor holds the key.
 #[test]
 fn the_publish_tool_names_the_editors_absence() {
-    let source = include_str!("../src/server.rs");
+    let err = hkask_mcp_nostr_client::server::missing_editor_socket_error();
+    assert_eq!(err.kind, McpErrorKind::FailedPrecondition, "{err}");
+    let text = err.to_string();
     assert!(
-        source.contains("the editor's inference socket is not available"),
-        "the refusal names the editor's absence"
+        text.contains("the editor's inference socket is not available"),
+        "the refusal must name the editor's absence, got: {text}"
     );
     assert!(
-        source.contains("only the editor holds the key"),
-        "the refusal names who signs"
+        text.contains("only the editor holds the key"),
+        "the refusal must name who signs, got: {text}"
     );
 }
 
@@ -472,4 +478,451 @@ async fn media_publish_validates_files_and_blossom_servers_before_signing() {
     assert_eq!(blossom[0]["state"], "configured");
     assert_eq!(blossom[1]["state"], "refused");
     assert_eq!(blossom[2]["state"], "refused");
+}
+
+#[tokio::test]
+async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
+    let srv = server(None, None);
+    let pk_hex = lower_hex(&throwaway_key());
+
+    // nostr_prepare_zap: zero sats
+    let zero_zap = srv
+        .nostr_prepare_zap(Parameters(PrepareZapRequest {
+            recipient: pk_hex.clone(),
+            lud16: "alice@example.com".to_string(),
+            amount_sats: 0,
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("zero-sat zap must fail");
+    assert_eq!(zero_zap.kind, McpErrorKind::InvalidArgument, "{zero_zap}");
+
+    // nostr_prepare_zap: private-host SSRF domain in lud16 (RFC1918 is refused even in test-fixture builds)
+    let ssrf_zap = srv
+        .nostr_prepare_zap(Parameters(PrepareZapRequest {
+            recipient: pk_hex.clone(),
+            lud16: "alice@10.0.0.1".to_string(),
+            amount_sats: 21,
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("private-host lud16 must be refused");
+    assert_eq!(ssrf_zap.kind, McpErrorKind::InvalidArgument, "{ssrf_zap}");
+
+    // nostr_publish_nutzap: non-02-prefixed P2PK pubkey
+    let bad_p2pk = srv
+        .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
+            recipient: pk_hex.clone(),
+            recipient_p2pk_pubkey: format!("03{pk_hex}"),
+            mint_url: "https://mint.example".to_string(),
+            allowed_mints: vec!["https://mint.example".to_string()],
+            proofs_json: vec![r#"{"amount":1}"#.to_string()],
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("non-02 P2PK pubkey must fail");
+    assert_eq!(bad_p2pk.kind, McpErrorKind::InvalidArgument, "{bad_p2pk}");
+
+    // nostr_publish_nutzap: untrusted mint not in allowed_mints
+    let bad_mint = srv
+        .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
+            recipient: pk_hex.clone(),
+            recipient_p2pk_pubkey: format!("02{pk_hex}"),
+            mint_url: "https://evil-mint.example".to_string(),
+            allowed_mints: vec!["https://trusted-mint.example".to_string()],
+            proofs_json: vec![r#"{"amount":1}"#.to_string()],
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("untrusted mint must fail");
+    assert_eq!(bad_mint.kind, McpErrorKind::InvalidArgument, "{bad_mint}");
+
+    // nostr_publish_nutzap: empty proofs_json
+    let empty_proofs = srv
+        .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
+            recipient: pk_hex.clone(),
+            recipient_p2pk_pubkey: format!("02{pk_hex}"),
+            mint_url: "https://trusted-mint.example".to_string(),
+            allowed_mints: vec!["https://trusted-mint.example".to_string()],
+            proofs_json: vec![],
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("empty proofs_json must fail");
+    assert_eq!(
+        empty_proofs.kind,
+        McpErrorKind::InvalidArgument,
+        "{empty_proofs}"
+    );
+}
+
+#[tokio::test]
+async fn deletion_kanban_git_and_list_publish_tools_enforce_policy_and_bounds() {
+    let srv = server(None, None);
+    let event_hex = lower_hex(&throwaway_key());
+
+    // nostr_publish_deletion: 0 and >20 event_ids refused
+    let del_empty = srv
+        .nostr_publish_deletion(Parameters(PublishDeletionRequest {
+            event_ids: vec![],
+            target_kind: Some(1),
+            reason: None,
+        }))
+        .await
+        .expect_err("empty deletion list must fail");
+    assert_eq!(del_empty.kind, McpErrorKind::InvalidArgument, "{del_empty}");
+
+    let del_over = srv
+        .nostr_publish_deletion(Parameters(PublishDeletionRequest {
+            event_ids: vec![event_hex.clone(); 21],
+            target_kind: Some(1),
+            reason: None,
+        }))
+        .await
+        .expect_err("21 deletion targets must fail");
+    assert_eq!(del_over.kind, McpErrorKind::InvalidArgument, "{del_over}");
+
+    // nostr_publish_kanban: bad kind, Algedonic review refusal, card missing `a` tag
+    let kb_kind = srv
+        .nostr_publish_kanban(Parameters(PublishKanbanRequest {
+            kind: 1,
+            tags: vec![
+                vec!["d".to_string(), "b1".to_string()],
+                vec!["title".to_string(), "Board".to_string()],
+            ],
+            content: None,
+        }))
+        .await
+        .expect_err("non-NIP-100 kind must fail");
+    assert_eq!(kb_kind.kind, McpErrorKind::InvalidArgument, "{kb_kind}");
+
+    let kb_algedonic = srv
+        .nostr_publish_kanban(Parameters(PublishKanbanRequest {
+            kind: 30_301,
+            tags: vec![
+                vec!["d".to_string(), "alg".to_string()],
+                vec!["title".to_string(), "Algedonic review".to_string()],
+            ],
+            content: None,
+        }))
+        .await
+        .expect_err("Algedonic review board must be permanently refused");
+    assert_eq!(
+        kb_algedonic.kind,
+        McpErrorKind::PermissionDenied,
+        "{kb_algedonic}"
+    );
+
+    let kb_card_no_a = srv
+        .nostr_publish_kanban(Parameters(PublishKanbanRequest {
+            kind: 30_302,
+            tags: vec![
+                vec!["d".to_string(), "c1".to_string()],
+                vec!["title".to_string(), "Card".to_string()],
+            ],
+            content: None,
+        }))
+        .await
+        .expect_err("kanban card without 30301: a-tag must fail");
+    assert_eq!(
+        kb_card_no_a.kind,
+        McpErrorKind::InvalidArgument,
+        "{kb_card_no_a}"
+    );
+
+    // nostr_publish_git_announcement & nostr_publish_git_state: invalid visibility & local-only precondition
+    let git_ann_vis = srv
+        .nostr_publish_git_announcement(Parameters(PublishGitAnnouncementRequest {
+            repo_id: "zed-kask".to_string(),
+            visibility: Some("unlisted".to_string()),
+            clone_urls: vec!["https://example.com/repo.git".to_string()],
+            ..Default::default()
+        }))
+        .await
+        .expect_err("invalid visibility must fail");
+    assert_eq!(
+        git_ann_vis.kind,
+        McpErrorKind::InvalidArgument,
+        "{git_ann_vis}"
+    );
+
+    let git_ann_local = srv
+        .nostr_publish_git_announcement(Parameters(PublishGitAnnouncementRequest {
+            repo_id: "zed-kask".to_string(),
+            visibility: None,
+            clone_urls: vec!["https://example.com/repo.git".to_string()],
+            ..Default::default()
+        }))
+        .await
+        .expect_err("private git announcement requires local relay");
+    assert_eq!(
+        git_ann_local.kind,
+        McpErrorKind::FailedPrecondition,
+        "{git_ann_local}"
+    );
+
+    let git_state_vis = srv
+        .nostr_publish_git_state(Parameters(PublishGitStateRequest {
+            repo_id: "zed-kask".to_string(),
+            visibility: Some("unlisted".to_string()),
+            refs: vec![["refs/heads/main".to_string(), "a".repeat(40)]],
+            ..Default::default()
+        }))
+        .await
+        .expect_err("invalid visibility must fail");
+    assert_eq!(
+        git_state_vis.kind,
+        McpErrorKind::InvalidArgument,
+        "{git_state_vis}"
+    );
+
+    let git_state_local = srv
+        .nostr_publish_git_state(Parameters(PublishGitStateRequest {
+            repo_id: "zed-kask".to_string(),
+            visibility: None,
+            refs: vec![["refs/heads/main".to_string(), "a".repeat(40)]],
+            ..Default::default()
+        }))
+        .await
+        .expect_err("private git state requires local relay");
+    assert_eq!(
+        git_state_local.kind,
+        McpErrorKind::FailedPrecondition,
+        "{git_state_local}"
+    );
+
+    // nostr_publish_list: closed kind set & no-relay fail-closed
+    let list_bad_kind = srv
+        .nostr_publish_list(Parameters(PublishListRequest {
+            kind: 1,
+            ..Default::default()
+        }))
+        .await
+        .expect_err("unsupported list kind must fail");
+    assert_eq!(
+        list_bad_kind.kind,
+        McpErrorKind::InvalidArgument,
+        "{list_bad_kind}"
+    );
+
+    let list_no_relays = srv
+        .nostr_publish_list(Parameters(PublishListRequest {
+            kind: 10_000,
+            ..Default::default()
+        }))
+        .await
+        .expect_err("list publish without relays must fail precondition");
+    assert_eq!(
+        list_no_relays.kind,
+        McpErrorKind::FailedPrecondition,
+        "{list_no_relays}"
+    );
+}
+
+#[tokio::test]
+async fn blossom_archive_and_mirror_fail_closed_on_bad_inputs_and_missing_sidecar() {
+    let srv = server(None, None);
+    let pk_hex = lower_hex(&throwaway_key());
+
+    let archive_empty = srv
+        .nostr_blossom_archive(Parameters(ArchiveBlossomRequest {
+            authors: None,
+            ids: None,
+            limit: None,
+        }))
+        .await
+        .expect_err("archive without authors or ids must fail");
+    assert_eq!(
+        archive_empty.kind,
+        McpErrorKind::InvalidArgument,
+        "{archive_empty}"
+    );
+
+    let archive_no_sidecar = srv
+        .nostr_blossom_archive(Parameters(ArchiveBlossomRequest {
+            authors: Some(vec![pk_hex]),
+            ids: None,
+            limit: None,
+        }))
+        .await
+        .expect_err("archive without announced local Blossom sidecar must fail");
+    assert_eq!(
+        archive_no_sidecar.kind,
+        McpErrorKind::FailedPrecondition,
+        "{archive_no_sidecar}"
+    );
+
+    let mirror_no_servers = srv
+        .nostr_blossom_mirror(Parameters(MirrorBlossomRequest {
+            sha256s: None,
+            limit: None,
+        }))
+        .await
+        .expect_err("mirror without configured blossom_servers must fail");
+    assert_eq!(
+        mirror_no_servers.kind,
+        McpErrorKind::FailedPrecondition,
+        "{mirror_no_servers}"
+    );
+
+    let cfg =
+        Config::from_values(None, None).with_blossom_servers(Some("https://blossom.primal.net"));
+    let srv_with_blossom = NostrClientServer::new(WebID::new(), Arc::new(cfg));
+    let mirror_no_sidecar = srv_with_blossom
+        .nostr_blossom_mirror(Parameters(MirrorBlossomRequest {
+            sha256s: None,
+            limit: None,
+        }))
+        .await
+        .expect_err("mirror without announced local Blossom sidecar must fail");
+    assert_eq!(
+        mirror_no_sidecar.kind,
+        McpErrorKind::FailedPrecondition,
+        "{mirror_no_sidecar}"
+    );
+}
+
+#[tokio::test]
+async fn remaining_publish_tools_validate_inputs_and_refuse_without_relays() {
+    let srv = server(None, None);
+    let hex = lower_hex(&throwaway_key());
+
+    // nostr_publish_reaction
+    let react_long = srv
+        .nostr_publish_reaction(Parameters(PublishReactionRequest {
+            target_event_id: hex.clone(),
+            target_pubkey: hex.clone(),
+            content: Some("x".repeat(33)),
+        }))
+        .await
+        .expect_err("reaction over 32 chars must fail");
+    assert_eq!(
+        react_long.kind,
+        McpErrorKind::InvalidArgument,
+        "{react_long}"
+    );
+
+    // nostr_publish_reply
+    let reply_empty = srv
+        .nostr_publish_reply(Parameters(PublishReplyRequest {
+            content: "   ".to_string(),
+            root_event_id: hex.clone(),
+            reply_to_event_id: None,
+            target_pubkey: hex.clone(),
+            root_kind: None,
+            created_at: None,
+            pow_bits: None,
+        }))
+        .await
+        .expect_err("empty reply must fail");
+    assert_eq!(
+        reply_empty.kind,
+        McpErrorKind::InvalidArgument,
+        "{reply_empty}"
+    );
+
+    let reply_pow = srv
+        .nostr_publish_reply(Parameters(PublishReplyRequest {
+            content: "hi".to_string(),
+            root_event_id: hex.clone(),
+            reply_to_event_id: None,
+            target_pubkey: hex.clone(),
+            root_kind: None,
+            created_at: None,
+            pow_bits: Some(0),
+        }))
+        .await
+        .expect_err("pow_bits=0 must fail");
+    assert_eq!(reply_pow.kind, McpErrorKind::InvalidArgument, "{reply_pow}");
+
+    // nostr_publish_repost
+    let repost_bad = srv
+        .nostr_publish_repost(Parameters(PublishRepostRequest {
+            target_event_id: "not-an-event-id".to_string(),
+            target_pubkey: hex.clone(),
+            target_kind: None,
+            relay_hint: None,
+        }))
+        .await
+        .expect_err("invalid repost target_event_id must fail");
+    assert_eq!(
+        repost_bad.kind,
+        McpErrorKind::InvalidArgument,
+        "{repost_bad}"
+    );
+
+    let repost_no_relays = srv
+        .nostr_publish_repost(Parameters(PublishRepostRequest {
+            target_event_id: hex.clone(),
+            target_pubkey: hex.clone(),
+            target_kind: None,
+            relay_hint: None,
+        }))
+        .await
+        .expect_err("repost without relays must fail precondition");
+    assert_eq!(
+        repost_no_relays.kind,
+        McpErrorKind::FailedPrecondition,
+        "{repost_no_relays}"
+    );
+
+    // nostr_publish_follows
+    let follows_over = srv
+        .nostr_publish_follows(Parameters(PublishFollowsRequest {
+            followed_pubkeys: vec![hex.clone(); 2_001],
+        }))
+        .await
+        .expect_err("over 2000 follows must fail");
+    assert_eq!(
+        follows_over.kind,
+        McpErrorKind::InvalidArgument,
+        "{follows_over}"
+    );
+
+    // nostr_publish_article
+    let article_blank = srv
+        .nostr_publish_article(Parameters(PublishArticleRequest {
+            slug: "  ".to_string(),
+            title: "Title".to_string(),
+            content: "Body".to_string(),
+            summary: None,
+            hashtags: None,
+        }))
+        .await
+        .expect_err("blank slug must fail");
+    assert_eq!(
+        article_blank.kind,
+        McpErrorKind::InvalidArgument,
+        "{article_blank}"
+    );
+
+    // nostr_publish_profile
+    let profile_empty = srv
+        .nostr_publish_profile(Parameters(PublishProfileRequest::default()))
+        .await
+        .expect_err("empty profile must fail");
+    assert_eq!(
+        profile_empty.kind,
+        McpErrorKind::InvalidArgument,
+        "{profile_empty}"
+    );
+
+    // nostr_publish_highlight
+    let highlight_blank = srv
+        .nostr_publish_highlight(Parameters(PublishHighlightRequest {
+            quoted_text: "  ".to_string(),
+            ..Default::default()
+        }))
+        .await
+        .expect_err("blank highlight must fail");
+    assert_eq!(
+        highlight_blank.kind,
+        McpErrorKind::InvalidArgument,
+        "{highlight_blank}"
+    );
 }

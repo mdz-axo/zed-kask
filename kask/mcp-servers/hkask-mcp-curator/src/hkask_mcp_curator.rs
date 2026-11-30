@@ -1843,6 +1843,11 @@ pub(crate) async fn embed_for_semantic_recall(
     }
 }
 
+/// Credential requirements declared by `run()` at server startup.
+pub fn credential_requirements() -> Vec<hkask_mcp_server::CredentialRequirement> {
+    vec![hkask_mcp_server::db_passphrase_requirement()]
+}
+
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // The async resolution must happen before the sync server-construction
     // closure — the canonical explanation lives on
@@ -1869,7 +1874,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
             );
             Ok(CuratorServer::new(ctx.webid, db, inference_port.clone()))
         },
-        vec![hkask_mcp_server::db_passphrase_requirement()],
+        credential_requirements(),
     )
     .await
 }
@@ -1944,12 +1949,15 @@ mod tests {
     /// post: HKASK_DB_PASSPHRASE is declared required, not optional
     #[test]
     fn curator_startup_requires_durable_storage() {
-        let source = include_str!("hkask_mcp_curator.rs");
+        let requirements = super::credential_requirements();
+        let passphrase = requirements
+            .iter()
+            .find(|req| req.env_var == "HKASK_DB_PASSPHRASE")
+            .expect("HKASK_DB_PASSPHRASE must be declared in credential_requirements()");
         assert!(
-            source.contains("db_passphrase_requirement()"),
-            "HKASK_DB_PASSPHRASE must be declared required via the shared helper — the curator \
-             has no in-memory fallback (CuratorStores::empty), so an optional declaration \
-             starts a server whose every DB-backed tool call fails"
+            passphrase.required,
+            "HKASK_DB_PASSPHRASE must be required — the curator has no in-memory fallback, \
+             so an optional declaration starts a server whose every DB-backed tool call fails"
         );
     }
 }

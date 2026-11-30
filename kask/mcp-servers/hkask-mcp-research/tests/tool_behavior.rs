@@ -849,6 +849,98 @@ fn make_server_with_research_db() -> ResearchServer {
     )
 }
 
+fn file_research_db_pool(
+    path: &std::path::Path,
+) -> r2d2::Pool<hkask_storage::SqliteConnectionManager> {
+    let manager = hkask_storage::SqliteConnectionManager::file(path);
+    let pool = r2d2::Pool::builder()
+        .max_size(1)
+        .build(manager)
+        .expect("file r2d2 pool build");
+    {
+        let connection = pool.get().expect("file r2d2 pool get");
+        connection
+            .execute_batch(RESEARCH_SCHEMA_DDL)
+            .expect("research schema init");
+    }
+    pool
+}
+
+/// Loop-closure reopen/recovery check (testing-protocol.md §4):
+/// a research run begun and finished on a file-backed SQLite database must
+/// survive dropping the server/pool and reopening a fresh server over the same
+/// file, preserving the run's question, status, and recorded annotations.
+#[tokio::test]
+async fn research_run_ledger_survives_file_reopen() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("research-run-reopen.db");
+
+    let run_id = {
+        let server = test_server(
+            Arc::new(NoCredentialsPool),
+            10,
+            Some(file_research_db_pool(&db_path)),
+            None,
+            None,
+            None,
+            None,
+        );
+        let begun = invoke_tool!(
+            server,
+            begin_research_run,
+            BeginResearchRunRequest {
+                question: "does the run ledger survive restart?".to_string(),
+            }
+        );
+        let run_id = begun["run_id"].as_str().expect("run_id").to_string();
+        invoke_tool!(
+            server,
+            annotate_research_run,
+            AnnotateResearchRunRequest {
+                run_id: run_id.clone(),
+                url: "https://example.org/primary".to_string(),
+                verification_state: "partial".to_string(),
+                basis: Some("checked abstract only".to_string()),
+            }
+        );
+        invoke_tool!(
+            server,
+            finish_research_run,
+            FinishResearchRunRequest {
+                run_id: run_id.clone(),
+                status: "blocked".to_string(),
+                note: Some("waiting for primary source".to_string()),
+            }
+        );
+        run_id
+    };
+
+    // Reopen the exact SQLite file from scratch in a fresh server + pool.
+    let reopened = test_server(
+        Arc::new(NoCredentialsPool),
+        10,
+        Some(file_research_db_pool(&db_path)),
+        None,
+        None,
+        None,
+        None,
+    );
+    let manifest = invoke_tool!(
+        reopened,
+        get_research_run,
+        GetResearchRunRequest {
+            run_id: run_id.clone(),
+        }
+    );
+    assert_eq!(manifest["run_id"], run_id);
+    assert_eq!(manifest["question"], "does the run ledger survive restart?");
+    assert_eq!(manifest["status"], "blocked");
+    let sources = manifest["sources"].as_array().expect("sources array");
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0]["url"], "https://example.org/primary");
+    assert_eq!(sources[0]["verification_state"], "partial");
+}
+
 /// Unwrap a successful tool call: the Ok payload is the `{"content": ...}`
 /// envelope string.
 fn ok(out: Result<String, McpToolError>) -> String {

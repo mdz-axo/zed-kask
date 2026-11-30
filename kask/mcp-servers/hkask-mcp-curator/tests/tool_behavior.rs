@@ -2078,6 +2078,129 @@ async fn memory_insert_temporal_succession_succeeds_and_overlap_refuses() {
     ));
 }
 
+/// Loop-closure reopen/recovery check (testing-protocol.md §4 +
+/// temporal-bitemporal-and-tbox-reference-models.md §1–§4):
+/// temporal `[valid_from, valid_to)` facts persisted to a file-backed SQLite
+/// store must survive closing and reopening the store and continue enforcing
+/// Allen `meets` succession vs. overlapping contradiction refusal.
+#[tokio::test]
+async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_refusal() {
+    ensure_embedding_model_env();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("curator-temporal-reopen.db");
+    let db_path_str = db_path.to_string_lossy().to_string();
+
+    let open_server = |path: &str| -> (CuratorServer, Arc<hkask_memory::MemoryStore>) {
+        let pool = SqliteDriver::file_pool_with_schema(path).expect("file pool");
+        let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
+            Arc::new(SqliteDriver::new_labeled(pool, path));
+        let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+        let embedding_store =
+            EmbeddingStore::from_driver(driver, test_dim()).expect("embedding store");
+        let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
+        let stores = CuratorStores {
+            regulation_store: None,
+            memory: Some(memory.clone()),
+        };
+        let server = CuratorServer::new(
+            WebID::new(),
+            Arc::new(CuratorDb::from_stores(stores)),
+            Arc::new(ConstantEmbedPort),
+        );
+        (server, memory)
+    };
+
+    let (evidence_id, first_id, second_id) = {
+        let (server, memory) = open_server(&db_path_str);
+        let evidence_id = seed_h_mem(
+            &memory,
+            "curator:thread:t-reopen",
+            "turn",
+            "src".to_string(),
+        );
+        let first = invoke_tool!(
+            server,
+            memory_insert,
+            MemoryInsertRequest {
+                entity: "company:reopen".to_string(),
+                attribute: "ceo".to_string(),
+                value: serde_json::json!({
+                    "value": "Alice",
+                    "valid_from": "2024-01-01T00:00:00Z",
+                    "valid_to": "2025-01-01T00:00:00Z"
+                })
+                .into(),
+                evidence_h_mem_id: evidence_id.clone(),
+                note: None,
+            }
+        );
+        let first_id = first["h_mem_id"].as_str().expect("first id").to_string();
+
+        let second = invoke_tool!(
+            server,
+            memory_insert,
+            MemoryInsertRequest {
+                entity: "company:reopen".to_string(),
+                attribute: "ceo".to_string(),
+                value: serde_json::json!({
+                    "value": "Bob",
+                    "valid_from": "2025-01-01T00:00:00Z"
+                })
+                .into(),
+                evidence_h_mem_id: evidence_id.clone(),
+                note: None,
+            }
+        );
+        let second_id = second["h_mem_id"].as_str().expect("second id").to_string();
+        (evidence_id, first_id, second_id)
+    };
+
+    // Reopen the exact SQLite file from scratch.
+    let (reopened_server, _reopened_memory) = open_server(&db_path_str);
+
+    // Overlapping differing value must still be refused after reopen, naming first_id only.
+    let err = reopened_server
+        .memory_insert(Parameters(MemoryInsertRequest {
+            entity: "company:reopen".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Carol",
+                "valid_from": "2024-06-01T00:00:00Z",
+                "valid_to": "2024-12-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id.clone(),
+            note: None,
+        }))
+        .await
+        .expect_err("overlapping differing value must be refused after reopen");
+    assert!(matches!(
+        err.kind,
+        hkask_types::McpErrorKind::FailedPrecondition
+    ));
+    assert!(err.message.contains(&first_id), "got: {err:?}");
+    assert!(!err.message.contains(&second_id), "got: {err:?}");
+
+    // Disjoint predecessor [2023-01-01, 2024-01-01) (Allen `meets`) succeeds after reopen.
+    let predecessor = invoke_tool!(
+        reopened_server,
+        memory_insert,
+        MemoryInsertRequest {
+            entity: "company:reopen".to_string(),
+            attribute: "ceo".to_string(),
+            value: serde_json::json!({
+                "value": "Zed",
+                "valid_from": "2023-01-01T00:00:00Z",
+                "valid_to": "2024-01-01T00:00:00Z"
+            })
+            .into(),
+            evidence_h_mem_id: evidence_id,
+            note: None,
+        }
+    );
+    assert!(predecessor["h_mem_id"].as_str().is_some());
+}
+
 /// A same-value insert is a re-assertion, not a contradiction — it proceeds.
 /// The payload comparison strips the derived keys (`recall_text`, `_note`),
 /// so a re-assertion whose stored form gained a recall passage still matches.
@@ -2222,6 +2345,7 @@ async fn skill_use_issue_stores_at_floor_and_is_semantically_recallable() {
 /// embedding-invisible class measured 2026-10-08.
 #[tokio::test]
 async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
+    ensure_embedding_model_env();
     // The degraded shape: a live memory store with NO embedding store and a
     // failing inference port.
     let driver = SqliteDriver::in_memory_driver();

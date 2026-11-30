@@ -3,6 +3,7 @@
 //! Every tool reads. None signs, publishes, or changes a setting.
 
 mod publish;
+pub use publish::missing_editor_socket_error;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
