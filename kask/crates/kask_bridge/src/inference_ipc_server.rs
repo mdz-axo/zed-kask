@@ -1007,7 +1007,12 @@ async fn read_provider_api_key(
     }
 }
 
-/// Dispatch a single request to the inference port.
+/// Dispatch a single request to its domain handler.
+///
+/// One compiler-exhaustive `match request.method` routes every variant to its
+/// owning domain helper — adding a new `InferenceMethod` variant fails to
+/// compile here until wired, eliminating the former duplicated `if matches!`
+/// + unreachable catch-all lists.
 async fn dispatch(
     port: &Arc<dyn InferencePort>,
     embedding_port: Option<&LanguageModelEmbeddingPort>,
@@ -1022,29 +1027,10 @@ async fn dispatch(
 ) -> InferenceOutcome {
     let params = request.params;
 
-    // Nostr sign requests (D106) — the worktree pattern: admitted here by
-    // grant and shape, executed on the GPUI side where the setting, the
-    // operator's answer and the key are.
-    if matches!(
-        request.method,
-        InferenceMethod::SignNostrNote
-            | InferenceMethod::SignBlossomUpload
-            | InferenceMethod::SignNostrZapRequest
-            | InferenceMethod::SignNostrNutzap
-            | InferenceMethod::SignNostrReaction
-            | InferenceMethod::SignNostrReply
-            | InferenceMethod::SignNostrDeletion
-            | InferenceMethod::SignNostrRepost
-            | InferenceMethod::SignNostrFollows
-            | InferenceMethod::SignNostrArticle
-            | InferenceMethod::SignNostrList
-            | InferenceMethod::SignNostrProfile
-            | InferenceMethod::SignNostrHighlight
-            | InferenceMethod::SignNostrKanban
-            | InferenceMethod::SignNostrGitNip34
-    ) {
-        let admitted = match request.method {
-            InferenceMethod::SignNostrNote => crate::nostr_signing::admit_note(
+    match request.method {
+        // ── Nostr signing (D106 / D109 / D112 / D113) ───────────────────
+        InferenceMethod::SignNostrNote => {
+            let admitted = crate::nostr_signing::admit_note(
                 params.tool_grant.as_deref(),
                 params.nostr_content.as_deref(),
                 params.nostr_created_at,
@@ -1052,525 +1038,526 @@ async fn dispatch(
                 params.nostr_imeta.clone(),
                 params.nostr_quote.clone(),
                 params.nostr_pow_bits,
-            ),
-            InferenceMethod::SignBlossomUpload => crate::nostr_signing::admit_blossom_upload(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignBlossomUpload => {
+            let admitted = crate::nostr_signing::admit_blossom_upload(
                 params.tool_grant.as_deref(),
                 params.nostr_created_at,
                 params.blossom_expiration,
                 params.blossom_server_domains.clone(),
                 params.nostr_relays.clone().unwrap_or_default(),
                 params.blossom_blobs.clone(),
-            ),
-            InferenceMethod::SignNostrZapRequest => crate::nostr_signing::admit_zap_request(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrZapRequest => {
+            let admitted = crate::nostr_signing::admit_zap_request(
                 params.tool_grant.as_deref(),
                 params.nostr_zap_request.as_ref(),
-            ),
-            InferenceMethod::SignNostrNutzap => crate::nostr_signing::admit_nutzap(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrNutzap => {
+            let admitted = crate::nostr_signing::admit_nutzap(
                 params.tool_grant.as_deref(),
                 params.nostr_nutzap.as_ref(),
-            ),
-            InferenceMethod::SignNostrReaction => crate::nostr_signing::admit_reaction(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrReaction => {
+            let admitted = crate::nostr_signing::admit_reaction(
                 params.tool_grant.as_deref(),
                 params.nostr_reaction.as_ref(),
-            ),
-            InferenceMethod::SignNostrReply => crate::nostr_signing::admit_reply(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrReply => {
+            let admitted = crate::nostr_signing::admit_reply(
                 params.tool_grant.as_deref(),
                 params.nostr_reply.as_ref(),
-            ),
-            InferenceMethod::SignNostrDeletion => crate::nostr_signing::admit_deletion(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrDeletion => {
+            let admitted = crate::nostr_signing::admit_deletion(
                 params.tool_grant.as_deref(),
                 params.nostr_deletion.as_ref(),
-            ),
-            InferenceMethod::SignNostrRepost => crate::nostr_signing::admit_repost(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrRepost => {
+            let admitted = crate::nostr_signing::admit_repost(
                 params.tool_grant.as_deref(),
                 params.nostr_repost.as_ref(),
-            ),
-            InferenceMethod::SignNostrFollows => crate::nostr_signing::admit_follows(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrFollows => {
+            let admitted = crate::nostr_signing::admit_follows(
                 params.tool_grant.as_deref(),
                 params.nostr_follows.as_ref(),
-            ),
-            InferenceMethod::SignNostrArticle => crate::nostr_signing::admit_article(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrArticle => {
+            let admitted = crate::nostr_signing::admit_article(
                 params.tool_grant.as_deref(),
                 params.nostr_article.as_ref(),
-            ),
-            InferenceMethod::SignNostrProfile => crate::nostr_signing::admit_profile(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrProfile => {
+            let admitted = crate::nostr_signing::admit_profile(
                 params.tool_grant.as_deref(),
                 params.nostr_profile.as_ref(),
-            ),
-            InferenceMethod::SignNostrHighlight => crate::nostr_signing::admit_highlight(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrHighlight => {
+            let admitted = crate::nostr_signing::admit_highlight(
                 params.tool_grant.as_deref(),
                 params.nostr_highlight.as_ref(),
-            ),
-            InferenceMethod::SignNostrGitNip34 => crate::nostr_signing::admit_nip34_git(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrGitNip34 => {
+            let admitted = crate::nostr_signing::admit_nip34_git(
                 params.tool_grant.as_deref(),
                 params.nostr_git_nip34.as_ref(),
                 &[],
-            ),
-            InferenceMethod::SignNostrKanban => crate::nostr_signing::admit_nip100_kanban(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrKanban => {
+            let admitted = crate::nostr_signing::admit_nip100_kanban(
                 params.tool_grant.as_deref(),
                 params.nostr_kanban.as_ref(),
-            ),
-            InferenceMethod::SignNostrList => crate::nostr_signing::admit_list(
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::SignNostrList => {
+            let admitted = crate::nostr_signing::admit_list(
                 params.tool_grant.as_deref(),
                 params.nostr_list.as_ref(),
-            ),
-            _ => unreachable!(),
-        };
-        let operation = match admitted {
-            Ok(operation) => operation,
-            Err(error) => return InferenceOutcome::Error { error },
-        };
-        let Some(tx) = nostr_sign_tx else {
-            return ipc_error(
-                "Connection",
-                "Nostr sign port not configured on the zed side",
             );
-        };
-        let (tx_reply, rx_reply) = oneshot::channel();
-        if let Err(error) = tx.try_send(NostrSignRequest {
-            operation,
-            grant: params.tool_grant.clone().unwrap_or_default(),
-            reply: tx_reply,
-        }) {
-            return ipc_error(
-                "Unavailable",
-                format!("Nostr sign request not admitted: {error}"),
-            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
         }
-        return match rx_reply.await {
-            Ok(Ok(event)) => InferenceOutcome::NostrSignedEvent { event },
-            Ok(Err(error)) => InferenceOutcome::Error { error },
-            Err(_) => ipc_error("Connection", "Nostr sign task dropped"),
-        };
-    }
 
-    // Wallet DB unlock, mandatory spend approval & non-spending NWC queries (D110).
-    if matches!(
-        request.method,
-        InferenceMethod::WalletDbUnlock
-            | InferenceMethod::WalletSpendApprove
-            | InferenceMethod::WalletNwcQuery
-    ) {
-        let admitted = match request.method {
-            InferenceMethod::WalletDbUnlock => {
-                crate::wallet_approval::admit_db_unlock(params.tool_grant.as_deref())
-            }
-            InferenceMethod::WalletSpendApprove => crate::wallet_approval::admit_spend(
+        // ── Wallet DB unlock, spend approval & NWC queries (D110) ───────
+        InferenceMethod::WalletDbUnlock => {
+            let admitted = crate::wallet_approval::admit_db_unlock(params.tool_grant.as_deref());
+            dispatch_wallet_approval(wallet_approval_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::WalletSpendApprove => {
+            let admitted = crate::wallet_approval::admit_spend(
                 params.tool_grant.as_deref(),
                 params.wallet_spend_request.as_ref(),
-            ),
-            InferenceMethod::WalletNwcQuery => crate::wallet_approval::admit_nwc_query(
+            );
+            dispatch_wallet_approval(wallet_approval_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::WalletNwcQuery => {
+            let admitted = crate::wallet_approval::admit_nwc_query(
                 params.tool_grant.as_deref(),
                 params.wallet_nwc_query.as_ref(),
-            ),
-            _ => unreachable!(),
-        };
-        let operation = match admitted {
-            Ok(operation) => operation,
-            Err(error) => return InferenceOutcome::Error { error },
-        };
-        let Some(tx) = wallet_approval_tx else {
-            return ipc_error(
-                "Connection",
-                "Wallet approval port not configured on the zed side",
             );
-        };
-        let (tx_reply, rx_reply) = oneshot::channel();
-        if let Err(error) = tx.try_send(WalletApprovalRequest {
-            operation,
-            grant: params.tool_grant.clone().unwrap_or_default(),
-            reply: tx_reply,
-        }) {
-            return ipc_error(
-                "Unavailable",
-                format!("Wallet approval request not admitted: {error}"),
-            );
-        }
-        return match rx_reply.await {
-            Ok(Ok(WalletApprovalResponse::DbKey {
-                passphrase,
-                seed_hex,
-            })) => InferenceOutcome::WalletDbKey {
-                passphrase: passphrase.to_string(),
-                seed_hex: seed_hex.to_string(),
-            },
-            Ok(Ok(WalletApprovalResponse::SpendApproved(approval))) => {
-                InferenceOutcome::WalletSpendApproved { approval }
-            }
-            Ok(Ok(WalletApprovalResponse::NwcResult(result))) => {
-                InferenceOutcome::WalletNwcResult { result }
-            }
-            Ok(Err(error)) => InferenceOutcome::Error { error },
-            Err(_) => ipc_error("Connection", "Wallet approval task dropped"),
-        };
-    }
-
-    // Embedding requests are dispatched separately — they return
-    // `InferenceOutcome::Embeddings`, not `InferenceOutcome::Result`.
-    if matches!(request.method, InferenceMethod::Embed) {
-        let model = params.embed_model.as_deref().unwrap_or("");
-        let texts = params.embed_texts.as_deref().unwrap_or(&[]);
-        let dimensions = params.embed_dimensions;
-        // D100: when the operator wired a local private embedding port
-        // (`ollama/<model>`) and the request targets its bound provider,
-        // dispatch to that local port instead of failing against the cloud
-        // port's provider lock.
-        let private_port =
-            active_ipc_private_embedding_port().filter(|port| port.matches_model_provider(model));
-        let selected_port = private_port.as_ref().or(embedding_port);
-        let Some(emb_port) = selected_port else {
-            return ipc_error(
-                "Connection",
-                "embedding port not configured on the zed side — the IPC server was started without an embedding port. This indicates a startup wiring bug.",
-            );
-        };
-        return match emb_port
-            .embed_with_dimensions(model, texts, dimensions)
-            .await
-        {
-            Ok(batch) => InferenceOutcome::Embeddings {
-                embeddings: batch.vectors,
-                requested_model: batch.requested_model,
-                actual_model: batch.actual_model,
-                usage: batch.usage,
-            },
-            Err(e) => embed_error_outcome(e),
-        };
-    }
-
-    // ListModels requests are dispatched via the GPUI context — they read
-    // zed's `LanguageModelRegistry` directly (not through InferencePort).
-    if matches!(request.method, InferenceMethod::ListModels) {
-        let (tx_reply, rx_reply) = oneshot::channel::<Vec<ModelListEntry>>();
-        if list_models_tx.send((tx_reply,)).is_err() {
-            return ipc_error(
-                "Connection",
-                "GPUI-side list_models task dropped — channel closed (task cancelled or app shutting down)",
-            );
-        }
-        match rx_reply.await {
-            Ok(models) => return InferenceOutcome::ModelList { models },
-            Err(e) => {
-                return ipc_error("Connection", format!("list_models channel failed: {e}"));
-            }
-        }
-    }
-
-    // CreateWorktreeThread requests are dispatched via the GPUI context —
-    // they call `SiblingThreadHost::create_sibling_thread` on the zed side,
-    // which needs `AsyncApp` (not `Send`). Same channel pattern as
-    // `ListModels`.
-    if matches!(request.method, InferenceMethod::CreateWorktreeThread) {
-        let Some(allowed_tools) = crate::delegation_grants::worktree_tools(
-            params.tool_grant.as_deref(),
-            params.tool_allowlist.as_deref(),
-        ) else {
-            return ipc_error(
-                "Auth",
-                "Worktree creation requires parent-granted host/create_worktree_thread authority and an explicit tool narrowing",
-            );
-        };
-        let Some(ref tx) = worktree_spawn_tx else {
-            return ipc_error(
-                "Connection",
-                "worktree spawn port not configured on the zed side (no active workspace or SiblingThreadHost)",
-            );
-        };
-        let prompt = params.worktree_prompt.as_deref().unwrap_or("");
-        let title = params.worktree_title.as_deref().unwrap_or("Kanban Task");
-        let name = params.worktree_name.clone();
-        let base_ref = params.worktree_base_ref.clone();
-        let (tx_reply, rx_reply) = oneshot::channel();
-        if let Err(error) = tx.try_send(WorktreeSpawnRequest {
-            prompt: prompt.to_string(),
-            title: title.to_string(),
-            worktree_name: name,
-            base_ref,
-            grant: params.tool_grant.clone().unwrap_or_default(),
-            allowed_tools,
-            reply: tx_reply,
-        }) {
-            return ipc_error(
-                "WorktreeSpawn",
-                format!("Worktree request not admitted: {error}"),
-            );
-        }
-        return match rx_reply.await {
-            Ok(Ok(thread)) => InferenceOutcome::WorktreeThread { thread },
-            Ok(Err(error)) => InferenceOutcome::Error { error },
-            Err(_) => ipc_error(
-                "Connection",
-                "GPUI-side worktree_spawn task dropped reply channel",
-            ),
-        };
-    }
-
-    // Rerank requests dispatch to the serving arm named by the model
-    // string's provider prefix (`detect_rerank_provider` — the model string
-    // IS the routing signal): `OpenRouter/` → OpenRouter's rerank router
-    // (`/api/v1/rerank`; the zed side reads the API key from the keychain
-    // via the GPUI-side credential channel), `ollama/` → the local
-    // judge-protocol arm (loopback, keyless). The MCP server never sees
-    // any credential.
-    if matches!(request.method, InferenceMethod::Rerank) {
-        let model = params.rerank_model.as_deref().unwrap_or("");
-        let query = params.rerank_query.as_deref().unwrap_or("");
-        let documents = params.rerank_documents.as_deref().unwrap_or(&[]);
-
-        if query.is_empty() || documents.is_empty() {
-            return ipc_error(
-                "InvalidArgument",
-                "rerank requires rerank_query and at least one rerank_document",
-            );
+            dispatch_wallet_approval(wallet_approval_tx, params.tool_grant, admitted).await
         }
 
-        // Detect the provider from the model prefix — the cloud rerank
-        // router and the local judge-protocol arm.
-        let Some((provider, clean_model)) = hkask_inference::rerank::detect_rerank_provider(model)
-        else {
-            return ipc_error(
-                "InvalidArgument",
-                format!(
-                    "rerank model '{model}' is not rerank-eligible — use an 'OpenRouter/'-prefixed rerank model (e.g. OpenRouter/qwen/qwen3-reranker-8b) or an 'ollama/'-prefixed local one (e.g. ollama/qwen3-reranker-4b:latest)"
-                ),
-            );
-        };
-
-        // zed-kask: D100 §8.1 routed shape (operator ruling 2026-11-06) —
-        // the LOCAL rerank arm. The private leg's reranker serves through
-        // the local ollama chat API (the Qwen3-Reranker judge protocol): no
-        // credential read — the ollama descriptor is keyless by construction.
-        // The descriptor's api_url is the OpenAI-compat root (`…/v1`); the
-        // native chat API lives at the service root.
-        if provider == "ollama" {
-            // `ollama` is keyless (`env_var == ""`), so look it up by id rather
-            // than `provider_by_credential_key` (which excludes keyless providers).
-            let Some(descriptor) = crate::inference_providers::provider_by_id("ollama") else {
-                return ipc_error(
-                    "Internal",
-                    "rerank provider 'ollama' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
-                );
-            };
-            let service_root = descriptor.api_url.trim_end_matches("/v1");
-            return match hkask_inference::rerank::rerank_documents_local(
-                service_root,
-                &clean_model,
-                query,
-                documents,
-            )
-            .await
-            {
-                Ok((scores, usage)) => {
-                    tracing::info!(
-                        target: "hkask.inference.rerank",
-                        scored = scores.len(),
-                        model = %clean_model,
-                        "Local rerank completed (the ollama judge protocol)"
-                    );
-                    InferenceOutcome::RerankScores { scores, usage }
-                }
-                Err(e) => ipc_error("Internal", format!("rerank API failed: {e}")),
-            };
+        // ── Embeddings, model listing, worktree spawn, rerank, decisions ─
+        InferenceMethod::Embed => dispatch_embed(embedding_port, &params).await,
+        InferenceMethod::ListModels => dispatch_list_models(list_models_tx).await,
+        InferenceMethod::CreateWorktreeThread => {
+            dispatch_create_worktree_thread(worktree_spawn_tx, &params).await
         }
+        InferenceMethod::Rerank => dispatch_rerank(provider_credential_tx, &params).await,
+        InferenceMethod::Decision => dispatch_decision(provider_credential_tx, &params).await,
 
-        // Read the API key from the keychain via the GPUI-side channel. One
-        // key, one location: OpenRouter's key lives at its `api_url`
-        // keychain slot — the same slot zed's `ApiKeyState`, MCP env
-        // injection, and the settings UI read.
-        let Some(openrouter_descriptor) =
-            crate::inference_providers::provider_by_credential_key("openrouter")
-        else {
-            return ipc_error(
-                "Internal",
-                "rerank provider 'openrouter' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
-            );
-        };
-        let api_key =
-            match read_provider_api_key(provider_credential_tx, openrouter_descriptor, "rerank")
-                .await
-            {
-                Ok(key) => key,
-                Err(error) => return InferenceOutcome::Error { error },
-            };
-
-        match hkask_inference::rerank::rerank_documents(&api_key, &clean_model, query, documents)
-            .await
-        {
-            Ok(scores) => {
-                tracing::info!(
-                    target: "hkask.inference.rerank",
-                    scored = scores.len(),
-                    model = %clean_model,
-                    "Rerank completed"
-                );
-                return InferenceOutcome::RerankScores {
-                    scores,
-                    // The rerank provider response does not carry a usage
-                    // block on the wire paths we call today — the batch
-                    // reports `reported: false` (honest absence, never a
-                    // fabricated zero; mcp-tool-review S-01 completion).
-                    usage: hkask_types::InferenceUsage::default(),
-                };
-            }
-            Err(e) => {
-                return ipc_error("Internal", format!("rerank API failed: {e}"));
-            }
-        }
-    }
-
-    // Decision requests are dispatched to the provider's Decisions
-    // endpoint (OpenRouter `/api/alpha/decisions`). The zed side reads the
-    // API key from the keychain via the GPUI-side credential channel,
-    // then calls `hkask_inference::decisions::decide`. The MCP server
-    // never sees the API key.
-    if matches!(request.method, InferenceMethod::Decision) {
-        let model = params.decision_model.as_deref().unwrap_or("");
-        let state = params.decision_state.as_deref().unwrap_or("");
-        let questions = params.decision_questions.as_deref().unwrap_or(&[]);
-
-        if state.trim().is_empty() || questions.is_empty() {
-            return ipc_error(
-                "InvalidArgument",
-                "decision requires decision_state and at least one decision_question",
-            );
-        }
-
-        let Some((_provider, clean_model)) =
-            hkask_inference::decisions::detect_decision_provider(model)
-        else {
-            return ipc_error(
-                "InvalidArgument",
-                format!(
-                    "decision model '{model}' is not decision-eligible — use an \
-                     'OpenRouter/'-prefixed decision model (e.g. \
-                     OpenRouter/typesafe/jev-1.14)"
-                ),
-            );
-        };
-
-        let Some(openrouter_descriptor) =
-            crate::inference_providers::provider_by_credential_key("openrouter")
-        else {
-            return ipc_error(
-                "Internal",
-                "decision provider 'openrouter' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
-            );
-        };
-        let api_key =
-            match read_provider_api_key(provider_credential_tx, openrouter_descriptor, "decision")
-                .await
-            {
-                Ok(key) => key,
-                Err(error) => return InferenceOutcome::Error { error },
-            };
-
-        match hkask_inference::decisions::decide(&api_key, &clean_model, state, questions).await {
-            Ok(batch) => {
-                tracing::info!(
-                    target: "hkask.inference.decisions",
-                    answered = batch.answers.len(),
-                    model = %clean_model,
-                    "Decision completed"
-                );
-                return InferenceOutcome::DecisionAnswers {
-                    answers: batch.answers,
-                    model: batch.model,
-                    usage: batch.usage,
-                };
-            }
-            Err(e) => {
-                return ipc_error("Internal", format!("decisions API failed: {e}"));
-            }
-        }
-    }
-
-    let result: Result<InferenceResult, InferenceError> = match request.method {
+        // ── Chat / vision generation ────────────────────────────────────
         InferenceMethod::Generate => {
             let prompt = params.prompt.as_deref().unwrap_or("");
             let tools = params.tools.as_deref();
-            port.generate(prompt, &params.parameters, tools).await
+            inference_result_outcome(port.generate(prompt, &params.parameters, tools).await)
         }
         InferenceMethod::GenerateWithModel => {
             let prompt = params.prompt.as_deref().unwrap_or("");
             let tools = params.tools.as_deref();
-            port.generate_with_model(
-                prompt,
-                &params.parameters,
-                params.model_override.as_deref(),
-                tools,
+            inference_result_outcome(
+                port.generate_with_model(
+                    prompt,
+                    &params.parameters,
+                    params.model_override.as_deref(),
+                    tools,
+                )
+                .await,
             )
-            .await
         }
         InferenceMethod::GenerateWithMessages => {
             let messages = params.messages.as_deref().unwrap_or(&[]);
             let tools = params.tools.as_deref();
-            port.generate_with_messages(
-                messages,
-                &params.parameters,
-                params.model_override.as_deref(),
-                tools,
+            inference_result_outcome(
+                port.generate_with_messages(
+                    messages,
+                    &params.parameters,
+                    params.model_override.as_deref(),
+                    tools,
+                )
+                .await,
             )
-            .await
         }
         InferenceMethod::GenerateVision => {
             let prompt = params.prompt.as_deref().unwrap_or("");
             let images = params.images.as_deref().unwrap_or(&[]);
-            port.generate_vision(
-                prompt,
-                images,
-                &params.parameters,
-                params.model_override.as_deref(),
+            inference_result_outcome(
+                port.generate_vision(
+                    prompt,
+                    images,
+                    &params.parameters,
+                    params.model_override.as_deref(),
+                )
+                .await,
             )
-            .await
         }
-        // These variants are handled by early-return blocks above. If this
-        // arm is reached, a future enum variant was added without a matching
-        // early-return — return an error instead of panicking on a
-        // peer-supplied value (DoS vector).
-        InferenceMethod::Embed
-        | InferenceMethod::ListModels
-        | InferenceMethod::CreateWorktreeThread
-        | InferenceMethod::Rerank
-        | InferenceMethod::Decision
-        | InferenceMethod::SignNostrNote
-        | InferenceMethod::SignBlossomUpload
-        | InferenceMethod::SignNostrZapRequest
-        | InferenceMethod::SignNostrNutzap
-        | InferenceMethod::SignNostrReaction
-        | InferenceMethod::SignNostrReply
-        | InferenceMethod::SignNostrDeletion
-        | InferenceMethod::SignNostrRepost
-        | InferenceMethod::SignNostrFollows
-        | InferenceMethod::SignNostrArticle
-        | InferenceMethod::SignNostrList
-        | InferenceMethod::SignNostrProfile
-        | InferenceMethod::SignNostrHighlight
-        | InferenceMethod::SignNostrKanban
-        | InferenceMethod::SignNostrGitNip34
-        | InferenceMethod::WalletDbUnlock
-        | InferenceMethod::WalletSpendApprove
-        | InferenceMethod::WalletNwcQuery => {
-            tracing::error!(
-                target: "reg.inference",
-                method = ?request.method,
-                "dispatch reached the unreachable arm — a new InferenceMethod variant \
-                 likely lacks an early-return block"
-            );
-            return ipc_error(
-                "NotImplemented",
-                format!(
-                    "inference method {:?} not implemented in dispatch",
-                    request.method
-                ),
-            );
-        }
-    };
+    }
+}
 
+fn inference_result_outcome(result: Result<InferenceResult, InferenceError>) -> InferenceOutcome {
     match result {
         Ok(result) => InferenceOutcome::Result { result },
         Err(error) => InferenceOutcome::Error {
             error: InferenceErrorPayload::from(error),
         },
+    }
+}
+
+async fn dispatch_nostr_sign(
+    nostr_sign_tx: Option<&Arc<tokio::sync::mpsc::Sender<NostrSignRequest>>>,
+    tool_grant: Option<String>,
+    admitted: Result<crate::nostr_signing::NostrSignOperation, InferenceErrorPayload>,
+) -> InferenceOutcome {
+    let operation = match admitted {
+        Ok(operation) => operation,
+        Err(error) => return InferenceOutcome::Error { error },
+    };
+    let Some(tx) = nostr_sign_tx else {
+        return ipc_error(
+            "Connection",
+            "Nostr sign port not configured on the zed side",
+        );
+    };
+    let (tx_reply, rx_reply) = oneshot::channel();
+    if let Err(error) = tx.try_send(NostrSignRequest {
+        operation,
+        grant: tool_grant.unwrap_or_default(),
+        reply: tx_reply,
+    }) {
+        return ipc_error(
+            "Unavailable",
+            format!("Nostr sign request not admitted: {error}"),
+        );
+    }
+    match rx_reply.await {
+        Ok(Ok(event)) => InferenceOutcome::NostrSignedEvent { event },
+        Ok(Err(error)) => InferenceOutcome::Error { error },
+        Err(_) => ipc_error("Connection", "Nostr sign task dropped"),
+    }
+}
+
+async fn dispatch_wallet_approval(
+    wallet_approval_tx: Option<&Arc<tokio::sync::mpsc::Sender<WalletApprovalRequest>>>,
+    tool_grant: Option<String>,
+    admitted: Result<crate::wallet_approval::WalletApprovalOperation, InferenceErrorPayload>,
+) -> InferenceOutcome {
+    let operation = match admitted {
+        Ok(operation) => operation,
+        Err(error) => return InferenceOutcome::Error { error },
+    };
+    let Some(tx) = wallet_approval_tx else {
+        return ipc_error(
+            "Connection",
+            "Wallet approval port not configured on the zed side",
+        );
+    };
+    let (tx_reply, rx_reply) = oneshot::channel();
+    if let Err(error) = tx.try_send(WalletApprovalRequest {
+        operation,
+        grant: tool_grant.unwrap_or_default(),
+        reply: tx_reply,
+    }) {
+        return ipc_error(
+            "Unavailable",
+            format!("Wallet approval request not admitted: {error}"),
+        );
+    }
+    match rx_reply.await {
+        Ok(Ok(WalletApprovalResponse::DbKey {
+            passphrase,
+            seed_hex,
+        })) => InferenceOutcome::WalletDbKey {
+            passphrase: passphrase.to_string(),
+            seed_hex: seed_hex.to_string(),
+        },
+        Ok(Ok(WalletApprovalResponse::SpendApproved(approval))) => {
+            InferenceOutcome::WalletSpendApproved { approval }
+        }
+        Ok(Ok(WalletApprovalResponse::NwcResult(result))) => {
+            InferenceOutcome::WalletNwcResult { result }
+        }
+        Ok(Err(error)) => InferenceOutcome::Error { error },
+        Err(_) => ipc_error("Connection", "Wallet approval task dropped"),
+    }
+}
+
+async fn dispatch_embed(
+    embedding_port: Option<&LanguageModelEmbeddingPort>,
+    params: &hkask_ipc_wire::inference_ipc::InferenceParams,
+) -> InferenceOutcome {
+    let model = params.embed_model.as_deref().unwrap_or("");
+    let texts = params.embed_texts.as_deref().unwrap_or(&[]);
+    let dimensions = params.embed_dimensions;
+    let private_port =
+        active_ipc_private_embedding_port().filter(|port| port.matches_model_provider(model));
+    let selected_port = private_port.as_ref().or(embedding_port);
+    let Some(emb_port) = selected_port else {
+        return ipc_error(
+            "Connection",
+            "embedding port not configured on the zed side — the IPC server was started without an embedding port. This indicates a startup wiring bug.",
+        );
+    };
+    match emb_port
+        .embed_with_dimensions(model, texts, dimensions)
+        .await
+    {
+        Ok(batch) => InferenceOutcome::Embeddings {
+            embeddings: batch.vectors,
+            requested_model: batch.requested_model,
+            actual_model: batch.actual_model,
+            usage: batch.usage,
+        },
+        Err(e) => embed_error_outcome(e),
+    }
+}
+
+async fn dispatch_list_models(
+    list_models_tx: &Arc<
+        tokio::sync::mpsc::UnboundedSender<(tokio::sync::oneshot::Sender<Vec<ModelListEntry>>,)>,
+    >,
+) -> InferenceOutcome {
+    let (tx_reply, rx_reply) = oneshot::channel::<Vec<ModelListEntry>>();
+    if list_models_tx.send((tx_reply,)).is_err() {
+        return ipc_error(
+            "Connection",
+            "GPUI-side list_models task dropped — channel closed (task cancelled or app shutting down)",
+        );
+    }
+    match rx_reply.await {
+        Ok(models) => InferenceOutcome::ModelList { models },
+        Err(e) => ipc_error("Connection", format!("list_models channel failed: {e}")),
+    }
+}
+
+async fn dispatch_create_worktree_thread(
+    worktree_spawn_tx: Option<&Arc<tokio::sync::mpsc::Sender<WorktreeSpawnRequest>>>,
+    params: &hkask_ipc_wire::inference_ipc::InferenceParams,
+) -> InferenceOutcome {
+    let Some(allowed_tools) = crate::delegation_grants::worktree_tools(
+        params.tool_grant.as_deref(),
+        params.tool_allowlist.as_deref(),
+    ) else {
+        return ipc_error(
+            "Auth",
+            "Worktree creation requires parent-granted host/create_worktree_thread authority and an explicit tool narrowing",
+        );
+    };
+    let Some(tx) = worktree_spawn_tx else {
+        return ipc_error(
+            "Connection",
+            "worktree spawn port not configured on the zed side (no active workspace or SiblingThreadHost)",
+        );
+    };
+    let prompt = params.worktree_prompt.as_deref().unwrap_or("");
+    let title = params.worktree_title.as_deref().unwrap_or("Kanban Task");
+    let name = params.worktree_name.clone();
+    let base_ref = params.worktree_base_ref.clone();
+    let (tx_reply, rx_reply) = oneshot::channel();
+    if let Err(error) = tx.try_send(WorktreeSpawnRequest {
+        prompt: prompt.to_string(),
+        title: title.to_string(),
+        worktree_name: name,
+        base_ref,
+        grant: params.tool_grant.clone().unwrap_or_default(),
+        allowed_tools,
+        reply: tx_reply,
+    }) {
+        return ipc_error(
+            "WorktreeSpawn",
+            format!("Worktree request not admitted: {error}"),
+        );
+    }
+    match rx_reply.await {
+        Ok(Ok(thread)) => InferenceOutcome::WorktreeThread { thread },
+        Ok(Err(error)) => InferenceOutcome::Error { error },
+        Err(_) => ipc_error(
+            "Connection",
+            "GPUI-side worktree_spawn task dropped reply channel",
+        ),
+    }
+}
+
+async fn dispatch_rerank(
+    provider_credential_tx: &Arc<tokio::sync::mpsc::UnboundedSender<BatchCredentialRequest>>,
+    params: &hkask_ipc_wire::inference_ipc::InferenceParams,
+) -> InferenceOutcome {
+    let model = params.rerank_model.as_deref().unwrap_or("");
+    let query = params.rerank_query.as_deref().unwrap_or("");
+    let documents = params.rerank_documents.as_deref().unwrap_or(&[]);
+
+    if query.is_empty() || documents.is_empty() {
+        return ipc_error(
+            "InvalidArgument",
+            "rerank requires rerank_query and at least one rerank_document",
+        );
+    }
+
+    let Some((provider, clean_model)) = hkask_inference::rerank::detect_rerank_provider(model)
+    else {
+        return ipc_error(
+            "InvalidArgument",
+            format!(
+                "rerank model '{model}' is not rerank-eligible — use an 'OpenRouter/'-prefixed rerank model (e.g. OpenRouter/qwen/qwen3-reranker-8b) or an 'ollama/'-prefixed local one (e.g. ollama/qwen3-reranker-4b:latest)"
+            ),
+        );
+    };
+
+    if provider == "ollama" {
+        let Some(descriptor) = crate::inference_providers::provider_by_id("ollama") else {
+            return ipc_error(
+                "Internal",
+                "rerank provider 'ollama' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
+            );
+        };
+        let service_root = descriptor.api_url.trim_end_matches("/v1");
+        return match hkask_inference::rerank::rerank_documents_local(
+            service_root,
+            &clean_model,
+            query,
+            documents,
+        )
+        .await
+        {
+            Ok((scores, usage)) => {
+                tracing::info!(
+                    target: "hkask.inference.rerank",
+                    scored = scores.len(),
+                    model = %clean_model,
+                    "Local rerank completed (the ollama judge protocol)"
+                );
+                InferenceOutcome::RerankScores { scores, usage }
+            }
+            Err(e) => ipc_error("Internal", format!("rerank API failed: {e}")),
+        };
+    }
+
+    let Some(openrouter_descriptor) =
+        crate::inference_providers::provider_by_credential_key("openrouter")
+    else {
+        return ipc_error(
+            "Internal",
+            "rerank provider 'openrouter' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
+        );
+    };
+    let api_key = match read_provider_api_key(
+        provider_credential_tx,
+        openrouter_descriptor,
+        "rerank",
+    )
+    .await
+    {
+        Ok(key) => key,
+        Err(error) => return InferenceOutcome::Error { error },
+    };
+
+    match hkask_inference::rerank::rerank_documents(&api_key, &clean_model, query, documents).await
+    {
+        Ok(scores) => {
+            tracing::info!(
+                target: "hkask.inference.rerank",
+                scored = scores.len(),
+                model = %clean_model,
+                "Rerank completed"
+            );
+            InferenceOutcome::RerankScores {
+                scores,
+                usage: hkask_types::InferenceUsage::default(),
+            }
+        }
+        Err(e) => ipc_error("Internal", format!("rerank API failed: {e}")),
+    }
+}
+
+async fn dispatch_decision(
+    provider_credential_tx: &Arc<tokio::sync::mpsc::UnboundedSender<BatchCredentialRequest>>,
+    params: &hkask_ipc_wire::inference_ipc::InferenceParams,
+) -> InferenceOutcome {
+    let model = params.decision_model.as_deref().unwrap_or("");
+    let state = params.decision_state.as_deref().unwrap_or("");
+    let questions = params.decision_questions.as_deref().unwrap_or(&[]);
+
+    if state.trim().is_empty() || questions.is_empty() {
+        return ipc_error(
+            "InvalidArgument",
+            "decision requires decision_state and at least one decision_question",
+        );
+    }
+
+    let Some((_provider, clean_model)) =
+        hkask_inference::decisions::detect_decision_provider(model)
+    else {
+        return ipc_error(
+            "InvalidArgument",
+            format!(
+                "decision model '{model}' is not decision-eligible — use an \
+                 'OpenRouter/'-prefixed decision model (e.g. \
+                 OpenRouter/typesafe/jev-1.14)"
+            ),
+        );
+    };
+
+    let Some(openrouter_descriptor) =
+        crate::inference_providers::provider_by_credential_key("openrouter")
+    else {
+        return ipc_error(
+            "Internal",
+            "decision provider 'openrouter' has no INFERENCE_PROVIDERS entry — the descriptor table diverged",
+        );
+    };
+    let api_key = match read_provider_api_key(
+        provider_credential_tx,
+        openrouter_descriptor,
+        "decision",
+    )
+    .await
+    {
+        Ok(key) => key,
+        Err(error) => return InferenceOutcome::Error { error },
+    };
+
+    match hkask_inference::decisions::decide(&api_key, &clean_model, state, questions).await {
+        Ok(batch) => {
+            tracing::info!(
+                target: "hkask.inference.decisions",
+                answered = batch.answers.len(),
+                model = %clean_model,
+                "Decision completed"
+            );
+            InferenceOutcome::DecisionAnswers {
+                answers: batch.answers,
+                model: batch.model,
+                usage: batch.usage,
+            }
+        }
+        Err(e) => ipc_error("Internal", format!("decisions API failed: {e}")),
     }
 }
 
