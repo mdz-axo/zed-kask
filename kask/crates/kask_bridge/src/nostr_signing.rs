@@ -697,6 +697,11 @@ pub fn validate_nip34_git_payload(
             | hkask_nostr_signer::GIT_PATCH_KIND
             | hkask_nostr_signer::GIT_PULL_REQUEST_KIND
             | hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND
+            | hkask_nostr_signer::GIT_ISSUE_KIND
+            | hkask_nostr_signer::GIT_STATUS_OPEN_KIND
+            | hkask_nostr_signer::GIT_STATUS_APPLIED_KIND
+            | hkask_nostr_signer::GIT_STATUS_CLOSED_KIND
+            | hkask_nostr_signer::GIT_STATUS_DRAFT_KIND
             | hkask_nostr_signer::GIT_GRASP_LIST_KIND
     );
     if !allowed_kind {
@@ -1567,6 +1572,15 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                     hkask_nostr_signer::GIT_PULL_REQUEST_UPDATE_KIND => {
                         "NIP-34 Pull Request Update (kind:1619)"
                     }
+                    hkask_nostr_signer::GIT_ISSUE_KIND => "NIP-34 Issue (kind:1621)",
+                    hkask_nostr_signer::GIT_STATUS_OPEN_KIND => "NIP-34 Status: Open (kind:1630)",
+                    hkask_nostr_signer::GIT_STATUS_APPLIED_KIND => {
+                        "NIP-34 Status: Applied (kind:1631)"
+                    }
+                    hkask_nostr_signer::GIT_STATUS_CLOSED_KIND => {
+                        "NIP-34 Status: Closed (kind:1632)"
+                    }
+                    hkask_nostr_signer::GIT_STATUS_DRAFT_KIND => "NIP-34 Status: Draft (kind:1633)",
                     hkask_nostr_signer::GIT_GRASP_LIST_KIND => {
                         "NIP-34 User Grasp List (kind:10317)"
                     }
@@ -1855,6 +1869,164 @@ pub(crate) async fn sign_operation_after_approval(
             sign_operation_with_slots(&ncryptsec, &password, &configured_npub, &operation)
         })
         .await
+}
+
+fn read_local_relay_url() -> Option<String> {
+    let path = hkask_types::agent_paths::resolve_under_data_dir(
+        &hkask_ipc_wire::nostr_wire::local_relay_announcement_path(),
+    );
+    let raw = std::fs::read_to_string(path).ok()?;
+    let doc: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    doc.get("address")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Sign and publish a NIP-34 `kind: 30618` repository ref-state event after a
+/// successful Git push when `kask.nostr.git.announce_state_on_push` is enabled.
+///
+/// Reuses `nostr_signing::handle` so every leak gate, visibility rule, and
+/// mandatory native confirmation prompt applies identically to MCP tool calls.
+pub fn announce_git_state_on_push(
+    repo_id: String,
+    head_branch: String,
+    refs: Vec<(String, String)>,
+    cx: &mut gpui::App,
+) {
+    let nostr = KaskSettings::get_global(cx).nostr.clone();
+    if !nostr.git.announce_state_on_push {
+        return;
+    }
+    let visibility = match nostr.git.default_visibility {
+        crate::settings::NostrGitVisibility::Private => {
+            hkask_git_nostr::ConnectionVisibility::Private
+        }
+        crate::settings::NostrGitVisibility::Public => {
+            hkask_git_nostr::ConnectionVisibility::Public
+        }
+    };
+    let visibility_str = match visibility {
+        hkask_git_nostr::ConnectionVisibility::Private => "private".to_string(),
+        hkask_git_nostr::ConnectionVisibility::Public => "public".to_string(),
+    };
+    let public_relays = if !nostr.git.public_relays.is_empty() {
+        nostr.git.public_relays.clone()
+    } else {
+        nostr.seed_relays.clone()
+    };
+    let cfg = hkask_git_nostr::GitNostrConfig {
+        local_relay_url: read_local_relay_url(),
+        public_relays,
+        private_relays: nostr.git.private_relays.clone(),
+    };
+    let unsigned = match hkask_git_nostr::build_repo_state(
+        hkask_git_nostr::RepoStateInput {
+            repo_id: repo_id.clone(),
+            visibility,
+            refs,
+            head_branch: Some(head_branch),
+            relays_override: Vec::new(),
+        },
+        &cfg,
+    ) {
+        Ok(ev) => ev,
+        Err(err) => {
+            tracing::warn!(%err, repo_id, "skipping NIP-34 kind:30618 announce on push");
+            return;
+        }
+    };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let target_relays = unsigned.target_relays.clone();
+    let wire = NostrGitNip34Wire {
+        kind: unsigned.kind,
+        created_at: now_secs,
+        content: unsigned.content,
+        tags: unsigned.tags,
+        visibility: visibility_str,
+        relays: target_relays.clone(),
+        visibility_escalation: false,
+    };
+
+    cx.spawn(async move |cx| {
+        let server_id = format!("editor-git-push-{}", uuid::Uuid::new_v4());
+        let Some(grant) = crate::delegation_grants::grant_for_server(
+            &server_id,
+            &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+        ) else {
+            return;
+        };
+        let (tx, rx) = oneshot::channel();
+        handle(
+            NostrSignRequest {
+                operation: NostrSignOperation::Nip34Git(wire),
+                grant,
+                reply: tx,
+            },
+            cx,
+        )
+        .await;
+        crate::delegation_grants::revoke_delegation_grant(&server_id);
+
+        let signed_json = match rx.await {
+            Ok(Ok(val)) => val,
+            Ok(Err(err)) => {
+                tracing::info!(
+                    code = %err.code,
+                    message = %err.message,
+                    repo_id,
+                    "NIP-34 kind:30618 push announce not signed"
+                );
+                return;
+            }
+            Err(_) => return,
+        };
+
+        let event: nostr_sdk::prelude::Event = match serde_json::from_value(signed_json) {
+            Ok(ev) => ev,
+            Err(err) => {
+                tracing::warn!(%err, repo_id, "signed NIP-34 kind:30618 failed to decode");
+                return;
+            }
+        };
+
+        cx.background_executor()
+            .spawn(async move {
+                let client = nostr_sdk::prelude::Client::default();
+                let mut added = 0usize;
+                for relay in &target_relays {
+                    if client.add_relay(relay.as_str()).await.is_ok() {
+                        added += 1;
+                    }
+                }
+                if added == 0 {
+                    tracing::warn!(repo_id, "no usable relays to publish NIP-34 kind:30618");
+                    return;
+                }
+                client.connect().await;
+                match client.send_event(&event).await {
+                    Ok(out) => {
+                        tracing::info!(
+                            repo_id,
+                            event_id = %event.id,
+                            succeeded = out.success.len(),
+                            failed = out.failed.len(),
+                            "published NIP-34 kind:30618 ref-state on push"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, repo_id, "failed to publish NIP-34 kind:30618 on push");
+                    }
+                }
+                client.disconnect().await;
+            })
+            .await;
+    })
+    .detach();
 }
 
 #[cfg(test)]

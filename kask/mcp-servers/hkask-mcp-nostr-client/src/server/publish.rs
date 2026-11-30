@@ -1309,29 +1309,22 @@ impl NostrClientServer {
                 }
             };
             let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_local_only_session().await?
+                self.open_git_private_session().await?
             } else {
-                self.open_session().await?
+                self.open_git_public_session().await?
             };
-            let targets = session.connected_target_addresses();
             let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                let mut known_public = self.config.git_public_relays.clone();
+                known_public.extend(self.config.seed_relays.iter().cloned());
                 hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: targets.first().cloned(),
-                    public_relays: self.config.seed_relays.clone(),
-                    private_relays: Vec::new(),
+                    local_relay_url: session.connected_local_address(),
+                    public_relays: known_public,
+                    private_relays: session.connected_non_local_addresses(),
                 }
             } else {
-                let public_targets: Vec<String> = targets
-                    .iter()
-                    .filter(|r| r.starts_with("wss://"))
-                    .cloned()
-                    .collect();
                 hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: targets
-                        .iter()
-                        .find(|r| r.starts_with("ws://127.0.0.1:"))
-                        .cloned(),
-                    public_relays: public_targets,
+                    local_relay_url: session.connected_local_address(),
+                    public_relays: session.connected_non_local_addresses(),
                     private_relays: Vec::new(),
                 }
             };
@@ -1400,29 +1393,22 @@ impl NostrClientServer {
                 }
             };
             let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_local_only_session().await?
+                self.open_git_private_session().await?
             } else {
-                self.open_session().await?
+                self.open_git_public_session().await?
             };
-            let targets = session.connected_target_addresses();
             let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                let mut known_public = self.config.git_public_relays.clone();
+                known_public.extend(self.config.seed_relays.iter().cloned());
                 hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: targets.first().cloned(),
-                    public_relays: self.config.seed_relays.clone(),
-                    private_relays: Vec::new(),
+                    local_relay_url: session.connected_local_address(),
+                    public_relays: known_public,
+                    private_relays: session.connected_non_local_addresses(),
                 }
             } else {
-                let public_targets: Vec<String> = targets
-                    .iter()
-                    .filter(|r| r.starts_with("wss://"))
-                    .cloned()
-                    .collect();
                 hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: targets
-                        .iter()
-                        .find(|r| r.starts_with("ws://127.0.0.1:"))
-                        .cloned(),
-                    public_relays: public_targets,
+                    local_relay_url: session.connected_local_address(),
+                    public_relays: session.connected_non_local_addresses(),
                     private_relays: Vec::new(),
                 }
             };
@@ -1453,6 +1439,207 @@ impl NostrClientServer {
                         visibility: visibility_str,
                         relays: unsigned.target_relays,
                         visibility_escalation: escalation,
+                    })
+                    .await
+                },
+            )
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a NIP-34 kind 1621 Git issue referencing a repository coordinate (30617:<pubkey-hex>:<repo-id>). Defaults to visibility='private' (local loopback relay only). Signed inside the editor via SignNostrGitNip34."
+    )]
+    pub async fn nostr_publish_git_issue(
+        &self,
+        Parameters(request): Parameters<PublishGitIssueRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_git_issue", async {
+            let repo_address = validate_address_coordinate(&request.repo_address)
+                .map_err(|e| McpToolError::invalid_argument(format!("repo_address: {e}")))?;
+            if !repo_address.starts_with("30617:") {
+                return Err(McpToolError::invalid_argument(
+                    "repo_address must be a kind 30617 coordinate (`30617:<64-hex>:<repo-id>`)",
+                ));
+            }
+            let content = request.content.trim().to_string();
+            if content.is_empty() || content.len() > 32 * 1024 {
+                return Err(McpToolError::invalid_argument(
+                    "content must be non-empty and at most 32 KiB",
+                ));
+            }
+            let visibility_str = request
+                .visibility
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("private")
+                .to_ascii_lowercase();
+            let visibility = match visibility_str.as_str() {
+                "private" => hkask_git_nostr::ConnectionVisibility::Private,
+                "public" => hkask_git_nostr::ConnectionVisibility::Public,
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "visibility must be `private` or `public`, got `{other}`"
+                    )));
+                }
+            };
+            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                self.open_git_private_session().await?
+            } else {
+                self.open_git_public_session().await?
+            };
+            let target_relays: Vec<String> =
+                if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                    session.connected_target_addresses()
+                } else {
+                    session
+                        .connected_target_addresses()
+                        .into_iter()
+                        .filter(|r| r.starts_with("wss://"))
+                        .collect()
+                };
+            if target_relays.is_empty() {
+                return Err(McpToolError::failed_precondition(
+                    "no usable relays connected for requested visibility",
+                ));
+            }
+            let repo_owner = repo_address
+                .split(':')
+                .nth(1)
+                .unwrap_or_default()
+                .to_string();
+            let mut tags = vec![
+                vec!["a".to_string(), repo_address],
+                vec!["p".to_string(), repo_owner],
+            ];
+            if let Some(subject) = request
+                .subject
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                tags.push(vec!["subject".to_string(), subject.to_string()]);
+            }
+            for label in request.labels {
+                let trimmed = label.trim();
+                if !trimmed.is_empty() {
+                    tags.push(vec!["t".to_string(), trimmed.to_string()]);
+                }
+            }
+            self.publish_signed_event_in_session(
+                session,
+                "git issue",
+                |ipc, now_secs, _| async move {
+                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
+                        kind: hkask_git_nostr::KIND_ISSUE,
+                        created_at: now_secs,
+                        content,
+                        tags,
+                        visibility: visibility_str,
+                        relays: target_relays,
+                        visibility_escalation: false,
+                    })
+                    .await
+                },
+            )
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a NIP-34 status event (kind 1630=open, 1631=applied, 1632=closed, 1633=draft) targeting a patch, PR, or issue event. Defaults to visibility='private' (local loopback relay only). Signed inside the editor via SignNostrGitNip34."
+    )]
+    pub async fn nostr_publish_git_status(
+        &self,
+        Parameters(request): Parameters<PublishGitStatusRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_git_status", async {
+            let target_id = identifiers::parse_event_id(&request.target_event_id)
+                .map_err(|error| refused("target_event_id", error))?;
+            let kind = match request.status.trim().to_ascii_lowercase().as_str() {
+                "open" => hkask_git_nostr::KIND_STATUS_OPEN,
+                "applied" | "merged" | "resolved" => hkask_git_nostr::KIND_STATUS_APPLIED,
+                "closed" => hkask_git_nostr::KIND_STATUS_CLOSED,
+                "draft" => hkask_git_nostr::KIND_STATUS_DRAFT,
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "status must be `open`, `applied`, `closed`, or `draft`, got `{other}`"
+                    )));
+                }
+            };
+            let mut tags = vec![vec![
+                "e".to_string(),
+                target_id.to_hex(),
+                String::new(),
+                "root".to_string(),
+            ]];
+            if let Some(raw_addr) = request
+                .repo_address
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let coord = validate_address_coordinate(raw_addr)
+                    .map_err(|e| McpToolError::invalid_argument(format!("repo_address: {e}")))?;
+                if !coord.starts_with("30617:") {
+                    return Err(McpToolError::invalid_argument(
+                        "repo_address must be a kind 30617 coordinate (`30617:<64-hex>:<repo-id>`)",
+                    ));
+                }
+                tags.push(vec!["a".to_string(), coord]);
+            }
+            let visibility_str = request
+                .visibility
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("private")
+                .to_ascii_lowercase();
+            let visibility = match visibility_str.as_str() {
+                "private" => hkask_git_nostr::ConnectionVisibility::Private,
+                "public" => hkask_git_nostr::ConnectionVisibility::Public,
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "visibility must be `private` or `public`, got `{other}`"
+                    )));
+                }
+            };
+            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                self.open_git_private_session().await?
+            } else {
+                self.open_git_public_session().await?
+            };
+            let target_relays: Vec<String> =
+                if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                    session.connected_target_addresses()
+                } else {
+                    session
+                        .connected_target_addresses()
+                        .into_iter()
+                        .filter(|r| r.starts_with("wss://"))
+                        .collect()
+                };
+            if target_relays.is_empty() {
+                return Err(McpToolError::failed_precondition(
+                    "no usable relays connected for requested visibility",
+                ));
+            }
+            let note = request.note.unwrap_or_default().trim().to_string();
+            self.publish_signed_event_in_session(
+                session,
+                "git status",
+                |ipc, now_secs, _| async move {
+                    ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
+                        kind,
+                        created_at: now_secs,
+                        content: note,
+                        tags,
+                        visibility: visibility_str,
+                        relays: target_relays,
+                        visibility_escalation: false,
                     })
                     .await
                 },

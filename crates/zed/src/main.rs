@@ -2949,6 +2949,17 @@ fn main() {
         // without a title bar or the application (File/App) menus.
         title_bar::init(cx);
         git_ui::init(cx);
+        git_ui::set_nostr_git_push_hook(
+            Arc::new(|event, cx| {
+                kask_bridge::announce_git_state_on_push(
+                    event.repo_id,
+                    event.head_branch,
+                    event.refs,
+                    cx,
+                );
+            }),
+            cx,
+        );
         feedback::init(cx);
         markdown_preview::init(cx);
         tabular_data_preview::init(cx);

@@ -15,6 +15,12 @@ pub const NPUB_ENV: &str = "HKASK_NOSTR_CLIENT_NPUB";
 pub const SEED_RELAYS_ENV: &str = "HKASK_NOSTR_CLIENT_SEED_RELAYS";
 /// Environment variable carrying the Blossom media servers, comma-separated.
 pub const BLOSSOM_SERVERS_ENV: &str = "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS";
+/// Environment variable carrying the NIP-34 public Git relays
+/// (`kask.nostr.git.public_relays`), comma-separated.
+pub const GIT_PUBLIC_RELAYS_ENV: &str = "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS";
+/// Environment variable carrying the NIP-34 private Git relays
+/// (`kask.nostr.git.private_relays`), comma-separated.
+pub const GIT_PRIVATE_RELAYS_ENV: &str = "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS";
 /// Environment variable carrying the optional public `https://` URL fronting
 /// the local Blossom sidecar (`kask.nostr.blossom.public_base_url`).
 pub const BLOSSOM_PUBLIC_URL_ENV: &str = "HKASK_NOSTR_BLOSSOM_PUBLIC_URL";
@@ -42,6 +48,10 @@ pub struct Config {
     pub seed_relays: Vec<String>,
     /// Blossom media servers as the operator wrote them, trimmed, first-seen order.
     pub blossom_servers: Vec<String>,
+    /// Public NIP-34 Git relays (`kask.nostr.git.public_relays`), trimmed, first-seen order.
+    pub git_public_relays: Vec<String>,
+    /// Private NIP-34 Git relays (`kask.nostr.git.private_relays`), trimmed, first-seen order.
+    pub git_private_relays: Vec<String>,
     /// Optional public `https://` base URL fronting the local Blossom sidecar.
     pub blossom_public_base_url: Option<String>,
     /// Operator-allowlisted Cashu mint URLs from `HKASK_WALLET_ALLOWED_MINTS`,
@@ -104,6 +114,8 @@ impl Config {
             identity,
             seed_relays: relays,
             blossom_servers: Vec::new(),
+            git_public_relays: Vec::new(),
+            git_private_relays: Vec::new(),
             blossom_public_base_url: None,
             wallet_allowed_mints: None,
             local_relay_announcement: None,
@@ -115,6 +127,20 @@ impl Config {
     #[must_use]
     pub fn with_blossom_servers(mut self, raw: Option<&str>) -> Self {
         self.blossom_servers = split_dedup(raw);
+        self
+    }
+
+    /// Set the NIP-34 public Git relays (`kask.nostr.git.public_relays`).
+    #[must_use]
+    pub fn with_git_public_relays(mut self, raw: Option<&str>) -> Self {
+        self.git_public_relays = split_dedup(raw);
+        self
+    }
+
+    /// Set the NIP-34 private Git relays (`kask.nostr.git.private_relays`).
+    #[must_use]
+    pub fn with_git_private_relays(mut self, raw: Option<&str>) -> Self {
+        self.git_private_relays = split_dedup(raw);
         self
     }
 
@@ -158,10 +184,14 @@ impl Config {
         let npub = std::env::var(NPUB_ENV).ok();
         let seed_relays = std::env::var(SEED_RELAYS_ENV).ok();
         let blossom_servers = std::env::var(BLOSSOM_SERVERS_ENV).ok();
+        let git_public_relays = std::env::var(GIT_PUBLIC_RELAYS_ENV).ok();
+        let git_private_relays = std::env::var(GIT_PRIVATE_RELAYS_ENV).ok();
         let blossom_public_url = std::env::var(BLOSSOM_PUBLIC_URL_ENV).ok();
         let wallet_allowed_mints = std::env::var(WALLET_ALLOWED_MINTS_ENV).ok();
         Self::from_values(npub.as_deref(), seed_relays.as_deref())
             .with_blossom_servers(blossom_servers.as_deref())
+            .with_git_public_relays(git_public_relays.as_deref())
+            .with_git_private_relays(git_private_relays.as_deref())
             .with_blossom_public_url(blossom_public_url.as_deref())
             .with_wallet_allowed_mints(wallet_allowed_mints.as_deref())
             .with_local_relay_announcement(hkask_types::agent_paths::resolve_under_data_dir(

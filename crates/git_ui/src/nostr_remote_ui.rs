@@ -11,6 +11,9 @@
 //!   its normalized `https://github.com/<owner>/<repo>.git` clone URL for a
 //!   NIP-34 `kind: 30617` announcement without needing a local Grasp server.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use gpui::{Action, Anchor, AnyElement, App, ClipboardItem, Entity, Point, ReadGlobal, Window, px};
 use hkask_git_nostr::{
     NostrRemoteOwner, NostrRemoteRef, normalize_github_clone_url, parse_nostr_remote,
@@ -146,6 +149,128 @@ pub(crate) fn render_nostr_remote_menu(
         .into_any_element()
 }
 
+/// Snapshot emitted after a successful `GitPanel::push` when
+/// `kask.nostr.git.announce_state_on_push` is enabled.
+#[derive(Debug, Clone)]
+pub struct NostrGitPushEvent {
+    pub repo_id: String,
+    pub head_branch: String,
+    pub refs: Vec<(String, String)>,
+}
+
+pub type NostrGitPushCallback = Arc<dyn Fn(NostrGitPushEvent, &mut App) + Send + Sync>;
+
+struct NostrGitPushHook(NostrGitPushCallback);
+
+impl gpui::Global for NostrGitPushHook {}
+
+/// Register the editor-side handler that signs and publishes NIP-34 `kind: 30618`
+/// repository ref-state updates after a successful Git push.
+pub fn set_nostr_git_push_hook(callback: NostrGitPushCallback, cx: &mut App) {
+    cx.set_global(NostrGitPushHook(callback));
+}
+
+pub(crate) fn derive_repo_id(remote_url: Option<&str>, work_dir: &Path) -> Option<String> {
+    if let Some(url) = remote_url {
+        if let Ok(NostrRemoteRef::Named { identifier, .. }) = parse_nostr_remote(url) {
+            let trimmed = identifier.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        let cleaned = url.trim().trim_end_matches('/');
+        let last = cleaned
+            .rsplit(['/', ':'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".git")
+            .trim();
+        if !last.is_empty() {
+            return Some(last.to_string());
+        }
+    }
+    work_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn parse_show_ref_output(stdout: &str) -> Vec<(String, String)> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let sha = parts.next()?.trim();
+            let ref_name = parts.next()?.trim();
+            if ref_name.ends_with("^{}") || sha.is_empty() || ref_name.is_empty() {
+                return None;
+            }
+            Some((ref_name.to_string(), sha.to_string()))
+        })
+        .collect()
+}
+
+pub(crate) fn maybe_announce_state_after_push(
+    repository: &Entity<Repository>,
+    head_branch: String,
+    cx: &mut App,
+) {
+    let announce_enabled = SettingsStore::global(cx)
+        .raw_user_settings()
+        .and_then(|u| u.content.kask.as_ref())
+        .and_then(|k| k.nostr.as_ref())
+        .and_then(|n| n.git.as_ref())
+        .and_then(|g| g.announce_state_on_push)
+        .unwrap_or(false);
+    if !announce_enabled {
+        return;
+    }
+    let Some(hook) = cx.try_global::<NostrGitPushHook>().map(|h| h.0.clone()) else {
+        return;
+    };
+    let repo_read = repository.read(cx);
+    let work_dir = repo_read.work_directory_abs_path.clone();
+    let remote_url = repo_read.default_remote_url().map(|u| u.to_string());
+    let Some(repo_id) = derive_repo_id(remote_url.as_deref(), &work_dir) else {
+        return;
+    };
+
+    cx.spawn(async move |cx| {
+        let refs = cx
+            .background_executor()
+            .spawn(async move {
+                let output = std::process::Command::new("git")
+                    .args(["show-ref", "--heads", "--tags"])
+                    .current_dir(&work_dir)
+                    .output()
+                    .ok()?;
+                if !output.status.success() {
+                    return None;
+                }
+                let stdout = String::from_utf8(output.stdout).ok()?;
+                Some(parse_show_ref_output(&stdout))
+            })
+            .await;
+        if let Some(refs) = refs
+            && !refs.is_empty()
+        {
+            cx.update(|cx| {
+                hook(
+                    NostrGitPushEvent {
+                        repo_id,
+                        head_branch,
+                        refs,
+                    },
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +306,56 @@ mod tests {
                 NostrGitBackingHostContent::Custom,
             ),
             "Public · custom"
+        );
+    }
+
+    #[test]
+    fn derive_repo_id_handles_nostr_https_ssh_and_fallback() {
+        assert_eq!(
+            derive_repo_id(
+                Some("nostr://purplekarrot.net/zed-kask"),
+                Path::new("/tmp/x")
+            ),
+            Some("zed-kask".to_string())
+        );
+        assert_eq!(
+            derive_repo_id(
+                Some("https://github.com/mdz-axo/zed-kask.git"),
+                Path::new("/tmp/x")
+            ),
+            Some("zed-kask".to_string())
+        );
+        assert_eq!(
+            derive_repo_id(
+                Some("git@github.com:mdz-axo/zed-kask.git"),
+                Path::new("/tmp/x")
+            ),
+            Some("zed-kask".to_string())
+        );
+        assert_eq!(
+            derive_repo_id(None, Path::new("/home/user/Clones/zed-kask")),
+            Some("zed-kask".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_show_ref_output_skips_peeled_tags() {
+        let raw = "\
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa refs/heads/main\n\
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb refs/tags/v0.42.0\n\
+cccccccccccccccccccccccccccccccccccccccc refs/tags/v0.42.0^{}\n";
+        assert_eq!(
+            parse_show_ref_output(raw),
+            vec![
+                (
+                    "refs/heads/main".to_string(),
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+                ),
+                (
+                    "refs/tags/v0.42.0".to_string(),
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+                ),
+            ]
         );
     }
 }

@@ -10321,6 +10321,7 @@ dependencies = [
  "hkask-bridge-ontology",
  "hkask-condenser",
  "hkask-experimentation",
+ "hkask-git-nostr",
  "hkask-inference",
  "hkask-ipc-wire",
  "hkask-kata-kanban",

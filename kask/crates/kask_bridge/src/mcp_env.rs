@@ -262,6 +262,14 @@ pub(crate) fn emit_nostr_client_env(
         "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS".to_string(),
         nostr.blossom_servers.join(","),
     );
+    env.insert(
+        "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS".to_string(),
+        nostr.git.public_relays.join(","),
+    );
+    env.insert(
+        "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS".to_string(),
+        nostr.git.private_relays.join(","),
+    );
 }
 
 /// Public wallet policy, from `kask.wallet` (D110). Zero secrets: seed,
@@ -381,6 +389,8 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_NOSTR_CLIENT_NPUB",
     "HKASK_NOSTR_CLIENT_SEED_RELAYS",
     "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
+    "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS",
+    "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
     "HKASK_WALLET_NETWORK",
     "HKASK_WALLET_MAINNET_ENABLED",
     "HKASK_WALLET_PER_TX_CAP_SATS",
@@ -993,10 +1003,12 @@ mod tests {
         );
     }
 
-    const NOSTR_CLIENT_KEYS: [&str; 3] = [
+    const NOSTR_CLIENT_KEYS: [&str; 5] = [
         "HKASK_NOSTR_CLIENT_NPUB",
         "HKASK_NOSTR_CLIENT_SEED_RELAYS",
         "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
+        "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS",
+        "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
     ];
 
     /// What an operator might type. Deliberately not a key: settings pass the
@@ -1011,7 +1023,11 @@ mod tests {
                     "npub": format!("  {PLACEHOLDER_NPUB} "),
                     "seed_relays": [" wss://relay.example.com", "", "wss://other.example.com",
                                     "wss://relay.example.com"],
-                    "blossom_servers": [" https://blossom.example.com ", "https://blossom.example.com"]
+                    "blossom_servers": [" https://blossom.example.com ", "https://blossom.example.com"],
+                    "git": {
+                        "public_relays": [" wss://relay.ngit.dev ", "wss://relay.ngit.dev", "wss://git.example.com"],
+                        "private_relays": [" wss://private.tailnet.ts.net ", "wss://private.tailnet.ts.net"]
+                    }
                 }
             }))
             .expect("kask.nostr parses");
@@ -1039,6 +1055,16 @@ mod tests {
             env.get("HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS")
                 .map(String::as_str),
             Some("https://blossom.example.com")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS")
+                .map(String::as_str),
+            Some("wss://relay.ngit.dev,wss://git.example.com")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS")
+                .map(String::as_str),
+            Some("wss://private.tailnet.ts.net")
         );
     }
 

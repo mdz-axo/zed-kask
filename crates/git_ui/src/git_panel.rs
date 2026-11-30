@@ -5446,7 +5446,14 @@ impl GitPanel {
 
             let action = RemoteAction::Push(branch.name().to_owned().into(), remote);
             this.update(cx, |this, cx| match remote_output {
-                Ok(remote_message) => this.show_remote_output(action, remote_message, cx),
+                Ok(remote_message) => {
+                    this.show_remote_output(action, remote_message, cx);
+                    crate::nostr_remote_ui::maybe_announce_state_after_push(
+                        &repo,
+                        branch.name().to_owned(),
+                        cx,
+                    );
+                }
                 Err(e) => {
                     log::error!("Error while pushing {:?}", e);
                     this.show_error_toast(action.name(), e, cx)

@@ -55,7 +55,7 @@ mod model_resolution;
 mod nostr_bunker;
 pub mod nostr_dm;
 mod nostr_signing;
-pub use nostr_signing::validate_nip34_git_payload;
+pub use nostr_signing::{announce_git_state_on_push, validate_nip34_git_payload};
 mod nwc_rail;
 mod settings;
 #[cfg(test)]

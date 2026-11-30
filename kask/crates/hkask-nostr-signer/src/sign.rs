@@ -85,6 +85,16 @@ pub const GIT_PATCH_KIND: u16 = 1_617;
 pub const GIT_PULL_REQUEST_KIND: u16 = 1_618;
 /// NIP-34 Pull Request Update kind (`1619`).
 pub const GIT_PULL_REQUEST_UPDATE_KIND: u16 = 1_619;
+/// NIP-34 Issue kind (`1621`).
+pub const GIT_ISSUE_KIND: u16 = 1_621;
+/// NIP-34 Status: Open kind (`1630`).
+pub const GIT_STATUS_OPEN_KIND: u16 = 1_630;
+/// NIP-34 Status: Applied / Merged / Resolved kind (`1631`).
+pub const GIT_STATUS_APPLIED_KIND: u16 = 1_631;
+/// NIP-34 Status: Closed kind (`1632`).
+pub const GIT_STATUS_CLOSED_KIND: u16 = 1_632;
+/// NIP-34 Status: Draft kind (`1633`).
+pub const GIT_STATUS_DRAFT_KIND: u16 = 1_633;
 /// NIP-34 User Grasp Server List kind (`10317`).
 pub const GIT_GRASP_LIST_KIND: u16 = 10_317;
 /// NIP-34 recommended upper bound for inline patch content (60 KiB).
@@ -565,6 +575,28 @@ pub fn sign_nip34_git(
             if !has_tag("a") || !has_tag("c") || !has_tag("clone") {
                 return Err(SignError::InvalidNip34 {
                     reason: "kind 1618/1619 pull request requires a, c, and clone tags",
+                });
+            }
+        }
+        GIT_ISSUE_KIND => {
+            if content.trim().is_empty() {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1621 issue content must be non-empty",
+                });
+            }
+            if !has_tag("a") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1621 issue requires an a tag referencing the target repository",
+                });
+            }
+        }
+        GIT_STATUS_OPEN_KIND
+        | GIT_STATUS_APPLIED_KIND
+        | GIT_STATUS_CLOSED_KIND
+        | GIT_STATUS_DRAFT_KIND => {
+            if !has_tag("e") {
+                return Err(SignError::InvalidNip34 {
+                    reason: "kind 1630-1633 status event requires an e tag referencing the target event",
                 });
             }
         }
@@ -2024,6 +2056,40 @@ mod tests {
         .expect("30617 signs");
         assert_eq!(announcement.kind(), GIT_REPO_ANNOUNCEMENT_KIND);
         Event::from_json(&announcement.to_json()).expect("30617 verifies");
+
+        let issue = sign_nip34_git(
+            &key,
+            GIT_ISSUE_KIND,
+            1_700_000_001,
+            vec![vec!["a".to_string(), "30617:abc:zed-kask".to_string()]],
+            "Relay routing bug",
+        )
+        .expect("1621 issue signs");
+        assert_eq!(issue.kind(), GIT_ISSUE_KIND);
+        Event::from_json(&issue.to_json()).expect("1621 verifies");
+
+        let issue_id_hex: String = issue.id().iter().map(|b| format!("{b:02x}")).collect();
+        let status = sign_nip34_git(
+            &key,
+            GIT_STATUS_APPLIED_KIND,
+            1_700_000_002,
+            vec![vec!["e".to_string(), issue_id_hex]],
+            "Applied on main",
+        )
+        .expect("1631 status signs");
+        assert_eq!(status.kind(), GIT_STATUS_APPLIED_KIND);
+        Event::from_json(&status.to_json()).expect("1631 verifies");
+
+        assert!(matches!(
+            sign_nip34_git(
+                &key,
+                GIT_STATUS_CLOSED_KIND,
+                1_700_000_003,
+                vec![],
+                "missing e"
+            ),
+            Err(SignError::InvalidNip34 { .. })
+        ));
 
         assert!(matches!(
             sign_nip34_git(&key, 4, 1_700_000_000, vec![], "dm"),

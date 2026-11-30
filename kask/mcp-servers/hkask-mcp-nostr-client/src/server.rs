@@ -112,6 +112,12 @@ pub struct FetchEventsRequest {
     /// 64-character hex). At most 50. Useful for fetching reactions (`kind: 7`)
     /// and NIP-57 zap receipts (`kind: 9735`) targeting specific notes.
     pub references: Option<Vec<String>>,
+    /// Only events whose `a` tags reference these addressable coordinates
+    /// (`<kind>:<64-char-hex-pubkey>:<d-tag>`, e.g. `30617:<hex>:zed-kask`).
+    /// At most 50. Useful for fetching NIP-34 patches (`1617`), PRs (`1618`,
+    /// `1619`), issues (`1621`), and status updates (`1630`–`1633`) for a repo.
+    #[serde(default)]
+    pub address_references: Option<Vec<String>>,
     /// Only events of these kinds (e.g. 1 for notes, 30023 for articles).
     /// At most 20. Direct-message kinds (4, 13, 14, 1059) are refused.
     pub kinds: Option<Vec<u16>>,
@@ -648,6 +654,42 @@ pub struct PublishGitStateRequest {
     pub visibility_escalation: bool,
 }
 
+/// Request for `nostr_publish_git_issue` (NIP-34 `kind: 1621` Issue).
+/// Defaults to `private` visibility.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitIssueRequest {
+    /// Target repository coordinate (`30617:<64-hex-pubkey>:<repo-id>`).
+    pub repo_address: String,
+    /// Optional subject line (`subject` tag).
+    pub subject: Option<String>,
+    /// Markdown issue body (`content`, required non-empty, <= 32 KiB).
+    pub content: String,
+    /// Optional labels (`t` tags).
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Connection visibility: `"private"` (default — local relay only) or `"public"`.
+    pub visibility: Option<String>,
+}
+
+/// Request for `nostr_publish_git_status` (NIP-34 `kind: 1630–1633` Status).
+/// Defaults to `private` visibility.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGitStatusRequest {
+    /// Target patch, PR, or issue event id (`note`, `nevent`, or 64-char hex).
+    pub target_event_id: String,
+    /// Optional target repository coordinate (`30617:<64-hex-pubkey>:<repo-id>`) for `a` tag.
+    pub repo_address: Option<String>,
+    /// Status transition: `"open"` (`1630`), `"applied"` (`1631`), `"closed"` (`1632`), or `"draft"` (`1633`).
+    pub status: String,
+    /// Optional note / closing comment (`content`).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Connection visibility: `"private"` (default — local relay only) or `"public"`.
+    pub visibility: Option<String>,
+}
+
 /// Request for `nostr_publish_kanban` (Kanbanstr NIP-100 `kind: 30301` Board or `kind: 30302` Card).
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -780,19 +822,65 @@ impl NostrClientServer {
         }))
     }
 
-    /// Connect strictly to the announced local loopback relay (zero public seed
-    /// relays) — used for Private NIP-34 Git-on-Nostr publications.
-    async fn open_local_only_session(&self) -> Result<Session, McpToolError> {
-        let mut local_cfg = (*self.config).clone();
-        local_cfg.seed_relays.clear();
-        let session = Session::open(&local_cfg, BUILD_ADDRESS_POLICY).await;
+    /// Connect to the announced local loopback relay plus any configured
+    /// `kask.nostr.git.private_relays` (excluding any relay present in
+    /// `git.public_relays` or `seed_relays`) — used for Private NIP-34
+    /// Git-on-Nostr publications.
+    pub async fn open_git_private_session(&self) -> Result<Session, McpToolError> {
+        let mut private_cfg = (*self.config).clone();
+        let known_public: Vec<String> = self
+            .config
+            .git_public_relays
+            .iter()
+            .chain(self.config.seed_relays.iter())
+            .map(|r| r.trim().trim_end_matches('/').to_ascii_lowercase())
+            .collect();
+        private_cfg.seed_relays = self
+            .config
+            .git_private_relays
+            .iter()
+            .filter(|r| {
+                let norm = r.trim().trim_end_matches('/').to_ascii_lowercase();
+                !known_public.iter().any(|p| p == &norm)
+            })
+            .cloned()
+            .collect();
+        let session = Session::open(&private_cfg, BUILD_ADDRESS_POLICY).await;
         if session.has_targets() {
             Ok(session)
         } else {
             Err(McpToolError::failed_precondition(
-                "private git-nostr publish requires the local nostr-relay server to be running \
-                 (no listener announced); private events are never sent to public seed relays",
+                "private git-nostr publish requires the local nostr-relay server (or a reachable \
+                 kask.nostr.git.private_relays target); private events are never sent to public \
+                 seed relays",
             ))
+        }
+    }
+
+    /// Connect to the announced local relay plus `kask.nostr.git.public_relays`
+    /// when configured (falling back to `kask.nostr.seed_relays` when
+    /// `git.public_relays` is empty) — used for Public NIP-34 Git-on-Nostr
+    /// publications. Requires at least one connected non-local public relay so
+    /// a local-only session never slips into a public publish.
+    pub async fn open_git_public_session(&self) -> Result<Session, McpToolError> {
+        let mut git_cfg = (*self.config).clone();
+        if !git_cfg.git_public_relays.is_empty() {
+            git_cfg.seed_relays = git_cfg.git_public_relays.clone();
+        }
+        let session = Session::open(&git_cfg, BUILD_ADDRESS_POLICY).await;
+        if !session.connected_non_local_addresses().is_empty() {
+            Ok(session)
+        } else {
+            let detail = session.unreachable_targets_detail();
+            let suffix = if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({detail})")
+            };
+            Err(McpToolError::failed_precondition(format!(
+                "public git-nostr publish requires at least one reachable public wss:// relay \
+                 in kask.nostr.git.public_relays (or kask.nostr.seed_relays){suffix}"
+            )))
         }
     }
 
@@ -1007,6 +1095,24 @@ impl NostrClientServer {
                     references.push(id);
                 }
             }
+            let raw_address_references = request.address_references.as_deref().unwrap_or_default();
+            if raw_address_references.len() > MAX_NAMED {
+                return Err(McpToolError::invalid_argument(format!(
+                    "address_references: at most {MAX_NAMED} are read at once"
+                )));
+            }
+            let mut address_references: Vec<String> = Vec::new();
+            for (idx, entry) in raw_address_references.iter().enumerate() {
+                let coord = validate_address_coordinate(entry).map_err(|reason| {
+                    McpToolError::invalid_argument(format!(
+                        "address_references[{}]: {reason}",
+                        idx + 1
+                    ))
+                })?;
+                if !address_references.contains(&coord) {
+                    address_references.push(coord);
+                }
+            }
             let search_query = request
                 .search
                 .as_deref()
@@ -1046,11 +1152,12 @@ impl NostrClientServer {
             if authors.is_empty()
                 && ids.is_empty()
                 && references.is_empty()
+                && address_references.is_empty()
                 && search_query.is_none()
                 && scoped_relays.is_empty()
             {
                 return Err(McpToolError::invalid_argument(
-                    "name at least one author, one event id, one referenced event, a NIP-50 search query, or explicit scoped relays; this tool does not read default relays' whole streams",
+                    "name at least one author, one event id, one referenced event, one address reference, a NIP-50 search query, or explicit scoped relays; this tool does not read default relays' whole streams",
                 ));
             }
             let kinds = request.kinds.as_deref().unwrap_or_default();
@@ -1080,6 +1187,11 @@ impl NostrClientServer {
             }
             if !references.is_empty() {
                 filter = filter.events(references);
+            }
+            if !address_references.is_empty() {
+                let tag_lower_a = SingleLetterTag::from_char('a')
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                filter = filter.custom_tags(tag_lower_a, address_references);
             }
             if !kinds.is_empty() {
                 filter = filter.kinds(kinds.iter().map(|kind| Kind::from_u16(*kind)));
@@ -1617,6 +1729,37 @@ pub struct PublishReplyRequest {
     /// the signed event id) for spam-hardened relays.
     #[serde(default)]
     pub pow_bits: Option<u8>,
+}
+
+fn validate_address_coordinate(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.splitn(3, ':');
+    let Some(kind_str) = parts.next() else {
+        return Err("expected `<kind>:<64-char-hex-pubkey>:<d-tag>`");
+    };
+    let Some(pubkey_hex) = parts.next() else {
+        return Err("expected `<kind>:<64-char-hex-pubkey>:<d-tag>`");
+    };
+    let Some(d_tag) = parts.next() else {
+        return Err("expected `<kind>:<64-char-hex-pubkey>:<d-tag>`");
+    };
+    let Ok(kind) = kind_str.parse::<u16>() else {
+        return Err("coordinate kind must be a valid u16");
+    };
+    if !(30_000..=39_999).contains(&kind) {
+        return Err("coordinate kind must be an addressable NIP-01 kind (30000..=39999)");
+    }
+    if pubkey_hex.len() != 64
+        || !pubkey_hex
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err("coordinate pubkey must be 64 lowercase hex characters");
+    }
+    if d_tag.trim().is_empty() || d_tag.chars().any(char::is_control) {
+        return Err("coordinate d-tag must be non-empty and contain no control characters");
+    }
+    Ok(trimmed.to_string())
 }
 
 #[tool_handler(router = Self::nostr_client_router())]

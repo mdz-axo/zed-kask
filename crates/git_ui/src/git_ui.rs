@@ -7,6 +7,7 @@ use workspace::{Toast, notifications::NotificationId};
 mod blame_ui;
 pub mod clone;
 mod nostr_remote_ui;
+pub use nostr_remote_ui::{NostrGitPushEvent, set_nostr_git_push_hook};
 
 use git::{
     Oid, normalize_branch_name,

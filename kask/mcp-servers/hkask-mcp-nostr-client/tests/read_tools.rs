@@ -1048,6 +1048,7 @@ async fn fetch_events_with_use_outbox_marks_outbox_role_scope_and_deduplicates_s
             ids: None,
             kinds: Some(vec![1]),
             references: None,
+            address_references: None,
             since: None,
             until: None,
             limit: Some(10),
@@ -1137,6 +1138,7 @@ async fn fetch_events_with_search_consults_operators_kind_10007_search_relays() 
             ids: None,
             kinds: Some(vec![1]),
             references: None,
+            address_references: None,
             since: None,
             until: None,
             limit: Some(10),
@@ -1235,4 +1237,165 @@ async fn fetch_events_with_scoped_relays_reads_only_requested_house_without_auth
         .await
         .expect_err("relays + use_outbox must be refused");
     assert_eq!(err.kind, McpErrorKind::InvalidArgument, "{err}");
+}
+
+#[tokio::test]
+async fn address_references_filter_fetches_nip34_patches_and_issues_for_repo() {
+    let maintainer = Keys::generate();
+    let contributor = Keys::generate();
+    let repo_coord = format!("30617:{}:zed-kask", maintainer.public_key().to_hex());
+    let other_coord = format!("30617:{}:other-repo", maintainer.public_key().to_hex());
+
+    let patch = event_at(
+        &contributor,
+        1617,
+        100,
+        "From 0000000 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] fix\n",
+        &[&["a", repo_coord.as_str()]],
+    );
+    let issue = event_at(
+        &contributor,
+        1621,
+        200,
+        "Bug report",
+        &[&["a", repo_coord.as_str()]],
+    );
+    let unrelated = event_at(
+        &contributor,
+        1621,
+        300,
+        "Unrelated repo issue",
+        &[&["a", other_coord.as_str()]],
+    );
+
+    let seed = TestRelay::start().await.expect("relay starts");
+    seed.store(patch.clone()).await.expect("stored");
+    seed.store(issue.clone()).await.expect("stored");
+    seed.store(unrelated).await.expect("stored");
+
+    let fx = reader(None, &[seed.url().to_string()], None);
+    let report = invoke_tool!(
+        fx.server,
+        nostr_fetch_events,
+        FetchEventsRequest {
+            address_references: Some(vec![repo_coord]),
+            kinds: Some(vec![1617, 1621]),
+            ..FetchEventsRequest::default()
+        }
+    );
+
+    assert_eq!(report["returned"], 2, "report: {report}");
+    let ids: Vec<&str> = report["events"]
+        .as_array()
+        .expect("events array")
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![issue.id.to_hex(), patch.id.to_hex()]);
+
+    let bad = fx
+        .server
+        .nostr_fetch_events(Parameters(FetchEventsRequest {
+            address_references: Some(vec!["not-a-coordinate".to_string()]),
+            ..FetchEventsRequest::default()
+        }))
+        .await
+        .expect_err("malformed coordinate must be refused");
+    assert_eq!(bad.kind, McpErrorKind::InvalidArgument, "{bad}");
+
+    let non_addressable = format!("4:{}:dm", maintainer.public_key().to_hex());
+    let bad_kind = fx
+        .server
+        .nostr_fetch_events(Parameters(FetchEventsRequest {
+            address_references: Some(vec![non_addressable]),
+            ..FetchEventsRequest::default()
+        }))
+        .await
+        .expect_err("non-addressable coordinate kind must be refused");
+    assert_eq!(bad_kind.kind, McpErrorKind::InvalidArgument, "{bad_kind}");
+}
+
+#[tokio::test]
+async fn git_public_and_private_sessions_route_and_fail_closed() {
+    let local = TestRelay::start().await.expect("local relay starts");
+    let seed = TestRelay::start().await.expect("seed relay starts");
+    let git_pub = TestRelay::start().await.expect("git public relay starts");
+    let git_priv = TestRelay::start().await.expect("git private relay starts");
+    let dead = stopped_relay_url()
+        .await
+        .expect("stopped relay url")
+        .to_string();
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let listener_path = dir.path().join("listener.json");
+    std::fs::write(
+        &listener_path,
+        serde_json::json!({ "address": local.url().to_string().trim_end_matches('/') }).to_string(),
+    )
+    .expect("listener written");
+
+    // 1. Public session prefers git_public_relays over seed_relays.
+    let cfg_git_pub = Config::from_values(None, Some(seed.url().as_str()))
+        .with_git_public_relays(Some(git_pub.url().as_str()))
+        .with_local_relay_announcement(listener_path.clone());
+    let srv_git_pub = NostrClientServer::new(WebID::new(), Arc::new(cfg_git_pub));
+    let pub_session = srv_git_pub
+        .open_git_public_session()
+        .await
+        .expect("git public session connects");
+    assert_eq!(
+        pub_session.connected_non_local_addresses(),
+        vec![git_pub.url().to_string()],
+        "must prefer git_public_relays over seed_relays"
+    );
+    assert_eq!(
+        pub_session.connected_local_address(),
+        Some(local.url().to_string())
+    );
+
+    // 2. Public session falls back to seed_relays when git_public_relays is empty.
+    let cfg_fallback = Config::from_values(None, Some(seed.url().as_str()))
+        .with_local_relay_announcement(listener_path.clone());
+    let srv_fallback = NostrClientServer::new(WebID::new(), Arc::new(cfg_fallback));
+    let fb_session = srv_fallback
+        .open_git_public_session()
+        .await
+        .expect("fallback public session connects");
+    assert_eq!(
+        fb_session.connected_non_local_addresses(),
+        vec![seed.url().to_string()]
+    );
+
+    // 3. Public session fails closed with FailedPrecondition when only local relay is up.
+    let cfg_unreachable = Config::from_values(None, Some(seed.url().as_str()))
+        .with_git_public_relays(Some(&dead))
+        .with_local_relay_announcement(listener_path.clone());
+    let srv_unreachable = NostrClientServer::new(WebID::new(), Arc::new(cfg_unreachable));
+    let err = srv_unreachable
+        .open_git_public_session()
+        .await
+        .err()
+        .expect("public session must fail when only local relay connects");
+    assert_eq!(err.kind, McpErrorKind::FailedPrecondition, "{err}");
+
+    // 4. Private session connects local + git_private_relays and strips any known public relay.
+    let priv_list = format!("{},{}", git_priv.url(), git_pub.url());
+    let cfg_priv = Config::from_values(None, Some(seed.url().as_str()))
+        .with_git_public_relays(Some(git_pub.url().as_str()))
+        .with_git_private_relays(Some(&priv_list))
+        .with_local_relay_announcement(listener_path);
+    let srv_priv = NostrClientServer::new(WebID::new(), Arc::new(cfg_priv));
+    let priv_session = srv_priv
+        .open_git_private_session()
+        .await
+        .expect("private session connects");
+    assert_eq!(
+        priv_session.connected_local_address(),
+        Some(local.url().to_string())
+    );
+    assert_eq!(
+        priv_session.connected_non_local_addresses(),
+        vec![git_priv.url().to_string()],
+        "private session must include git_private_relays and exclude git_public_relays"
+    );
 }

@@ -323,6 +323,24 @@ impl Session {
             .collect()
     }
 
+    /// Connected non-local target addresses (seed, outbox, search, scoped), in
+    /// session order.
+    pub fn connected_non_local_addresses(&self) -> Vec<String> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.role != Role::Local && slot.link.is_ok())
+            .map(|slot| slot.url.to_string())
+            .collect()
+    }
+
+    /// Connected local loopback relay address, when announced and reachable.
+    pub fn connected_local_address(&self) -> Option<String> {
+        self.slots
+            .iter()
+            .find(|slot| slot.role == Role::Local && slot.link.is_ok())
+            .map(|slot| slot.url.to_string())
+    }
+
     /// Human-readable summary of targets that failed to connect.
     pub fn unreachable_targets_detail(&self) -> String {
         self.slots

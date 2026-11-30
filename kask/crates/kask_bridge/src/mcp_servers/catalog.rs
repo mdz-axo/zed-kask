@@ -397,6 +397,8 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_NOSTR_CLIENT_NPUB",
             "HKASK_NOSTR_CLIENT_SEED_RELAYS",
             "HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS",
+            "HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS",
+            "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
             "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
             // Operator-allowlisted Cashu mints (`kask.wallet.allowed_mints`),
             // enforced authoritatively by `nostr_publish_nutzap` (B2-SEC-01).
