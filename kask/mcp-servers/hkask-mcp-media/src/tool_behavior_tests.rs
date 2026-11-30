@@ -12446,3 +12446,139 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
     assert_eq!(del_dto.transcripts_detached, 1);
     Ok(())
 }
+
+fn minimal_png_bytes(rgba: [u8; 4]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    let img = image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba));
+    image::DynamicImage::ImageRgba8(img).write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+    )?;
+    Ok(bytes)
+}
+
+/// dcterms:identifier: `hkask_mcp_media::images::resolve_image_id_and_url`
+/// expect: `face_validate` and `face_register` reject an indexed gallery image
+/// whose bytes on disk changed since indexing, naming the asset ID and rescan
+/// remediation.
+#[tokio::test]
+async fn face_validate_and_register_reject_stale_gallery_image_bytes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sha2::Digest;
+
+    let (_env_lock, _artifacts, _env, gallery_root, store, _driver, gallery) =
+        media_test_env().await?;
+    let server = server_with_gallery(store.clone(), gallery.id.clone(), gallery_root.path());
+
+    let img_path = gallery_root.path().join("portrait.png");
+    let original_bytes = minimal_png_bytes([10, 20, 30, 255])?;
+    std::fs::write(&img_path, &original_bytes)?;
+    let original_hash = format!("{:x}", sha2::Sha256::digest(&original_bytes));
+    let media_path = img_path.to_string_lossy().into_owned();
+    let asset = store.add_image(
+        &gallery.id,
+        &media_path,
+        &original_hash,
+        1,
+        1,
+        "png",
+        original_bytes.len() as u64,
+    )?;
+
+    // Mutate bytes on disk after indexing without rescanning.
+    let mutated_bytes = minimal_png_bytes([200, 100, 50, 255])?;
+    assert_ne!(original_bytes, mutated_bytes);
+    std::fs::write(&img_path, &mutated_bytes)?;
+
+    let validate_err = server
+        .face_validate(Parameters(crate::types::FaceValidateRequest {
+            image_index: 0,
+        }))
+        .await
+        .expect_err("face_validate must reject stale gallery image bytes");
+    let validate_msg = validate_err.to_string();
+    assert!(
+        validate_msg.contains(&asset.id) && validate_msg.contains("rescan"),
+        "face_validate error should name asset id and rescan remediation, got: {validate_msg}"
+    );
+
+    for force in [false, true] {
+        let register_err = server
+            .face_register(Parameters(crate::types::FaceRegisterRequest {
+                image_index: 0,
+                first_name: "Ada".to_string(),
+                last_name: "Lovelace".to_string(),
+                force,
+            }))
+            .await
+            .expect_err("face_register must reject stale gallery image bytes");
+        let register_msg = register_err.to_string();
+        assert!(
+            register_msg.contains(&asset.id) && register_msg.contains("rescan"),
+            "face_register(force={force}) error should name asset id and rescan remediation, got: {register_msg}"
+        );
+    }
+
+    Ok(())
+}
+
+/// dcterms:identifier: `hkask_mcp_media::images::resolve_image_id_and_url`
+/// expect: An unmodified indexed gallery image succeeds through
+/// `resolve_image_id_and_url` (with magic-byte MIME detection) and
+/// `face_register(force=true)`.
+#[tokio::test]
+async fn face_register_accepts_unmodified_indexed_image_via_resolve_image_id_and_url()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sha2::Digest;
+
+    let (_env_lock, _artifacts, _env, gallery_root, store, _driver, gallery) =
+        media_test_env().await?;
+    let server = server_with_gallery(store.clone(), gallery.id.clone(), gallery_root.path());
+
+    // Use a .jpg filename with PNG bytes so the assertion discriminates
+    // magic-byte MIME detection from extension-based lookup.
+    let img_path = gallery_root.path().join("grace.jpg");
+    let png_bytes = minimal_png_bytes([42, 84, 126, 255])?;
+    std::fs::write(&img_path, &png_bytes)?;
+    let hash = format!("{:x}", sha2::Sha256::digest(&png_bytes));
+    let media_path = img_path.to_string_lossy().into_owned();
+    let asset = store.add_image(
+        &gallery.id,
+        &media_path,
+        &hash,
+        1,
+        1,
+        "png",
+        png_bytes.len() as u64,
+    )?;
+
+    let (resolved_id, data_url) = server.resolve_image_id_and_url(0)?;
+    assert_eq!(resolved_id, asset.id);
+    assert!(
+        data_url.starts_with("data:image/png;base64,"),
+        "expected magic-byte PNG data URL, got prefix: {}",
+        &data_url[..data_url.len().min(32)]
+    );
+
+    let registered = content_of(
+        &server
+            .face_register(Parameters(crate::types::FaceRegisterRequest {
+                image_index: 0,
+                first_name: "Grace".to_string(),
+                last_name: "Hopper".to_string(),
+                force: true,
+            }))
+            .await?,
+    );
+    assert_eq!(registered["first_name"], "Grace");
+    assert_eq!(registered["last_name"], "Hopper");
+    assert_eq!(registered["status"], "valid");
+    assert!(
+        registered["face_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty()),
+        "expected non-empty face_id in response: {registered}"
+    );
+
+    Ok(())
+}
