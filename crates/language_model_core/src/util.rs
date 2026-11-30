@@ -66,22 +66,39 @@ fn strip_trailing_incomplete_escape(json: &str) -> &str {
     }
 }
 
-/// Parses a "prompt is too long: N tokens ..." message and extracts the token count.
+/// Parses a "prompt is too long: N tokens ..." or llama.cpp
+/// "request (N tokens) exceeds the available context size ..." message and
+/// extracts the prompt token count.
 pub fn parse_prompt_too_long(message: &str) -> Option<u64> {
-    message
-        .strip_prefix("prompt is too long: ")?
-        .split_once(" tokens")?
-        .0
-        .parse()
-        .ok()
+    if let Some(tokens) = message
+        .strip_prefix("prompt is too long: ")
+        .and_then(|rest| rest.split_once(" tokens"))
+        .and_then(|(n, _)| n.parse().ok())
+    {
+        return Some(tokens);
+    }
+    if message.contains("exceed_context_size_error")
+        || message.contains("exceeds the available context size")
+    {
+        if let Some((_, rest)) = message.split_once("request (")
+            && let Some((n, _)) = rest.split_once(" tokens)")
+            && let Ok(tokens) = n.trim().parse::<u64>()
+        {
+            return Some(tokens);
+        }
+    }
+    None
 }
 
-/// Recognizes OpenAI-style and OpenRouter context window overflow errors, which
-/// arrive either with the `context_length_exceeded` error code or an upstream
+/// Recognizes OpenAI-style, OpenRouter, and llama.cpp context window overflow
+/// errors, which arrive either with a machine error code/type
+/// (`context_length_exceeded`, `exceed_context_size_error`) or an upstream
 /// prose message without a machine code.
 pub fn is_context_window_exceeded_message(message: &str) -> bool {
     message.contains("context_length_exceeded")
+        || message.contains("exceed_context_size_error")
         || message.contains("exceeds the context window")
+        || message.contains("exceeds the available context size")
         // OpenRouter may forward only the upstream message, without its code.
         || (message.contains("maximum context length")
             && (message.contains("but the request requires")

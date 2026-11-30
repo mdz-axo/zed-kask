@@ -3727,6 +3727,8 @@ fn sync_kask_llama_serve(
         enabled: llama_cpp.auto_discover,
         api_url: llama_cpp.api_url.clone(),
         binary_path: None,
+        context_window: llama_cpp.context_window,
+        default_fit_ctx: language_models::default_llama_serve_fit_ctx(&llama_cpp.api_url),
         extra_args: Vec::new(),
     };
     let tokio_handle = gpui_tokio::Tokio::handle(cx);

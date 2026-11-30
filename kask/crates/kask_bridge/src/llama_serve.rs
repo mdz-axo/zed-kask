@@ -29,12 +29,16 @@ const DEFAULT_READINESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Effective specification for the managed `llama serve` process, derived from
-/// `kask.llama_serve` + `language_models["llama.cpp"].api_url`.
+/// `kask.llama_serve` + `language_models["llama.cpp"]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LlamaServeSpec {
     pub enabled: bool,
     pub api_url: String,
     pub binary_path: Option<String>,
+    /// Explicit `language_models["llama.cpp"].context_window` override → `--ctx-size`.
+    pub context_window: Option<u64>,
+    /// D107 memory-tiered `--fit-ctx` floor when `context_window` is unset.
+    pub default_fit_ctx: Option<u64>,
     pub extra_args: Vec<String>,
 }
 
@@ -205,7 +209,13 @@ impl LlamaServeSupervisor {
             return EnsureOutcome::BinaryNotFound;
         };
 
-        let args = build_serve_args(&host, port, &spec.extra_args);
+        let args = build_serve_args(
+            &host,
+            port,
+            spec.context_window,
+            spec.default_fit_ctx,
+            &spec.extra_args,
+        );
         tracing::info!(
             target: "hkask.llama_serve",
             binary = %binary.display(),
@@ -372,13 +382,27 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-fn build_serve_args(host: &str, port: u16, extra_args: &[String]) -> Vec<String> {
+fn build_serve_args(
+    host: &str,
+    port: u16,
+    context_window: Option<u64>,
+    default_fit_ctx: Option<u64>,
+    extra_args: &[String],
+) -> Vec<String> {
     let has_host = extra_args
         .iter()
         .any(|arg| arg == "--host" || arg.starts_with("--host="));
     let has_port = extra_args
         .iter()
         .any(|arg| arg == "--port" || arg.starts_with("--port="));
+    let has_ctx = extra_args.iter().any(|arg| {
+        arg == "-c"
+            || arg == "--ctx-size"
+            || arg.starts_with("--ctx-size=")
+            || arg == "-fitc"
+            || arg == "--fit-ctx"
+            || arg.starts_with("--fit-ctx=")
+    });
 
     let mut args = vec!["serve".to_string()];
     if !has_host {
@@ -388,6 +412,15 @@ fn build_serve_args(host: &str, port: u16, extra_args: &[String]) -> Vec<String>
     if !has_port {
         args.push("--port".to_string());
         args.push(port.to_string());
+    }
+    if !has_ctx {
+        if let Some(ctx) = context_window.filter(|&n| n > 0) {
+            args.push("--ctx-size".to_string());
+            args.push(ctx.to_string());
+        } else if let Some(fit_ctx) = default_fit_ctx.filter(|&n| n > 0) {
+            args.push("--fit-ctx".to_string());
+            args.push(fit_ctx.to_string());
+        }
     }
     args.extend(extra_args.iter().cloned());
     args
@@ -559,13 +592,15 @@ mod tests {
     #[test]
     fn build_serve_args_derives_host_and_port_unless_overridden() {
         assert_eq!(
-            build_serve_args("127.0.0.1", 9931, &[]),
+            build_serve_args("127.0.0.1", 9931, None, None, &[]),
             vec!["serve", "--host", "127.0.0.1", "--port", "9931"]
         );
         assert_eq!(
             build_serve_args(
                 "127.0.0.1",
                 9931,
+                None,
+                None,
                 &[
                     "--port".into(),
                     "8888".into(),
@@ -585,6 +620,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn build_serve_args_wires_context_window_and_default_fit_ctx() {
+        // Explicit user context_window wins over default_fit_ctx.
+        assert_eq!(
+            build_serve_args("127.0.0.1", 9931, Some(65_536), Some(32_768), &[]),
+            vec![
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9931",
+                "--ctx-size",
+                "65536"
+            ]
+        );
+        // Unset context_window falls back to the D107 default --fit-ctx floor.
+        assert_eq!(
+            build_serve_args("127.0.0.1", 9931, None, Some(32_768), &[]),
+            vec![
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9931",
+                "--fit-ctx",
+                "32768"
+            ]
+        );
+        // Zero context_window is ignored so default_fit_ctx still applies.
+        assert_eq!(
+            build_serve_args("127.0.0.1", 9931, Some(0), Some(32_768), &[]),
+            vec![
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9931",
+                "--fit-ctx",
+                "32768"
+            ]
+        );
+        // Explicit CLI context flags in extra_args are never duplicated.
+        assert_eq!(
+            build_serve_args(
+                "127.0.0.1",
+                9931,
+                Some(65_536),
+                Some(32_768),
+                &["--ctx-size".into(), "16384".into()]
+            ),
+            vec![
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9931",
+                "--ctx-size",
+                "16384"
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn adopts_existing_server_and_does_not_kill_it_on_shutdown() {
         let (port, handle) = spawn_mock_health_server().await;
@@ -594,6 +691,8 @@ mod tests {
             enabled: true,
             api_url: format!("http://127.0.0.1:{port}"),
             binary_path: Some("/nonexistent/llama".to_string()),
+            context_window: None,
+            default_fit_ctx: None,
             extra_args: Vec::new(),
         };
 
@@ -622,6 +721,8 @@ mod tests {
             enabled: true,
             api_url: "http://192.168.1.50:9931".to_string(),
             binary_path: None,
+            context_window: None,
+            default_fit_ctx: None,
             extra_args: Vec::new(),
         };
         assert_eq!(
@@ -633,6 +734,8 @@ mod tests {
             enabled: false,
             api_url: "http://127.0.0.1:9931".to_string(),
             binary_path: None,
+            context_window: None,
+            default_fit_ctx: None,
             extra_args: Vec::new(),
         };
         assert_eq!(
@@ -653,6 +756,8 @@ mod tests {
             enabled: true,
             api_url: format!("http://127.0.0.1:{unused_port}"),
             binary_path: Some("/definitely/not/a/real/llama/binary".to_string()),
+            context_window: None,
+            default_fit_ctx: None,
             extra_args: Vec::new(),
         };
         assert_eq!(
@@ -671,6 +776,8 @@ mod tests {
             enabled: true,
             api_url: "http://127.0.0.1:9931".to_string(),
             binary_path: None,
+            context_window: None,
+            default_fit_ctx: None,
             extra_args: Vec::new(),
         };
         assert_eq!(

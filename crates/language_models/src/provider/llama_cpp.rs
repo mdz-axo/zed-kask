@@ -661,9 +661,14 @@ impl LlamaCppLanguageModelProvider {
         cx: &AsyncApp,
     ) -> BoxFuture<
         'static,
-        Result<futures::stream::BoxStream<'static, Result<llama_cpp::ResponseStreamEvent>>>,
+        Result<
+            futures::stream::BoxStream<'static, Result<llama_cpp::ResponseStreamEvent>>,
+            LanguageModelCompletionError,
+        >,
     > {
         let http_client = self.http_client.clone();
+        let capability_cells = self.capability_cells.clone();
+        let model_name = request.model.clone();
         let (api_key, api_url, extra_headers) = self.state.read_with(cx, |state, cx| {
             let api_url = LlamaCppLanguageModelProvider::api_url(cx);
             let extra_headers = LlamaCppLanguageModelProvider::settings(cx)
@@ -680,7 +685,27 @@ impl LlamaCppLanguageModelProvider {
                 request,
                 &extra_headers,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if let Some(http_err) = error.downcast_ref::<llama_cpp::HttpResponseError>() {
+                    if let Some(actual_n_ctx) =
+                        llama_cpp::parse_context_size_from_error_body(&http_err.body)
+                    {
+                        let mut cells = write_recover(&capability_cells);
+                        if let Some(cell) = cells.get_mut(&model_name) {
+                            cell.max_tokens = actual_n_ctx;
+                        }
+                    }
+                    LanguageModelCompletionError::from_http_status(
+                        PROVIDER_NAME,
+                        http_err.status,
+                        http_err.body.clone(),
+                        None,
+                    )
+                } else {
+                    LanguageModelCompletionError::Other(error)
+                }
+            })?;
             Ok(stream)
         });
 
@@ -2361,5 +2386,70 @@ mod tests {
             error.is_some(),
             "a failed model fetch should be recorded, not silently dropped"
         );
+    }
+
+    #[gpui::test]
+    async fn exceed_context_size_error_maps_to_prompt_too_large_and_updates_live_n_ctx(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+
+        let http_client = FakeHttpClient::create(|request| async move {
+            let uri = request.uri().to_string();
+            if uri.ends_with("/v1/models") {
+                return Ok(http_client::Response::builder().status(200).body(
+                    http_client::AsyncBody::from(
+                        r#"{"data":[{"id":"test-model","status":{"value":"unloaded"}}]}"#,
+                    ),
+                )?);
+            }
+            if uri.ends_with("/v1/chat/completions") {
+                return Ok(http_client::Response::builder()
+                    .status(400)
+                    .body(http_client::AsyncBody::from(
+                        r#"{"error":{"code":400,"message":"request (5264 tokens) exceeds the available context size (4096 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5264,"n_ctx":4096}}"#,
+                    ))?);
+            }
+            Ok(http_client::Response::builder()
+                .status(404)
+                .body(http_client::AsyncBody::default())?)
+        });
+
+        let credentials_provider = Arc::new(FakeCredentialsProvider::default());
+        let provider = cx
+            .update(|cx| LlamaCppLanguageModelProvider::new(http_client, credentials_provider, cx));
+        cx.run_until_parked();
+
+        let model = cx.read(|cx| {
+            provider
+                .provided_models(cx)
+                .into_iter()
+                .find(|m| m.id.0.as_ref() == "test-model")
+                .expect("discovered model")
+        });
+        assert_eq!(model.max_token_count(), ASSUMED_UNLOADED_CONTEXT);
+
+        let result = provider
+            .stream_completion(&model, LanguageModelRequest::default(), &cx.to_async())
+            .await;
+        match result {
+            Err(LanguageModelCompletionError::ProviderRejection {
+                category: language_model::ProviderErrorCategory::PromptTooLarge { tokens },
+                ..
+            }) => assert_eq!(tokens, Some(5264)),
+            Ok(_) => panic!("expected PromptTooLarge rejection, got Ok"),
+            Err(other) => panic!("expected PromptTooLarge rejection, got {other:?}"),
+        }
+
+        let updated = cx.read(|_cx| {
+            read_recover(&provider.capability_cells)
+                .get("test-model")
+                .copied()
+                .expect("live capabilities")
+        });
+        assert_eq!(updated.max_tokens, 4096);
     }
 }

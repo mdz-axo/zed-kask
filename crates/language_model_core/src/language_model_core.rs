@@ -995,6 +995,15 @@ raw: {"errors":[{"message":"AiError: {\"message\":\"Requested token count exceed
     }
 
     #[test]
+    fn llama_cpp_exceed_context_size_error_is_prompt_too_large_with_token_count() {
+        let message = r#"{"error":{"code":400,"message":"request (5264 tokens) exceeds the available context size (4096 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5264,"n_ctx":4096}}"#;
+        assert_eq!(
+            ProviderErrorCategory::from_http_status(StatusCode::BAD_REQUEST, message),
+            ProviderErrorCategory::PromptTooLarge { tokens: Some(5264) }
+        );
+    }
+
+    #[test]
     fn openrouter_endpoint_context_overflow_is_prompt_too_large() {
         let message = "This endpoint's maximum context length is 1048576 tokens. However, you requested about 1186901 tokens (1058535 of text input, 62830 of tool input, 65536 in the output). Please reduce the length of the input, or use the context-compression plugin to compress your prompt automatically.";
         assert_eq!(

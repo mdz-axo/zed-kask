@@ -36,6 +36,29 @@ pub(crate) fn discovered_context_cap(api_url: &str) -> Option<u64> {
         .then(|| context_tier_for_memory(total_system_memory()))
 }
 
+/// Minimum `--fit-ctx` floor for a managed local `llama serve` process when no
+/// explicit `language_models["llama.cpp"].context_window` is configured.
+///
+/// Mirrors the D107 memory tiers: sub-23 GiB machines keep `llama serve`'s own
+/// 4,096 floor (`None`), while 23+ GiB machines raise the fit floor to 32,768
+/// so `--fit` does not collapse multi-billion-parameter models to 4,096 on
+/// hybrid GPU+RAM systems while still avoiding forced 256k KV-cache OOMs.
+pub(crate) fn llama_serve_fit_ctx_for_memory(total_memory_bytes: u64) -> Option<u64> {
+    if context_tier_for_memory(total_memory_bytes) > 4_096 {
+        Some(32_768)
+    } else {
+        None
+    }
+}
+
+/// Default `--fit-ctx` floor for a managed `llama serve` on `api_url`, or
+/// `None` for remote URLs or sub-23 GiB hosts.
+pub fn default_llama_serve_fit_ctx(api_url: &str) -> Option<u64> {
+    settings::is_local_provider_api_url(api_url)
+        .then(|| llama_serve_fit_ctx_for_memory(total_system_memory()))
+        .flatten()
+}
+
 /// Total system memory in bytes. Unit tests see the top tier so provider
 /// tests do not depend on the machine that runs them; the tiers themselves
 /// are tested through [`context_tier_for_memory`].
@@ -65,6 +88,22 @@ mod tests {
         assert_eq!(context_tier_for_memory(47 * GIB - 1), 32_768);
         assert_eq!(context_tier_for_memory(47 * GIB), 262_144);
         assert_eq!(context_tier_for_memory(0), 4_096);
+    }
+
+    #[test]
+    fn llama_serve_fit_ctx_follows_d107_memory_tiers() {
+        assert_eq!(llama_serve_fit_ctx_for_memory(15 * GIB), None);
+        assert_eq!(llama_serve_fit_ctx_for_memory(23 * GIB - 1), None);
+        assert_eq!(llama_serve_fit_ctx_for_memory(23 * GIB), Some(32_768));
+        assert_eq!(llama_serve_fit_ctx_for_memory(91 * GIB), Some(32_768));
+        assert_eq!(
+            default_llama_serve_fit_ctx("http://192.168.1.20:9931"),
+            None
+        );
+        assert_eq!(
+            default_llama_serve_fit_ctx("http://127.0.0.1:9931"),
+            Some(32_768)
+        );
     }
 
     #[test]
