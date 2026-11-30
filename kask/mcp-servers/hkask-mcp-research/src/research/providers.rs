@@ -799,7 +799,7 @@ impl ProviderPool {
                         );
                     }
                     failed.push(ProviderFailureRecord {
-                        kind: kind.clone(),
+                        kind,
                         error: e.to_string(),
                     });
                 }
@@ -830,7 +830,7 @@ impl ProviderPool {
                     // returned the page twice was counted as two providers
                     // and its two ranks were added together.
                     if !entry.providers.contains(&provider) {
-                        entry.providers.push(provider.clone());
+                        entry.providers.push(provider);
                         entry.ranks.push(rank);
                     }
                     // Always prefer academic sources over web/search-engine sources

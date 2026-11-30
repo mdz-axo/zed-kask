@@ -184,7 +184,7 @@ impl ConsolidationService {
             }
             let mut vars = std::collections::HashMap::new();
             vars.insert("passage_count", texts.len().to_string());
-            vars.insert("source", source.clone());
+            vars.insert("source", source);
             vars.insert("concepts", concepts.join(", "));
             vars.insert("passages", passages.clone());
             let combined = render_docproc_template("consolidate-chunks", &vars);
@@ -299,7 +299,7 @@ impl ConsolidationService {
                 // Dublin Core + PKO metadata for the consolidated chunk
                 let mut ontology = ChunkOntology {
                     dc_type: hkask_bridge_ontology::dc_bibo::DOCUMENT.to_string(),
-                    dc_subject: concepts.clone(),
+                    dc_subject: concepts,
                     dc_source: source.clone(),
                     pko_extracted_from: consolidated_from.clone(),
                     method_signals: None,

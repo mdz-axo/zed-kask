@@ -1137,7 +1137,6 @@ mod linux_tests {
         let relative = settings::GrantedWritePath {
             requested: PathBuf::from("relative/path"),
             resolved: None,
-            on_windows_fs: false,
         };
         let error = granted_write_path_to_location(&relative)
             .err()

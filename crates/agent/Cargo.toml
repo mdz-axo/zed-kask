@@ -140,6 +140,7 @@ theme_settings.workspace = true
 
 unindent.workspace = true
 
+zed_credentials_provider = { workspace = true, features = ["test-support"] }
 zlog.workspace = true
 
 [package.metadata.cargo-machete]

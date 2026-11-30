@@ -11406,10 +11406,7 @@ mod internal_tests {
         agent.read_with(cx, |agent, _| {
             let session = agent.sessions.get(&session_id).unwrap();
             session.thread.read_with(cx, |thread, _| {
-                assert!(
-                    !thread.thinking_effort().is_some(),
-                    "thinking defaults to false"
-                );
+                assert!(!thread.thinking_enabled(), "thinking defaults to false");
             });
         });
 
@@ -11424,7 +11421,7 @@ mod internal_tests {
             let session = agent.sessions.get(&session_id).unwrap();
             session.thread.read_with(cx, |thread, _| {
                 assert!(
-                    thread.thinking_effort().is_some(),
+                    thread.thinking_enabled(),
                     "select_model should enable thinking when model supports it"
                 );
             });
@@ -11441,7 +11438,7 @@ mod internal_tests {
             let session = agent.sessions.get(&session_id).unwrap();
             session.thread.read_with(cx, |thread, _| {
                 assert!(
-                    !thread.thinking_effort().is_some(),
+                    !thread.thinking_enabled(),
                     "select_model should disable thinking when model does not support it"
                 );
             });
@@ -11554,7 +11551,7 @@ mod internal_tests {
         });
         thread.read_with(cx, |thread, _| {
             assert!(
-                thread.thinking_effort().is_some(),
+                thread.thinking_enabled(),
                 "thinking should be enabled after selecting thinking model"
             );
             assert!(!thread.is_thread_only());
@@ -11592,7 +11589,7 @@ mod internal_tests {
         });
         reloaded_thread.read_with(cx, |thread, _| {
             assert!(
-                thread.thinking_effort().is_some(),
+                thread.thinking_enabled(),
                 "thinking_enabled should be preserved when reloading a thread with a thinking model"
             );
             assert!(thread.is_thread_only());
@@ -12074,6 +12071,9 @@ mod internal_tests {
             }
         });
         let (client, provider) = cx.update(|cx| {
+            // zed-kask: D93 — the default provider is always the OS keychain,
+            // whose I/O runs outside the test scheduler; keep sign-in inside the test.
+            zed_credentials_provider::set_fake_credentials_provider(cx);
             cx.set_global(::db::AppDatabase::test_new());
             gpui_tokio::init(cx);
             let client = Client::new(Arc::new(clock::FakeSystemClock::new()), http, cx);

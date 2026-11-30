@@ -14623,30 +14623,23 @@ mod tests {
         cx.run_until_parked();
 
         // The threshold check fires BEFORE the request. The summarized
-        // history ([old user, old assistant, doomed prompt]) is splittable,
-        // so the plan is the two-half split: serve both segments, then the
-        // merge.
+        // history ([old user, old assistant, doomed prompt]) fits within the
+        // calibrated single-pass budget on the 1M-token fake model, so
+        // compaction dispatches one summarization request.
         let segments = fake.pending_completions_for(&model);
         assert_eq!(
             segments.len(),
-            2,
-            "the splittable history plans the two-half split"
+            1,
+            "the threshold check dispatches compaction before the turn request"
         );
         for segment in &segments {
             assert_eq!(
                 segment.intent,
                 Some(CompletionIntent::ThreadContextSummarization)
             );
-            fake.send_text(&model, segment, "segment summary");
+            fake.send_text(&model, segment, "self-healed summary");
             fake.end_stream(&model, segment);
         }
-        cx.run_until_parked();
-        let merge = fake
-            .pending_completions_for(&model)
-            .pop()
-            .expect("merge request");
-        fake.send_text(&model, &merge, "self-healed summary");
-        fake.end_stream(&model, &merge);
         cx.run_until_parked();
 
         let retry_request = fake

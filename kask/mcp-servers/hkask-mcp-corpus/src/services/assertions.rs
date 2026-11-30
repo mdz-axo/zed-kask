@@ -180,9 +180,9 @@ impl AssertionsService {
             let mut vars: std::collections::HashMap<&str, String> =
                 std::collections::HashMap::new();
             vars.insert("limit", max_assertions.to_string());
-            vars.insert("namespace", ns.clone());
+            vars.insert("namespace", ns);
             vars.insert("text", chunk_text.clone());
-            vars.insert("ontology_context", ontology_context.clone());
+            vars.insert("ontology_context", ontology_context);
             let prompt = render_docproc_template("extract-hmems", &vars);
             if prompt.is_empty() {
                 return Err(McpToolError::failed_precondition(

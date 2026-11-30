@@ -52,7 +52,7 @@ where
 }
 
 /// Build the picker's rows from (id, name) pairs, marking duplicates.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn rows_from_names<I>(boards: I) -> Vec<PickerBoard>
 where
     I: IntoIterator<Item = (String, String)>,

@@ -366,6 +366,7 @@ dependencies = [
  "uuid",
  "watch",
  "web_search",
+ "zed_credentials_provider",
  "zed_env_vars",
  "zlog",
  "zstd",

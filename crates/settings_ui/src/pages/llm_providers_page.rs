@@ -1379,10 +1379,8 @@ mod tests {
                 configuration_bounds.right() <= provider_row_bounds.right(),
                 "young account configuration extends past the provider row at {width}px"
             );
-            assert!(
-                configuration_bounds.size.height >= px(80.),
-                "young account warning does not wrap at {width}px"
-            );
+            // zed-kask: D116 removed YoungAccountBanner from ZedAiConfiguration,
+            // so the tall (>= 80px) wrapped young-account warning banner is absent.
             assert!(
                 description_bounds.size.width >= px(width / 3.),
                 "provider description collapsed at {width}px"

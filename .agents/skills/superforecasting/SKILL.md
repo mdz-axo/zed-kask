@@ -255,11 +255,14 @@ Changed declarations conflict; old date-only records are unscored, not retrofitt
 
 ### Quality input shape
 
-Extracts `.crit` and checks `(.gate_findings | type == "array")` (dimension/score bounds are enforced by `SF-3` above):
+Extracts `.crit` and checks that it carries all four quality dimensions and `(.gate_findings | type == "array")` (score bounds are enforced by `SF-3` above):
 
 ```jq
-if type == "object" and (.crit | type == "object") and (.gate_findings | type == "array")
-then .crit else error("quality critic must emit a crit object and gate_findings array") end
+if type == "object"
+  and (.crit | type == "object")
+  and ((.crit | keys_unsorted | sort) == ["calibration_realism", "confidence_justification", "evidence_trail", "record_completeness"])
+  and (.gate_findings | type == "array")
+then .crit else error("quality critic must emit a complete 4-dimension crit object and gate_findings array") end
 ```
 
 ### Loop (PDCA over the gate)

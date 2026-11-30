@@ -53,7 +53,30 @@ fi
 TMP_JSON=$(mktemp)
 TMP_ERR=$(mktemp)
 MANIFESTS_JSON=$(mktemp)
-trap 'rm -f "$TMP_JSON" "$TMP_ERR" "$MANIFESTS_JSON"' EXIT
+TMP_WRAPPER=$(mktemp)
+trap 'rm -f "$TMP_JSON" "$TMP_ERR" "$MANIFESTS_JSON" "$TMP_WRAPPER"' EXIT
+
+# Cargo 1.100+ passes --json=...,unused-externs-silent and
+# --force-warn=unused_crate_dependencies to rustc, which routes
+# unused_crate_dependencies into Cargo's silent channel instead of emitting
+# a compiler-message diagnostic. Strip those flags so -W unused_crate_dependencies
+# emits standard diagnostics while still respecting crate-level #![allow(...)].
+cat > "$TMP_WRAPPER" <<'WRAP'
+#!/usr/bin/env bash
+args=()
+for a in "$@"; do
+    case "$a" in
+        --json=*) a="${a//,unused-externs-silent/}" ;;
+        --force-warn=unused_crate_dependencies) continue ;;
+    esac
+    args+=("$a")
+done
+if [ -n "${KASK_ORIG_RUSTC_WRAPPER:-}" ]; then
+    exec "$KASK_ORIG_RUSTC_WRAPPER" "${args[@]}"
+fi
+exec "${args[@]}"
+WRAP
+chmod 700 "$TMP_WRAPPER"
 
 printf '%s\n' "${kask_manifests[@]}" | jq -R . | jq -s . > "$MANIFESTS_JSON"
 
@@ -67,6 +90,8 @@ fi
 # early abort on transitive workspace deps like `perf`), while failing closed
 # if `cargo check` itself exits non-zero on a compile error.
 set +e
+KASK_ORIG_RUSTC_WRAPPER="${RUSTC_WRAPPER:-}" \
+RUSTC_WRAPPER="$TMP_WRAPPER" \
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-W unused_crate_dependencies" \
     cargo check --locked --lib --message-format=json "${manifest_args[@]}" "${kask_crates[@]}" >"$TMP_JSON" 2>"$TMP_ERR"
 cargo_rc=$?
