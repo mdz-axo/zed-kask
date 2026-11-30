@@ -391,11 +391,9 @@ impl LspLogView {
         (editor, vec![editor_subscription, search_subscription])
     }
     pub(crate) fn sync_copilot_for_project(&self, cx: &mut App) {
-        let server = EditPredictionStore::try_global(cx)
-            .and_then(|store| store.read(cx).copilot_for_project(&self.project))
-            .and_then(|copilot| copilot.read(cx).language_server().cloned());
+        // zed-kask: D117 — copilot crate removed; no copilot language server exists.
         self.log_store.update(cx, |log_store, cx| {
-            log_store.sync_copilot_for_project(&self.project.downgrade(), server, cx);
+            log_store.sync_copilot_for_project(&self.project.downgrade(), None, cx);
         });
     }
 
