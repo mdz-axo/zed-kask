@@ -20,7 +20,6 @@ fuzzy.workspace = true
 gpui.workspace = true
 gpui_util.workspace = true
 hkask-ipc-wire.workspace = true
-hkask-mcp-scenarios = { path = "../../kask/mcp-servers/hkask-mcp-scenarios" }
 hkask-types.workspace = true
 hkask_graph_widget.workspace = true
 hkask_panel_ui.workspace = true

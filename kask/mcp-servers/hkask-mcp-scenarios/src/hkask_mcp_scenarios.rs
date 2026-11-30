@@ -2336,6 +2336,24 @@ mod tests {
         tool_surface_is_exactly_29_registered_tools,
     );
 
+    #[test]
+    fn scenarios_wire_tool_names_match_live_router() {
+        let mut live: Vec<String> = ScenariosServer::combined_router()
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.into_owned())
+            .collect();
+        live.sort();
+        let expected: Vec<String> = hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(
+            live, expected,
+            "hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES drifted from ScenariosServer::combined_router()"
+        );
+    }
+
     /// Supplied framing answers are independent of process call history.
     #[tokio::test]
     async fn supplied_framing_answers_are_independent_of_call_history() {

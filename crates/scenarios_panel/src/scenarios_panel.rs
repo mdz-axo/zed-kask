@@ -133,7 +133,7 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
         _ => String::new(),
     };
     let tool_section = hkask_steer::render_grouped_tool_advertisement(
-        hkask_mcp_scenarios::wire::TOOL_NAMES,
+        hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
         &[
             (
                 "Project & status tools",
@@ -196,7 +196,7 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
     );
     hkask_steer::verify_tool_advertisement(
         &prompt,
-        hkask_mcp_scenarios::wire::TOOL_NAMES,
+        hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
         &["scenario_", "forecast_", "market_", "mcda_"],
     );
     prompt.into()
@@ -311,7 +311,7 @@ impl ScenariosPanel {
                 project,
                 workspace,
             },
-            hkask_mcp_scenarios::wire::TOOL_NAMES,
+            hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
             &["scenario_", "forecast_", "market_", "mcda_"],
             window,
             cx,

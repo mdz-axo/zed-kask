@@ -14,7 +14,7 @@ use hkask_graph_widget::block::{DependencyBody, GraphBlockBody, NodeBody};
 use serde::{Deserialize, Serialize};
 
 /// MCP server id for `hkask-mcp-scenarios` (matches `BUILT_IN_MCP_SERVERS`).
-pub const SCENARIOS_SERVER: &str = "scenarios";
+pub use hkask_ipc_wire::scenarios_wire::SCENARIOS_SERVER;
 
 /// Active view inside Browse mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,4 +13,5 @@ pub mod inference_ipc;
 pub mod kanban_wire;
 pub mod media_wire;
 pub mod nostr_wire;
+pub mod scenarios_wire;
 pub mod wallet_wire;

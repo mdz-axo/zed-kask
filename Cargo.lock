@@ -17097,7 +17097,6 @@ dependencies = [
  "gpui_util",
  "hkask-graph-widget",
  "hkask-ipc-wire",
- "hkask-mcp-scenarios",
  "hkask-panel-ui",
  "hkask-steer",
  "hkask-tool-invoker",
