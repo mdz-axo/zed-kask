@@ -1,6 +1,6 @@
 ---
 name: upstream-rebase
-description: "Manage upstream Zed merges for zed-kask. Decides per D-seam whether its user-visible purpose still needs fork divergence (retire, simplify, retain), then per retained file whether to git-merge or mapped-re-apply, verifies the result against both parents, and updates DIVERGENCE.md."
+description: "Manage upstream Zed merges for zed-kask. Decides per D-seam whether its user-visible purpose still justifies its recurring maintenance cost under the minimal-cost divergence doctrine (retire, simplify, retain), then per retained file whether to git-merge or mapped-re-apply, verifies the result against both parents, and updates DIVERGENCE.md."
 audience: platform
 ---
 
@@ -51,7 +51,7 @@ Tested cases: 100/100/5/10 → git-merge; 100/100/4/10 → mapped-reapplication;
 
 ## Reference model
 
-There is no external reference model. The per-seam retire / simplify / retain decision and the per-file git-merge vs mapped-re-apply rule are this repository's own practice, derived from `DIVERGENCE.md`'s seam ledger and the `// zed-kask:` marker convention; the oracles are `git`, `cargo check`/`cargo test` and the isolation scripts, not a published merge methodology. Treat the strategy table as a house rule that has held across the recorded rebases, open to revision when a rebase falsifies it.
+There is no external reference model. The per-seam retire / simplify / retain decision and the per-file git-merge vs mapped-re-apply rule are this repository's own practice, priced under the minimal-cost divergence doctrine (`DIVERGENCE.md` header, operator direction 2026-11-30), derived from `DIVERGENCE.md`'s seam ledger and the `// zed-kask:` marker convention; the oracles are `git`, `cargo check`/`cargo test` and the isolation scripts, not a published merge methodology. Treat the strategy table as a house rule that has held across the recorded rebases, open to revision when a rebase falsifies it.
 
 ## Initial and target condition
 
@@ -103,7 +103,13 @@ The full record:
 - **Decision** — RETIRE (upstream delivers it, or the operator deprecated it),
   SIMPLIFY (keep only the part upstream still lacks), RETAIN, or NEEDS
   OPERATOR DECISION (the requirement itself is ambiguous; ask in functional
-  terms). Do not default to RETAIN.
+  terms). Do not default to RETAIN. Price every option under the minimal-cost
+  divergence doctrine (`DIVERGENCE.md` header): a seam's recurring cost is
+  upstream churn in its files × re-application effort, never its size — a
+  small guard in a hot upstream file can cost more per merge than a large
+  additive crate, and a dormant upstream surface the platform does not use
+  is a bounded-removal candidate (the D90/D114/D116/D117 class) rather than
+  a permanent merge burden.
 
 RETIRE removes the coupled code, settings, tests, dependencies, comments, and
 D-row in the same merge, and adds the number to `DIVERGENCE.md`'s retired-seam

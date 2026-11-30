@@ -905,16 +905,19 @@ fn update_command_palette_filter(cx: &mut App) {
         let manage_skills_action = [TypeId::of::<zed_actions::assistant::ManageSkills>()];
         let skill_creator_actions = [TypeId::of::<zed_actions::assistant::OpenSkillCreator>()];
 
+        // zed-kask: D116 — ZedPredictModal, this action's only handler, was
+        // removed; the onboarding action must never appear in the palette.
+        filter.hide_namespace("zed_predict_onboarding");
+        filter.hide_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
+
         if disable_ai {
             filter.hide_namespace("agent");
             filter.hide_namespace("agents");
             filter.hide_namespace("assistant");
             filter.hide_namespace("copilot");
-            filter.hide_namespace("zed_predict_onboarding");
             filter.hide_namespace("edit_prediction");
 
             filter.hide_action_types(&edit_prediction_actions);
-            filter.hide_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
         } else {
             if agent_enabled {
                 filter.show_namespace("agent");
@@ -947,9 +950,6 @@ fn update_command_palette_filter(cx: &mut App) {
                     filter.show_action_types(edit_prediction_actions.iter());
                 }
             }
-
-            filter.show_namespace("zed_predict_onboarding");
-            filter.show_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
 
             filter.show_namespace("multi_workspace");
         }

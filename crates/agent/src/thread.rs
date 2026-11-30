@@ -495,6 +495,49 @@ impl std::fmt::Display for PromptId {
 pub(crate) const MAX_RETRY_ATTEMPTS: u8 = 4;
 pub(crate) const BASE_RETRY_DELAY: Duration = Duration::from_secs(5);
 
+/// Bounded timeouts for completion stream establishment and chunk delivery.
+/// Local Ollama / llama.cpp models get wider budgets to accommodate cold model
+/// loads and large-context prompt prefill; cloud models (including Ollama
+/// `:cloud` proxies) use tighter bounds so a blackholed upstream socket fails
+/// visibly and retries instead of hanging the thread indefinitely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompletionStreamTimeouts {
+    pub establish: Duration,
+    pub first_event: Duration,
+    pub idle: Duration,
+}
+
+pub(crate) const CLOUD_COMPLETION_ESTABLISH_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CLOUD_COMPLETION_FIRST_EVENT_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CLOUD_COMPLETION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub(crate) const LOCAL_COMPLETION_ESTABLISH_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const LOCAL_COMPLETION_FIRST_EVENT_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const LOCAL_COMPLETION_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(crate) fn completion_stream_timeouts_for_id(
+    provider_id: &str,
+    model_id: &str,
+) -> CompletionStreamTimeouts {
+    if is_private_leg_model_id(provider_id, model_id) {
+        CompletionStreamTimeouts {
+            establish: LOCAL_COMPLETION_ESTABLISH_TIMEOUT,
+            first_event: LOCAL_COMPLETION_FIRST_EVENT_TIMEOUT,
+            idle: LOCAL_COMPLETION_IDLE_TIMEOUT,
+        }
+    } else {
+        CompletionStreamTimeouts {
+            establish: CLOUD_COMPLETION_ESTABLISH_TIMEOUT,
+            first_event: CLOUD_COMPLETION_FIRST_EVENT_TIMEOUT,
+            idle: CLOUD_COMPLETION_IDLE_TIMEOUT,
+        }
+    }
+}
+
+pub(crate) fn completion_stream_timeouts(model: &LanguageModel) -> CompletionStreamTimeouts {
+    completion_stream_timeouts_for_id(&model.provider_id.0, &model.id.0)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum RetryStrategy {
     ExponentialBackoff,
@@ -4396,94 +4439,173 @@ impl Thread {
 
             log::debug!("Calling model.stream_completion, attempt {}", attempt);
 
+            let timeouts = completion_stream_timeouts(&model);
+            let mut cancelled = false;
             let events = match provider {
-                Ok(provider) => provider.stream_completion(&model, request, cx).await,
+                Ok(provider) => {
+                    let establish_fut = provider.stream_completion(&model, request, cx).fuse();
+                    let establish_timer = cx.background_executor().timer(timeouts.establish).fuse();
+                    futures::pin_mut!(establish_fut, establish_timer);
+                    loop {
+                        futures::select_biased! {
+                            _ = cancellation_rx.changed().fuse() => {
+                                if *cancellation_rx.borrow() {
+                                    cancelled = true;
+                                    break Err(LanguageModelCompletionError::Other(anyhow!(
+                                        "cancelled"
+                                    )));
+                                }
+                            }
+                            result = establish_fut => break result,
+                            _ = establish_timer => {
+                                log::warn!(
+                                    target: "agent.thread",
+                                    "Completion stream establishment timed out after {}s for {} ({})",
+                                    timeouts.establish.as_secs(),
+                                    model.provider_name().0,
+                                    model.id().0,
+                                );
+                                break Err(LanguageModelCompletionError::ProviderRejection {
+                                    provider: model.provider_name(),
+                                    status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
+                                    code: Some("completion_establish_timeout".to_string()),
+                                    message: format!(
+                                        "{} did not respond within {}s while starting completion for {}",
+                                        model.provider_name().0,
+                                        timeouts.establish.as_secs(),
+                                        model.id().0,
+                                    ),
+                                    retry_after: None,
+                                    category: ProviderErrorCategory::Timeout,
+                                });
+                            }
+                        }
+                    }
+                }
                 Err(error) => Err(error),
             };
-            let (mut events, mut error) = match events {
-                Ok(events) => (events.fuse(), None),
-                Err(err) => (stream::empty().boxed().fuse(), Some(err)),
+            let (mut events, mut error) = if cancelled {
+                (stream::empty().boxed().fuse(), None)
+            } else {
+                match events {
+                    Ok(events) => (events.fuse(), None),
+                    Err(err) => (stream::empty().boxed().fuse(), Some(err)),
+                }
             };
             let mut tool_results: FuturesUnordered<Task<(usize, LanguageModelToolResult)>> =
                 FuturesUnordered::new();
             let mut early_tool_results: Vec<(usize, LanguageModelToolResult)> = Vec::new();
-            let mut cancelled = false;
             let mut refusal_error = None;
-            loop {
-                // Race between getting the first event, tool completion, and cancellation.
-                let first_event = futures::select_biased! {
-                    _ = cancellation_rx.changed().fuse() => {
-                        if *cancellation_rx.borrow() {
-                            cancelled = true;
-                            break;
+            let mut received_any_event = false;
+            let mut idle_timer = cx.background_executor().timer(timeouts.first_event).fuse();
+            if !cancelled && error.is_none() {
+                loop {
+                    // Race between getting the first event, tool completion, cancellation, and stream idle timeout.
+                    let first_event = futures::select_biased! {
+                        _ = cancellation_rx.changed().fuse() => {
+                            if *cancellation_rx.borrow() {
+                                cancelled = true;
+                                break;
+                            }
+                            continue;
                         }
-                        continue;
-                    }
-                    event = events.next().fuse() => event,
-                    tool_result = futures::StreamExt::select_next_some(&mut tool_results) => {
-                        let (owning_message_ix, tool_result) = tool_result;
-                        let is_error = tool_result.is_error;
-                        let failing_tool_name = tool_result.tool_name.clone();
-                        let is_still_streaming = this
-                            .read_with(cx, |this, _cx| {
-                                this.running_turn
-                                    .as_ref()
-                                    .and_then(|turn| turn.streaming_tool_inputs.get(&tool_result.tool_use_id))
-                                    .map_or(false, |inputs| !inputs.has_received_final())
-                            })
-                            .unwrap_or(false);
+                        event = events.next().fuse() => event,
+                        tool_result = futures::StreamExt::select_next_some(&mut tool_results) => {
+                            let (owning_message_ix, tool_result) = tool_result;
+                            let is_error = tool_result.is_error;
+                            let failing_tool_name = tool_result.tool_name.clone();
+                            let is_still_streaming = this
+                                .read_with(cx, |this, _cx| {
+                                    this.running_turn
+                                        .as_ref()
+                                        .and_then(|turn| turn.streaming_tool_inputs.get(&tool_result.tool_use_id))
+                                        .map_or(false, |inputs| !inputs.has_received_final())
+                                })
+                                .unwrap_or(false);
 
-                        early_tool_results.push((owning_message_ix, tool_result));
+                            early_tool_results.push((owning_message_ix, tool_result));
 
-                        // Only break if the tool errored and we are still
-                        // streaming the input of the tool. If the tool errored
-                        // but we are no longer streaming its input (i.e. there
-                        // are parallel tool calls) we want to continue
-                        // processing those tool inputs.
-                        //
-                        // zed-kask: false-halt fix (card bd7dbf68) — this break
-                        // abandons any tool calls the model was still emitting
-                        // (never-started siblings in the pending message). Mark
-                        // the batch interrupted so `flush_pending_message`
-                        // reports them as interrupted-by-sibling-failure
-                        // instead of falsely as canceled by the user. The turn
-                        // continues (drain-and-continue): the failing result and
-                        // the interruption message are delivered to the model in
-                        // a continuation request so it can re-issue the
-                        // abandoned call — this is not a turn end, so no stop
-                        // reason is sent; the warn is the operator-visible label
-                        // (the D43 `max_tokens_turn_end_warning` precedent: a
-                        // stop with no visible signal reads as a silent halt).
-                        if is_error && is_still_streaming {
-                            let thread_id = this
-                                .read_with(cx, |thread, _| thread.id().to_string())
-                                .unwrap_or_default();
+                            // Only break if the tool errored and we are still
+                            // streaming the input of the tool. If the tool errored
+                            // but we are no longer streaming its input (i.e. there
+                            // are parallel tool calls) we want to continue
+                            // processing those tool inputs.
+                            //
+                            // zed-kask: false-halt fix (card bd7dbf68) — this break
+                            // abandons any tool calls the model was still emitting
+                            // (never-started siblings in the pending message). Mark
+                            // the batch interrupted so `flush_pending_message`
+                            // reports them as interrupted-by-sibling-failure
+                            // instead of falsely as canceled by the user. The turn
+                            // continues (drain-and-continue): the failing result and
+                            // the interruption message are delivered to the model in
+                            // a continuation request so it can re-issue the
+                            // abandoned call — this is not a turn end, so no stop
+                            // reason is sent; the warn is the operator-visible label
+                            // (the D43 `max_tokens_turn_end_warning` precedent: a
+                            // stop with no visible signal reads as a silent halt).
+                            if is_error && is_still_streaming {
+                                let thread_id = this
+                                    .read_with(cx, |thread, _| thread.id().to_string())
+                                    .unwrap_or_default();
+                                log::warn!(
+                                    target: "agent.thread",
+                                    "[thread {thread_id}] Parallel tool batch interrupted: tool '{}' failed while its (or a sibling's) input was still streaming; never-started sibling calls are reported as interrupted (not user-canceled) and the turn continues so the model can re-issue them",
+                                    failing_tool_name
+                                );
+                                this.update(cx, |this, _| {
+                                    this.kask.on_tool_failure_interrupted_batch();
+                                })
+                                .ok();
+                                break;
+                            }
+                            continue;
+                        }
+                        _ = &mut idle_timer => {
+                            let (limit, phase) = if received_any_event {
+                                (timeouts.idle, "between stream chunks")
+                            } else {
+                                (timeouts.first_event, "waiting for first stream chunk")
+                            };
                             log::warn!(
                                 target: "agent.thread",
-                                "[thread {thread_id}] Parallel tool batch interrupted: tool '{}' failed while its (or a sibling's) input was still streaming; never-started sibling calls are reported as interrupted (not user-canceled) and the turn continues so the model can re-issue them",
-                                failing_tool_name
+                                "Completion stream stalled after {}s {} for {} ({})",
+                                limit.as_secs(),
+                                phase,
+                                model.provider_name().0,
+                                model.id().0,
                             );
-                            this.update(cx, |this, _| {
-                                this.kask.on_tool_failure_interrupted_batch();
-                            })
-                            .ok();
+                            error = Some(LanguageModelCompletionError::ProviderRejection {
+                                provider: model.provider_name(),
+                                status: Some(http_client::StatusCode::GATEWAY_TIMEOUT),
+                                code: Some("completion_stream_timeout".to_string()),
+                                message: format!(
+                                    "{} stream stalled ({}s {}) for {}",
+                                    model.provider_name().0,
+                                    limit.as_secs(),
+                                    phase,
+                                    model.id().0,
+                                ),
+                                retry_after: None,
+                                category: ProviderErrorCategory::Timeout,
+                            });
                             break;
                         }
-                        continue;
+                    };
+                    let Some(first_event) = first_event else {
+                        break;
+                    };
+                    received_any_event = true;
+                    idle_timer = cx.background_executor().timer(timeouts.idle).fuse();
+
+                    // Collect all immediately available events to process as a batch
+                    let mut batch = vec![first_event];
+                    while let Some(event) = events.next().now_or_never().flatten() {
+                        batch.push(event);
                     }
-                };
-                let Some(first_event) = first_event else {
-                    break;
-                };
 
-                // Collect all immediately available events to process as a batch
-                let mut batch = vec![first_event];
-                while let Some(event) = events.next().now_or_never().flatten() {
-                    batch.push(event);
-                }
-
-                // Process the batch in a single update
-                let batch_result = this.update(cx, |this, cx| {
+                    // Process the batch in a single update
+                    let batch_result = this.update(cx, |this, cx| {
                     let mut batch_tool_results = Vec::new();
                     let mut batch_error = None;
 
@@ -4530,18 +4652,19 @@ impl Thread {
                     (batch_tool_results, batch_error)
                 })?;
 
-                tool_results.extend(batch_result.0);
-                if let Some(err) = batch_result.1 {
-                    let is_refusal = err
-                        .downcast_ref::<CompletionError>()
-                        .is_some_and(|e| matches!(e, CompletionError::Refusal(_)));
-                    if is_refusal {
-                        log::info!("Model refused request; checking for fallback model");
-                        refusal_error = Some(err);
+                    tool_results.extend(batch_result.0);
+                    if let Some(err) = batch_result.1 {
+                        let is_refusal = err
+                            .downcast_ref::<CompletionError>()
+                            .is_some_and(|e| matches!(e, CompletionError::Refusal(_)));
+                        if is_refusal {
+                            log::info!("Model refused request; checking for fallback model");
+                            refusal_error = Some(err);
+                            break;
+                        }
+                        error = Some(err.downcast()?);
                         break;
                     }
-                    error = Some(err.downcast()?);
-                    break;
                 }
             }
 
@@ -15989,6 +16112,134 @@ mod tests {
             Some(retry_after)
         );
         assert_eq!(strategy.delay_after(&error, MAX_RETRY_ATTEMPTS + 1), None);
+    }
+
+    #[test]
+    fn test_completion_stream_timeouts_distinguish_local_and_cloud_models() {
+        assert_eq!(
+            completion_stream_timeouts_for_id("ollama", "qwen3.5:4b"),
+            CompletionStreamTimeouts {
+                establish: LOCAL_COMPLETION_ESTABLISH_TIMEOUT,
+                first_event: LOCAL_COMPLETION_FIRST_EVENT_TIMEOUT,
+                idle: LOCAL_COMPLETION_IDLE_TIMEOUT,
+            }
+        );
+
+        assert_eq!(
+            completion_stream_timeouts_for_id("ollama", "glm-5.3:cloud"),
+            CompletionStreamTimeouts {
+                establish: CLOUD_COMPLETION_ESTABLISH_TIMEOUT,
+                first_event: CLOUD_COMPLETION_FIRST_EVENT_TIMEOUT,
+                idle: CLOUD_COMPLETION_IDLE_TIMEOUT,
+            }
+        );
+
+        assert_eq!(
+            completion_stream_timeouts_for_id("openrouter", "google/gemini-4-neon"),
+            CompletionStreamTimeouts {
+                establish: CLOUD_COMPLETION_ESTABLISH_TIMEOUT,
+                first_event: CLOUD_COMPLETION_FIRST_EVENT_TIMEOUT,
+                idle: CLOUD_COMPLETION_IDLE_TIMEOUT,
+            }
+        );
+    }
+
+    #[gpui::test]
+    async fn test_stalled_completion_stream_times_out_and_retries(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        thread.update(cx, |thread, cx| thread.set_model(model.clone(), cx));
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["hello"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(fake.pending_completions().len(), 1);
+
+        // Stall before any stream event arrives; advancing past the first-event
+        // timeout must abort the stalled stream and schedule a retry.
+        cx.executor()
+            .advance_clock(CLOUD_COMPLETION_FIRST_EVENT_TIMEOUT + Duration::from_secs(1));
+        cx.run_until_parked();
+
+        let mut saw_retry = false;
+        while let Ok(event) = events.try_recv() {
+            if let Ok(ThreadEvent::Retry(status)) = event {
+                assert!(
+                    status.last_error.contains("stream stalled"),
+                    "expected timeout retry status, got: {}",
+                    status.last_error
+                );
+                saw_retry = true;
+            }
+        }
+        assert!(saw_retry, "expected a Retry event after stream stall");
+
+        // Advance past retry backoff so the second attempt is dispatched.
+        cx.executor()
+            .advance_clock(crate::maximum_retry_delay_with_jitter(BASE_RETRY_DELAY));
+        cx.run_until_parked();
+
+        fake.send_last_text(&model, "recovered after stall");
+        fake.end_last(&model);
+        cx.run_until_parked();
+
+        let markdown = thread.read_with(cx, |thread, _| thread.to_markdown());
+        assert!(
+            markdown.contains("recovered after stall"),
+            "expected recovered assistant response, got: {markdown:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_mid_stream_stall_times_out_and_retries(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        thread.update(cx, |thread, cx| thread.set_model(model.clone(), cx));
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.send(ClientUserMessageId::new(), vec!["hello"], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        // Emit one chunk, then go silent indefinitely.
+        fake.send_last_text(&model, "partial ");
+        cx.run_until_parked();
+
+        cx.executor()
+            .advance_clock(CLOUD_COMPLETION_IDLE_TIMEOUT + Duration::from_secs(1));
+        cx.run_until_parked();
+
+        let mut saw_retry = false;
+        while let Ok(event) = events.try_recv() {
+            if let Ok(ThreadEvent::Retry(status)) = event {
+                assert!(
+                    status.last_error.contains("between stream chunks"),
+                    "expected mid-stream stall retry status, got: {}",
+                    status.last_error
+                );
+                saw_retry = true;
+            }
+        }
+        assert!(saw_retry, "expected a Retry event after mid-stream stall");
+
+        cx.executor()
+            .advance_clock(crate::maximum_retry_delay_with_jitter(BASE_RETRY_DELAY));
+        cx.run_until_parked();
+
+        fake.send_last_text(&model, "finished");
+        fake.end_last(&model);
+        cx.run_until_parked();
+
+        let markdown = thread.read_with(cx, |thread, _| thread.to_markdown());
+        assert!(
+            markdown.contains("finished"),
+            "expected resumed completion text, got: {markdown:?}"
+        );
     }
 
     #[gpui::test]

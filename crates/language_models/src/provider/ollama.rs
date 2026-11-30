@@ -546,12 +546,26 @@ impl LanguageModelClient for OllamaLanguageModelProvider {
                 request,
                 &extra_headers,
             )
-            .await?;
+            .await
+            .map_err(map_ollama_stream_error)?;
             let stream = map_to_language_model_completion_events(stream);
             Ok(stream)
         });
 
         future.map_ok(|f| f.boxed()).boxed()
+    }
+}
+
+fn map_ollama_stream_error(error: anyhow::Error) -> LanguageModelCompletionError {
+    if let Some(http_err) = error.downcast_ref::<ollama::HttpResponseError>() {
+        LanguageModelCompletionError::from_http_status(
+            PROVIDER_NAME,
+            http_err.status,
+            http_err.body.clone(),
+            None,
+        )
+    } else {
+        LanguageModelCompletionError::Other(error)
     }
 }
 
@@ -1310,6 +1324,36 @@ fn tool_into_ollama(tool: LanguageModelRequestTool) -> Result<ollama::OllamaTool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ollama_http_status_errors_preserve_retry_classification() {
+        let bad_gateway = map_ollama_stream_error(
+            ollama::HttpResponseError {
+                status: http_client::StatusCode::BAD_GATEWAY,
+                body: "upstream cloud proxy timed out".to_string(),
+            }
+            .into(),
+        );
+        assert!(
+            bad_gateway.is_transient(),
+            "502 Bad Gateway from Ollama should be classified as transient/retryable"
+        );
+
+        let bad_request = map_ollama_stream_error(
+            ollama::HttpResponseError {
+                status: http_client::StatusCode::BAD_REQUEST,
+                body: "invalid model parameter".to_string(),
+            }
+            .into(),
+        );
+        assert!(
+            !bad_request.is_transient(),
+            "400 Bad Request from Ollama should remain non-transient"
+        );
+
+        let other = map_ollama_stream_error(anyhow!("unexpected parse failure"));
+        assert!(!other.is_transient());
+    }
 
     /// zed-kask: D107 — the reported bug: `qwen3:1.7b` discovered with its
     /// trained 40,960 context on a 15 GiB CPU-only machine.
