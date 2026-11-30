@@ -3,7 +3,7 @@ title: "Fork-Principles Review and Zed-Side Exclusion Proposals"
 audience: [operators, architects, agents]
 last_updated: 2026-11-30
 version: "0.42.0"
-status: "Proposed"
+status: "Record"
 domain: "Cross-cutting"
 mds_categories: [composition, trust, lifecycle]
 ---
@@ -13,11 +13,43 @@ mds_categories: [composition, trust, lifecycle]
 > **What this is:** the decision register for the 2026-11-30 doctrine shift —
 > from *minimal divergence* to *minimal-cost divergence* — and the review of
 > other Zed forks' principles (Zedless in particular) for zed-side
-> eliminations worth adopting. **Nothing in §4 is executed.** Z-series
-> proposals are broad removals and require an explicit operator ruling (the
-> standing rule for crate deletions); the rejections in §4.3 are recorded to
-> prevent repeat proposals, mirroring DIVERGENCE.md's "Rejected Wu divergences"
-> section.
+> eliminations worth adopting. §4's Z-series proposals were written before
+> the same-day operator rulings; see **§0 Resolution** for what was executed
+> (D118–D124), which of §4's dispositions were superseded, and what remains
+> open. The rejections in §4.3 are recorded to prevent repeat proposals,
+> mirroring DIVERGENCE.md's "Rejected Wu divergences" section.
+
+## 0. Resolution (2026-11-30, same day)
+
+The operator rulings D118–D124 executed a broad elimination program under the
+adopted doctrine — broader in places than §4's proposals, and overriding two
+of its retain dispositions:
+
+- **Z1 → D121 (partial):** the Zed-cloud search provider
+  (`crates/web_search_providers`) was removed; the `search_web` tool and
+  `crates/web_search` were deliberately left intact to avoid patching
+  `crates/agent` (D121's stated cost). Reopening that half is a new operator
+  decision, not an oversight.
+- **Z2 → D119 (partial):** six unused proprietary/subscription provider
+  crates (`mistral`, `deepseek`, `opencode`, `x_ai`, `x_ai_subscribed`,
+  `openai_subscribed`) were removed; the Zed Cloud LLM provider stack
+  (`crates/language_models_cloud`, `crates/cloud_llm_client`, provider
+  `cloud.rs`) remains, with Z2's free-tier trade-off still open.
+- **Superseded retains:** §4.3's `crashes` retain was overruled by **D120**
+  (Sentry/minidump plumbing removed) and its `onboarding` retain by **D123**
+  (Zed onboarding + Help-menu promos removed) — removal as a *value*
+  decision (privacy, audit surface), the case §1's cost model reserves for
+  operator judgment.
+- **Realized as designed:** §4.3's deferred structural telemetry option landed
+  as **D122** — an inert upload sink in `crates/client/src/telemetry.rs`
+  (Ned pattern) that keeps `telemetry`/`telemetry_events`/`hang_telemetry`
+  intact for D89 while suppressing all outbound uploads.
+- **Beyond §4:** **D118** removed the AWS Bedrock stack (`bedrock`,
+  `aws_http_client`) — not flagged in this review — and **D124** added the
+  banned-crate denylist CI gate (`kask/scripts/check-banned-crates.sh`)
+  that now enforces all 26 operator-deleted crates stay deleted.
+- **Held:** `feature_flags` (49 files) remains rejected by cost, untouched,
+  as §4.3 predicted.
 
 ## 1. The doctrine shift (minimal → minimal cost)
 
@@ -162,6 +194,8 @@ seam was still cheap.
   per merge. It also removes a currently-churning upstream surface (web
   search is under active upstream development) from every future merge.
 - **Disposition: proposed for adoption — operator ruling required.**
+  *(Resolved: the Zed-cloud provider half executed as D121; the tool half
+  deferred by D121's cost ruling — see §0.)*
 
 ### 4.2 Z2 — remove the Zed-billed LLM provider cluster
 
@@ -188,6 +222,8 @@ seam was still cheap.
 - **Disposition: operator decision** (lean remove — the operator's own flow
   is OpenRouter/DeepInfra/RunPod/Ollama — but the free-tier trade-off makes
   this the operator's call, not a cost ruling).
+  *(Partially resolved: the six standalone provider crates removed under
+  D119; the Zed Cloud LLM stack remains open — see §0.)*
 
 ### 4.3 Considered and rejected by cost or by prior ruling (do not re-propose)
 
@@ -198,11 +234,11 @@ seam was still cheap.
 - **`crashes` removal** — local minidump evidence has live diagnostic value
   (the D89-adjacent incident stream), upload is already gated off by
   `telemetry.diagnostics: false`, and the crate carries no fork edits →
-  ≈ zero merge cost. **Retain.**
+  ≈ zero merge cost. **Retain.** *(Superseded same-day: removed under D120.)*
 - **`onboarding` removal** — first-run keymap/theme/basics modal; zero fork
   edits → ≈ zero merge cost; mild value for fresh installs (its
   `cloud_api_types::Plan` import only renders the signed-in user's plan).
-  **Retain.**
+  **Retain.** *(Superseded same-day: removed under D123.)*
 - **`github_releases` removal** — load-bearing tooling downloader (DAP
   adapters, ESLint, agent-server store, extension host): BYO-infra aligned,
   not cloud-slop. **Retain.**
