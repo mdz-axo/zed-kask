@@ -37,6 +37,7 @@ tempfile.workspace = true
 sha2.workspace = true
 hkask-memory = { workspace = true, features = ["test-fixture"] }
 hkask-mcp-test-support.workspace = true
+hkask-ipc-wire.workspace = true
 
 [lints]
 workspace = true

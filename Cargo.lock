@@ -8432,6 +8432,7 @@ dependencies = [
  "chrono",
  "hkask-bridge-ontology",
  "hkask-inference",
+ "hkask-ipc-wire",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
  "hkask-memory",

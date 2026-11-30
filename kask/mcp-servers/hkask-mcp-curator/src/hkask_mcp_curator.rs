@@ -1985,6 +1985,24 @@ mod tool_surface_tests {
     /// call that an undeclared argument is refused (bare-boolean absence is
     /// enforced fleet-wide by `tool_surface_pin!`).
     #[test]
+    fn curator_wire_tool_names_match_live_router() {
+        let mut live: Vec<String> = CuratorServer::tool_router()
+            .list_all()
+            .into_iter()
+            .map(|t| t.name.into_owned())
+            .collect();
+        live.sort();
+        let expected: Vec<String> = hkask_ipc_wire::curator_wire::CURATOR_TOOL_NAMES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        assert_eq!(
+            live, expected,
+            "hkask_ipc_wire::curator_wire::CURATOR_TOOL_NAMES drifted from CuratorServer::tool_router()"
+        );
+    }
+
+    #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
         let tools = CuratorServer::tool_router().list_all();
         assert_eq!(tools.len(), 16);

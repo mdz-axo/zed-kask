@@ -8,6 +8,7 @@
 //! (`hkask-storage`, `hkask-memory`, `hkask-regulation`, `agent`, etc.) that
 //! depend on `hkask-types` without touching IPC/wire shapes.
 
+pub mod curator_wire;
 pub mod inference_ipc;
 pub mod kanban_wire;
 pub mod media_wire;
