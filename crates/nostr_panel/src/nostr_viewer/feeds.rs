@@ -511,7 +511,12 @@ impl NostrViewer {
         cx.notify();
     }
 
-    pub(super) fn ensure_article_markdown(&mut self, id: &str, content: &str, cx: &mut Context<Self>) {
+    pub(super) fn ensure_article_markdown(
+        &mut self,
+        id: &str,
+        content: &str,
+        cx: &mut Context<Self>,
+    ) {
         if self.article_markdowns.contains_key(id) {
             return;
         }
@@ -620,5 +625,4 @@ impl NostrViewer {
             self.load_video(id, url, cx);
         }
     }
-
 }

@@ -607,7 +607,6 @@ impl NostrViewer {
         }
     }
 
-
     fn ensure_relay_view(&mut self, cx: &mut Context<Self>) -> Entity<NostrRelayView> {
         if let Some(existing) = &self.relay_view {
             return existing.clone();

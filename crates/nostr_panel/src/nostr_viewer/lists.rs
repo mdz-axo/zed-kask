@@ -292,7 +292,12 @@ impl NostrViewer {
         }));
     }
 
-    pub(super) fn toggle_mute(&mut self, event_id: String, author_hex: String, cx: &mut Context<Self>) {
+    pub(super) fn toggle_mute(
+        &mut self,
+        event_id: String,
+        author_hex: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.reaction_in_flight.is_some() {
             return;
         }
