@@ -10,9 +10,13 @@
 
 #![cfg(test)]
 
+use hkask_mcp_scenarios::eqm::ScoreRationaleRequest;
 use hkask_mcp_scenarios::equity_forecast::{
     BranchSpec, EquityForecastListRequest, EquityForecastPersistRequest,
     EquityForecastRecordRequest, ScenarioRiskRequest, StoredEquityForecast,
+};
+use hkask_mcp_scenarios::mcda::{
+    CriterionType, McdaAlternative, McdaCriterion, WeightScoreRequest,
 };
 use hkask_mcp_scenarios::requests::{
     AssessRequest, BrainstormRequest, BuildEventsRequest, CalibrateRequest, CalibrationRequest,
@@ -2603,4 +2607,99 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
         }
     );
     assert_eq!(flist["total"], 0);
+}
+
+#[tokio::test]
+async fn decision_tools_refuse_invalid_inputs_through_public_seam() {
+    let server = make_server();
+
+    // S1: market_score_rationale rejects blank rationale as InvalidArgument
+    let empty_rationale = server
+        .market_score_rationale(Parameters(ScoreRationaleRequest {
+            rationale: "   ".to_string(),
+            forecast_probability: Some(0.65),
+            question: Some("Will X ship?".to_string()),
+        }))
+        .await
+        .expect_err("blank rationale must fail");
+    assert_eq!(
+        empty_rationale.kind,
+        hkask_types::McpErrorKind::InvalidArgument,
+        "{empty_rationale}"
+    );
+
+    // S1: valid rationale with NoopInferencePort / unset decision model fails visibly (never Internal)
+    let unconfigured_eqm = server
+        .market_score_rationale(Parameters(ScoreRationaleRequest {
+            rationale: "Historical base rate is 35% over 40 comparable launches.".to_string(),
+            forecast_probability: Some(0.35),
+            question: Some("Will X ship?".to_string()),
+        }))
+        .await
+        .expect_err("unconfigured decision model / noop port must fail visibly");
+    assert_ne!(
+        unconfigured_eqm.kind,
+        hkask_types::McpErrorKind::Internal,
+        "{unconfigured_eqm}"
+    );
+
+    // S2: mcda_weight_score rejects blank question, empty criteria, empty alternatives, and bad weighting_method
+    let valid_criterion = || McdaCriterion {
+        name: "Latency".to_string(),
+        r#type: CriterionType::Cost,
+        description: "p95 response time".to_string(),
+    };
+    let valid_alt = || McdaAlternative {
+        name: "Option A".to_string(),
+        description: "In-process".to_string(),
+    };
+
+    for (label, req) in [
+        (
+            "blank question",
+            WeightScoreRequest {
+                decision_question: "  ".to_string(),
+                criteria: vec![valid_criterion()],
+                alternatives: vec![valid_alt()],
+                weighting_method: "direct".to_string(),
+            },
+        ),
+        (
+            "empty criteria",
+            WeightScoreRequest {
+                decision_question: "Pick runtime".to_string(),
+                criteria: vec![],
+                alternatives: vec![valid_alt()],
+                weighting_method: "direct".to_string(),
+            },
+        ),
+        (
+            "empty alternatives",
+            WeightScoreRequest {
+                decision_question: "Pick runtime".to_string(),
+                criteria: vec![valid_criterion()],
+                alternatives: vec![],
+                weighting_method: "swing".to_string(),
+            },
+        ),
+        (
+            "invalid weighting_method",
+            WeightScoreRequest {
+                decision_question: "Pick runtime".to_string(),
+                criteria: vec![valid_criterion()],
+                alternatives: vec![valid_alt()],
+                weighting_method: "random".to_string(),
+            },
+        ),
+    ] {
+        let err = server
+            .mcda_weight_score(Parameters(req))
+            .await
+            .expect_err(&format!("{label} must fail"));
+        assert_eq!(
+            err.kind,
+            hkask_types::McpErrorKind::InvalidArgument,
+            "{label}: {err}"
+        );
+    }
 }
