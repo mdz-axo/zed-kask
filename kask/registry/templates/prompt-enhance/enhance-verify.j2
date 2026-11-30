@@ -67,7 +67,7 @@ Emit **only** the cumulative areas for the admitted `round`. Do not calculate es
 ## Focused Checks
 1. **Acceptance criteria & intent:** Cross-check `enhanced_prompt` against `original_prompt` and `acceptance_criteria`. Missing core obligations are `Gap` findings.
 2. **Checkability honesty:** If `checkability_map` is non-empty, flag any unrun check presented as verified or any invented tool capability.
-3. **Reference-model governance (only when `reference_models` is non-empty):** Flag fabricated citations on `coarse_anchor`/`unanchored_in_zk_ref_open` entries as `Prohibition`; flag decorative name-dropping as `Guardrail`.
+3. **Reference-model & ontology governance (only when `reference_models` is non-empty):** Keep reference models distinct from ontological anchors; flag fabricated reference-model citations (e.g., on `unanchored_in_zk_ref_open`) or fabricated ontology URIs (e.g., on `coarse_anchor`) as `Prohibition`, and flag decorative name-dropping as `Guardrail`.
 
 *(Deterministic checks — placeholder regex and DAG acyclicity via `unfold_plan` — are handled outside this critic.)*
 

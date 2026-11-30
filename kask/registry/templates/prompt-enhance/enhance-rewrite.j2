@@ -69,7 +69,7 @@ You are the `prompt-enhance` rewrite phase. Audit the input prompt internally an
 - **Lens 2 — Structural accretion (Essentialist):** Cap at ≤ 7 top-level instruction blocks and ≤ 7 `unfolded_plan` items; delete pass-through sections whose removal does not degrade the target condition.
 
 ## Step 1.5 — Unfolding & Reference-Model Binding (only when `unfold_mode_resolved != "rewrite_only"`)
-- Bind each entry in `reference_models` to concrete discovery or execution mechanisms. If an entry has `status: "coarse_anchor"` or `"unanchored_in_zk_ref_open"`, disclose it and note that an operator ruling is required — never fabricate a citation.
+- Bind each entry in `reference_models` to concrete discovery or execution mechanisms. Keep reference models distinct from ontological anchors (`onto_anchor`): if a reference-model entry has `status: "unanchored_in_zk_ref_open"`, disclose it and note that an operator ruling is required without fabricating a citation; if a separate domain-term ontology lookup yields `status: "coarse_anchor"`, disclose that ontology limitation separately without fabricating a URI.
 - `inquiry`: 2–5 competing falsifiable hypotheses + discriminating probes in `unfolded_plan`.
 - `task_graph`: 2–7 dependency-ordered tasks (`id`, `title`, `d_p_mode`, `depends_on`, `reference_model_id`, `verification_oracle`).
 - `clarify_first`: structure `enhanced_prompt` around `finer_pico_framing.clarifying_questions`; do not invent scope.

@@ -8,8 +8,8 @@
 # This self-test pins both failure modes:
 #   1. Violation: a server with NO tests dir and NOT in the allowlist must
 #      fail with "no tool-behavior contract tests".
-#   2. Empty: a SCAN_DIRS matching zero servers must exit 0 (no violations)
-#      without crashing — pinning the silent-disconnection path.
+#   2. Empty: a SCAN_DIRS matching zero servers must fail closed (exit 1)
+#      with a vacuous-scan error — pinning the silent-disconnection path.
 #
 # Design: temp server dirs are populated with minimal Cargo.toml files (no
 # tests dir), and the gate is invoked with SCAN_DIRS pointed at the temp glob

@@ -100,4 +100,22 @@ printf 'this is not Rust\n' > "$tmp/src/lib.rs"
 status=0
 evaluate compile-error || status=$?
 [[ $status -eq 2 ]]
-echo 'PASS: real failure -> correction -> remeasurement; equivalent implementation accepted; invalid evidence rejected'
+# Single-binary integration-test scope (--target test:<name>) must execute tests/<name>.rs and reject multi-binary or invalid target specs.
+cat > "$tmp/src/lib.rs" <<'EOF'
+pub fn balance_after_refusal(balance: u32) -> u32 { balance }
+EOF
+mkdir -p "$tmp/tests"
+cat > "$tmp/tests/contract_integration.rs" <<'EOF'
+#[test]
+fn integration_refusal_preserves_user_balance() {
+    assert_eq!(expectation_fixture::balance_after_refusal(20), 20);
+}
+EOF
+bash "$runner" --target test:contract_integration "$checker" "$tmp/Cargo.toml" expectation-fixture "$tmp/contract.txt" "$tmp/tests/contract_integration.rs" "$tmp/int-one" 30 "$tmp/src/lib.rs" "$tmp/tests/contract_integration.rs"
+jq -e '.disposition == "evaluation_passed" and .passed == 1' "$tmp/int-one/receipt.json" >/dev/null
+for bad_target in tests bogus "test:bad;name" "test:"; do
+    status=0
+    bash "$runner" --target "$bad_target" "$checker" "$tmp/Cargo.toml" expectation-fixture "$tmp/contract.txt" "$tmp/tests/contract_integration.rs" "$tmp/bad-target" 30 "$tmp/src/lib.rs" || status=$?
+    [[ $status -eq 2 && ! -e "$tmp/bad-target" ]]
+done
+echo 'PASS: real failure -> correction -> remeasurement; equivalent implementation accepted; integration target supported; invalid evidence rejected'

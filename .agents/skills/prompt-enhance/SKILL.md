@@ -154,7 +154,7 @@ Deliver the enhanced prompt directly in Markdown—never spend a `render_templat
 ## Constraints
 
 - Never silently downgrade a requested `high` effort tier to save cost.
-- Never fabricate a reference-model citation on a `coarse_anchor` or `unanchored_in_zk_ref_open` result; disclose it and note that an operator ruling is required.
+- Keep reference models (academic papers, standards, or built exemplars) distinct from ontological anchors (`onto_anchor`): never fabricate a reference-model citation on `unanchored_in_zk_ref_open`, and never fabricate an ontology URI on `coarse_anchor`; disclose either gap separately and note that an operator ruling is required.
 - Never upgrade a `fail`, `rewrite_needed`, pending, or stale verdict to `pass`, and never claim a proposed check ran unless executed.
 - Retained artifacts per run live only in `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/` (`revisions/rev-<n>.txt`, `review-state.json`, optional `enhanced-<type>.md`); delete any ad-hoc scratch files before closing.
 

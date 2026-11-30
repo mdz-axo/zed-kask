@@ -1,10 +1,37 @@
 #!/usr/bin/env bash
 # Explicit local evaluation, not a sandbox or promotion gate. No arbitrary command input.
 set -euo pipefail
+target_spec="lib"
+if [[ "${1:-}" == "--target" ]]; then
+    if (( $# < 10 )); then
+        echo 'usage: evaluate-test-evidence.sh [--target lib|test:<name>] CHECKER MANIFEST PACKAGE CONTRACT ORACLE_FILE NEW_OUTPUT WALL_SECONDS INPUT_FILE...' >&2
+        exit 2
+    fi
+    target_spec=$2
+    shift 2
+fi
 if (( $# < 8 )); then
-    echo 'usage: evaluate-test-evidence.sh CHECKER MANIFEST PACKAGE CONTRACT ORACLE_FILE NEW_OUTPUT WALL_SECONDS INPUT_FILE...' >&2
+    echo 'usage: evaluate-test-evidence.sh [--target lib|test:<name>] CHECKER MANIFEST PACKAGE CONTRACT ORACLE_FILE NEW_OUTPUT WALL_SECONDS INPUT_FILE...' >&2
     exit 2
 fi
+target_args=()
+case "$target_spec" in
+    lib)
+        target_args=(--lib)
+        ;;
+    test:*)
+        target_name="${target_spec#test:}"
+        if [[ ! "$target_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo 'invalid --target test:<name> identifier' >&2
+            exit 2
+        fi
+        target_args=(--test "$target_name")
+        ;;
+    *)
+        echo 'invalid --target (expected lib or test:<name>)' >&2
+        exit 2
+        ;;
+esac
 checker=$(realpath -e "$1")
 runner=$(realpath -e "${BASH_SOURCE[0]}")
 manifest=$(realpath -e "$2")
@@ -38,10 +65,10 @@ output=$(realpath -e "$output")
 cd "$root"
 sha256sum "${inputs[@]}" > "$output/inputs.sha256"
 sha256sum "$contract" "$oracle" "$checker" "$runner" > "$output/evaluator-inputs.sha256"
-command=(cargo test --locked --offline --manifest-path "$manifest" -p "$package" --lib --color never -- --test-threads=1)
+command=(cargo test --locked --offline --manifest-path "$manifest" -p "$package" "${target_args[@]}" --color never -- --test-threads=1)
 {
     printf '%q ' "${command[@]}"
-    printf '\nwall_seconds=%s\nbuild_jobs=2\n' "$wall"
+    printf '\ntarget_scope=%s\nwall_seconds=%s\nbuild_jobs=2\n' "$target_spec" "$wall"
     cargo --version
     rustc -vV
     # Fingerprint ambient configuration without writing credentials to evidence.
