@@ -179,8 +179,7 @@ fn a_conversation_and_notifications_keep_what_the_tool_said_about_each_note() {
     let mut reaction = event("e3", 300, "+");
     reaction["type"] = json!("reaction");
     let notifications = json!({ "notifications": [reaction] });
-    let Some(Ok(Surfaced::Feed(feed))) =
-        parse_surfaced(&notifications, FeedOrigin::Conversation)
+    let Some(Ok(Surfaced::Feed(feed))) = parse_surfaced(&notifications, FeedOrigin::Conversation)
     else {
         panic!("notifications are a feed");
     };
@@ -192,9 +191,7 @@ fn a_conversation_and_notifications_keep_what_the_tool_said_about_each_note() {
 /// events are malformed is an error, not an empty feed.
 #[test]
 fn other_results_are_not_feeds_and_malformed_events_are_an_error() {
-    assert!(
-        parse_surfaced(&json!({ "state": "configured" }), FeedOrigin::Conversation).is_none()
-    );
+    assert!(parse_surfaced(&json!({ "state": "configured" }), FeedOrigin::Conversation).is_none());
     assert!(parse_surfaced(&json!({ "events": "no" }), FeedOrigin::Conversation).is_none());
     let malformed = json!({ "events": [{ "id": 7 }] });
     assert!(matches!(
@@ -469,8 +466,8 @@ fn a_reply_names_the_note_it_answers_from_its_tags_alone() {
     // A kind-1 note with an `e` tag is a reply too; without a `p`
     // tag it names no author.
     let reply_note = wire_row(&event("e2", 100, "a reply"));
-    let reply = reply_reference(&reply_note.event, &names)
-        .expect("a note with an e tag answers a note");
+    let reply =
+        reply_reference(&reply_note.event, &names).expect("a note with an e tag answers a note");
     assert_eq!(reply.note, referenced);
     assert_eq!(reply.label, "↳ in reply to a note");
     // A note with no `e` tag starts a thread; a profile is not a
@@ -892,8 +889,7 @@ fn the_empty_timeline_names_whose_truth_it_is() {
     );
     assert_eq!(title, "No notes from the authors you follow");
     assert!(hint.contains("allowlisted authors"));
-    let (title, _) =
-        empty_timeline(TimelineFilter::Following, Some(&Follows::NoIdentity), false);
+    let (title, _) = empty_timeline(TimelineFilter::Following, Some(&Follows::NoIdentity), false);
     assert_eq!(title, "No identity set");
     let (title, _) = empty_timeline(
         TimelineFilter::Following,
@@ -1380,11 +1376,7 @@ fn a_media_row_offers_a_labelled_fetch_and_shows_the_fetched_image(cx: &mut Test
         viewer: Entity<NostrViewer>,
     }
     impl Render for Host {
-        fn render(
-            &mut self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> impl IntoElement {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.viewer.clone())
         }
     }
@@ -1475,11 +1467,7 @@ fn a_fetch_refusal_is_visible_and_the_click_is_offered_again(cx: &mut TestAppCon
         viewer: Entity<NostrViewer>,
     }
     impl Render for Host {
-        fn render(
-            &mut self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> impl IntoElement {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.viewer.clone())
         }
     }
@@ -1616,11 +1604,7 @@ fn the_viewer_fits_a_narrow_pane(cx: &mut TestAppContext) {
         viewer: Entity<NostrViewer>,
     }
     impl Render for Host {
-        fn render(
-            &mut self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> impl IntoElement {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.viewer.clone())
         }
     }
@@ -1688,8 +1672,7 @@ async fn video_widget_fits_frame_and_transport_inside_box(cx: &mut TestAppContex
         env!("CARGO_MANIFEST_DIR"),
         "/../hkask-media-widget/test_data/playback-opus.mp4"
     );
-    approve_gallery_media_path(std::path::Path::new(fixture))
-        .expect("approve test video fixture");
+    approve_gallery_media_path(std::path::Path::new(fixture)).expect("approve test video fixture");
 
     let viewer = cx.new(|_| NostrViewer::new());
     viewer.update(cx, |viewer, cx| {
@@ -1713,11 +1696,7 @@ async fn video_widget_fits_frame_and_transport_inside_box(cx: &mut TestAppContex
         viewer: Entity<NostrViewer>,
     }
     impl Render for Host {
-        fn render(
-            &mut self,
-            _window: &mut Window,
-            _cx: &mut Context<Self>,
-        ) -> impl IntoElement {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(self.viewer.clone())
         }
     }
@@ -1728,8 +1707,7 @@ async fn video_widget_fits_frame_and_transport_inside_box(cx: &mut TestAppContex
     cx.run_until_parked();
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while cx.debug_bounds("media-video-frame").is_none() && std::time::Instant::now() < deadline
-    {
+    while cx.debug_bounds("media-video-frame").is_none() && std::time::Instant::now() < deadline {
         let timer = cx.update(|_window, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(20))

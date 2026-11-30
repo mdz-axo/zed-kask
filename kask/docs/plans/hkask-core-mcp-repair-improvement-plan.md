@@ -172,7 +172,7 @@ and are retained in prose form as the historical record):**
 **Class:** verified policy-enforcement defect. **Severity:** High. **Confidence:** High.
 
 **Evidence:**
-- `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:41-48@GalleryMode` defines preservation policy (moved from `hkask-storage` in `c85b1e4896`).
+- `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:80-87@GalleryMode` defines preservation policy (moved from `hkask-storage` in `c85b1e4896`).
 - `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:337–356` returns mode without enforcing it.
 - `kask/mcp-servers/hkask-mcp-media/src/tools/gallery.rs:1393–1427` calls remove_file when requested without checking mode.
 

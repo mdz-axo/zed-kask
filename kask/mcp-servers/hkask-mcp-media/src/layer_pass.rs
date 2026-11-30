@@ -398,5 +398,5 @@ pub async fn run_layer_pass_audio<TOutput: serde::de::DeserializeOwned>(
 /// Normalize a schemars-generated schema for strict-mode structured outputs,
 /// delegating to `transcript_pass::strict_schema_json`.
 fn strict_layer_schema(schema: &str) -> Result<String, LayerPassError> {
-    strict_schema_json(schema).map_err(LayerPassError::Prompt)
+    strict_schema_json(schema).map_err(|e| LayerPassError::Prompt(e.to_string()))
 }

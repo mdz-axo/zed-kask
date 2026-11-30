@@ -31,7 +31,7 @@ The server reads from the same `agents/curator/curator.db` the editor writes
 turn chunks to — one store, two processes, no sync
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:98-102`). `HKASK_WEBID` is mapped to
 this server only, so its writes carry the curator's identity
-(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1846-1849@run`), and the path
+(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1851-1854@run`), and the path
 resolution finds the same root the editor uses (`resolve_curator_db_path`,
 `kask/crates/hkask-memory/src/curator_store.rs:63`; `open_curator_stores`,
 `kask/mcp-servers/hkask-mcp-curator/src/db.rs:219`).
@@ -234,7 +234,7 @@ binary after the change, 51–125 ms (5 passes) against 1.2–3.1 s before, with
   the 90-day default, and a malformed value warns naming the value rather
   than silently falling back.
 - **Credentials**: `HKASK_DB_PASSPHRASE` is declared **required**: when it
-  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1846@run`; the canonical
+  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1851@run`; the canonical
   2-tier chain at `kask/crates/hkask-mcp-server/src/server/credentials.rs:76`).
   A passphrase that resolves but does not fit the database does not stop
   startup: the server runs with both stores down, re-attempts the open on
@@ -248,7 +248,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2062@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2070@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:126`, shared by every

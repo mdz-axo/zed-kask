@@ -1,7 +1,6 @@
 use super::super::*;
 
 impl MediaViewer {
-
     /// The transcript sub-surface of the asset workspace (T3, S3a): the
     /// open transcript's working view rendered as paragraph blocks with
     /// speaker labels and a layers strip, INSIDE the workspace — the
@@ -559,7 +558,10 @@ impl MediaViewer {
     /// 1 of the one-list design; pinned with the player and the search
     /// input so mid-reading affordances never scroll away with the text
     /// (the composed two-pane fix, 2026-11-07).
-    pub(in crate::media_viewer) fn render_transcript_chips_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_transcript_chips_row(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selection_mode = self.selection_mode;
         let following = self.follow_viewport;
         let surface = self.transcript_surface;
@@ -701,7 +703,10 @@ impl MediaViewer {
     /// hack: the row is never a list item, and the operator reaches for
     /// the search mid-reading, where the one-list design had already
     /// scrolled it away.
-    pub(in crate::media_viewer) fn render_transcript_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_transcript_search_row(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(focus) = self.transcript_search_focus.clone() {
             let search = &self.transcript_search;
             let typed = search.query.text();
@@ -1026,7 +1031,10 @@ impl MediaViewer {
 
     /// The highlights tail section (S4): labeled selection rows — seek,
     /// reel-inclusion toggle, rename, delete — on index-identical views.
-    pub(in crate::media_viewer) fn render_workspace_highlights_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_workspace_highlights_section(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(state) = self.transcript.as_ref() else {
             return div().into_any_element();
         };
@@ -1244,7 +1252,10 @@ impl MediaViewer {
     }
 
     /// The cuts tail section (R2): struck ranges with seek and Restore.
-    pub(in crate::media_viewer) fn render_workspace_cuts_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_workspace_cuts_section(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(state) = self.transcript.as_ref() else {
             return div().into_any_element();
         };
@@ -1330,7 +1341,10 @@ impl MediaViewer {
     /// readout, and in-reel strikes with their Restore — plus the preview
     /// toggle (player-local, no admission) and the plain-language compose
     /// actions. Visible only when their inputs exist.
-    pub(in crate::media_viewer) fn render_workspace_reel_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_workspace_reel_section(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(state) = self.transcript.as_ref() else {
             return div().into_any_element();
         };
@@ -1748,7 +1762,10 @@ impl MediaViewer {
     /// (criterion 3 — armed target + effect + span → author the approved
     /// decision and render it), and the last render's review/lineage lines
     /// (S3's segments[] + applied_items[]).
-    pub(in crate::media_viewer) fn render_workspace_redaction_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::media_viewer) fn render_workspace_redaction_section(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut section = v_flex()
             .gap_2()
             .debug_selector(|| "media-events-authoring-section".into());

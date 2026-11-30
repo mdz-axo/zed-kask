@@ -336,7 +336,7 @@ carrying a concept URI string (e.g. `"pplan:Step"`, `"sumo:Corporation"`,
 
 | Server | JSON key | Value example | Evidence |
 |---|---|---|---|
-| curator | `"ontology"` | per-template / h_mem | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1277@CuratorServer::curator_memory_recall` |
+| curator | `"ontology"` | per-template / h_mem | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1278@CuratorServer::curator_memory_recall` |
 | media | `"ontology"` | `"omc:CreativeWork"` | `kask/crates/hkask-media/src/media_block.rs:58-60` |
 | scenarios | `"ontology"` | per-tool | `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs` |
 

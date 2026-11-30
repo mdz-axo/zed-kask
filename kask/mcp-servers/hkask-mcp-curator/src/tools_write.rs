@@ -2,7 +2,6 @@ use super::*;
 
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl CuratorServer {
-
     // ── Skill-use issue reporting (Co-evolution Phase 2) ────────────────
 
     /// Report a skill-use issue — submitted by a skill's `on_failure` config

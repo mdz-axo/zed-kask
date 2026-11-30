@@ -322,15 +322,23 @@ fn validate_or_reject(
 /// strict-supported, but no `additionalProperties` and `format`/
 /// `$schema` annotations strict providers may reject). Deterministic —
 /// the same schema always normalizes identically.
-pub(crate) fn strict_schema_json(schema: &str) -> Result<String, String> {
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum StrictSchemaError {
+    #[error("schema is not valid JSON: {0}")]
+    InvalidJson(serde_json::Error),
+    #[error("schema serialization: {0}")]
+    Serialization(serde_json::Error),
+}
+
+pub(crate) fn strict_schema_json(schema: &str) -> Result<String, StrictSchemaError> {
     let value: serde_json::Value =
-        serde_json::from_str(schema).map_err(|e| format!("schema is not valid JSON: {e}"))?;
+        serde_json::from_str(schema).map_err(StrictSchemaError::InvalidJson)?;
     let normalized = normalize_schema_object(value);
-    serde_json::to_string(&normalized).map_err(|e| format!("schema serialization: {e}"))
+    serde_json::to_string(&normalized).map_err(StrictSchemaError::Serialization)
 }
 
 fn strict_schema(schema: &str) -> Result<String, PassError> {
-    strict_schema_json(schema).map_err(PassError::Prompt)
+    strict_schema_json(schema).map_err(|e| PassError::Prompt(e.to_string()))
 }
 
 /// The recursive normalizer: strip strict-incompatible annotations
