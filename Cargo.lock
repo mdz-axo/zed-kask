@@ -512,7 +512,6 @@ dependencies = [
  "agent_servers",
  "agent_settings",
  "agent_skills",
- "ai_onboarding",
  "anyhow",
  "async-channel 2.5.0",
  "audio",
@@ -643,21 +642,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e60d3430d3a69478ad0993f19238d2df97c507009a52b3c10addcd7f6bcb916"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "ai_onboarding"
-version = "0.1.0"
-dependencies = [
- "client",
- "cloud_api_types",
- "component",
- "gpui",
- "language_model",
- "smallvec",
- "telemetry",
- "ui",
- "zed_actions",
 ]
 
 [[package]]
@@ -5417,7 +5401,6 @@ dependencies = [
 name = "edit_prediction"
 version = "0.1.0"
 dependencies = [
- "ai_onboarding",
  "anyhow",
  "buffer_diff",
  "client",
@@ -6463,20 +6446,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "feedback"
-version = "0.1.0"
-dependencies = [
- "client",
- "extension_host",
- "gpui",
- "system_specs",
- "urlencoding",
- "util",
- "workspace",
- "zed_actions",
 ]
 
 [[package]]
@@ -10709,7 +10678,6 @@ dependencies = [
 name = "language_models"
 version = "0.1.0"
 dependencies = [
- "ai_onboarding",
  "anthropic",
  "anyhow",
  "async-compression",
@@ -23765,7 +23733,6 @@ dependencies = [
  "extension_host",
  "extensions_ui",
  "feature_flags",
- "feedback",
  "file_finder",
  "fs",
  "futures 0.3.34",

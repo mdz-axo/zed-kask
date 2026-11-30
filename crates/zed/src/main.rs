@@ -2960,7 +2960,7 @@ fn main() {
             }),
             cx,
         );
-        feedback::init(cx);
+        // zed-kask: D116 — feedback crate removed.
         markdown_preview::init(cx);
         tabular_data_preview::init(cx);
         svg_preview::init(cx);
