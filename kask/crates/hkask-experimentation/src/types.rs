@@ -397,7 +397,10 @@ pub struct DisqualifierOutcome {
     pub rubric_id: String,
     /// Whether the disqualifier fired (`true` voids affirmative selection).
     pub triggered: bool,
-    /// Optional run or harness artifact reference backing this assessment.
+    /// Run or harness artifact reference backing this assessment. Required
+    /// (non-empty) on affirmative resolutions (`selected`, `corroborated`,
+    /// `evidence_of_practical_equivalence`) so disqualifiers cannot be
+    /// rubber-stamped away without a checkable receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_ref: Option<String>,
 }
@@ -598,6 +601,14 @@ pub enum ExperimentationError {
     UnknownDisqualifierOutcome(String),
     #[error("duplicate rubric_outcomes entry for disqualifier rubric {0:?}")]
     DuplicateDisqualifierOutcome(String),
+    #[error(
+        "affirmative selection blocked: disqualifier outcome(s) missing required evidence_ref: {0:?}"
+    )]
+    DisqualifierEvidenceMissing(Vec<String>),
+    #[error(
+        "affirmative selection blocked: named_human disqualifier rubric(s) {0:?} require a non-empty algedonic_reference naming the human review record"
+    )]
+    NamedHumanDisqualifierMissingReview(Vec<String>),
     #[error("duplicate rubric id {0:?} — rubric ids must be unique and stable")]
     DuplicateRubricId(String),
     #[error(

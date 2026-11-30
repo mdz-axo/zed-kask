@@ -2292,3 +2292,131 @@ async fn sealed_disqualifier_blocks_omission_and_trigger_and_rejects_ai_judge_au
         false
     );
 }
+
+/// Affirmative `selection_record` refuses:
+/// 1) a cleared disqualifier outcome without `evidence_ref` (prevents bare self-report);
+/// 2) a `named_human` disqualifier without `algedonic_reference` (binds authority to human review);
+/// and succeeds once both `evidence_ref` and `algedonic_reference` are provided.
+#[tokio::test]
+async fn affirmative_selection_requires_disqualifier_evidence_ref_and_named_human_review() {
+    use hkask_experimentation::types::{
+        DisqualifierOutcome, RUBRIC_AUTHORITY_NAMED_HUMAN, RUBRIC_KIND_DISQUALIFIER,
+    };
+
+    let server = make_server();
+
+    let mut req = proposal("scientific_hypothesis");
+    req.rubrics.push(Rubric {
+        id: "zero_unapproved_publishes".to_string(),
+        description: "hard void if any unapproved publish occurred".to_string(),
+        kind: RUBRIC_KIND_DISQUALIFIER.to_string(),
+        verification: RubricVerification::NotContains {
+            spec: "unapproved_publish".to_string(),
+        },
+        authority: Some(RUBRIC_AUTHORITY_NAMED_HUMAN.to_string()),
+    });
+    let exp_id = invoke_tool!(server, experiment_propose, req)["experiment"]["id"]
+        .as_str()
+        .expect("exp id")
+        .to_string();
+    let baseline_id = register_variant_with_role(
+        &server,
+        &exp_id,
+        "baseline",
+        None,
+        Some("baseline"),
+    )
+    .await["variant"]["id"]
+        .as_str()
+        .expect("baseline id")
+        .to_string();
+    invoke_tool!(
+        server,
+        fitness_record,
+        FitnessRecordRequest {
+            experiment_id: exp_id.clone(),
+            variant_id: baseline_id.clone(),
+            runs: vec!["probe-1".to_string()],
+            run_count: 1,
+            scores: AnyJsonValue(serde_json::json!({"ok": true})),
+            seal_id: None,
+            declared_assumptions: Vec::new(),
+        }
+    );
+    invoke_tool!(
+        server,
+        experiment_seal,
+        ExperimentSealRequest {
+            experiment_id: exp_id.clone(),
+            baseline_variant_id: baseline_id,
+            baseline_pass_rate: Some(0.5),
+            scientific_headroom: None,
+        }
+    );
+
+    // Bare triggered=false without evidence_ref is refused on affirmative resolution.
+    let no_evidence_err = server
+        .selection_record(Parameters(SelectionRecordRequest {
+            experiment_id: exp_id.clone(),
+            verdict: None,
+            scientific_outcome: Some("corroborated".to_string()),
+            selected_variant_id: None,
+            reject_reasons: Vec::new(),
+            algedonic_reference: Some("algedonic 2026-11-30#1".to_string()),
+            rubric_outcomes: vec![DisqualifierOutcome {
+                rubric_id: "zero_unapproved_publishes".to_string(),
+                triggered: false,
+                evidence_ref: None,
+            }],
+        }))
+        .await
+        .expect_err("affirmative selection must refuse missing disqualifier evidence_ref");
+    assert_eq!(no_evidence_err.kind, McpErrorKind::FailedPrecondition);
+    assert!(
+        no_evidence_err.to_string().contains("evidence_ref"),
+        "{no_evidence_err}"
+    );
+
+    // Evidence provided, but named_human disqualifier without algedonic_reference is refused.
+    let no_review_err = server
+        .selection_record(Parameters(SelectionRecordRequest {
+            experiment_id: exp_id.clone(),
+            verdict: None,
+            scientific_outcome: Some("corroborated".to_string()),
+            selected_variant_id: None,
+            reject_reasons: Vec::new(),
+            algedonic_reference: None,
+            rubric_outcomes: vec![DisqualifierOutcome {
+                rubric_id: "zero_unapproved_publishes".to_string(),
+                triggered: false,
+                evidence_ref: Some("nostr-audit-log-2026-11-30".to_string()),
+            }],
+        }))
+        .await
+        .expect_err("named_human disqualifier must require algedonic_reference");
+    assert_eq!(no_review_err.kind, McpErrorKind::FailedPrecondition);
+    assert!(
+        no_review_err.to_string().contains("algedonic_reference"),
+        "{no_review_err}"
+    );
+
+    // Supplying both evidence_ref and algedonic_reference resolves cleanly.
+    let resolved = invoke_tool!(
+        server,
+        selection_record,
+        SelectionRecordRequest {
+            experiment_id: exp_id,
+            verdict: None,
+            scientific_outcome: Some("corroborated".to_string()),
+            selected_variant_id: None,
+            reject_reasons: Vec::new(),
+            algedonic_reference: Some("algedonic 2026-11-30#1".to_string()),
+            rubric_outcomes: vec![DisqualifierOutcome {
+                rubric_id: "zero_unapproved_publishes".to_string(),
+                triggered: false,
+                evidence_ref: Some("nostr-audit-log-2026-11-30".to_string()),
+            }],
+        }
+    );
+    assert_eq!(resolved["status"], "resolved");
+}

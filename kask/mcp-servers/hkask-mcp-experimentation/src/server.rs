@@ -90,7 +90,9 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::NoHeadroom(_)
         | ExperimentationError::SealFitnessMissing
         | ExperimentationError::DisqualifierOutcomeMissing(_)
-        | ExperimentationError::DisqualifierTriggered(_) => {
+        | ExperimentationError::DisqualifierTriggered(_)
+        | ExperimentationError::DisqualifierEvidenceMissing(_)
+        | ExperimentationError::NamedHumanDisqualifierMissingReview(_) => {
             McpToolError::new(McpErrorKind::FailedPrecondition, error.to_string())
         }
         ExperimentationError::Database(_) | ExperimentationError::Serialization(_) => {

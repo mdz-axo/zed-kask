@@ -143,6 +143,13 @@ pub struct MetacognitionConfig {
     /// the prior window's rate, emit a FeedbackDrift alert. E.g. 0.8 means
     /// alert when current rate < 80% of prior rate.
     pub feedback_drift_decline_ratio: f64,
+    /// Minimum automated `outcome` spans before S4 label-validity divergence
+    /// sensing runs (separate from `feedback_drift_min_samples`).
+    pub label_validity_min_outcome_samples: usize,
+    /// Minimum `operator_feedback` spans before S4 label-validity divergence
+    /// sensing runs. Kept low (default 3) because human gemba-walk reviews
+    /// arrive far more slowly than automated tool outcomes.
+    pub label_validity_min_operator_samples: usize,
 }
 
 impl Default for MetacognitionConfig {
@@ -154,6 +161,8 @@ impl Default for MetacognitionConfig {
             feedback_drift_min_samples: 10,
             feedback_drift_window: 10,
             feedback_drift_decline_ratio: 0.8,
+            label_validity_min_outcome_samples: 5,
+            label_validity_min_operator_samples: 3,
         }
     }
 }
@@ -464,16 +473,17 @@ impl MetacognitionLoop {
                 .query_skill_feedback(skill_id, "operator_feedback")
                 .await;
             let op_obs = operator_acceptance_observations(&op_spans);
-            let min_n = self.config.feedback_drift_min_samples;
-            if outcome_spans.len() < min_n || op_obs.len() < min_n {
+            let min_out = self.config.label_validity_min_outcome_samples;
+            let min_op = self.config.label_validity_min_operator_samples;
+            if outcome_spans.len() < min_out || op_obs.len() < min_op {
                 continue;
             }
             let recent_out_start = outcome_spans
                 .len()
-                .saturating_sub(self.config.feedback_drift_window.max(min_n));
+                .saturating_sub(self.config.feedback_drift_window.max(min_out));
             let recent_op_start = op_obs
                 .len()
-                .saturating_sub(self.config.feedback_drift_window.max(min_n));
+                .saturating_sub(self.config.feedback_drift_window.max(min_op));
             let out_rate = success_rate(&outcome_spans[recent_out_start..]);
             let op_rate = acceptance_rate(&op_obs[recent_op_start..]);
             if out_rate >= 0.85 && op_rate <= 0.50 {
@@ -626,7 +636,7 @@ impl MetacognitionLoop {
                     && let Some(ref sink) = self.alert_sink
                 {
                     sink.on_alert(&AlertEvent {
-                        message: alert.message.clone(),
+                        message: alert.message,
                         critical: true,
                     });
                 }

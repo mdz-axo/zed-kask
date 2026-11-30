@@ -1,7 +1,7 @@
 ---
 title: "Longitudinal Agent Harness Bindings (Adoption Bar Conditions 2, 3, 6)"
 audience: [architects, developers, agents]
-last_updated: 2026-11-25
+last_updated: 2026-11-30
 version: "0.1.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -59,6 +59,15 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 
 ---
 
-## 4. Verification Status
+## 4. Scope Boundary — ACN Protocol Explicitly Out of Scope
 
-Every `file:line` reference above was verified against the local working tree on 2026-11-25 (`A6`). Runtime enforcement tests live in `hkask-mcp-wallet`, `hkask-mcp-nostr-client`, `hkask-mcp-kata-kanban`, and `hkask-mcp-experimentation`.
+**Operator decision (2026-11-30):** The `leggy.fish` **ACN commitment protocol** (`Ask -> Agree -> Commit -> Do -> Check -> Pay`, bilateral counter-offers, conditional escrow, automated verdict-to-settlement, disputes, paid invariant/rubric packs, and self-healing `strfry` relay) is **out of scope for `zed-kask`** and is **not implemented**. Automated closure and unattended settlement conflict with `kask/docs/architecture/core/co-research-environment.md`, where the human PI holds non-delegable closure and spend approval.
+
+- The four `A7` tests (`40d4b59`: `acn_ask_publish_loopback`, `acn_commit_escrow_approval_gate`, `acn_verdict_human_closure_boundary`, `acn_disqualifier_void_refusal`) remain as regression guards for `zed-kask`'s own Nostr/wallet/goal/experimentation refusal boundaries — they do **not** implement ACN or imply ACN protocol readiness.
+- Revisit ACN only if the operator explicitly decides `zed-kask` should contract with external untrusted agents over Nostr.
+
+---
+
+## 5. Verification Status
+
+Every `file:line` reference above was verified against the local working tree on 2026-11-25 (`A6`); Section 4 scope decision recorded 2026-11-30. Runtime enforcement tests live in `hkask-mcp-wallet`, `hkask-mcp-nostr-client`, `hkask-mcp-kata-kanban`, and `hkask-mcp-experimentation`.

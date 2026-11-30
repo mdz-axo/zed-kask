@@ -195,3 +195,60 @@ async fn label_validity_divergence_alerts_when_outcome_high_and_operator_low() {
         "100% outcome vs 0% operator acceptance must fire a label-validity divergence alert"
     );
 }
+
+#[tokio::test]
+async fn label_validity_divergence_fires_under_default_config_at_gemba_cadence() {
+    let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
+    {
+        let ledger = ledger.read().await;
+        for _ in 0..5 {
+            ledger
+                .record_skill_span(
+                    "gemba-skill",
+                    "outcome",
+                    serde_json::json!({ "success": true }),
+                )
+                .await;
+        }
+        // Only 2 operator observations: below default floor (3), must stay silent.
+        for _ in 0..2 {
+            ledger
+                .record_skill_span(
+                    "gemba-skill",
+                    "operator_feedback",
+                    serde_json::json!({ "accepted": false, "note": "missed intent" }),
+                )
+                .await;
+        }
+    }
+    let loop_ = MetacognitionLoop::with_config(Arc::clone(&ledger), MetacognitionConfig::default());
+    loop_.tick().await;
+    assert_eq!(
+        loop_
+            .last_snapshot_blocking()
+            .expect("snapshot")
+            .escalation_count,
+        0,
+        "2 operator observations must stay below default label_validity_min_operator_samples=3"
+    );
+
+    // Third operator observation crosses the floor (1/3 accepted = 33% <= 50% vs 100% outcome).
+    ledger
+        .read()
+        .await
+        .record_skill_span(
+            "gemba-skill",
+            "operator_feedback",
+            serde_json::json!({ "accepted": true, "note": "worked once" }),
+        )
+        .await;
+    loop_.tick().await;
+    assert_eq!(
+        loop_
+            .last_snapshot_blocking()
+            .expect("snapshot")
+            .escalation_count,
+        1,
+        "default config must fire label-validity divergence at 5 outcomes + 3 operator reviews"
+    );
+}

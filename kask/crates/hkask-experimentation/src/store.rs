@@ -21,11 +21,11 @@ use sha2::{Digest, Sha256};
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
-    Prediction, RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
-    SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
-    STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom, SealRecord,
-    SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VERDICT_REJECTED,
-    VERDICT_SELECTED, VariantRecord,
+    Prediction, RUBRIC_AUTHORITY_NAMED_HUMAN, RUBRIC_KIND_DISQUALIFIER, Rubric,
+    SCIENTIFIC_OUTCOME_CORROBORATED, SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED,
+    SCIENTIFIC_OUTCOMES, STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom,
+    SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES,
+    VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -1322,6 +1322,36 @@ impl ExperimentationStore {
                 .collect();
             if !triggered.is_empty() {
                 return Err(ExperimentationError::DisqualifierTriggered(triggered));
+            }
+            let missing_evidence: Vec<String> = rubric_outcomes
+                .iter()
+                .filter(|o| {
+                    o.evidence_ref
+                        .as_deref()
+                        .is_none_or(|s| s.trim().is_empty())
+                })
+                .map(|o| o.rubric_id.clone())
+                .collect();
+            if !missing_evidence.is_empty() {
+                return Err(ExperimentationError::DisqualifierEvidenceMissing(
+                    missing_evidence,
+                ));
+            }
+            let named_human_disqualifiers: Vec<String> = experiment
+                .rubrics
+                .iter()
+                .filter(|r| {
+                    r.kind == RUBRIC_KIND_DISQUALIFIER
+                        && r.authority.as_deref() == Some(RUBRIC_AUTHORITY_NAMED_HUMAN)
+                })
+                .map(|r| r.id.clone())
+                .collect();
+            if !named_human_disqualifiers.is_empty()
+                && algedonic_reference.is_none_or(|s| s.trim().is_empty())
+            {
+                return Err(ExperimentationError::NamedHumanDisqualifierMissingReview(
+                    named_human_disqualifiers,
+                ));
             }
         }
         let id = format!("sel_{}", uuid::Uuid::new_v4().simple());
