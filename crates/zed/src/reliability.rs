@@ -38,16 +38,13 @@ pub fn init(
         cx,
     );
 
-    cx.on_flags_ready({
-        let client = client.clone();
-        move |flags_ready, cx| {
-            if flags_ready.is_staff {
-                let client = client.clone();
-                cx.background_spawn(async move {
-                    upload_build_timings(client).await.warn_on_err();
-                })
-                .detach();
-            }
+    cx.on_flags_ready(move |flags_ready, cx| {
+        if flags_ready.is_staff {
+            let client = client.clone();
+            cx.background_spawn(async move {
+                upload_build_timings(client).await.warn_on_err();
+            })
+            .detach();
         }
     })
     .detach();
