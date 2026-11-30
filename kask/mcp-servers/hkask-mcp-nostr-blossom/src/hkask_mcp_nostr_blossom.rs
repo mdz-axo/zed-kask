@@ -402,4 +402,242 @@ mod integration_tests {
             t.abort();
         }
     }
+
+    #[tokio::test]
+    async fn immutable_caching_cors_range_and_list_time_bounds() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store_dir = tmp.path().join("blossom");
+        let ann_path = store_dir.join("listener.json");
+
+        let author = [44u8; 32];
+        let pk = pubkey_of(author);
+        let pk_hex = hex::encode(pk);
+        let cfg = Config {
+            port: 0,
+            max_bytes: 1024 * 1024,
+            public_base_url: None,
+            public_host: None,
+            allowed_authors: BTreeSet::from([pk]),
+            refused: Vec::new(),
+        };
+        let running = start_with(cfg, store_dir, ann_path).await.expect("starts");
+        let addr = match running.state.listener {
+            ListenerState::Listening(a) => a,
+            ListenerState::Down(ref r) => panic!("listener down: {r}"),
+        };
+        let base = format!("http://{addr}");
+        let domain = addr.to_string();
+        let client = reqwest::Client::new();
+
+        let payload = b"immutable-blossom-media-bytes";
+        let sha = hex::encode(Sha256::digest(payload));
+        let auth = sign_upload_auth(author, &sha, &domain);
+
+        let put_resp = client
+            .put(format!("{base}/upload"))
+            .header("Authorization", &auth)
+            .header("Content-Type", "image/png")
+            .body(payload.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_resp.status(), reqwest::StatusCode::OK);
+        let descriptor: serde_json::Value = put_resp.json().await.unwrap();
+        let uploaded_at = descriptor["uploaded"].as_u64().expect("uploaded timestamp");
+
+        // GET carries immutable Cache-Control, strong ETag, and Range in CORS Allow-Headers.
+        let get_resp = client
+            .get(format!("{base}/{sha}.png"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            get_resp.headers().get("cache-control").unwrap(),
+            "public, max-age=31536000, immutable"
+        );
+        let expected_etag = format!("\"{sha}\"");
+        assert_eq!(
+            get_resp.headers().get("etag").unwrap(),
+            expected_etag.as_str()
+        );
+        let allow_headers = get_resp
+            .headers()
+            .get("access-control-allow-headers")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(allow_headers.contains("Range"));
+
+        // If-None-Match returns 304 Not Modified with ETag, Cache-Control, CORS, and empty body.
+        let not_mod = client
+            .get(format!("{base}/{sha}"))
+            .header("If-None-Match", &expected_etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(not_mod.status(), reqwest::StatusCode::NOT_MODIFIED);
+        assert_eq!(
+            not_mod.headers().get("etag").unwrap(),
+            expected_etag.as_str()
+        );
+        assert_eq!(
+            not_mod.headers().get("cache-control").unwrap(),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            not_mod
+                .headers()
+                .get("access-control-allow-origin")
+                .unwrap(),
+            "*"
+        );
+        assert!(not_mod.bytes().await.unwrap().is_empty());
+
+        // BUD-12 GET /list/<pubkey> honors since/until inclusive bounds and rejects invalid values.
+        let in_range: Vec<serde_json::Value> = client
+            .get(format!(
+                "{base}/list/{pk_hex}?since={uploaded_at}&until={uploaded_at}"
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(in_range.len(), 1);
+        assert_eq!(in_range[0]["sha256"], sha);
+
+        let after_window: Vec<serde_json::Value> = client
+            .get(format!("{base}/list/{pk_hex}?since={}", uploaded_at + 1))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(after_window.is_empty());
+
+        let bad_since = client
+            .get(format!("{base}/list/{pk_hex}?since=not-a-number"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_since.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        if let Some(t) = running.task {
+            t.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn bud13_path_upload_discovery_conflict_and_post_not_allowed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store_dir = tmp.path().join("blossom");
+        let ann_path = store_dir.join("listener.json");
+
+        let author = [55u8; 32];
+        let pk = pubkey_of(author);
+        let cfg = Config {
+            port: 0,
+            max_bytes: 1024 * 1024,
+            public_base_url: None,
+            public_host: None,
+            allowed_authors: BTreeSet::from([pk]),
+            refused: Vec::new(),
+        };
+        let running = start_with(cfg, store_dir, ann_path).await.expect("starts");
+        let addr = match running.state.listener {
+            ListenerState::Listening(a) => a,
+            ListenerState::Down(ref r) => panic!("listener down: {r}"),
+        };
+        let base = format!("http://{addr}");
+        let domain = addr.to_string();
+        let client = reqwest::Client::new();
+
+        let payload = b"bud13-path-based-upload-payload";
+        let sha = hex::encode(Sha256::digest(payload));
+        let auth = sign_upload_auth(author, &sha, &domain);
+
+        // 1. OPTIONS /<sha256> advertises PUT in both Allow and Access-Control-Allow-Methods, omitting POST.
+        let opt = client
+            .request(reqwest::Method::OPTIONS, format!("{base}/{sha}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(opt.status(), reqwest::StatusCode::NO_CONTENT);
+        let allow = opt.headers().get("allow").unwrap().to_str().unwrap();
+        let acam = opt
+            .headers()
+            .get("access-control-allow-methods")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(allow.contains("PUT") && !allow.contains("POST"));
+        assert!(acam.contains("PUT") && !acam.contains("POST"));
+
+        // 2. POST /<sha256> returns 405 Method Not Allowed with Allow header.
+        let post = client
+            .post(format!("{base}/{sha}"))
+            .header("Authorization", &auth)
+            .body("https://example.com/blob")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post.status(), reqwest::StatusCode::METHOD_NOT_ALLOWED);
+        assert!(post.headers().get("allow").is_some());
+
+        // 3. PUT /<sha256>?url=... is rejected with 400 Bad Request per BUD-13.
+        let url_param = client
+            .put(format!("{base}/{sha}?url=https://example.com/blob"))
+            .header("Authorization", &auth)
+            .body(payload.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(url_param.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // 4. PUT /<sha256> with mismatched body returns 409 Conflict and does not persist.
+        let conflict = client
+            .put(format!("{base}/{sha}"))
+            .header("Authorization", &auth)
+            .header("Content-Type", "image/webp")
+            .body(b"wrong-bytes".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), reqwest::StatusCode::CONFLICT);
+        assert!(running.state.store.get_blob(&sha).unwrap().is_none());
+
+        // 5. First valid PUT /<sha256> returns 201 Created + Blob Descriptor.
+        let created = client
+            .put(format!("{base}/{sha}"))
+            .header("Authorization", &auth)
+            .header("Content-Type", "image/webp")
+            .body(payload.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+        let desc1: serde_json::Value = created.json().await.unwrap();
+        assert_eq!(desc1["sha256"], sha);
+        assert_eq!(desc1["size"], payload.len() as u64);
+
+        // 6. Second PUT /<sha256> for existing blob returns 200 OK + Blob Descriptor.
+        let existing = client
+            .put(format!("{base}/{sha}"))
+            .header("Authorization", &auth)
+            .header("Content-Type", "image/webp")
+            .body(payload.to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(existing.status(), reqwest::StatusCode::OK);
+        let desc2: serde_json::Value = existing.json().await.unwrap();
+        assert_eq!(desc2["sha256"], sha);
+
+        if let Some(t) = running.task {
+            t.abort();
+        }
+    }
 }

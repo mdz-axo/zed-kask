@@ -14,7 +14,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Tools:** 3 — `nostr_blossom_status`, `nostr_blossom_list`, `nostr_blossom_log` (pinned by `tool_surface_is_exactly_3_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:94-103@tool_surface_tests` and wire-matched to `hkask_types::nostr_wire::BLOSSOM_TOOL_NAMES`).
 **Auto-start:** Yes by default with the built-in fleet (`id: "nostr-blossom"`, `binary: "hkask-mcp-nostr-blossom"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:411-424@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`, pinned by `nostr_blossom_is_disabled_on_private_threads_by_default` at `kask/crates/kask_bridge/src/mcp_servers/tests.rs:118`).
 
-The Nostr Blossom server (D109) is a local content-addressed media sidecar implementing Blossom `BUD-01` (`GET`/`HEAD /<sha256>[.<ext>]`), `BUD-02` (`PUT /upload`, `DELETE /<sha256>`, `GET /list/<pubkey>`), `BUD-06` (`HEAD /upload` preflight), and `BUD-11` (`kind: 24242` Schnorr-signed Nostr authorization events with `CLOCK_SKEW_SECS = 60` at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/auth.rs:11@CLOCK_SKEW_SECS`).[^blossom-spec] Its MCP tool surface is strictly read-only; blob ingestion and mirroring are driven over HTTP by `hkask-mcp-nostr-client` (`nostr_blossom_archive`, `nostr_blossom_mirror`, `nostr_publish_note`) and the Nostr panel.
+The Nostr Blossom server (D109) is a local content-addressed media sidecar implementing Blossom `BUD-01` (`GET`/`HEAD /<sha256>[.<ext>]` with HTTP `Range`, `Cache-Control: public, max-age=31536000, immutable`, `ETag` / `If-None-Match` `304 Not Modified`, and CORS including `Range`), `BUD-02` (`PUT /upload`), `BUD-06` (`HEAD /upload` preflight), `BUD-11` (`kind: 24242` Schnorr-signed Nostr authorization events with `CLOCK_SKEW_SECS = 60` at `kask/mcp-servers/hkask-mcp-nostr-blossom/src/auth.rs:11@CLOCK_SKEW_SECS`), `BUD-12` (`DELETE /<sha256>`, `GET /list/<pubkey>` with `since`/`until` bounds), and `BUD-13` (`PUT /<sha256>` returning `201 Created` / `200 OK` / `409 Conflict`, `OPTIONS /<sha256>` `Allow` discovery, and `POST /<sha256>` `405 Method Not Allowed`).[^blossom-spec] Its MCP tool surface is strictly read-only; blob ingestion and mirroring are driven over HTTP by `hkask-mcp-nostr-client` (`nostr_blossom_archive`, `nostr_blossom_mirror`, `nostr_publish_note`) and the Nostr panel.
 
 ## Storage, HTTP perimeter & announcement
 
@@ -56,4 +56,4 @@ Dual-axis P5.4 ontology annotation is wired in `kask/mcp-servers/hkask-mcp-nostr
 
 ## Footnotes
 
-[^blossom-spec]: Hzrd149. *Blossom Specifications (BUD-01, BUD-02, BUD-06, BUD-11)*. https://github.com/hzrd149/blossom
+[^blossom-spec]: Hzrd149. *Blossom Specifications (BUD-01, BUD-02, BUD-06, BUD-11, BUD-12, BUD-13)*. https://github.com/hzrd149/blossom

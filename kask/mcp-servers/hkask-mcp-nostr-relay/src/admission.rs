@@ -36,6 +36,21 @@ pub const PATH_SYNC: &str = "sync";
 /// How many decisions the log keeps.
 pub const DECISION_LOG_CAPACITY: usize = 200;
 
+/// Maximum Unicode characters in one admitted event's `content` field.
+/// Accommodates NIP-23 long-form articles (up to 64k chars) and NIP-34 patches
+/// while bounding local LMDB storage against pathological payloads.
+/// Advertised directly in NIP-11 `limitation.max_content_length`.
+pub const MAX_EVENT_CONTENT_CHARS: usize = 131_072;
+
+/// Maximum number of tags on one admitted event.
+/// Accommodates NIP-02 follow lists (up to 2,000 entries) plus metadata tags.
+/// Advertised directly in NIP-11 `limitation.max_event_tags`.
+pub const MAX_EVENT_TAGS: usize = 2_500;
+
+/// Minimum NIP-13 proof-of-work difficulty required for admitted events (0 = none).
+/// Advertised directly in NIP-11 `limitation.min_pow_difficulty`.
+pub const MIN_POW_DIFFICULTY: u8 = 0;
+
 /// Why an event was not admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -43,6 +58,10 @@ pub enum Refusal {
     KindNotAccepted(u16),
     /// The event's author is not on the operator's allowlist.
     AuthorNotAllowed,
+    /// The event's `content` exceeds [`MAX_EVENT_CONTENT_CHARS`].
+    ContentTooLong { len: usize, max: usize },
+    /// The event's `tags` list exceeds [`MAX_EVENT_TAGS`].
+    TooManyTags { count: usize, max: usize },
 }
 
 impl Refusal {
@@ -53,6 +72,12 @@ impl Refusal {
                 format!("kind {kind} is not accepted by this relay")
             }
             Refusal::AuthorNotAllowed => "author is not on this relay's allowlist".to_string(),
+            Refusal::ContentTooLong { len, max } => {
+                format!("event content length {len} exceeds maximum {max} characters")
+            }
+            Refusal::TooManyTags { count, max } => {
+                format!("event tag count {count} exceeds maximum {max} tags")
+            }
         }
     }
 }
@@ -104,6 +129,20 @@ impl Gate {
         }
         if !self.authors.contains(&event.pubkey) {
             return Err(Refusal::AuthorNotAllowed);
+        }
+        let content_chars = event.content.chars().count();
+        if content_chars > MAX_EVENT_CONTENT_CHARS {
+            return Err(Refusal::ContentTooLong {
+                len: content_chars,
+                max: MAX_EVENT_CONTENT_CHARS,
+            });
+        }
+        let tag_count = event.tags.len();
+        if tag_count > MAX_EVENT_TAGS {
+            return Err(Refusal::TooManyTags {
+                count: tag_count,
+                max: MAX_EVENT_TAGS,
+            });
         }
         Ok(())
     }
@@ -175,7 +214,15 @@ impl WritePolicy for WebsocketPolicy {
             match self.0.admit(PATH_WEBSOCKET, event) {
                 Ok(()) => WritePolicyResult::Accept,
                 Err(refusal) => {
-                    WritePolicyResult::reject(MachineReadablePrefix::Blocked, refusal.message())
+                    let prefix = match refusal {
+                        Refusal::ContentTooLong { .. } | Refusal::TooManyTags { .. } => {
+                            MachineReadablePrefix::Invalid
+                        }
+                        Refusal::KindNotAccepted(_) | Refusal::AuthorNotAllowed => {
+                            MachineReadablePrefix::Blocked
+                        }
+                    };
+                    WritePolicyResult::reject(prefix, refusal.message())
                 }
             }
         })
@@ -225,6 +272,39 @@ mod tests {
         assert_eq!(
             gate.check(&note(&Keys::generate(), Kind::TextNote)),
             Err(Refusal::AuthorNotAllowed)
+        );
+    }
+
+    #[test]
+    fn oversized_content_and_excessive_tags_are_refused_for_allowlisted_authors() {
+        let allowed = Keys::generate();
+        let gate = Gate::new(BTreeSet::from([allowed.public_key()]));
+
+        let huge_content = "a".repeat(MAX_EVENT_CONTENT_CHARS + 1);
+        let huge_event = EventBuilder::new(Kind::TextNote, huge_content)
+            .finalize(&allowed)
+            .expect("signs");
+        assert_eq!(
+            gate.check(&huge_event),
+            Err(Refusal::ContentTooLong {
+                len: MAX_EVENT_CONTENT_CHARS + 1,
+                max: MAX_EVENT_CONTENT_CHARS,
+            })
+        );
+
+        let too_many_tags: Vec<Tag> = (0..=MAX_EVENT_TAGS)
+            .map(|i| Tag::hashtag(format!("t{i}")))
+            .collect();
+        let tag_heavy = EventBuilder::new(Kind::TextNote, "ok")
+            .tags(too_many_tags)
+            .finalize(&allowed)
+            .expect("signs");
+        assert_eq!(
+            gate.check(&tag_heavy),
+            Err(Refusal::TooManyTags {
+                count: MAX_EVENT_TAGS + 1,
+                max: MAX_EVENT_TAGS,
+            })
         );
     }
 

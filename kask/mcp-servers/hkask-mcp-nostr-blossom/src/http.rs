@@ -17,9 +17,9 @@ use http_body::{Body, Frame};
 use hyper::body::Incoming;
 use hyper::header::{
     ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
-    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, AUTHORIZATION, CONTENT_DISPOSITION,
-    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, HeaderValue, RANGE,
-    X_CONTENT_TYPE_OPTIONS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ALLOW, AUTHORIZATION,
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, ETAG, HOST, HeaderValue, IF_NONE_MATCH, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::server::conn::http1;
 use hyper::service::Service;
@@ -117,7 +117,7 @@ fn add_cors_headers(resp: &mut Response<BlossomBody>) {
     h.insert(
         ACCESS_CONTROL_ALLOW_HEADERS,
         HeaderValue::from_static(
-            "Authorization, Content-Type, X-SHA-256, X-Content-Length, X-Content-Type",
+            "Authorization, Content-Type, Range, X-SHA-256, X-Content-Length, X-Content-Type",
         ),
     );
     h.insert(
@@ -284,6 +284,24 @@ fn extract_sha256_segment(path: &str) -> Option<&str> {
     }
 }
 
+fn extract_exact_sha256_path(path: &str) -> Option<&str> {
+    let seg = path.strip_prefix('/')?;
+    if !seg.contains('/') && !seg.contains('.') && is_valid_sha256_hex(seg) {
+        Some(seg)
+    } else {
+        None
+    }
+}
+
+fn has_url_query_param(query: Option<&str>) -> bool {
+    let Some(q) = query else {
+        return false;
+    };
+    q.split('&')
+        .filter(|s| !s.is_empty())
+        .any(|pair| pair.split_once('=').map(|(k, _)| k).unwrap_or(pair) == "url")
+}
+
 async fn handle_request(
     state: Arc<BlossomState>,
     port: u16,
@@ -293,6 +311,10 @@ async fn handle_request(
     if req.method() == Method::OPTIONS {
         let mut resp = Response::new(BlossomBody::empty());
         *resp.status_mut() = StatusCode::NO_CONTENT;
+        resp.headers_mut().insert(
+            ALLOW,
+            HeaderValue::from_static("GET, HEAD, PUT, DELETE, OPTIONS"),
+        );
         add_cors_headers(&mut resp);
         return resp;
     }
@@ -322,13 +344,51 @@ async fn handle_request(
         return handle_head_upload(&state, &req, &admitted_refs);
     }
     if method == Method::PUT && path == "/upload" {
-        return handle_put_upload(state, req, &request_base_url, &admitted_refs, upload_sem).await;
+        return handle_put_upload(
+            state,
+            req,
+            &request_base_url,
+            &admitted_refs,
+            upload_sem,
+            None,
+        )
+        .await;
+    }
+    if method == Method::PUT
+        && let Some(sha256) = extract_exact_sha256_path(&path)
+    {
+        if has_url_query_param(req.uri().query()) {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "PUT /<sha256> does not accept url query parameters",
+            );
+        }
+        return handle_put_upload(
+            state,
+            req,
+            &request_base_url,
+            &admitted_refs,
+            upload_sem,
+            Some(sha256),
+        )
+        .await;
+    }
+    if method == Method::POST && extract_exact_sha256_path(&path).is_some() {
+        let mut resp = error_response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "POST /<sha256> mirroring is not supported by this server",
+        );
+        resp.headers_mut().insert(
+            ALLOW,
+            HeaderValue::from_static("GET, HEAD, PUT, DELETE, OPTIONS"),
+        );
+        return resp;
     }
     if method == Method::GET
         && let Some(raw_pk) = path.strip_prefix("/list/")
         && !raw_pk.contains('/')
     {
-        return handle_list(&state, raw_pk, &request_base_url);
+        return handle_list(&state, &req, raw_pk, &request_base_url);
     }
     if method == Method::DELETE
         && let Some(sha256) = extract_sha256_segment(&path)
@@ -439,13 +499,23 @@ async fn handle_put_upload(
     base_url: &str,
     admitted_servers: &[&str],
     upload_sem: Arc<Semaphore>,
+    path_sha: Option<&str>,
 ) -> Response<BlossomBody> {
     let header_sha = header_str(&req, "x-sha-256").map(|s| s.trim().to_ascii_lowercase());
-    if let Some(ref hash) = header_sha
-        && !is_valid_sha256_hex(hash)
-    {
-        return error_response(StatusCode::BAD_REQUEST, "invalid X-SHA-256 header");
+    if let Some(ref hash) = header_sha {
+        if !is_valid_sha256_hex(hash) {
+            return error_response(StatusCode::BAD_REQUEST, "invalid X-SHA-256 header");
+        }
+        if let Some(expected_path_sha) = path_sha
+            && hash != expected_path_sha
+        {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "X-SHA-256 header does not match path sha256",
+            );
+        }
     }
+    let expected_sha = path_sha.or(header_sha.as_deref());
 
     let mime_type = header_str(&req, CONTENT_TYPE.as_str())
         .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
@@ -457,7 +527,7 @@ async fn handle_put_upload(
         AuthAction::Upload,
         now_secs(),
         &state.config.allowed_authors,
-        header_sha.as_deref(),
+        expected_sha,
         admitted_servers,
     ) {
         Ok(a) => a,
@@ -618,6 +688,20 @@ async fn handle_put_upload(
     }
 
     let computed_sha = hex::encode(hasher.finalize());
+    if let Some(expected_path_sha) = path_sha
+        && expected_path_sha != computed_sha
+    {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        let msg = "path sha256 does not match uploaded bytes";
+        state.record_decision(
+            "upload",
+            Some(computed_sha),
+            Some(auth.pubkey_hex),
+            false,
+            msg.to_string(),
+        );
+        return error_response(StatusCode::CONFLICT, msg);
+    }
     if let Some(ref hdr_sha) = header_sha
         && hdr_sha != &computed_sha
     {
@@ -645,7 +729,7 @@ async fn handle_put_upload(
         return error_response(StatusCode::FORBIDDEN, msg);
     }
 
-    match state.store.commit_blob(
+    match state.store.commit_blob_with_outcome(
         &temp_path,
         &computed_sha,
         &mime_type,
@@ -653,7 +737,7 @@ async fn handle_put_upload(
         &auth.pubkey_hex,
         state.config.max_bytes,
     ) {
-        Ok(record) => {
+        Ok(outcome) => {
             state.record_decision(
                 "upload",
                 Some(computed_sha),
@@ -661,7 +745,12 @@ async fn handle_put_upload(
                 true,
                 "admitted".to_string(),
             );
-            json_response(StatusCode::OK, blob_descriptor_json(&record, base_url))
+            let status = if path_sha.is_some() && outcome.created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
+            json_response(status, blob_descriptor_json(&outcome.record, base_url))
         }
         Err(err) => {
             let _ = tokio::fs::remove_file(&temp_path).await;
@@ -696,6 +785,24 @@ async fn handle_get_or_head(
     let path = state.store.blob_path(sha256);
     if !path.is_file() {
         return error_response(StatusCode::NOT_FOUND, "blob file missing on disk");
+    }
+
+    let etag = format!("\"{}\"", record.sha256);
+    if let Some(inm) = header_str(req, IF_NONE_MATCH.as_str())
+        && if_none_match_hits(inm, &etag)
+    {
+        let mut resp = Response::new(BlossomBody::empty());
+        *resp.status_mut() = StatusCode::NOT_MODIFIED;
+        let headers = resp.headers_mut();
+        if let Ok(val) = HeaderValue::from_str(&etag) {
+            headers.insert(ETAG, val);
+        }
+        headers.insert(
+            CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+        add_cors_headers(&mut resp);
+        return resp;
     }
 
     let range_hdr = header_str(req, RANGE.as_str());
@@ -763,6 +870,13 @@ async fn handle_get_or_head(
         HeaderValue::from_static("sandbox; default-src 'none'"),
     );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if let Ok(val) = HeaderValue::from_str(&etag) {
+        headers.insert(ETAG, val);
+    }
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
     if let Ok(cl) = HeaderValue::from_str(&len.to_string()) {
         headers.insert(CONTENT_LENGTH, cl);
     }
@@ -862,12 +976,63 @@ fn handle_delete(
     }
 }
 
-fn handle_list(state: &BlossomState, raw_pubkey: &str, base_url: &str) -> Response<BlossomBody> {
+fn if_none_match_hits(header: &str, etag: &str) -> bool {
+    let trimmed = header.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    trimmed.split(',').any(|candidate| {
+        let tag = candidate.trim();
+        let normalized = tag.strip_prefix("W/").unwrap_or(tag);
+        normalized == etag
+    })
+}
+
+fn parse_list_time_bounds(query: Option<&str>) -> Result<(Option<u64>, Option<u64>), &'static str> {
+    let mut since: Option<u64> = None;
+    let mut until: Option<u64> = None;
+    let Some(q) = query else {
+        return Ok((None, None));
+    };
+    for pair in q.split('&').filter(|s| !s.is_empty()) {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match k {
+            "since" => {
+                let parsed = v
+                    .parse::<u64>()
+                    .map_err(|_| "invalid since query parameter")?;
+                since = Some(parsed);
+            }
+            "until" => {
+                let parsed = v
+                    .parse::<u64>()
+                    .map_err(|_| "invalid until query parameter")?;
+                until = Some(parsed);
+            }
+            _ => {}
+        }
+    }
+    Ok((since, until))
+}
+
+fn handle_list(
+    state: &BlossomState,
+    req: &Request<Incoming>,
+    raw_pubkey: &str,
+    base_url: &str,
+) -> Response<BlossomBody> {
     let Some(pk) = parse_pubkey(raw_pubkey) else {
         return error_response(StatusCode::BAD_REQUEST, "invalid pubkey in /list/<pubkey>");
     };
+    let (since, until) = match parse_list_time_bounds(req.uri().query()) {
+        Ok(bounds) => bounds,
+        Err(reason) => return error_response(StatusCode::BAD_REQUEST, reason),
+    };
     let pk_hex = hex::encode(pk);
-    match state.store.list_by_owner(Some(&pk_hex), 200) {
+    match state
+        .store
+        .list_by_owner_in_range(Some(&pk_hex), since, until, 200)
+    {
         Ok(blobs) => {
             let list: Vec<_> = blobs
                 .iter()

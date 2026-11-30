@@ -17,7 +17,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::admission::{DECISION_LOG_CAPACITY, Gate, REJECTED_KINDS, WebsocketPolicy};
+use crate::admission::{
+    DECISION_LOG_CAPACITY, Gate, MAX_EVENT_CONTENT_CHARS, MAX_EVENT_TAGS, MIN_POW_DIFFICULTY,
+    REJECTED_KINDS, WebsocketPolicy,
+};
 use crate::config::{Config, is_secret_key_like, redact_sensitive_input};
 use crate::sync::{self, SyncError};
 
@@ -90,6 +93,9 @@ pub fn relay_info_document() -> String {
         "version": env!("CARGO_PKG_VERSION"),
         "supported_nips": SUPPORTED_NIPS,
         "limitation": {
+            "max_event_tags": MAX_EVENT_TAGS,
+            "max_content_length": MAX_EVENT_CONTENT_CHARS,
+            "min_pow_difficulty": MIN_POW_DIFFICULTY,
             "auth_required": false,
             "payment_required": false,
             "restricted_writes": true,
@@ -677,6 +683,15 @@ mod tests {
         assert_eq!(document["limitation"]["auth_required"], false);
         assert_eq!(document["limitation"]["payment_required"], false);
         assert_eq!(document["limitation"]["restricted_writes"], true);
+        assert_eq!(document["limitation"]["max_event_tags"], MAX_EVENT_TAGS);
+        assert_eq!(
+            document["limitation"]["max_content_length"],
+            MAX_EVENT_CONTENT_CHARS
+        );
+        assert_eq!(
+            document["limitation"]["min_pow_difficulty"],
+            MIN_POW_DIFFICULTY
+        );
         assert_eq!(document["software"], "hkask-mcp-nostr-relay");
         assert_eq!(document["supported_nips"], json!(SUPPORTED_NIPS));
         for not_built in [42, 70] {

@@ -19,6 +19,12 @@ pub struct BlobRecord {
     pub uploaded_at: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitOutcome {
+    pub record: BlobRecord,
+    pub created: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StorageStats {
     pub blob_count: u64,
@@ -167,7 +173,19 @@ impl BlobStore {
         pubkey_hex: Option<&str>,
         limit: usize,
     ) -> Result<Vec<BlobRecord>, StorageError> {
+        self.list_by_owner_in_range(pubkey_hex, None, None, limit)
+    }
+
+    pub fn list_by_owner_in_range(
+        &self,
+        pubkey_hex: Option<&str>,
+        since: Option<u64>,
+        until: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<BlobRecord>, StorageError> {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let since_i64 = since.map(|v| v.min(i64::MAX as u64) as i64);
+        let until_i64 = until.map(|v| v.min(i64::MAX as u64) as i64);
         let mut out = Vec::new();
         if let Some(pk) = pubkey_hex {
             let mut stmt = conn
@@ -176,12 +194,14 @@ impl BlobStore {
                      FROM blobs b
                      INNER JOIN owners o ON o.sha256 = b.sha256
                      WHERE o.pubkey_hex = ?1
+                       AND (?2 IS NULL OR b.uploaded_at >= ?2)
+                       AND (?3 IS NULL OR b.uploaded_at <= ?3)
                      ORDER BY b.uploaded_at DESC, b.sha256 ASC
-                     LIMIT ?2",
+                     LIMIT ?4",
                 )
                 .map_err(StorageError::db("list_by_owner prepare failed"))?;
             let rows = stmt
-                .query_map(params![pk, limit as i64], |row| {
+                .query_map(params![pk, since_i64, until_i64, limit as i64], |row| {
                     Ok(BlobRecord {
                         sha256: row.get(0)?,
                         mime_type: row.get(1)?,
@@ -198,12 +218,14 @@ impl BlobStore {
                 .prepare(
                     "SELECT sha256, mime_type, size, uploaded_at
                      FROM blobs
+                     WHERE (?1 IS NULL OR uploaded_at >= ?1)
+                       AND (?2 IS NULL OR uploaded_at <= ?2)
                      ORDER BY uploaded_at DESC, sha256 ASC
-                     LIMIT ?1",
+                     LIMIT ?3",
                 )
                 .map_err(StorageError::db("list_all prepare failed"))?;
             let rows = stmt
-                .query_map(params![limit as i64], |row| {
+                .query_map(params![since_i64, until_i64, limit as i64], |row| {
                     Ok(BlobRecord {
                         sha256: row.get(0)?,
                         mime_type: row.get(1)?,
@@ -258,6 +280,21 @@ impl BlobStore {
         pubkey_hex: &str,
         max_bytes: u64,
     ) -> Result<BlobRecord, StorageError> {
+        self.commit_blob_with_outcome(temp_file, sha256, mime_type, size, pubkey_hex, max_bytes)
+            .map(|outcome| outcome.record)
+    }
+
+    /// Like [`Self::commit_blob`], also reporting whether the blob was newly
+    /// created (`created: true`) or already existed (`created: false`).
+    pub fn commit_blob_with_outcome(
+        &self,
+        temp_file: &Path,
+        sha256: &str,
+        mime_type: &str,
+        size: u64,
+        pubkey_hex: &str,
+        max_bytes: u64,
+    ) -> Result<CommitOutcome, StorageError> {
         let dest = self.blob_path(sha256);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
@@ -343,7 +380,10 @@ impl BlobStore {
             return Err(StorageError::db("failed to commit blob transaction")(err));
         }
 
-        Ok(record)
+        Ok(CommitOutcome {
+            record,
+            created: moved_new_file,
+        })
     }
 
     /// Remove `pubkey_hex`'s ownership of `sha256`. Unlinks the blob file and
