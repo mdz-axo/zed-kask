@@ -212,5 +212,5 @@ jobs:
         run: cargo check -p zed
       - name: Remote server version inheritance (D56)
         run: bash kask/scripts/check-remote-server-version.sh
-      - name: Zed-path kask seam tests — agent + agent_skills + settings_ui + media_panel (nextest with 60s per-test timeout)
-        run: cargo nextest run -p agent -p agent_skills -p settings_ui -p media_panel --lib --no-fail-fast --no-tests auto
+      - name: Zed-path kask seam tests — agent + agent_skills + settings_ui + media_panel + fork-modified seam crates (nextest with 60s per-test timeout)
+        run: cargo nextest run -p agent -p agent_skills -p settings_ui -p media_panel -p acp_thread -p language_model_core -p open_router -p settings --lib --no-fail-fast --no-tests auto
