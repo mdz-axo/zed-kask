@@ -29,6 +29,9 @@ pub struct StreamingFuzzyMatcher {
     raw_query: String,
     matches: Vec<SearchMatch>,
     matrix: SearchMatrix,
+    /// Collected on the first fuzzy pass, which a query that matches exactly
+    /// before completing a line never reaches.
+    buffer_lines: Option<BufferLines>,
 }
 
 /// A match candidate: the matched byte range plus the 0-based
@@ -56,6 +59,7 @@ impl StreamingFuzzyMatcher {
             raw_query: String::new(),
             matches: Vec::new(),
             matrix: SearchMatrix::new(buffer_line_count + 1),
+            buffer_lines: None,
         }
     }
 
@@ -173,6 +177,10 @@ impl StreamingFuzzyMatcher {
 
         self.matrix.resize_rows(new_query_line_count + 1);
 
+        let buffer_lines = self
+            .buffer_lines
+            .get_or_insert_with(|| BufferLines::new(&self.snapshot));
+
         // Process only the new query lines
         for row in old_query_line_count..new_query_line_count {
             let query_line = self.query_lines[row].trim();
@@ -184,10 +192,7 @@ impl StreamingFuzzyMatcher {
                 SearchState::new(leading_deletion_cost, SearchDirection::Up),
             );
 
-            let mut buffer_lines = self.snapshot.as_rope().chunks().lines();
-            let mut col = 0;
-            while let Some(buffer_line) = buffer_lines.next() {
-                let buffer_line = buffer_line.trim();
+            for (col, buffer_line) in buffer_lines.iter().enumerate() {
                 let up = SearchState::new(
                     self.matrix
                         .get(row, col + 1)
@@ -215,7 +220,6 @@ impl StreamingFuzzyMatcher {
                 );
                 self.matrix
                     .set(row + 1, col + 1, up.min(left).min(diagonal));
-                col += 1;
             }
         }
 
@@ -380,6 +384,34 @@ fn find_exact_matches(snapshot: &TextBufferSnapshot, query: &str) -> Vec<Range<u
     matches
 }
 
+/// The trimmed text of every buffer line, collected once so that each query
+/// line is compared against it without walking the rope again.
+struct BufferLines {
+    text: String,
+    line_ends: Vec<usize>,
+}
+
+impl BufferLines {
+    fn new(snapshot: &TextBufferSnapshot) -> Self {
+        let mut text = String::with_capacity(snapshot.len());
+        let mut line_ends = Vec::with_capacity(snapshot.max_point().row as usize + 1);
+        let mut lines = snapshot.as_rope().chunks().lines();
+        while let Some(line) = lines.next() {
+            text.push_str(line.trim());
+            line_ends.push(text.len());
+        }
+        Self { text, line_ends }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &str> {
+        let mut start = 0;
+        self.line_ends.iter().map(move |&end| {
+            let line = &self.text[start..end];
+            start = end;
+            line
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum SearchDirection {
     Up,

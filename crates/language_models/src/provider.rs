@@ -14,6 +14,7 @@ pub mod llama_cpp;
 pub mod lmstudio;
 pub(crate) mod local_context;
 pub mod mistral;
+mod model_catalog_cache;
 pub mod ollama;
 pub mod open_ai;
 pub mod open_ai_compatible;

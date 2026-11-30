@@ -6,7 +6,6 @@ name = "zed"
 version.workspace = true
 publish.workspace = true
 license = "GPL-3.0-or-later"
-authors = ["Zed Team <hi@zed.dev>"]
 default-run = "zed-kask"
 
 [lints]

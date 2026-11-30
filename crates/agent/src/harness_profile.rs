@@ -199,6 +199,7 @@ mod tests {
             model_id: "qwen3.5:9b".to_string(),
             private_inference: true,
             date: "2026-11-18".to_string(),
+            shell: "bash".to_string(),
             harness_profile_id: Some(spec.id),
             harness_dialect_rules: spec.dialect_rules,
         }

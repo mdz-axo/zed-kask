@@ -63,7 +63,7 @@ pub struct SystemPromptTemplate<'a> {
     /// section describes the right one rather than advertising a `$TMPDIR`
     /// that doesn't behave as stated.
     pub is_linux: bool,
-    /// Whether sandboxed terminal commands run through WSL on Windows.
+    /// Whether the host is Windows.
     pub is_windows: bool,
     /// zed-kask: D44 — how many registered MCP server tools are absent from
     /// this turn's `available_tools` (the set sent to the model). Zero renders
@@ -76,6 +76,8 @@ pub struct SystemPromptTemplate<'a> {
     /// `test_system_prompt_names_registered_mcp_tools_hidden_this_turn` and
     /// `test_system_prompt_omits_hidden_mcp_section_when_nothing_hidden`.
     pub mcp_tools_hidden: usize,
+    /// The shell terminal commands run in.
+    pub shell: String,
 }
 
 impl Template for SystemPromptTemplate<'_> {
@@ -96,6 +98,7 @@ pub struct CompactSystemPromptTemplate<'a> {
     pub model_id: String,
     pub private_inference: bool,
     pub date: String,
+    pub shell: String,
     pub harness_profile_id: Option<&'static str>,
     pub harness_dialect_rules: Option<&'static str>,
 }
@@ -147,6 +150,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -191,6 +195,7 @@ mod tests {
             model_id: "qwen3:1.7b".to_string(),
             private_inference: true,
             date: "2026-01-01".to_string(),
+            shell: "bash".to_string(),
             harness_profile_id: None,
             harness_dialect_rules: None,
         }
@@ -227,6 +232,7 @@ mod tests {
             model_id: "qwen3:1.7b".to_string(),
             private_inference: true,
             date: "2026-01-01".to_string(),
+            shell: "bash".to_string(),
             harness_profile_id: None,
             harness_dialect_rules: None,
         }
@@ -251,6 +257,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template
@@ -288,6 +295,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let templates = Templates::new();
@@ -318,6 +326,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let templates = Templates::new();
@@ -360,6 +369,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -394,6 +404,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 321,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -427,6 +438,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -458,6 +470,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -509,6 +522,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -535,6 +549,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -568,6 +583,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -705,6 +721,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template
@@ -752,6 +769,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template
@@ -785,6 +803,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         }
         .render(&Templates::new())
@@ -803,6 +822,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         }
         .render(&Templates::new())
@@ -822,6 +842,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         }
         .render(&Templates::new())
@@ -848,6 +869,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -886,6 +908,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let rendered = template.render(&Templates::new()).unwrap();
@@ -937,6 +960,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -968,6 +992,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1003,6 +1028,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1048,6 +1074,7 @@ mod tests {
             is_linux: true,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1083,14 +1110,14 @@ mod tests {
             is_linux: false,
             is_windows: true,
             mcp_tools_hidden: 0,
+            shell: "powershell".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
 
-        assert!(rendered.contains("commands run inside WSL under Bubblewrap"));
-        assert!(rendered.contains("Protected Git metadata remains read-only"));
-        assert!(rendered.contains("do not use this on Windows"));
-        assert!(rendered.contains("such requests are rejected"));
+        assert!(rendered.contains("inside a Windows AppContainer sandbox"));
+        assert!(rendered.contains("`.git` directories remain protected"));
+        assert!(rendered.contains("Host-scoped network access works through an HTTP/HTTPS proxy"));
         assert!(rendered.contains("allow_all_hosts: true"));
         assert!(rendered.contains("git --no-optional-locks status"));
         // Out-of-project `create_directory` grants aren't supported on Windows,
@@ -1115,6 +1142,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1139,6 +1167,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1161,6 +1190,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1181,6 +1211,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            shell: "bash".to_string(),
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1213,6 +1244,7 @@ mod tests {
             sandboxing: false,
             is_linux: false,
             is_windows: false,
+            shell: "bash".to_string(),
             mcp_tools_hidden: 0,
         };
         let templates = Templates::new();

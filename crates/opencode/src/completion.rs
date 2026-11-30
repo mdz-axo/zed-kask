@@ -59,6 +59,7 @@ pub async fn stream_completion(
                 model.max_output_tokens(),
                 mode,
                 None,
+                false,
                 AnthropicPromptCacheMode::Automatic,
                 &config.provider_id,
             )?;

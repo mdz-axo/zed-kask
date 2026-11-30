@@ -1894,6 +1894,8 @@ mod tests {
             speed: None,
             thinking_effort: None,
             thinking_enabled: false,
+            thread_only: false,
+            profile_downgraded_for_restricted_workspace: false,
             draft_prompt: None,
             ui_scroll_position: None,
             sandboxed_terminal_temp_dir: None,
