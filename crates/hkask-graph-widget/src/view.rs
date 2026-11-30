@@ -18,6 +18,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, FocusHandle, Focusable, IntoElement, MouseButton,
@@ -50,6 +51,98 @@ struct WhatIfBranch {
     evidence: HashMap<usize, EvidenceKind>,
 }
 
+/// One evidence override exported when the user clicks "Commit Update".
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvidenceCommitItem {
+    pub event_id: String,
+    pub kind: EvidenceKind,
+}
+
+/// Callback invoked when the user commits their current what-if evidence
+/// overrides back to the scenarios server.
+pub type CommitEvidenceCallback =
+    Arc<dyn Fn(Vec<EvidenceCommitItem>, &mut Window, &mut App) + Send + Sync>;
+
+/// Format a node's display label with before-and-after delta when evidence
+/// moved its probability by at least 0.5 percentage points.
+pub(crate) fn format_node_delta_label(
+    name: &str,
+    base: Option<f64>,
+    current: Option<f64>,
+    has_evidence: bool,
+) -> String {
+    if has_evidence
+        && let (Some(b), Some(c)) = (base, current)
+        && b.is_finite()
+        && c.is_finite()
+    {
+        let base_pct = (b * 100.0).round() as i32;
+        let curr_pct = (c * 100.0).round() as i32;
+        let delta = curr_pct - base_pct;
+        if delta != 0 {
+            return format!("{name}  {base_pct}% → {curr_pct}% ({delta:+}%)");
+        }
+    }
+    format!("{name}  {}", probability_label(current))
+}
+
+/// Format a node's conditional probability tables as readable "If-Then" rules.
+pub(crate) fn format_conditional_rules(body: &GraphBlockBody, node_idx: usize) -> Vec<String> {
+    let Some(node) = body.nodes.get(node_idx) else {
+        return Vec::new();
+    };
+    if node.depends_on.is_empty() {
+        return Vec::new();
+    }
+    let name_by_id: HashMap<&str, String> = body
+        .nodes
+        .iter()
+        .map(|n| {
+            (
+                n.id.as_str(),
+                n.name.clone().unwrap_or_else(|| n.id.clone()),
+            )
+        })
+        .collect();
+
+    let mut lines = Vec::new();
+    for dep in &node.depends_on {
+        let parent_count = dep.parent_event_ids.len();
+        let expected_len = 1usize.checked_shl(parent_count as u32).unwrap_or(0);
+        if parent_count == 0 || dep.conditionals.len() != expected_len {
+            continue;
+        }
+        let max_rows = 16usize;
+        for (mask, prob) in dep.conditionals.iter().enumerate().take(max_rows) {
+            let clauses: Vec<String> = dep
+                .parent_event_ids
+                .iter()
+                .enumerate()
+                .map(|(bit, pid)| {
+                    let pname = name_by_id
+                        .get(pid.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| pid.clone());
+                    if (mask & (1usize << bit)) != 0 {
+                        format!("{pname} happens")
+                    } else {
+                        format!("{pname} does not happen")
+                    }
+                })
+                .collect();
+            let pct = (prob.clamp(0.0, 1.0) * 100.0).round() as u32;
+            lines.push(format!("If {} → {pct}%", clauses.join(" AND ")));
+        }
+        if dep.conditionals.len() > max_rows {
+            lines.push(format!(
+                "(+{} more combinations)",
+                dep.conditionals.len() - max_rows
+            ));
+        }
+    }
+    lines
+}
+
 /// The graph widget view. Renders inline in agent markdown (via the D18 seam
 /// composed by `hkask-viz-core`) or as a standalone panel item.
 pub struct GraphWidget {
@@ -57,6 +150,8 @@ pub struct GraphWidget {
     /// base (root) probabilities. Held so evidence overrides can re-propagate.
     body: GraphBlockBody,
     layout: LayeredLayout,
+    /// Initial base marginals before any interactive what-if overrides.
+    base_marginals: Vec<Option<f64>>,
     /// Evidence overrides: node index → evidence kind (hard clamp or soft
     /// likelihood-ratio update).
     evidence: HashMap<usize, EvidenceKind>,
@@ -81,6 +176,8 @@ pub struct GraphWidget {
     /// (multiply-connected fallback).
     backward_inference_available: bool,
     inference_error: Option<String>,
+    /// Optional host callback to persist uncommitted what-if overrides.
+    on_commit_evidence: Option<CommitEvidenceCallback>,
     focus_handle: FocusHandle,
 }
 
@@ -106,9 +203,15 @@ impl GraphWidget {
             node_count = node_count,
             "REG"
         );
+        let base_marginals = layout
+            .nodes
+            .iter()
+            .map(|n| n.marginal_probability)
+            .collect();
         Self {
             body,
             layout,
+            base_marginals,
             evidence: HashMap::new(),
             pan: point(px(0.0), px(0.0)),
             zoom: 1.0,
@@ -120,8 +223,41 @@ impl GraphWidget {
             compare_branch: None,
             backward_inference_available,
             inference_error: None,
+            on_commit_evidence: None,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    /// Register a host callback invoked when the user clicks "Commit Update".
+    pub fn set_on_commit_evidence(&mut self, callback: CommitEvidenceCallback) {
+        self.on_commit_evidence = Some(callback);
+    }
+
+    /// Select a node by its event id (for synchronized selection across panel views).
+    pub fn select_event(&mut self, event_id: &str, cx: &mut Context<Self>) {
+        self.selected = self.body.nodes.iter().position(|n| n.id == event_id);
+        cx.notify();
+    }
+
+    /// Collect the current evidence overrides in deterministic node order.
+    fn commit_items(&self) -> Vec<EvidenceCommitItem> {
+        let mut items: Vec<(usize, EvidenceCommitItem)> = self
+            .evidence
+            .iter()
+            .filter_map(|(&idx, &kind)| {
+                self.body.nodes.get(idx).map(|node| {
+                    (
+                        idx,
+                        EvidenceCommitItem {
+                            event_id: node.id.clone(),
+                            kind,
+                        },
+                    )
+                })
+            })
+            .collect();
+        items.sort_by_key(|(idx, _)| *idx);
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     /// Set a node's probability as observed hard evidence and re-propagate.
@@ -549,13 +685,16 @@ impl Render for GraphWidget {
             );
             let bx = bounds.origin.x.as_f32();
             let by = bounds.origin.y.as_f32();
-            for node in &self.layout.nodes {
+            let has_evidence = !self.evidence.is_empty();
+            for (idx, node) in self.layout.nodes.iter().enumerate() {
                 let sx = ox + node.position.x.as_f32() * scale - bx;
                 let sy = oy + node.position.y.as_f32() * scale - by;
-                let label = format!(
-                    "{}  {}",
-                    node.name,
-                    probability_label(node.marginal_probability)
+                let base_p = self.base_marginals.get(idx).copied().flatten();
+                let label = format_node_delta_label(
+                    &node.name,
+                    base_p,
+                    node.marginal_probability,
+                    has_evidence,
                 );
                 overlays.push(
                     div()
@@ -582,6 +721,8 @@ impl Render for GraphWidget {
                 let surface = cx.theme().colors().elevated_surface_background;
                 let border = cx.theme().colors().border;
 
+                let rules = format_conditional_rules(&self.body, idx);
+                let approx_note = self.body.approximation_note.clone();
                 let tip = div()
                     .absolute()
                     .left(px(sx + NODE_RADIUS + 10.0))
@@ -590,7 +731,7 @@ impl Render for GraphWidget {
                     .bg(surface)
                     .border_1()
                     .border_color(border)
-                    .max_w(px(320.0))
+                    .max_w(px(360.0))
                     .child(
                         div()
                             .text_xs()
@@ -604,6 +745,22 @@ impl Render for GraphWidget {
                         "P = {}",
                         probability_label(node.marginal_probability)
                     )))
+                    .when(!rules.is_empty(), |t| {
+                        let mut box_div = div()
+                            .mt_1()
+                            .pt_1()
+                            .border_t_1()
+                            .border_color(border)
+                            .child(div().text_xs().text_color(muted).child("If-Then Rules:"));
+                        for line in rules {
+                            box_div =
+                                box_div.child(div().text_xs().text_color(text_color).child(line));
+                        }
+                        if let Some(note) = approx_note {
+                            box_div = box_div.child(div().text_xs().text_color(muted).child(note));
+                        }
+                        t.child(box_div)
+                    })
                     .when(is_evidence, |t| {
                         t.child(div().text_xs().text_color(muted).child("evidence override"))
                     })
@@ -726,11 +883,30 @@ impl Render for GraphWidget {
                     .into_any_element(),
             );
         }
+        let can_commit = !self.evidence.is_empty()
+            && self.on_commit_evidence.is_some()
+            && self.inference_error.is_none();
         let controls = div()
             .flex()
             .flex_wrap()
             .gap_1()
             .text_xs()
+            .when(can_commit, |t| {
+                t.child(
+                    div()
+                        .id("whatif-commit")
+                        .cursor_pointer()
+                        .text_color(cx.theme().colors().text_accent)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(cb) = this.on_commit_evidence.clone() {
+                                let items = this.commit_items();
+                                cb(items, window, cx);
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .child("Commit Update"),
+                )
+            })
             .when(!self.evidence.is_empty(), |t| {
                 t.child(
                     div()
@@ -973,6 +1149,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes: vec![a, b],
         }
     }

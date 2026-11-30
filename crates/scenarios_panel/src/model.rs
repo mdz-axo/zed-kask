@@ -1,0 +1,817 @@
+//! Data models and pure projection logic for `scenarios_panel`.
+//!
+//! All three Browse views (Scenario Kanban, Event-Tree DAG, Chronological
+//! Timeline) project the same `ProjectDetail` snapshot fetched from
+//! `hkask-mcp-scenarios`, optionally joined with a linked `kata-kanban` board.
+//! Keeping classification, sorting, and drift detection pure makes every edge
+//! case unit-testable without a GPUI `Workspace`.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, NaiveDate, Utc};
+use hkask_graph_widget::block::{DependencyBody, GraphBlockBody, NodeBody};
+use serde::{Deserialize, Serialize};
+
+/// MCP server id for `hkask-mcp-scenarios` (matches `BUILT_IN_MCP_SERVERS`).
+pub const SCENARIOS_SERVER: &str = "scenarios";
+
+/// Active view inside Browse mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScenarioViewKind {
+    Kanban,
+    EventTree,
+    Timeline,
+}
+
+// ── Server response shapes ─────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct ProjectListResponse {
+    #[serde(default)]
+    pub projects: Vec<ProjectSummary>,
+    #[serde(default)]
+    pub changes: u64,
+    #[serde(default)]
+    pub store_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ProjectSummary {
+    pub project_id: String,
+    pub subject: String,
+    #[serde(default)]
+    pub has_framing: bool,
+    #[serde(default)]
+    pub focal_question: Option<String>,
+    #[serde(default)]
+    pub action_deadline: Option<String>,
+    #[serde(default)]
+    pub time_horizon: Option<String>,
+    #[serde(default)]
+    pub scenario_type: Option<String>,
+    #[serde(default)]
+    pub event_count: usize,
+    #[serde(default)]
+    pub joint_probability: Option<f64>,
+    #[serde(default)]
+    pub linked_board_id: Option<String>,
+    #[serde(default)]
+    pub linked_goal_id: Option<String>,
+    #[serde(default)]
+    pub indicator_count: usize,
+    #[serde(default)]
+    pub pending_forecasts: usize,
+    #[serde(default)]
+    pub overdue_forecasts: usize,
+    #[serde(default)]
+    pub resolved_forecasts: usize,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub last_tree_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProjectDetail {
+    pub project_id: String,
+    pub subject: String,
+    #[serde(default)]
+    pub framing_document: Option<FramingDocumentView>,
+    #[serde(default)]
+    pub last_tree: Option<EventTreeView>,
+    #[serde(default)]
+    pub last_tree_at: Option<String>,
+    #[serde(default)]
+    pub linked_board_id: Option<String>,
+    #[serde(default)]
+    pub linked_goal_id: Option<String>,
+    #[serde(default)]
+    pub indicators: Vec<IndicatorView>,
+    #[serde(default)]
+    pub update_history: Vec<BeliefUpdateView>,
+    #[serde(default)]
+    pub forecasts: Vec<ForecastView>,
+    #[serde(default)]
+    pub calibration: Option<CalibrationView>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    #[serde(default)]
+    pub changes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct FramingDocumentView {
+    #[serde(default)]
+    pub focal_question: String,
+    #[serde(default)]
+    pub decision_at_stake: String,
+    #[serde(default)]
+    pub time_horizon: String,
+    #[serde(default)]
+    pub action_deadline: Option<String>,
+    #[serde(default)]
+    pub in_scope: Vec<String>,
+    #[serde(default)]
+    pub out_of_scope: Vec<String>,
+    #[serde(default)]
+    pub success_criteria: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct EventTreeView {
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub time_horizon: String,
+    #[serde(default)]
+    pub scenario_type: String,
+    #[serde(default)]
+    pub event_count: usize,
+    #[serde(default)]
+    pub joint_probability: f64,
+    #[serde(default)]
+    pub root_ids: Vec<String>,
+    #[serde(default)]
+    pub topo_order: Vec<String>,
+    #[serde(default)]
+    pub approximation_note: Option<String>,
+    #[serde(default)]
+    pub nodes: Vec<EventNodeView>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DependencyView {
+    #[serde(default)]
+    pub parent_event_ids: Vec<String>,
+    #[serde(default)]
+    pub conditionals: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SubQuestionView {
+    pub question: String,
+    pub estimate: f64,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EventNodeView {
+    pub id: String,
+    pub name: String,
+    pub question: String,
+    pub deadline: String,
+    #[serde(default)]
+    pub time_horizon: String,
+    #[serde(default)]
+    pub scenario_type: String,
+    #[serde(default)]
+    pub subject: String,
+    pub probability: f64,
+    pub marginal_probability: f64,
+    #[serde(default)]
+    pub certainty_distance: f64,
+    #[serde(default)]
+    pub certainty_tier: String,
+    #[serde(default)]
+    pub basis: Option<String>,
+    #[serde(default)]
+    pub depends_on: Vec<DependencyView>,
+    #[serde(default)]
+    pub sub_questions: Vec<SubQuestionView>,
+    #[serde(default)]
+    pub base_rate: Option<f64>,
+    #[serde(default)]
+    pub reference_class: Option<String>,
+    #[serde(default)]
+    pub update_count: u64,
+}
+
+impl EventNodeView {
+    /// Serialize back to the exact `ScenarioEvent` wire shape accepted by
+    /// `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_declare`,
+    /// and `scenario_score`.
+    pub fn to_scenario_event_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "name": self.name,
+            "question": self.question,
+            "deadline": self.deadline,
+            "time_horizon": if self.time_horizon.is_empty() { "strategic" } else { &self.time_horizon },
+            "scenario_type": if self.scenario_type.is_empty() { "company_analysis" } else { &self.scenario_type },
+            "subject": self.subject,
+            "probability": self.probability,
+            "basis": self.basis,
+            "depends_on": self.depends_on,
+            "sub_questions": self.sub_questions,
+            "base_rate": self.base_rate,
+            "reference_class": self.reference_class,
+            "update_count": self.update_count,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct IndicatorView {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub target_event_id: Option<String>,
+    #[serde(default = "default_watching")]
+    pub status: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn default_watching() -> String {
+    "watching".to_string()
+}
+
+impl IndicatorView {
+    /// Cycle signpost status: watching -> triggered -> retired -> watching.
+    pub fn next_status(&self) -> &'static str {
+        match self.status.as_str() {
+            "watching" => "triggered",
+            "triggered" => "retired",
+            _ => "watching",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BeliefUpdateView {
+    pub timestamp: String,
+    pub method: String,
+    pub event_id: String,
+    pub prior: f64,
+    pub posterior: f64,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ForecastView {
+    pub forecast_id: String,
+    pub event_id: String,
+    pub event_name: String,
+    pub subject: String,
+    pub probability: f64,
+    #[serde(default)]
+    pub deadline: String,
+    #[serde(default)]
+    pub declared_at: String,
+    #[serde(default)]
+    pub resolution_at: String,
+    #[serde(default)]
+    pub resolver: String,
+    #[serde(default)]
+    pub outcome: Option<bool>,
+    #[serde(default)]
+    pub resolved_at: Option<String>,
+    #[serde(default)]
+    pub is_prospective: bool,
+    #[serde(default)]
+    pub is_overdue: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CalibrationView {
+    #[serde(default)]
+    pub total_forecasts: u64,
+    #[serde(default)]
+    pub resolved_forecasts: u64,
+    #[serde(default)]
+    pub overall_brier: f64,
+    #[serde(default)]
+    pub signed_probability_error: Option<f64>,
+    #[serde(default)]
+    pub evidence_status: String,
+}
+
+/// Minimal task row read from `kata-kanban`'s `kanban_task_list` for drift detection.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LinkedKanbanTask {
+    #[serde(default)]
+    pub task_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct LinkedTaskListResponse {
+    #[serde(default)]
+    pub tasks: Vec<LinkedKanbanTask>,
+}
+
+// ── Conversion to GraphWidget ──────────────────────────────────────────────
+
+pub fn event_tree_to_graph_body(tree: &EventTreeView) -> GraphBlockBody {
+    GraphBlockBody {
+        viz: Some("event_tree".to_string()),
+        subject: Some(tree.subject.clone()),
+        joint_probability: Some(tree.joint_probability),
+        approximation_note: tree.approximation_note.clone(),
+        nodes: tree
+            .nodes
+            .iter()
+            .map(|n| NodeBody {
+                id: n.id.clone(),
+                name: Some(n.name.clone()),
+                question: Some(n.question.clone()),
+                marginal_probability: Some(n.marginal_probability),
+                depends_on: n
+                    .depends_on
+                    .iter()
+                    .map(|d| DependencyBody {
+                        parent_event_ids: d.parent_event_ids.clone(),
+                        conditionals: d.conditionals.clone(),
+                    })
+                    .collect(),
+                parents: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+// ── View 1: Scenario Kanban classification ─────────────────────────────────
+
+/// Hybrid Scenario Kanban columns:
+/// - Columns 0..3 are WIP-limited active work columns (Anderson/Ohno pull system).
+/// - Columns 3..6 are unbounded clock-driven monitoring/resolution/archive bands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScenarioKanbanColumn {
+    FrameAndTriage,
+    ModelAndCalibrate,
+    SignOffAndDeclare,
+    LiveMonitoring,
+    DueForResolution,
+    ResolvedAndAssessed,
+}
+
+impl ScenarioKanbanColumn {
+    pub const ALL: [Self; 6] = [
+        Self::FrameAndTriage,
+        Self::ModelAndCalibrate,
+        Self::SignOffAndDeclare,
+        Self::LiveMonitoring,
+        Self::DueForResolution,
+        Self::ResolvedAndAssessed,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::FrameAndTriage => "1. Frame & Triage",
+            Self::ModelAndCalibrate => "2. Model & Calibrate",
+            Self::SignOffAndDeclare => "3. Sign-Off & Declare",
+            Self::LiveMonitoring => "4. Live Monitoring",
+            Self::DueForResolution => "5. Due / Resolution",
+            Self::ResolvedAndAssessed => "6. Resolved",
+        }
+    }
+
+    pub fn wip_limit(self) -> Option<usize> {
+        match self {
+            Self::FrameAndTriage => Some(3),
+            Self::ModelAndCalibrate => Some(3),
+            Self::SignOffAndDeclare => Some(2),
+            Self::LiveMonitoring | Self::DueForResolution | Self::ResolvedAndAssessed => None,
+        }
+    }
+
+    pub fn is_watch_band(self) -> bool {
+        matches!(
+            self,
+            Self::LiveMonitoring | Self::DueForResolution | Self::ResolvedAndAssessed
+        )
+    }
+}
+
+/// One card projected onto the Scenario Kanban view.
+#[derive(Debug, Clone)]
+pub struct ScenarioKanbanCard {
+    pub event_id: String,
+    pub name: String,
+    pub question: String,
+    pub deadline: String,
+    pub live_probability: f64,
+    pub declared_probability: Option<f64>,
+    pub forecast_id: Option<String>,
+    pub resolver: Option<String>,
+    pub outcome: Option<bool>,
+    pub basis: Option<String>,
+    pub update_count: u64,
+    pub is_overdue: bool,
+    pub column: ScenarioKanbanColumn,
+}
+
+/// Project a `ProjectDetail` into Scenario Kanban cards without duplicating state.
+pub fn build_kanban_cards(detail: &ProjectDetail, now: DateTime<Utc>) -> Vec<ScenarioKanbanCard> {
+    let mut forecast_by_event: HashMap<&str, &ForecastView> = HashMap::new();
+    for f in &detail.forecasts {
+        forecast_by_event
+            .entry(f.event_id.as_str())
+            .and_modify(|existing| {
+                if f.declared_at > existing.declared_at {
+                    *existing = f;
+                }
+            })
+            .or_insert(f);
+    }
+
+    let Some(tree) = &detail.last_tree else {
+        return Vec::new();
+    };
+
+    tree.nodes
+        .iter()
+        .map(|node| {
+            let forecast = forecast_by_event.get(node.id.as_str()).copied();
+            let (column, is_overdue) = match forecast {
+                Some(f) if f.outcome.is_some() => {
+                    (ScenarioKanbanColumn::ResolvedAndAssessed, false)
+                }
+                Some(f) => {
+                    let overdue = f.is_overdue
+                        || DateTime::parse_from_rfc3339(&f.resolution_at)
+                            .is_ok_and(|cutoff| now >= cutoff.with_timezone(&Utc));
+                    if overdue {
+                        (ScenarioKanbanColumn::DueForResolution, true)
+                    } else {
+                        (ScenarioKanbanColumn::LiveMonitoring, false)
+                    }
+                }
+                None => {
+                    if !node.sub_questions.is_empty() || node.base_rate.is_some() {
+                        (ScenarioKanbanColumn::SignOffAndDeclare, false)
+                    } else {
+                        (ScenarioKanbanColumn::ModelAndCalibrate, false)
+                    }
+                }
+            };
+            ScenarioKanbanCard {
+                event_id: node.id.clone(),
+                name: node.name.clone(),
+                question: node.question.clone(),
+                deadline: node.deadline.clone(),
+                live_probability: node.marginal_probability,
+                declared_probability: forecast.map(|f| f.probability),
+                forecast_id: forecast.map(|f| f.forecast_id.clone()),
+                resolver: forecast.map(|f| f.resolver.clone()),
+                outcome: forecast.and_then(|f| f.outcome),
+                basis: node.basis.clone(),
+                update_count: node.update_count,
+                is_overdue,
+                column,
+            }
+        })
+        .collect()
+}
+
+// ── View 3: Chronological Timeline projection ──────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct TimelineItem {
+    pub event_id: String,
+    pub name: String,
+    pub question: String,
+    pub deadline: String,
+    pub horizon: String,
+    pub live_probability: f64,
+    pub declared_probability: Option<f64>,
+    pub forecast_id: Option<String>,
+    pub resolver: Option<String>,
+    pub outcome: Option<bool>,
+    pub update_count: u64,
+    pub is_overdue: bool,
+    pub is_approaching: bool,
+    pub causal_inversion_warning: Option<String>,
+}
+
+/// Project events into chronological order with approaching/overdue flags and
+/// causal-inversion checks (when a child event's deadline precedes its parent's).
+pub fn build_timeline_items(detail: &ProjectDetail, today: NaiveDate) -> Vec<TimelineItem> {
+    let Some(tree) = &detail.last_tree else {
+        return Vec::new();
+    };
+    let mut forecast_by_event: HashMap<&str, &ForecastView> = HashMap::new();
+    for f in &detail.forecasts {
+        forecast_by_event
+            .entry(f.event_id.as_str())
+            .and_modify(|existing| {
+                if f.declared_at > existing.declared_at {
+                    *existing = f;
+                }
+            })
+            .or_insert(f);
+    }
+    let deadline_by_id: HashMap<&str, NaiveDate> = tree
+        .nodes
+        .iter()
+        .filter_map(|n| {
+            NaiveDate::parse_from_str(&n.deadline, "%Y-%m-%d")
+                .ok()
+                .map(|d| (n.id.as_str(), d))
+        })
+        .collect();
+
+    let mut items: Vec<TimelineItem> = tree
+        .nodes
+        .iter()
+        .map(|node| {
+            let forecast = forecast_by_event.get(node.id.as_str()).copied();
+            let parsed_deadline = NaiveDate::parse_from_str(&node.deadline, "%Y-%m-%d").ok();
+            let outcome = forecast.and_then(|f| f.outcome);
+            let is_overdue = outcome.is_none()
+                && (forecast.is_some_and(|f| f.is_overdue)
+                    || parsed_deadline.is_some_and(|d| d <= today));
+            let is_approaching = outcome.is_none()
+                && !is_overdue
+                && parsed_deadline.is_some_and(|d| {
+                    let days = (d - today).num_days();
+                    (1..=14).contains(&days)
+                });
+
+            let causal_inversion_warning = parsed_deadline.and_then(|child_d| {
+                node.depends_on
+                    .iter()
+                    .flat_map(|dep| dep.parent_event_ids.iter())
+                    .find_map(|pid| {
+                        deadline_by_id.get(pid.as_str()).and_then(|parent_d| {
+                            if child_d < *parent_d {
+                                Some(format!(
+                                    "deadline {} precedes parent '{}' ({})",
+                                    child_d, pid, parent_d
+                                ))
+                            } else {
+                                None
+                            }
+                        })
+                    })
+            });
+
+            TimelineItem {
+                event_id: node.id.clone(),
+                name: node.name.clone(),
+                question: node.question.clone(),
+                deadline: node.deadline.clone(),
+                horizon: if node.time_horizon.is_empty() {
+                    tree.time_horizon.clone()
+                } else {
+                    node.time_horizon.clone()
+                },
+                live_probability: node.marginal_probability,
+                declared_probability: forecast.map(|f| f.probability),
+                forecast_id: forecast.map(|f| f.forecast_id.clone()),
+                resolver: forecast.map(|f| f.resolver.clone()),
+                outcome,
+                update_count: node.update_count,
+                is_overdue,
+                is_approaching,
+                causal_inversion_warning,
+            }
+        })
+        .collect();
+
+    items.sort_by(|a, b| {
+        a.deadline
+            .cmp(&b.deadline)
+            .then_with(|| a.event_id.cmp(&b.event_id))
+    });
+    items
+}
+
+// ── Edge case (e): Linked Kanban Board Drift Detection ─────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriftKind {
+    /// Scenario event has no matching task on the linked Kanban board.
+    MissingKanbanTask { event_id: String, question: String },
+    /// Linked Kanban task is Done, but the scenario event has no recorded outcome.
+    TaskDoneButEventUnresolved {
+        event_id: String,
+        task_title: String,
+    },
+    /// Scenario event has a recorded outcome, but its linked Kanban task is not Done.
+    EventResolvedButTaskOpen {
+        event_id: String,
+        task_status: String,
+    },
+}
+
+impl DriftKind {
+    pub fn summary(&self) -> String {
+        match self {
+            Self::MissingKanbanTask { event_id, .. } => {
+                format!("Event '{event_id}' has no linked Kanban task")
+            }
+            Self::TaskDoneButEventUnresolved {
+                event_id,
+                task_title,
+            } => format!(
+                "Task '{task_title}' is Done, but scenario event '{event_id}' has no recorded outcome"
+            ),
+            Self::EventResolvedButTaskOpen {
+                event_id,
+                task_status,
+            } => format!(
+                "Scenario event '{event_id}' is resolved, but its linked task is still '{task_status}'"
+            ),
+        }
+    }
+}
+
+/// Detect divergence between a `ScenarioProject`'s events/forecasts and its
+/// linked `kata-kanban` board's tasks. Matches tasks by event question or
+/// `event_id` mention in title/description.
+pub fn detect_linked_board_drift(
+    detail: &ProjectDetail,
+    tasks: &[LinkedKanbanTask],
+) -> Vec<DriftKind> {
+    let Some(tree) = &detail.last_tree else {
+        return Vec::new();
+    };
+    let resolved_events: HashSet<&str> = detail
+        .forecasts
+        .iter()
+        .filter(|f| f.outcome.is_some())
+        .map(|f| f.event_id.as_str())
+        .collect();
+
+    let mut drifts = Vec::new();
+    for node in &tree.nodes {
+        let matched = tasks.iter().find(|t| {
+            t.title == node.question
+                || t.title.contains(&node.id)
+                || t.description
+                    .as_deref()
+                    .is_some_and(|d| d.contains(&node.id))
+        });
+        let is_resolved = resolved_events.contains(node.id.as_str());
+        match matched {
+            None => drifts.push(DriftKind::MissingKanbanTask {
+                event_id: node.id.clone(),
+                question: node.question.clone(),
+            }),
+            Some(task) if task.status == "done" && !is_resolved => {
+                drifts.push(DriftKind::TaskDoneButEventUnresolved {
+                    event_id: node.id.clone(),
+                    task_title: task.title.clone(),
+                });
+            }
+            Some(task) if task.status != "done" && is_resolved => {
+                drifts.push(DriftKind::EventResolvedButTaskOpen {
+                    event_id: node.id.clone(),
+                    task_status: task.status.clone(),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    drifts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_detail() -> ProjectDetail {
+        ProjectDetail {
+            project_id: "ACME".into(),
+            subject: "ACME".into(),
+            framing_document: Some(FramingDocumentView {
+                focal_question: "Will ACME ship v2?".into(),
+                decision_at_stake: "Expand fab".into(),
+                time_horizon: "tactical".into(),
+                action_deadline: Some("2026-12-15".into()),
+                ..Default::default()
+            }),
+            last_tree: Some(EventTreeView {
+                subject: "ACME".into(),
+                time_horizon: "tactical".into(),
+                scenario_type: "company_analysis".into(),
+                event_count: 2,
+                joint_probability: 0.48,
+                root_ids: vec!["e1".into()],
+                topo_order: vec!["e1".into(), "e2".into()],
+                approximation_note: None,
+                nodes: vec![
+                    EventNodeView {
+                        id: "e1".into(),
+                        name: "Supplier ready".into(),
+                        question: "Is supplier ready by Nov?".into(),
+                        deadline: "2026-11-20".into(),
+                        time_horizon: "tactical".into(),
+                        scenario_type: "company_analysis".into(),
+                        subject: "ACME".into(),
+                        probability: 0.6,
+                        marginal_probability: 0.6,
+                        certainty_distance: 0.2,
+                        certainty_tier: "probable".into(),
+                        basis: Some("technical_feasibility".into()),
+                        depends_on: Vec::new(),
+                        sub_questions: Vec::new(),
+                        base_rate: Some(0.55),
+                        reference_class: None,
+                        update_count: 1,
+                    },
+                    EventNodeView {
+                        id: "e2".into(),
+                        name: "v2 ships".into(),
+                        question: "Does v2 ship by Dec?".into(),
+                        deadline: "2026-12-05".into(),
+                        time_horizon: "tactical".into(),
+                        scenario_type: "company_analysis".into(),
+                        subject: "ACME".into(),
+                        probability: 0.5,
+                        marginal_probability: 0.56,
+                        certainty_distance: 0.12,
+                        certainty_tier: "probable".into(),
+                        basis: None,
+                        depends_on: vec![DependencyView {
+                            parent_event_ids: vec!["e1".into()],
+                            conditionals: vec![0.2, 0.8],
+                        }],
+                        sub_questions: Vec::new(),
+                        base_rate: None,
+                        reference_class: None,
+                        update_count: 0,
+                    },
+                ],
+            }),
+            last_tree_at: None,
+            linked_board_id: Some("board-1".into()),
+            linked_goal_id: None,
+            indicators: Vec::new(),
+            update_history: Vec::new(),
+            forecasts: vec![ForecastView {
+                forecast_id: "f1".into(),
+                event_id: "e1".into(),
+                event_name: "Supplier ready".into(),
+                subject: "ACME".into(),
+                probability: 0.6,
+                deadline: "2026-11-20".into(),
+                declared_at: "2026-10-01T00:00:00Z".into(),
+                resolution_at: "2026-11-20T23:59:59Z".into(),
+                resolver: "Supplier report".into(),
+                outcome: None,
+                resolved_at: None,
+                is_prospective: true,
+                is_overdue: true,
+            }],
+            calibration: None,
+            created_at: "2026-10-01".into(),
+            updated_at: "2026-11-29".into(),
+            changes: 3,
+        }
+    }
+
+    #[test]
+    fn kanban_places_overdue_declared_in_due_and_undeclared_in_model() {
+        let detail = sample_detail();
+        let now = DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let cards = build_kanban_cards(&detail, now);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].column, ScenarioKanbanColumn::DueForResolution);
+        assert!(cards[0].is_overdue);
+        assert_eq!(cards[1].column, ScenarioKanbanColumn::ModelAndCalibrate);
+    }
+
+    #[test]
+    fn timeline_orders_chronologically_and_flags_approaching_and_overdue() {
+        let detail = sample_detail();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let items = build_timeline_items(&detail, today);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].event_id, "e1");
+        assert!(items[0].is_overdue);
+        assert_eq!(items[1].event_id, "e2");
+        assert!(items[1].is_approaching);
+    }
+
+    #[test]
+    fn drift_detection_catches_done_task_without_outcome_and_missing_task() {
+        let detail = sample_detail();
+        let tasks = vec![LinkedKanbanTask {
+            task_id: "t1".into(),
+            title: "Is supplier ready by Nov?".into(),
+            status: "done".into(),
+            description: Some("e1".into()),
+        }];
+        let drifts = detect_linked_board_drift(&detail, &tasks);
+        assert_eq!(drifts.len(), 2);
+        assert!(matches!(
+            drifts[0],
+            DriftKind::TaskDoneButEventUnresolved { .. }
+        ));
+        assert!(matches!(drifts[1], DriftKind::MissingKanbanTask { .. }));
+    }
+}

@@ -52,6 +52,8 @@ pub struct GraphBlockBody {
     #[serde(default)]
     pub joint_probability: Option<f64>,
     #[serde(default)]
+    pub approximation_note: Option<String>,
+    #[serde(default)]
     pub nodes: Vec<NodeBody>,
 }
 
@@ -215,6 +217,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes,
         }
     }

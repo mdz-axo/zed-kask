@@ -208,6 +208,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes: nodes
                 .iter()
                 .map(|(id, parents)| NodeBody {

@@ -587,6 +587,50 @@ pub struct EventTree {
     pub joint_probability: f64,
 }
 
+// ── Early-warning indicators & belief-update history ──────────────────────
+
+/// Status of an early-warning signpost attached to a scenario project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndicatorStatus {
+    Watching,
+    Triggered,
+    Retired,
+}
+
+fn default_indicator_status() -> IndicatorStatus {
+    IndicatorStatus::Watching
+}
+
+/// A lightweight early-warning signpost persisted on a scenario project so
+/// the Timeline view can surface real-world clues alongside the events they
+/// foreshadow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct EarlyWarningIndicator {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub target_event_id: Option<String>,
+    #[serde(default = "default_indicator_status")]
+    pub status: IndicatorStatus,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A timestamped belief-update record appended when a scenario event's
+/// probability is updated via propagation or posterior recomputation.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BeliefUpdateEntry {
+    pub timestamp: chrono::DateTime<chrono::Utc>,
+    /// Update method: "propagate" or "recompute_posteriors".
+    pub method: String,
+    pub event_id: String,
+    pub prior: f64,
+    pub posterior: f64,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
 // ── Scenario project record ─────────────────────────────────────────────
 
 /// The scenario project record — Chermack's unit of assessment.
@@ -615,6 +659,18 @@ pub(crate) struct ScenarioProject {
     /// restarts. Absent on records written before this field existed.
     #[serde(default)]
     pub last_tree_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Optional linked kata-kanban board id for worklist reconciliation.
+    #[serde(default)]
+    pub linked_board_id: Option<String>,
+    /// Optional linked canonical goal id.
+    #[serde(default)]
+    pub linked_goal_id: Option<String>,
+    /// Lightweight early-warning signposts tracked on the Timeline view.
+    #[serde(default)]
+    pub indicators: Vec<EarlyWarningIndicator>,
+    /// Timestamped probability update history for the Timeline history rail.
+    #[serde(default)]
+    pub update_history: Vec<BeliefUpdateEntry>,
     pub created_at: NaiveDate,
     pub updated_at: NaiveDate,
 }

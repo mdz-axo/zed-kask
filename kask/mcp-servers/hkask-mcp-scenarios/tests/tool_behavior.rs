@@ -17,11 +17,13 @@ use hkask_mcp_scenarios::equity_forecast::{
 use hkask_mcp_scenarios::requests::{
     AssessRequest, BrainstormRequest, BuildEventsRequest, CalibrateRequest, CalibrationRequest,
     CrossValidateRequest, DeclareRequest, FrameDocumentRequest, FrameRequest, OutcomeEntry,
-    PosteriorEvidenceEntry, PosteriorsRequest, PropagateRequest, QuantifyRequest, ScoreRequest,
-    StatusRequest, SynthesizeRequest, TriageRequest, UpdateRequest,
+    PosteriorEvidenceEntry, PosteriorsRequest, ProjectGetRequest, ProjectListRequest,
+    ProjectUpdateRequest, PropagateRequest, QuantifyRequest, ScenarioForecastListRequest,
+    ScoreRequest, StatusRequest, SynthesizeRequest, TriageRequest, UpdateRequest,
 };
 use hkask_mcp_scenarios::types::{
-    EventDependency, Perspective, ScenarioEvent, ScenarioType, SubQuestion, TimeHorizon,
+    EarlyWarningIndicator, EventDependency, IndicatorStatus, Perspective, ScenarioEvent,
+    ScenarioType, SubQuestion, TimeHorizon,
 };
 use hkask_mcp_scenarios::{ForecastStore, JournalStore, ProjectStore, ScenariosServer};
 use hkask_mcp_test_support::{invoke_tool, parse_envelope};
@@ -931,6 +933,7 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
             PosteriorsRequest {
                 events: vec![root.clone(), child.clone()],
                 evidence,
+                persist: None,
             }
         );
         let a = parsed["nodes"]
@@ -961,6 +964,7 @@ async fn scenario_recompute_posteriors_surfaces_impossible_evidence() {
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
+            persist: None,
         }))
         .await
         .expect_err("zero-support observations cannot become probabilities");
@@ -1000,6 +1004,7 @@ async fn scenario_recompute_posteriors_updates_ancestors_on_leaf_evidence() {
                 occurred: None,
                 likelihood_ratio: None,
             }],
+            persist: None,
         }
     );
     assert_eq!(
@@ -1062,6 +1067,7 @@ async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
+            persist: None,
         }
     );
     assert_eq!(
@@ -2241,6 +2247,7 @@ async fn scenario_recompute_posteriors_clamps_on_observed_outcome() {
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
+            persist: None,
         }
     );
     assert_eq!(parsed["nodes"][0]["prior_marginal"], 0.5);
@@ -2260,6 +2267,7 @@ async fn scenario_recompute_posteriors_rejects_malformed_evidence() {
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
+            persist: None,
         }))
         .await;
     assert!(
@@ -2465,4 +2473,134 @@ async fn scenario_risk_measure_weights_the_branches() {
     );
     assert!(parsed["risk_measure"]["sigma_scenario"].as_f64().is_some());
     assert!(parsed["fused_volatility"].as_f64().is_some());
+}
+
+#[tokio::test]
+async fn slice1_project_list_get_update_forecast_list_and_history() {
+    let server = make_server();
+
+    // Empty list starts with changes == 0.
+    let initial = invoke_tool!(server, scenario_project_list, ProjectListRequest {});
+    assert_eq!(initial["count"], 0);
+    assert_eq!(initial["changes"], 0);
+
+    // Frame a project -> bumps changes.
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: None,
+            answers: serde_json::json!({
+                "focal_question": "Will ACME ship v2 by Q4?",
+                "decision_at_stake": "Expand manufacturing capacity",
+                "time_horizon": "tactical",
+                "action_deadline": "2027-06-01"
+            })
+            .into(),
+        }
+    );
+
+    // Quantify an event tree for ACME -> bumps changes again.
+    let mut e1 = independent_event("e1", "Supplier ready", 0.6);
+    e1.subject = "ACME".into();
+    let mut e2 = independent_event("e2", "v2 ships on time", 0.5);
+    e2.subject = "ACME".into();
+    e2.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["e1".into()],
+        conditionals: vec![0.2, 0.8],
+    }];
+    let _ = invoke_tool!(
+        server,
+        scenario_quantify,
+        QuantifyRequest {
+            events: vec![e1.clone(), e2.clone()],
+        }
+    );
+
+    // Update linked board/goal + early-warning signposts.
+    let updated = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "ACME".into(),
+            linked_board_id: Some("board-acme".into()),
+            clear_linked_board: None,
+            linked_goal_id: Some("goal-acme".into()),
+            clear_linked_goal: None,
+            indicators: Some(vec![EarlyWarningIndicator {
+                id: "ind-1".into(),
+                label: "Lead time > 16 weeks".into(),
+                target_event_id: Some("e1".into()),
+                status: IndicatorStatus::Watching,
+                note: Some("Check monthly supplier report".into()),
+            }]),
+        }
+    );
+    assert_eq!(updated["persisted"], true);
+    assert_eq!(updated["linked_board_id"], "board-acme");
+    assert_eq!(updated["indicators"].as_array().unwrap().len(), 1);
+
+    // Persist a posterior recomputation -> appends update_history.
+    let recomputed = invoke_tool!(
+        server,
+        scenario_recompute_posteriors,
+        PosteriorsRequest {
+            events: vec![e1, e2],
+            evidence: vec![PosteriorEvidenceEntry {
+                event_id: "e1".into(),
+                observed_probability: Some(0.9),
+                occurred: None,
+                likelihood_ratio: None,
+            }],
+            persist: Some(true),
+        }
+    );
+    assert_eq!(recomputed["persisted"], true);
+
+    // Project list reflects ACME with summary fields and non-zero changes.
+    let listed = invoke_tool!(server, scenario_project_list, ProjectListRequest {});
+    assert_eq!(listed["count"], 1);
+    assert!(listed["changes"].as_u64().unwrap() >= 4);
+    assert_eq!(listed["projects"][0]["project_id"], "ACME");
+    assert_eq!(listed["projects"][0]["linked_board_id"], "board-acme");
+    assert_eq!(listed["projects"][0]["indicator_count"], 1);
+    assert_eq!(listed["projects"][0]["event_count"], 2);
+
+    // Project get returns framing, full tree, signposts, and update_history.
+    let detail = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "ACME".into(),
+        }
+    );
+    assert_eq!(detail["project_id"], "ACME");
+    assert_eq!(
+        detail["framing_document"]["focal_question"],
+        "Will ACME ship v2 by Q4?"
+    );
+    assert_eq!(detail["last_tree"]["event_count"], 2);
+    assert!(!detail["update_history"].as_array().unwrap().is_empty());
+
+    // Unknown project returns not_found.
+    let missing = server
+        .scenario_project_get(Parameters(ProjectGetRequest {
+            project_id: "NO-SUCH-PROJECT".into(),
+        }))
+        .await
+        .expect_err("unknown project should fail");
+    assert!(matches!(missing.kind, hkask_types::McpErrorKind::NotFound));
+
+    // Forecast list filters by project_id cleanly.
+    let flist = invoke_tool!(
+        server,
+        scenario_forecast_list,
+        ScenarioForecastListRequest {
+            subject: None,
+            project_id: Some("ACME".into()),
+            include_resolved: Some(true),
+        }
+    );
+    assert_eq!(flist["total"], 0);
 }

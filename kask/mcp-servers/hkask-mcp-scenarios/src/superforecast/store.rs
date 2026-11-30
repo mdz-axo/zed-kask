@@ -61,6 +61,8 @@ pub struct JournalStore<T> {
     /// The journal ends in a line with no newline (an append cut short).
     /// The next write compacts first, so nothing is appended after it.
     journal_has_tail: bool,
+    /// Monotonic counter incremented on every admitted batch mutation.
+    changes: u64,
 }
 
 impl<T> Default for JournalStore<T> {
@@ -73,6 +75,7 @@ impl<T> Default for JournalStore<T> {
             clock: chrono::Utc::now,
             load_error: None,
             journal_has_tail: false,
+            changes: 0,
         }
     }
 }
@@ -82,6 +85,11 @@ impl<T> JournalStore<T> {
     /// set the in-memory records are incomplete and every write is refused.
     pub fn load_error(&self) -> Option<&str> {
         self.load_error.as_deref()
+    }
+
+    /// Monotonic count of admitted mutations in this process.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 }
 
@@ -216,6 +224,7 @@ impl<T: for<'de> serde::Deserialize<'de> + serde::Serialize> JournalStore<T> {
         self.save_entries(&records)?;
         self.journal_count += records.len();
         self.records.extend(records);
+        self.changes = self.changes.saturating_add(1);
         if self.journal_count >= JOURNAL_COMPACT_THRESHOLD {
             self.compact()?;
         }
@@ -311,6 +320,7 @@ mod forecast_accessors {
                 clock: self.clock,
                 load_error: None,
                 journal_has_tail: false,
+                changes: self.changes,
             }
         }
     }

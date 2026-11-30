@@ -29,7 +29,7 @@ pub mod layout;
 pub mod propagate;
 pub mod view;
 
-pub use view::GraphWidget;
+pub use view::{CommitEvidenceCallback, EvidenceCommitItem, GraphWidget};
 
 #[cfg(test)]
 mod tests {
@@ -57,5 +57,44 @@ mod tests {
 
         // Plain text is not JSON → parse fails → renderer returns None.
         assert!(block::parse_graph_body("not json").is_err());
+    }
+
+    #[test]
+    fn delta_label_shows_before_and_after_when_shifted() {
+        assert_eq!(
+            view::format_node_delta_label("Supplier", Some(0.4), Some(0.62), true),
+            "Supplier  40% → 62% (+22%)"
+        );
+        assert_eq!(
+            view::format_node_delta_label("Supplier", Some(0.4), Some(0.4), true),
+            "Supplier  40%"
+        );
+        assert_eq!(
+            view::format_node_delta_label("Supplier", Some(0.4), Some(0.62), false),
+            "Supplier  62%"
+        );
+    }
+
+    #[test]
+    fn conditional_rules_render_plain_english_if_then_rows() {
+        let body = block::parse_graph_body(
+            r#"{
+                "viz":"event_tree",
+                "nodes":[
+                    {"id":"e1","name":"Supplier ready","marginal_probability":0.6},
+                    {"id":"e2","name":"Ships on time","marginal_probability":0.56,"depends_on":[{"parent_event_ids":["e1"],"conditionals":[0.2,0.8]}]}
+                ]
+            }"#,
+        )
+        .expect("valid graph");
+        let rules = view::format_conditional_rules(&body, 1);
+        assert_eq!(
+            rules,
+            vec![
+                "If Supplier ready does not happen → 20%".to_string(),
+                "If Supplier ready happens → 80%".to_string(),
+            ]
+        );
+        assert!(view::format_conditional_rules(&body, 0).is_empty());
     }
 }

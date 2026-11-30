@@ -17163,6 +17163,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "scenarios_panel"
+version = "0.42.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "editor",
+ "fs",
+ "fuzzy",
+ "gpui",
+ "gpui_util",
+ "hkask-graph-widget",
+ "hkask-ipc-wire",
+ "hkask-mcp-scenarios",
+ "hkask-panel-ui",
+ "hkask-steer",
+ "hkask-tool-invoker",
+ "hkask-types",
+ "picker",
+ "project",
+ "serde",
+ "serde_json",
+ "theme",
+ "ui",
+ "uuid",
+ "workspace",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23758,6 +23786,7 @@ dependencies = [
  "rope",
  "sandbox",
  "sandbox_linux",
+ "scenarios_panel",
  "search",
  "semver",
  "serde",

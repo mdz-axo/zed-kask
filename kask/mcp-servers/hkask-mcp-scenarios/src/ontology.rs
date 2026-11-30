@@ -81,8 +81,15 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         // question admissibility (Tetlock Commandment 1).
         "scenario_triage" => Some(STEP_VERIFICATION),
         // Reads: status, the calibration curve, the forecast list, and
-        // calibration lookup observe prior executions.
-        "scenario_status" | "scenario_calibration" | "forecast_list" => Some(PROCEDURE_EXECUTION),
+        // project/forecast listings observe prior executions.
+        "scenario_status"
+        | "scenario_calibration"
+        | "forecast_list"
+        | "scenario_project_list"
+        | "scenario_project_get"
+        | "scenario_forecast_list" => Some(PROCEDURE_EXECUTION),
+        // Project metadata updates (links, early-warning signposts).
+        "scenario_project_update" => Some(STEP_EXECUTION),
         // Forecast loop writes: persisting a target and recording a
         // resolution execute the Brier-scoring loop's steps.
         "forecast_persist" | "forecast_record" => Some(STEP_EXECUTION),
@@ -104,10 +111,14 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
 /// stored records — reports.
 pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
-        // Reads: status, calibration curve, forecast list, rationale score — reports.
-        "scenario_status" | "scenario_calibration" | "forecast_list" | "market_score_rationale" => {
-            Some(REPORT)
-        }
+        // Reads: status, calibration curve, forecast/project lists, rationale score — reports.
+        "scenario_status"
+        | "scenario_calibration"
+        | "forecast_list"
+        | "scenario_project_list"
+        | "scenario_project_get"
+        | "scenario_forecast_list"
+        | "market_score_rationale" => Some(REPORT),
         // Writes and computations: framing, brainstorming, building,
         // bridging, quantification, calibration, cross-validation,
         // synthesis, propagation, posteriors, risk measure, scoring,
@@ -132,6 +143,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "forecast_persist"
         | "forecast_record"
         | "scenario_update"
+        | "scenario_project_update"
         | "mcda_weight_score" => Some(DATASET),
         _ => None,
     }

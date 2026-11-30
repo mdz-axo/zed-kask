@@ -23,6 +23,9 @@ pub struct ProjectStore {
     snapshot_path: Option<PathBuf>,
     /// Set when the snapshot exists and did not load.
     load_error: Option<String>,
+    /// Monotonic counter incremented on every persisted mutation so panels can
+    /// skip redundant detail fetches when nothing has changed.
+    changes: u64,
 }
 
 impl ProjectStore {
@@ -33,6 +36,7 @@ impl ProjectStore {
             projects: HashMap::new(),
             snapshot_path,
             load_error: None,
+            changes: 0,
         };
         store.load();
         store
@@ -67,6 +71,16 @@ impl ProjectStore {
         self.load_error.as_deref()
     }
 
+    /// Monotonic count of persisted project mutations in this process.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// Iterate over all loaded projects.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &ScenarioProject> {
+        self.projects.values()
+    }
+
     /// Look up a project by id.
     pub(crate) fn get(&self, project_id: &str) -> Option<&ScenarioProject> {
         self.projects.get(project_id)
@@ -78,7 +92,9 @@ impl ProjectStore {
             return Err(unloaded_error(reason));
         }
         self.projects.insert(project.project_id.clone(), project);
-        self.persist()
+        self.persist()?;
+        self.changes = self.changes.saturating_add(1);
+        Ok(())
     }
 
     /// The most recently stored tree across all projects: the tree

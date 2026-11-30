@@ -158,6 +158,7 @@ mod tests {
                 viz: Some("event_tree".into()),
                 subject: None,
                 joint_probability: None,
+                approximation_note: None,
                 nodes,
             },
             topo,
@@ -315,6 +316,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes,
         };
         assert!(is_polytree(&body));
@@ -332,6 +334,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes,
         };
         assert!(is_polytree(&body));
@@ -350,6 +353,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes,
         };
         assert!(!is_polytree(&body));
@@ -380,6 +384,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes: vec![a, b, c],
         };
         let topo = vec![0, 1, 2];
@@ -453,6 +458,7 @@ mod tests {
             viz: Some("event_tree".into()),
             subject: None,
             joint_probability: None,
+            approximation_note: None,
             nodes: vec![a, b, c],
         };
         let topo = vec![0, 1, 2];

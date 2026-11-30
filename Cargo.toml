@@ -307,6 +307,7 @@ members = [
 
     "crates/media_panel",
     "crates/nostr_panel",
+    "crates/scenarios_panel",
     "crates/hkask-scenarios-widget",
     "crates/hkask-media-widget",
     "crates/hkask-media-benchmarks",
@@ -404,6 +405,7 @@ hkask_steer = { path = "crates/hkask-steer", package = "hkask-steer" }
 
 media_panel = { path = "crates/media_panel" }
 nostr_panel = { path = "crates/nostr_panel" }
+scenarios_panel = { path = "crates/scenarios_panel" }
 hkask_scenarios_widget = { path = "crates/hkask-scenarios-widget", package = "hkask-scenarios-widget" }
 hkask_media_widget = { path = "crates/hkask-media-widget", package = "hkask-media-widget" }
 diagnostics = { path = "crates/diagnostics" }

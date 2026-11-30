@@ -2,7 +2,7 @@ use hkask_types::AnyJsonValue;
 use schemars::{JsonSchema, json_schema};
 use serde::Deserialize;
 
-use crate::types::{Perspective, ScenarioEvent, SubQuestion};
+use crate::types::{EarlyWarningIndicator, Perspective, ScenarioEvent, SubQuestion};
 
 // ── Closed vocabularies ─────────────────────────────────────────────────────
 // One list per vocabulary: the schema enumerates it and the refusal names it.
@@ -170,6 +170,10 @@ pub struct PosteriorsRequest {
     /// Evidence to apply before recomputation. Each entry attaches to one
     /// event and must set exactly one of its three fields.
     pub evidence: Vec<PosteriorEvidenceEntry>,
+    /// When true, persist the recomputed tree and append timestamped
+    /// belief-update entries to the project record (default false — compute only).
+    #[serde(default)]
+    pub persist: Option<bool>,
 }
 
 /// One evidence entry for `scenario_recompute_posteriors`.
@@ -353,3 +357,55 @@ pub struct AssessRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StatusRequest {}
+
+/// Empty request for scenario_project_list (no parameters needed).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectListRequest {}
+
+/// Request for `scenario_project_get`: inspect one scenario project in full.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectGetRequest {
+    /// Project identifier (created by `scenario_frame_document` or `scenario_quantify`).
+    pub project_id: String,
+}
+
+/// Request for `scenario_forecast_list`: list stored scenario forecasts.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioForecastListRequest {
+    /// Optional subject filter (exact match). Mutually exclusive with `project_id`.
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Optional project_id filter (resolves to the project's subject).
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// Include already-resolved forecasts (default true).
+    #[serde(default)]
+    pub include_resolved: Option<bool>,
+}
+
+/// Request for `scenario_project_update`: update links and early-warning signposts
+/// on an existing scenario project.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectUpdateRequest {
+    /// Project identifier (must already exist).
+    pub project_id: String,
+    /// Set the linked kata-kanban board id.
+    #[serde(default)]
+    pub linked_board_id: Option<String>,
+    /// Clear the linked kata-kanban board id when true.
+    #[serde(default)]
+    pub clear_linked_board: Option<bool>,
+    /// Set the linked canonical goal id.
+    #[serde(default)]
+    pub linked_goal_id: Option<String>,
+    /// Clear the linked canonical goal id when true.
+    #[serde(default)]
+    pub clear_linked_goal: Option<bool>,
+    /// Replace the project's early-warning signpost watchlist when supplied.
+    #[serde(default)]
+    pub indicators: Option<Vec<EarlyWarningIndicator>>,
+}

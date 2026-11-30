@@ -54,6 +54,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
         MenuItem::action("Kanban Board", kanban_panel::Toggle),
         MenuItem::action("Media Curation", media_panel::Toggle),
         MenuItem::action("Nostr", nostr_panel::Toggle),
+        MenuItem::action("Scenarios", scenarios_panel::Toggle),
         MenuItem::separator(),
         MenuItem::action("Diagnostics", diagnostics::Deploy),
         MenuItem::separator(),

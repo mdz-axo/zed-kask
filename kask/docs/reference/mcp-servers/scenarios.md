@@ -1,7 +1,7 @@
 ---
 title: "Scenarios MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-11-28
+last_updated: 2026-11-29
 version: "0.46.0"
 status: "Active"
 domain: "Composition"
@@ -11,10 +11,10 @@ mds_categories: [composition, lifecycle]
 # Scenarios MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-scenarios`
-**Tools:** 24 — `scenario_frame`, `scenario_frame_document`, `scenario_brainstorm`, `scenario_build`, `scenario_quantify`, `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_calibrate`, `scenario_update`, `scenario_synthesize`, `scenario_cross_validate`, `scenario_declare`, `scenario_score`, `scenario_calibration`, `scenario_assess`, `scenario_triage`, `scenario_status`, `scenario_from_markets_set`, `forecast_persist`, `forecast_record`, `forecast_list`, `scenario_risk_measure`, `market_score_rationale`, `mcda_weight_score`. The direct market-record bridge is `scenario_from_markets_set`; a single record is passed as a set of one. The four forecast tools were ported from the retired companies server (2026-10-18), and the two decision-model scoring tools (`market_score_rationale`, `mcda_weight_score`) were re-homed from the retired prediction-markets server (2026-11-28, Option B).
+**Tools:** 28 — `scenario_frame`, `scenario_frame_document`, `scenario_brainstorm`, `scenario_build`, `scenario_quantify`, `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_calibrate`, `scenario_update`, `scenario_synthesize`, `scenario_cross_validate`, `scenario_declare`, `scenario_score`, `scenario_calibration`, `scenario_assess`, `scenario_triage`, `scenario_status`, `scenario_project_list`, `scenario_project_get`, `scenario_forecast_list`, `scenario_project_update`, `scenario_from_markets_set`, `forecast_persist`, `forecast_record`, `forecast_list`, `scenario_risk_measure`, `market_score_rationale`, `mcda_weight_score`. The direct market-record bridge is `scenario_from_markets_set`; a single record is passed as a set of one. The four forecast tools were ported from the retired companies server (2026-10-18), the two decision-model scoring tools (`market_score_rationale`, `mcda_weight_score`) were re-homed from the retired prediction-markets server (2026-11-28, Option B), and the four project/forecast read-and-sync tools (`scenario_project_list`, `scenario_project_get`, `scenario_forecast_list`, `scenario_project_update`) were added for `scenarios_panel` (2026-11-29).
 **Auto-start:** Yes by default with the full built-in set; operators can disable the fleet or this server through `kask.mcp` (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:256-270@BUILT_IN_MCP_SERVERS`).
 
-Tool count is pinned against the live `combined_router()` by `tool_surface_is_exactly_24_registered_tools` (the `mod tests` pin in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:1780`).
+Tool count is pinned against the live `combined_router()` by `tool_surface_is_exactly_28_registered_tools` (the `mod tests` pin in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:2277`).
 
 ## Pipeline Architecture (DIAG-RF-005)
 
@@ -152,7 +152,7 @@ full derivation is in git history — see the Redesign record):
 |------|-------------|------------|
 | `scenario_quantify` | Quantify an event tree: topological sort, marginal probabilities via conditional propagation under parent independence, joint probability, per-event certainty distance, sensitivity ranking; rejects cycles, blank or repeated event ids, missing parents and more than 20 parents in one group. `approximation_note` is set when an event's parents share an ancestor. Stores the tree in the project record. | `events` JSON |
 | `scenario_propagate` | Update one root event's prior and propagate through the tree: descendant marginals and joint probability recomputed; returns the updated tree plus a per-node before/after propagation journal (tâtonnement record). An event with parents has no prior and is refused. CPTs untouched. | `events`, `event_id`, `new_prior` |
-| `scenario_recompute_posteriors` | Condition binary polytrees using edge-excluding factor messages in the shared `hkask_forecast::posterior` engine; the graph widget uses the same implementation. Boolean observations and likelihood ratios are applied once. Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible, numerically unresolved or unsatisfied evidence returns an error, never an estimate. Multiply-connected DAGs retain the forward-only path with an explicit limitation note. | `events`, `evidence` (one of `observed_probability` / `occurred` / `likelihood_ratio` per entry; at most one entry per event) |
+| `scenario_recompute_posteriors` | Condition binary polytrees using edge-excluding factor messages in the shared `hkask_forecast::posterior` engine; the graph widget uses the same implementation. Boolean observations and likelihood ratios are applied once. Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible, numerically unresolved or unsatisfied evidence returns an error, never an estimate. Multiply-connected DAGs retain the forward-only path with an explicit limitation note. When `persist: true`, updates the project's `last_tree` and appends timestamped `update_history` entries. | `events`, `evidence` (one of `observed_probability` / `occurred` / `likelihood_ratio` per entry; at most one entry per event), optional `persist` |
 | `scenario_calibrate` | Fermi decomposition → outside view → inside view, without automatic historical-bias adjustment; returns the estimate, a confidence and the certainty tier. The outside view needs `base_rate` in [0, 1] and `reference_count` together. | Fermi sub-questions, `base_rate` + `reference_count` |
 | `scenario_update` | Bayesian update: P(H\|E) = P(E\|H) × P(H) / P(E), exact and unclamped; inputs with P(E\|H) × P(H) > P(E) are refused. Returns posterior and update magnitude; stores nothing. | `prior_probability`, `evidence_likelihood`, `evidence_base_rate` |
 
@@ -178,11 +178,15 @@ full derivation is in git history — see the Redesign record):
 | `scenario_assess` | Chermack Phase-5 project assessment anchored on the project record: Preparation from the framing document, event/dependency counts from the stored tree, calibration scoped to the project's subject; caller metrics override the derived values and are range-checked. Unknown project id → not found. Reads only. | `project_id` + optional overrides |
 | `scenario_triage` | Triage a forecasting question (Tetlock Commandment 1): clarity, data availability, resolution criteria → well_specified / goldilocks / needs_refinement. | `question` |
 
-### Independent (1)
+### Project & state queries (5)
 
 | Tool | Description | Key params |
 |------|-------------|------------|
-| `scenario_status` | Current server state: forecast counts, calibration summary, the 20 most recently declared forecasts, the most recently stored event tree (read from the project store), and `store_errors` naming any store file that did not load. | — |
+| `scenario_status` | Current server state: forecast counts, calibration summary, the 20 most recently declared forecasts, the most recently stored event tree (read from the project store), monotonic `changes` counter, and `store_errors` naming any store file that did not load. | — |
+| `scenario_project_list` | List all persisted scenario projects sorted newest-updated first (focal question, horizon, event/forecast/overdue counts, linked board/goal IDs, indicator count) with a monotonic `changes` counter for panel delta polling and `store_errors`. | — |
+| `scenario_project_get` | Return one project's full state: `framing_document`, `last_tree` (full events, conditionals, deadlines, marginals, `approximation_note`), `linked_board_id`, `linked_goal_id`, `indicators`, `update_history`, project-scoped `forecasts`, subject-scoped `calibration`, and `changes`. Unknown `project_id` returns `not_found`. | `project_id` |
+| `scenario_forecast_list` | List stored scenario forecasts with exact `resolution_at` UTC cutoffs, `declared_at` timestamps, outcomes, and `is_overdue` flags, optionally filtered by `subject` or `project_id` and `include_resolved`. | optional `subject` or `project_id`, optional `include_resolved` |
+| `scenario_project_update` | Update an existing project's `linked_board_id`, `linked_goal_id`, and/or early-warning signpost watchlist (`indicators`: `watching` / `triggered` / `retired`). Validates non-empty unique indicator IDs and refuses unknown `project_id` as `not_found`. | `project_id`, optional link fields, optional `indicators` |
 
 ## Key paths
 
