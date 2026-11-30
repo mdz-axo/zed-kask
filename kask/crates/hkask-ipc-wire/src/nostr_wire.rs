@@ -577,6 +577,56 @@ pub struct NostrAccountResponseWire {
     pub seed_relays: Vec<NostrAccountSeedRelayWire>,
 }
 
+/// Minimal published-event projection inside a Nostr publish response.
+///
+/// Live server output emits a full [`WireEvent`] under `"published"`; serde
+/// ignores the superset fields while partial fixtures with only `"id"` still
+/// deserialize cleanly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrPublishedEventRefWire {
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// One per-relay delivery outcome emitted by `hkask-mcp-nostr-client`'s
+/// `Session::send`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrPublishRelayOutcomeWire {
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub ok_message: Option<String>,
+}
+
+/// Read-back verification summary inside a Nostr publish response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrPublishReadBackWire {
+    #[serde(default)]
+    pub found: bool,
+    #[serde(default)]
+    pub served_by: Vec<String>,
+    #[serde(default)]
+    pub meaning: Option<String>,
+}
+
+/// Shared response DTO for Nostr publish tools (`nostr_publish_note`,
+/// `nostr_publish_reply`, `nostr_publish_reaction`, `nostr_publish_list`, etc.).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrPublishResponseWire {
+    #[serde(default)]
+    pub published: Option<NostrPublishedEventRefWire>,
+    #[serde(default)]
+    pub relays: Option<Vec<NostrPublishRelayOutcomeWire>>,
+    #[serde(default)]
+    pub read_back: Option<NostrPublishReadBackWire>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

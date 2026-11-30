@@ -6,7 +6,10 @@
 //! the inference IPC wire (`kask_bridge/src/nostr_signing.rs`) for operator
 //! approval before touching the keychain.
 
-use hkask_ipc_wire::nostr_wire::{MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS, WireEvent};
+use hkask_ipc_wire::nostr_wire::{
+    MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS, NostrPublishResponseWire, WireEvent,
+};
+use hkask_ipc_wire::wallet_wire::WalletStatusResponseWire;
 use serde_json::Value;
 
 /// The MCP tool on `hkask-mcp-nostr-client` that publishes a `kind: 1` note
@@ -420,30 +423,17 @@ pub(crate) fn parse_wallet_status(raw_json: &str) -> Result<WalletStatusSummary,
         return Err(sanitize_untrusted_text(err));
     }
     let root = value.get("content").unwrap_or(&value);
-    let network = root
-        .get("network")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
-    let nwc_configured = root
-        .get("nwc_label")
-        .and_then(Value::as_str)
+    let wire: WalletStatusResponseWire = serde_json::from_value(root.clone())
+        .map_err(|err| format!("wallet_status did not match wire schema: {err}"))?;
+    let network = wire.network.unwrap_or_else(|| "unknown".to_string());
+    let nwc_configured = wire
+        .nwc_label
+        .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
-    let allowed_mints: Vec<String> = root
-        .get("allowed_mints")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let default_mint = root
-        .get("default_mint")
-        .and_then(Value::as_str)
+    let allowed_mints = wire.allowed_mints;
+    let default_mint = wire
+        .default_mint
         .filter(|s| !s.trim().is_empty())
-        .map(str::to_string)
         .or_else(|| allowed_mints.first().cloned());
     let active_rail = if nwc_configured {
         "nwc".to_string()
@@ -452,16 +442,12 @@ pub(crate) fn parse_wallet_status(raw_json: &str) -> Result<WalletStatusSummary,
     } else {
         return Err("No NWC or Cashu mint rail is configured in wallet settings.".to_string());
     };
-    let per_tx_cap_sats = root
-        .get("per_tx_cap_sats")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            root.pointer("/spending_caps/per_tx_sats")
-                .and_then(Value::as_u64)
-        });
-    let p2pk_xonly_pubkey = root
-        .get("p2pk_xonly_pubkey")
-        .and_then(Value::as_str)
+    let per_tx_cap_sats = wire
+        .per_tx_cap_sats
+        .or_else(|| wire.spending_caps.and_then(|caps| caps.per_tx_sats));
+    let p2pk_xonly_pubkey = wire
+        .p2pk_xonly_pubkey
+        .as_deref()
         .map(str::trim)
         .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
         .map(|s| s.to_ascii_lowercase());
@@ -618,39 +604,35 @@ pub(crate) fn validate_draft_with_media(
 
 /// Parse `nostr_publish_note`'s JSON response into a typed `PublishOutcome`.
 pub(crate) fn parse_publish_receipt(raw_json: &str) -> Result<PublishOutcome, String> {
-    let value: Value = serde_json::from_str(raw_json)
+    let wire: NostrPublishResponseWire = serde_json::from_str(raw_json)
         .map_err(|err| format!("publish response was not valid JSON: {err}"))?;
-    let event_id = value
-        .pointer("/published/id")
-        .and_then(Value::as_str)
-        .map(sanitize_untrusted_text);
-    let read_back_found = value
-        .pointer("/read_back/found")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let event_id = wire
+        .published
+        .and_then(|published| published.id)
+        .map(|id| sanitize_untrusted_text(&id));
+    let read_back_found = wire.read_back.is_some_and(|read_back| read_back.found);
 
-    let relays = value
-        .get("relays")
-        .and_then(Value::as_array)
+    let relays = wire
+        .relays
         .ok_or_else(|| "publish response did not include per-relay outcomes".to_string())?;
 
     let mut accepted = Vec::new();
     let mut failed = Vec::new();
     for entry in relays {
         let address = entry
-            .get("address")
-            .and_then(Value::as_str)
+            .address
+            .as_deref()
             .map(sanitize_untrusted_text)
             .unwrap_or_else(|| "<unknown relay>".to_string());
         let state = entry
-            .get("state")
-            .and_then(Value::as_str)
+            .state
+            .as_deref()
             .map(sanitize_untrusted_text)
             .unwrap_or_else(|| "unknown".to_string());
         let reason = entry
-            .get("reason")
-            .and_then(Value::as_str)
-            .or_else(|| entry.get("ok_message").and_then(Value::as_str))
+            .reason
+            .as_deref()
+            .or(entry.ok_message.as_deref())
             .filter(|s| !s.trim().is_empty())
             .map(sanitize_untrusted_text);
         let outcome = RelayOutcome {

@@ -54,6 +54,20 @@ async fn wallet_status_and_balance_and_transactions_return_annotated_json() {
     assert_eq!(status["mainnet_enabled"], false);
     assert_eq!(status["db_unlocked"], true);
 
+    // Live-output schema pin: `wallet_status` payload deserializes cleanly
+    // into the shared `WalletStatusResponseWire` DTO used by `nostr_panel`.
+    let wire: hkask_ipc_wire::wallet_wire::WalletStatusResponseWire =
+        serde_json::from_value(status.clone())
+            .expect("live wallet_status output must match WalletStatusResponseWire");
+    assert_eq!(wire.network.as_deref(), Some("regtest"));
+    assert_eq!(wire.mainnet_enabled, Some(false));
+    assert_eq!(wire.db_unlocked, Some(true));
+    assert_eq!(wire.per_tx_cap_sats, Some(10_000));
+    assert_eq!(wire.daily_cap_sats, Some(50_000));
+    assert_eq!(wire.max_fee_sats, Some(100));
+    assert_eq!(wire.pending_reconciliation_count, Some(0));
+    assert!(wire.p2pk_xonly_pubkey.is_some());
+
     let bal_json = server
         .wallet_balance(Parameters(WalletBalanceParams {}))
         .await

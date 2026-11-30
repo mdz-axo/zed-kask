@@ -149,6 +149,49 @@ pub enum WalletNwcResultWire {
     },
 }
 
+/// Optional nested spending-cap summary accepted as a fallback inside
+/// `wallet_status` payloads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalletSpendingCapsWire {
+    #[serde(default)]
+    pub per_tx_sats: Option<u64>,
+}
+
+/// Shared response DTO for `wallet_status`.
+///
+/// Mirrors `hkask_mcp_wallet::engine::StatusReport` (all fields optional or
+/// defaulted so partial fixtures deserialize cleanly while live server output
+/// is pinned by `hkask-mcp-wallet`'s schema pin test).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalletStatusResponseWire {
+    #[serde(default)]
+    pub network: Option<String>,
+    #[serde(default)]
+    pub mainnet_enabled: Option<bool>,
+    #[serde(default)]
+    pub db_unlocked: Option<bool>,
+    #[serde(default)]
+    pub per_tx_cap_sats: Option<u64>,
+    #[serde(default)]
+    pub daily_cap_sats: Option<u64>,
+    #[serde(default)]
+    pub max_fee_sats: Option<u64>,
+    #[serde(default)]
+    pub spending_caps: Option<WalletSpendingCapsWire>,
+    #[serde(default)]
+    pub allowed_mints: Vec<String>,
+    #[serde(default)]
+    pub default_mint: Option<String>,
+    #[serde(default)]
+    pub nwc_label: Option<String>,
+    #[serde(default)]
+    pub pending_reconciliation_count: Option<u64>,
+    #[serde(default)]
+    pub p2pk_pubkey: Option<String>,
+    #[serde(default)]
+    pub p2pk_xonly_pubkey: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

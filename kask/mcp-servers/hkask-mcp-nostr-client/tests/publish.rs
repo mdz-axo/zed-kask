@@ -47,6 +47,36 @@ async fn a_session_publishes_reports_each_relay_and_reads_the_event_back() {
     assert_eq!(reading.events.len(), 1, "the read-back finds it by id");
     assert_eq!(reading.events[0].0.id, published.id);
     assert_eq!(reading.events[0].1, [seed.url().to_string()]);
+
+    // Live-output schema pin: `Session::send` reports + publish envelope
+    // deserialize cleanly into the shared `NostrPublishResponseWire` DTO.
+    let wire_relays: Vec<hkask_ipc_wire::nostr_wire::NostrPublishRelayOutcomeWire> =
+        serde_json::from_value(serde_json::Value::Array(reports.clone()))
+            .expect("live Session::send reports match NostrPublishRelayOutcomeWire");
+    assert_eq!(wire_relays.len(), 1);
+    assert_eq!(wire_relays[0].state.as_deref(), Some("accepted"));
+    assert_eq!(wire_relays[0].role.as_deref(), Some("seed"));
+
+    let envelope = serde_json::json!({
+        "published": hkask_ipc_wire::nostr_wire::WireEvent::bounded(
+            published.id.to_hex(),
+            published.pubkey.to_hex(),
+            published.created_at.as_secs(),
+            published.kind.as_u16(),
+            &published.content,
+            std::iter::empty::<&[String]>(),
+        ),
+        "relays": reports,
+        "read_back": { "found": true, "served_by": reading.events[0].1 },
+    });
+    let wire: hkask_ipc_wire::nostr_wire::NostrPublishResponseWire =
+        serde_json::from_value(envelope)
+            .expect("live publish response matches NostrPublishResponseWire");
+    assert_eq!(
+        wire.published.as_ref().and_then(|p| p.id.as_deref()),
+        Some(published.id.to_hex().as_str())
+    );
+    assert!(wire.read_back.as_ref().is_some_and(|rb| rb.found));
 }
 
 /// expect: a relay that refuses the event is reported in the relay's own
@@ -73,6 +103,17 @@ async fn a_refusing_relay_is_reported_in_its_own_words() {
 
     let reading = session.read(&[Filter::new().id(published.id)], 1).await;
     assert_eq!(reading.events.len(), 0, "nothing was stored");
+
+    let wire_relays: Vec<hkask_ipc_wire::nostr_wire::NostrPublishRelayOutcomeWire> =
+        serde_json::from_value(serde_json::Value::Array(reports))
+            .expect("refused Session::send report matches NostrPublishRelayOutcomeWire");
+    assert_eq!(wire_relays[0].state.as_deref(), Some("refused"));
+    assert!(
+        wire_relays[0]
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("blocked"))
+    );
 }
 
 /// Start a minimal loopback Blossom (`BUD-02` + `BUD-11`) HTTP server that
