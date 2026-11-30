@@ -2014,9 +2014,9 @@ fn annotation_listing_is_strict() {
     });
     let rows = parse_annotation_listing(&valid).expect("valid listing parses");
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].kind, "tag");
+    assert_eq!(rows[0].tag_type, "tag");
     assert_eq!(rows[0].value, "thesis");
-    assert_eq!(rows[1].kind, "note");
+    assert_eq!(rows[1].tag_type, "note");
     for invalid in [
         r#"{"annotations": [{}]}"#,
         r#"{"annotations": [{"id": ""}]}"#,

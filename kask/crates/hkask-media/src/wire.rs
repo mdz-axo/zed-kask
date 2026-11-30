@@ -109,9 +109,31 @@ pub const MEDIA_TOOL_NAMES: &[&str] = &[
     "youtube_search",
 ];
 
-/// Closed vocabularies for transcript annotation kind and locate basis.
+/// Closed vocabularies for transcript annotation kind, gallery annotation
+/// kind, locate basis, export format, and async research ops.
 pub const TRANSCRIPT_ANNOTATION_KINDS: [&str; 2] = ["highlight", "strike"];
+pub const GALLERY_ANNOTATION_KINDS: [&str; 2] = ["tag", "note"];
 pub const LOCATE_BASES: [&str; 2] = ["working", "source"];
+pub const TRANSCRIPT_EXPORT_FORMATS: [&str; 7] = [
+    "srt",
+    "highlights_csv",
+    "review_csv",
+    "corpus_text",
+    "webvtt",
+    "web_annotation",
+    "otio",
+];
+pub const RESEARCH_OPS: [&str; 5] = [
+    "transcribe",
+    "audio_trim",
+    "audio_concat",
+    "video_clip",
+    "video_concat",
+];
+
+fn string_enum(values: &[&str]) -> schemars::Schema {
+    schemars::json_schema!({"type": "string", "enum": values})
+}
 
 fn optional_string_enum(values: &[&str]) -> schemars::Schema {
     schemars::json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
@@ -123,8 +145,28 @@ fn optional_transcript_annotation_kind_schema(
     optional_string_enum(&TRANSCRIPT_ANNOTATION_KINDS)
 }
 
+fn gallery_annotation_kind_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    string_enum(&GALLERY_ANNOTATION_KINDS)
+}
+
 fn optional_locate_basis_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(&LOCATE_BASES)
+}
+
+fn export_format_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    string_enum(&TRANSCRIPT_EXPORT_FORMATS)
+}
+
+fn research_op_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    string_enum(&RESEARCH_OPS)
+}
+
+fn optional_job_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    optional_string_enum(&crate::jobs_contract::JOB_STATUSES)
+}
+
+fn default_asset_list_limit() -> usize {
+    100
 }
 
 /// Deserialize an `AnyJsonValue` from either a JSON-encoded string or an inline JSON value.
@@ -317,6 +359,258 @@ pub struct LayersStoreRequest {
     /// The layer's items, keyed in source-PTS seconds and validated against
     /// the ffprobe-anchored media duration.
     pub items: Vec<LayersStoreItemRequest>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryAnnotationCreateRequest {
+    pub gallery_asset_id: String,
+    /// One of: tag, note.
+    #[schemars(schema_with = "gallery_annotation_kind_schema")]
+    pub kind: String,
+    /// Manually supplied annotation text (possibly agent-mediated), not model-analysis output.
+    pub value: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryAnnotationListRequest {
+    pub gallery_asset_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryAnnotationUpdateRequest {
+    pub gallery_asset_id: String,
+    pub annotation_id: String,
+    pub value: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryAnnotationDeleteRequest {
+    pub gallery_asset_id: String,
+    pub annotation_id: String,
+}
+
+/// Request for `gallery_list_assets` — the panel/library data source.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryListAssetsRequest {
+    /// 0-based offset (matches gallery index semantics — index `offset + i`
+    /// in the result is the `image_index` other gallery tools accept).
+    #[serde(default)]
+    pub offset: usize,
+    /// Page size (1–500, default 100).
+    #[serde(default = "default_asset_list_limit")]
+    pub limit: usize,
+}
+
+/// Request to get complete details for a gallery asset — record, tags,
+/// lineage, and face associations in a single call.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryAssetDetailRequest {
+    /// Active asset position. Supply exactly one of image_index or image_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_index: Option<usize>,
+    /// Stable asset ID, including retained missing records in the active gallery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GalleryDeleteImageRequest {
+    /// Index of the gallery image to delete from the index (positional —
+    /// resolves against the active gallery). Supply exactly one of
+    /// image_index or image_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_index: Option<usize>,
+    /// Stable asset id — the identity that survives reordering, rescan, and
+    /// gallery switches. Preferred over the positional index for callers
+    /// holding a listing record (the panel's delete action).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
+    /// Whether to also delete the file on disk (default: false — only removes
+    /// the gallery index entry, leaving the file untouched). Requires destructive
+    /// gallery mode; read-only and copy-on-write modes preserve originals.
+    #[serde(default)]
+    pub delete_file: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductListTranscriptsRequest {
+    /// Filter by the transcribed media's path (the bundle's audio_path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<String>,
+    /// Filter by gallery asset ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery_asset_id: Option<String>,
+    /// Maximum transcripts to return (default 50, capped at 500).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductGetTranscriptRequest {
+    pub transcript_id: String,
+    /// Include stored layers in the response (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_layers: Option<bool>,
+    /// Include per-word timing arrays in `transcript` and `working_transcript`
+    /// (default true — required by the Media panel; pass `false` for a
+    /// lightweight text-only summary in chat).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_words: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductDeleteTranscriptRequest {
+    pub transcript_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductExportRequest {
+    pub transcript_id: String,
+    /// Export format: "srt" (captions from the word timings, cues split
+    /// at sentence punctuation), "highlights_csv" (every stored highlight
+    /// with time ranges), "review_csv" (paragraph blocks with their
+    /// speaker-confidence review flags), "corpus_text" (the rendered transcript for
+    /// corpus ingestion — repository-wide semantic search by composition),
+    /// "webvtt" (word-level karaoke captions beside SRT), "web_annotation"
+    /// (highlights as W3C Web Annotation JSON with position and quote
+    /// selectors), or "otio" (a composed reel serialized to
+    /// OpenTimelineIO).
+    #[schemars(schema_with = "export_format_schema")]
+    pub format: String,
+    /// The specific EDL layer to serialize for the "otio" format. When
+    /// omitted, the latest stored EDL layer is used. Ignored by the other
+    /// formats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductRenderEdlRequest {
+    pub transcript_id: String,
+    /// Render a specific EDL layer by ID; defaults to the latest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EductAnnotationDeleteRequest {
+    pub transcript_id: String,
+    pub annotation_id: String,
+}
+
+/// Request to submit a new async research media job.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobSubmitRequest {
+    /// The research operation: "transcribe", "audio_trim", "audio_concat",
+    /// "video_clip", or "video_concat".
+    #[schemars(schema_with = "research_op_schema")]
+    pub op: String,
+    /// JSON-serialized request for the selected research operation, with its source fields.
+    pub params: String,
+}
+
+/// Request to list research media jobs.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobListRequest {
+    /// Optional status filter: "queued", "running", "cancelling", "completed", "failed", or "cancelled".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "optional_job_status_schema")]
+    pub status: Option<String>,
+    /// Maximum number of jobs to return (default 20, maximum 256).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// Request to cancel a running job.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JobCancelRequest {
+    /// The job id to cancel.
+    pub job_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoClipRequest {
+    pub video_url: String,
+    pub start_sec: f32,
+    pub end_sec: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VideoConcatRequest {
+    pub video_urls: Vec<String>,
+}
+
+/// A bounded source-PTS time range for the vision/audio/transcript passes.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayersTimeRangeRequest {
+    /// Range start in source-PTS seconds (>= 0).
+    pub start_sec: f64,
+    /// Range end in source-PTS seconds; omitted means to the probed media
+    /// duration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_sec: Option<f64>,
+}
+
+/// Request to read a recording's visual transcript: every stored layer
+/// item as one time-ordered event list across layer kinds (S1).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayersTranscriptRequest {
+    /// Absolute local path (or URL) of the annotated media.
+    pub media_path: String,
+    /// Optional kind filter (same closed set as layers_store); omitted
+    /// reads every stored layer kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<MediaLayerKind>,
+    /// Optional source-PTS window; events overlapping the window are
+    /// returned (point-in-time items intersect it); omitted reads the
+    /// full recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_range: Option<LayersTimeRangeRequest>,
+    /// Maximum events returned (default 200, 1..=1000); a longer
+    /// transcript returns a resume cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// Event index to resume from (the resume cursor of a prior call).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_from: Option<u32>,
+}
+
+/// Request to render approved redaction decisions over one recording into
+/// a durable gallery asset (S3, tier 1 of the visual-event-tagging design
+/// §6). The layer id is REQUIRED — the render consumes an approved,
+/// researcher-authored decision layer, never free parameters (the hard
+/// human gate: no redaction renders without one).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayersRenderRedactionsRequest {
+    /// Absolute local path (or URL) of the source media. Never modified:
+    /// the render publishes a new gallery asset; layers are database rows.
+    pub media_path: String,
+    /// Layer ID of the researcher-authored redaction decision layer
+    /// (provenance model "user") whose approved items carry the redaction
+    /// vocabulary {op: redact, status: approved, effect: blur|pixelate|
+    /// black|delogo, target: {kind: box, box: {x,y,w,h} in 0..1}}.
+    pub layer_id: String,
 }
 
 /// Shared response DTO for `gallery_delete_image` acknowledgements.

@@ -33,10 +33,14 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "layers_transcript",
-            serde_json::json!({
-                "media_path": media_path,
-                "limit": hkask_media::media_limits::MAX_LAYERS_TRANSCRIPT_LIMIT,
-            }),
+            serde_json::to_value(hkask_media::wire::LayersTranscriptRequest {
+                media_path,
+                kind: None,
+                time_range: None,
+                limit: Some(hkask_media::media_limits::MAX_LAYERS_TRANSCRIPT_LIMIT),
+                resume_from: None,
+            })
+            .expect("LayersTranscriptRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -130,7 +134,12 @@ impl MediaViewer {
     /// word pane's click-to-seek discipline over the same bound player),
     /// build the span inside it, ignore clicks while the label editor is
     /// open.
-    pub(in crate::media_viewer) fn event_clicked(&mut self, index: usize, start_sec: f64, cx: &mut Context<Self>) {
+    pub(in crate::media_viewer) fn event_clicked(
+        &mut self,
+        index: usize,
+        start_sec: f64,
+        cx: &mut Context<Self>,
+    ) {
         match self.handle_event_click(index) {
             EventClickOutcome::SeekOnly => {
                 self.seek_workspace_transcript((start_sec * 1000.0) as u64, cx);
@@ -172,7 +181,11 @@ impl MediaViewer {
     /// Arm (or re-arm) the redaction target from one box-carrying event row
     /// — criterion 3's "select target". Only events carrying a normalized
     /// box can arm; the refusal names the requirement.
-    pub(in crate::media_viewer) fn arm_redaction_target(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in crate::media_viewer) fn arm_redaction_target(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         let Some(row) = self
             .visual_events
             .as_ref()
@@ -421,10 +434,11 @@ impl MediaViewer {
             let render_task = invoker.invoke_tool(
                 MEDIA_SERVER,
                 "layers_render_redactions",
-                serde_json::json!({
-                    "media_path": media_path,
-                    "layer_id": layer_id,
-                }),
+                serde_json::to_value(hkask_media::wire::LayersRenderRedactionsRequest {
+                    media_path,
+                    layer_id,
+                })
+                .expect("LayersRenderRedactionsRequest serializes"),
             );
             let render_text = match render_task.await {
                 Ok(text) => text,

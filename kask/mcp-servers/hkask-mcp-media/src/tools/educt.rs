@@ -32,12 +32,7 @@ pub struct EductAnnotationListRequest {
     pub transcript_id: String,
 }
 
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductAnnotationDeleteRequest {
-    pub transcript_id: String,
-    pub annotation_id: String,
-}
+pub use hkask_media::wire::EductAnnotationDeleteRequest;
 
 fn researcher_highlight(
     start_word: usize,

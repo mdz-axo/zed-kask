@@ -58,6 +58,22 @@ pub const EXPORT_FORMATS: [&str; 7] = [
     ALL_EXPORT_FORMATS[6].label(),
 ];
 
+const _: () = {
+    assert!(EXPORT_FORMATS.len() == hkask_media::wire::TRANSCRIPT_EXPORT_FORMATS.len());
+    let mut i = 0;
+    while i < EXPORT_FORMATS.len() {
+        let a = EXPORT_FORMATS[i].as_bytes();
+        let b = hkask_media::wire::TRANSCRIPT_EXPORT_FORMATS[i].as_bytes();
+        assert!(a.len() == b.len());
+        let mut j = 0;
+        while j < a.len() {
+            assert!(a[j] == b[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+};
+
 impl TranscriptExportFormat {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         ALL_EXPORT_FORMATS

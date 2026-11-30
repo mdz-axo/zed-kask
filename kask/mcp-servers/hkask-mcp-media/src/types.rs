@@ -31,7 +31,7 @@ pub const ANALYZE_MODES: [&str; 3] = ["new", "all", "selection"];
 pub const TIMELINE_PERIODS: [&str; 3] = ["year", "month", "decade"];
 pub const FACE_STATUSES: [&str; 2] = ["valid", "rejected"];
 pub const IMPORT_MEDIA_TYPES: [&str; 2] = ["video", "audio"];
-pub const ANNOTATION_KINDS: [&str; 2] = ["tag", "note"];
+pub use hkask_media::wire::GALLERY_ANNOTATION_KINDS as ANNOTATION_KINDS;
 /// The closed vocabularies of the transcript tools, on the same terms.
 pub use hkask_media::wire::{LOCATE_BASES, TRANSCRIPT_ANNOTATION_KINDS};
 pub const SPEAKER_SOURCES: [&str; 2] = ["audio", "text"];
@@ -79,17 +79,11 @@ fn collage_layout_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema 
 fn import_media_type_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     string_enum(&IMPORT_MEDIA_TYPES)
 }
-pub(crate) fn annotation_kind_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    string_enum(&ANNOTATION_KINDS)
-}
 pub(crate) fn transcript_search_mode_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     string_enum(&TRANSCRIPT_SEARCH_MODES)
 }
 fn optional_speaker_source_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(&SPEAKER_SOURCES)
-}
-fn export_format_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    string_enum(&crate::transcript_export::EXPORT_FORMATS)
 }
 fn optional_caption_position_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(&crate::video::ffmpeg::CAPTION_POSITIONS)
@@ -275,35 +269,9 @@ pub struct EductStoreTranscriptRequest {
     pub gallery_asset_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductListTranscriptsRequest {
-    /// Filter by the transcribed media's path (the bundle's audio_path).
-    pub media_path: Option<String>,
-    /// Filter by gallery asset ID.
-    pub gallery_asset_id: Option<String>,
-    /// Maximum transcripts to return (default 50, capped at 500).
-    pub limit: Option<u32>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductGetTranscriptRequest {
-    pub transcript_id: String,
-    /// Include stored layers in the response (default true).
-    pub include_layers: Option<bool>,
-    /// Include per-word timing arrays in `transcript` and `working_transcript`
-    /// (default true — required by the Media panel; pass `false` for a
-    /// lightweight text-only summary in chat).
-    #[serde(default)]
-    pub include_words: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductDeleteTranscriptRequest {
-    pub transcript_id: String,
-}
+pub use hkask_media::wire::{
+    EductDeleteTranscriptRequest, EductGetTranscriptRequest, EductListTranscriptsRequest,
+};
 
 pub use hkask_media::wire::EductStoreLayerRequest;
 
@@ -457,35 +425,7 @@ pub struct EductEdlFromHighlightsRequest {
     pub layer_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductRenderEdlRequest {
-    pub transcript_id: String,
-    /// Render a specific EDL layer by ID; defaults to the latest.
-    pub layer_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EductExportRequest {
-    pub transcript_id: String,
-    /// Export format: "srt" (captions from the word timings, cues split
-    /// at sentence punctuation), "highlights_csv" (every stored highlight
-    /// with time ranges), "review_csv" (paragraph blocks with their
-    /// speaker-confidence review flags), "corpus_text" (the rendered transcript for
-    /// corpus ingestion — repository-wide semantic search by composition),
-    /// "webvtt" (word-level karaoke captions beside SRT), "web_annotation"
-    /// (highlights as W3C Web Annotation JSON with position and quote
-    /// selectors), or "otio" (a composed reel serialized to
-    /// OpenTimelineIO).
-    #[schemars(schema_with = "export_format_schema")]
-    pub format: String,
-    /// The specific EDL layer to serialize for the "otio" format. When
-    /// omitted, the latest stored EDL layer is used. Ignored by the other
-    /// formats.
-    #[serde(default)]
-    pub layer_id: Option<String>,
-}
+pub use hkask_media::wire::{EductExportRequest, EductRenderEdlRequest};
 
 pub use hkask_media::wire::EductLocateRequest;
 
@@ -579,13 +519,7 @@ fn default_canvas() -> String {
 
 // ── Video request types ──────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VideoClipRequest {
-    pub video_url: String,
-    pub start_sec: f32,
-    pub end_sec: f32,
-}
+pub use hkask_media::wire::VideoClipRequest;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -617,11 +551,7 @@ pub struct VideoAddCaptionRequest {
     pub font_size: Option<u32>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct VideoConcatRequest {
-    pub video_urls: Vec<String>,
-}
+pub use hkask_media::wire::VideoConcatRequest;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -716,25 +646,7 @@ pub struct GalleryLineageRequest {
     pub image_index: usize,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryDeleteImageRequest {
-    /// Index of the gallery image to delete from the index (positional —
-    /// resolves against the active gallery). Supply exactly one of
-    /// image_index or image_id.
-    #[serde(default)]
-    pub image_index: Option<usize>,
-    /// Stable asset id — the identity that survives reordering, rescan, and
-    /// gallery switches. Preferred over the positional index for callers
-    /// holding a listing record (the panel's delete action).
-    #[serde(default)]
-    pub image_id: Option<String>,
-    /// Whether to also delete the file on disk (default: false — only removes
-    /// the gallery index entry, leaving the file untouched). Requires destructive
-    /// gallery mode; read-only and copy-on-write modes preserve originals.
-    #[serde(default)]
-    pub delete_file: bool,
-}
+pub use hkask_media::wire::GalleryDeleteImageRequest;
 
 // ── Model browser request types ─────────────────────────────────────────
 
@@ -777,62 +689,13 @@ pub struct ModelInfoRequest {
 // ── Research job queue request types ──────────────────────────────────
 
 pub use hkask_media::jobs_contract::{JOB_STATUSES, JobListPayload, JobRecord};
-
-/// The research operations `job_submit` accepts — the schema's enumeration
-/// and the refusal text read this one list.
-pub const RESEARCH_OPS: [&str; 5] = [
-    "transcribe",
-    "audio_trim",
-    "audio_concat",
-    "video_clip",
-    "video_concat",
-];
-
-fn research_op_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"type": "string", "enum": RESEARCH_OPS})
-}
-
-fn optional_job_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"anyOf": [{"type": "string", "enum": JOB_STATUSES}, {"type": "null"}]})
-}
-
-/// Request to submit a new async research media job.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct JobSubmitRequest {
-    /// The research operation: "transcribe", "audio_trim", "audio_concat",
-    /// "video_clip", or "video_concat".
-    #[schemars(schema_with = "research_op_schema")]
-    pub op: String,
-    /// JSON-serialized request for the selected research operation, with its source fields.
-    pub params: String,
-}
-
-/// Request to list research media jobs.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct JobListRequest {
-    /// Optional status filter: "queued", "running", "cancelling", "completed", "failed", or "cancelled".
-    #[serde(default)]
-    #[schemars(schema_with = "optional_job_status_schema")]
-    pub status: Option<String>,
-    /// Maximum number of jobs to return (default 20, maximum 256).
-    pub limit: Option<usize>,
-}
+pub use hkask_media::wire::{JobCancelRequest, JobListRequest, JobSubmitRequest, RESEARCH_OPS};
 
 /// Request to get the status of a specific job.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JobStatusRequest {
     /// The job id (returned by `job_submit`).
-    pub job_id: String,
-}
-
-/// Request to cancel a running job.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct JobCancelRequest {
-    /// The job id to cancel.
     pub job_id: String,
 }
 
@@ -857,33 +720,10 @@ pub struct GalleryAddMediaRequest {
 
 // ── Asset detail request types ──────────────────────────────────────────
 
-/// Request to get complete details for a gallery asset — record, tags,
-/// lineage, and face associations in a single call.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryAssetDetailRequest {
-    /// Active asset position. Supply exactly one of image_index or image_id.
-    pub image_index: Option<usize>,
-    /// Stable asset ID, including retained missing records in the active gallery.
-    pub image_id: Option<String>,
-}
-
-/// Request for `gallery_list_assets` — the panel/library data source.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryListAssetsRequest {
-    /// 0-based offset (matches gallery index semantics — index `offset + i`
-    /// in the result is the `image_index` other gallery tools accept).
-    #[serde(default)]
-    pub offset: usize,
-    /// Page size (1–500, default 100).
-    #[serde(default = "default_asset_list_limit")]
-    pub limit: usize,
-}
-
-fn default_asset_list_limit() -> usize {
-    100
-}
+pub use hkask_media::wire::{
+    GalleryAnnotationCreateRequest, GalleryAnnotationDeleteRequest, GalleryAnnotationListRequest,
+    GalleryAnnotationUpdateRequest, GalleryAssetDetailRequest, GalleryListAssetsRequest,
+};
 
 // ── Album request types ─────────────────────────────────────────────────
 
@@ -1034,16 +874,7 @@ pub struct LayersShotPassRequest {
     pub min_shot_length: Option<f64>,
 }
 
-/// A bounded source-PTS time range for the vision pass.
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LayersTimeRangeRequest {
-    /// Range start in source-PTS seconds (>= 0).
-    pub start_sec: f64,
-    /// Range end in source-PTS seconds; omitted means to the probed media
-    /// duration.
-    pub end_sec: Option<f64>,
-}
+pub use hkask_media::wire::LayersTimeRangeRequest;
 
 /// Request to generate semantic, object and OCR layers over a video's
 /// sampled frames via the bounded vision pass.
@@ -1108,26 +939,7 @@ pub struct LayersExportRequest {
     pub resume_from: Option<u32>,
 }
 
-/// Request to read a recording's visual transcript: every stored layer
-/// item as one time-ordered event list across layer kinds (S1).
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LayersTranscriptRequest {
-    /// Absolute local path (or URL) of the annotated media.
-    pub media_path: String,
-    /// Optional kind filter (same closed set as layers_store); omitted
-    /// reads every stored layer kind.
-    pub kind: Option<crate::layer_store::MediaLayerKind>,
-    /// Optional source-PTS window; events overlapping the window are
-    /// returned (point-in-time items intersect it); omitted reads the
-    /// full recording.
-    pub time_range: Option<LayersTimeRangeRequest>,
-    /// Maximum events returned (default 200, 1..=1000); a longer
-    /// transcript returns a resume cursor.
-    pub limit: Option<u32>,
-    /// Event index to resume from (the resume cursor of a prior call).
-    pub resume_from: Option<u32>,
-}
+pub use hkask_media::wire::LayersTranscriptRequest;
 
 /// Request to compose researcher selections into a media EDL layer (t8).
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1191,23 +1003,7 @@ pub struct LayersRenderEdlRequest {
     pub layer_id: Option<String>,
 }
 
-/// Request to render approved redaction decisions over one recording into
-/// a durable gallery asset (S3, tier 1 of the visual-event-tagging design
-/// §6). The layer id is REQUIRED — the render consumes an approved,
-/// researcher-authored decision layer, never free parameters (the hard
-/// human gate: no redaction renders without one).
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LayersRenderRedactionsRequest {
-    /// Absolute local path (or URL) of the source media. Never modified:
-    /// the render publishes a new gallery asset; layers are database rows.
-    pub media_path: String,
-    /// Layer ID of the researcher-authored redaction decision layer
-    /// (provenance model "user") whose approved items carry the redaction
-    /// vocabulary {op: redact, status: approved, effect: blur|pixelate|
-    /// black|delogo, target: {kind: box, box: {x,y,w,h} in 0..1}}.
-    pub layer_id: String,
-}
+pub use hkask_media::wire::LayersRenderRedactionsRequest;
 
 /// Request to stitch an object layer's detections into deterministic
 /// tracks (S2, design §4 delta 3) — a derived object-kind layer.

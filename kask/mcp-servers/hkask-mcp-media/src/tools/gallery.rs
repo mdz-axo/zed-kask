@@ -18,37 +18,10 @@ const MAX_SEARCH_RESULTS: usize = 100;
 // Face detection/identification is never implied by generic analysis or auto-analysis.
 const DEFAULT_ANALYSIS_PIPELINES: [&str; 4] = ["objects", "colors", "composition", "scene"];
 
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryAnnotationCreateRequest {
-    pub gallery_asset_id: String,
-    /// One of: tag, note.
-    #[schemars(schema_with = "crate::types::annotation_kind_schema")]
-    pub kind: String,
-    /// Manually supplied annotation text (possibly agent-mediated), not model-analysis output.
-    pub value: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryAnnotationListRequest {
-    pub gallery_asset_id: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryAnnotationUpdateRequest {
-    pub gallery_asset_id: String,
-    pub annotation_id: String,
-    pub value: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GalleryAnnotationDeleteRequest {
-    pub gallery_asset_id: String,
-    pub annotation_id: String,
-}
+pub use hkask_media::wire::{
+    GalleryAnnotationCreateRequest, GalleryAnnotationDeleteRequest, GalleryAnnotationListRequest,
+    GalleryAnnotationUpdateRequest,
+};
 
 fn validate_annotation_value(value: &str) -> Result<(), McpToolError> {
     if value.trim().is_empty() || value.len() > 4096 {

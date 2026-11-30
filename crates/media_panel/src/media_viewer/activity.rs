@@ -23,7 +23,11 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "job_list",
-            serde_json::json!({ "limit": limit }),
+            serde_json::to_value(hkask_media::wire::JobListRequest {
+                status: None,
+                limit: Some(limit),
+            })
+            .expect("JobListRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -162,7 +166,11 @@ impl MediaViewer {
             invoker.invoke_tool(
                 MEDIA_SERVER,
                 "job_list",
-                serde_json::json!({ "status": status, "limit": limit }),
+                serde_json::to_value(hkask_media::wire::JobListRequest {
+                    status: Some(status.to_string()),
+                    limit: Some(limit),
+                })
+                .expect("JobListRequest serializes"),
             )
         });
         cx.spawn(async move |this, cx| {
@@ -295,7 +303,8 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "job_cancel",
-            serde_json::json!({ "job_id": job_id }),
+            serde_json::to_value(hkask_media::wire::JobCancelRequest { job_id })
+                .expect("JobCancelRequest serializes"),
         );
         cx.spawn(async move |this, cx| match task.await {
             Ok(_) => {

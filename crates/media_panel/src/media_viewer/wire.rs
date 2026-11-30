@@ -138,11 +138,12 @@ pub(super) fn annotation_create_params(
     kind: &str,
     value: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "gallery_asset_id": gallery_asset_id,
-        "kind": kind,
-        "value": value,
+    serde_json::to_value(hkask_media::wire::GalleryAnnotationCreateRequest {
+        gallery_asset_id: gallery_asset_id.to_string(),
+        kind: kind.to_string(),
+        value: value.to_string(),
     })
+    .expect("GalleryAnnotationCreateRequest serializes")
 }
 
 /// The exact `gallery_annotation_update` request — stable identity plus
@@ -152,11 +153,12 @@ pub(super) fn annotation_update_params(
     annotation_id: &str,
     value: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "gallery_asset_id": gallery_asset_id,
-        "annotation_id": annotation_id,
-        "value": value,
+    serde_json::to_value(hkask_media::wire::GalleryAnnotationUpdateRequest {
+        gallery_asset_id: gallery_asset_id.to_string(),
+        annotation_id: annotation_id.to_string(),
+        value: value.to_string(),
     })
+    .expect("GalleryAnnotationUpdateRequest serializes")
 }
 
 /// The exact `gallery_annotation_delete` request.
@@ -164,10 +166,11 @@ pub(super) fn annotation_delete_params(
     gallery_asset_id: &str,
     annotation_id: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "gallery_asset_id": gallery_asset_id,
-        "annotation_id": annotation_id,
+    serde_json::to_value(hkask_media::wire::GalleryAnnotationDeleteRequest {
+        gallery_asset_id: gallery_asset_id.to_string(),
+        annotation_id: annotation_id.to_string(),
     })
+    .expect("GalleryAnnotationDeleteRequest serializes")
 }
 
 /// Strict-parse `gallery_annotation_list` rows — a malformed row rejects
@@ -191,12 +194,7 @@ pub(super) fn parse_annotation_listing(payload: &Value) -> Result<Vec<PaneAnnota
         if row.created_at.is_empty() {
             return Err("annotation row has no created_at.".to_string());
         }
-        rows.push(PaneAnnotation {
-            annotation_id: row.id,
-            kind: row.tag_type,
-            value: row.value,
-            created_at: row.created_at,
-        });
+        rows.push(row);
     }
     Ok(rows)
 }
@@ -877,14 +875,15 @@ pub(super) fn highlight_update_params(
     label: &str,
     note: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "transcript_id": transcript_id,
-        "annotation_id": annotation_id,
-        "start_word": start_word,
-        "end_word": end_word,
-        "label": label,
-        "note": note,
+    serde_json::to_value(hkask_media::wire::EductAnnotationUpdateRequest {
+        transcript_id: transcript_id.to_string(),
+        annotation_id: annotation_id.to_string(),
+        start_word,
+        end_word,
+        label: label.to_string(),
+        note: note.to_string(),
     })
+    .expect("EductAnnotationUpdateRequest serializes")
 }
 
 /// The pane's three reel compose modes (R3): assemble keeps the toggled-in
@@ -1330,16 +1329,7 @@ pub(super) fn parse_redaction_render(payload: &Value) -> Result<RedactionRenderS
             if !item.local_end_sec.is_finite() {
                 return Err("applied item has no local_end_sec.".to_string());
             }
-            Ok(PaneAppliedRedaction {
-                item_id: item.item_id,
-                effect: item.effect,
-                pixel_x: item.pixel_x,
-                pixel_y: item.pixel_y,
-                pixel_w: item.pixel_w,
-                pixel_h: item.pixel_h,
-                local_start_sec: item.local_start_sec,
-                local_end_sec: item.local_end_sec,
-            })
+            Ok(item)
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(RedactionRenderSummary {
@@ -1749,17 +1739,7 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
     let speaker_spans = latest_layer_of_kind("speaker")
         .map(|layer| {
             serde_json::from_value::<hkask_media::wire::SpeakerLayerWire>(layer.clone())
-                .map(|parsed| {
-                    parsed
-                        .spans
-                        .into_iter()
-                        .map(|span| PaneSpeakerSpan {
-                            start_word: span.start_word,
-                            end_word: span.end_word,
-                            speaker: span.speaker,
-                        })
-                        .collect::<Vec<_>>()
-                })
+                .map(|parsed| parsed.spans)
                 .map_err(|error| format!("speaker layer is invalid: {error}"))
         })
         .transpose()?;

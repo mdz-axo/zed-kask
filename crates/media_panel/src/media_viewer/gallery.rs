@@ -33,7 +33,11 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "gallery_list_assets",
-            serde_json::json!({ "offset": offset, "limit": GALLERY_PAGE_LIMIT }),
+            serde_json::to_value(hkask_media::wire::GalleryListAssetsRequest {
+                offset,
+                limit: GALLERY_PAGE_LIMIT,
+            })
+            .expect("GalleryListAssetsRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -205,7 +209,12 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "gallery_delete_image",
-            serde_json::json!({ "image_id": asset_id, "delete_file": false }),
+            serde_json::to_value(hkask_media::wire::GalleryDeleteImageRequest {
+                image_index: None,
+                image_id: Some(asset_id.clone()),
+                delete_file: false,
+            })
+            .expect("GalleryDeleteImageRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             match task.await.and_then(|response| {
@@ -802,14 +811,15 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "job_submit",
-            serde_json::json!({
-                "op": "transcribe",
-                "params": serde_json::json!({
+            serde_json::to_value(hkask_media::wire::JobSubmitRequest {
+                op: "transcribe".to_string(),
+                params: serde_json::json!({
                     "audio_url": source,
                     "gallery_asset_id": gallery_asset_id,
                 })
                 .to_string(),
-            }),
+            })
+            .expect("JobSubmitRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {

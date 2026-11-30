@@ -160,13 +160,8 @@ enum RecordingTranscriptionStatus {
 /// A working-view word as the pane renders it — aliases `hkask_media::wire::TimedWordWire`.
 type PaneWord = hkask_media::wire::TimedWordWire;
 
-/// A speaker span over working word indices (the latest speaker layer).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PaneSpeakerSpan {
-    start_word: usize,
-    end_word: usize,
-    speaker: String,
-}
+/// A speaker span over working word indices — aliases `hkask_media::wire::SpeakerSpanWire`.
+type PaneSpeakerSpan = hkask_media::wire::SpeakerSpanWire;
 
 /// One row of the Layers strip — kind + creation time only (provenance and
 /// payloads stay in the raw layer records the tools return).
@@ -410,18 +405,8 @@ struct PaneRenderSegment {
 }
 
 /// One decision's applied rendering details (S3's `applied_items[]`) —
-/// what was drawn where, for review/lineage in the panel.
-#[derive(Clone, Debug, PartialEq)]
-struct PaneAppliedRedaction {
-    item_id: String,
-    effect: String,
-    pixel_x: u32,
-    pixel_y: u32,
-    pixel_w: u32,
-    pixel_h: u32,
-    local_start_sec: f64,
-    local_end_sec: f64,
-}
+/// aliases `hkask_media::wire::RedactionAppliedItemWire`.
+type PaneAppliedRedaction = hkask_media::wire::RedactionAppliedItemWire;
 
 /// The last redaction render's review/lineage summary, strict-parsed from
 /// `layers_render_redactions` (S5 criterion 3: render the result's
@@ -436,16 +421,9 @@ struct RedactionRenderSummary {
     applied: Vec<PaneAppliedRedaction>,
 }
 
-/// A researcher tag/note row for the workspace inspector's Annotations tab
-/// (strict-parsed from `gallery_annotation_list` — the direct-manipulation
-/// CRUD surface, 2026-10-27).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PaneAnnotation {
-    annotation_id: String,
-    kind: String,
-    value: String,
-    created_at: String,
-}
+/// A researcher tag/note row for the workspace inspector's Annotations tab —
+/// aliases `hkask_media::wire::GalleryAnnotationWireRow`.
+type PaneAnnotation = hkask_media::wire::GalleryAnnotationWireRow;
 
 /// The workspace inspector's open annotation editor: a new tag/note or an
 /// existing row's value being replaced. Mirrors the transcript label editor's

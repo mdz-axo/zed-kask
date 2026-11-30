@@ -102,11 +102,12 @@ impl MediaViewer {
             .unwrap_or_default();
         self.dispatch_edit(
             "video_clip",
-            serde_json::json!({
-                "video_url": src,
-                "start_sec": in_secs,
-                "end_sec": out_secs,
-            }),
+            serde_json::to_value(hkask_media::wire::VideoClipRequest {
+                video_url: src,
+                start_sec: in_secs as f32,
+                end_sec: out_secs as f32,
+            })
+            .expect("VideoClipRequest serializes"),
             format!("trimming {in_secs:.1}s–{out_secs:.1}s"),
             cx,
         );
@@ -154,10 +155,12 @@ impl MediaViewer {
             return;
         }
         let urls = self.concat_queue.clone();
+        let count = urls.len();
         self.dispatch_edit(
             "video_concat",
-            serde_json::json!({ "video_urls": urls }),
-            format!("concatenating {} clips", urls.len()),
+            serde_json::to_value(hkask_media::wire::VideoConcatRequest { video_urls: urls })
+                .expect("VideoConcatRequest serializes"),
+            format!("concatenating {} clips", count),
             cx,
         );
     }
@@ -203,7 +206,11 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "gallery_asset_detail",
-            serde_json::json!({ "image_id": asset_id }),
+            serde_json::to_value(hkask_media::wire::GalleryAssetDetailRequest {
+                image_index: None,
+                image_id: Some(asset_id),
+            })
+            .expect("GalleryAssetDetailRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -283,7 +290,12 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_list_transcripts",
-            serde_json::json!({ "gallery_asset_id": asset_id }),
+            serde_json::to_value(hkask_media::wire::EductListTranscriptsRequest {
+                media_path: None,
+                gallery_asset_id: Some(asset_id),
+                limit: None,
+            })
+            .expect("EductListTranscriptsRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -365,7 +377,10 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "gallery_annotation_list",
-            serde_json::json!({ "gallery_asset_id": asset_id }),
+            serde_json::to_value(hkask_media::wire::GalleryAnnotationListRequest {
+                gallery_asset_id: asset_id,
+            })
+            .expect("GalleryAnnotationListRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -1165,11 +1180,11 @@ impl MediaViewer {
                 }
                 if let Some(annotations) = &self.detail_annotations {
                     for annotation in annotations {
-                        let annotation_id = annotation.annotation_id.clone();
-                        let row_label = format!("{}: {}", annotation.kind, annotation.value);
-                        let edit_annotation_id = annotation.annotation_id.clone();
+                        let annotation_id = annotation.id.clone();
+                        let row_label = format!("{}: {}", annotation.tag_type, annotation.value);
+                        let edit_annotation_id = annotation.id.clone();
                         let edit_value = annotation.value.clone();
-                        let kind_static: &'static str = if annotation.kind == "note" {
+                        let kind_static: &'static str = if annotation.tag_type == "note" {
                             "note"
                         } else {
                             "tag"

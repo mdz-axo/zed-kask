@@ -164,7 +164,12 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_get_transcript",
-            serde_json::json!({ "transcript_id": transcript_id }),
+            serde_json::to_value(hkask_media::wire::EductGetTranscriptRequest {
+                transcript_id,
+                include_layers: None,
+                include_words: None,
+            })
+            .expect("EductGetTranscriptRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -278,9 +283,8 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_delete_transcript",
-            serde_json::json!({
-                "transcript_id": transcript_id,
-            }),
+            serde_json::to_value(hkask_media::wire::EductDeleteTranscriptRequest { transcript_id })
+                .expect("EductDeleteTranscriptRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -360,7 +364,12 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_list_transcripts",
-            serde_json::json!({ "limit": 500 }),
+            serde_json::to_value(hkask_media::wire::EductListTranscriptsRequest {
+                media_path: None,
+                gallery_asset_id: None,
+                limit: Some(500),
+            })
+            .expect("EductListTranscriptsRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
@@ -1024,13 +1033,12 @@ impl MediaViewer {
         };
         self.status = Some(format!("Exporting {format}…"));
         cx.notify();
-        let mut args = serde_json::json!({
-            "transcript_id": transcript_id,
-            "format": format,
-        });
-        if let Some(layer_id) = layer_id {
-            args["layer_id"] = Value::String(layer_id);
-        }
+        let args = serde_json::to_value(hkask_media::wire::EductExportRequest {
+            transcript_id,
+            format: format.to_string(),
+            layer_id,
+        })
+        .expect("EductExportRequest serializes");
         let task = invoker.invoke_tool(MEDIA_SERVER, "educt_export", args);
         cx.spawn(async move |this, cx| {
             let outcome = match task.await {
@@ -1151,10 +1159,11 @@ impl MediaViewer {
             let render_task = invoker.invoke_tool(
                 MEDIA_SERVER,
                 "educt_render_edl",
-                serde_json::json!({
-                    "transcript_id": transcript_id,
-                    "layer_id": edl_id,
-                }),
+                serde_json::to_value(hkask_media::wire::EductRenderEdlRequest {
+                    transcript_id,
+                    layer_id: Some(edl_id),
+                })
+                .expect("EductRenderEdlRequest serializes"),
             );
             match render_task.await {
                 Ok(text) => finish(&this, epoch, "educt_render_edl", Ok(text), cx),
@@ -1217,10 +1226,11 @@ impl MediaViewer {
         let task = invoker.invoke_tool(
             MEDIA_SERVER,
             "educt_annotation_delete",
-            serde_json::json!({
-                "transcript_id": transcript_id,
-                "annotation_id": annotation_id,
-            }),
+            serde_json::to_value(hkask_media::wire::EductAnnotationDeleteRequest {
+                transcript_id: transcript_id.clone(),
+                annotation_id,
+            })
+            .expect("EductAnnotationDeleteRequest serializes"),
         );
         cx.spawn(async move |this, cx| {
             let result = match task.await {
