@@ -164,10 +164,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: kask-tests
+          prefix-key: kask-tests-portable
       - uses: taiki-e/install-action@nextest
       - name: Install native build & runtime deps (mold, ALSA, nasm, jq, ffmpeg, poppler-utils, protobuf-compiler)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mold libasound2-dev nasm jq ffmpeg poppler-utils protobuf-compiler
+      - name: Portable C codegen — strip -march=native so cached vendored FFmpeg runs on any runner CPU
+        run: |
+          sudo tee /usr/local/bin/gcc >/dev/null <<'EOF'
+          #!/usr/bin/env bash
+          args=()
+          for arg in "$@"; do
+            case "$arg" in
+              -march=native) args+=(-march=x86-64) ;;
+              -mtune=native) args+=(-mtune=generic) ;;
+              *) args+=("$arg") ;;
+            esac
+          done
+          exec /usr/bin/gcc "${args[@]}"
+          EOF
+          sudo chmod +x /usr/local/bin/gcc
+          sudo ln -sf /usr/local/bin/gcc /usr/local/bin/cc
       - name: Headless audio — ALSA null default output
         run: printf 'pcm.!default { type null }\n' | sudo tee /etc/asound.conf
       - name: Kask clippy — workspace deny-lint profile over every kask crate
@@ -203,12 +219,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: zed-check
+          prefix-key: zed-check-portable
       - uses: taiki-e/install-action@nextest
       - name: Install zed Linux build deps (script/linux) + mold linker
         run: |
           script/linux
           sudo apt-get install -y -qq mold
+      - name: Portable C codegen — strip -march=native so cached vendored FFmpeg runs on any runner CPU
+        run: |
+          sudo tee /usr/local/bin/gcc >/dev/null <<'EOF'
+          #!/usr/bin/env bash
+          args=()
+          for arg in "$@"; do
+            case "$arg" in
+              -march=native) args+=(-march=x86-64) ;;
+              -mtune=native) args+=(-mtune=generic) ;;
+              *) args+=("$arg") ;;
+            esac
+          done
+          exec /usr/bin/gcc "${args[@]}"
+          EOF
+          sudo chmod +x /usr/local/bin/gcc
+          sudo ln -sf /usr/local/bin/gcc /usr/local/bin/cc
+      - name: Headless audio — ALSA null default output
+        run: printf 'pcm.!default { type null }\n' | sudo tee /etc/asound.conf
       - name: Full workspace — cargo check -p zed
         run: cargo check -p zed
       - name: Remote server version inheritance (D56)
