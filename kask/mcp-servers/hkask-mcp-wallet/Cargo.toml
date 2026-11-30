@@ -45,6 +45,7 @@ cdk-common = { workspace = true, default-features = false, features = ["wallet",
 cdk-sql-common = { workspace = true, default-features = false, features = ["wallet", "mint"] }
 cdk-fake-wallet.workspace = true
 hkask-mcp-test-support.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
 
 [lints]

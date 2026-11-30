@@ -443,4 +443,84 @@ mod tests {
             );
         }
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            /// Admission-gate invariants across arbitrary generated events:
+            /// 1. Rejected DM/GiftWrap kinds are ALWAYS refused with
+            ///    `KindNotAccepted` even from allowlisted authors.
+            /// 2. Non-allowlisted authors with safe kinds are ALWAYS refused
+            ///    with `AuthorNotAllowed`.
+            /// 3. Allowlisted authors with safe kinds and future timestamps
+            ///    beyond `MAX_FUTURE_CREATED_AT_SECS` are ALWAYS refused with
+            ///    `CreatedAtTooFarInFuture`.
+            /// 4. Decision log never exceeds `DECISION_LOG_CAPACITY` and
+            ///    `admitted + refused == total`.
+            #[test]
+            fn admission_gate_enforces_precedence_and_bounds_decision_log(
+                specs in prop::collection::vec(
+                    (
+                        any::<bool>(),          // allowlisted author?
+                        0u8..8,                 // kind bucket (0..4 rejected, 4..8 safe)
+                        prop_oneof![
+                            Just(0i64),         // now
+                            1000i64..5000i64,   // too far in the future (>900s)
+                        ],
+                    ),
+                    1..=24
+                ),
+            ) {
+                let allowed = Keys::generate();
+                let stranger = Keys::generate();
+                let gate = Gate::new(BTreeSet::from([allowed.public_key()]));
+                let safe_kinds = [Kind::TextNote, Kind::Metadata, Kind::from(1111u16), Kind::from(30301u16)];
+                let now = Timestamp::now().as_secs();
+
+                let mut exp_admitted = 0u64;
+                let mut exp_refused = 0u64;
+
+                for (is_allowed, kind_bucket, future_offset) in specs {
+                    let signer = if is_allowed { &allowed } else { &stranger };
+                    let (kind, is_rejected_kind) = if kind_bucket < 4 {
+                        (REJECTED_KINDS[kind_bucket as usize], true)
+                    } else {
+                        (safe_kinds[(kind_bucket - 4) as usize], false)
+                    };
+                    let ts = Timestamp::from(now.saturating_add(future_offset as u64));
+                    let event = EventBuilder::new(kind, "prop-test")
+                        .custom_created_at(ts)
+                        .finalize(signer)
+                        .expect("signs event");
+
+                    let decision = gate.admit(PATH_WEBSOCKET, &event);
+                    if is_rejected_kind {
+                        prop_assert_eq!(decision, Err(Refusal::KindNotAccepted(kind.as_u16())));
+                        exp_refused += 1;
+                    } else if !is_allowed {
+                        prop_assert_eq!(decision, Err(Refusal::AuthorNotAllowed));
+                        exp_refused += 1;
+                    } else if future_offset > MAX_FUTURE_CREATED_AT_SECS as i64 {
+                        prop_assert!(
+                            matches!(decision, Err(Refusal::CreatedAtTooFarInFuture { .. })),
+                            "expected CreatedAtTooFarInFuture, got {decision:?}"
+                        );
+                        exp_refused += 1;
+                    } else {
+                        prop_assert_eq!(decision, Ok(()));
+                        exp_admitted += 1;
+                    }
+                }
+
+                let (admitted, refused) = gate.totals();
+                prop_assert_eq!(admitted, exp_admitted);
+                prop_assert_eq!(refused, exp_refused);
+                prop_assert!(gate.recent(DECISION_LOG_CAPACITY + 50).len() <= DECISION_LOG_CAPACITY);
+            }
+        }
+    }
 }

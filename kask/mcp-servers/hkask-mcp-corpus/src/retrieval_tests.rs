@@ -624,6 +624,7 @@ async fn composition_routes_models_through_injected_port_and_surfaces_generation
 /// Style tools preserve actionable provider failures rather than a generic service error.
 #[tokio::test]
 async fn style_tools_classify_provider_failures_without_losing_detail() {
+    ensure_offline_generation_model_env();
     use hkask_types::EmbeddingGenerationError as EmbeddingError;
     use hkask_types::McpErrorKind::{Internal, InvalidArgument, PermissionDenied, Unavailable};
     let directory = fixture();
@@ -937,6 +938,7 @@ async fn centroid_tool_stores_style_centroid_and_unblocks_compose_validation() {
 /// expect: "Step 6 reuses selected embeddings and validates rewrites against their dimension, not an author fallback." [P3]
 #[tokio::test]
 async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
+    ensure_offline_generation_model_env();
     let directory = fixture();
     let port = Arc::new(RecordingPort::default());
     let server = server(Arc::clone(&port));
@@ -1081,6 +1083,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
 /// expect: "A broken centroid lookup cannot masquerade as a missing centroid or a successful rewrite." [P3]
 #[tokio::test]
 async fn rewrite_centroid_lookup_failure_is_not_missing() {
+    ensure_offline_generation_model_env();
     let directory = fixture();
     let database = directory.path().join("fault.db");
     let store =
@@ -1627,6 +1630,8 @@ async fn retrieval_purge_invalidates_warm_cache() {
 /// [P8] Motivating: grounded answers; pre: indexed source; post: original context and normalized question reach generation.
 #[tokio::test]
 async fn retrieval_rag_keeps_context_when_text_hidden() {
+    crate::helpers::seed_registry_template_root();
+    ensure_offline_generation_model_env();
     let directory = fixture();
     let port = Arc::new(RecordingPort::default());
     let server = server(Arc::clone(&port));
@@ -1664,6 +1669,8 @@ async fn retrieval_rag_keeps_context_when_text_hidden() {
 /// [P8] Motivating: persistent grounding; pre: two overlapping sources; post: synthesis and sources survive.
 #[tokio::test]
 async fn retrieval_consolidation_survives_restart() {
+    crate::helpers::seed_registry_template_root();
+    ensure_offline_generation_model_env();
     let directory = fixture();
     let port = Arc::new(RecordingPort::default());
     let server = server(Arc::clone(&port));
@@ -2072,6 +2079,8 @@ async fn retrieval_inflight_embed_is_cancelled() {
 /// leaves nothing to read.
 #[tokio::test]
 async fn retrieval_inflight_db_path_query_reads_durable_state() {
+    crate::helpers::seed_registry_template_root();
+    ensure_offline_generation_model_env();
     for clear in [true, false] {
         let directory = fixture();
         let database = directory.path().join("memory.db");
@@ -2587,6 +2596,8 @@ async fn h8_boolean_query_handler_contract() {
 /// H8: public handler preserves NL/defaults, Lisp overrides, true/t/false and limits.
 #[tokio::test]
 async fn h8_query_options_and_fixed_budgets() {
+    crate::helpers::seed_registry_template_root();
+    ensure_offline_generation_model_env();
     let port = Arc::new(RecordingPort::default());
     let server = server(port.clone());
     let refs: Vec<_> = (0..6).map(|i| format!("h8:{i}")).collect();
@@ -2947,6 +2958,8 @@ impl Drop for H8InferenceExit<'_> {
 /// embedding or generation; rmcp response suppression remains its own policy.
 #[tokio::test]
 async fn h8_rmcp_post_lisp_cancellation_preserves_inference() {
+    crate::helpers::seed_registry_template_root();
+    ensure_offline_generation_model_env();
     use rmcp::ServiceExt;
     use tokio::io::{AsyncBufReadExt, BufReader};
     for generation in [false, true] {

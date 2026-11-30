@@ -730,4 +730,112 @@ mod tests {
             "data must remain intact after failed wrong-passphrase attempt"
         );
     }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::HashMap;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            /// Ledger idempotency, pending-count conservation, and rail/status
+            /// filter isolation across arbitrary sequences of inserts and
+            /// status updates.
+            #[test]
+            fn ledger_idempotency_pending_count_and_filters_conserve(
+                ops in prop::collection::vec(
+                    (
+                        0u8..12,                // key bucket (forces collisions)
+                        any::<bool>(),          // rail: true=cashu, false=nwc
+                        0u64..100_000,          // amount_sats
+                        0u64..500,              // fee_sats
+                        0u8..4,                 // status: pending/reconciling/settled/declined
+                        any::<bool>(),          // is_update_existing
+                    ),
+                    1..=30
+                ),
+            ) {
+                let ledger = WalletLedger::open_in_memory().expect("in-memory ledger");
+                let statuses = ["pending", "reconciling", "settled", "declined"];
+                // Track ground truth by idempotency_key -> (id, rail, status, amount, fee)
+                let mut model: HashMap<String, (String, &'static str, &'static str, u64, u64)> =
+                    HashMap::new();
+
+                for (step, (key_idx, is_cashu, amount_sats, fee_sats, status_idx, is_update)) in
+                    ops.into_iter().enumerate()
+                {
+                    let key = format!("idem-{key_idx}");
+                    let rail = if is_cashu { "cashu" } else { "nwc" };
+                    let status = statuses[(status_idx as usize) % statuses.len()];
+
+                    if is_update && let Some((id, _, cur_status, _, cur_fee)) = model.get_mut(&key) {
+                        ledger
+                            .update_status(id, status, Some(fee_sats), None, 1_700_000_000 + step as u64)
+                            .expect("update existing row");
+                        *cur_status = status;
+                        *cur_fee = fee_sats;
+                    } else {
+                        let row = LedgerRow {
+                            id: format!("tx-{step}"),
+                            idempotency_key: key.clone(),
+                            direction: "send".to_string(),
+                            rail: rail.to_string(),
+                            network: "regtest".to_string(),
+                            mint_url: is_cashu.then(|| "https://mint.example".to_string()),
+                            payment_hash: None,
+                            amount_sats,
+                            fee_sats,
+                            status: status.to_string(),
+                            target_summary: "prop".to_string(),
+                            nostr_event_id: None,
+                            approval_id: None,
+                            created_at: 1_700_000_000 + step as u64,
+                            updated_at: 1_700_000_000 + step as u64,
+                        };
+                        let res = ledger.insert(&row);
+                        if let std::collections::hash_map::Entry::Vacant(e) = model.entry(key) {
+                            prop_assert!(res.is_ok(), "fresh insert must succeed, got {res:?}");
+                            e.insert((row.id, rail, status, amount_sats, fee_sats));
+                        } else {
+                            prop_assert!(
+                                matches!(res, Err(LedgerError::Duplicate(_))),
+                                "duplicate idempotency key must be refused, got {res:?}"
+                            );
+                        }
+                    }
+
+                    // Pending count invariant holds after every single step.
+                    let expected_pending = model
+                        .values()
+                        .filter(|(_, _, s, _, _)| *s == "pending" || *s == "reconciling")
+                        .count() as u64;
+                    let actual_pending = ledger.count_pending().expect("count_pending");
+                    prop_assert_eq!(actual_pending, expected_pending);
+                }
+
+                // Filter isolation & lossless amount/fee readback.
+                for rail in ["cashu", "nwc"] {
+                    for status in statuses {
+                        let rows = ledger
+                            .list(Some(rail), Some(status), None, 500, 0)
+                            .expect("list");
+                        let expected_count = model
+                            .values()
+                            .filter(|(_, r, s, _, _)| *r == rail && *s == status)
+                            .count();
+                        prop_assert_eq!(rows.len(), expected_count);
+                        for row in &rows {
+                            prop_assert_eq!(row.rail.as_str(), rail);
+                            prop_assert_eq!(row.status.as_str(), status);
+                            let (_, _, _, exp_amt, exp_fee) =
+                                model.get(&row.idempotency_key).expect("present in model");
+                            prop_assert_eq!(row.amount_sats, *exp_amt);
+                            prop_assert_eq!(row.fee_sats, *exp_fee);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

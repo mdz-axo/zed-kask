@@ -127,8 +127,8 @@ async fn ocr_refuses_a_non_image_before_model_resolution() {
         .call("corpus_ocr", json!({"path":within("absent.png")}))
         .await;
     let (kind, message) = refusal("corpus_ocr", &result);
-    assert_eq!(kind, "invalid_argument", "{message}");
-    assert!(message.contains("Cannot resolve path"), "{message}");
+    assert_eq!(kind, "not_found", "{message}");
+    assert!(message.contains("Path does not exist"), "{message}");
 }
 
 /// expect: "A clustering threshold outside [0, 1] is refused before the
