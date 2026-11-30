@@ -1,3 +1,13 @@
+---
+title: "Prompt Enhance — Regression Cases & Historical Rulings"
+audience: [developers, agents]
+last_updated: 2026-11-30
+version: "1.0.0"
+status: "Active"
+domain: "Composition"
+mds_categories: [composition, lifecycle, trust]
+---
+
 # Prompt Enhance — Regression Cases & Historical Rulings
 
 Extracted from `.agents/skills/prompt-enhance/SKILL.md` so test scenarios and historical incident logs stay referenceable without inflating the skill's runtime context window on every activation.
