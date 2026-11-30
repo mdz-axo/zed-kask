@@ -330,18 +330,28 @@ pub struct GalleryDeleteImageResponse {
 }
 
 /// One researcher-supplied annotation row in `gallery_annotation_list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GalleryAnnotationWireRow {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_id: Option<String>,
     pub tag_type: String,
     pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_used: Option<String>,
     pub created_at: String,
 }
 
 /// Shared response DTO for `gallery_annotation_list`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GalleryAnnotationListResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery_asset_id: Option<String>,
     pub annotations: Vec<GalleryAnnotationWireRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
 }
 
 /// One transcript summary row in `educt_list_transcripts`.
@@ -349,12 +359,26 @@ pub struct GalleryAnnotationListResponse {
 pub struct TranscriptSummaryWireRow {
     pub id: String,
     pub media_path: String,
-    pub words_count: u64,
-    pub has_word_timings: bool,
-    pub audio_duration_secs: f64,
-    pub alignment: String,
     #[serde(default)]
     pub gallery_asset_id: Option<String>,
+    #[serde(default)]
+    pub source_gallery_asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_availability: Option<String>,
+    #[serde(default)]
+    pub detached_at: Option<String>,
+    pub words_count: u64,
+    pub has_word_timings: bool,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    pub audio_duration_secs: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    pub alignment: String,
 }
 
 /// Shared response DTO for `educt_list_transcripts`.
@@ -378,6 +402,10 @@ pub struct TranscriptReviewBlockWire {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptReviewWire {
     pub threshold: f64,
+    #[serde(default)]
+    pub paragraph_layer_id: Option<String>,
+    #[serde(default)]
+    pub speaker_layer_id: Option<String>,
     pub blocks: Vec<TranscriptReviewBlockWire>,
     #[serde(default)]
     pub note: Option<String>,
@@ -386,11 +414,27 @@ pub struct TranscriptReviewWire {
 /// Shared response DTO for `educt_export`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EductExportResponse {
-    pub output: String,
-    #[serde(default)]
-    pub format: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    pub output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_params: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Format-specific effective parameter fields flattened onto the export
+    /// response (e.g. `cues`, `rows`, `layer_ids`, `clips`).
+    #[serde(flatten, default)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One render-plan segment in a `layers_render_redactions` response.
@@ -413,13 +457,19 @@ pub struct RedactionAppliedItemWire {
     pub pixel_h: u32,
     pub local_start_sec: f64,
     pub local_end_sec: f64,
+    #[serde(default)]
+    pub delogo_edge_inset: bool,
 }
 
 /// Shared response DTO for `layers_render_redactions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayersRenderRedactionsResponse {
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
     pub decision_layer_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<String>,
     pub decisions_rendered: usize,
     pub reencoded_segments: usize,
     pub stream_copied_segments: usize,
@@ -453,25 +503,60 @@ pub struct VisualEventWireRow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayersTranscriptResponse {
     pub status: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_id: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     pub events: Vec<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub events_total: Option<usize>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events_page: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kinds_present: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers_included: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_from: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_from: Option<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_basis: Option<String>,
 }
 
 /// Summary header inside an `educt_get_transcript` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptGetSummaryWire {
     pub id: String,
     pub media_path: String,
     #[serde(default)]
     pub gallery_asset_id: Option<String>,
+    #[serde(default)]
+    pub source_gallery_asset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_availability: Option<String>,
+    #[serde(default)]
+    pub detached_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_word_timings: Option<bool>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_duration_secs: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
 }
 
-/// One timed word in a working or source transcript bundle.
+/// One timed word in a working or source transcript bundle (pane-side
+/// timing projection without STT confidence).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimedWordWire {
     pub word: String,
@@ -480,41 +565,83 @@ pub struct TimedWordWire {
 }
 
 /// Working transcript view inside an `educt_get_transcript` response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkingTranscriptWire {
     pub text: String,
     pub alignment: String,
     #[serde(default)]
     pub alignment_error: Option<String>,
     #[serde(default)]
-    pub words: Option<Vec<TimedWordWire>>,
+    pub words: Option<Vec<crate::transcript::TimedWord>>,
     #[serde(default)]
     pub correction_layer_id: Option<String>,
+    #[serde(default)]
+    pub realignment_layer_id: Option<String>,
 }
 
 /// Immutable source transcript bundle slice consumed from `educt_get_transcript`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceTranscriptBundleWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_duration_secs: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_text: Option<String>,
     #[serde(default)]
-    pub words: Option<Vec<TimedWordWire>>,
+    pub words: Option<Vec<crate::transcript::TimedWord>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segments: Option<Vec<crate::transcript::TranscriptSegment>>,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Stored transcript layer envelope inside `educt_get_transcript.layers`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptLayerRecordWire {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_id: Option<String>,
     pub created_at: String,
     pub layer: serde_json::Value,
 }
 
-/// Shared response DTO for `educt_get_transcript`.
+/// Shared response DTO for `educt_get_transcript` (default `include_words = true`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EductGetTranscriptResponse {
     pub summary: TranscriptGetSummaryWire,
     pub working_transcript: WorkingTranscriptWire,
-    pub layers: Vec<TranscriptLayerRecordWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<TranscriptLayerRecordWire>>,
     #[serde(default)]
     pub transcript: Option<SourceTranscriptBundleWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<TranscriptReviewWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exports: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renders: Option<Vec<serde_json::Value>>,
+}
+
+/// Shared response DTO for `educt_get_transcript` when `include_words = false` (MD-30).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EductGetTranscriptCompactResponse {
+    pub summary: TranscriptGetSummaryWire,
+    pub full_text: String,
+    pub working_text: String,
+    pub words_count: usize,
+    pub words_omitted: bool,
+    pub review: TranscriptReviewWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<TranscriptLayerRecordWire>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exports: Option<Vec<serde_json::Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renders: Option<Vec<serde_json::Value>>,
 }
 
 /// Provenance header carried on transcript layers.
@@ -536,13 +663,7 @@ impl LayerProvenanceWire {
 }
 
 /// One highlight entry inside a `kind="highlight"` transcript layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HighlightEntryWire {
-    pub start_word: usize,
-    pub end_word: usize,
-    pub label: String,
-    pub note: String,
-}
+pub type HighlightEntryWire = crate::transcript_layers::HighlightEntry;
 
 /// Payload of a `kind="highlight"` transcript layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,11 +674,7 @@ pub struct HighlightLayerWire {
 }
 
 /// Inclusive word range inside an EDL op.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WordRangeWire {
-    pub start_word: usize,
-    pub end_word: usize,
-}
+pub type WordRangeWire = crate::transcript_select::WordRange;
 
 /// One op inside a `kind="edl"` transcript layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -596,13 +713,7 @@ pub struct SpeakerLayerWire {
 }
 
 /// One edit inside a `kind="correction"` transcript layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CorrectionEditWire {
-    pub start_word: usize,
-    pub end_word: usize,
-    pub replacement: String,
-    pub reason: String,
-}
+pub type CorrectionEditWire = crate::transcript_layers::CorrectionEdit;
 
 /// Payload of a `kind="correction"` transcript layer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

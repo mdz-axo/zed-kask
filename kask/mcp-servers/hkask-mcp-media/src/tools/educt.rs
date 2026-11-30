@@ -424,6 +424,18 @@ enum WorkingTranscriptAlignment {
     Untimed,
 }
 
+impl WorkingTranscriptAlignment {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Aligned => "aligned",
+            Self::ReAnchored => "re_anchored",
+            Self::Unaligned => "unaligned",
+            Self::Untimed => "untimed",
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct WorkingTranscript {
     text: String,
@@ -1102,16 +1114,30 @@ impl MediaServer {
                     continue;
                 };
                 let working = working_transcript(driver, &summary.id, &bundle)?;
-                let mut row = serde_json::to_value(&summary)
-                    .map_err(|error| McpToolError::internal(format!("summary: {error}")))?;
-                row["alignment"] = serde_json::to_value(&working.alignment)
-                    .map_err(|error| McpToolError::internal(format!("alignment: {error}")))?;
-                transcripts.push(row);
+                transcripts.push(hkask_media::wire::TranscriptSummaryWireRow {
+                    id: summary.id,
+                    media_path: summary.media_path,
+                    gallery_asset_id: summary.gallery_asset_id,
+                    source_gallery_asset_id: summary.source_gallery_asset_id,
+                    source_link: Some(summary.source_link.as_str().to_string()),
+                    source_availability: Some(summary.source_availability.as_str().to_string()),
+                    detached_at: summary.detached_at,
+                    words_count: summary.words_count as u64,
+                    has_word_timings: summary.has_word_timings,
+                    language: summary.language,
+                    model: summary.model,
+                    audio_duration_secs: summary.audio_duration_secs,
+                    created_at: Some(summary.created_at),
+                    alignment: working.alignment.as_str().to_string(),
+                });
             }
-            Ok(serde_json::json!({
-                "transcripts": transcripts,
-                "count": transcripts.len(),
-            }))
+            let response = hkask_media::wire::EductListTranscriptsResponse {
+                count: transcripts.len() as u64,
+                transcripts,
+            };
+            serde_json::to_value(response).map_err(|error| {
+                McpToolError::internal(format!("serialize educt_list_transcripts: {error}"))
+            })
         })
         .await
     }
@@ -1143,35 +1169,109 @@ impl MediaServer {
             // latest speaker layer's stored attribution confidences. A
             // missing layer or uncovered block is named in the view —
             // never a fabricated green.
-            let review = crate::transcript_review::derive_review_flags(bundle.words.len(), &layers);
-            let mut result = if include_words.unwrap_or(true) {
-                serde_json::json!({
-                    "summary": summary,
-                    "transcript": bundle,
-                    "working_transcript": working,
-                    "review": review,
+            let review: hkask_media::wire::TranscriptReviewWire =
+                crate::transcript_review::derive_review_flags(bundle.words.len(), &layers).into();
+            let summary_wire = hkask_media::wire::TranscriptGetSummaryWire {
+                id: summary.id,
+                media_path: summary.media_path,
+                gallery_asset_id: summary.gallery_asset_id,
+                source_gallery_asset_id: summary.source_gallery_asset_id,
+                source_link: Some(summary.source_link.as_str().to_string()),
+                source_availability: Some(summary.source_availability.as_str().to_string()),
+                detached_at: summary.detached_at,
+                words_count: Some(summary.words_count),
+                has_word_timings: Some(summary.has_word_timings),
+                language: summary.language,
+                model: summary.model,
+                audio_duration_secs: Some(summary.audio_duration_secs),
+                created_at: Some(summary.created_at),
+            };
+            let layers_wire = if include_layers.unwrap_or(true) {
+                Some(
+                    layers
+                        .into_iter()
+                        .map(|record| {
+                            let layer = serde_json::to_value(&record.layer).map_err(|error| {
+                                McpToolError::internal(format!("serialize layer: {error}"))
+                            })?;
+                            Ok(hkask_media::wire::TranscriptLayerRecordWire {
+                                id: record.id,
+                                transcript_id: Some(record.transcript_id),
+                                created_at: record.created_at,
+                                layer,
+                            })
+                        })
+                        .collect::<Result<Vec<_>, McpToolError>>()?,
+                )
+            } else {
+                None
+            };
+            let exports = transcript_store::list_exports(driver, &transcript_id)
+                .map_err(map_store_error)?
+                .into_iter()
+                .map(|export| {
+                    serde_json::to_value(export).map_err(|error| {
+                        McpToolError::internal(format!("serialize transcript export: {error}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, McpToolError>>()?;
+            let renders = transcript_store::list_renders(driver, &transcript_id)
+                .map_err(map_store_error)?
+                .into_iter()
+                .map(|render| {
+                    serde_json::to_value(render).map_err(|error| {
+                        McpToolError::internal(format!("serialize transcript render: {error}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, McpToolError>>()?;
+            if include_words.unwrap_or(true) {
+                let response = hkask_media::wire::EductGetTranscriptResponse {
+                    summary: summary_wire,
+                    transcript: Some(hkask_media::wire::SourceTranscriptBundleWire {
+                        format: Some(bundle.format),
+                        audio_path: Some(bundle.audio_path),
+                        audio_duration_secs: Some(bundle.audio_duration_secs),
+                        full_text: Some(bundle.full_text),
+                        words: Some(bundle.words),
+                        segments: Some(bundle.segments),
+                        language: bundle.language,
+                        model: bundle.model,
+                    }),
+                    working_transcript: hkask_media::wire::WorkingTranscriptWire {
+                        text: working.text,
+                        alignment: working.alignment.as_str().to_string(),
+                        alignment_error: working.alignment_error,
+                        words: working.words,
+                        correction_layer_id: working.correction_layer_id,
+                        realignment_layer_id: working.realignment_layer_id,
+                    },
+                    layers: layers_wire,
+                    review: Some(review),
+                    exports: Some(exports),
+                    renders: Some(renders),
+                };
+                serde_json::to_value(response).map_err(|error| {
+                    McpToolError::internal(format!("serialize educt_get_transcript: {error}"))
                 })
             } else {
                 // MD-30: lightweight summary mode omits the ~2 MB per-word arrays.
-                serde_json::json!({
-                    "summary": summary,
-                    "full_text": bundle.full_text,
-                    "working_text": working.text,
-                    "words_count": bundle.words.len(),
-                    "words_omitted": true,
-                    "review": review,
+                let response = hkask_media::wire::EductGetTranscriptCompactResponse {
+                    summary: summary_wire,
+                    full_text: bundle.full_text,
+                    working_text: working.text,
+                    words_count: bundle.words.len(),
+                    words_omitted: true,
+                    review,
+                    layers: layers_wire,
+                    exports: Some(exports),
+                    renders: Some(renders),
+                };
+                serde_json::to_value(response).map_err(|error| {
+                    McpToolError::internal(format!(
+                        "serialize educt_get_transcript compact: {error}"
+                    ))
                 })
-            };
-            if include_layers.unwrap_or(true) {
-                result["layers"] = serde_json::json!(layers);
             }
-            let exports =
-                transcript_store::list_exports(driver, &transcript_id).map_err(map_store_error)?;
-            let renders =
-                transcript_store::list_renders(driver, &transcript_id).map_err(map_store_error)?;
-            result["exports"] = serde_json::json!(exports);
-            result["renders"] = serde_json::json!(renders);
-            Ok(result)
         })
         .await
     }

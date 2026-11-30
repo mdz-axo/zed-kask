@@ -432,12 +432,23 @@ impl MediaServer {
                 // layers of other kinds — "no stored layers" would be
                 // false.
                 let note = no_layers_note(request.kind.as_ref());
-                return Ok(serde_json::json!({
-                    "status": "no_layers",
-                    "media_path": request.media_path,
-                    "events": [],
-                    "note": note,
-                }));
+                let response = hkask_media::wire::LayersTranscriptResponse {
+                    status: "no_layers".to_string(),
+                    media_path: Some(request.media_path),
+                    transcript_id: None,
+                    note: Some(note),
+                    events: Vec::new(),
+                    events_total: None,
+                    events_page: None,
+                    kinds_present: None,
+                    layers_included: None,
+                    resume_from: None,
+                    next_from: None,
+                    time_basis: None,
+                };
+                return serde_json::to_value(response).map_err(|error| {
+                    McpToolError::internal(format!("serialize layers_transcript: {error}"))
+                });
             }
             let mut events = collect_layer_events(&records, request.time_range.as_ref())?;
             let mut transcript_id = serde_json::Value::Null;
@@ -478,22 +489,28 @@ impl MediaServer {
             } else {
                 None
             };
-            Ok(serde_json::json!({
-                "status": "completed",
-                "media_path": request.media_path,
-                "transcript_id": transcript_id,
-                "events": values,
-                "events_total": total,
-                "events_page": page_end - resume_from,
-                "kinds_present": kinds_present,
-                "layers_included": records
-                    .iter()
-                    .map(|record| record.id.clone())
-                    .collect::<Vec<String>>(),
-                "resume_from": resume_from as u64,
-                "next_from": next_from,
-                "time_basis": "source_pts_seconds",
-            }))
+            let response = hkask_media::wire::LayersTranscriptResponse {
+                status: "completed".to_string(),
+                media_path: Some(request.media_path),
+                transcript_id: Some(transcript_id),
+                note: None,
+                events: values,
+                events_total: Some(total),
+                events_page: Some(page_end - resume_from),
+                kinds_present: Some(kinds_present),
+                layers_included: Some(
+                    records
+                        .iter()
+                        .map(|record| record.id.clone())
+                        .collect::<Vec<String>>(),
+                ),
+                resume_from: Some(resume_from as u64),
+                next_from: Some(next_from),
+                time_basis: Some("source_pts_seconds".to_string()),
+            };
+            serde_json::to_value(response).map_err(|error| {
+                McpToolError::internal(format!("serialize layers_transcript: {error}"))
+            })
         })
         .await
     }

@@ -268,20 +268,47 @@ fn publish_document_in_dir<T: serde::Serialize + ?Sized>(
     )
     .map_err(crate::tools::educt::map_store_error)?;
 
-    let mut result = metadata;
-    let Some(result_object) = result.as_object_mut() else {
-        return Err(map_media_error(MediaError::AssetPersistence(
-            "compose transcript export result: metadata must be an object".to_string(),
-        )));
-    };
+    let mut extra = serde_json::Map::new();
     if let Some(effective_fields) = effective_value.as_object() {
-        result_object.extend(effective_fields.clone());
+        for (key, value) in effective_fields {
+            if !matches!(
+                key.as_str(),
+                "export_id"
+                    | "transcript_id"
+                    | "format"
+                    | "output"
+                    | "created_at"
+                    | "provenance"
+                    | "effective_params"
+                    | "metadata_path"
+                    | "status"
+            ) {
+                extra.insert(key.clone(), value.clone());
+            }
+        }
     }
-    result_object.insert(
-        "metadata_path".to_string(),
-        serde_json::json!(metadata_path),
-    );
-    result_object.insert("status".to_string(), serde_json::json!("exported"));
+    let provenance_value = serde_json::to_value(&provenance).map_err(|error| {
+        map_media_error(MediaError::AssetPersistence(format!(
+            "serialize educt_export provenance: {error}"
+        )))
+    })?;
+    let response = hkask_media::wire::EductExportResponse {
+        export_id: Some(export_id.to_string()),
+        transcript_id: Some(transcript_id.to_string()),
+        format: Some(format.label().to_string()),
+        output: output.to_string_lossy().into_owned(),
+        created_at: Some(created_at),
+        provenance: Some(provenance_value),
+        effective_params: Some(effective_value),
+        metadata_path: Some(metadata_path.to_string_lossy().into_owned()),
+        status: Some("exported".to_string()),
+        extra,
+    };
+    let result = serde_json::to_value(response).map_err(|error| {
+        map_media_error(MediaError::AssetPersistence(format!(
+            "serialize educt_export response: {error}"
+        )))
+    })?;
     cleanup.commit();
     Ok(result)
 }

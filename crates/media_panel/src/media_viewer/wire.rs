@@ -1633,7 +1633,7 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
     ) {
         return Err("working transcript has no valid alignment.".to_string());
     }
-    let to_pane_words = |words: Vec<hkask_media::wire::TimedWordWire>| -> Vec<PaneWord> {
+    let to_pane_words = |words: Vec<hkask_media::transcript::TimedWord>| -> Vec<PaneWord> {
         words
             .into_iter()
             .map(|word| PaneWord {
@@ -1656,10 +1656,13 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
         None
     };
 
-    let mut layers = Vec::with_capacity(response.layers.len());
+    let response_layers = response.layers.as_deref().ok_or_else(|| {
+        "educt_get_transcript returned invalid data: missing field `layers`".to_string()
+    })?;
+    let mut layers = Vec::with_capacity(response_layers.len());
     let mut highlights = Vec::new();
     let mut strikes = Vec::new();
-    for record in &response.layers {
+    for record in response_layers {
         if record.id.is_empty() {
             return Err("layer record has no id.".to_string());
         }
@@ -1726,8 +1729,7 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
     }
 
     let latest_layer_of_kind = |target_kind: &str| -> Option<&Value> {
-        response
-            .layers
+        response_layers
             .iter()
             .filter(|record| record.layer.get("kind").and_then(Value::as_str) == Some(target_kind))
             .max_by(|left, right| {
@@ -1778,8 +1780,7 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
     let correction_edits = match &correction_layer_id {
         None => Vec::new(),
         Some(live_id) => {
-            let record = response
-                .layers
+            let record = response_layers
                 .iter()
                 .find(|record| record.id == *live_id)
                 .ok_or_else(|| {

@@ -124,12 +124,32 @@ pub enum TranscriptSourceLink {
     Detached,
 }
 
+impl TranscriptSourceLink {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unlinked => "unlinked",
+            Self::Linked => "linked",
+            Self::Detached => "detached",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TranscriptSourceAvailability {
     Available,
     Missing,
     External,
+}
+
+impl TranscriptSourceAvailability {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Missing => "missing",
+            Self::External => "external",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

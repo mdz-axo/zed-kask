@@ -26,7 +26,7 @@ pub enum BundleError {
 }
 
 /// A single timed word in a transcript.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimedWord {
     /// The word text.
     pub word: String,
@@ -40,7 +40,7 @@ pub struct TimedWord {
 }
 
 /// A transcript segment (sentence or phrase) with timing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranscriptSegment {
     /// The segment text.
     pub text: String,

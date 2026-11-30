@@ -73,7 +73,7 @@ pub struct ParagraphLayer {
 
 /// One proposed correction: replace the text of words
 /// `[start_word, end_word]` with `replacement`. Timings are never touched.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CorrectionEdit {
     pub start_word: usize,
     pub end_word: usize,
@@ -90,7 +90,7 @@ pub struct CorrectionLayer {
 }
 
 /// One highlight: a labeled selection of words `[start_word, end_word]`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HighlightEntry {
     pub start_word: usize,
     pub end_word: usize,

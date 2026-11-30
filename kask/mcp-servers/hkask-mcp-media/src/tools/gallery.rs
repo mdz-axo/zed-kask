@@ -336,11 +336,37 @@ impl MediaServer {
         Parameters(request): Parameters<GalleryAnnotationListRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "gallery_annotation_list", async {
-            self.gallery_store.get_by_id(&request.gallery_asset_id).map_err(map_gallery_store_error)?;
-            let annotations = self.gallery_store.get_tags(&request.gallery_asset_id).map_err(map_gallery_store_error)?
-                .into_iter().filter(|tag| tag.model_used == "user" && matches!(tag.tag_type.as_str(), "tag" | "note")).collect::<Vec<_>>();
-            Ok(serde_json::json!({"gallery_asset_id": request.gallery_asset_id, "annotations": annotations, "provenance": "researcher_supplied"}))
-        }).await
+            self.gallery_store
+                .get_by_id(&request.gallery_asset_id)
+                .map_err(map_gallery_store_error)?;
+            let annotations = self
+                .gallery_store
+                .get_tags(&request.gallery_asset_id)
+                .map_err(map_gallery_store_error)?
+                .into_iter()
+                .filter(|tag| {
+                    tag.model_used == "user" && matches!(tag.tag_type.as_str(), "tag" | "note")
+                })
+                .map(|tag| hkask_media::wire::GalleryAnnotationWireRow {
+                    id: tag.id,
+                    image_id: Some(tag.image_id),
+                    tag_type: tag.tag_type,
+                    value: tag.value,
+                    confidence: Some(tag.confidence),
+                    model_used: Some(tag.model_used),
+                    created_at: tag.created_at,
+                })
+                .collect::<Vec<_>>();
+            let response = hkask_media::wire::GalleryAnnotationListResponse {
+                gallery_asset_id: Some(request.gallery_asset_id),
+                annotations,
+                provenance: Some("researcher_supplied".to_string()),
+            };
+            serde_json::to_value(response).map_err(|error| {
+                McpToolError::internal(format!("serialize gallery_annotation_list: {error}"))
+            })
+        })
+        .await
     }
 
     #[tool(

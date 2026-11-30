@@ -63,6 +63,27 @@ pub struct ReviewFlags {
     pub note: Option<String>,
 }
 
+impl From<ReviewFlags> for hkask_media::wire::TranscriptReviewWire {
+    fn from(flags: ReviewFlags) -> Self {
+        Self {
+            threshold: flags.threshold,
+            paragraph_layer_id: flags.paragraph_layer_id,
+            speaker_layer_id: flags.speaker_layer_id,
+            blocks: flags
+                .blocks
+                .into_iter()
+                .map(|block| hkask_media::wire::TranscriptReviewBlockWire {
+                    start_word: block.start_word,
+                    end_word: block.end_word,
+                    min_confidence: block.min_confidence,
+                    status: block.status.as_str().to_string(),
+                })
+                .collect(),
+            note: flags.note,
+        }
+    }
+}
+
 /// Derive review flags from a transcript's stored layers: blocks from the
 /// latest paragraph layer, scores from the latest speaker layer ("latest"
 /// = last by `created_at`, matching `list_layers` ordering). Both anchor

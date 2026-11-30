@@ -571,15 +571,18 @@ impl MediaServer {
                     .await
                     .map_err(map_media_error)?
             };
-            let segments_json: Vec<serde_json::Value> = plan
+            let segments_wire: Vec<hkask_media::wire::RedactionRenderSegmentWire> = plan
                 .iter()
-                .map(|segment| {
-                    serde_json::json!({
-                        "mode": segment.mode.as_str(),
-                        "start_sec": segment.start_sec,
-                        "end_sec": segment.end_sec,
-                        "items": segment.item_ids,
-                    })
+                .map(|segment| hkask_media::wire::RedactionRenderSegmentWire {
+                    mode: segment.mode.as_str().to_string(),
+                    start_sec: segment.start_sec,
+                    end_sec: segment.end_sec,
+                    items: segment
+                        .item_ids
+                        .iter()
+                        .cloned()
+                        .map(serde_json::Value::String)
+                        .collect(),
                 })
                 .collect();
             let reencoded_segments = plan
@@ -591,7 +594,7 @@ impl MediaServer {
                 "media_path": &request.media_path,
                 "source": &request.media_path,
                 "decision_layer_id": &record.id,
-                "segments": &segments_json,
+                "segments": &segments_wire,
                 "decisions_rendered": decisions.len(),
                 "reencoded_segments": reencoded_segments,
                 "stream_copied_segments": stream_copied_segments,
@@ -605,17 +608,34 @@ impl MediaServer {
                 &effective_params,
             )?;
             intermediates.cleanup().map_err(map_media_error)?;
-            Ok(serde_json::json!({
-                "status": "rendered",
-                "result": result,
-                "decision_layer_id": record.id,
-                "media_path": request.media_path,
-                "segments": segments_json,
-                "reencoded_segments": reencoded_segments,
-                "stream_copied_segments": stream_copied_segments,
-                "decisions_rendered": decisions.len(),
-                "applied_items": applied_items,
-            }))
+            let applied_wire: Vec<hkask_media::wire::RedactionAppliedItemWire> = applied_items
+                .into_iter()
+                .map(|item| hkask_media::wire::RedactionAppliedItemWire {
+                    item_id: item.item_id,
+                    effect: item.effect.to_string(),
+                    pixel_x: item.pixel_x,
+                    pixel_y: item.pixel_y,
+                    pixel_w: item.pixel_w,
+                    pixel_h: item.pixel_h,
+                    local_start_sec: item.local_start_sec,
+                    local_end_sec: item.local_end_sec,
+                    delogo_edge_inset: item.delogo_edge_inset,
+                })
+                .collect();
+            let response = hkask_media::wire::LayersRenderRedactionsResponse {
+                status: "rendered".to_string(),
+                result: Some(result),
+                decision_layer_id: record.id,
+                media_path: Some(request.media_path),
+                decisions_rendered: decisions.len(),
+                reencoded_segments,
+                stream_copied_segments,
+                segments: segments_wire,
+                applied_items: applied_wire,
+            };
+            serde_json::to_value(response).map_err(|error| {
+                McpToolError::internal(format!("serialize layers_render_redactions: {error}"))
+            })
         })
         .await
     }
