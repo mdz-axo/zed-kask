@@ -296,15 +296,21 @@ pub(crate) fn render_timeline_view(
         )
         .children(history_rows);
 
-    v_flex()
+    div()
+        .id("scenarios-timeline-scroll")
         .size_full()
-        .gap_3()
-        .p_3()
-        .child(clock_bar)
-        .when_some(overdue_strip, |v, strip| v.child(strip))
-        .children(lanes)
-        .child(signposts_box)
-        .child(history_box)
+        .overflow_y_scroll()
+        .child(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .p_3()
+                .child(clock_bar)
+                .when_some(overdue_strip, |v, strip| v.child(strip))
+                .children(lanes)
+                .child(signposts_box)
+                .child(history_box),
+        )
         .into_any_element()
 }
 

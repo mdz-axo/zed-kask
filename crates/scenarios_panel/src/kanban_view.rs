@@ -181,12 +181,24 @@ pub(crate) fn render_kanban_view(
         })
         .collect();
 
-    v_flex()
+    div()
+        .id("scenarios-kanban-scroll")
         .size_full()
-        .gap_3()
-        .p_3()
-        .when_some(drift_banner, |v, b| v.child(b))
-        .child(h_flex().gap_2().items_start().flex_wrap().children(columns))
+        .overflow_y_scroll()
+        .child(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .p_3()
+                .when_some(drift_banner, |v, b| v.child(b))
+                .child(
+                    div()
+                        .id("scenarios-kanban-cols")
+                        .w_full()
+                        .overflow_x_scroll()
+                        .child(h_flex().gap_2().items_start().children(columns)),
+                ),
+        )
         .into_any_element()
 }
 
