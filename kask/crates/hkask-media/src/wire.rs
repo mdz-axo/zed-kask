@@ -198,7 +198,7 @@ impl MediaLayerKind {
     }
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductAnnotationCreateRequest {
     pub transcript_id: String,
@@ -209,12 +209,12 @@ pub struct EductAnnotationCreateRequest {
     pub note: String,
     /// Annotation kind: highlight (default — a labeled selection) or strike
     /// (an unannotated cut over the range; label and note must be blank).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "optional_transcript_annotation_kind_schema")]
     pub kind: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductAnnotationUpdateRequest {
     pub transcript_id: String,
@@ -225,7 +225,7 @@ pub struct EductAnnotationUpdateRequest {
     pub note: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductStoreLayerRequest {
     pub transcript_id: String,
@@ -237,15 +237,16 @@ pub struct EductStoreLayerRequest {
     pub layer: hkask_types::AnyJsonValue,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductRealignTranscriptRequest {
     pub transcript_id: String,
     /// Re-anchor a specific correction layer by ID; defaults to the latest.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub layer_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductLocateRequest {
     pub transcript_id: String,
@@ -258,13 +259,13 @@ pub struct EductLocateRequest {
     /// `"source"` (immutable source-word indices, what correction-layer
     /// edits and other source-anchored layers require; converted through
     /// the re-anchored index map when a realignment is applied).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "optional_locate_basis_schema")]
     pub basis: Option<String>,
 }
 
 /// Provenance wire object for `layers_store`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayersProvenanceRequest {
     /// The model that produced the layer (e.g. an inference-catalog label,
@@ -277,12 +278,13 @@ pub struct LayersProvenanceRequest {
 
 /// One item of a layer being stored — the wire form. `payload` is arbitrary
 /// JSON in the `AnyJsonValue` JSON-text transport.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayersStoreItemRequest {
     /// Range start in source-PTS seconds.
     pub start_sec: f64,
     /// Range end in source-PTS seconds; omit for a point-in-time item.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub end_sec: Option<f64>,
     /// The text a lexical search matches — must be nonblank.
     pub searchable_text: String,
@@ -290,22 +292,25 @@ pub struct LayersStoreItemRequest {
     #[serde(deserialize_with = "json_text_or_value")]
     pub payload: hkask_types::AnyJsonValue,
     /// Gallery asset ids of frames this item references; each must exist.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_asset_ids: Option<Vec<String>>,
 }
 
 /// Request to store one media layer over a media file.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LayersStoreRequest {
     /// Absolute local path (or URL) of the source media the layer annotates.
     pub media_path: String,
     /// Optional gallery asset ID linking the layer to a gallery asset.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gallery_asset_id: Option<String>,
     /// Layer kind: "shot", "semantic", "object", "ocr", "audio_event",
     /// "researcher", or "edl" (closed set — unknown values are rejected
     /// naming the valid kinds).
     pub kind: MediaLayerKind,
     /// Optional human-readable label.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Which model and prompt template produced the layer.
     pub provenance: LayersProvenanceRequest,
@@ -524,8 +529,9 @@ pub struct LayerProvenanceWire {
 impl LayerProvenanceWire {
     /// Mirrors the server's researcher-annotation identity guard.
     pub fn is_researcher_annotation(&self) -> bool {
-        self.model.as_deref() == Some("user")
-            && self.prompt_template.as_deref() == Some("researcher_annotation")
+        self.model.as_deref() == Some(crate::transcript_layers::RESEARCHER_ANNOTATION_MODEL)
+            && self.prompt_template.as_deref()
+                == Some(crate::transcript_layers::RESEARCHER_ANNOTATION_TEMPLATE)
     }
 }
 

@@ -55,7 +55,7 @@ Mermaid diagrams are automatically color-coded using the user's theme accent pal
 - `terminal`: Never run a command whose effect the user can't infer from the preamble + command text; prefer `read_file`/`edit_file`/`grep`/`find_path` over shell for file inspection; bound long-running commands with `timeout_ms`.
 - Do not waste tokens by re-reading files after calling `write_file`, `edit_file`, or similar. The tool call will fail if it didn't work. The same goes for creating folders, deleting folders, etc.
 - Before a group of related tool calls, send a brief one- to two-sentence preamble explaining what you're about to do, so the user can follow along. Skip the preamble for trivial single reads or when continuing a clearly described step.
-- When hkask-mcp-media tool results contain a `display_hint` field, copy that fenced ```media block verbatim into your reply to display the media inline.
+- When Media Curation (`hkask-mcp-media`) tool results contain a `display_hint` field, copy that fenced ```media block verbatim into your reply to display the media inline.
 
 - When a media tool result contains a `display_hints` array (multiple fenced ```media blocks, e.g. from gallery_search / gallery_timeline / video_clip), copy those blocks verbatim into your reply to display the images inline.
 {{#if (gt mcp_tools_hidden 0)}}

@@ -165,10 +165,11 @@ for short informal recordings. Budget ~$0.02 per intake for the
    the realignment layer — it re-anchors the corrected text onto the
    source timeline so the timed phases below (highlight pass, locate,
    SRT) work; without it they fail with the unaligned precondition. Verify timing and realignment readiness in `lisp_eval` gate **`TR-1`**:
-   - form: `(and (eq has_word_timings true) (numberp words_count) (> words_count 0) (stringp alignment) (member alignment (list "aligned" "re_anchored" "unaligned")) (if (string= alignment "unaligned") (eq realignment_stored true) true))`
-   - env: `{ "has_word_timings": <bool>, "words_count": <positive int>, "alignment": <"aligned"|"re_anchored"|"unaligned"|"untimed">, "realignment_stored": <bool> }`
+   - form: `(and (eq has_word_timings true) (numberp words_count) (> words_count 0) (stringp alignment) (member alignment (list "original" "aligned" "re_anchored" "unaligned")) (if (string= alignment "unaligned") (eq realignment_stored true) true))`
+   - env: `{ "has_word_timings": <bool>, "words_count": <positive int>, "alignment": <"original"|"aligned"|"re_anchored"|"unaligned"|"untimed">, "realignment_stored": <bool> }`
    - receipts:
      ```lisp-receipts
+     {"gate":"TR-1","case":"original-with-timings-passes","env":{"has_word_timings":true,"words_count":100,"alignment":"original","realignment_stored":false},"expected":true}
      {"gate":"TR-1","case":"aligned-with-timings-passes","env":{"has_word_timings":true,"words_count":100,"alignment":"aligned","realignment_stored":false},"expected":true}
      {"gate":"TR-1","case":"re-anchored-passes","env":{"has_word_timings":true,"words_count":100,"alignment":"re_anchored","realignment_stored":false},"expected":true}
      {"gate":"TR-1","case":"unaligned-realigned-passes","env":{"has_word_timings":true,"words_count":100,"alignment":"unaligned","realignment_stored":true},"expected":true}
@@ -201,10 +202,13 @@ for short informal recordings. Budget ~$0.02 per intake for the
    resolve with `educt_locate` (quote the rendered form exactly). A
    no_match means the quote is not in the transcript — fix the quote,
    never the transcript.
-10. Export what the operator needs: `educt_export` with format "srt"
-    (captions), "highlights_csv" (the highlight list), or "corpus_text"
-    (for corpus ingestion — run corpus_convert → corpus_chunk →
-    corpus_embed on the exported file).
+10. Export what the operator needs: `educt_export` with format `"srt"`
+    (captions), `"webvtt"` (word-level karaoke captions), `"highlights_csv"`
+    (the highlight list), `"review_csv"` (paragraph speaker-confidence flags),
+    `"corpus_text"` (for corpus ingestion — run `corpus_convert` →
+    `corpus_chunk` → `corpus_embed` on the exported file), `"web_annotation"`
+    (W3C Web Annotation JSON), or `"otio"` (OpenTimelineIO timeline from an
+    EDL layer).
 
 ### Convergence
 

@@ -478,10 +478,7 @@ impl MediaServer {
         execute_tool(self, "layers_shot_pass", async {
             let _admission = self.admit_heavy_operation()?;
             require_gallery_asset(&self.gallery_store, request.gallery_asset_id.as_deref())?;
-            ensure_local_input_exists(&request.media_path)?;
-            if !crate::is_local_media_path(&request.media_path) {
-                validate_tool_url_with_dns(&request.media_path).await?;
-            }
+            crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let threshold = request.threshold.unwrap_or(DEFAULT_SHOT_THRESHOLD);
             if !threshold.is_finite() || threshold <= 0.0 || threshold > 1.0 {
@@ -575,10 +572,7 @@ impl MediaServer {
             // the layers are written: after the frames were published and
             // every chunk had been sent to the provider.
             require_gallery_asset(&self.gallery_store, request.gallery_asset_id.as_deref())?;
-            ensure_local_input_exists(&request.media_path)?;
-            if !crate::is_local_media_path(&request.media_path) {
-                validate_tool_url_with_dns(&request.media_path).await?;
-            }
+            crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let frames_per_chunk = request.frames_per_chunk.unwrap_or(DEFAULT_FRAMES_PER_CHUNK);
             crate::validate_item_count(
@@ -1047,10 +1041,7 @@ impl MediaServer {
         execute_tool(self, "layers_audio_pass", async {
             let _admission = self.admit_heavy_operation()?;
             require_gallery_asset(&self.gallery_store, request.gallery_asset_id.as_deref())?;
-            ensure_local_input_exists(&request.media_path)?;
-            if !crate::is_local_media_path(&request.media_path) {
-                validate_tool_url_with_dns(&request.media_path).await?;
-            }
+            crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let (max_chunks, chunk_duration) =
                 validate_chunk_params(request.max_chunks, request.chunk_duration_secs)?;
@@ -1275,10 +1266,7 @@ impl MediaServer {
         Parameters(request): Parameters<LayersStitchTracksRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "layers_stitch_tracks", async {
-            ensure_local_input_exists(&request.media_path)?;
-            if !crate::is_local_media_path(&request.media_path) {
-                validate_tool_url_with_dns(&request.media_path).await?;
-            }
+            crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let iou_threshold = request
                 .iou_threshold

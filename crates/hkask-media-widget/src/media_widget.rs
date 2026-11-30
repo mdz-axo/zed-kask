@@ -37,9 +37,6 @@ use crate::video_decoder::{PlaybackState, VideoDeliveryStats};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Server that hosts the media tools. Fallback dispatch target when a block
-/// carries no dispatchable provenance.
-const DEFAULT_SERVER: &str = "hkask-mcp-media";
 /// Surfaced when the process-global `ToolInvoker` is not wired. Visible state,
 /// not a silent no-op (repo `.rules` startup-failure-signal trap).
 const INVOKER_NOT_WIRED_MSG: &str = "tool invoker not wired";
@@ -321,15 +318,6 @@ impl MediaWidget {
     }
 
     fn initialize(&mut self, cx: &mut Context<Self>) {
-        // Sync gpui-component theme colors whenever the Zed GlobalTheme changes,
-        // so the transport bar (Slider, Button) stays in sync even when no
-        // media block is visible.
-        self._subscriptions
-            .push(cx.observe_global::<theme::GlobalTheme>(|_this, _cx| {
-                // Theme is read directly via cx.theme() in render — no external
-                // theme sync needed now that gpui-component is removed.
-            }));
-
         let kind = self.reference.kind();
 
         match kind {
@@ -458,27 +446,29 @@ impl MediaWidget {
         }));
     }
 
+    fn finish_audio_load(&mut self, result: Result<Vec<u8>, SharedString>, cx: &mut Context<Self>) {
+        self.audio_loading = false;
+        match result {
+            Ok(bytes) => {
+                if let Some(player) = &self.audio_player
+                    && let Err(error) = player.load_bytes_paused(bytes)
+                {
+                    self.error = Some(SharedString::from(error.to_string()));
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+        self.sync_transport_state(cx);
+    }
+
     fn load_remote_audio(&mut self, url: String, cx: &mut Context<Self>) {
         let client = self.http_client.clone();
         self.audio_loading = true;
         self.sync_transport_state(cx);
         self.audio_load_task = Some(cx.spawn(async move |this, cx| {
             let result = fetch_remote_media(client, url).await;
-            this.update(cx, |widget, cx| {
-                widget.audio_loading = false;
-                match result {
-                    Ok(bytes) => {
-                        if let Some(player) = &widget.audio_player
-                            && let Err(error) = player.load_bytes_paused(bytes)
-                        {
-                            widget.error = Some(SharedString::from(error.to_string()));
-                        }
-                    }
-                    Err(error) => widget.error = Some(error),
-                }
-                widget.sync_transport_state(cx);
-            })
-            .ok();
+            this.update(cx, |widget, cx| widget.finish_audio_load(result, cx))
+                .ok();
         }));
     }
 
@@ -493,24 +483,8 @@ impl MediaWidget {
             let result = cx
                 .background_spawn(async move { read_audio_file(&path) })
                 .await;
-            this.update(cx, |widget, cx| {
-                widget.audio_loading = false;
-                match result {
-                    Ok(bytes) => {
-                        if let Some(player) = &widget.audio_player {
-                            // No unsolicited audio: load paused.
-                            if let Err(error) = player.load_bytes_paused(bytes) {
-                                widget.error = Some(SharedString::from(error.to_string()));
-                            }
-                        }
-                    }
-                    Err(message) => {
-                        widget.error = Some(message);
-                    }
-                }
-                widget.sync_transport_state(cx);
-            })
-            .ok();
+            this.update(cx, |widget, cx| widget.finish_audio_load(result, cx))
+                .ok();
         }));
     }
 
@@ -846,23 +820,30 @@ impl MediaWidget {
         // The "I" pattern: OMC concept drives the explain tool.
         let ontology_tag = self.ontology.as_deref().unwrap_or("");
         let tool = explain_tool_for(ontology_tag);
-        // Build the args from the block's provenance + src. `describe_image`
-        // takes `image_url`; `gallery_analyze` takes `mode`/`image_indices`.
-        // We pass the provenance args through (merged with the src) so the
-        // explain tool has the context of the original generation.
-        let mut args = self.provenance.args.clone();
-        if let serde_json::Value::Object(ref mut map) = args {
-            // Ensure the src is available as `image_url` for describe_image.
-            if !map.contains_key("image_url") {
-                map.insert(
-                    "image_url".into(),
-                    serde_json::Value::String(self.reference.src().to_string()),
-                );
+        // Build strict schema-compliant args for the explain tool — both
+        // `describe_image` and `gallery_analyze` enforce `deny_unknown_fields`,
+        // so raw `provenance.args` must never be forwarded verbatim.
+        let args = match tool {
+            "gallery_analyze" => {
+                if let Some(indices) = self
+                    .provenance
+                    .args
+                    .get("image_indices")
+                    .filter(|v| v.is_array())
+                {
+                    serde_json::json!({
+                        "mode": "selection",
+                        "image_indices": indices,
+                    })
+                } else {
+                    serde_json::json!({ "mode": "new" })
+                }
             }
-        }
+            _ => serde_json::json!({ "image_url": self.reference.src() }),
+        };
         self.explain_error = None;
         self.explain_result = None;
-        let task = invoker.invoke_tool(DEFAULT_SERVER, tool, args);
+        let task = invoker.invoke_tool(hkask_media::wire::MEDIA_SERVER, tool, args);
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
             this.update(cx, |this, cx| {
@@ -1889,12 +1870,14 @@ pub(crate) mod tests {
 
         let calls = mock.calls.lock().unwrap_or_else(|e| e.into_inner()).clone();
         assert_eq!(calls.len(), 1, "exactly one explain dispatch");
-        assert_eq!(calls[0].0, "hkask-mcp-media");
+        assert_eq!(calls[0].0, hkask_media::wire::MEDIA_SERVER);
         // The "I" pattern: omc:CreativeWork → describe_image.
         assert_eq!(calls[0].1, "describe_image");
-        // The src is merged into args as image_url.
-        assert_eq!(calls[0].2["image_url"], "/tmp/img.png");
-        assert_eq!(calls[0].2["prompt"], "a cat");
+        // Strict schema args: only `image_url`, never raw provenance keys.
+        assert_eq!(
+            calls[0].2,
+            serde_json::json!({ "image_url": "/tmp/img.png" })
+        );
 
         let (result, error) = cx.update(|cx| {
             widget.read_with(cx, |widget, _cx| {
@@ -1926,10 +1909,12 @@ pub(crate) mod tests {
 
         let calls = mock.calls.lock().unwrap_or_else(|e| e.into_inner()).clone();
         assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, hkask_media::wire::MEDIA_SERVER);
         assert_eq!(
             calls[0].1, "gallery_analyze",
             "omc:Scene dispatches gallery_analyze"
         );
+        assert_eq!(calls[0].2, serde_json::json!({ "mode": "new" }));
     }
 
     #[gpui::test]

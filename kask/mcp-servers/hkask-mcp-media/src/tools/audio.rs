@@ -182,6 +182,44 @@ pub(super) fn transcript_bundle_from_raw(
 /// when even the extracted speech audio exceeds the provider cap; an
 /// unavailable ffmpeg on the large-input path fails closed naming
 /// transcription, not the video tools.
+/// Execute provider transcription with STT upload preconditioning and temp-file
+/// cleanup. Shared by direct `MediaServer::transcribe_to_bundle` and async
+/// `ResearchJob::run` (`tools/jobs.rs`).
+pub(crate) async fn transcribe_with_port(
+    port: &Arc<dyn InferencePort>,
+    ffmpeg: Option<&FfmpegRunner>,
+    audio_url: &str,
+    language: Option<String>,
+    model: Option<String>,
+) -> Result<TranscriptBundle, McpToolError> {
+    let transcribe_from = precondition_local_stt_input(ffmpeg, audio_url).await?;
+    let upload_audio_url = transcribe_from
+        .clone()
+        .unwrap_or_else(|| audio_url.to_string());
+    let media_params = hkask_types::MediaGenerateParams {
+        audio_url: Some(upload_audio_url),
+        language: language.clone(),
+        model,
+        ..Default::default()
+    };
+    let generate = port.media_generate("transcribe", &media_params).await;
+    if let Some(extracted) = &transcribe_from {
+        if let Err(error) = std::fs::remove_file(extracted) {
+            tracing::warn!(
+                target: "hkask.mcp.media.ffmpeg",
+                "failed to remove preconditioned STT artifact {extracted}: {error}"
+            );
+        }
+    }
+    let raw = generate.map_err(|e| classify_inference_error("Transcription failed", e))?;
+    Ok(transcript_bundle_from_raw(
+        &raw,
+        audio_url.to_string(),
+        language,
+        0.0,
+    ))
+}
+
 pub(crate) async fn precondition_local_stt_input(
     ffmpeg: Option<&FfmpegRunner>,
     audio_url: &str,
@@ -272,51 +310,16 @@ impl MediaServer {
         language: &Option<String>,
         model: Option<&str>,
     ) -> Result<TranscriptBundle, McpToolError> {
-        ensure_local_input_exists(audio_url)?;
-        if !crate::is_local_media_path(audio_url) {
-            validate_tool_url_with_dns(audio_url).await?;
-        }
-        // STT upload precondition (2026-10-25 repair): local inputs above
-        // the threshold get their speech track extracted first — the
-        // extraction preserves the source timeline, so the bundle keeps
-        // the ORIGINAL media as its path (the extracted file is a transport
-        // detail, never the transcript's identity).
-        let transcribe_from = self.stt_precondition_input(audio_url).await?;
-        let upload_audio_url = transcribe_from
-            .clone()
-            .unwrap_or_else(|| audio_url.to_string());
-        let media_params = hkask_types::MediaGenerateParams {
-            audio_url: Some(upload_audio_url),
-            language: language.clone(),
-            // Per-call override wins; None keeps the router's configured
-            // STT model (HKASK_MEDIA_STT_MODEL) — the override is what makes
-            // the cross-check restart-free (2026-11-02).
-            model: model.map(str::to_string),
-            ..Default::default()
-        };
-        let generate = self
-            .vision_port
-            .media_generate("transcribe", &media_params)
-            .await;
-        if let Some(extracted) = &transcribe_from {
-            // The extracted speech audio is a transport artifact — remove it
-            // once the upload completes or fails (2026-10-26 review: it
-            // previously accumulated in the ffmpeg temp dir for the process
-            // lifetime, one multi-MB artifact per large transcription).
-            if let Err(error) = std::fs::remove_file(extracted) {
-                tracing::warn!(
-                    target: "hkask.mcp.media.ffmpeg",
-                    "failed to remove preconditioned STT artifact {extracted}: {error}"
-                );
-            }
-        }
-        let raw = generate.map_err(|e| classify_inference_error("Transcription failed", e))?;
-        Ok(transcript_bundle_from_raw(
-            &raw,
-            audio_url.to_string(),
+        crate::admit_media_source(audio_url).await?;
+        let ffmpeg = self.ffmpeg.available.then_some(&self.ffmpeg);
+        transcribe_with_port(
+            &self.vision_port,
+            ffmpeg,
+            audio_url,
             language.clone(),
-            0.0,
-        ))
+            model.map(str::to_string),
+        )
+        .await
     }
 
     /// Precondition a local transcription input for provider upload:
@@ -326,6 +329,7 @@ impl MediaServer {
     /// named remediation when even the extracted speech audio exceeds the
     /// provider cap. Delegates to the shared [`precondition_local_stt_input`]
     /// — the async job path consumes the same helper.
+    #[cfg(test)]
     pub(crate) async fn stt_precondition_input(
         &self,
         audio_url: &str,

@@ -16,3 +16,7 @@ pub const MAX_JOB_LIST_LIMIT: usize = 256;
 /// (`audio_capture`, `record_and_transcribe`). One hour. `f32` to match
 /// the request fields it caps.
 pub const MAX_CAPTURE_DURATION_SECS: f32 = 3600.0;
+/// Default page size returned by `layers_transcript`.
+pub const DEFAULT_LAYERS_TRANSCRIPT_LIMIT: u32 = 200;
+/// Maximum page size accepted by `layers_transcript` (admission cap).
+pub const MAX_LAYERS_TRANSCRIPT_LIMIT: u32 = 1000;

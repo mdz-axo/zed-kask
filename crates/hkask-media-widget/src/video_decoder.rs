@@ -105,34 +105,7 @@ impl VideoPlayer {
     /// post: returns the first frame and leaves `is_playing() == false`.
     /// [P2] Constraining: opening never starts unsolicited audio.
     pub fn open(&mut self, path: &Path) -> anyhow::Result<DecodedFrame> {
-        #[cfg(feature = "video")]
-        {
-            let mut decoder = VideoDecoderInner::open(path, None)?;
-            let first_frame = match decoder.decode_frame_at(Duration::ZERO)? {
-                DecodeOutcome::Frame(frame) => frame,
-                DecodeOutcome::Pending => {
-                    return Err(anyhow::anyhow!("video source produced no initial frame"));
-                }
-                DecodeOutcome::EndOfStream => {
-                    return Err(anyhow::anyhow!("video source ended before its first frame"));
-                }
-            };
-            self.duration = decoder.duration();
-            self.decoder = Some(decoder);
-            self.state = PlaybackState::Stopped;
-            self.playing_since = None;
-            self.position_at_play = Duration::ZERO;
-            Ok(first_frame)
-        }
-        #[cfg(not(feature = "video"))]
-        {
-            let _ = path;
-            Err(anyhow::anyhow!(
-                "video decode is not enabled — rebuild with \
-                 --features hkask-media-widget/video (system FFmpeg) or \
-                 --features hkask-media-widget/vendored (compiled FFmpeg)"
-            ))
-        }
+        self.open_inner(path, None, "video source")
     }
 
     /// Open a remote stream for playback. `video_url` is the direct media
@@ -144,19 +117,29 @@ impl VideoPlayer {
         video_url: &str,
         audio_url: Option<&str>,
     ) -> anyhow::Result<DecodedFrame> {
+        self.open_inner(
+            Path::new(video_url),
+            audio_url.map(Path::new),
+            "video stream",
+        )
+    }
+
+    fn open_inner(
+        &mut self,
+        video_path: &Path,
+        audio_path: Option<&Path>,
+        kind_label: &str,
+    ) -> anyhow::Result<DecodedFrame> {
         #[cfg(feature = "video")]
         {
-            let mut decoder = VideoDecoderInner::open(
-                std::path::Path::new(video_url),
-                audio_url.map(std::path::Path::new),
-            )?;
+            let mut decoder = VideoDecoderInner::open(video_path, audio_path)?;
             let first_frame = match decoder.decode_frame_at(Duration::ZERO)? {
                 DecodeOutcome::Frame(frame) => frame,
                 DecodeOutcome::Pending => {
-                    return Err(anyhow::anyhow!("video stream produced no initial frame"));
+                    return Err(anyhow::anyhow!("{kind_label} produced no initial frame"));
                 }
                 DecodeOutcome::EndOfStream => {
-                    return Err(anyhow::anyhow!("video stream ended before its first frame"));
+                    return Err(anyhow::anyhow!("{kind_label} ended before its first frame"));
                 }
             };
             self.duration = decoder.duration();
@@ -168,7 +151,7 @@ impl VideoPlayer {
         }
         #[cfg(not(feature = "video"))]
         {
-            let _ = (video_url, audio_url);
+            let _ = (video_path, audio_path, kind_label);
             Err(anyhow::anyhow!(
                 "video decode is not enabled — rebuild with \
                  --features hkask-media-widget/video (system FFmpeg) or \

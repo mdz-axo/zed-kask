@@ -31,7 +31,7 @@ use hkask_storage::database::types::DbError;
 use hkask_storage::database::value::{DbRow, DbValue};
 use serde::Serialize;
 
-use hkask_storage::database::helpers::{count_rows, opt_param, opt_text, table_exists};
+use hkask_storage::database::helpers::{count_rows, opt_param, opt_text};
 
 /// Schema DDL — idempotent (`IF NOT EXISTS`), run by every public function
 /// so the store is bootstrap-free against any driver (file or in-memory).
@@ -241,44 +241,17 @@ pub enum TranscriptStoreError {
     InvalidBundle(String),
 }
 
-/// The `user_version` bit stamped once this store's tables are installed —
-/// the cheap read that replaces re-running the DDL batch on every call.
-const SCHEMA_TABLES_BIT: i64 = 1 << 0;
-/// The bit stamped once the detach trigger is installed (possible only
-/// where the gallery schema is present). It stays unset on a gallery-less
-/// database, so the trigger install is not skipped when the gallery tables
-/// appear later.
-const SCHEMA_TRIGGER_BIT: i64 = 1 << 1;
-
-/// Read the SQLite `user_version` header field.
-fn user_version(driver: &dyn DatabaseDriver) -> Result<i64, TranscriptStoreError> {
-    let rows = driver.query("PRAGMA user_version", &[])?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get_named("user_version").ok())
-        .and_then(|value| value.as_int().ok())
-        .unwrap_or(0))
-}
-
 /// Create the transcript aggregate schema and gallery-asset detach trigger.
-/// Installed once: the `user_version` bits are the cheap guard that keeps a
-/// read call from re-issuing DDL against the database (MD-C4). A database
-/// whose gallery tables appear after this schema re-runs the trigger check
-/// until the trigger is installed.
+/// Installed once via the shared `gallery.db` `PRAGMA user_version` bitmask
+/// registry (`gallery::store::ensure_versioned_schema`).
 pub fn ensure_schema(driver: &dyn DatabaseDriver) -> Result<(), TranscriptStoreError> {
-    let original = user_version(driver)?;
-    let mut version = original;
-    if version & SCHEMA_TABLES_BIT == 0 {
-        driver.execute_batch(SCHEMA_SQL)?;
-        version |= SCHEMA_TABLES_BIT;
-    }
-    if version & SCHEMA_TRIGGER_BIT == 0 && table_exists(driver, "gallery_images")? {
-        driver.execute_batch(ASSET_DETACH_TRIGGER_SQL)?;
-        version |= SCHEMA_TRIGGER_BIT;
-    }
-    if version != original {
-        driver.execute(&format!("PRAGMA user_version = {version}"), &[])?;
-    }
+    crate::gallery::store::ensure_versioned_schema(
+        driver,
+        crate::gallery::store::TRANSCRIPT_SCHEMA_TABLES_BIT,
+        crate::gallery::store::TRANSCRIPT_SCHEMA_TRIGGER_BIT,
+        SCHEMA_SQL,
+        ASSET_DETACH_TRIGGER_SQL,
+    )?;
     Ok(())
 }
 

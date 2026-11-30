@@ -147,11 +147,9 @@ pub async fn detect_faces(
         "Vision LLM face detection"
     );
 
-    let image_b64 = load_image_as_png_base64(image_url).await?;
-    let result = inference
-        .generate_vision(&prompt, &[image_b64], &params, vision_model)
+    let result = vision_call_with_params(inference, &prompt, &[image_url], &params, vision_model)
         .await
-        .map_err(|e| {
+        .inspect_err(|e| {
             tracing::warn!(
                 target: "reg.mcp.media.face",
                 operation = "detect",
@@ -159,7 +157,6 @@ pub async fn detect_faces(
                 error = %e,
                 "Vision LLM face detection failed"
             );
-            crate::MediaError::VisionApi(format!("Vision LLM call failed: {}", e))
         })?;
 
     // The template demands a JSON array — anything else is a model misbehavior
@@ -214,11 +211,9 @@ pub async fn validate_face_reference(
         "Vision LLM face reference validation"
     );
 
-    let image_b64 = load_image_as_png_base64(image_url).await?;
-    let result = inference
-        .generate_vision(&prompt, &[image_b64], &params, vision_model)
+    let result = vision_call_with_params(inference, &prompt, &[image_url], &params, vision_model)
         .await
-        .map_err(|e| {
+        .inspect_err(|e| {
             tracing::warn!(
                 target: "reg.mcp.media.face",
                 operation = "validate",
@@ -226,7 +221,6 @@ pub async fn validate_face_reference(
                 error = %e,
                 "Vision LLM face validation failed"
             );
-            crate::MediaError::VisionApi(format!("Vision LLM call failed: {}", e))
         })?;
 
     let parsed: FaceValidationResult = serde_json::from_str(&result.text).map_err(|e| {
@@ -280,21 +274,23 @@ pub async fn match_faces(
         "Vision LLM face match"
     );
 
-    let reference_b64 = load_image_as_png_base64(reference_url).await?;
-    let query_b64 = load_image_as_png_base64(query_url).await?;
-    let result = inference
-        .generate_vision(&prompt, &[reference_b64, query_b64], &params, vision_model)
-        .await
-        .map_err(|e| {
-            tracing::warn!(
-                target: "reg.mcp.media.face",
-                operation = "match",
-                provider = model_label,
-                error = %e,
-                "Vision LLM face match failed"
-            );
-            crate::MediaError::VisionApi(format!("Vision LLM call failed: {}", e))
-        })?;
+    let result = vision_call_with_params(
+        inference,
+        &prompt,
+        &[reference_url, query_url],
+        &params,
+        vision_model,
+    )
+    .await
+    .inspect_err(|e| {
+        tracing::warn!(
+            target: "reg.mcp.media.face",
+            operation = "match",
+            provider = model_label,
+            error = %e,
+            "Vision LLM face match failed"
+        );
+    })?;
 
     let parsed: FaceMatchResult = serde_json::from_str(&result.text).map_err(|e| {
         crate::MediaError::VisionParse(format!(
@@ -316,22 +312,39 @@ pub async fn match_faces(
     Ok(parsed)
 }
 
-/// Run one plain vision-LLM call: default parameters, one image loaded from
-/// `image_url`, the rendered `prompt`, optional model override — the shared
-/// body of the tag/caption analyses. The face tools keep their own calls
-/// (logged, low-temperature, or two-image variants).
+/// Run one vision-LLM call with explicit parameters and one or more image URLs.
+async fn vision_call_with_params(
+    inference: &Arc<dyn InferencePort>,
+    prompt: &str,
+    image_urls: &[&str],
+    params: &LLMParameters,
+    vision_model: Option<&str>,
+) -> Result<hkask_types::InferenceResult, crate::MediaError> {
+    let mut images_b64 = Vec::with_capacity(image_urls.len());
+    for url in image_urls {
+        images_b64.push(load_image_as_png_base64(url).await?);
+    }
+    inference
+        .generate_vision(prompt, &images_b64, params, vision_model)
+        .await
+        .map_err(|e| crate::MediaError::VisionApi(format!("Vision LLM call failed: {}", e)))
+}
+
+/// Run one plain vision-LLM call with default parameters and a single image.
 async fn vision_call(
     inference: &Arc<dyn InferencePort>,
     prompt: &str,
     image_url: &str,
     vision_model: Option<&str>,
 ) -> Result<hkask_types::InferenceResult, crate::MediaError> {
-    let params = LLMParameters::default();
-    let image_b64 = load_image_as_png_base64(image_url).await?;
-    inference
-        .generate_vision(prompt, &[image_b64], &params, vision_model)
-        .await
-        .map_err(|e| crate::MediaError::VisionApi(format!("Vision LLM call failed: {}", e)))
+    vision_call_with_params(
+        inference,
+        prompt,
+        &[image_url],
+        &LLMParameters::default(),
+        vision_model,
+    )
+    .await
 }
 
 /// Detect and label all prominent objects in an image.

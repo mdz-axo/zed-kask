@@ -2914,23 +2914,49 @@ fn transcript_payload_parses_review_flags() {
     assert!(parse_transcript_payload(&no_threshold).is_err());
 }
 
-/// dcterms:identifier: `latest_layer_payload`
+/// dcterms:identifier: `parse_transcript_payload`
 /// expect: The newest layer of a kind wins, deterministically.
 #[test]
 fn latest_paragraph_layer_wins_deterministically() {
-    let older = serde_json::json!({
-        "id": "a-paragraph",
-        "created_at": "2026-10-25T00:00:00Z",
-        "layer": {"kind": "paragraph", "breaks_after": [9]}
+    let payload = serde_json::json!({
+        "summary": {
+            "id": "t-tie",
+            "media_path": "/a.wav",
+            "words_count": 3,
+            "has_word_timings": true,
+            "created_at": "2026-10-25T00:00:00Z"
+        },
+        "transcript": {
+            "words": [
+                {"word": "one", "start_ms": 0, "end_ms": 100},
+                {"word": "two", "start_ms": 100, "end_ms": 200},
+                {"word": "three", "start_ms": 200, "end_ms": 300}
+            ]
+        },
+        "working_transcript": {
+            "text": "one two three",
+            "alignment": "original",
+            "words": [
+                {"word": "one", "start_ms": 0, "end_ms": 100},
+                {"word": "two", "start_ms": 100, "end_ms": 200},
+                {"word": "three", "start_ms": 200, "end_ms": 300}
+            ]
+        },
+        "layers": [
+            {
+                "id": "a-paragraph",
+                "created_at": "2026-10-25T00:00:00Z",
+                "layer": {"kind": "paragraph", "breaks_after": [0]}
+            },
+            {
+                "id": "b-paragraph",
+                "created_at": "2026-10-25T00:00:00Z",
+                "layer": {"kind": "paragraph", "breaks_after": [1]}
+            }
+        ]
     });
-    let newer_same_timestamp = serde_json::json!({
-        "id": "b-paragraph",
-        "created_at": "2026-10-25T00:00:00Z",
-        "layer": {"kind": "paragraph", "breaks_after": [1]}
-    });
-    let layers = [older, newer_same_timestamp];
-    let latest = latest_layer_payload(&layers, "paragraph").expect("found");
-    assert_eq!(latest.get("breaks_after"), Some(&serde_json::json!([1])));
+    let state = parse_transcript_payload(&payload).expect("parses");
+    assert_eq!(state.paragraph_breaks, Some(vec![1]));
 }
 
 /// dcterms:identifier: `MediaViewer::handle_word_selection`

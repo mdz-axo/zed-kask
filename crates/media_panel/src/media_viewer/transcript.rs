@@ -4,14 +4,9 @@ mod render;
 use super::*;
 
 impl MediaViewer {
-    /// Open a transcript in the workspace's sub-surface (T3, S3a): clear
-    /// prior state, select the linked recording so the workspace stays with
-    /// the asset (the ruling — header, edit toolbar, and inspector pane all
-    /// serve the recording the transcript belongs to), switch to the
-    /// Workspace mode, and dispatch `educt_get_transcript` for the id — the
-    /// entry point of the Library's transcript rows and the inspector's
-    /// Transcripts tab.
-    pub(super) fn open_transcript(&mut self, transcript_id: String, cx: &mut Context<Self>) {
+    /// Reset all transient transcript, visual-events, and redaction workspace
+    /// state — shared by `open_transcript` and `close_transcript_workspace`.
+    fn reset_transcript_workspace_state(&mut self, cx: &mut Context<Self>) {
         self.transcript = None;
         self.transcript_request.invalidate();
         self.export_result = None;
@@ -28,8 +23,6 @@ impl MediaViewer {
         self.reel_clips.clear();
         self.transcript_follow_task.take();
         self.stop_reel_preview(cx);
-        // A fresh workspace starts on the word surface with no visual-event
-        // or redaction state carried over (S5).
         self.transcript_surface = TranscriptSurface::Words;
         self.visual_events = None;
         self.visual_events_request.invalidate();
@@ -37,6 +30,17 @@ impl MediaViewer {
         self.event_selection_span = None;
         self.redaction_target = None;
         self.redaction_render = None;
+    }
+
+    /// Open a transcript in the workspace's sub-surface (T3, S3a): clear
+    /// prior state, select the linked recording so the workspace stays with
+    /// the asset (the ruling — header, edit toolbar, and inspector pane all
+    /// serve the recording the transcript belongs to), switch to the
+    /// Workspace mode, and dispatch `educt_get_transcript` for the id — the
+    /// entry point of the Library's transcript rows and the inspector's
+    /// Transcripts tab.
+    pub(super) fn open_transcript(&mut self, transcript_id: String, cx: &mut Context<Self>) {
+        self.reset_transcript_workspace_state(cx);
         // A fresh open starts the virtualized list from the top — a
         // previous workspace's reading position must not survive a
         // reopen (S3d).
@@ -91,29 +95,7 @@ impl MediaViewer {
     /// The shared player stays bound in the registry; reopening any
     /// workspace rebinds through the same path.
     pub(super) fn close_transcript_workspace(&mut self, cx: &mut Context<Self>) {
-        self.transcript = None;
-        self.transcript_request.invalidate();
-        self.export_result = None;
-        self.export_request.invalidate();
-        self.current_word = None;
-        self.selection_mode = false;
-        self.selection_anchor = None;
-        self.word_drag_anchor = None;
-        self.drag_last_word = None;
-        self.selection_popover = None;
-        self.context_menu = None;
-        self.reset_transcript_search();
-        self.highlight_edit = None;
-        self.reel_clips.clear();
-        self.transcript_follow_task.take();
-        self.stop_reel_preview(cx);
-        self.transcript_surface = TranscriptSurface::Words;
-        self.visual_events = None;
-        self.visual_events_request.invalidate();
-        self.event_selection_anchor = None;
-        self.event_selection_span = None;
-        self.redaction_target = None;
-        self.redaction_render = None;
+        self.reset_transcript_workspace_state(cx);
         self.status = Some("Back to the asset workspace.".into());
         cx.notify();
     }
@@ -154,7 +136,6 @@ impl MediaViewer {
         }
         cx.notify();
     }
-
 
     /// Load the workspace transcript via `educt_get_transcript` — the
     /// single-dispatch data contract (D2): summary + working view + layers
@@ -767,14 +748,8 @@ impl MediaViewer {
                 replacement,
                 reason: CORRECTION_REASON.to_string(),
             };
-            let prior: Vec<hkask_media::transcript_layers::CorrectionEdit> =
-                prior_edits.iter().map(server_correction_edit).collect();
-            let (merged, superseded) = hkask_media::transcript_retranscribe::merge_over_prior(
-                &prior,
-                server_correction_edit(&new_edit),
-            );
-            let merged_pane: Vec<PaneCorrectionEdit> =
-                merged.iter().map(pane_correction_edit).collect();
+            let (merged_pane, superseded) =
+                hkask_media::transcript_retranscribe::merge_over_prior(&prior_edits, new_edit);
             let superseded = superseded.len();
             // 3. Store the merged correction layer.
             let store_params = match correction_store_params(

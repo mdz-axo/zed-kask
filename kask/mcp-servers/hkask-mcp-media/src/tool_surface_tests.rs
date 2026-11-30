@@ -20,12 +20,17 @@ hkask_mcp_server::tool_surface_pin!(
     tool_surface_is_exactly_91_registered_tools,
 );
 
-/// The nostr panel names this server's fetch tool from `hkask-types`
-/// (`media_wire::MEDIA_FETCH_IMAGE_TOOL`) so it need not link the
-/// server. That name must be this server's own.
+/// The nostr panel and media panel name this server and its wire tools from
+/// `hkask-ipc-wire::media_wire` and `hkask-media::wire` so they need not link
+/// the server. Those names must match this server's own.
 #[test]
 fn wire_tool_name_is_the_servers_own() {
+    assert_eq!(
+        hkask_media::wire::MEDIA_SERVER,
+        hkask_ipc_wire::media_wire::MEDIA_SERVER
+    );
     assert!(TOOL_NAMES.contains(&hkask_ipc_wire::media_wire::MEDIA_FETCH_IMAGE_TOOL));
+    assert!(TOOL_NAMES.contains(&hkask_ipc_wire::media_wire::MEDIA_VIDEO_FETCH_TOOL));
 }
 
 /// `media_panel` reads `hkask_media::wire::MEDIA_TOOL_NAMES` so it does not

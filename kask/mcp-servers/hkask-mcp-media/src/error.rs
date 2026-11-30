@@ -298,7 +298,7 @@ mod tests {
         );
         let error = router
             .media_generate(
-                "generate_image",
+                "transcribe",
                 &hkask_types::MediaGenerateParams {
                     model: Some("unqualified-model".into()),
                     ..Default::default()
@@ -307,7 +307,7 @@ mod tests {
             .await
             .expect_err("invalid routing");
         assert_eq!(
-            classify_inference_error("Image generation failed", error).kind,
+            classify_inference_error("Transcription failed", error).kind,
             McpErrorKind::InvalidArgument
         );
     }
@@ -317,6 +317,10 @@ mod tests {
     #[tokio::test]
     async fn real_router_http_auth_reaches_media_tool_mapper() {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let audio_dir = tempfile::tempdir().expect("audio dir");
+        let audio_path = audio_dir.path().join("input.wav");
+        std::fs::write(&audio_path, b"RIFF").expect("audio fixture");
+        let audio_url = audio_path.to_string_lossy().into_owned();
         for provider in ["DeepInfra", "OpenRouter"] {
             for status in [401, 403] {
                 let selected = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -371,10 +375,10 @@ mod tests {
                 let error = tokio::time::timeout(
                     std::time::Duration::from_secs(3),
                     router.media_generate(
-                        "generate_image",
+                        "transcribe",
                         &hkask_types::MediaGenerateParams {
                             model: Some(format!("{provider}/vendor/model")),
-                            prompt: Some("test".into()),
+                            audio_url: Some(audio_url.clone()),
                             ..Default::default()
                         },
                     ),
@@ -383,7 +387,7 @@ mod tests {
                 .expect("bounded routing")
                 .expect_err("provider rejects credential");
                 assert!(matches!(error, InferenceError::Auth(_)));
-                let mapped = classify_inference_error("Image generation failed", error);
+                let mapped = classify_inference_error("Transcription failed", error);
                 assert_eq!(mapped.kind, McpErrorKind::PermissionDenied);
                 assert!(mapped.message.contains("rejected"));
                 assert!(!mapped.message.contains("sentinel-"));

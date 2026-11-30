@@ -3,7 +3,7 @@ name = "hkask-mcp-media"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Source-media research and curation MCP server (analysis, transcription, source-linked editing)"
+description = "Media curation MCP server (source-media analytics, decomposition, transcription, annotation, and source-linked editing)"
 
 [features]
 default = []

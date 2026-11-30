@@ -47,14 +47,14 @@ pub(crate) fn render_media_page(
         .px_8()
         .overflow_y_scroll()
         .track_scroll(scroll_handle)
-        .child(Headline::new("Media Server").size(HeadlineSize::XLarge))
+        .child(Headline::new("Media Curation").size(HeadlineSize::XLarge))
         .child(
             Label::new(
                 "Curate existing research evidence: ingest recordings and images, \
                  organize assets, annotate observations, and extract source-linked excerpts. \
                  Configure speech-to-text and vision models below. Settings provide defaults; \
                  explicitly clearing a model disables that pipeline with a visible error. \
-                 Open the media panel from View > Media or the status bar button.",
+                 Open the Media Curation panel from View > Media Curation or the status bar button.",
             )
             .color(Color::Muted)
             .size(LabelSize::Small),

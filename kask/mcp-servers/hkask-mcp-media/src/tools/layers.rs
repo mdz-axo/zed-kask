@@ -29,6 +29,7 @@
 //! layer is rejected with the named invariant and nothing is written.
 //! Layers are database rows — these tools never modify source media bytes.
 
+pub(crate) use crate::admit_media_source;
 pub(crate) use crate::layer_pass::{
     LayerAudioChunk, LayerPassError, LayerVisionChunk, run_layer_pass_audio, run_layer_pass_vision,
 };
@@ -41,7 +42,7 @@ pub(crate) use crate::tools::educt::{
     SEARCH_TEXT_BYTE_BUDGET, WorkingTranscript, lexical_citations, lexical_item_matches,
     map_store_error, validate_lexical_search, working_transcript,
 };
-pub(crate) use crate::tools::educt::{admit_media_source, parse_json_value, source_is_audio_only};
+pub(crate) use crate::tools::educt::{parse_json_value, source_is_audio_only};
 pub(crate) use crate::tools::processing::SourceSnapshot;
 pub(crate) use crate::transcript_pass::PassMode;
 pub(crate) use crate::transcript_store::{self, TranscriptFilter};

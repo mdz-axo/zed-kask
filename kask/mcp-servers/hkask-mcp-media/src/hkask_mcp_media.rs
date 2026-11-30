@@ -280,6 +280,17 @@ pub(crate) fn ensure_local_input_exists(input: &str) -> Result<(), McpToolError>
     Ok(())
 }
 
+/// Admit a caller-supplied media source before ffmpeg or a provider opens it:
+/// local paths must exist and pass the read-root policy; remote URLs pass
+/// DNS-resolved SSRF validation.
+pub(crate) async fn admit_media_source(source: &str) -> Result<(), McpToolError> {
+    ensure_local_input_exists(source)?;
+    if !is_local_media_path(source) {
+        validate_tool_url_with_dns(source).await?;
+    }
+    Ok(())
+}
+
 /// Lock-free snapshot of gallery state — safe to hold across .await points.
 struct GalleryAccess {
     gallery_id: String,

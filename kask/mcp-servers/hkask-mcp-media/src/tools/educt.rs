@@ -775,20 +775,6 @@ fn map_selection_error(
     }
 }
 
-/// Admit the media source a stored record names before ffmpeg or a
-/// provider opens it. A transcript keeps the `audio_path` it was stored
-/// with, and `educt_store_transcript` stores what it is given, so the path
-/// is caller input at the moment it is used: a local path must exist
-/// (`not_found`, not an ffmpeg banner as `internal`) and a URL passes the
-/// same network validation as a URL handed to a tool directly.
-pub(crate) async fn admit_media_source(source: &str) -> Result<(), McpToolError> {
-    crate::ensure_local_input_exists(source)?;
-    if !crate::is_local_media_path(source) {
-        validate_tool_url_with_dns(source).await?;
-    }
-    Ok(())
-}
-
 /// Whether a recording renders through the audio path (WAV) or the video
 /// path (MP4): decided by the streams the file holds, never by its name.
 /// An extension list sent an `.opus` recording down the video path (PCM in
@@ -2051,63 +2037,30 @@ impl MediaServer {
                 .collect();
 
             let media_path = bundle.audio_path.clone();
-            admit_media_source(&media_path).await?;
+            crate::admit_media_source(&media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let audio = source_is_audio_only(ffmpeg, &media_path).await?;
-            let mut intermediates = crate::assets::ScratchIntermediates::new("EDL render");
-            let mut clip_paths: Vec<std::path::PathBuf> = Vec::with_capacity(plan_secs.len());
-            for (start_sec, end_sec) in &plan_secs {
-                let clipped = if audio {
-                    self.ffmpeg
-                        .audio_trim(&media_path, *start_sec as f32, *end_sec as f32)
-                        .await
-                } else {
-                    self.ffmpeg
-                        .clip(&media_path, *start_sec as f32, *end_sec as f32)
-                        .await
-                }
-                .map_err(map_media_error)?;
-                intermediates.track(clipped.clone());
-                clip_paths.push(clipped);
-            }
-            let output = if clip_paths.len() == 1 {
-                clip_paths.first().cloned().ok_or_else(|| {
-                    McpToolError::internal("EDL render produced no clip after a non-empty plan")
-                })?
-            } else {
-                let clip_sources = clip_paths
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>();
-                if audio {
-                    self.ffmpeg
-                        .audio_concat(&clip_sources)
-                        .await
-                        .map_err(map_media_error)?
-                } else {
-                    self.ffmpeg
-                        .concat(&clip_sources)
-                        .await
-                        .map_err(map_media_error)?
-                }
-            };
+            let (output, format, _intermediates) = crate::assets::render_time_plan(
+                ffmpeg,
+                &media_path,
+                &plan_secs,
+                audio,
+                "EDL render",
+            )
+            .await?;
             let effective_params = EdlRenderEffectiveParams {
                 transcript_id: &transcript_id,
                 edl_layer_id: &record.id,
                 source: &media_path,
                 clip_plan: &plan_secs,
-                clips: clip_paths.len(),
+                clips: plan_secs.len(),
             };
             crate::assets::publish_local_media_with_transcript_render(
                 &self.gallery_store,
                 &output,
                 "educt_render_edl",
                 "rendered",
-                if audio {
-                    crate::assets::LocalMediaFormat::Wav
-                } else {
-                    crate::assets::LocalMediaFormat::Mp4
-                },
+                format,
                 &effective_params,
                 &transcript_id,
                 &record.id,

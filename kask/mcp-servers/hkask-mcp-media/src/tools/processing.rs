@@ -906,10 +906,7 @@ impl MediaServer {
             let style_str = style.as_deref().unwrap_or("descriptive");
             crate::tools::gallery::require_one_of("style", style_str, &VIDEO_CAPTION_STYLES)?;
             let _admission = self.admit_heavy_operation()?;
-            ensure_local_input_exists(&video_url)?;
-            if !crate::is_local_media_path(&video_url) {
-                validate_tool_url_with_dns(&video_url).await?;
-            }
+            crate::admit_media_source(&video_url).await?;
 
             validate_sampling(interval_sec, max_frames)?;
             self.require_ffmpeg()?;
@@ -1010,10 +1007,7 @@ impl MediaServer {
         execute_tool(self, "video_extract_frames", async {
             let _admission = self.admit_heavy_operation()?;
             validate_sampling(interval_sec, max_frames)?;
-            ensure_local_input_exists(&video_url)?;
-            if !crate::is_local_media_path(&video_url) {
-                validate_tool_url_with_dns(&video_url).await?;
-            }
+            crate::admit_media_source(&video_url).await?;
             self.require_ffmpeg()?;
 
             let source = SourceSnapshot::capture(&self.gallery_store, &video_url).await?;
@@ -1107,10 +1101,7 @@ impl MediaServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "video_info", async {
             let _admission = self.admit_heavy_operation()?;
-            ensure_local_input_exists(&video_url)?;
-            if !crate::is_local_media_path(&video_url) {
-                validate_tool_url_with_dns(&video_url).await?;
-            }
+            crate::admit_media_source(&video_url).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let info = ffmpeg.probe(&video_url).await.map_err(map_media_error)?;
             serde_json::to_value(&info)

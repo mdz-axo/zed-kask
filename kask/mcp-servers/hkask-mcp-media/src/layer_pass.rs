@@ -21,7 +21,7 @@
 //! carries the expected shape and the truncated raw text) — never silent
 //! empty results.
 
-use crate::transcript_pass::PassMode;
+use crate::transcript_pass::{PassMode, strict_schema_json, truncate};
 use hkask_types::InferencePort;
 use hkask_types::template::LLMParameters;
 use std::sync::Arc;
@@ -395,53 +395,8 @@ pub async fn run_layer_pass_audio<TOutput: serde::de::DeserializeOwned>(
     })
 }
 
-/// Normalize a schemars-generated schema for strict-mode structured
-/// outputs: strict providers require `additionalProperties: false` on
-/// every object schema, which schemars does not emit (verified by probe
-/// 2026-08-31). Mirrors `transcript_pass::normalize_schema_object` — the
-/// normalization contract is shared, the implementation is local so the
-/// layer-pass core does not edit the concurrently-evolving transcript pass
-/// module; unify when that surface settles. Deterministic — the same
-/// schema always normalizes identically.
+/// Normalize a schemars-generated schema for strict-mode structured outputs,
+/// delegating to `transcript_pass::strict_schema_json`.
 fn strict_layer_schema(schema: &str) -> Result<String, LayerPassError> {
-    let value: serde_json::Value = serde_json::from_str(schema)
-        .map_err(|e| LayerPassError::Prompt(format!("schema is not valid JSON: {e}")))?;
-    let normalized = normalize_schema_object(value);
-    serde_json::to_string(&normalized)
-        .map_err(|e| LayerPassError::Prompt(format!("schema serialization: {e}")))
-}
-
-fn normalize_schema_object(mut value: serde_json::Value) -> serde_json::Value {
-    let Some(object) = value.as_object_mut() else {
-        return value;
-    };
-    object.remove("$schema");
-    object.remove("format");
-    if object.get("type") == Some(&serde_json::json!("object")) {
-        object.insert("additionalProperties".to_string(), serde_json::json!(false));
-    }
-    if let Some(items) = object.get_mut("items") {
-        *items = normalize_schema_object(std::mem::take(items));
-    }
-    if let Some(properties) = object.get_mut("properties").and_then(|p| p.as_object_mut()) {
-        for (_key, property) in properties.iter_mut() {
-            *property = normalize_schema_object(std::mem::take(property));
-        }
-    }
-    if let Some(defs) = object.get_mut("$defs").and_then(|d| d.as_object_mut()) {
-        for (_name, definition) in defs.iter_mut() {
-            *definition = normalize_schema_object(std::mem::take(definition));
-        }
-    }
-    value
-}
-
-/// Bound a raw model output embedded in a typed error (the
-/// `transcript_pass::truncate` contract).
-fn truncate(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let truncated: String = text.chars().take(max_chars).collect();
-    format!("{truncated}…")
+    strict_schema_json(schema).map_err(LayerPassError::Prompt)
 }

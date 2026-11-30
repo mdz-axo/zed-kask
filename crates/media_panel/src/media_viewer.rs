@@ -44,14 +44,12 @@ use gpui::{
 use hkask_media::{
     jobs_contract::parse_job_list_response,
     jobs_contract::{JobListPayload, JobRecord},
+    wire::MEDIA_SERVER,
 };
 use serde_json::Value;
 use ui::{Icon, IconName, Label, LabelSize, prelude::*};
 use util::ResultExt as _;
 
-/// Server that hosts the media tools — the `BUILT_IN_MCP_SERVERS` id, the
-/// same id used for direct viewer-initiated media tool dispatch.
-const MEDIA_SERVER: &str = "media";
 const GALLERY_PAGE_LIMIT: usize = 100;
 const QUEUE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// The nonterminal job statuses — the observation probes' filter values.
@@ -159,14 +157,8 @@ enum RecordingTranscriptionStatus {
     NotTranscribed,
 }
 
-/// A working-view word as the pane renders it (S3a renders paragraph text
-/// blocks; S3b's hit-testing element consumes the same words).
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PaneWord {
-    word: String,
-    start_ms: u64,
-    end_ms: u64,
-}
+/// A working-view word as the pane renders it — aliases `hkask_media::wire::TimedWordWire`.
+type PaneWord = hkask_media::wire::TimedWordWire;
 
 /// A speaker span over working word indices (the latest speaker layer).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -348,7 +340,7 @@ struct VisualEventsState {
 impl VisualEventsState {
     /// Whether the loaded page is a truncated prefix of the recording's
     /// full event log — the server pages `layers_transcript` (the panel
-    /// requests the 5000-event maximum), so a longer recording's log
+    /// requests `MAX_LAYERS_TRANSCRIPT_LIMIT`), so a longer recording's log
     /// reads as a prefix of its total.
     fn truncated(&self) -> bool {
         self.events.len() < self.events_total
@@ -509,16 +501,9 @@ struct TranscriptPaneState {
     source_words: Vec<PaneWord>,
 }
 
-/// One stored correction edit of the live correction layer (S5) — the
-/// merged prior corrections a new correction must carry. Source word
-/// indices, the server's `CorrectionEdit` wire shape.
-#[derive(Clone, Debug, PartialEq)]
-struct PaneCorrectionEdit {
-    start_word: usize,
-    end_word: usize,
-    replacement: String,
-    reason: String,
-}
+/// One stored correction edit of the live correction layer (S5) — aliases
+/// the server's `CorrectionEdit` wire type directly.
+type PaneCorrectionEdit = hkask_media::transcript_layers::CorrectionEdit;
 
 /// A rendered paragraph block of the workspace (S3b-2): its text, the char
 /// range of each word within that text, and each word's global working-view

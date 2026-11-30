@@ -286,7 +286,7 @@ impl MediaServer {
                 )));
             }
             let evidence = single_speaker_evidence(driver, &transcript_id, start_word, end_word)?;
-            crate::tools::educt::admit_media_source(&bundle.audio_path).await?;
+            crate::admit_media_source(&bundle.audio_path).await?;
             let encoder = self
                 .voice
                 .encoder()
@@ -395,7 +395,7 @@ impl MediaServer {
                     "no speaker layer; run the speaker pass (educt_speaker_pass) first",
                 ));
             };
-            crate::tools::educt::admit_media_source(&bundle.audio_path).await?;
+            crate::admit_media_source(&bundle.audio_path).await?;
             let encoder = self
                 .voice
                 .encoder()

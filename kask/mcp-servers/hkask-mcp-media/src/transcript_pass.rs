@@ -322,12 +322,15 @@ fn validate_or_reject(
 /// strict-supported, but no `additionalProperties` and `format`/
 /// `$schema` annotations strict providers may reject). Deterministic —
 /// the same schema always normalizes identically.
-fn strict_schema(schema: &str) -> Result<String, PassError> {
-    let value: serde_json::Value = serde_json::from_str(schema)
-        .map_err(|e| PassError::Prompt(format!("schema is not valid JSON: {e}")))?;
+pub(crate) fn strict_schema_json(schema: &str) -> Result<String, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(schema).map_err(|e| format!("schema is not valid JSON: {e}"))?;
     let normalized = normalize_schema_object(value);
-    serde_json::to_string(&normalized)
-        .map_err(|e| PassError::Prompt(format!("schema serialization: {e}")))
+    serde_json::to_string(&normalized).map_err(|e| format!("schema serialization: {e}"))
+}
+
+fn strict_schema(schema: &str) -> Result<String, PassError> {
+    strict_schema_json(schema).map_err(PassError::Prompt)
 }
 
 /// The recursive normalizer: strip strict-incompatible annotations
@@ -934,7 +937,7 @@ pub(crate) fn indexed_words_line(words: &[TimedWord]) -> String {
 
 /// Char-boundary-safe truncation for error payloads (model output can be
 /// arbitrarily long; the named error must not be).
-fn truncate(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         text.to_string()
     } else {

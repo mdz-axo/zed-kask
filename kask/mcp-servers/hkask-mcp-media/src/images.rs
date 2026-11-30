@@ -40,22 +40,11 @@ impl MediaServer {
             })
     }
 
-    /// Resolve an image index to a base64 data URL for vision LLM calls.
+    /// Resolve an image index to a base64 data URL for vision LLM calls,
+    /// enforcing the same staleness/hash check and MIME detection as `resolve_image_url_by_id`.
     pub(crate) fn resolve_image_url(&self, image_index: usize) -> Result<String, MediaError> {
         let img = self.resolve_image_record(image_index)?;
-
-        let data = read_image_capped(&img.absolute_path)?;
-        let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data);
-        let mime = match img.format.as_str() {
-            "jpg" | "jpeg" => "image/jpeg",
-            "png" => "image/png",
-            "webp" => "image/webp",
-            "gif" => "image/gif",
-            "bmp" => "image/bmp",
-            "tiff" => "image/tiff",
-            _ => "image/png",
-        };
-        Ok(format!("data:{};base64,{}", mime, b64))
+        image_record_url(&img)
     }
 
     /// Resolve an image index to a filesystem path.

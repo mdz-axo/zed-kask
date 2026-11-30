@@ -96,7 +96,7 @@ mod tests {
         ] {
             let error = router
                 .media_generate(
-                    "generate_image",
+                    "transcribe",
                     &MediaGenerateParams {
                         model: Some(model.into()),
                         ..Default::default()

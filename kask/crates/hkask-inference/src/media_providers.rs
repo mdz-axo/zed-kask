@@ -33,7 +33,6 @@ use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Classify a non-success HTTP response from a media provider. A 401/403
 /// means the credential is present but rejected (invalid, expired, or
@@ -51,57 +50,10 @@ fn provider_http_error(prefix: &str, status: reqwest::StatusCode, body: &str) ->
     }
 }
 
-/// The `execute` arm body for a media op whose provider method signature is
-/// shared across providers — the bodies are identical because the
-/// signatures are the contract. Each provider's match keeps its own op
-/// patterns, arm order, and unsupported-op fallback (the dispatch table
-/// stays explicit per provider); this macro single-sources only the body.
-/// `$provider` is the expanding provider (`self` — macro hygiene requires
-/// passing it); `$params` is the `execute` binding.
-macro_rules! shared_media_dispatch {
-    (GenerateImage, $provider:expr, $params:ident) => {{
-        let prompt = $params.prompt.clone().unwrap_or_default();
-        let model = resolved_model($params)?;
-        ($provider)
-            .generate_image(&prompt, $params.size.as_deref(), $params.count, model)
-            .await
-    }};
-    (Transcribe, $provider:expr, $params:ident) => {{
-        let audio_url = $params.audio_url.clone().unwrap_or_default();
-        let model = resolved_model($params)?;
-        ($provider)
-            .transcribe(&audio_url, $params.language.as_deref(), model)
-            .await
-    }};
-    (GenerateVideo, $provider:expr, $params:ident) => {{
-        let prompt = $params.prompt.clone().unwrap_or_default();
-        let model = resolved_model($params)?;
-        ($provider)
-            .generate_video(&prompt, $params.duration, model)
-            .await
-    }};
-    (ImageToVideo, $provider:expr, $params:ident) => {{
-        let image_url = $params.image_url.clone().unwrap_or_default();
-        let model = resolved_model($params)?;
-        ($provider)
-            .image_to_video(
-                &image_url,
-                $params.prompt.as_deref(),
-                $params.duration,
-                model,
-            )
-            .await
-    }};
-}
-
 // ── DeepInfra ─────────────────────────────────────────────────────────────
 
-/// DeepInfra media generation backend.
-///
-/// Handles image generation (FLUX via OpenAI-compatible API), TTS (Kokoro via
-/// native inference API), STT (Whisper via native inference API with multipart
-/// upload), text-to-video (Wan via native inference API), background removal
-/// (Bria RMBG), and image upscaling. Requires `DEEPINFRA_API_KEY`.
+/// DeepInfra research-media backend (STT via OpenAI-compatible transcriptions
+/// endpoint). Requires `DEEPINFRA_API_KEY`.
 pub struct DeepInfraMediaProvider {
     base_url: String,
     api_key: String,
@@ -124,165 +76,6 @@ impl DeepInfraMediaProvider {
             api_key: config.deepinfra_api_key.clone(),
             client,
         })
-    }
-
-    /// Append identifiers as path segments, never parse model text as a URL.
-    /// Keep the configured host/base path; validation also protects direct calls.
-    fn inference_url(&self, model: &str) -> Result<reqwest::Url, InferenceError> {
-        validate_provider_local_model(model)?;
-        let invalid_base = || {
-            InferenceError::NotConfigured(
-                "DEEPINFRA_BASE_URL must be an absolute hierarchical URL".into(),
-            )
-        };
-        let mut url = reqwest::Url::parse(&self.base_url).map_err(|_| invalid_base())?;
-        url.path_segments_mut()
-            .map_err(|_| invalid_base())?
-            .pop_if_empty()
-            .extend(["v1", "inference"])
-            .extend(model.split('/'));
-        Ok(url)
-    }
-
-    /// POST JSON to a DeepInfra endpoint and return the JSON response.
-    async fn post_json(&self, url: &str, body: Value) -> Result<Value, InferenceError> {
-        let resp = self
-            .client
-            .post(url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| InferenceError::Connection(format!("DeepInfra request failed: {e}")))?;
-
-        let status = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| InferenceError::Connection(format!("response body read failed: {e}")))?;
-        if !status.is_success() {
-            return Err(provider_http_error("DeepInfra", status, &text));
-        }
-        serde_json::from_str(&text)
-            .map_err(|e| InferenceError::Json(format!("DeepInfra JSON parse: {e}")))
-    }
-
-    /// POST JSON to a DeepInfra native inference endpoint (`/v1/inference/{model}`)
-    /// and return the raw response bytes (for TTS which returns audio, not JSON).
-    async fn post_inference_raw(
-        &self,
-        model: &str,
-        body: Value,
-    ) -> Result<bytes::Bytes, InferenceError> {
-        let url = self.inference_url(model)?;
-        let resp = self
-            .client
-            .post(url)
-            .header("Authorization", format!("Bearer {}", self.api_key))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| InferenceError::Connection(format!("DeepInfra inference failed: {e}")))?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(provider_http_error("DeepInfra inference", status, &text));
-        }
-        resp.bytes().await.map_err(|e| {
-            InferenceError::Connection(format!("DeepInfra inference read failed: {e}"))
-        })
-    }
-
-    /// Generate an image via DeepInfra's OpenAI-compatible images endpoint.
-    /// Uses the selected model. Returns `b64_json` image data.
-    async fn generate_image(
-        &self,
-        prompt: &str,
-        size: Option<&str>,
-        count: Option<u32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let url = format!("{}/v1/openai/images/generations", self.base_url);
-        let mut body = serde_json::json!({
-            "model": model,
-            "prompt": prompt,
-            "n": count.unwrap_or(1),
-            "response_format": "b64_json",
-        });
-        if let Some(sz) = size {
-            body["size"] = Value::String(sz.to_string());
-        }
-        self.post_json(&url, body).await
-    }
-
-    /// Transform an image via DeepInfra's native inference API.
-    /// Passes the image URL and prompt to the model's edit endpoint.
-    /// When `mask` is provided, it's included in the request body for
-    /// region-selective editing (inpainting).
-    async fn image_to_image(
-        &self,
-        image_url: &str,
-        prompt: &str,
-        strength: Option<f32>,
-        model: &str,
-        mask: Option<&str>,
-    ) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({
-            "prompt": prompt,
-            "image_url": image_url,
-        });
-        if let Some(s) = strength {
-            body["strength"] = serde_json::json!(s);
-        }
-        if let Some(m) = mask {
-            body["mask_url"] = serde_json::json!(m);
-        }
-        let url = self.inference_url(model)?;
-        self.post_json(url.as_str(), body).await
-    }
-
-    /// Remove background via DeepInfra native inference endpoint (Bria RMBG 2.0).
-    async fn remove_background(&self, image_url: &str) -> Result<Value, InferenceError> {
-        let body = serde_json::json!({"image_url": image_url});
-        let url = self.inference_url("Bria/remove_background")?;
-        self.post_json(url.as_str(), body).await
-    }
-
-    /// Upscale an image via DeepInfra native inference endpoint.
-    async fn upscale(&self, image_url: &str, scale: Option<u32>) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({"image_url": image_url});
-        if let Some(s) = scale {
-            body["outscale"] = serde_json::json!(s);
-        }
-        let url = self.inference_url("latentconsistency/upscale")?;
-        self.post_json(url.as_str(), body).await
-    }
-
-    /// Generate speech via DeepInfra native inference API (Kokoro).
-    ///
-    /// The native `/v1/inference/{model}` endpoint returns raw audio bytes
-    /// (WAV format). We base64-encode them into a data URI for portability.
-    async fn generate_speech(
-        &self,
-        text: &str,
-        voice: &str,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let body = serde_json::json!({
-            "text": text,
-            "voice": voice,
-        });
-        let audio_bytes = self.post_inference_raw(model, body).await?;
-
-        use base64::Engine;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&audio_bytes);
-        Ok(serde_json::json!({
-            "audio": format!("data:audio/wav;base64,{b64}"),
-            "format": "wav",
-            "model": model,
-            "voice_id": voice,
-        }))
     }
 
     /// The OpenAI-compatible speech-to-transcript endpoint (the
@@ -382,47 +175,6 @@ impl DeepInfraMediaProvider {
         serde_json::from_str(&text)
             .map_err(|e| InferenceError::Json(format!("DeepInfra STT parse: {e}")))
     }
-
-    /// Generate a video via DeepInfra native inference API (Wan).
-    ///
-    /// The native `/v1/inference/{model}` endpoint returns a JSON response
-    /// with `video_url` as an inline `data:video/mp4;base64,...` URI.
-    async fn generate_video(
-        &self,
-        prompt: &str,
-        duration: Option<f32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({
-            "prompt": prompt,
-        });
-        if let Some(dur) = duration {
-            body["duration"] = serde_json::json!(dur);
-        }
-        let url = self.inference_url(model)?;
-        self.post_json(url.as_str(), body).await
-    }
-
-    /// Animate a still image into a video via DeepInfra native inference API.
-    async fn image_to_video(
-        &self,
-        image_url: &str,
-        prompt: Option<&str>,
-        duration: Option<f32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({
-            "image_url": image_url,
-        });
-        if let Some(p) = prompt {
-            body["prompt"] = Value::String(p.to_string());
-        }
-        if let Some(dur) = duration {
-            body["duration"] = serde_json::json!(dur);
-        }
-        let url = self.inference_url(model)?;
-        self.post_json(url.as_str(), body).await
-    }
 }
 
 impl MediaProvider for DeepInfraMediaProvider {
@@ -431,17 +183,7 @@ impl MediaProvider for DeepInfraMediaProvider {
     }
 
     fn supports(&self, op: MediaOp) -> bool {
-        matches!(
-            op,
-            MediaOp::GenerateImage
-                | MediaOp::ImageToImage
-                | MediaOp::RemoveBackground
-                | MediaOp::Upscale
-                | MediaOp::GenerateSpeech
-                | MediaOp::Transcribe
-                | MediaOp::GenerateVideo
-                | MediaOp::ImageToVideo
-        )
+        matches!(op, MediaOp::Transcribe)
     }
 
     fn execute<'a>(
@@ -451,37 +193,12 @@ impl MediaProvider for DeepInfraMediaProvider {
     ) -> Pin<Box<dyn Future<Output = Result<Value, InferenceError>> + Send + 'a>> {
         Box::pin(async move {
             match op {
-                MediaOp::GenerateImage => shared_media_dispatch!(GenerateImage, self, params),
-                MediaOp::ImageToImage => {
-                    let image_url = params.image_url.clone().unwrap_or_default();
-                    let prompt = params.prompt.clone().unwrap_or_default();
+                MediaOp::Transcribe => {
+                    let audio_url = params.audio_url.clone().unwrap_or_default();
                     let model = resolved_model(params)?;
-                    self.image_to_image(
-                        &image_url,
-                        &prompt,
-                        params.strength,
-                        model,
-                        params.mask.as_deref(),
-                    )
-                    .await
+                    self.transcribe(&audio_url, params.language.as_deref(), model)
+                        .await
                 }
-                MediaOp::RemoveBackground => {
-                    let image_url = params.image_url.clone().unwrap_or_default();
-                    self.remove_background(&image_url).await
-                }
-                MediaOp::Upscale => {
-                    let image_url = params.image_url.clone().unwrap_or_default();
-                    self.upscale(&image_url, params.scale).await
-                }
-                MediaOp::GenerateSpeech => {
-                    let text = params.text.clone().unwrap_or_default();
-                    let voice = params.voice.clone().unwrap_or_else(|| "Rachel".to_string());
-                    let model = resolved_model(params)?;
-                    self.generate_speech(&text, &voice, model).await
-                }
-                MediaOp::Transcribe => shared_media_dispatch!(Transcribe, self, params),
-                MediaOp::GenerateVideo => shared_media_dispatch!(GenerateVideo, self, params),
-                MediaOp::ImageToVideo => shared_media_dispatch!(ImageToVideo, self, params),
                 // Not claimed by `supports` — the registry never routes
                 // chat_audio here. The named error is defense-in-depth for
                 // direct calls: audio-input chat is served by OpenRouter's
@@ -507,12 +224,6 @@ impl MediaProvider for DeepInfraMediaProvider {
 }
 
 // ── OpenRouter ────────────────────────────────────────────────────────────
-
-/// Poll interval for OpenRouter async video generation tasks.
-const OPENROUTER_VIDEO_POLL_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Max poll iterations for OpenRouter video generation (5s × 600 = 50 min).
-const OPENROUTER_VIDEO_MAX_POLLS: u32 = 600;
 
 /// OpenRouter media generation backend.
 ///
@@ -604,43 +315,6 @@ impl OpenRouterMediaProvider {
             let status =
                 reqwest::StatusCode::from_u16(err_code).unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
             return Err(provider_http_error(label, status, &err_msg));
-        }
-        Ok(json)
-    }
-
-    /// Generate an image via OpenRouter's dedicated Image API.
-    ///
-    /// `POST /v1/images` returns base64-encoded image bytes in
-    /// `data[].b64_json` — the same response shape the DeepInfra path
-    /// produces, so the tool layer's persistence (`data[0].b64_json`)
-    /// handles both providers identically. The former chat-completions
-    /// approach (prompting a chat model to emit a URL, then scraping it
-    /// from the markdown content) depended on the model's goodwill and
-    /// is retired with this method.
-    async fn generate_image(
-        &self,
-        prompt: &str,
-        size: Option<&str>,
-        count: Option<u32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let url = format!("{}/v1/images", self.base_url);
-        let mut body = serde_json::json!({
-            "model": model,
-            "prompt": prompt,
-            "n": count.unwrap_or(1),
-        });
-        if let Some(sz) = size {
-            body["size"] = Value::String(sz.to_string());
-        }
-
-        let json = self.post_json("OpenRouter image gen", &url, &body).await?;
-
-        let has_image_data = json["data"].as_array().is_some_and(|d| !d.is_empty());
-        if !has_image_data {
-            return Err(InferenceError::Connection(
-                "OpenRouter: no image data in response".into(),
-            ));
         }
         Ok(json)
     }
@@ -765,121 +439,6 @@ impl OpenRouterMediaProvider {
         })?;
         Ok(serde_json::json!({ "text": content, "model": model }))
     }
-
-    /// Submit a `/v1/videos` job and poll it to completion. Both video
-    /// entry points (generate from prompt, animate an image) share the
-    /// submit → job-id → poll chain; only the request body differs.
-    async fn submit_and_poll_video(
-        &self,
-        body: Value,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let submit_url = format!("{}/v1/videos", self.base_url);
-        let json = self
-            .post_json("OpenRouter video submit", &submit_url, &body)
-            .await?;
-
-        let job_id = json["id"].as_str().ok_or_else(|| {
-            InferenceError::Connection("OpenRouter: no video job id in response".into())
-        })?;
-
-        self.poll_video(job_id, model).await
-    }
-
-    /// Generate a video via OpenRouter's async video generation API.
-    ///
-    /// Uses `/v1/videos` (submit + poll). Submits the prompt, receives a job
-    /// ID, then polls until the video is ready. Returns the video URL.
-    async fn generate_video(
-        &self,
-        prompt: &str,
-        duration: Option<f32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({
-            "model": model,
-            "prompt": prompt,
-        });
-        if let Some(dur) = duration {
-            body["duration"] = serde_json::json!(dur);
-        }
-        self.submit_and_poll_video(body, model).await
-    }
-
-    /// Animate a still image into a video via OpenRouter's video API.
-    async fn image_to_video(
-        &self,
-        image_url: &str,
-        prompt: Option<&str>,
-        duration: Option<f32>,
-        model: &str,
-    ) -> Result<Value, InferenceError> {
-        let mut body = serde_json::json!({
-            "model": model,
-            "image_url": image_url,
-        });
-        if let Some(p) = prompt {
-            body["prompt"] = Value::String(p.to_string());
-        }
-        if let Some(dur) = duration {
-            body["duration"] = serde_json::json!(dur);
-        }
-        self.submit_and_poll_video(body, model).await
-    }
-
-    /// Poll a video generation job until completion.
-    async fn poll_video(&self, job_id: &str, model: &str) -> Result<Value, InferenceError> {
-        let poll_url = format!("{}/v1/videos/{}", self.base_url, job_id);
-        for _ in 0..OPENROUTER_VIDEO_MAX_POLLS {
-            let resp = self
-                .client
-                .get(&poll_url)
-                .header("Authorization", format!("Bearer {}", self.api_key))
-                .send()
-                .await
-                .map_err(|e| {
-                    InferenceError::Connection(format!("OpenRouter video poll failed: {e}"))
-                })?;
-
-            let status = resp.status();
-            if !status.is_success() {
-                let text = resp.text().await.unwrap_or_default();
-                return Err(provider_http_error("OpenRouter video poll", status, &text));
-            }
-
-            let json: Value = resp
-                .json()
-                .await
-                .map_err(|e| InferenceError::Json(format!("OpenRouter video poll parse: {e}")))?;
-
-            if let Some(state) = json["status"].as_str() {
-                match state {
-                    "completed" | "succeeded" => {
-                        let video_url = json["url"].as_str().unwrap_or("");
-                        return Ok(serde_json::json!({
-                            "url": video_url,
-                            "model": model,
-                            "status": "completed",
-                        }));
-                    }
-                    "failed" | "error" => {
-                        let error = json["error"].as_str().unwrap_or("unknown error");
-                        return Err(InferenceError::Connection(format!(
-                            "OpenRouter video generation failed: {error}"
-                        )));
-                    }
-                    _ => {} // pending, processing — keep polling
-                }
-            }
-
-            tokio::time::sleep(OPENROUTER_VIDEO_POLL_INTERVAL).await;
-        }
-
-        Err(InferenceError::Connection(format!(
-            "OpenRouter video generation timed out ({}s max)",
-            OPENROUTER_VIDEO_MAX_POLLS as u64 * OPENROUTER_VIDEO_POLL_INTERVAL.as_secs()
-        )))
-    }
 }
 
 impl MediaProvider for OpenRouterMediaProvider {
@@ -890,12 +449,7 @@ impl MediaProvider for OpenRouterMediaProvider {
     fn supports(&self, op: MediaOp) -> bool {
         matches!(
             op,
-            MediaOp::GenerateImage
-                | MediaOp::Transcribe
-                | MediaOp::GenerateVideo
-                | MediaOp::ImageToVideo
-                | MediaOp::ChatAudio
-                | MediaOp::ChatJson
+            MediaOp::Transcribe | MediaOp::ChatAudio | MediaOp::ChatJson
         )
     }
 
@@ -906,8 +460,12 @@ impl MediaProvider for OpenRouterMediaProvider {
     ) -> Pin<Box<dyn Future<Output = Result<Value, InferenceError>> + Send + 'a>> {
         Box::pin(async move {
             match op {
-                MediaOp::GenerateImage => shared_media_dispatch!(GenerateImage, self, params),
-                MediaOp::Transcribe => shared_media_dispatch!(Transcribe, self, params),
+                MediaOp::Transcribe => {
+                    let audio_url = params.audio_url.clone().unwrap_or_default();
+                    let model = resolved_model(params)?;
+                    self.transcribe(&audio_url, params.language.as_deref(), model)
+                        .await
+                }
                 MediaOp::ChatAudio => {
                     let prompt = params.prompt.clone().unwrap_or_default();
                     let audio_url = params.audio_url.clone().unwrap_or_default();
@@ -920,12 +478,6 @@ impl MediaProvider for OpenRouterMediaProvider {
                     let model = resolved_model(params)?;
                     self.chat_json(&prompt, &schema, model).await
                 }
-                MediaOp::GenerateVideo => shared_media_dispatch!(GenerateVideo, self, params),
-                MediaOp::ImageToVideo => shared_media_dispatch!(ImageToVideo, self, params),
-                other => Err(InferenceError::Connection(format!(
-                    "openrouter does not support media op: {}",
-                    other.as_str()
-                ))),
             }
         })
     }

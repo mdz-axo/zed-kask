@@ -645,33 +645,6 @@ pub(super) fn selection_tray_mode(alignment: &str) -> Result<SelectionTrayMode, 
 pub(super) const CORRECTION_REASON: &str =
     "researcher correction from the transcript workspace selection";
 
-/// Convert a pane correction edit to the server's wire type — one home
-/// for the field mapping, so the merge and the store request cannot
-/// disagree.
-pub(super) fn server_correction_edit(
-    edit: &PaneCorrectionEdit,
-) -> hkask_media::transcript_layers::CorrectionEdit {
-    hkask_media::transcript_layers::CorrectionEdit {
-        start_word: edit.start_word,
-        end_word: edit.end_word,
-        replacement: edit.replacement.clone(),
-        reason: edit.reason.clone(),
-    }
-}
-
-/// Convert the server's wire edit back to the pane type (the merge
-/// output).
-pub(super) fn pane_correction_edit(
-    edit: &hkask_media::transcript_layers::CorrectionEdit,
-) -> PaneCorrectionEdit {
-    PaneCorrectionEdit {
-        start_word: edit.start_word,
-        end_word: edit.end_word,
-        replacement: edit.replacement.clone(),
-        reason: edit.reason.clone(),
-    }
-}
-
 /// The correction store request (S5): the server's own layer types
 /// serialize the layer — the schema cannot drift from the contract —
 /// under the researcher authoring path. `created_at` is injected so the
@@ -688,7 +661,7 @@ pub(super) fn correction_store_params(
                 prompt_template: "researcher_correction".to_string(),
                 created_at: created_at.to_string(),
             },
-            edits: edits.iter().map(server_correction_edit).collect(),
+            edits: edits.to_vec(),
         },
     );
     let layer_value = serde_json::to_value(&layer)
@@ -701,20 +674,22 @@ pub(super) fn correction_store_params(
 
 /// The realign request (S5): names the stored correction layer.
 pub(super) fn correction_realign_params(transcript_id: &str, layer_id: &str) -> serde_json::Value {
-    serde_json::json!({
-        "transcript_id": transcript_id,
-        "layer_id": layer_id,
+    serde_json::to_value(hkask_media::wire::EductRealignTranscriptRequest {
+        transcript_id: transcript_id.to_string(),
+        layer_id: Some(layer_id.to_string()),
     })
+    .expect("EductRealignTranscriptRequest serializes")
 }
 
 /// The locate request (S5): the selection's rendered quote under the
 /// source basis — the server converts through the re-anchored index map.
 pub(super) fn correction_locate_params(transcript_id: &str, quote: &str) -> serde_json::Value {
-    serde_json::json!({
-        "transcript_id": transcript_id,
-        "text": quote,
-        "basis": "source",
+    serde_json::to_value(hkask_media::wire::EductLocateRequest {
+        transcript_id: transcript_id.to_string(),
+        text: quote.to_string(),
+        basis: Some("source".to_string()),
     })
+    .expect("EductLocateRequest serializes")
 }
 
 /// Parse the locate response for the selection's SOURCE range: the
@@ -774,13 +749,15 @@ pub(super) fn highlight_create_params(
     end_word: usize,
     label: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "transcript_id": transcript_id,
-        "start_word": start_word,
-        "end_word": end_word,
-        "label": label,
-        "note": "two-click selection from the transcript pane",
+    serde_json::to_value(hkask_media::wire::EductAnnotationCreateRequest {
+        transcript_id: transcript_id.to_string(),
+        start_word,
+        end_word,
+        label: label.to_string(),
+        note: "two-click selection from the transcript pane".to_string(),
+        kind: None,
     })
+    .expect("EductAnnotationCreateRequest serializes")
 }
 
 /// The exact `educt_annotation_create` request for a pane strike (R2):
@@ -791,14 +768,15 @@ pub(super) fn strike_create_params(
     start_word: usize,
     end_word: usize,
 ) -> serde_json::Value {
-    serde_json::json!({
-        "transcript_id": transcript_id,
-        "start_word": start_word,
-        "end_word": end_word,
-        "label": "",
-        "note": "",
-        "kind": "strike",
+    serde_json::to_value(hkask_media::wire::EductAnnotationCreateRequest {
+        transcript_id: transcript_id.to_string(),
+        start_word,
+        end_word,
+        label: String::new(),
+        note: String::new(),
+        kind: Some("strike".to_string()),
     })
+    .expect("EductAnnotationCreateRequest serializes")
 }
 
 /// Compose the pane's text marks into the sorted, non-overlapping run list
@@ -1626,26 +1604,6 @@ pub(super) fn speaker_at_word(
         .iter()
         .find(|span| span.start_word <= word_index && word_index <= span.end_word)
         .map(|span| span.speaker.clone())
-}
-
-/// The newest layer of `kind` from a get_transcript layer list, as its raw
-/// layer object — deterministic (created_at, then id), mirroring the
-/// server's own select_layer_of_kind tie-break.
-pub(super) fn latest_layer_payload<'a>(layers: &'a [Value], kind: &str) -> Option<&'a Value> {
-    layers
-        .iter()
-        .filter_map(|record| {
-            let layer = record.get("layer")?;
-            if layer.get("kind").and_then(Value::as_str) == Some(kind) {
-                let created_at = record.get("created_at").and_then(Value::as_str)?;
-                let record_id = record.get("id").and_then(Value::as_str)?;
-                Some((created_at, record_id, layer))
-            } else {
-                None
-            }
-        })
-        .max_by(|left, right| left.0.cmp(right.0).then_with(|| left.1.cmp(right.1)))
-        .map(|(_, _, layer)| layer)
 }
 
 /// Strictly parse an `educt_get_transcript` payload into the workspace

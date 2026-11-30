@@ -796,6 +796,61 @@ pub(crate) fn infer_image_dimensions(bytes: &[u8]) -> (u32, u32) {
     }
 }
 
+/// Render an ordered time plan `(start_sec, end_sec)` from `media_path` into a
+/// single temporary media file (WAV for audio-only sources, MP4 otherwise),
+/// tracking every intermediate clip for cleanup.
+pub(crate) async fn render_time_plan(
+    ffmpeg: &crate::video::FfmpegRunner,
+    media_path: &str,
+    plan_secs: &[(f64, f64)],
+    audio: bool,
+    label: &'static str,
+) -> Result<(std::path::PathBuf, LocalMediaFormat, ScratchIntermediates), McpToolError> {
+    let mut intermediates = ScratchIntermediates::new(label);
+    let mut clip_paths: Vec<std::path::PathBuf> = Vec::with_capacity(plan_secs.len());
+    for &(start_sec, end_sec) in plan_secs {
+        let clipped = if audio {
+            ffmpeg
+                .audio_trim(media_path, start_sec as f32, end_sec as f32)
+                .await
+        } else {
+            ffmpeg
+                .clip(media_path, start_sec as f32, end_sec as f32)
+                .await
+        }
+        .map_err(map_media_error)?;
+        intermediates.track(clipped.clone());
+        clip_paths.push(clipped);
+    }
+    let output = if clip_paths.len() == 1 {
+        clip_paths.first().cloned().ok_or_else(|| {
+            McpToolError::internal("EDL render produced no clip after a non-empty plan")
+        })?
+    } else {
+        let clip_sources = clip_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        if audio {
+            ffmpeg
+                .audio_concat(&clip_sources)
+                .await
+                .map_err(map_media_error)?
+        } else {
+            ffmpeg
+                .concat(&clip_sources)
+                .await
+                .map_err(map_media_error)?
+        }
+    };
+    let format = if audio {
+        LocalMediaFormat::Wav
+    } else {
+        LocalMediaFormat::Mp4
+    };
+    Ok((output, format, intermediates))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

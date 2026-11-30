@@ -22,7 +22,7 @@ use hkask_types::BlockProvenance;
 ///
 /// ```text
 /// ```media
-/// {"kind":"image","src":"/path/to/image.png","ontology":"omc:CreativeWork","provenance":{"tool":"image_create_collage","server":"hkask-mcp-media","args":{}}}
+/// {"kind":"image","src":"/path/to/image.png","ontology":"omc:CreativeWork","provenance":{"tool":"image_create_collage","server":"media","args":{}}}
 /// ```
 /// ```
 pub fn media_block(kind: &str, src: &str) -> String {
@@ -65,13 +65,13 @@ pub fn media_block_with_gallery_asset_id(
     format!("```media\n{body}\n```")
 }
 
-/// Build `BlockProvenance` for a tool invocation on this server (`hkask-mcp-media`).
+/// Build `BlockProvenance` for a tool invocation on the media MCP server (`"media"`).
 pub fn provenance_for_tool(
     tool: &str,
     args: serde_json::Value,
     span_id: Option<String>,
 ) -> BlockProvenance {
-    BlockProvenance::for_server_tool("hkask-mcp-media", tool, args, span_id)
+    BlockProvenance::for_server_tool(crate::wire::MEDIA_SERVER, tool, args, span_id)
 }
 
 /// Build an OMC-tagged, provenance-carrying display hint for a tool output,
@@ -192,7 +192,7 @@ mod tests {
         assert!(block.contains("/tmp/img.png"));
         assert!(block.contains("\"ontology\":\"omc:CreativeWork\""));
         assert!(block.contains("\"tool\":\"image_create_collage\""));
-        assert!(block.contains("\"server\":\"hkask-mcp-media\""));
+        assert!(block.contains("\"server\":\"media\""));
         assert!(block.contains("\"span_id\":\"span-1\""));
     }
 

@@ -275,7 +275,7 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
     BuiltinMcpServer {
         id: "media",
         binary: "hkask-mcp-media",
-        description: "Media — research evidence ingestion, annotation, transcription, and excerpts",
+        description: "Media Curation — source-media analytics, decomposition, annotation, transcription, and curation",
         // Transcription uses the child-local MediaRouter; SerpApi supplies
         // YouTube discovery metadata. yt-dlp is download-only and needs no key.
         // Vision/chat/embed cross the IPC bridge to zed's LanguageModelRegistry.

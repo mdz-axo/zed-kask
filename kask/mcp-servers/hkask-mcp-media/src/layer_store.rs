@@ -310,47 +310,16 @@ pub enum LayerStoreError {
     Serialization(String),
 }
 
-/// The `user_version` bit stamped once this store's tables are installed —
-/// the cheap read that replaces re-running the DDL batch on every call.
-/// The bits are per-store: the transcript store uses bits 0-1, this store
-/// 2-3, all in the one database header field both stores share.
-const SCHEMA_TABLES_BIT: i64 = 1 << 2;
-/// The bit stamped once the detach trigger is installed (possible only
-/// where the gallery schema is present). It stays unset on a gallery-less
-/// database, so the trigger install is not skipped when the gallery tables
-/// appear later.
-const SCHEMA_TRIGGER_BIT: i64 = 1 << 3;
-
-/// Read the SQLite `user_version` header field.
-fn user_version(driver: &dyn DatabaseDriver) -> Result<i64, LayerStoreError> {
-    let rows = driver.query("PRAGMA user_version", &[])?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get_named("user_version").ok())
-        .and_then(|value| value.as_int().ok())
-        .unwrap_or(0))
-}
-
-/// Create the media layer schema. Installed once: the `user_version` bits
-/// are the cheap guard that keeps a read call from re-issuing DDL against
-/// the database (MD-C4). The detach trigger installs only where the gallery
-/// table exists (the same guard the transcript store's ensure_schema uses),
-/// and a database whose gallery tables appear later re-runs the trigger check
-/// until it is installed.
+/// Create the media layer schema. Installed once via the shared `gallery.db`
+/// `PRAGMA user_version` bitmask registry (`gallery::store::ensure_versioned_schema`).
 pub fn ensure_schema(driver: &dyn DatabaseDriver) -> Result<(), LayerStoreError> {
-    let original = user_version(driver)?;
-    let mut version = original;
-    if version & SCHEMA_TABLES_BIT == 0 {
-        driver.execute_batch(SCHEMA_SQL)?;
-        version |= SCHEMA_TABLES_BIT;
-    }
-    if version & SCHEMA_TRIGGER_BIT == 0 && table_exists(driver, "gallery_images")? {
-        driver.execute_batch(ASSET_DETACH_TRIGGER_SQL)?;
-        version |= SCHEMA_TRIGGER_BIT;
-    }
-    if version != original {
-        driver.execute(&format!("PRAGMA user_version = {version}"), &[])?;
-    }
+    crate::gallery::store::ensure_versioned_schema(
+        driver,
+        crate::gallery::store::LAYER_SCHEMA_TABLES_BIT,
+        crate::gallery::store::LAYER_SCHEMA_TRIGGER_BIT,
+        SCHEMA_SQL,
+        ASSET_DETACH_TRIGGER_SQL,
+    )?;
     Ok(())
 }
 

@@ -112,10 +112,7 @@ impl ResearchJob {
             Self::Transcribe(_) => {}
         }
         for source in self.sources() {
-            ensure_local_input_exists(source)?;
-            if !is_local_media_path(source) {
-                validate_tool_url_with_dns(source).await?;
-            }
+            crate::admit_media_source(source).await?;
         }
         Ok(())
     }
@@ -133,48 +130,19 @@ impl ResearchJob {
             ffmpeg_runner
                 .filter(|runner| runner.available)
                 .ok_or_else(|| {
-                    McpToolError::failed_precondition(
-                        "ffmpeg is required for source-linked editing jobs",
-                    )
+                    McpToolError::unavailable("ffmpeg is required for source-linked editing jobs")
                 })
         };
         let (output, format, mut args) = match self {
             Self::Transcribe(request) => {
-                // The STT upload precondition (2026-10-25 repair) covers the
-                // async job path too — wired 2026-10-26 review; the bundle's
-                // identity stays the ORIGINAL input.
-                let transcribe_from =
-                    super::audio::precondition_local_stt_input(ffmpeg_runner, &request.audio_url)
-                        .await?;
-                let params = hkask_types::MediaGenerateParams {
-                    audio_url: Some(
-                        transcribe_from
-                            .clone()
-                            .unwrap_or_else(|| request.audio_url.clone()),
-                    ),
-                    language: request.language.clone(),
-                    // Per-call STT override (transcript-reel Phase 1b):
-                    // None keeps the router's configured STT model.
-                    model: request.model.clone(),
-                    ..Default::default()
-                };
-                let result = port.media_generate("transcribe", &params).await;
-                if let Some(extracted) = &transcribe_from {
-                    if let Err(error) = std::fs::remove_file(extracted) {
-                        tracing::warn!(
-                            target: "hkask.mcp.media.ffmpeg",
-                            "failed to remove preconditioned STT artifact {extracted}: {error}"
-                        );
-                    }
-                }
-                let raw = result
-                    .map_err(|error| classify_inference_error("Transcription failed", error))?;
-                let bundle = super::audio::transcript_bundle_from_raw(
-                    &raw,
-                    request.audio_url,
+                let bundle = super::audio::transcribe_with_port(
+                    port,
+                    ffmpeg_runner,
+                    &request.audio_url,
                     request.language,
-                    0.0,
-                );
+                    request.model,
+                )
+                .await?;
                 return serde_json::to_value(bundle)
                     .map(ResearchOutput::Transcript)
                     .map_err(|error| {

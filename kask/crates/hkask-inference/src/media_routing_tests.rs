@@ -10,13 +10,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const SELECTABLE: [(MediaOp, &str); 8] = [
-    (MediaOp::GenerateImage, "HKASK_MEDIA_IMAGE_GEN_MODEL"),
-    (MediaOp::ImageToImage, "HKASK_MEDIA_IMAGE_GEN_MODEL"),
-    (MediaOp::GenerateSpeech, "HKASK_MEDIA_TTS_MODEL"),
+const SELECTABLE: [(MediaOp, &str); 3] = [
     (MediaOp::Transcribe, "HKASK_MEDIA_STT_MODEL"),
-    (MediaOp::GenerateVideo, "HKASK_MEDIA_VIDEO_MODEL"),
-    (MediaOp::ImageToVideo, "HKASK_MEDIA_VIDEO_MODEL"),
     (MediaOp::ChatAudio, "HKASK_MEDIA_STT_MODEL"),
     (MediaOp::ChatJson, "HKASK_MEDIA_STT_MODEL"),
 ];
@@ -130,7 +125,7 @@ async fn invalid_or_ambiguous_selection_never_dispatches() {
     }
     assert!(matches!(
         registry(&calls, None, false)
-            .execute(MediaOp::GenerateImage, &params("OpenRouter/model"))
+            .execute(MediaOp::Transcribe, &params("OpenRouter/model"))
             .await,
         Err(InferenceError::Model(_))
     ));
@@ -149,7 +144,7 @@ async fn invalid_or_ambiguous_selection_never_dispatches() {
         }),
     ]);
     assert!(
-        matches!(duplicate.execute(MediaOp::GenerateImage, &params("OpenRouter/model")).await, Err(InferenceError::Model(message)) if message.contains("ambiguous"))
+        matches!(duplicate.execute(MediaOp::Transcribe, &params("OpenRouter/model")).await, Err(InferenceError::Model(message)) if message.contains("ambiguous"))
     );
     assert!(calls.lock().expect("calls").is_empty());
 }
@@ -167,7 +162,7 @@ async fn selected_errors_are_unchanged_without_fallback() {
     for failure in failures {
         let calls = Calls::default();
         let error = registry(&calls, Some(failure), true)
-            .execute(MediaOp::GenerateImage, &params("OpenRouter/vendor/model"))
+            .execute(MediaOp::Transcribe, &params("OpenRouter/vendor/model"))
             .await
             .expect_err("selected failure");
         assert_eq!(
@@ -207,7 +202,7 @@ async fn missing_selected_credentials_and_unsupported_ops_make_no_requests() {
         config.deepinfra_base_url = deepinfra.url.clone();
         config.openrouter_base_url = openrouter.url.clone();
         let error = MediaRouter::new(config)
-            .media_generate("generate_image", &params(model))
+            .media_generate("transcribe", &params(model))
             .await
             .expect_err("missing named key");
         assert!(matches!(error, InferenceError::NotConfigured(message) if message.contains(key)));
@@ -222,23 +217,22 @@ async fn missing_selected_credentials_and_unsupported_ops_make_no_requests() {
     for (op, model) in [
         ("chat_audio", "DeepInfra/model"),
         ("chat_json", "DeepInfra/model"),
-        ("image_to_image", "OpenRouter/model"),
-        ("generate_speech", "OpenRouter/model"),
     ] {
         assert!(
             matches!(router.media_generate(op, &params(model)).await, Err(InferenceError::Model(message)) if message.contains("does not support"))
         );
     }
-    let router = MediaRouter::new(InferenceConfig {
-        openrouter_api_key: "sentinel".into(),
-        openrouter_base_url: openrouter.url.clone(),
-        deepinfra_base_url: deepinfra.url.clone(),
-        ..Default::default()
-    });
-    for op in ["remove_background", "upscale"] {
+    for retired in [
+        "generate_image",
+        "image_to_image",
+        "remove_background",
+        "upscale",
+        "generate_speech",
+        "generate_video",
+        "image_to_video",
+    ] {
         assert!(
-            matches!(router.media_generate(op, &MediaGenerateParams::default()).await,
-            Err(InferenceError::NotConfigured(message)) if message.contains("DEEPINFRA_API_KEY"))
+            matches!(router.media_generate(retired, &MediaGenerateParams::default()).await, Err(InferenceError::Model(message)) if message.contains("unknown media op"))
         );
     }
     assert!(
@@ -255,29 +249,6 @@ async fn missing_selected_credentials_and_unsupported_ops_make_no_requests() {
             .expect("OpenRouter capture")
             .is_empty()
     );
-}
-
-/// expect: "Fixed operations need no model configuration and reject ignored overrides."
-/// [P1] Motivating; dcterms:identifier: ProviderRegistry::execute
-#[tokio::test]
-async fn fixed_ops_choose_deepinfra_and_reject_overrides() {
-    for op in [MediaOp::RemoveBackground, MediaOp::Upscale] {
-        let calls = Calls::default();
-        let providers = registry(&calls, None, true);
-        let result = providers
-            .execute(op, &MediaGenerateParams::default())
-            .await
-            .expect("fixed route");
-        assert_eq!(result["provider"], "deepinfra");
-        assert!(result["model"].is_null());
-        for model in ["", "DeepInfra/Bria/remove_background", "OpenRouter/model"] {
-            assert!(matches!(
-                providers.execute(op, &params(model)).await,
-                Err(InferenceError::Model(_))
-            ));
-        }
-        assert_eq!(calls.lock().expect("calls").len(), 1);
-    }
 }
 
 /// Env-driven checks run in clean subprocesses; neither env mutation nor
@@ -472,20 +443,10 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
     let audio = directory.path().join("input.wav");
     std::fs::write(&audio, b"RIFF").expect("audio fixture");
     for provider in ["DeepInfra", "OpenRouter"] {
-        for op in SELECTABLE
-            .iter()
-            .map(|(op, _)| *op)
-            .chain([MediaOp::RemoveBackground, MediaOp::Upscale])
-        {
+        for (op, _) in SELECTABLE {
             let supported = match provider {
-                "DeepInfra" => !matches!(op, MediaOp::ChatAudio | MediaOp::ChatJson),
-                _ => !matches!(
-                    op,
-                    MediaOp::ImageToImage
-                        | MediaOp::GenerateSpeech
-                        | MediaOp::RemoveBackground
-                        | MediaOp::Upscale
-                ),
+                "DeepInfra" => matches!(op, MediaOp::Transcribe),
+                _ => true,
             };
             if !supported {
                 continue;
@@ -505,20 +466,12 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
                 ..Default::default()
             });
             let parameters = MediaGenerateParams {
-                model: op.model_env().map(|_| format!("{provider}/vendor/model")),
+                model: Some(format!("{provider}/vendor/model")),
                 prompt: Some("sentinel prompt".into()),
-                image_url: Some("https://example.invalid/input.png".into()),
                 audio_url: Some(audio.to_string_lossy().into_owned()),
-                text: Some("sentinel speech".into()),
-                voice: Some("sentinel voice".into()),
                 schema: Some(r#"{"type":"object"}"#.into()),
-                size: Some("512x512".into()),
-                count: Some(2),
-                strength: Some(0.5),
-                mask: Some("data:image/png;base64,QUJD".into()),
-                scale: Some(2),
-                duration: Some(3.0),
                 language: Some("en".into()),
+                ..Default::default()
             };
             tokio::time::timeout(
                 Duration::from_secs(3),
@@ -536,31 +489,14 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
                 "{provider} {op:?}"
             );
             let requests = selected.requests.lock().expect("capture");
-            assert_eq!(
-                requests.len(),
-                if provider == "OpenRouter"
-                    && matches!(op, MediaOp::GenerateVideo | MediaOp::ImageToVideo)
-                {
-                    2
-                } else {
-                    1
-                }
-            );
+            assert_eq!(requests.len(), 1);
             let request = requests.first().expect("selected request");
             let expected_path = if provider == "DeepInfra" {
-                match op {
-                    MediaOp::GenerateImage => "/v1/openai/images/generations",
-                    MediaOp::Transcribe => "/v1/openai/audio/transcriptions",
-                    MediaOp::RemoveBackground => "/v1/inference/Bria/remove_background",
-                    MediaOp::Upscale => "/v1/inference/latentconsistency/upscale",
-                    _ => "/v1/inference/vendor/model",
-                }
+                "/v1/openai/audio/transcriptions"
             } else {
                 match op {
-                    MediaOp::GenerateImage => "/v1/images",
                     MediaOp::Transcribe => "/v1/audio/transcriptions",
-                    MediaOp::GenerateVideo | MediaOp::ImageToVideo => "/v1/videos",
-                    _ => "/v1/chat/completions",
+                    MediaOp::ChatAudio | MediaOp::ChatJson => "/v1/chat/completions",
                 }
             };
             assert_eq!(request.path, expected_path);
@@ -577,24 +513,8 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
                 continue;
             }
             let body: Value = serde_json::from_str(&request.body).expect("JSON payload");
-            if provider == "OpenRouter" || op == MediaOp::GenerateImage {
-                assert_eq!(body["model"], "vendor/model");
-            }
+            assert_eq!(body["model"], "vendor/model");
             match op {
-                MediaOp::GenerateImage => {
-                    assert_eq!(body["prompt"], "sentinel prompt");
-                    assert_eq!(body["n"], 2);
-                    assert_eq!(body["size"], "512x512");
-                }
-                MediaOp::ImageToImage => {
-                    assert_eq!(body["image_url"], parameters.image_url.expect("image"));
-                    assert_eq!(body["mask_url"], parameters.mask.expect("mask"));
-                    assert_eq!(body["strength"], 0.5);
-                }
-                MediaOp::GenerateSpeech => {
-                    assert_eq!(body["text"], "sentinel speech");
-                    assert_eq!(body["voice"], "sentinel voice");
-                }
                 MediaOp::Transcribe => {
                     assert_eq!(body["input_audio"]["data"], "UklGRg==");
                     assert_eq!(body["timestamp_granularities"], json!(["word", "segment"]));
@@ -606,14 +526,6 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
                 MediaOp::ChatJson => {
                     assert_eq!(body["response_format"]["json_schema"]["strict"], true)
                 }
-                MediaOp::Upscale => assert_eq!(body["outscale"], 2),
-                MediaOp::RemoveBackground => {
-                    assert_eq!(body["image_url"], parameters.image_url.expect("image"))
-                }
-                MediaOp::GenerateVideo | MediaOp::ImageToVideo => {
-                    assert_eq!(body["duration"], 3.0);
-                    assert_eq!(body["prompt"], "sentinel prompt");
-                }
             }
         }
     }
@@ -623,6 +535,10 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
 /// [P4] Motivating; dcterms:identifier: MediaRouter::media_generate
 #[tokio::test]
 async fn real_provider_http_failures_preserve_type_without_fallback() {
+    let directory = tempfile::tempdir().expect("audio directory");
+    let audio = directory.path().join("input.wav");
+    std::fs::write(&audio, b"RIFF").expect("audio fixture");
+    let audio_path = audio.to_string_lossy().into_owned();
     for provider in ["DeepInfra", "OpenRouter"] {
         for status in [401, 403, 500] {
             let selected = HttpCapture::start(status).await;
@@ -645,8 +561,12 @@ async fn real_provider_http_failures_preserve_type_without_fallback() {
             let error = tokio::time::timeout(
                 Duration::from_secs(3),
                 router.media_generate(
-                    "generate_image",
-                    &params(&format!("{provider}/vendor/model")),
+                    "transcribe",
+                    &MediaGenerateParams {
+                        model: Some(format!("{provider}/vendor/model")),
+                        audio_url: Some(audio_path.clone()),
+                        ..Default::default()
+                    },
                 ),
             )
             .await
@@ -1003,7 +923,7 @@ async fn model_url_safety_registry_rejects_before_adapter_entry() {
             assert!(matches!(
                 providers
                     .execute(
-                        MediaOp::GenerateVideo,
+                        MediaOp::Transcribe,
                         &params(&format!("{provider}/{local_model}"))
                     )
                     .await,
@@ -1040,7 +960,7 @@ async fn model_url_safety_rejects_explicit_models_without_http() {
             let model = format!("{provider}/{local_model}");
             let result = tokio::time::timeout(
                 Duration::from_secs(3),
-                router.media_generate("generate_video", &params(&model)),
+                router.media_generate("transcribe", &params(&model)),
             )
             .await
             .expect("bounded request");
@@ -1081,7 +1001,7 @@ async fn model_url_safety_rejects_env_models_without_http() {
         let router = MediaRouter::new(model_url_safety_config(&deepinfra, &openrouter));
         let result = tokio::time::timeout(
             Duration::from_secs(3),
-            router.media_generate("generate_video", &MediaGenerateParams::default()),
+            router.media_generate("transcribe", &MediaGenerateParams::default()),
         )
         .await
         .expect("bounded request");
@@ -1117,7 +1037,7 @@ async fn model_url_safety_rejects_env_models_without_http() {
                 "model_url_safety_rejects_env_models_without_http",
                 "unsafe-env",
             );
-            command.env("HKASK_MEDIA_VIDEO_MODEL", &model);
+            command.env("HKASK_MEDIA_STT_MODEL", &model);
             let output = tokio::time::timeout(
                 Duration::from_secs(10),
                 tokio::process::Command::from(command)
@@ -1158,7 +1078,7 @@ async fn model_url_safety_direct_adapters_cannot_bypass_validation() {
         for local_model in UNSAFE_LOCAL_MODELS {
             let result = tokio::time::timeout(
                 Duration::from_secs(3),
-                provider.execute(MediaOp::GenerateVideo, &params(local_model)),
+                provider.execute(MediaOp::Transcribe, &params(local_model)),
             )
             .await
             .expect("bounded request");
@@ -1185,58 +1105,4 @@ async fn model_url_safety_direct_adapters_cannot_bypass_validation() {
             .expect("OpenRouter capture")
             .is_empty()
     );
-}
-
-/// expect: "Legitimate model names keep their identity in every native endpoint."
-/// [P1] Motivating; [P4] Constraining: preserve configured base path and host.
-/// pre: real DeepInfra adapter, loopback base URL, local audio fixture.
-/// post: safe punctuation/vendor segments reach the exact native path, no other provider.
-/// dcterms:identifier: DeepInfraMediaProvider::execute
-#[tokio::test]
-async fn model_url_safety_preserves_native_model_identity() {
-    let directory = tempfile::tempdir().expect("audio directory");
-    let audio = directory.path().join("input.wav");
-    std::fs::write(&audio, b"RIFF").expect("audio fixture");
-    let deepinfra = HttpCapture::start(200).await;
-    let openrouter = HttpCapture::start(200).await;
-    let mut config = model_url_safety_config(&deepinfra, &openrouter);
-    config.deepinfra_base_url.push_str("/configured-prefix");
-    let router = MediaRouter::new(config);
-    for (local_model, encoded_path) in [
-        ("vendor/model.v1-rc_2:8b", "vendor/model.v1-rc_2:8b"),
-        ("vendor/.hidden-model", "vendor/.hidden-model"),
-        ("vendor/model..weights", "vendor/model..weights"),
-        ("vendor/model+variant@v1", "vendor/model+variant@v1"),
-        ("vendor/modèle", "vendor/mod%C3%A8le"),
-    ] {
-        for op in [
-            MediaOp::ImageToImage,
-            MediaOp::GenerateSpeech,
-            MediaOp::GenerateVideo,
-            MediaOp::ImageToVideo,
-        ] {
-            let parameters = MediaGenerateParams {
-                model: Some(format!("DeepInfra/{local_model}")),
-                audio_url: Some(audio.to_string_lossy().into_owned()),
-                image_url: Some("https://example.invalid/input.png".into()),
-                ..Default::default()
-            };
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                router.media_generate(op.as_str(), &parameters),
-            )
-            .await
-            .expect("bounded request")
-            .expect("valid native model");
-            let requests = deepinfra.requests.lock().expect("capture");
-            let request = requests.last().expect("native request");
-            assert_eq!(
-                request.path,
-                format!("/configured-prefix/v1/inference/{encoded_path}")
-            );
-            assert!(request.headers.contains("Bearer sentinel-deepinfra"));
-        }
-    }
-    assert_eq!(deepinfra.requests.lock().expect("capture").len(), 20);
-    assert!(openrouter.requests.lock().expect("unselected").is_empty());
 }

@@ -72,10 +72,11 @@ fn validate_transcript_request(
             }
         }
     }
-    let limit = limit.unwrap_or(200);
-    if !(1..=1000).contains(&limit) {
+    let limit = limit.unwrap_or(hkask_media::media_limits::DEFAULT_LAYERS_TRANSCRIPT_LIMIT);
+    if !(1..=hkask_media::media_limits::MAX_LAYERS_TRANSCRIPT_LIMIT).contains(&limit) {
         return Err(McpToolError::invalid_argument(format!(
-            "limit must be between 1 and 1000, got {limit}"
+            "limit must be between 1 and {}, got {limit}",
+            hkask_media::media_limits::MAX_LAYERS_TRANSCRIPT_LIMIT
         )));
     }
     Ok(limit as usize)

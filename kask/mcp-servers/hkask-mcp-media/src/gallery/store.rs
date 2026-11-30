@@ -21,6 +21,45 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
+
+/// Centralized `PRAGMA user_version` bit allocation for stores sharing `gallery.db`.
+/// Keeping every bit in one table prevents silent collisions across sibling stores.
+pub(crate) const TRANSCRIPT_SCHEMA_TABLES_BIT: i64 = 1 << 0;
+pub(crate) const TRANSCRIPT_SCHEMA_TRIGGER_BIT: i64 = 1 << 1;
+pub(crate) const LAYER_SCHEMA_TABLES_BIT: i64 = 1 << 2;
+pub(crate) const LAYER_SCHEMA_TRIGGER_BIT: i64 = 1 << 3;
+
+/// Install one sibling store's tables and optional `gallery_images` detach trigger,
+/// guarded by its allocated `PRAGMA user_version` bits so reads never re-issue DDL.
+pub(crate) fn ensure_versioned_schema(
+    driver: &dyn hkask_storage::database::driver::DatabaseDriver,
+    tables_bit: i64,
+    trigger_bit: i64,
+    schema_sql: &str,
+    trigger_sql: &str,
+) -> Result<(), hkask_storage::database::types::DbError> {
+    let rows = driver.query("PRAGMA user_version", &[])?;
+    let original = rows
+        .first()
+        .and_then(|row| row.get_named("user_version").ok())
+        .and_then(|value| value.as_int().ok())
+        .unwrap_or(0);
+    let mut version = original;
+    if version & tables_bit == 0 {
+        driver.execute_batch(schema_sql)?;
+        version |= tables_bit;
+    }
+    if version & trigger_bit == 0
+        && hkask_storage::database::helpers::table_exists(driver, "gallery_images")?
+    {
+        driver.execute_batch(trigger_sql)?;
+        version |= trigger_bit;
+    }
+    if version != original {
+        driver.execute(&format!("PRAGMA user_version = {version}"), &[])?;
+    }
+    Ok(())
+}
 #[derive(Debug, Error)]
 pub enum GalleryStoreError {
     #[error(transparent)]

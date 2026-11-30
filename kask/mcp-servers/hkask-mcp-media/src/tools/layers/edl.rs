@@ -409,43 +409,14 @@ impl MediaServer {
                 )));
             }
             let audio = source_is_audio_only(ffmpeg, &request.media_path).await?;
-            let mut intermediates = crate::assets::ScratchIntermediates::new("layers_render_edl");
-            let mut clip_paths: Vec<std::path::PathBuf> = Vec::with_capacity(plan.len());
-            for &(start_sec, end_sec) in &plan {
-                let clipped = if audio {
-                    ffmpeg
-                        .audio_trim(&request.media_path, start_sec as f32, end_sec as f32)
-                        .await
-                } else {
-                    ffmpeg
-                        .clip(&request.media_path, start_sec as f32, end_sec as f32)
-                        .await
-                }
-                .map_err(map_media_error)?;
-                intermediates.track(clipped.clone());
-                clip_paths.push(clipped);
-            }
-            let output = if clip_paths.len() == 1 {
-                clip_paths.first().cloned().ok_or_else(|| {
-                    McpToolError::internal("EDL render produced no clip after a non-empty plan")
-                })?
-            } else {
-                let clip_sources = clip_paths
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>();
-                if audio {
-                    ffmpeg
-                        .audio_concat(&clip_sources)
-                        .await
-                        .map_err(map_media_error)?
-                } else {
-                    ffmpeg
-                        .concat(&clip_sources)
-                        .await
-                        .map_err(map_media_error)?
-                }
-            };
+            let (output, format, mut intermediates) = crate::assets::render_time_plan(
+                ffmpeg,
+                &request.media_path,
+                &plan,
+                audio,
+                "layers_render_edl",
+            )
+            .await?;
             let effective_params = serde_json::json!({
                 "media_path": &request.media_path,
                 "edl_layer_id": &record.id,
@@ -454,7 +425,7 @@ impl MediaServer {
                     .iter()
                     .map(|&(start_sec, end_sec)| serde_json::json!([start_sec, end_sec]))
                     .collect::<Vec<_>>(),
-                "clips": clip_paths.len(),
+                "clips": plan.len(),
             });
             // A media-layer EDL is not a transcript render: record_render
             // requires the EDL layer id to exist in transcript_layers (a
@@ -468,11 +439,7 @@ impl MediaServer {
                 &output,
                 "layers_render_edl",
                 "rendered",
-                if audio {
-                    crate::assets::LocalMediaFormat::Wav
-                } else {
-                    crate::assets::LocalMediaFormat::Mp4
-                },
+                format,
                 &effective_params,
             )?;
             intermediates.cleanup().map_err(map_media_error)?;
@@ -495,10 +462,7 @@ impl MediaServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "layers_render_redactions", async {
             let _admission = self.admit_heavy_operation()?;
-            ensure_local_input_exists(&request.media_path)?;
-            if !crate::is_local_media_path(&request.media_path) {
-                validate_tool_url_with_dns(&request.media_path).await?;
-            }
+            crate::admit_media_source(&request.media_path).await?;
             let ffmpeg = self.require_ffmpeg()?;
             let probe = ffmpeg
                 .probe(&request.media_path)

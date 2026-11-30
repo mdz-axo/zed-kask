@@ -7,17 +7,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-/// A media generation operation. New ops are added here; each provider
-/// declares which subset it [`MediaProvider::supports`].
+/// A research-media operation. Each provider declares which subset it
+/// [`MediaProvider::supports`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MediaOp {
-    GenerateImage,
-    ImageToImage,
-    RemoveBackground,
-    Upscale,
-    GenerateVideo,
-    ImageToVideo,
-    GenerateSpeech,
     Transcribe,
     /// LLM reasoning over audio input — chat completions with `input_audio`
     /// content parts (the OpenAI audio-chat format). Audio in + prompt,
@@ -38,13 +31,6 @@ impl std::str::FromStr for MediaOp {
     type Err = InferenceError;
     fn from_str(op: &str) -> Result<Self, Self::Err> {
         match op {
-            "generate_image" => Ok(Self::GenerateImage),
-            "image_to_image" => Ok(Self::ImageToImage),
-            "remove_background" => Ok(Self::RemoveBackground),
-            "upscale" => Ok(Self::Upscale),
-            "generate_video" => Ok(Self::GenerateVideo),
-            "image_to_video" => Ok(Self::ImageToVideo),
-            "generate_speech" => Ok(Self::GenerateSpeech),
             "transcribe" => Ok(Self::Transcribe),
             "chat_audio" => Ok(Self::ChatAudio),
             "chat_json" => Ok(Self::ChatJson),
@@ -54,17 +40,12 @@ impl std::str::FromStr for MediaOp {
 }
 
 impl MediaOp {
-    pub(crate) fn model_env(self) -> Option<&'static str> {
+    pub(crate) fn model_env(self) -> &'static str {
         match self {
-            Self::GenerateImage | Self::ImageToImage => Some("HKASK_MEDIA_IMAGE_GEN_MODEL"),
-            Self::GenerateSpeech => Some("HKASK_MEDIA_TTS_MODEL"),
-            Self::Transcribe => Some("HKASK_MEDIA_STT_MODEL"),
-            Self::GenerateVideo | Self::ImageToVideo => Some("HKASK_MEDIA_VIDEO_MODEL"),
             // The transcript-pipeline ops resolve the STT model (the
-            // operator's 2026-09-09 ruling): chat_audio and chat_json are
-            // the educt pass call shapes, and their model is the STT model.
-            Self::ChatAudio | Self::ChatJson => Some("HKASK_MEDIA_STT_MODEL"),
-            Self::RemoveBackground | Self::Upscale => None,
+            // operator's 2026-09-09 ruling): transcribe, chat_audio, and
+            // chat_json all resolve HKASK_MEDIA_STT_MODEL when no override is supplied.
+            Self::Transcribe | Self::ChatAudio | Self::ChatJson => "HKASK_MEDIA_STT_MODEL",
         }
     }
 
@@ -72,13 +53,6 @@ impl MediaOp {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::GenerateImage => "generate_image",
-            Self::ImageToImage => "image_to_image",
-            Self::RemoveBackground => "remove_background",
-            Self::Upscale => "upscale",
-            Self::GenerateVideo => "generate_video",
-            Self::ImageToVideo => "image_to_video",
-            Self::GenerateSpeech => "generate_speech",
             Self::Transcribe => "transcribe",
             Self::ChatAudio => "chat_audio",
             Self::ChatJson => "chat_json",
@@ -121,16 +95,16 @@ mod tests {
         ]);
         let result = registry
             .execute(
-                MediaOp::GenerateImage,
+                MediaOp::Transcribe,
                 &MediaGenerateParams {
-                    model: Some("OpenRouter/black-forest-labs/flux.2-klein-4b".into()),
+                    model: Some("OpenRouter/openai/whisper-1".into()),
                     ..Default::default()
                 },
             )
             .await
             .expect("selected provider succeeds");
         assert_eq!(result["provider"], "openrouter");
-        assert_eq!(result["model"], "black-forest-labs/flux.2-klein-4b");
+        assert_eq!(result["model"], "openai/whisper-1");
     }
 
     #[test]
@@ -228,41 +202,31 @@ impl ProviderRegistry {
         params: &MediaGenerateParams,
     ) -> Result<Value, InferenceError> {
         let mut params = params.clone();
-        let (provider_name, credential) = if let Some(variable) = op.model_env() {
-            let model = match params.model.as_ref() {
-                Some(model) => model.clone(),
-                None => std::env::var(variable).map_err(|_| {
-                    InferenceError::NotConfigured(format!(
-                        "set {variable} or pass a provider-qualified model for {}",
-                        op.as_str()
-                    ))
-                })?,
-            };
-            let invalid_model = || {
-                InferenceError::Model(
+        let variable = op.model_env();
+        let model = match params.model.as_ref() {
+            Some(model) => model.clone(),
+            None => std::env::var(variable).map_err(|_| {
+                InferenceError::NotConfigured(format!(
+                    "set {variable} or pass a provider-qualified model for {}",
+                    op.as_str()
+                ))
+            })?,
+        };
+        let invalid_model = || {
+            InferenceError::Model(
                 "media models require OpenRouter/<model> or DeepInfra/<model>; use full provider names, a nonempty model, and no whitespace".into()
             )
-            };
-            let (prefix, local_model) = model.split_once('/').ok_or_else(invalid_model)?;
-            validate_provider_local_model(local_model)?;
-            let selected = if prefix.eq_ignore_ascii_case("OpenRouter") {
-                ("openrouter", "OPENROUTER_API_KEY")
-            } else if prefix.eq_ignore_ascii_case("DeepInfra") {
-                ("deepinfra", "DEEPINFRA_API_KEY")
-            } else {
-                return Err(invalid_model());
-            };
-            params.model = Some(local_model.to_owned());
-            selected
-        } else {
-            if params.model.is_some() {
-                return Err(InferenceError::Model(format!(
-                    "{} uses a fixed DeepInfra model; remove the model override",
-                    op.as_str()
-                )));
-            }
-            ("deepinfra", "DEEPINFRA_API_KEY")
         };
+        let (prefix, local_model) = model.split_once('/').ok_or_else(invalid_model)?;
+        validate_provider_local_model(local_model)?;
+        let (provider_name, credential) = if prefix.eq_ignore_ascii_case("OpenRouter") {
+            ("openrouter", "OPENROUTER_API_KEY")
+        } else if prefix.eq_ignore_ascii_case("DeepInfra") {
+            ("deepinfra", "DEEPINFRA_API_KEY")
+        } else {
+            return Err(invalid_model());
+        };
+        params.model = Some(local_model.to_owned());
         let mut matching = self
             .providers
             .iter()

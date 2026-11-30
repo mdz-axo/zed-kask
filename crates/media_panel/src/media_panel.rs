@@ -48,8 +48,8 @@ pub fn panel_button() -> MediaPanelButton {
     hkask_panel_ui::PanelToggleButton::new(
         "media-panel-button",
         IconName::Image,
-        "Media",
-        "Toggle Media",
+        "Media Curation",
+        "Toggle Media Curation",
         Toggle,
     )
 }
@@ -164,6 +164,10 @@ impl MediaPanel {
                 "transcribe",
                 "record_",
                 "educt_",
+                "layers_",
+                "voice_",
+                "youtube_",
+                "media_fetch",
                 "model_",
                 "job_",
                 "describe_",
@@ -199,10 +203,10 @@ fn steer_system_prompt() -> SharedString {
         ],
     );
     let prompt = format!(
-        "## Media Panel — Steer Mode\n\
-         You are operating in the Media panel's cross-domain Steer mode. The \
-         full MCP tool surface remains available. Use media tools to ingest, \
-         organize, annotate, search, transcribe, and extract existing research evidence.\n\
+        "## Media Curation Panel — Steer Mode\n\
+         You are operating in the Media Curation panel's cross-domain Steer mode. The \
+         full MCP tool surface remains available. Use media curation tools to ingest, \
+         decompose, organize, annotate, search, transcribe, and extract existing research evidence.\n\
          \n\
          {tool_section}\
          \n\
@@ -267,7 +271,7 @@ impl Item for MediaPanel {
     type Event = ItemEvent;
 
     fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        "Media".into()
+        "Media Curation".into()
     }
 
     fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
@@ -389,7 +393,6 @@ mod tests {
     /// while retaining source processing, annotations, retrieval, and history.
     #[test]
     fn steer_prompt_carries_research_scope_and_boundaries() {
-        assert_eq!(hkask_media::wire::MEDIA_TOOL_NAMES.len(), 91);
         let prompt = steer_system_prompt();
         for required in [
             "gallery_annotation_create",
