@@ -4279,8 +4279,8 @@ impl Thread {
             }
 
             let provenance = acp_thread::RequestProvenance {
-                provider: model.provider_id().0.clone(),
-                model: model.id().0.clone(),
+                provider: model.provider_id().0,
+                model: model.id().0,
                 private: private_context,
                 memory_status: turn_memory_status.clone(),
             };

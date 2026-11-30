@@ -325,13 +325,9 @@ fn is_sentence_end(word: &str, boundary_chars: &[char]) -> bool {
     let stem = trimmed.trim_end_matches(|c: char| {
         boundary_chars.contains(&c) || matches!(c, '.' | '!' | '?' | '。' | '！' | '？')
     });
-    if last == '.'
+    !(last == '.'
         && stem.chars().count() == 1
-        && stem.chars().next().is_some_and(|c| c.is_uppercase())
-    {
-        return false;
-    }
-    true
+        && stem.chars().next().is_some_and(|c| c.is_uppercase()))
 }
 
 /// Split text into paragraphs on structural boundaries: markdown headings,

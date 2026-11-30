@@ -70,11 +70,9 @@ pub(crate) fn render_nostr_remote_menu(
 ) -> AnyElement {
     let (visibility, backing_host) = current_git_nostr_policy(cx);
     let summary = format_visibility_summary(visibility, backing_host);
-    let remote_url = repository.as_ref().and_then(|repo| {
-        repo.read(cx)
-            .default_remote_url()
-            .map(|url| url.to_string())
-    });
+    let remote_url = repository
+        .as_ref()
+        .and_then(|repo| repo.read(cx).default_remote_url());
     let nostr_label = remote_url.as_deref().and_then(detect_nostr_remote_label);
     let github_clone_url = if nostr_label.is_none() {
         remote_url.as_deref().and_then(normalize_github_clone_url)
@@ -232,7 +230,7 @@ pub(crate) fn maybe_announce_state_after_push(
     };
     let repo_read = repository.read(cx);
     let work_dir = repo_read.work_directory_abs_path.clone();
-    let remote_url = repo_read.default_remote_url().map(|u| u.to_string());
+    let remote_url = repo_read.default_remote_url();
     let Some(repo_id) = derive_repo_id(remote_url.as_deref(), &work_dir) else {
         return;
     };
@@ -241,10 +239,11 @@ pub(crate) fn maybe_announce_state_after_push(
         let refs = cx
             .background_executor()
             .spawn(async move {
-                let output = std::process::Command::new("git")
+                let output = util::command::new_command("git")
                     .args(["show-ref", "--heads", "--tags"])
                     .current_dir(&work_dir)
                     .output()
+                    .await
                     .ok()?;
                 if !output.status.success() {
                     return None;

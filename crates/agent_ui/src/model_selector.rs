@@ -733,6 +733,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            thread_only_marks: Cell::new(0),
         });
 
         let window_handle = cx.add_window({

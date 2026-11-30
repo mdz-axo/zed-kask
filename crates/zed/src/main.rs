@@ -2793,7 +2793,7 @@ fn main() {
         language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
         sync_kask_llama_serve(llama_serve_supervisor.clone(), cx);
         {
-            let llama_serve_for_observer = llama_serve_supervisor.clone();
+            let llama_serve_for_observer = llama_serve_supervisor;
             cx.observe_global::<SettingsStore>(move |cx| {
                 sync_kask_llama_serve(llama_serve_for_observer.clone(), cx);
             })
@@ -4348,7 +4348,7 @@ fn spawn_alert_toast_drainer(
             if !event.critical {
                 continue;
             }
-            let message = event.message.clone();
+            let message = event.message;
             cx.update(|cx| {
                 // Find any active MultiWorkspace and show the toast on its
                 // inner workspace. If no window is open, the toast is dropped —

@@ -1919,7 +1919,7 @@ pub fn announce_git_state_on_push(
     let cfg = hkask_git_nostr::GitNostrConfig {
         local_relay_url: read_local_relay_url(),
         public_relays,
-        private_relays: nostr.git.private_relays.clone(),
+        private_relays: nostr.git.private_relays,
     };
     let unsigned = match hkask_git_nostr::build_repo_state(
         hkask_git_nostr::RepoStateInput {

@@ -2318,7 +2318,6 @@ fn find_matching_bracket(text: &str, open: char, close: char) -> Option<usize> {
 mod tests {
     use std::{ops::Range, path::Path, path::PathBuf, sync::Arc};
 
-    use super::PromptLocalCommand;
     use acp_thread::{AgentDescriptionFormat, MentionUri};
     use agent::{ThreadStore, outline};
     use agent_client_protocol::v2::schema as acp_v2;
