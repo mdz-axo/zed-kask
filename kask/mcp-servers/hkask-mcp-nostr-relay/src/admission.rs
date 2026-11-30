@@ -51,6 +51,11 @@ pub const MAX_EVENT_TAGS: usize = 2_500;
 /// Advertised directly in NIP-11 `limitation.min_pow_difficulty`.
 pub const MIN_POW_DIFFICULTY: u8 = 0;
 
+/// Maximum seconds into the future an event's `created_at` may sit (15 minutes).
+/// Prevents future-dated events from pinning the top of newest-first queries.
+/// Advertised directly in NIP-11 `limitation.created_at_upper_limit`.
+pub const MAX_FUTURE_CREATED_AT_SECS: u64 = 900;
+
 /// Why an event was not admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -62,6 +67,10 @@ pub enum Refusal {
     ContentTooLong { len: usize, max: usize },
     /// The event's `tags` list exceeds [`MAX_EVENT_TAGS`].
     TooManyTags { count: usize, max: usize },
+    /// The event's `created_at` is too far in the future.
+    CreatedAtTooFarInFuture { created_at: u64, max_allowed: u64 },
+    /// The event carries a NIP-40 `expiration` tag in the past.
+    EventExpired,
 }
 
 impl Refusal {
@@ -78,6 +87,15 @@ impl Refusal {
             Refusal::TooManyTags { count, max } => {
                 format!("event tag count {count} exceeds maximum {max} tags")
             }
+            Refusal::CreatedAtTooFarInFuture {
+                created_at,
+                max_allowed,
+            } => {
+                format!(
+                    "event created_at {created_at} exceeds maximum allowed timestamp {max_allowed}"
+                )
+            }
+            Refusal::EventExpired => "event has expired (NIP-40)".to_string(),
         }
     }
 }
@@ -143,6 +161,20 @@ impl Gate {
                 count: tag_count,
                 max: MAX_EVENT_TAGS,
             });
+        }
+        if let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            let now_secs = elapsed.as_secs();
+            let max_allowed = now_secs.saturating_add(MAX_FUTURE_CREATED_AT_SECS);
+            let created_at = event.created_at.as_secs();
+            if created_at > max_allowed {
+                return Err(Refusal::CreatedAtTooFarInFuture {
+                    created_at,
+                    max_allowed,
+                });
+            }
+        }
+        if event.is_expired() {
+            return Err(Refusal::EventExpired);
         }
         Ok(())
     }
@@ -215,9 +247,10 @@ impl WritePolicy for WebsocketPolicy {
                 Ok(()) => WritePolicyResult::Accept,
                 Err(refusal) => {
                     let prefix = match refusal {
-                        Refusal::ContentTooLong { .. } | Refusal::TooManyTags { .. } => {
-                            MachineReadablePrefix::Invalid
-                        }
+                        Refusal::ContentTooLong { .. }
+                        | Refusal::TooManyTags { .. }
+                        | Refusal::CreatedAtTooFarInFuture { .. }
+                        | Refusal::EventExpired => MachineReadablePrefix::Invalid,
                         Refusal::KindNotAccepted(_) | Refusal::AuthorNotAllowed => {
                             MachineReadablePrefix::Blocked
                         }
@@ -306,6 +339,41 @@ mod tests {
                 max: MAX_EVENT_TAGS,
             })
         );
+    }
+
+    #[test]
+    fn expired_nip40_and_far_future_events_are_refused() {
+        let allowed = Keys::generate();
+        let gate = Gate::new(BTreeSet::from([allowed.public_key()]));
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+
+        // Far-future created_at exceeds MAX_FUTURE_CREATED_AT_SECS.
+        let future_event = EventBuilder::new(Kind::TextNote, "from the future")
+            .custom_created_at(Timestamp::from(now + MAX_FUTURE_CREATED_AT_SECS + 120))
+            .finalize(&allowed)
+            .expect("signs");
+        assert!(matches!(
+            gate.check(&future_event),
+            Err(Refusal::CreatedAtTooFarInFuture { .. })
+        ));
+
+        // NIP-40 expiration in the past is refused.
+        let expired = EventBuilder::new(Kind::TextNote, "ephemeral")
+            .tag(Tag::expiration(Timestamp::from(now.saturating_sub(60))))
+            .finalize(&allowed)
+            .expect("signs");
+        assert_eq!(gate.check(&expired), Err(Refusal::EventExpired));
+
+        // NIP-40 expiration in the future is admitted.
+        let active = EventBuilder::new(Kind::TextNote, "still valid")
+            .tag(Tag::expiration(Timestamp::from(now + 3600)))
+            .finalize(&allowed)
+            .expect("signs");
+        assert_eq!(gate.check(&active), Ok(()));
     }
 
     #[test]

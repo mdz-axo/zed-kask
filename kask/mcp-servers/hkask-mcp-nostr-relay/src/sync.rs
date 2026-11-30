@@ -13,6 +13,7 @@ use std::future::Future;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use nostr_lmdb::NostrLmdb;
 use nostr_sdk::prelude::*;
 use serde::Serialize;
 
@@ -22,8 +23,11 @@ use crate::admission::{Gate, PATH_SYNC};
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for the stored events.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// The most events one sync asks for.
+/// The most events one sync asks for per author filter.
 pub const MAX_EVENTS_PER_SYNC: usize = 5_000;
+/// Overlap window subtracted from an author's newest archived timestamp during
+/// incremental sync, absorbing minor clock skew and delayed relay propagation.
+pub const SYNC_OVERLAP_SECS: u64 = 300;
 
 /// Why a sync could not run at all.
 #[derive(Debug, thiserror::Error)]
@@ -59,6 +63,11 @@ pub struct SyncReport {
     /// True when the fetch hit [`MAX_EVENTS_PER_SYNC`]; older events may
     /// remain on the relays.
     pub truncated: bool,
+    /// Allowlisted authors synced incrementally using a `since` cursor derived
+    /// from their newest already-archived event (minus [`SYNC_OVERLAP_SECS`]).
+    pub incremental_authors: usize,
+    /// Allowlisted authors with no archived events yet, synced via full backfill.
+    pub backfill_authors: usize,
 }
 
 /// How long one sync waits on the network.
@@ -83,10 +92,11 @@ impl Default for Timeouts {
 /// admitted ones through `relay`.
 pub async fn run(
     relay: &LocalRelay,
+    store: &NostrLmdb,
     gate: &Gate,
     relays: &[RelayUrl],
 ) -> Result<SyncReport, SyncError> {
-    run_with(relay, gate, relays, Timeouts::default()).await
+    run_with(relay, store, gate, relays, Timeouts::default()).await
 }
 
 fn is_public_sync_ip(ip: IpAddr) -> bool {
@@ -178,6 +188,7 @@ async fn resolve_system_dns(host: String, port: u16) -> std::io::Result<Vec<IpAd
 /// [`run`] with explicit timeouts.
 pub async fn run_with(
     relay: &LocalRelay,
+    store: &NostrLmdb,
     gate: &Gate,
     relays: &[RelayUrl],
     timeouts: Timeouts,
@@ -241,11 +252,33 @@ pub async fn run_with(
         return Err(SyncError::NoRelayReachable(detail));
     }
 
+    // Build per-author filters: authors already present in the archive sync
+    // incrementally from their newest stored timestamp (minus SYNC_OVERLAP_SECS);
+    // authors with no archived events yet run a full backfill.
     // The filter limits what is transferred. It is not the control: a relay
     // can answer with anything, so every event goes through the gate below.
-    let filter = Filter::new()
-        .authors(gate.authors().iter().copied())
-        .limit(MAX_EVENTS_PER_SYNC);
+    let mut filters = Vec::with_capacity(gate.authors().len());
+    for &author in gate.authors() {
+        let newest = store
+            .query(Filter::new().author(author).limit(1))
+            .await
+            .ok()
+            .and_then(|events| events.first().map(|event| event.created_at.as_secs()));
+        let filter = match newest {
+            Some(ts) => {
+                report.incremental_authors += 1;
+                Filter::new()
+                    .author(author)
+                    .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
+                    .limit(MAX_EVENTS_PER_SYNC)
+            }
+            None => {
+                report.backfill_authors += 1;
+                Filter::new().author(author).limit(MAX_EVENTS_PER_SYNC)
+            }
+        };
+        filters.push(filter);
+    }
     // Ask only the relays that connected. A fetch addressed to the whole
     // pool also waits on the ones that did not, for the full fetch limit
     // (observed live: one relay of three answered at once and the sync
@@ -253,7 +286,7 @@ pub async fn run_with(
     let targets: Vec<(RelayUrl, Vec<Filter>)> = connected
         .success
         .keys()
-        .map(|url| (url.clone(), vec![filter.clone()]))
+        .map(|url| (url.clone(), filters.clone()))
         .collect();
     let fetched = client.fetch_events(targets).timeout(timeouts.fetch).await;
     client.shutdown().await;

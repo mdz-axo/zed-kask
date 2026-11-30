@@ -704,8 +704,9 @@ pub async fn upload_prepared_media(
                 server_outcomes.push(preflight_err);
                 continue;
             }
+            let upload_url = resolve_upload_url(&client, target, &file.sha256).await;
             let response = client
-                .put(&target.upload_url)
+                .put(&upload_url)
                 .header("Authorization", auth_header)
                 .header("Content-Type", &file.mime_type)
                 .header("Content-Length", file.size)
@@ -1132,7 +1133,43 @@ pub async fn preflight_upload(
     }
 }
 
-/// Upload a single prepared blob to one Blossom target (`BUD-06` preflight + `PUT /upload`).
+fn header_lists_method(headers: &reqwest::header::HeaderMap, name: &str, method: &str) -> bool {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|list| {
+            list.split(',')
+                .any(|item| item.trim().eq_ignore_ascii_case(method))
+        })
+}
+
+/// BUD-13 §Checking support: probe `OPTIONS /<sha256>` (bounded to 5 seconds).
+/// Returns `<base_url>/<sha256>` when both `Allow` and
+/// `Access-Control-Allow-Methods` advertise `PUT`; otherwise falls back to
+/// BUD-02 `<base_url>/upload`.
+pub async fn resolve_upload_url(
+    client: &reqwest::Client,
+    target: &BlossomTarget,
+    sha256: &str,
+) -> String {
+    let path_url = format!("{}/{sha256}", target.base_url);
+    let probe = client
+        .request(reqwest::Method::OPTIONS, &path_url)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await;
+    if let Ok(resp) = probe
+        && resp.status().is_success()
+        && header_lists_method(resp.headers(), "allow", "PUT")
+        && header_lists_method(resp.headers(), "access-control-allow-methods", "PUT")
+    {
+        return path_url;
+    }
+    target.upload_url.clone()
+}
+
+/// Upload a single prepared blob to one Blossom target (`BUD-06` preflight +
+/// `BUD-13` `PUT /<sha256>` when advertised, else `BUD-02` `PUT /upload`).
 pub async fn upload_single_blob(
     client: &reqwest::Client,
     target: &BlossomTarget,
@@ -1143,8 +1180,9 @@ pub async fn upload_single_blob(
     if let Some(preflight_err) = preflight_upload(client, target, file, auth_header).await {
         return preflight_err;
     }
+    let upload_url = resolve_upload_url(client, target, &file.sha256).await;
     let response = client
-        .put(&target.upload_url)
+        .put(&upload_url)
         .header("Authorization", auth_header)
         .header("Content-Type", &file.mime_type)
         .header("Content-Length", file.size)
@@ -1813,6 +1851,44 @@ mod tests {
         // 405 falls through gracefully (BUD-06 unsupported)
         let fallback = preflight_upload(&client, &target, &file, "Nostr dGVzdA==").await;
         assert!(fallback.is_none(), "405 must allow PUT fallback");
+
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn bud13_discovery_uses_path_put_when_advertised_and_falls_back_to_bud02_upload() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            for reply in [
+                // 1. BUD-13 compliant server: both Allow and Access-Control-Allow-Methods include PUT.
+                "HTTP/1.1 204 No Content\r\nAllow: GET, HEAD, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Methods: GET, HEAD, PUT, DELETE, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                // 2. Legacy BUD-02 server: OPTIONS lacks Allow header -> falls back to /upload.
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Methods: GET, HEAD, PUT, DELETE, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ] {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                sock.write_all(reply.as_bytes()).await.expect("write");
+            }
+        });
+
+        let client = reqwest::Client::new();
+        let target = BlossomTarget {
+            base_url: format!("http://{addr}"),
+            upload_url: format!("http://{addr}/upload"),
+            server_domain: addr.to_string(),
+        };
+        let sha = "b".repeat(64);
+
+        let bud13_url = resolve_upload_url(&client, &target, &sha).await;
+        assert_eq!(bud13_url, format!("http://{addr}/{sha}"));
+
+        let bud02_url = resolve_upload_url(&client, &target, &sha).await;
+        assert_eq!(bud02_url, format!("http://{addr}/upload"));
 
         server.await.expect("server");
     }

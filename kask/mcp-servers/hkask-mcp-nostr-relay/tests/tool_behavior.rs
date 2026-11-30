@@ -570,9 +570,14 @@ async fn sync_stores_only_what_the_admission_rule_accepts() {
     let source_url = source.url().await;
 
     let fx = fixture(&[&author]).await;
-    let report = sync::run(&fx.state.relay, &fx.state.gate, &[source_url])
-        .await
-        .expect("sync runs");
+    let report = sync::run(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[source_url],
+    )
+    .await
+    .expect("sync runs");
 
     assert_eq!(report.stored, 1, "{report:?}");
     assert_eq!(report.refused, report.fetched - report.admitted);
@@ -584,9 +589,14 @@ async fn sync_stores_only_what_the_admission_rule_accepts() {
 
     // A second sync finds nothing new.
     let source_url = source.url().await;
-    let again = sync::run(&fx.state.relay, &fx.state.gate, &[source_url])
-        .await
-        .expect("second sync runs");
+    let again = sync::run(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[source_url],
+    )
+    .await
+    .expect("second sync runs");
     assert_eq!(again.stored, 0, "{again:?}");
     source.shutdown();
 }
@@ -633,6 +643,7 @@ async fn sync_does_not_wait_the_fetch_limit_on_a_relay_that_never_connected() {
     let started = std::time::Instant::now();
     let report = sync::run_with(
         &fx.state.relay,
+        &fx.state.store,
         &fx.state.gate,
         &[live.clone(), dead.clone()],
         timeouts,
@@ -724,6 +735,71 @@ async fn sync_refuses_a_relay_the_operator_did_not_configure() {
             "{requested}: {error}"
         );
     }
+}
+
+#[tokio::test]
+async fn sync_uses_per_author_incremental_since_cursor_on_subsequent_runs() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let old_note = EventBuilder::new(Kind::TextNote, "one hour ago")
+        .custom_created_at(Timestamp::from(now.saturating_sub(3_600)))
+        .finalize(&author)
+        .expect("signs");
+    let recent_note = EventBuilder::new(Kind::TextNote, "ten seconds ago")
+        .custom_created_at(Timestamp::from(now.saturating_sub(10)))
+        .finalize(&author)
+        .expect("signs");
+    source.add_event(old_note.clone()).await.expect("stores");
+    source.add_event(recent_note.clone()).await.expect("stores");
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+
+    // First sync: author has no local events yet -> full backfill fetches both notes.
+    let first = sync::run(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        std::slice::from_ref(&source_url),
+    )
+    .await
+    .expect("first sync succeeds");
+    assert_eq!(first.backfill_authors, 1);
+    assert_eq!(first.incremental_authors, 0);
+    assert_eq!(first.fetched, 2);
+    assert_eq!(first.stored, 2);
+
+    // Publish a newer note on the source relay.
+    let newest_note = EventBuilder::new(Kind::TextNote, "just now")
+        .custom_created_at(Timestamp::from(now))
+        .finalize(&author)
+        .expect("signs");
+    source.add_event(newest_note.clone()).await.expect("stores");
+
+    // Second sync: uses incremental `since` cursor (newest - SYNC_OVERLAP_SECS),
+    // skipping the 1-hour-old note while pulling the newly published note.
+    let second = sync::run(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[source_url],
+    )
+    .await
+    .expect("second sync succeeds");
+    assert_eq!(second.backfill_authors, 0);
+    assert_eq!(second.incremental_authors, 1);
+    assert_eq!(
+        second.fetched, 2,
+        "only recent_note + newest_note within overlap window"
+    );
+    assert_eq!(second.stored, 1, "only newest_note is new");
+    assert_eq!(second.not_stored, 1, "recent_note was already archived");
 }
 
 // ── nostr_relay_log ─────────────────────────────────────────────────

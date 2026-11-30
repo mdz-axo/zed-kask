@@ -135,20 +135,28 @@ async fn start_mock_blossom_server(expected_pubkey_hex: String, tamper_hash: boo
     let returned_base = base_url.clone();
 
     tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
+        while let Ok((mut stream, _)) = listener.accept().await {
             let mut buf = Vec::new();
             let mut header_end = None;
             let mut chunk = [0u8; 4096];
             while header_end.is_none() {
                 let n = stream.read(&mut chunk).await.expect("reads request");
                 if n == 0 {
-                    return;
+                    break;
                 }
                 buf.extend_from_slice(&chunk[..n]);
                 header_end = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4);
             }
-            let body_offset = header_end.expect("headers complete");
+            let Some(body_offset) = header_end else {
+                continue;
+            };
             let header_text = String::from_utf8_lossy(&buf[..body_offset]).into_owned();
+            if header_text.starts_with("HEAD ") || header_text.starts_with("OPTIONS ") {
+                let reply = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(reply.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                continue;
+            }
             assert!(
                 header_text.starts_with("PUT /upload "),
                 "expected PUT /upload, got: {header_text}"

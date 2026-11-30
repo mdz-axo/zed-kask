@@ -18,8 +18,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::admission::{
-    DECISION_LOG_CAPACITY, Gate, MAX_EVENT_CONTENT_CHARS, MAX_EVENT_TAGS, MIN_POW_DIFFICULTY,
-    REJECTED_KINDS, WebsocketPolicy,
+    DECISION_LOG_CAPACITY, Gate, MAX_EVENT_CONTENT_CHARS, MAX_EVENT_TAGS,
+    MAX_FUTURE_CREATED_AT_SECS, MIN_POW_DIFFICULTY, REJECTED_KINDS, WebsocketPolicy,
 };
 use crate::config::{Config, is_secret_key_like, redact_sensitive_input};
 use crate::sync::{self, SyncError};
@@ -48,13 +48,14 @@ pub const ACCESS_LIMITS: [&str; 5] = [
 /// The NIPs the relay actually implements end to end, stated in its NIP-11
 /// document. 1 (the protocol), 9 and 62 (the store processes an author's own
 /// deletion and vanish requests; see `ACCESS_LIMITS`), 11 (this document),
-/// and 34 (admits and serves allowlisted authors' NIP-34 Git collaboration
+/// 34 (admits and serves allowlisted authors' NIP-34 Git collaboration
 /// events: repository announcements/state `30617`/`30618`, patches/PRs/issues
-/// `1617`-`1619`/`1621`/`1630`-`1633`, and Grasp lists `10317`).
+/// `1617`-`1619`/`1621`/`1630`-`1633`, and Grasp lists `10317`), and 40
+/// (expiration timestamps enforced on admission and in LMDB storage).
 /// Not listed: 42 and 70. The engine is built with no NIP-42 mode, so it never
 /// issues an AUTH challenge and no key confers access; a NIP-70 protected
 /// event is refused as unauthenticated, not published.
-pub const SUPPORTED_NIPS: [u16; 5] = [1, 9, 11, 34, 62];
+pub const SUPPORTED_NIPS: [u16; 6] = [1, 9, 11, 34, 40, 62];
 
 /// How the relay's listener ended up at startup.
 #[derive(Debug, Clone)]
@@ -96,6 +97,7 @@ pub fn relay_info_document() -> String {
             "max_event_tags": MAX_EVENT_TAGS,
             "max_content_length": MAX_EVENT_CONTENT_CHARS,
             "min_pow_difficulty": MIN_POW_DIFFICULTY,
+            "created_at_upper_limit": MAX_FUTURE_CREATED_AT_SECS,
             "auth_required": false,
             "payment_required": false,
             "restricted_writes": true,
@@ -397,7 +399,7 @@ impl NostrRelayServer {
                     chosen
                 }
             };
-            let report = sync::run(&state.relay, &state.gate, &relays)
+            let report = sync::run(&state.relay, &state.store, &state.gate, &relays)
                 .await
                 .map_err(sync_error)?;
             serde_json::to_value(&report)
@@ -691,6 +693,10 @@ mod tests {
         assert_eq!(
             document["limitation"]["min_pow_difficulty"],
             MIN_POW_DIFFICULTY
+        );
+        assert_eq!(
+            document["limitation"]["created_at_upper_limit"],
+            MAX_FUTURE_CREATED_AT_SECS
         );
         assert_eq!(document["software"], "hkask-mcp-nostr-relay");
         assert_eq!(document["supported_nips"], json!(SUPPORTED_NIPS));
