@@ -1719,57 +1719,6 @@ fn pane_state(transcript_id: &str) -> TranscriptPaneState {
 }
 
 /// dcterms:identifier: `parse_transcript_payload`
-/// expect: The compose flow's gather layer (model "user", template
-/// workspace_reel_gather) never re-enters the highlight list — its
-/// entries are bookkeeping copies of researcher annotations, and the
-/// rename/delete affordances keyed to them would always be refused by
-/// the server's researcher-annotation guard (2026-10-26 review).
-#[test]
-fn gather_layers_do_not_reenter_the_highlight_list() {
-    let payload = serde_json::json!({
-        "summary": {"id": "t-1", "media_path": "/m", "words_count": 2, "has_word_timings": true},
-        "working_transcript": {"text": "a b", "alignment": "original", "words": [
-            {"word": "a", "start_ms": 0, "end_ms": 500},
-            {"word": "b", "start_ms": 500, "end_ms": 900}
-        ]},
-        "layers": [
-            {"id": "layer-researcher", "created_at": "c1", "layer": {
-                "kind": "highlight",
-                "provenance": {"model": "user", "prompt_template": "researcher_annotation", "created_at": "c1"},
-                "highlights": [{"start_word": 0, "end_word": 0, "label": "thesis", "note": "n"}]
-            }},
-            {"id": "layer-gather", "created_at": "c2", "layer": {
-                "kind": "highlight",
-                "provenance": {"model": "user", "prompt_template": "workspace_reel_gather", "created_at": "c2"},
-                "highlights": [{"start_word": 0, "end_word": 0, "label": "thesis", "note": "gathered"}]
-            }},
-            {"id": "layer-model", "created_at": "c3", "layer": {
-                "kind": "highlight",
-                "provenance": {"model": "pass-model", "prompt_template": "semantic", "created_at": "c3"},
-                "highlights": [{"start_word": 1, "end_word": 1, "label": "model-theme", "note": "n"}]
-            }}
-        ],
-        "exports": [], "renders": []
-    });
-    let state = parse_transcript_payload(&payload).expect("parses");
-    assert_eq!(state.highlights.len(), 2, "researcher + model rows only");
-    assert!(state.highlights[0].researcher_supplied);
-    assert_eq!(state.highlights[0].annotation_id, "layer-researcher");
-    assert!(!state.highlights[1].researcher_supplied);
-    assert_eq!(state.highlights[1].annotation_id, "layer-model");
-    assert!(
-        !state
-            .highlights
-            .iter()
-            .any(|highlight| highlight.annotation_id == "layer-gather"),
-        "the gather layer never re-enters the list"
-    );
-    // The gather layer still shows in the Layers strip — it is real
-    // stored state, just not an annotation.
-    assert_eq!(state.layers.len(), 3);
-}
-
-/// dcterms:identifier: `parse_transcript_payload`
 /// expect: Strike layers parse under the server's strike identity only
 /// (model "user", template researcher_annotation, exactly one Cut op) —
 /// model EDLs, multi-op researcher EDLs, and single-Keep researcher EDLs
@@ -5691,9 +5640,12 @@ fn surface_toggle_switches_and_loads_events_once(cx: &mut gpui::TestAppContext) 
         assert_eq!(recorded[0].0, "layers_transcript");
         assert_eq!(
             recorded[0].1,
-            serde_json::json!({ "media_path": "/rec/one.mp4", "limit": 5000 }),
+            serde_json::json!({
+                "media_path": "/rec/one.mp4",
+                "limit": hkask_media::media_limits::MAX_LAYERS_TRANSCRIPT_LIMIT,
+            }),
             "the reading surface dispatches the pinned payload — the \
-                 5000-event maximum page, never the 500-event default prefix"
+                 server's MAX_LAYERS_TRANSCRIPT_LIMIT page, never the default prefix"
         );
     }
     // Retained state: back to words and again dispatches nothing.

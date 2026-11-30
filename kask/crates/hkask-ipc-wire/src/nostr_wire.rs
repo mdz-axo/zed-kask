@@ -472,6 +472,111 @@ pub struct LocalBlossomAnnouncement {
     pub address: String,
 }
 
+/// Relay-hint list embedded inside a `nostr_decode` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrRelayHintsWire {
+    #[serde(default)]
+    pub addresses: Vec<String>,
+}
+
+/// Nested public-key projection emitted by `nostr_decode` for bare 64-hex inputs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrPublicKeyWire {
+    #[serde(default)]
+    pub npub: Option<String>,
+}
+
+/// Nested event-id projection emitted by `nostr_decode` for bare 64-hex inputs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrEventIdWire {
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Shared response DTO for `nostr_decode`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrDecodeResponseWire {
+    #[serde(rename = "type")]
+    pub kind_label: String,
+    #[serde(default)]
+    pub public_key_hex: Option<String>,
+    #[serde(default)]
+    pub author_hex: Option<String>,
+    #[serde(default)]
+    pub npub: Option<String>,
+    #[serde(default)]
+    pub as_public_key: Option<NostrPublicKeyWire>,
+    #[serde(default)]
+    pub event_id_hex: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub as_event_id: Option<NostrEventIdWire>,
+    #[serde(default)]
+    pub hex: Option<String>,
+    #[serde(default)]
+    pub kind: Option<u64>,
+    #[serde(default)]
+    pub identifier: Option<String>,
+    #[serde(default)]
+    pub relay_hints: Option<NostrRelayHintsWire>,
+}
+
+/// Listener summary inside a `nostr_blossom_status` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlossomListenerWire {
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// Store statistics inside a `nostr_blossom_status` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlossomStoreStatsWire {
+    #[serde(default)]
+    pub blob_count: Option<u64>,
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    pub quota_bytes: Option<u64>,
+}
+
+/// Shared response DTO for `nostr_blossom_status`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlossomStatusResponseWire {
+    #[serde(default)]
+    pub listener: Option<BlossomListenerWire>,
+    #[serde(default)]
+    pub store: Option<BlossomStoreStatsWire>,
+    #[serde(default)]
+    pub blob_count: Option<u64>,
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    pub quota_bytes: Option<u64>,
+    #[serde(default)]
+    pub public_base_url: Option<String>,
+}
+
+/// One seed-relay probe entry inside a `nostr_account` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrAccountSeedRelayWire {
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// Shared response DTO for `nostr_account`'s seed-relay probe list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrAccountResponseWire {
+    #[serde(default)]
+    pub seed_relays: Vec<NostrAccountSeedRelayWire>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

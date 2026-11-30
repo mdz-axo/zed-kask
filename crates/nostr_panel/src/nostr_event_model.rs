@@ -178,38 +178,19 @@ pub(crate) struct BlossomStatusSummary {
 }
 
 pub(crate) fn parse_blossom_status(content: &Value) -> Option<BlossomStatusSummary> {
-    let listener = content
-        .pointer("/listener/address")
-        .and_then(Value::as_str)
-        .or_else(|| content.pointer("/listener/state").and_then(Value::as_str))
-        .unwrap_or("unknown")
-        .to_string();
-    let blob_count = content
-        .pointer("/store/blob_count")
-        .or_else(|| content.get("blob_count"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let total_bytes = content
-        .pointer("/store/total_bytes")
-        .or_else(|| content.get("total_bytes"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let quota_bytes = content
-        .pointer("/store/quota_bytes")
-        .or_else(|| content.get("quota_bytes"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let public_base_url = content
-        .get("public_base_url")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_string);
+    let wire: hkask_ipc_wire::nostr_wire::BlossomStatusResponseWire =
+        serde_json::from_value(content.clone()).ok()?;
+    let listener = wire
+        .listener
+        .and_then(|l| l.address.or(l.state))
+        .unwrap_or_else(|| "unknown".to_string());
+    let store = wire.store.unwrap_or_default();
     Some(BlossomStatusSummary {
         listener,
-        blob_count,
-        total_bytes,
-        quota_bytes,
-        public_base_url,
+        blob_count: store.blob_count.or(wire.blob_count).unwrap_or(0),
+        total_bytes: store.total_bytes.or(wire.total_bytes).unwrap_or(0),
+        quota_bytes: store.quota_bytes.or(wire.quota_bytes).unwrap_or(0),
+        public_base_url: wire.public_base_url.filter(|s| !s.trim().is_empty()),
     })
 }
 
@@ -221,28 +202,19 @@ pub(crate) struct SeedRelayProbe {
 }
 
 pub(crate) fn parse_account_seed_relays(content: &Value) -> Vec<SeedRelayProbe> {
-    content
-        .get("seed_relays")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let address = item
-                        .get("address")
-                        .or_else(|| item.get("url"))
-                        .and_then(Value::as_str)?;
-                    let state = item
-                        .get("state")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown");
-                    Some(SeedRelayProbe {
-                        address: address.to_string(),
-                        state: state.to_string(),
-                    })
-                })
-                .collect()
+    let Ok(wire) = serde_json::from_value::<hkask_ipc_wire::nostr_wire::NostrAccountResponseWire>(
+        content.clone(),
+    ) else {
+        return Vec::new();
+    };
+    wire.seed_relays
+        .into_iter()
+        .filter_map(|item| {
+            let address = item.address.or(item.url)?;
+            let state = item.state.unwrap_or_else(|| "unknown".to_string());
+            Some(SeedRelayProbe { address, state })
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// What the reader's own follows are, once the local reads answer: the

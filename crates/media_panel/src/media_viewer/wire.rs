@@ -120,18 +120,12 @@ pub(super) fn parse_delete_acknowledgement(
 ) -> Result<usize, String> {
     let payload = hkask_types::tool_response::parse_tool_response(output)
         .ok_or_else(|| "gallery_delete_image returned malformed data".to_string())?;
-    if payload.get("deleted").and_then(Value::as_bool) != Some(true)
-        || payload.get("image_id").and_then(Value::as_str) != Some(expected_id)
-        || payload.get("file_deleted").and_then(Value::as_bool) != Some(false)
-        || payload.get("gallery_changed").and_then(Value::as_bool) != Some(true)
-    {
+    let ack: hkask_media::wire::GalleryDeleteImageResponse = serde_json::from_value(payload)
+        .map_err(|_| "gallery_delete_image returned an invalid acknowledgement".to_string())?;
+    if !ack.deleted || ack.image_id != expected_id || ack.file_deleted || !ack.gallery_changed {
         return Err("gallery_delete_image returned an invalid acknowledgement".into());
     }
-    payload
-        .get("transcripts_detached")
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(|| "gallery_delete_image returned no valid transcript count".to_string())
+    Ok(ack.transcripts_detached)
 }
 
 /// Strictly parse an `educt_list_transcripts` response into Detail rows.
@@ -180,44 +174,28 @@ pub(super) fn annotation_delete_params(
 /// the whole listing, never degrades to an empty success (the house
 /// pattern).
 pub(super) fn parse_annotation_listing(payload: &Value) -> Result<Vec<PaneAnnotation>, String> {
-    let annotations = payload
-        .get("annotations")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "gallery_annotation_list returned no annotations array.".to_string())?;
-    let mut rows = Vec::with_capacity(annotations.len());
-    for annotation in annotations {
-        let object = annotation
-            .as_object()
-            .ok_or_else(|| "annotation row is not an object.".to_string())?;
-        let annotation_id = object
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| "annotation row has no id.".to_string())?
-            .to_string();
-        let kind = object
-            .get("tag_type")
-            .and_then(Value::as_str)
-            .filter(|kind| matches!(*kind, "tag" | "note"))
-            .ok_or_else(|| "annotation row has no tag/note kind.".to_string())?
-            .to_string();
-        let value = object
-            .get("value")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "annotation row has no value.".to_string())?
-            .to_string();
-        let created_at = object
-            .get("created_at")
-            .and_then(Value::as_str)
-            .filter(|created| !created.is_empty())
-            .ok_or_else(|| "annotation row has no created_at.".to_string())?
-            .to_string();
+    let listing: hkask_media::wire::GalleryAnnotationListResponse =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("gallery_annotation_list returned invalid data: {error}"))?;
+    let mut rows = Vec::with_capacity(listing.annotations.len());
+    for row in listing.annotations {
+        if row.id.is_empty() {
+            return Err("annotation row has no id.".to_string());
+        }
+        if !matches!(row.tag_type.as_str(), "tag" | "note") {
+            return Err("annotation row has no tag/note kind.".to_string());
+        }
+        if row.value.is_empty() {
+            return Err("annotation row has no value.".to_string());
+        }
+        if row.created_at.is_empty() {
+            return Err("annotation row has no created_at.".to_string());
+        }
         rows.push(PaneAnnotation {
-            annotation_id,
-            kind,
-            value,
-            created_at,
+            annotation_id: row.id,
+            kind: row.tag_type,
+            value: row.value,
+            created_at: row.created_at,
         });
     }
     Ok(rows)
@@ -227,80 +205,46 @@ pub(super) fn parse_annotation_listing(payload: &Value) -> Result<Vec<PaneAnnota
 pub(super) fn parse_transcript_listing(
     payload: &Value,
 ) -> Result<Vec<TranscriptSummaryRow>, String> {
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "educt_list_transcripts returned no object data.".to_string())?;
-    let transcripts = object
-        .get("transcripts")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "educt_list_transcripts returned no transcripts array.".to_string())?;
-    let count = object
-        .get("count")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "educt_list_transcripts returned no count.".to_string())?;
-    if count != transcripts.len() as u64 {
+    let listing: hkask_media::wire::EductListTranscriptsResponse =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("educt_list_transcripts returned invalid data: {error}"))?;
+    if listing.count != listing.transcripts.len() as u64 {
         return Err(format!(
-            "educt_list_transcripts count {count} does not match {} rows.",
-            transcripts.len()
+            "educt_list_transcripts count {} does not match {} rows.",
+            listing.count,
+            listing.transcripts.len()
         ));
     }
-    transcripts
-        .iter()
+    listing
+        .transcripts
+        .into_iter()
         .map(|row| {
-            let object = row
-                .as_object()
-                .ok_or_else(|| "transcript summary is not an object.".to_string())?;
-            let id = object
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| "transcript summary has no id.".to_string())?;
-            let media_path = object
-                .get("media_path")
-                .and_then(Value::as_str)
-                .filter(|path| !path.is_empty())
-                .ok_or_else(|| "transcript summary has no media_path.".to_string())?;
-            let words_count = object
-                .get("words_count")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| "transcript summary has no words_count.".to_string())?;
-            let has_word_timings = object
-                .get("has_word_timings")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| "transcript summary has no has_word_timings.".to_string())?;
-            let duration_secs = object
-                .get("audio_duration_secs")
-                .and_then(Value::as_f64)
-                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-                .ok_or_else(|| "transcript summary has no valid audio_duration_secs.".to_string())?
-                .round() as u64;
-            let alignment = object
-                .get("alignment")
-                .and_then(Value::as_str)
-                .filter(|alignment| {
-                    matches!(
-                        *alignment,
-                        "original" | "aligned" | "re_anchored" | "unaligned" | "untimed"
-                    )
-                })
-                .ok_or_else(|| {
+            if row.id.is_empty() {
+                return Err("transcript summary has no id.".to_string());
+            }
+            if row.media_path.is_empty() {
+                return Err("transcript summary has no media_path.".to_string());
+            }
+            if !row.audio_duration_secs.is_finite() || row.audio_duration_secs < 0.0 {
+                return Err("transcript summary has no valid audio_duration_secs.".to_string());
+            }
+            if !matches!(
+                row.alignment.as_str(),
+                "original" | "aligned" | "re_anchored" | "unaligned" | "untimed"
+            ) {
+                return Err(
                     "transcript summary has no valid alignment (original, aligned, re_anchored, unaligned, or untimed)."
-                        .to_string()
-                })?
-                .to_string();
-            let gallery_asset_id = object
-                .get("gallery_asset_id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .map(str::to_string);
+                        .to_string(),
+                );
+            }
             Ok(TranscriptSummaryRow {
-                id: id.to_string(),
-                media_path: media_path.to_string(),
-                words_count,
-                duration_secs,
-                has_word_timings,
-                alignment,
-                gallery_asset_id,
+                id: row.id,
+                media_path: row.media_path,
+                words_count: row.words_count,
+                duration_secs: row.audio_duration_secs.round() as u64,
+                has_word_timings: row.has_word_timings,
+                alignment: row.alignment,
+                gallery_asset_id: row.gallery_asset_id.filter(|id| !id.is_empty()),
             })
         })
         .collect()
@@ -418,27 +362,18 @@ pub(super) fn parse_export_result(
 ) -> Result<TranscriptExportSummary, String> {
     let payload = hkask_types::tool_response::parse_tool_response(output)
         .ok_or_else(|| "educt_export returned malformed data".to_string())?;
-    let output_path = payload
-        .get("output")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| "educt_export response did not include a durable output path".to_string())?
-        .to_string();
-    let format = payload
-        .get("format")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(expected_format)
-        .to_string();
-    let export_id = payload
-        .get("export_id")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+    let response: hkask_media::wire::EductExportResponse = serde_json::from_value(payload)
+        .map_err(|_| "educt_export response did not include a durable output path".to_string())?;
+    if response.output.is_empty() {
+        return Err("educt_export response did not include a durable output path".to_string());
+    }
     Ok(TranscriptExportSummary {
-        format,
-        output_path,
-        export_id,
+        format: response
+            .format
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| expected_format.to_string()),
+        output_path: response.output,
+        export_id: response.export_id.filter(|value| !value.is_empty()),
     })
 }
 
@@ -1244,126 +1179,68 @@ pub(super) fn redaction_decision_params(
 /// JSON by contract (design §3) — a malformed box renders its row without
 /// the target affordance instead of rejecting the log.
 pub(super) fn parse_visual_events(payload: &Value) -> Result<VisualEventsState, String> {
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "layers_transcript returned no object data.".to_string())?;
-    let status = object
-        .get("status")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "layers_transcript returned no status.".to_string())?;
-    let note = object
-        .get("note")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let events = object
-        .get("events")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "layers_transcript returned no events array.".to_string())?;
-    match status {
+    let response: hkask_media::wire::LayersTranscriptResponse =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("layers_transcript returned invalid data: {error}"))?;
+    match response.status.as_str() {
         "no_layers" => {
-            if !events.is_empty() {
+            if !response.events.is_empty() {
                 return Err(
                     "layers_transcript reported no_layers with nonempty events.".to_string()
                 );
             }
             Ok(VisualEventsState {
-                status: status.to_string(),
+                status: response.status,
                 events: Vec::new(),
                 events_total: 0,
                 kinds_present: Vec::new(),
-                note,
+                note: response.note,
             })
         }
         "completed" => {
-            let mut rows = Vec::with_capacity(events.len());
-            for event in events {
-                let event = event
-                    .as_object()
-                    .ok_or_else(|| "visual-transcript event is not an object.".to_string())?;
-                let start_sec = event
-                    .get("start_sec")
-                    .and_then(Value::as_f64)
-                    .filter(|secs| secs.is_finite() && *secs >= 0.0)
-                    .ok_or_else(|| {
-                        "visual-transcript event has no nonnegative start_sec.".to_string()
-                    })?;
-                let end_sec =
-                    match event.get("end_sec") {
-                        None | Some(&Value::Null) => None,
-                        Some(value) => {
-                            let end = value.as_f64().filter(|secs| secs.is_finite()).ok_or_else(
-                                || "visual-transcript event end_sec is not a number.".to_string(),
-                            )?;
-                            if end < start_sec {
-                                return Err(
-                                    "visual-transcript event end_sec precedes its start_sec."
-                                        .to_string(),
-                                );
-                            }
-                            Some(end)
-                        }
-                    };
-                let kind = event
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .filter(|kind| !kind.trim().is_empty())
-                    .ok_or_else(|| "visual-transcript event has no kind.".to_string())?
-                    .to_string();
-                let layer_id = event
-                    .get("layer_id")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| "visual-transcript event has no layer_id.".to_string())?
-                    .to_string();
-                let item_id = event
-                    .get("item_id")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| "visual-transcript event has no item_id.".to_string())?
-                    .to_string();
-                let searchable_text = event
-                    .get("searchable_text")
-                    .and_then(Value::as_str)
-                    .filter(|text| !text.trim().is_empty())
-                    .ok_or_else(|| {
-                        "visual-transcript event has blank searchable_text.".to_string()
-                    })?
-                    .to_string();
-                let provenance = event
-                    .get("provenance")
-                    .and_then(Value::as_object)
-                    .ok_or_else(|| "visual-transcript event has no provenance.".to_string())?;
-                let model = provenance
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .filter(|model| !model.is_empty())
-                    .ok_or_else(|| "visual-transcript event provenance has no model.".to_string())?
-                    .to_string();
-                // The S1 refinement's read-time corroboration: the sensory
-                // badges of every overlapping event plus its own. The server
-                // always emits `evidence`; a missing array is a contract
-                // break, not a silent empty.
-                let evidence = event
-                    .get("evidence")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| "visual-transcript event has no evidence array.".to_string())?
-                    .iter()
-                    .map(|badge| {
-                        badge
-                            .as_str()
-                            .filter(|badge| !badge.is_empty())
-                            .map(str::to_string)
-                            .ok_or_else(|| {
-                                "visual-transcript event evidence entry is not a nonempty string."
-                                    .to_string()
-                            })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
+            let mut rows = Vec::with_capacity(response.events.len());
+            for raw_event in response.events {
+                let event: hkask_media::wire::VisualEventWireRow =
+                    serde_json::from_value(raw_event)
+                        .map_err(|error| format!("visual-transcript event is invalid: {error}"))?;
+                if !event.start_sec.is_finite() || event.start_sec < 0.0 {
+                    return Err("visual-transcript event has no nonnegative start_sec.".to_string());
+                }
+                if let Some(end) = event.end_sec {
+                    if !end.is_finite() {
+                        return Err("visual-transcript event end_sec is not a number.".to_string());
+                    }
+                    if end < event.start_sec {
+                        return Err(
+                            "visual-transcript event end_sec precedes its start_sec.".to_string()
+                        );
+                    }
+                }
+                if event.kind.trim().is_empty() {
+                    return Err("visual-transcript event has no kind.".to_string());
+                }
+                if event.layer_id.is_empty() {
+                    return Err("visual-transcript event has no layer_id.".to_string());
+                }
+                if event.item_id.is_empty() {
+                    return Err("visual-transcript event has no item_id.".to_string());
+                }
+                if event.searchable_text.trim().is_empty() {
+                    return Err("visual-transcript event has blank searchable_text.".to_string());
+                }
+                if event.provenance.model.is_empty() {
+                    return Err("visual-transcript event provenance has no model.".to_string());
+                }
+                if event.evidence.iter().any(|badge| badge.is_empty()) {
+                    return Err(
+                        "visual-transcript event evidence entry is not a nonempty string."
+                            .to_string(),
+                    );
+                }
                 // The optional object payload: a well-formed normalized box
                 // arms the redaction target; anything else renders without
                 // the affordance (payloads are arbitrary JSON by contract).
-                let payload = event.get("payload");
-                let (box_norm, object_label) = match payload {
+                let (box_norm, object_label) = match event.payload.as_ref() {
                     None | Some(Value::Null) => (None, None),
                     Some(value) => {
                         let object_label = value
@@ -1371,11 +1248,10 @@ pub(super) fn parse_visual_events(payload: &Value) -> Result<VisualEventsState, 
                             .and_then(Value::as_str)
                             .filter(|label| !label.trim().is_empty())
                             .map(str::to_string);
-                        let r#box = value.get("box").and_then(Value::as_object);
-                        let box_norm = r#box.and_then(|r#box| {
+                        let box_norm = value.get("box").and_then(Value::as_object).and_then(|b| {
                             let mut values = [0.0; 4];
                             for (slot, key) in values.iter_mut().zip(["x", "y", "w", "h"]) {
-                                *slot = r#box
+                                *slot = b
                                     .get(key)
                                     .and_then(Value::as_f64)
                                     .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))?;
@@ -1387,41 +1263,33 @@ pub(super) fn parse_visual_events(payload: &Value) -> Result<VisualEventsState, 
                     }
                 };
                 rows.push(PaneEventRow {
-                    start_sec,
-                    end_sec,
-                    kind,
-                    layer_id,
-                    item_id,
-                    searchable_text,
-                    model,
+                    start_sec: event.start_sec,
+                    end_sec: event.end_sec,
+                    kind: event.kind,
+                    layer_id: event.layer_id,
+                    item_id: event.item_id,
+                    searchable_text: event.searchable_text,
+                    model: event.provenance.model,
                     box_norm,
                     object_label,
-                    evidence,
+                    evidence: event.evidence,
                 });
             }
-            let events_total = object
-                .get("events_total")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| "layers_transcript returned no events_total.".to_string())?
-                as usize;
-            let kinds_present = object
-                .get("kinds_present")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "layers_transcript returned no kinds_present.".to_string())?
-                .iter()
-                .map(|kind| {
-                    kind.as_str()
-                        .filter(|kind| !kind.is_empty())
-                        .map(str::to_string)
-                        .ok_or_else(|| "kinds_present entry is not a kind string.".to_string())
-                })
-                .collect::<Result<Vec<_>, String>>()?;
+            let events_total = response
+                .events_total
+                .ok_or_else(|| "layers_transcript returned no events_total.".to_string())?;
+            let kinds_present = response
+                .kinds_present
+                .ok_or_else(|| "layers_transcript returned no kinds_present.".to_string())?;
+            if kinds_present.iter().any(|kind| kind.is_empty()) {
+                return Err("kinds_present entry is not a kind string.".to_string());
+            }
             Ok(VisualEventsState {
-                status: status.to_string(),
+                status: response.status,
                 events: rows,
                 events_total,
                 kinds_present,
-                note,
+                note: response.note,
             })
         }
         other => Err(format!(
@@ -1435,123 +1303,72 @@ pub(super) fn parse_visual_events(payload: &Value) -> Result<VisualEventsState, 
 /// plan's segments[] (mode + range + item count) and applied_items[] (what
 /// was drawn where). A malformed result rejects visibly.
 pub(super) fn parse_redaction_render(payload: &Value) -> Result<RedactionRenderSummary, String> {
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "layers_render_redactions returned no object data.".to_string())?;
-    if object.get("status").and_then(Value::as_str) != Some("rendered") {
+    let response: hkask_media::wire::LayersRenderRedactionsResponse =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("layers_render_redactions returned invalid data: {error}"))?;
+    if response.status != "rendered" {
         return Err(format!(
             "layers_render_redactions returned status {:?}, expected \"rendered\".",
-            object.get("status").and_then(Value::as_str)
+            response.status
         ));
     }
-    let decision_layer_id = object
-        .get("decision_layer_id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "layers_render_redactions returned no decision_layer_id.".to_string())?
-        .to_string();
-    let decisions_rendered = object
-        .get("decisions_rendered")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "layers_render_redactions returned no decisions_rendered.".to_string())?
-        as usize;
-    let reencoded_segments = object
-        .get("reencoded_segments")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "layers_render_redactions returned no reencoded_segments.".to_string())?
-        as usize;
-    let stream_copied_segments = object
-        .get("stream_copied_segments")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "layers_render_redactions returned no stream_copied_segments.".to_string())?
-        as usize;
-    let segments = object
-        .get("segments")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "layers_render_redactions returned no segments.".to_string())?
-        .iter()
+    if response.decision_layer_id.is_empty() {
+        return Err("layers_render_redactions returned no decision_layer_id.".to_string());
+    }
+    let segments = response
+        .segments
+        .into_iter()
         .map(|segment| {
-            let mode = segment
-                .get("mode")
-                .and_then(Value::as_str)
-                .filter(|mode| matches!(*mode, "stream_copy" | "reencode"))
-                .ok_or_else(|| "render segment has an unknown mode.".to_string())?
-                .to_string();
-            let start_sec = segment
-                .get("start_sec")
-                .and_then(Value::as_f64)
-                .filter(|secs| secs.is_finite() && *secs >= 0.0)
-                .ok_or_else(|| "render segment has no start_sec.".to_string())?;
-            let end_sec = segment
-                .get("end_sec")
-                .and_then(Value::as_f64)
-                .filter(|secs| secs.is_finite() && *secs > start_sec)
-                .ok_or_else(|| "render segment has no end beyond its start.".to_string())?;
-            let items = segment
-                .get("items")
-                .and_then(Value::as_array)
-                .map(|items| items.len())
-                .ok_or_else(|| "render segment has no items array.".to_string())?;
+            if !matches!(segment.mode.as_str(), "stream_copy" | "reencode") {
+                return Err("render segment has an unknown mode.".to_string());
+            }
+            if !segment.start_sec.is_finite() || segment.start_sec < 0.0 {
+                return Err("render segment has no start_sec.".to_string());
+            }
+            if !segment.end_sec.is_finite() || segment.end_sec <= segment.start_sec {
+                return Err("render segment has no end beyond its start.".to_string());
+            }
             Ok(PaneRenderSegment {
-                mode,
-                start_sec,
-                end_sec,
-                items,
+                mode: segment.mode,
+                start_sec: segment.start_sec,
+                end_sec: segment.end_sec,
+                items: segment.items.len(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let applied = object
-        .get("applied_items")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "layers_render_redactions returned no applied_items.".to_string())?
-        .iter()
+    let applied = response
+        .applied_items
+        .into_iter()
         .map(|item| {
-            let item_id = item
-                .get("item_id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| "applied item has no item_id.".to_string())?
-                .to_string();
-            let effect = item
-                .get("effect")
-                .and_then(Value::as_str)
-                .filter(|effect| !effect.is_empty())
-                .ok_or_else(|| "applied item has no effect.".to_string())?
-                .to_string();
-            let pixel = |key: &str| {
-                item.get(key)
-                    .and_then(Value::as_u64)
-                    .filter(|v| *v <= u32::MAX as u64)
-                    .map(|v| v as u32)
-                    .ok_or_else(|| format!("applied item has no {key}."))
-            };
-            let local_start_sec = item
-                .get("local_start_sec")
-                .and_then(Value::as_f64)
-                .filter(|secs| secs.is_finite())
-                .ok_or_else(|| "applied item has no local_start_sec.".to_string())?;
-            let local_end_sec = item
-                .get("local_end_sec")
-                .and_then(Value::as_f64)
-                .filter(|secs| secs.is_finite())
-                .ok_or_else(|| "applied item has no local_end_sec.".to_string())?;
+            if item.item_id.is_empty() {
+                return Err("applied item has no item_id.".to_string());
+            }
+            if item.effect.is_empty() {
+                return Err("applied item has no effect.".to_string());
+            }
+            if !item.local_start_sec.is_finite() {
+                return Err("applied item has no local_start_sec.".to_string());
+            }
+            if !item.local_end_sec.is_finite() {
+                return Err("applied item has no local_end_sec.".to_string());
+            }
             Ok(PaneAppliedRedaction {
-                item_id,
-                effect,
-                pixel_x: pixel("pixel_x")?,
-                pixel_y: pixel("pixel_y")?,
-                pixel_w: pixel("pixel_w")?,
-                pixel_h: pixel("pixel_h")?,
-                local_start_sec,
-                local_end_sec,
+                item_id: item.item_id,
+                effect: item.effect,
+                pixel_x: item.pixel_x,
+                pixel_y: item.pixel_y,
+                pixel_w: item.pixel_w,
+                pixel_h: item.pixel_h,
+                local_start_sec: item.local_start_sec,
+                local_end_sec: item.local_end_sec,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(RedactionRenderSummary {
-        decision_layer_id,
-        decisions_rendered,
-        reencoded_segments,
-        stream_copied_segments,
+        decision_layer_id: response.decision_layer_id,
+        decisions_rendered: response.decisions_rendered,
+        reencoded_segments: response.reencoded_segments,
+        stream_copied_segments: response.stream_copied_segments,
         segments,
         applied,
     })
@@ -1838,425 +1655,212 @@ pub(super) fn latest_layer_payload<'a>(layers: &'a [Value], kind: &str) -> Optio
 /// strip — and rejects a malformed payload outright: a half view is worse
 /// than a visible error.
 pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPaneState, String> {
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "educt_get_transcript returned no object data.".to_string())?;
-    let summary = object
-        .get("summary")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "educt_get_transcript returned no summary object.".to_string())?;
-    let transcript_id = summary
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "transcript summary has no id.".to_string())?
-        .to_string();
-    let media_path = summary
-        .get("media_path")
-        .and_then(Value::as_str)
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| "transcript summary has no media_path.".to_string())?
-        .to_string();
-    // The recording this transcript is stored against, when it has one
-    // (R3): the workspace keys its media to the RECORDING — the same
-    // asset the asset workspace's player renders — and falls to the
-    // transcript's stored media_path only when the recording left the
-    // gallery index.
-    let gallery_asset_id = summary
-        .get("gallery_asset_id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string);
-    let working = object
-        .get("working_transcript")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "educt_get_transcript returned no working_transcript.".to_string())?;
-    let working_text = working
-        .get("text")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "working transcript has no text.".to_string())?
-        .to_string();
-    let alignment = working
-        .get("alignment")
-        .and_then(Value::as_str)
-        .filter(|alignment| {
-            matches!(
-                *alignment,
-                "original" | "aligned" | "re_anchored" | "unaligned" | "untimed"
-            )
-        })
-        .ok_or_else(|| "working transcript has no valid alignment.".to_string())?
-        .to_string();
-    let alignment_note = working
-        .get("alignment_error")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let response: hkask_media::wire::EductGetTranscriptResponse =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("educt_get_transcript returned invalid data: {error}"))?;
+    if response.summary.id.is_empty() {
+        return Err("transcript summary has no id.".to_string());
+    }
+    if response.summary.media_path.is_empty() {
+        return Err("transcript summary has no media_path.".to_string());
+    }
+    let gallery_asset_id = response
+        .summary
+        .gallery_asset_id
+        .filter(|id| !id.is_empty());
+    let alignment = response.working_transcript.alignment;
+    if !matches!(
+        alignment.as_str(),
+        "original" | "aligned" | "re_anchored" | "unaligned" | "untimed"
+    ) {
+        return Err("working transcript has no valid alignment.".to_string());
+    }
+    let to_pane_words = |words: Vec<hkask_media::wire::TimedWordWire>| -> Vec<PaneWord> {
+        words
+            .into_iter()
+            .map(|word| PaneWord {
+                word: word.word,
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+            })
+            .collect()
+    };
     let words = if matches!(alignment.as_str(), "original" | "aligned" | "re_anchored") {
-        let words = working
-            .get("words")
-            .and_then(Value::as_array)
+        let timed = response
+            .working_transcript
+            .words
             .filter(|words| !words.is_empty())
             .ok_or_else(|| {
                 format!("working transcript alignment {alignment} requires timed words.")
             })?;
-        Some(
-            words
-                .iter()
-                .map(|word| {
-                    let object = word
-                        .as_object()
-                        .ok_or_else(|| "working word is not an object.".to_string())?;
-                    Ok(PaneWord {
-                        word: object
-                            .get("word")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "working word has no text.".to_string())?
-                            .to_string(),
-                        start_ms: object
-                            .get("start_ms")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| "working word has no start_ms.".to_string())?,
-                        end_ms: object
-                            .get("end_ms")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| "working word has no end_ms.".to_string())?,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?,
-        )
+        Some(to_pane_words(timed))
     } else {
         None
     };
-    let layers_array = object
-        .get("layers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "educt_get_transcript returned no layers array.".to_string())?;
-    let mut layers = Vec::with_capacity(layers_array.len());
+
+    let mut layers = Vec::with_capacity(response.layers.len());
     let mut highlights = Vec::new();
     let mut strikes = Vec::new();
-    for layer in layers_array {
-        let object = layer
-            .as_object()
-            .ok_or_else(|| "layer record is not an object.".to_string())?;
-        let id = object
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| "layer record has no id.".to_string())?
-            .to_string();
-        let layer_object = object
-            .get("layer")
-            .and_then(Value::as_object)
-            .ok_or_else(|| "layer record has no layer object.".to_string())?;
-        let kind = layer_object
+    for record in &response.layers {
+        if record.id.is_empty() {
+            return Err("layer record has no id.".to_string());
+        }
+        if record.created_at.is_empty() {
+            return Err("layer record has no created_at.".to_string());
+        }
+        let kind = record
+            .layer
             .get("kind")
             .and_then(Value::as_str)
             .filter(|kind| !kind.is_empty())
             .ok_or_else(|| "layer record has no kind.".to_string())?
             .to_string();
         if kind == "highlight" {
-            // The pane's researcher affordances mirror the server's
-            // mutate_user_highlight guard exactly: model "user" AND the
-            // researcher_annotation template. Other user-authored highlight
-            // layers — the legacy workspace_reel_gather compose copies — are pane
-            // bookkeeping, never annotations: their entries are excluded
-            // (2026-10-26 review: they re-entered the list as researcher
-            // rows whose rename/delete the server always refuses, and every
-            // compose added another copy).
-            let provenance = layer_object.get("provenance");
-            let researcher_supplied = provenance
-                .and_then(|provenance| provenance.get("model"))
-                .and_then(Value::as_str)
-                == Some("user")
-                && provenance
-                    .and_then(|provenance| provenance.get("prompt_template"))
-                    .and_then(Value::as_str)
-                    == Some("researcher_annotation");
-            let is_gather_layer = provenance
-                .and_then(|provenance| provenance.get("prompt_template"))
-                .and_then(Value::as_str)
-                == Some("workspace_reel_gather");
-            if is_gather_layer {
-                // Gathered copies never render — the originals are already
-                // in the list.
-                let created_at = object
-                    .get("created_at")
-                    .and_then(Value::as_str)
-                    .filter(|created| !created.is_empty())
-                    .ok_or_else(|| "layer record has no created_at.".to_string())?
-                    .to_string();
-                layers.push(PaneLayerRow {
-                    id,
-                    kind,
-                    created_at,
-                });
-                continue;
-            }
-            let entries = layer_object
-                .get("highlights")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "highlight layer has no highlights array.".to_string())?;
-            for entry in entries {
-                let entry = entry
-                    .as_object()
-                    .ok_or_else(|| "highlight entry is not an object.".to_string())?;
-                let start_word = entry
-                    .get("start_word")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or_else(|| "highlight entry has no start_word.".to_string())?;
-                let end_word = entry
-                    .get("end_word")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or_else(|| "highlight entry has no end_word.".to_string())?;
-                let label = entry
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .filter(|label| !label.is_empty())
-                    .ok_or_else(|| "highlight entry has no label.".to_string())?
-                    .to_string();
-                let note = entry
-                    .get("note")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| "highlight entry has no note.".to_string())?
-                    .to_string();
+            let layer: hkask_media::wire::HighlightLayerWire =
+                serde_json::from_value(record.layer.clone())
+                    .map_err(|error| format!("highlight layer is invalid: {error}"))?;
+            let researcher_supplied = layer
+                .provenance
+                .as_ref()
+                .is_some_and(hkask_media::wire::LayerProvenanceWire::is_researcher_annotation);
+            for entry in layer.highlights {
+                if entry.label.is_empty() {
+                    return Err("highlight entry has no label.".to_string());
+                }
                 highlights.push(PaneHighlight {
-                    start_word,
-                    end_word,
-                    label,
-                    note,
-                    annotation_id: id.clone(),
+                    start_word: entry.start_word,
+                    end_word: entry.end_word,
+                    label: entry.label,
+                    note: entry.note,
+                    annotation_id: record.id.clone(),
                     researcher_supplied,
                 });
             }
         } else if kind == "edl" {
-            // Strikes (R2): researcher-authored single-Cut EDLs. The pane
-            // mirrors the server's strike identity exactly (model "user"
-            // AND the researcher_annotation template AND exactly one Cut
-            // op), so multi-op compose EDLs and model EDLs stay in the
-            // Layers strip but never render as strikes.
-            let provenance = layer_object.get("provenance");
-            let researcher_supplied = provenance
-                .and_then(|provenance| provenance.get("model"))
-                .and_then(Value::as_str)
-                == Some("user")
-                && provenance
-                    .and_then(|provenance| provenance.get("prompt_template"))
-                    .and_then(Value::as_str)
-                    == Some("researcher_annotation");
-            if researcher_supplied {
-                let ops = layer_object
-                    .get("ops")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| "edl layer has no ops array.".to_string())?;
-                if ops.len() == 1 {
-                    let entry = ops
-                        .first()
-                        .and_then(Value::as_object)
-                        .ok_or_else(|| "edl op is not an object.".to_string())?;
-                    let op = entry
-                        .get("op")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| "edl op has no op.".to_string())?;
-                    if op == "cut" {
-                        let range = entry
-                            .get("range")
-                            .and_then(Value::as_object)
-                            .ok_or_else(|| "edl cut op has no range.".to_string())?;
-                        let start_word = range
-                            .get("start_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "edl cut range has no start_word.".to_string())?;
-                        let end_word = range
-                            .get("end_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "edl cut range has no end_word.".to_string())?;
-                        strikes.push(PaneStrike {
-                            start_word,
-                            end_word,
-                            annotation_id: id.clone(),
-                        });
-                    }
+            let provenance = record.layer.get("provenance").and_then(|p| {
+                serde_json::from_value::<hkask_media::wire::LayerProvenanceWire>(p.clone()).ok()
+            });
+            if provenance
+                .as_ref()
+                .is_some_and(hkask_media::wire::LayerProvenanceWire::is_researcher_annotation)
+            {
+                let layer: hkask_media::wire::EdlLayerWire =
+                    serde_json::from_value(record.layer.clone())
+                        .map_err(|error| format!("edl layer is invalid: {error}"))?;
+                if layer.ops.len() == 1 && layer.ops[0].op == "cut" {
+                    let range = layer.ops[0]
+                        .range
+                        .as_ref()
+                        .ok_or_else(|| "edl cut op has no range.".to_string())?;
+                    strikes.push(PaneStrike {
+                        start_word: range.start_word,
+                        end_word: range.end_word,
+                        annotation_id: record.id.clone(),
+                    });
                 }
             }
         }
-        let created_at = object
-            .get("created_at")
-            .and_then(Value::as_str)
-            .filter(|created| !created.is_empty())
-            .ok_or_else(|| "layer record has no created_at.".to_string())?
-            .to_string();
         layers.push(PaneLayerRow {
-            id,
+            id: record.id.clone(),
             kind,
-            created_at,
+            created_at: record.created_at.clone(),
         });
     }
-    let paragraph_breaks = latest_layer_payload(layers_array, "paragraph")
+
+    let latest_layer_of_kind = |target_kind: &str| -> Option<&Value> {
+        response
+            .layers
+            .iter()
+            .filter(|record| record.layer.get("kind").and_then(Value::as_str) == Some(target_kind))
+            .max_by(|left, right| {
+                left.created_at
+                    .cmp(&right.created_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            })
+            .map(|record| &record.layer)
+    };
+    let paragraph_breaks = latest_layer_of_kind("paragraph")
         .map(|layer| {
-            layer
-                .get("breaks_after")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "paragraph layer has no breaks_after.".to_string())?
-                .iter()
-                .map(|break_after| {
-                    break_after
-                        .as_u64()
-                        .and_then(|index| usize::try_from(index).ok())
-                        .ok_or_else(|| "paragraph break is not a word index.".to_string())
-                })
-                .collect::<Result<Vec<_>, String>>()
+            serde_json::from_value::<hkask_media::wire::ParagraphLayerWire>(layer.clone())
+                .map(|parsed| parsed.breaks_after)
+                .map_err(|error| format!("paragraph layer is invalid: {error}"))
         })
         .transpose()?;
-    let speaker_spans = latest_layer_payload(layers_array, "speaker")
+    let speaker_spans = latest_layer_of_kind("speaker")
         .map(|layer| {
-            let spans = layer
-                .get("spans")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "speaker layer has no spans.".to_string())?;
-            spans
-                .iter()
-                .map(|span| {
-                    let object = span
-                        .as_object()
-                        .ok_or_else(|| "speaker span is not an object.".to_string())?;
-                    Ok(PaneSpeakerSpan {
-                        start_word: object
-                            .get("start_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "speaker span has no start_word.".to_string())?,
-                        end_word: object
-                            .get("end_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "speaker span has no end_word.".to_string())?,
-                        speaker: object
-                            .get("speaker")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "speaker span has no speaker.".to_string())?
-                            .to_string(),
-                    })
+            serde_json::from_value::<hkask_media::wire::SpeakerLayerWire>(layer.clone())
+                .map(|parsed| {
+                    parsed
+                        .spans
+                        .into_iter()
+                        .map(|span| PaneSpeakerSpan {
+                            start_word: span.start_word,
+                            end_word: span.end_word,
+                            speaker: span.speaker,
+                        })
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Result<Vec<_>, String>>()
+                .map_err(|error| format!("speaker layer is invalid: {error}"))
         })
         .transpose()?;
+
     // Review flags (task 1a): optional and tolerant — the running editor
     // may predate the server field, so its absence parses as None; when
     // present, the view parses strictly.
-    let review = object.get("review").map(parse_pane_review).transpose()?;
-    // The live correction layer's edits (S5): the working view names the
-    // layer by correction_layer_id; an absent id parses as no prior
+    let review = payload.get("review").map(parse_pane_review).transpose()?;
+
+    // The live correction layer's edits (S5): an absent id parses as no prior
     // edits; a named layer missing from the records rejects the payload
     // rather than silently dropping prior corrections (the silent-revert
     // guard).
-    let correction_layer_id = working
-        .get("correction_layer_id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string);
+    let correction_layer_id = response
+        .working_transcript
+        .correction_layer_id
+        .filter(|id| !id.is_empty());
     let correction_edits = match &correction_layer_id {
         None => Vec::new(),
         Some(live_id) => {
-            let record = layers_array
+            let record = response
+                .layers
                 .iter()
-                .find(|layer| layer.get("id").and_then(Value::as_str) == Some(live_id.as_str()))
+                .find(|record| record.id == *live_id)
                 .ok_or_else(|| {
                     format!(
                         "the working view names correction layer {live_id}, but the \
                          layers list has no such record."
                     )
                 })?;
-            let layer_object = record
-                .get("layer")
-                .and_then(Value::as_object)
-                .ok_or_else(|| "the correction layer record has no layer object.".to_string())?;
-            if layer_object.get("kind").and_then(Value::as_str) != Some("correction") {
+            if record.layer.get("kind").and_then(Value::as_str) != Some("correction") {
                 return Err(format!("layer {live_id} is not a correction layer."));
             }
-            let edits = layer_object
-                .get("edits")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "the correction layer has no edits array.".to_string())?;
-            edits
-                .iter()
-                .map(|edit| {
-                    let object = edit
-                        .as_object()
-                        .ok_or_else(|| "correction edit is not an object.".to_string())?;
-                    Ok(PaneCorrectionEdit {
-                        start_word: object
-                            .get("start_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "correction edit has no start_word.".to_string())?,
-                        end_word: object
-                            .get("end_word")
-                            .and_then(Value::as_u64)
-                            .and_then(|index| usize::try_from(index).ok())
-                            .ok_or_else(|| "correction edit has no end_word.".to_string())?,
-                        replacement: object
-                            .get("replacement")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "correction edit has no replacement.".to_string())?
-                            .to_string(),
-                        reason: object
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "correction edit has no reason.".to_string())?
-                            .to_string(),
-                    })
+            serde_json::from_value::<hkask_media::wire::CorrectionLayerWire>(record.layer.clone())
+                .map_err(|error| format!("correction layer is invalid: {error}"))?
+                .edits
+                .into_iter()
+                .map(|edit| PaneCorrectionEdit {
+                    start_word: edit.start_word,
+                    end_word: edit.end_word,
+                    replacement: edit.replacement,
+                    reason: edit.reason,
                 })
-                .collect::<Result<Vec<_>, String>>()?
+                .collect()
         }
     };
-    // The immutable source bundle's word timings (S6): the render path's
-    // own word→time input (`educt_get_transcript` carries the stored bundle
-    // under "transcript"). Absent when the stored bundle has no word
-    // timings (a text-only source) — the preview refuses honestly then.
-    let source_words = object
-        .get("transcript")
-        .and_then(Value::as_object)
-        .and_then(|bundle| bundle.get("words"))
-        .and_then(Value::as_array)
-        .map(|words| {
-            words
-                .iter()
-                .map(|word| {
-                    let entry = word
-                        .as_object()
-                        .ok_or_else(|| "source bundle word is not an object.".to_string())?;
-                    Ok(PaneWord {
-                        word: entry
-                            .get("word")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "source bundle word has no text.".to_string())?
-                            .to_string(),
-                        start_ms: entry
-                            .get("start_ms")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| "source bundle word has no start_ms.".to_string())?,
-                        end_ms: entry
-                            .get("end_ms")
-                            .and_then(Value::as_u64)
-                            .ok_or_else(|| "source bundle word has no end_ms.".to_string())?,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()
-        })
-        .transpose()?
+
+    let source_words = response
+        .transcript
+        .and_then(|bundle| bundle.words)
+        .map(to_pane_words)
         .unwrap_or_default();
+
     Ok(TranscriptPaneState {
-        transcript_id,
-        media_path,
+        transcript_id: response.summary.id,
+        media_path: response.summary.media_path,
         gallery_asset_id,
         alignment,
-        alignment_note,
+        alignment_note: response.working_transcript.alignment_error,
         words,
-        working_text,
+        working_text: response.working_transcript.text,
         paragraph_breaks,
         speaker_spans,
         review,
@@ -2272,60 +1876,26 @@ pub(super) fn parse_transcript_payload(payload: &Value) -> Result<TranscriptPane
 /// payload carries a "review" object; a malformed one rejects the whole
 /// payload — never a half view.
 pub(super) fn parse_pane_review(payload: &Value) -> Result<PaneReview, String> {
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "review is not an object.".to_string())?;
-    let threshold = object
-        .get("threshold")
-        .and_then(Value::as_f64)
-        .ok_or_else(|| "review has no threshold.".to_string())?;
-    let blocks_array = object
-        .get("blocks")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "review has no blocks array.".to_string())?;
-    let mut blocks = Vec::with_capacity(blocks_array.len());
-    for block in blocks_array {
-        let object = block
-            .as_object()
-            .ok_or_else(|| "review block is not an object.".to_string())?;
-        let start_word = object
-            .get("start_word")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .ok_or_else(|| "review block has no start_word.".to_string())?;
-        let end_word = object
-            .get("end_word")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .ok_or_else(|| "review block has no end_word.".to_string())?;
-        let min_confidence = match object.get("min_confidence") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(
-                value
-                    .as_f64()
-                    .ok_or_else(|| "review block min_confidence is not a number.".to_string())?,
-            ),
-        };
-        let status = object
-            .get("status")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "review block has no status.".to_string())?;
-        let status = PaneReviewStatus::parse(status)?;
-        blocks.push(PaneReviewFlag {
-            start_word,
-            end_word,
-            min_confidence,
-            status,
-        });
-    }
-    let note = object
-        .get("note")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let review: hkask_media::wire::TranscriptReviewWire =
+        serde_json::from_value(payload.clone())
+            .map_err(|error| format!("review payload is invalid: {error}"))?;
+    let blocks = review
+        .blocks
+        .into_iter()
+        .map(|block| {
+            let status = PaneReviewStatus::parse(&block.status)?;
+            Ok(PaneReviewFlag {
+                start_word: block.start_word,
+                end_word: block.end_word,
+                min_confidence: block.min_confidence,
+                status,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(PaneReview {
-        threshold,
+        threshold: review.threshold,
         blocks,
-        note,
+        note: review.note,
     })
 }
 

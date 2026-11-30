@@ -1664,13 +1664,18 @@ impl MediaServer {
                         map_media_error(error.into())
                     }
                 })?;
-            Ok(serde_json::json!({
-                "deleted": true,
-                "image_id": image.id,
-                "file_deleted": delete_file,
-                "transcripts_detached": transcripts_detached,
-                "gallery_changed": true,
-            }))
+            serde_json::to_value(hkask_media::wire::GalleryDeleteImageResponse {
+                deleted: true,
+                image_id: image.id,
+                file_deleted: delete_file,
+                transcripts_detached,
+                gallery_changed: true,
+            })
+            .map_err(|error| {
+                McpToolError::internal(format!(
+                    "serialize gallery_delete_image response: {error}"
+                ))
+            })
         })
         .await
     }

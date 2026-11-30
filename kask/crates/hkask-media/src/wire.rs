@@ -9,6 +9,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// The media MCP server id — matches `BUILT_IN_MCP_SERVERS` (`"media"`) and
+/// `hkask_ipc_wire::media_wire::MEDIA_SERVER`.
+pub const MEDIA_SERVER: &str = "media";
+
 /// Canonical sorted list of every tool exposed by `hkask-mcp-media`.
 /// Pinned against `hkask_mcp_media::TOOL_NAMES` in `hkask-mcp-media`'s tests.
 pub const MEDIA_TOOL_NAMES: &[&str] = &[
@@ -308,4 +312,294 @@ pub struct LayersStoreRequest {
     /// The layer's items, keyed in source-PTS seconds and validated against
     /// the ffprobe-anchored media duration.
     pub items: Vec<LayersStoreItemRequest>,
+}
+
+/// Shared response DTO for `gallery_delete_image` acknowledgements.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryDeleteImageResponse {
+    pub deleted: bool,
+    pub image_id: String,
+    pub file_deleted: bool,
+    pub gallery_changed: bool,
+    pub transcripts_detached: usize,
+}
+
+/// One researcher-supplied annotation row in `gallery_annotation_list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryAnnotationWireRow {
+    pub id: String,
+    pub tag_type: String,
+    pub value: String,
+    pub created_at: String,
+}
+
+/// Shared response DTO for `gallery_annotation_list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryAnnotationListResponse {
+    pub annotations: Vec<GalleryAnnotationWireRow>,
+}
+
+/// One transcript summary row in `educt_list_transcripts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptSummaryWireRow {
+    pub id: String,
+    pub media_path: String,
+    pub words_count: u64,
+    pub has_word_timings: bool,
+    pub audio_duration_secs: f64,
+    pub alignment: String,
+    #[serde(default)]
+    pub gallery_asset_id: Option<String>,
+}
+
+/// Shared response DTO for `educt_list_transcripts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EductListTranscriptsResponse {
+    pub count: u64,
+    pub transcripts: Vec<TranscriptSummaryWireRow>,
+}
+
+/// One paragraph review flag block in a transcript `review` payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptReviewBlockWire {
+    pub start_word: usize,
+    pub end_word: usize,
+    #[serde(default)]
+    pub min_confidence: Option<f64>,
+    pub status: String,
+}
+
+/// Shared response DTO for the derived transcript `review` payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptReviewWire {
+    pub threshold: f64,
+    pub blocks: Vec<TranscriptReviewBlockWire>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Shared response DTO for `educt_export`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EductExportResponse {
+    pub output: String,
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default)]
+    pub export_id: Option<String>,
+}
+
+/// One render-plan segment in a `layers_render_redactions` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RedactionRenderSegmentWire {
+    pub mode: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub items: Vec<serde_json::Value>,
+}
+
+/// One applied redaction item in a `layers_render_redactions` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RedactionAppliedItemWire {
+    pub item_id: String,
+    pub effect: String,
+    pub pixel_x: u32,
+    pub pixel_y: u32,
+    pub pixel_w: u32,
+    pub pixel_h: u32,
+    pub local_start_sec: f64,
+    pub local_end_sec: f64,
+}
+
+/// Shared response DTO for `layers_render_redactions`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayersRenderRedactionsResponse {
+    pub status: String,
+    pub decision_layer_id: String,
+    pub decisions_rendered: usize,
+    pub reencoded_segments: usize,
+    pub stream_copied_segments: usize,
+    pub segments: Vec<RedactionRenderSegmentWire>,
+    pub applied_items: Vec<RedactionAppliedItemWire>,
+}
+
+/// Provenance header carried on each `layers_transcript` event row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisualEventProvenanceWire {
+    pub model: String,
+}
+
+/// One time-ordered event row in a `layers_transcript` response.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VisualEventWireRow {
+    pub start_sec: f64,
+    #[serde(default)]
+    pub end_sec: Option<f64>,
+    pub kind: String,
+    pub layer_id: String,
+    pub item_id: String,
+    pub searchable_text: String,
+    pub provenance: VisualEventProvenanceWire,
+    pub evidence: Vec<String>,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
+}
+
+/// Shared response DTO for `layers_transcript`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayersTranscriptResponse {
+    pub status: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    pub events: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub events_total: Option<usize>,
+    #[serde(default)]
+    pub kinds_present: Option<Vec<String>>,
+}
+
+/// Summary header inside an `educt_get_transcript` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptGetSummaryWire {
+    pub id: String,
+    pub media_path: String,
+    #[serde(default)]
+    pub gallery_asset_id: Option<String>,
+}
+
+/// One timed word in a working or source transcript bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimedWordWire {
+    pub word: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+/// Working transcript view inside an `educt_get_transcript` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkingTranscriptWire {
+    pub text: String,
+    pub alignment: String,
+    #[serde(default)]
+    pub alignment_error: Option<String>,
+    #[serde(default)]
+    pub words: Option<Vec<TimedWordWire>>,
+    #[serde(default)]
+    pub correction_layer_id: Option<String>,
+}
+
+/// Immutable source transcript bundle slice consumed from `educt_get_transcript`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTranscriptBundleWire {
+    #[serde(default)]
+    pub words: Option<Vec<TimedWordWire>>,
+}
+
+/// Stored transcript layer envelope inside `educt_get_transcript.layers`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptLayerRecordWire {
+    pub id: String,
+    pub created_at: String,
+    pub layer: serde_json::Value,
+}
+
+/// Shared response DTO for `educt_get_transcript`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EductGetTranscriptResponse {
+    pub summary: TranscriptGetSummaryWire,
+    pub working_transcript: WorkingTranscriptWire,
+    pub layers: Vec<TranscriptLayerRecordWire>,
+    #[serde(default)]
+    pub transcript: Option<SourceTranscriptBundleWire>,
+}
+
+/// Provenance header carried on transcript layers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayerProvenanceWire {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub prompt_template: Option<String>,
+}
+
+impl LayerProvenanceWire {
+    /// Mirrors the server's researcher-annotation identity guard.
+    pub fn is_researcher_annotation(&self) -> bool {
+        self.model.as_deref() == Some("user")
+            && self.prompt_template.as_deref() == Some("researcher_annotation")
+    }
+}
+
+/// One highlight entry inside a `kind="highlight"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HighlightEntryWire {
+    pub start_word: usize,
+    pub end_word: usize,
+    pub label: String,
+    pub note: String,
+}
+
+/// Payload of a `kind="highlight"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HighlightLayerWire {
+    #[serde(default)]
+    pub provenance: Option<LayerProvenanceWire>,
+    pub highlights: Vec<HighlightEntryWire>,
+}
+
+/// Inclusive word range inside an EDL op.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordRangeWire {
+    pub start_word: usize,
+    pub end_word: usize,
+}
+
+/// One op inside a `kind="edl"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdlOpWire {
+    pub op: String,
+    #[serde(default)]
+    pub range: Option<WordRangeWire>,
+}
+
+/// Payload of a `kind="edl"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdlLayerWire {
+    #[serde(default)]
+    pub provenance: Option<LayerProvenanceWire>,
+    pub ops: Vec<EdlOpWire>,
+}
+
+/// Payload of a `kind="paragraph"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParagraphLayerWire {
+    pub breaks_after: Vec<usize>,
+}
+
+/// One speaker span inside a `kind="speaker"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeakerSpanWire {
+    pub start_word: usize,
+    pub end_word: usize,
+    pub speaker: String,
+}
+
+/// Payload of a `kind="speaker"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpeakerLayerWire {
+    pub spans: Vec<SpeakerSpanWire>,
+}
+
+/// One edit inside a `kind="correction"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorrectionEditWire {
+    pub start_word: usize,
+    pub end_word: usize,
+    pub replacement: String,
+    pub reason: String,
+}
+
+/// Payload of a `kind="correction"` transcript layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorrectionLayerWire {
+    pub edits: Vec<CorrectionEditWire>,
 }

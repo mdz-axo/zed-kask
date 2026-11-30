@@ -8594,7 +8594,7 @@ async fn layers_render_redactions_gates_require_an_approved_human_decision()
         &server,
         &media_path,
         crate::layer_store::MediaLayerKind::Object,
-        "user",
+        "detector-model",
         vec![redaction_item(
             1.0,
             2.0,
@@ -12100,8 +12100,8 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
                 kind: crate::layer_store::MediaLayerKind::Shot,
                 label: Some("empty shot layer".to_string()),
                 provenance: crate::types::LayersProvenanceRequest {
-                    model: "user".to_string(),
-                    prompt_template: "researcher_annotation".to_string(),
+                    model: "ffmpeg-scene".to_string(),
+                    prompt_template: "ffmpeg_scene_detect".to_string(),
                 },
                 items: vec![wire_item(0.0, Some(1.0))],
             }))
@@ -12309,4 +12309,140 @@ fn is_local_media_path_preserves_missing_filesystem_causes() {
         "scheme-less relative paths remain filesystem inputs"
     );
     assert!(!is_local_media_path("data:audio/wav;base64,AA=="));
+}
+
+/// dcterms:identifier: `hkask_media::wire`
+/// expect: Live `hkask-mcp-media` tool responses deserialize cleanly into the
+/// shared `hkask_media::wire` response DTOs consumed by `media_panel`, so
+/// server-side field renames or type drift fail at the producer crate.
+#[tokio::test]
+async fn wire_response_dtos_deserialize_live_server_outputs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_env_lock, _artifacts, _env, gallery_root, store, _driver, gallery) =
+        media_test_env().await?;
+    let server = server_with_gallery(store.clone(), gallery.id.clone(), gallery_root.path());
+
+    // 1. gallery_annotation_list + gallery_delete_image
+    let img_path = gallery_root.path().join("pin.png");
+    std::fs::write(&img_path, b"not-a-real-png-but-present")?;
+    let media_path = img_path.to_string_lossy().into_owned();
+    let asset = store.add_image(&gallery.id, &media_path, "pin-hash", 16, 16, "png", 26)?;
+    server
+        .gallery_annotation_create(Parameters(
+            crate::tools::gallery::GalleryAnnotationCreateRequest {
+                gallery_asset_id: asset.id.clone(),
+                kind: "tag".to_string(),
+                value: "pinned".to_string(),
+            },
+        ))
+        .await?;
+    let ann_val = content_of(
+        &server
+            .gallery_annotation_list(Parameters(
+                crate::tools::gallery::GalleryAnnotationListRequest {
+                    gallery_asset_id: asset.id.clone(),
+                },
+            ))
+            .await?,
+    );
+    let ann_dto: hkask_media::wire::GalleryAnnotationListResponse =
+        serde_json::from_value(ann_val)?;
+    assert_eq!(ann_dto.annotations.len(), 1);
+    assert_eq!(ann_dto.annotations[0].value, "pinned");
+
+    // 2. educt_store_transcript -> educt_list_transcripts -> educt_get_transcript -> educt_export
+    let bundle = crate::transcript::TranscriptBundle {
+        audio_path: media_path.clone(),
+        ..two_word_bundle()
+    };
+    let stored = content_of(
+        &server
+            .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
+                transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle)?),
+                gallery_asset_id: Some(asset.id.clone()),
+            }))
+            .await?,
+    );
+    let transcript_id = stored["id"].as_str().ok_or("transcript id")?.to_string();
+
+    let list_val = content_of(
+        &server
+            .educt_list_transcripts(Parameters(crate::types::EductListTranscriptsRequest {
+                media_path: None,
+                gallery_asset_id: Some(asset.id.clone()),
+                limit: None,
+            }))
+            .await?,
+    );
+    let list_dto: hkask_media::wire::EductListTranscriptsResponse =
+        serde_json::from_value(list_val)?;
+    assert_eq!(list_dto.count, 1);
+    assert_eq!(list_dto.transcripts[0].id, transcript_id);
+
+    let get_val = content_of(
+        &server
+            .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
+                transcript_id: transcript_id.clone(),
+                include_layers: Some(true),
+                include_words: Some(true),
+            }))
+            .await?,
+    );
+    let get_dto: hkask_media::wire::EductGetTranscriptResponse =
+        serde_json::from_value(get_val.clone())?;
+    assert_eq!(get_dto.summary.id, transcript_id);
+    assert_eq!(
+        get_dto.working_transcript.words.as_ref().map(Vec::len),
+        Some(2)
+    );
+    if let Some(review) = get_val.get("review") {
+        let _review_dto: hkask_media::wire::TranscriptReviewWire =
+            serde_json::from_value(review.clone())?;
+    }
+
+    let export_val = content_of(
+        &server
+            .educt_export(Parameters(crate::types::EductExportRequest {
+                transcript_id: transcript_id.clone(),
+                format: "srt".to_string(),
+                layer_id: None,
+            }))
+            .await?,
+    );
+    let export_dto: hkask_media::wire::EductExportResponse = serde_json::from_value(export_val)?;
+    assert!(!export_dto.output.is_empty());
+
+    // 3. layers_transcript (completed path — transcript events present)
+    let vt_val = content_of(
+        &server
+            .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
+                media_path: media_path.clone(),
+                kind: None,
+                time_range: None,
+                limit: None,
+                resume_from: None,
+            }))
+            .await?,
+    );
+    let vt_dto: hkask_media::wire::LayersTranscriptResponse = serde_json::from_value(vt_val)?;
+    assert_eq!(vt_dto.status, "completed");
+    for raw_event in vt_dto.events {
+        let _event_dto: hkask_media::wire::VisualEventWireRow = serde_json::from_value(raw_event)?;
+    }
+
+    // 4. gallery_delete_image
+    let del_val = content_of(
+        &server
+            .gallery_delete_image(Parameters(crate::types::GalleryDeleteImageRequest {
+                image_index: None,
+                image_id: Some(asset.id.clone()),
+                delete_file: false,
+            }))
+            .await?,
+    );
+    let del_dto: hkask_media::wire::GalleryDeleteImageResponse = serde_json::from_value(del_val)?;
+    assert!(del_dto.deleted && del_dto.gallery_changed && !del_dto.file_deleted);
+    assert_eq!(del_dto.image_id, asset.id);
+    assert_eq!(del_dto.transcripts_detached, 1);
+    Ok(())
 }
