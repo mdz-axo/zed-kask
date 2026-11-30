@@ -175,6 +175,8 @@ pub(crate) fn render_timeline_view(
             .enumerate()
             .map(|(ix, ind)| {
                 let id_toggle = ind.id.clone();
+                let id_edit = ind.id.clone();
+                let id_del = ind.id.clone();
                 let status_color = match ind.status.as_str() {
                     "triggered" => Color::Warning,
                     "retired" => Color::Muted,
@@ -207,16 +209,34 @@ pub(crate) fn render_timeline_view(
                             }),
                     )
                     .child(
-                        Button::new(("ind-cycle", ix), ind.status.clone())
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.cycle_signpost_status(&id_toggle, window, cx);
-                            })),
-                    )
-                    .child(
-                        Label::new(format!("[{}]", ind.status))
-                            .size(LabelSize::XSmall)
-                            .color(status_color),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(("ind-cycle", ix), ind.status.clone())
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.cycle_signpost_status(&id_toggle, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("ind-edit", ix), "Edit")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_edit_signpost_form(&id_edit, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("ind-del", ix), "×")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.delete_signpost(&id_del, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Label::new(format!("[{}]", ind.status))
+                                    .size(LabelSize::XSmall)
+                                    .color(status_color),
+                            ),
                     )
                     .into_any_element()
             })
@@ -327,6 +347,8 @@ fn render_timeline_row(
     };
     let surface = cx.theme().colors().elevated_surface_background;
     let eid_tree = item.event_id.clone();
+    let eid_edit = item.event_id.clone();
+    let eid_del = item.event_id.clone();
     let eid_resolve = item.event_id.clone();
     let can_resolve = item.forecast_id.is_some() && item.outcome.is_none();
 
@@ -389,6 +411,20 @@ fn render_timeline_row(
                                         graph.update(cx, |g, cx| g.select_event(&eid_tree, cx));
                                     }
                                     cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new(("tl-edit", ix), "Edit")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_edit_event_form(&eid_edit, window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(("tl-del", ix), "Delete")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_delete_event_confirm(&eid_del, window, cx);
                                 })),
                         )
                         .when(can_resolve, |row| {

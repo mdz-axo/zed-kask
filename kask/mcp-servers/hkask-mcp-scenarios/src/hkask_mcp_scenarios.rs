@@ -11,12 +11,13 @@
 //! Shared engine: Fermi decomposition, outside/inside view, Bayesian updating,
 //! Brier scoring, dragonfly-eye synthesis, calibration tracking, cross-validation.
 //!
-//! ## Tools (28) — pinned by `tool_surface_is_exactly_28_registered_tools`
+//! ## Tools (29) — pinned by `tool_surface_is_exactly_29_registered_tools`
 //! - `scenario_status` — Server state: pipeline overview, calibration summary, last stored tree
 //! - `scenario_project_list` — List all stored scenario projects with summary counts and monotonic change counter
 //! - `scenario_project_get` — Get one scenario project's framing document, event tree, links, signposts, update history, and forecasts
 //! - `scenario_forecast_list` — List stored scenario forecasts with cutoffs, outcomes, and overdue flags
-//! - `scenario_project_update` — Update linked board/goal ids and early-warning signposts on an existing project
+//! - `scenario_project_update` — Update linked board/goal ids, early-warning signposts, or clear event tree on an existing project
+//! - `scenario_project_delete` — Delete a scenario project from ProjectStore while preserving append-only ForecastStore history
 //! - `scenario_frame_document` — Structure framing answers into FramingDocument, persisted under the project record
 //! - `scenario_frame` — 7-turn conversational framing interview
 //! - `scenario_triage` — Specification-quality classification (well_specified / goldilocks / needs_refinement)
@@ -757,6 +758,10 @@ impl ScenariosServer {
             if let Some(indicators) = req.indicators {
                 project.indicators = indicators;
             }
+            if req.clear_tree.unwrap_or(false) {
+                project.last_tree = None;
+                project.last_tree_at = None;
+            }
             project.updated_at = today;
 
             let response = serde_json::json!({
@@ -764,6 +769,7 @@ impl ScenariosServer {
                 "linked_board_id": project.linked_board_id,
                 "linked_goal_id": project.linked_goal_id,
                 "indicators": project.indicators,
+                "has_tree": project.last_tree.is_some(),
                 "updated_at": project.updated_at.to_string(),
                 "persisted": true,
             });
@@ -781,6 +787,55 @@ impl ScenariosServer {
                 );
             }
             Ok(out)
+        })
+        .await
+    }
+
+    /// Delete a scenario project from `ProjectStore` while preserving the
+    /// append-only `ForecastStore` calibration audit trail.
+    #[tool(
+        description = "Delete a scenario project from ProjectStore. Unknown project_id is refused as not_found. Append-only ForecastStore records for the project's subject are preserved intact for calibration honesty and their count is reported in retained_forecasts."
+    )]
+    pub async fn scenario_project_delete(
+        &self,
+        Parameters(req): Parameters<ProjectDeleteRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "scenario_project_delete", async {
+            let mut store = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
+            require_loaded(store.load_error())?;
+            let removed = store
+                .remove(&req.project_id)
+                .map_err(|error| {
+                    McpToolError::internal(format!("project deletion failed: {error}"))
+                })?
+                .ok_or_else(|| {
+                    McpToolError::not_found(format!(
+                        "scenario project '{}' not found",
+                        req.project_id
+                    ))
+                })?;
+            let project_changes = store.changes();
+            drop(store);
+
+            let forecasts = self
+                .forecast_store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let retained_forecasts = forecasts
+                .values()
+                .filter(|f| f.subject == removed.subject)
+                .count();
+            let changes = project_changes.saturating_add(forecasts.changes());
+            drop(forecasts);
+
+            Ok(serde_json::json!({
+                "project_id": removed.project_id,
+                "subject": removed.subject,
+                "deleted": true,
+                "retained_forecasts": retained_forecasts,
+                "changes": changes,
+                "provenance": provenance("scenario_project_delete", serde_json::Map::new()),
+            }))
         })
         .await
     }
@@ -2269,7 +2324,7 @@ fn require_subject(subject: &str) -> Result<(), McpToolError> {
 mod tests {
     use super::*;
 
-    // The scenarios server registers exactly 28 tools. Adding, removing,
+    // The scenarios server registers exactly 29 tools. Adding, removing,
     // or renaming a tool is an intentional surface change — the pin catches
     // accidental drift. One macro call: the count test plus the
     // build.rs-generated TOOL_NAMES set against the live router.
@@ -2277,8 +2332,8 @@ mod tests {
     hkask_mcp_server::tool_surface_pin!(
         ScenariosServer::combined_router(),
         "combined_router",
-        28,
-        tool_surface_is_exactly_28_registered_tools,
+        29,
+        tool_surface_is_exactly_29_registered_tools,
     );
 
     /// Supplied framing answers are independent of process call history.

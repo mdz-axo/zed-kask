@@ -311,6 +311,7 @@ members = [
     "crates/hkask-scenarios-widget",
     "crates/hkask-media-widget",
     "crates/hkask-media-benchmarks",
+    "crates/hkask-scenarios-benchmarks",
 
     #
     # kask/mcp-servers/ — MCP server source crates (on-disk set)

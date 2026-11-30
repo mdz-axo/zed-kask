@@ -7,6 +7,7 @@
 //! case unit-testable without a GPUI `Workspace`.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use hkask_graph_widget::block::{DependencyBody, GraphBlockBody, NodeBody};
@@ -677,6 +678,119 @@ pub fn detect_linked_board_drift(
     drifts
 }
 
+// ── Root-cause helpers: tree fingerprint, probability parsing, event removal,
+//    and stable selection reconciliation ───────────────────────────────────
+
+/// Deterministic fingerprint of `detail.last_tree` so non-tree edits
+/// (signposts, linked board, framing edits) never rebuild `GraphWidget` and
+/// reset pan/zoom/what-if state.
+pub fn tree_fingerprint(detail: &ProjectDetail) -> Option<u64> {
+    let tree = detail.last_tree.as_ref()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    tree.subject.hash(&mut hasher);
+    detail.last_tree_at.hash(&mut hasher);
+    tree.joint_probability.to_bits().hash(&mut hasher);
+    tree.approximation_note.hash(&mut hasher);
+    tree.nodes.len().hash(&mut hasher);
+    for node in &tree.nodes {
+        node.id.hash(&mut hasher);
+        node.name.hash(&mut hasher);
+        node.question.hash(&mut hasher);
+        node.deadline.hash(&mut hasher);
+        node.probability.to_bits().hash(&mut hasher);
+        node.marginal_probability.to_bits().hash(&mut hasher);
+        node.depends_on.len().hash(&mut hasher);
+        for dep in &node.depends_on {
+            dep.parent_event_ids.hash(&mut hasher);
+            for c in &dep.conditionals {
+                c.to_bits().hash(&mut hasher);
+            }
+        }
+    }
+    Some(hasher.finish())
+}
+
+/// Parse user-entered probability: accepts `"0.65"`, `"65%"`, or `"65"` (for 2..=100).
+pub fn parse_probability_input(raw: &str) -> Result<f64, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Probability is required (e.g. 0.65 or 65%).".to_string());
+    }
+    let (num_str, is_percent) = if let Some(stripped) = trimmed.strip_suffix('%') {
+        (stripped.trim(), true)
+    } else {
+        (trimmed, false)
+    };
+    let value: f64 = num_str.parse().map_err(|_| {
+        format!("Invalid probability '{trimmed}' — enter a number like 0.65 or 65%.")
+    })?;
+    if !value.is_finite() {
+        return Err(format!("Probability '{trimmed}' must be finite."));
+    }
+    let prob = if is_percent {
+        value / 100.0
+    } else if value > 1.0 && value <= 100.0 {
+        value / 100.0
+    } else {
+        value
+    };
+    if !(0.0..=1.0).contains(&prob) {
+        return Err(format!(
+            "Probability '{trimmed}' must be between 0 and 1 (or 0% and 100%)."
+        ));
+    }
+    Ok(prob)
+}
+
+/// Return the IDs of child events whose `depends_on` references `event_id`.
+pub fn dependent_children_of(tree: &EventTreeView, event_id: &str) -> Vec<String> {
+    tree.nodes
+        .iter()
+        .filter(|n| {
+            n.id != event_id
+                && n.depends_on
+                    .iter()
+                    .any(|d| d.parent_event_ids.iter().any(|p| p == event_id))
+        })
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+/// Remove `event_id` from `tree.nodes` and strip any `depends_on` group on
+/// remaining nodes that references `event_id`, returning `ScenarioEvent` JSON
+/// ready for `scenario_quantify`.
+pub fn remove_event_and_clean_dependents(
+    tree: &EventTreeView,
+    event_id: &str,
+) -> Vec<serde_json::Value> {
+    tree.nodes
+        .iter()
+        .filter(|n| n.id != event_id)
+        .map(|n| {
+            let mut cleaned = n.clone();
+            cleaned
+                .depends_on
+                .retain(|dep| !dep.parent_event_ids.iter().any(|pid| pid == event_id));
+            cleaned.to_scenario_event_json()
+        })
+        .collect()
+}
+
+/// Reconcile `selected_project_id` against a fresh `ProjectSummary` list:
+/// keeps the selected project if it still exists, otherwise falls back to the
+/// first available project (or `None` when empty).
+pub fn reconcile_selected_project(
+    selected: Option<&str>,
+    projects: &[ProjectSummary],
+) -> Option<String> {
+    if let Some(id) = selected
+        && projects.iter().any(|p| p.project_id == id)
+    {
+        return Some(id.to_string());
+    }
+    projects.first().map(|p| p.project_id.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,5 +927,97 @@ mod tests {
             DriftKind::TaskDoneButEventUnresolved { .. }
         ));
         assert!(matches!(drifts[1], DriftKind::MissingKanbanTask { .. }));
+    }
+
+    #[test]
+    fn tree_fingerprint_ignores_signpost_edits_and_detects_probability_shifts() {
+        let mut detail = sample_detail();
+        let fp1 = tree_fingerprint(&detail);
+        detail.indicators.push(IndicatorView {
+            id: "i1".into(),
+            label: "Lead time > 16w".into(),
+            target_event_id: Some("e1".into()),
+            status: "watching".into(),
+            note: None,
+        });
+        assert_eq!(fp1, tree_fingerprint(&detail));
+        detail.last_tree.as_mut().unwrap().nodes[0].marginal_probability = 0.85;
+        assert_ne!(fp1, tree_fingerprint(&detail));
+    }
+
+    #[test]
+    fn remove_event_strips_dangling_parent_references_on_children() {
+        let detail = sample_detail();
+        let tree = detail.last_tree.as_ref().unwrap();
+        assert_eq!(dependent_children_of(tree, "e1"), vec!["e2".to_string()]);
+        let remaining = remove_event_and_clean_dependents(tree, "e1");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["id"], "e2");
+        assert!(remaining[0]["depends_on"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_probability_accepts_decimal_and_percent_and_rejects_invalid() {
+        assert!((parse_probability_input("0.65").unwrap() - 0.65).abs() < 1e-9);
+        assert!((parse_probability_input("65%").unwrap() - 0.65).abs() < 1e-9);
+        assert!((parse_probability_input("65").unwrap() - 0.65).abs() < 1e-9);
+        assert!(parse_probability_input("-0.1").is_err());
+        assert!(parse_probability_input("150%").is_err());
+        assert!(parse_probability_input("abc").is_err());
+    }
+
+    #[test]
+    fn reconcile_selected_project_falls_back_when_deleted() {
+        let projects = vec![
+            ProjectSummary {
+                project_id: "P1".into(),
+                subject: "P1".into(),
+                has_framing: true,
+                focal_question: None,
+                action_deadline: None,
+                time_horizon: None,
+                scenario_type: None,
+                event_count: 0,
+                joint_probability: None,
+                linked_board_id: None,
+                linked_goal_id: None,
+                indicator_count: 0,
+                pending_forecasts: 0,
+                overdue_forecasts: 0,
+                resolved_forecasts: 0,
+                created_at: String::new(),
+                updated_at: String::new(),
+                last_tree_at: None,
+            },
+            ProjectSummary {
+                project_id: "P2".into(),
+                subject: "P2".into(),
+                has_framing: true,
+                focal_question: None,
+                action_deadline: None,
+                time_horizon: None,
+                scenario_type: None,
+                event_count: 0,
+                joint_probability: None,
+                linked_board_id: None,
+                linked_goal_id: None,
+                indicator_count: 0,
+                pending_forecasts: 0,
+                overdue_forecasts: 0,
+                resolved_forecasts: 0,
+                created_at: String::new(),
+                updated_at: String::new(),
+                last_tree_at: None,
+            },
+        ];
+        assert_eq!(
+            reconcile_selected_project(Some("P2"), &projects).as_deref(),
+            Some("P2")
+        );
+        assert_eq!(
+            reconcile_selected_project(Some("DELETED"), &projects).as_deref(),
+            Some("P1")
+        );
+        assert_eq!(reconcile_selected_project(Some("P1"), &[]), None);
     }
 }

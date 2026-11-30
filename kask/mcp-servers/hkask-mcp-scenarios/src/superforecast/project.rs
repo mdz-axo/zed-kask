@@ -97,6 +97,25 @@ impl ProjectStore {
         Ok(())
     }
 
+    /// Remove a project by id and publish the snapshot atomically.
+    /// Returns `Ok(None)` without writing when the id is absent.
+    pub(crate) fn remove(&mut self, project_id: &str) -> io::Result<Option<ScenarioProject>> {
+        if let Some(reason) = &self.load_error {
+            return Err(unloaded_error(reason));
+        }
+        let Some(removed) = self.projects.remove(project_id) else {
+            return Ok(None);
+        };
+        if let Err(err) = self.persist() {
+            // Restore in-memory state if disk publication fails so memory never
+            // diverges from the last published snapshot.
+            self.projects.insert(removed.project_id.clone(), removed);
+            return Err(err);
+        }
+        self.changes = self.changes.saturating_add(1);
+        Ok(Some(removed))
+    }
+
     /// The most recently stored tree across all projects: the tree
     /// `scenario_status` shows, in this session and after a restart. Trees
     /// stored before `last_tree_at` existed order by their project's

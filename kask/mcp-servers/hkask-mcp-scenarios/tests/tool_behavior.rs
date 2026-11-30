@@ -21,9 +21,10 @@ use hkask_mcp_scenarios::mcda::{
 use hkask_mcp_scenarios::requests::{
     AssessRequest, BrainstormRequest, BuildEventsRequest, CalibrateRequest, CalibrationRequest,
     CrossValidateRequest, DeclareRequest, FrameDocumentRequest, FrameRequest, OutcomeEntry,
-    PosteriorEvidenceEntry, PosteriorsRequest, ProjectGetRequest, ProjectListRequest,
-    ProjectUpdateRequest, PropagateRequest, QuantifyRequest, ScenarioForecastListRequest,
-    ScoreRequest, StatusRequest, SynthesizeRequest, TriageRequest, UpdateRequest,
+    PosteriorEvidenceEntry, PosteriorsRequest, ProjectDeleteRequest, ProjectGetRequest,
+    ProjectListRequest, ProjectUpdateRequest, PropagateRequest, QuantifyRequest,
+    ScenarioForecastListRequest, ScoreRequest, StatusRequest, SynthesizeRequest, TriageRequest,
+    UpdateRequest,
 };
 use hkask_mcp_scenarios::types::{
     EarlyWarningIndicator, EventDependency, IndicatorStatus, Perspective, ScenarioEvent,
@@ -2539,6 +2540,7 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
                 status: IndicatorStatus::Watching,
                 note: Some("Check monthly supplier report".into()),
             }]),
+            clear_tree: None,
         }
     );
     assert_eq!(updated["persisted"], true);
@@ -2607,6 +2609,47 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
         }
     );
     assert_eq!(flist["total"], 0);
+
+    // Clearing the tree removes last_tree while keeping the project record.
+    let cleared = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "ACME".into(),
+            linked_board_id: None,
+            clear_linked_board: None,
+            linked_goal_id: None,
+            clear_linked_goal: None,
+            indicators: None,
+            clear_tree: Some(true),
+        }
+    );
+    assert_eq!(cleared["has_tree"], false);
+
+    // Deleting the project removes it from ProjectStore and bumps changes.
+    let before_delete = cleared["changes"].as_u64().unwrap();
+    let deleted = invoke_tool!(
+        server,
+        scenario_project_delete,
+        ProjectDeleteRequest {
+            project_id: "ACME".into(),
+        }
+    );
+    assert_eq!(deleted["deleted"], true);
+    assert_eq!(deleted["retained_forecasts"], 0);
+    assert!(deleted["changes"].as_u64().unwrap() > before_delete);
+
+    // Deleting again returns not_found.
+    let missing_del = server
+        .scenario_project_delete(Parameters(ProjectDeleteRequest {
+            project_id: "ACME".into(),
+        }))
+        .await
+        .expect_err("second delete should fail");
+    assert!(matches!(
+        missing_del.kind,
+        hkask_types::McpErrorKind::NotFound
+    ));
 }
 
 #[tokio::test]

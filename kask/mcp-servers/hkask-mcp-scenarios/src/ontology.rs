@@ -88,8 +88,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "scenario_project_list"
         | "scenario_project_get"
         | "scenario_forecast_list" => Some(PROCEDURE_EXECUTION),
-        // Project metadata updates (links, early-warning signposts).
-        "scenario_project_update" => Some(STEP_EXECUTION),
+        // Project metadata updates and deletion.
+        "scenario_project_update" | "scenario_project_delete" => Some(STEP_EXECUTION),
         // Forecast loop writes: persisting a target and recording a
         // resolution execute the Brier-scoring loop's steps.
         "forecast_persist" | "forecast_record" => Some(STEP_EXECUTION),
@@ -144,6 +144,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "forecast_record"
         | "scenario_update"
         | "scenario_project_update"
+        | "scenario_project_delete"
         | "mcda_weight_score" => Some(DATASET),
         _ => None,
     }

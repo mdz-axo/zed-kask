@@ -408,4 +408,17 @@ pub struct ProjectUpdateRequest {
     /// Replace the project's early-warning signpost watchlist when supplied.
     #[serde(default)]
     pub indicators: Option<Vec<EarlyWarningIndicator>>,
+    /// Clear the project's stored event tree when true (e.g. after deleting
+    /// the final event in the panel).
+    #[serde(default)]
+    pub clear_tree: Option<bool>,
+}
+
+/// Request for `scenario_project_delete`: remove a scenario project from
+/// `ProjectStore` while preserving append-only `ForecastStore` history.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectDeleteRequest {
+    /// Project identifier to delete (must already exist).
+    pub project_id: String,
 }

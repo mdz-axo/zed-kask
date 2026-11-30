@@ -50,15 +50,20 @@ mod timeline_view;
 
 use forms::{ActiveScenarioForm, render_active_form, single_line_editor};
 use model::{
-    DriftKind, IndicatorView, LinkedKanbanTask, LinkedTaskListResponse, ProjectDetail,
-    ProjectListResponse, ProjectSummary, SCENARIOS_SERVER, ScenarioViewKind,
-    detect_linked_board_drift, event_tree_to_graph_body,
+    DependencyView, DriftKind, EventNodeView, IndicatorView, LinkedKanbanTask,
+    LinkedTaskListResponse, ProjectDetail, ProjectListResponse, ProjectSummary, SCENARIOS_SERVER,
+    ScenarioViewKind, dependent_children_of, detect_linked_board_drift, event_tree_to_graph_body,
+    parse_probability_input, reconcile_selected_project, remove_event_and_clean_dependents,
+    tree_fingerprint,
 };
 use project_picker::{PickerProject, ProjectPickerDelegate};
 
 const PROJECT_LIST_TOOL: &str = "scenario_project_list";
 const PROJECT_GET_TOOL: &str = "scenario_project_get";
 const PROJECT_UPDATE_TOOL: &str = "scenario_project_update";
+const PROJECT_DELETE_TOOL: &str = "scenario_project_delete";
+const FRAME_DOCUMENT_TOOL: &str = "scenario_frame_document";
+const QUANTIFY_TOOL: &str = "scenario_quantify";
 const PROPAGATE_TOOL: &str = "scenario_propagate";
 const RECOMPUTE_POSTERIORS_TOOL: &str = "scenario_recompute_posteriors";
 const DECLARE_TOOL: &str = "scenario_declare";
@@ -212,7 +217,9 @@ pub struct ScenariosPanel {
     pub(crate) active_view: ScenarioViewKind,
     pub(crate) selected_event_id: Option<String>,
     pub(crate) graph_widget: Option<Entity<GraphWidget>>,
+    last_tree_fingerprint: Option<u64>,
     pub(crate) active_form: Option<ActiveScenarioForm>,
+    submitting: bool,
     charter_expanded: bool,
     project_picker_handle: PopoverMenuHandle<Picker<ProjectPickerDelegate>>,
     steer: SteerSurface,
@@ -260,7 +267,9 @@ impl ScenariosPanel {
                 active_view: ScenarioViewKind::EventTree,
                 selected_event_id: None,
                 graph_widget: None,
+                last_tree_fingerprint: None,
                 active_form: None,
+                submitting: false,
                 charter_expanded: true,
                 project_picker_handle: PopoverMenuHandle::default(),
                 steer: SteerSurface::new(),
@@ -318,8 +327,10 @@ impl ScenariosPanel {
         self.linked_tasks.clear();
         self.drifts.clear();
         self.graph_widget = None;
+        self.last_tree_fingerprint = None;
         self.selected_event_id = None;
         self.active_form = None;
+        self.submitting = false;
         self.mutation_error = None;
         self.status_notice = None;
         self.steer.invalidate();
@@ -355,12 +366,34 @@ impl ScenariosPanel {
                             panel.projects = resp.projects;
                             panel.store_errors = resp.store_errors;
                             panel.fetch_error = None;
-                            if panel.selected_project_id.is_none() {
-                                if let Some(first) = panel.projects.first() {
-                                    panel.selected_project_id = Some(first.project_id.clone());
+
+                            // Reconcile selection against the fresh list so an
+                            // externally or locally deleted project never leaves
+                            // stale detail or an armed delete dialog behind.
+                            let reconciled = reconcile_selected_project(
+                                panel.selected_project_id.as_deref(),
+                                &panel.projects,
+                            );
+                            if reconciled != panel.selected_project_id {
+                                panel.selected_project_id = reconciled;
+                                panel.detail = None;
+                                panel.graph_widget = None;
+                                panel.last_tree_fingerprint = None;
+                                panel.linked_tasks.clear();
+                                panel.drifts.clear();
+                                panel.steer.invalidate();
+                                if matches!(
+                                    panel.active_form,
+                                    Some(ActiveScenarioForm::ConfirmDeleteProject { .. })
+                                ) {
+                                    panel.active_form = None;
+                                }
+                                if panel.selected_project_id.is_some() {
                                     panel.fetch_project_detail(cx);
                                 }
-                            } else if changed || panel.detail.is_none() {
+                            } else if panel.selected_project_id.is_some()
+                                && (changed || panel.detail.is_none())
+                            {
                                 panel.fetch_project_detail(cx);
                             }
                             cx.notify();
@@ -410,7 +443,28 @@ impl ScenariosPanel {
                         }) {
                         Ok(detail) => {
                             panel.last_changes = Some(detail.changes);
-                            panel.rebuild_graph_widget(&detail, cx);
+                            // Root-cause fix #2: only rebuild GraphWidget when the
+                            // event tree fingerprint actually changed, so non-tree
+                            // edits (signposts, charter, linked board) preserve
+                            // pan, zoom, and uncommitted what-if branches.
+                            let next_fp = tree_fingerprint(&detail);
+                            if next_fp != panel.last_tree_fingerprint {
+                                panel.last_tree_fingerprint = next_fp;
+                                panel.rebuild_graph_widget(&detail, cx);
+                            }
+                            // Disarm ConfirmDeleteEvent if its target vanished.
+                            if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                                event_id, ..
+                            }) = &panel.active_form
+                            {
+                                let still_present = detail
+                                    .last_tree
+                                    .as_ref()
+                                    .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
+                                if !still_present {
+                                    panel.active_form = None;
+                                }
+                            }
                             let linked_board = detail.linked_board_id.clone();
                             panel.detail = Some(detail);
                             panel.fetch_error = None;
@@ -589,7 +643,758 @@ impl ScenariosPanel {
         .detach();
     }
 
-    // ── Form openers & submitters ──────────────────────────────────────────
+    // ── Project CRUD forms & submitters ────────────────────────────────────
+
+    pub(crate) fn open_create_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::CreateProject {
+            subject_editor: single_line_editor("e.g. ACME or AI-Infra", None, window, cx),
+            focal_question_editor: single_line_editor(
+                "What key future question are we investigating?",
+                None,
+                window,
+                cx,
+            ),
+            decision_editor: single_line_editor(
+                "What decision does this scenario inform?",
+                None,
+                window,
+                cx,
+            ),
+            horizon_editor: single_line_editor(
+                "tactical | strategic | long_term",
+                Some("strategic"),
+                window,
+                cx,
+            ),
+            action_deadline_editor: single_line_editor("YYYY-MM-DD", None, window, cx),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_create_project_form(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::CreateProject {
+            subject_editor,
+            focal_question_editor,
+            decision_editor,
+            horizon_editor,
+            action_deadline_editor,
+        }) = &self.active_form
+        else {
+            return;
+        };
+        let subject = subject_editor.read(cx).text(cx).trim().to_string();
+        let focal_question = focal_question_editor.read(cx).text(cx).trim().to_string();
+        let decision = decision_editor.read(cx).text(cx).trim().to_string();
+        let horizon = horizon_editor.read(cx).text(cx).trim().to_string();
+        let action_deadline = action_deadline_editor.read(cx).text(cx).trim().to_string();
+        if subject.is_empty() || focal_question.is_empty() {
+            self.mutation_error = Some("Subject and focal question are both required.".into());
+            cx.notify();
+            return;
+        }
+        let Some(invoker) = shared_tool_invoker() else {
+            return;
+        };
+        let mut answers = serde_json::json!({
+            "focal_question": focal_question,
+            "decision_at_stake": if decision.is_empty() { "Strategic decision under uncertainty".to_string() } else { decision },
+            "time_horizon": if horizon.is_empty() { "strategic".to_string() } else { horizon },
+        });
+        if !action_deadline.is_empty() {
+            answers["action_deadline"] = serde_json::Value::String(action_deadline);
+        }
+        let args = serde_json::json!({
+            "subject": subject,
+            "answers": answers.to_string(),
+        });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
+
+        let new_project_id = subject;
+        cx.spawn(async move |this, cx| {
+            let result = invoker
+                .invoke_tool(SCENARIOS_SERVER, FRAME_DOCUMENT_TOOL, args)
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some(
+                                format!("Created scenario project '{new_project_id}'.").into(),
+                            );
+                            panel.selected_project_id = Some(new_project_id);
+                            panel.last_changes = None;
+                            panel.fetch_projects(cx);
+                        }
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Create project failed: {err}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_edit_charter_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let project_id = detail.project_id.clone();
+        let subject = detail.subject.clone();
+        let framing = detail.framing_document.clone().unwrap_or_default();
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::EditCharter {
+            project_id,
+            subject,
+            focal_question_editor: single_line_editor(
+                "Focal question",
+                (!framing.focal_question.is_empty()).then_some(framing.focal_question.as_str()),
+                window,
+                cx,
+            ),
+            decision_editor: single_line_editor(
+                "Decision at stake",
+                (!framing.decision_at_stake.is_empty())
+                    .then_some(framing.decision_at_stake.as_str()),
+                window,
+                cx,
+            ),
+            horizon_editor: single_line_editor(
+                "tactical | strategic | long_term",
+                Some(if framing.time_horizon.is_empty() {
+                    "strategic"
+                } else {
+                    framing.time_horizon.as_str()
+                }),
+                window,
+                cx,
+            ),
+            action_deadline_editor: single_line_editor(
+                "YYYY-MM-DD",
+                framing.action_deadline.as_deref(),
+                window,
+                cx,
+            ),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_edit_charter_form(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::EditCharter {
+            project_id,
+            subject,
+            focal_question_editor,
+            decision_editor,
+            horizon_editor,
+            action_deadline_editor,
+        }) = &self.active_form
+        else {
+            return;
+        };
+        let project_id = project_id.clone();
+        let subject = subject.clone();
+        let focal_question = focal_question_editor.read(cx).text(cx).trim().to_string();
+        let decision = decision_editor.read(cx).text(cx).trim().to_string();
+        let horizon = horizon_editor.read(cx).text(cx).trim().to_string();
+        let action_deadline = action_deadline_editor.read(cx).text(cx).trim().to_string();
+        if focal_question.is_empty() {
+            self.mutation_error = Some("Focal question must be non-empty.".into());
+            cx.notify();
+            return;
+        }
+        let Some(invoker) = shared_tool_invoker() else {
+            return;
+        };
+        let mut answers = serde_json::json!({
+            "focal_question": focal_question,
+            "decision_at_stake": decision,
+            "time_horizon": if horizon.is_empty() { "strategic".to_string() } else { horizon },
+        });
+        if !action_deadline.is_empty() {
+            answers["action_deadline"] = serde_json::Value::String(action_deadline);
+        }
+        let args = serde_json::json!({
+            "project_id": project_id,
+            "subject": subject,
+            "answers": answers.to_string(),
+        });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = invoker
+                .invoke_tool(SCENARIOS_SERVER, FRAME_DOCUMENT_TOOL, args)
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some("Charter updated.".into());
+                            panel.last_changes = None;
+                            panel.fetch_projects(cx);
+                        }
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Charter update failed: {err}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_delete_project_confirm(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::ConfirmDeleteProject {
+            project_id: detail.project_id.clone(),
+            subject: detail.subject.clone(),
+            forecast_count: detail.forecasts.len(),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_delete_project(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::ConfirmDeleteProject { project_id, .. }) = &self.active_form
+        else {
+            return;
+        };
+        let project_id = project_id.clone();
+        let Some(invoker) = shared_tool_invoker() else {
+            return;
+        };
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = invoker
+                .invoke_tool(
+                    SCENARIOS_SERVER,
+                    PROJECT_DELETE_TOOL,
+                    serde_json::json!({ "project_id": project_id }),
+                )
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice =
+                                Some(format!("Deleted scenario project '{project_id}'.").into());
+                            panel.last_changes = None;
+                            panel.fetch_projects(cx);
+                        }
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Delete failed: {err}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ── Event CRUD forms & submitters ──────────────────────────────────────
+
+    pub(crate) fn open_create_event_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next_num = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.last_tree.as_ref())
+            .map(|t| t.nodes.len() + 1)
+            .unwrap_or(1);
+        let default_horizon = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.framing_document.as_ref())
+            .map(|f| f.time_horizon.as_str())
+            .filter(|h| !h.is_empty())
+            .unwrap_or("strategic")
+            .to_string();
+        let suggested_id = format!("e{next_num}");
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::CreateEvent {
+            id_editor: single_line_editor("e.g. e1", Some(&suggested_id), window, cx),
+            name_editor: single_line_editor("Short event name", None, window, cx),
+            question_editor: single_line_editor(
+                "Yes/No question with specific date/criteria",
+                None,
+                window,
+                cx,
+            ),
+            deadline_editor: single_line_editor("YYYY-MM-DD", None, window, cx),
+            probability_editor: single_line_editor("0.5 or 50%", Some("50%"), window, cx),
+            horizon_editor: single_line_editor(
+                "tactical | strategic | long_term",
+                Some(&default_horizon),
+                window,
+                cx,
+            ),
+            basis_editor: single_line_editor(
+                "technical_feasibility | scaling_distribution",
+                None,
+                window,
+                cx,
+            ),
+            parent_id_editor: single_line_editor("Optional parent event id", None, window, cx),
+            p_given_no_editor: single_line_editor("e.g. 20%", None, window, cx),
+            p_given_yes_editor: single_line_editor("e.g. 80%", None, window, cx),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_create_event_form(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::CreateEvent {
+            id_editor,
+            name_editor,
+            question_editor,
+            deadline_editor,
+            probability_editor,
+            horizon_editor,
+            basis_editor,
+            parent_id_editor,
+            p_given_no_editor,
+            p_given_yes_editor,
+        }) = &self.active_form
+        else {
+            return;
+        };
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let id = id_editor.read(cx).text(cx).trim().to_string();
+        let name = name_editor.read(cx).text(cx).trim().to_string();
+        let question = question_editor.read(cx).text(cx).trim().to_string();
+        let deadline = deadline_editor.read(cx).text(cx).trim().to_string();
+        let prob_raw = probability_editor.read(cx).text(cx);
+        let horizon = horizon_editor.read(cx).text(cx).trim().to_string();
+        let basis_raw = basis_editor.read(cx).text(cx).trim().to_string();
+        let parent_raw = parent_id_editor.read(cx).text(cx).trim().to_string();
+        let p_no_raw = p_given_no_editor.read(cx).text(cx);
+        let p_yes_raw = p_given_yes_editor.read(cx).text(cx);
+
+        if id.is_empty() || name.is_empty() || question.is_empty() || deadline.is_empty() {
+            self.mutation_error =
+                Some("Event ID, name, question, and deadline (YYYY-MM-DD) are required.".into());
+            cx.notify();
+            return;
+        }
+        let probability = match parse_probability_input(&prob_raw) {
+            Ok(p) => p,
+            Err(msg) => {
+                self.mutation_error = Some(msg.into());
+                cx.notify();
+                return;
+            }
+        };
+        let depends_on = if parent_raw.is_empty() {
+            Vec::new()
+        } else {
+            let p_no = match parse_probability_input(&p_no_raw) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.mutation_error = Some(format!("P(event | parent NO): {msg}").into());
+                    cx.notify();
+                    return;
+                }
+            };
+            let p_yes = match parse_probability_input(&p_yes_raw) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.mutation_error = Some(format!("P(event | parent YES): {msg}").into());
+                    cx.notify();
+                    return;
+                }
+            };
+            vec![DependencyView {
+                parent_event_ids: vec![parent_raw],
+                conditionals: vec![p_no, p_yes],
+            }]
+        };
+
+        let new_node = EventNodeView {
+            id: id.clone(),
+            name,
+            question,
+            deadline,
+            time_horizon: if horizon.is_empty() {
+                "strategic".to_string()
+            } else {
+                horizon
+            },
+            scenario_type: detail
+                .last_tree
+                .as_ref()
+                .map(|t| t.scenario_type.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "company_analysis".to_string()),
+            subject: detail.subject.clone(),
+            probability,
+            marginal_probability: probability,
+            certainty_distance: (probability - 0.5).abs() * 2.0,
+            certainty_tier: String::new(),
+            basis: (!basis_raw.is_empty()).then_some(basis_raw),
+            depends_on,
+            sub_questions: Vec::new(),
+            base_rate: None,
+            reference_class: None,
+            update_count: 0,
+        };
+        let mut events_json: Vec<serde_json::Value> = detail
+            .last_tree
+            .as_ref()
+            .map(|t| t.nodes.iter().map(|n| n.to_scenario_event_json()).collect())
+            .unwrap_or_default();
+        events_json.push(new_node.to_scenario_event_json());
+        self.quantify_events(events_json, format!("Added event '{id}'."), cx);
+    }
+
+    pub(crate) fn open_edit_event_form(
+        &mut self,
+        event_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.last_tree.as_ref())
+            .and_then(|t| t.nodes.iter().find(|n| n.id == event_id))
+            .cloned()
+        else {
+            return;
+        };
+        let first_single_parent = node
+            .depends_on
+            .first()
+            .filter(|d| d.parent_event_ids.len() == 1 && d.conditionals.len() == 2);
+        let parent_init = first_single_parent.map(|d| d.parent_event_ids[0].clone());
+        let p_no_init = first_single_parent.map(|d| format!("{:.0}%", d.conditionals[0] * 100.0));
+        let p_yes_init = first_single_parent.map(|d| format!("{:.0}%", d.conditionals[1] * 100.0));
+        let prob_str = format!("{:.0}%", node.probability * 100.0);
+
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::EditEvent {
+            original_id: node.id,
+            name_editor: single_line_editor("Short event name", Some(&node.name), window, cx),
+            question_editor: single_line_editor(
+                "Yes/No question",
+                Some(&node.question),
+                window,
+                cx,
+            ),
+            deadline_editor: single_line_editor("YYYY-MM-DD", Some(&node.deadline), window, cx),
+            probability_editor: single_line_editor("0.5 or 50%", Some(&prob_str), window, cx),
+            horizon_editor: single_line_editor(
+                "tactical | strategic | long_term",
+                Some(if node.time_horizon.is_empty() {
+                    "strategic"
+                } else {
+                    node.time_horizon.as_str()
+                }),
+                window,
+                cx,
+            ),
+            basis_editor: single_line_editor(
+                "technical_feasibility | scaling_distribution",
+                node.basis.as_deref(),
+                window,
+                cx,
+            ),
+            parent_id_editor: single_line_editor(
+                "Optional parent event id",
+                parent_init.as_deref(),
+                window,
+                cx,
+            ),
+            p_given_no_editor: single_line_editor("e.g. 20%", p_no_init.as_deref(), window, cx),
+            p_given_yes_editor: single_line_editor("e.g. 80%", p_yes_init.as_deref(), window, cx),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_edit_event_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::EditEvent {
+            original_id,
+            name_editor,
+            question_editor,
+            deadline_editor,
+            probability_editor,
+            horizon_editor,
+            basis_editor,
+            parent_id_editor,
+            p_given_no_editor,
+            p_given_yes_editor,
+        }) = &self.active_form
+        else {
+            return;
+        };
+        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+            return;
+        };
+        let original_id = original_id.clone();
+        let name = name_editor.read(cx).text(cx).trim().to_string();
+        let question = question_editor.read(cx).text(cx).trim().to_string();
+        let deadline = deadline_editor.read(cx).text(cx).trim().to_string();
+        let prob_raw = probability_editor.read(cx).text(cx);
+        let horizon = horizon_editor.read(cx).text(cx).trim().to_string();
+        let basis_raw = basis_editor.read(cx).text(cx).trim().to_string();
+        let parent_raw = parent_id_editor.read(cx).text(cx).trim().to_string();
+        let p_no_raw = p_given_no_editor.read(cx).text(cx);
+        let p_yes_raw = p_given_yes_editor.read(cx).text(cx);
+
+        if name.is_empty() || question.is_empty() || deadline.is_empty() {
+            self.mutation_error = Some("Name, question, and deadline are required.".into());
+            cx.notify();
+            return;
+        }
+        let probability = match parse_probability_input(&prob_raw) {
+            Ok(p) => p,
+            Err(msg) => {
+                self.mutation_error = Some(msg.into());
+                cx.notify();
+                return;
+            }
+        };
+        let updated_dep = if parent_raw.is_empty() {
+            None
+        } else {
+            let p_no = match parse_probability_input(&p_no_raw) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.mutation_error = Some(format!("P(event | parent NO): {msg}").into());
+                    cx.notify();
+                    return;
+                }
+            };
+            let p_yes = match parse_probability_input(&p_yes_raw) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.mutation_error = Some(format!("P(event | parent YES): {msg}").into());
+                    cx.notify();
+                    return;
+                }
+            };
+            Some(DependencyView {
+                parent_event_ids: vec![parent_raw],
+                conditionals: vec![p_no, p_yes],
+            })
+        };
+
+        let events_json: Vec<serde_json::Value> = tree
+            .nodes
+            .iter()
+            .map(|n| {
+                if n.id == original_id {
+                    let mut edited = n.clone();
+                    edited.name = name.clone();
+                    edited.question = question.clone();
+                    edited.deadline = deadline.clone();
+                    edited.probability = probability;
+                    if !horizon.is_empty() {
+                        edited.time_horizon = horizon.clone();
+                    }
+                    edited.basis = (!basis_raw.is_empty()).then_some(basis_raw.clone());
+                    // Preserve multi-parent CPTs unless the user explicitly supplied a parent.
+                    if let Some(dep) = &updated_dep {
+                        edited.depends_on = vec![dep.clone()];
+                    } else if edited.depends_on.len() <= 1
+                        && edited
+                            .depends_on
+                            .first()
+                            .is_none_or(|d| d.parent_event_ids.len() <= 1)
+                    {
+                        edited.depends_on.clear();
+                    }
+                    edited.to_scenario_event_json()
+                } else {
+                    n.to_scenario_event_json()
+                }
+            })
+            .collect();
+
+        self.quantify_events(events_json, format!("Updated event '{original_id}'."), cx);
+    }
+
+    pub(crate) fn open_delete_event_confirm(
+        &mut self,
+        event_id: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+            return;
+        };
+        let Some(node) = tree.nodes.iter().find(|n| n.id == event_id) else {
+            return;
+        };
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+            event_id: node.id.clone(),
+            event_name: node.name.clone(),
+            dependent_children: dependent_children_of(tree, event_id),
+            is_last_event: tree.nodes.len() <= 1,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_delete_event(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::ConfirmDeleteEvent { event_id, .. }) = &self.active_form
+        else {
+            return;
+        };
+        let event_id = event_id.clone();
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let Some(tree) = &detail.last_tree else {
+            return;
+        };
+        let remaining = remove_event_and_clean_dependents(tree, &event_id);
+        if remaining.is_empty() {
+            let Some(invoker) = shared_tool_invoker() else {
+                return;
+            };
+            let project_id = detail.project_id.clone();
+            self.submitting = true;
+            self.mutation_error = None;
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let result = invoker
+                    .invoke_tool(
+                        SCENARIOS_SERVER,
+                        PROJECT_UPDATE_TOOL,
+                        serde_json::json!({
+                            "project_id": project_id,
+                            "clear_tree": true,
+                        }),
+                    )
+                    .await;
+                let _ = this.update(cx, |panel, cx| {
+                    panel.submitting = false;
+                    match result {
+                        Ok(raw) => {
+                            if let Some(err) = parse_tool_error(&raw) {
+                                panel.mutation_error = Some(err.message.into());
+                            } else {
+                                panel.active_form = None;
+                                panel.status_notice =
+                                    Some(format!("Deleted final event '{event_id}'.").into());
+                                panel.fetch_project_detail(cx);
+                            }
+                        }
+                        Err(err) => {
+                            panel.mutation_error = Some(format!("Clear tree failed: {err}").into());
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            self.quantify_events(remaining, format!("Deleted event '{event_id}'."), cx);
+        }
+    }
+
+    fn quantify_events(
+        &mut self,
+        events_json: Vec<serde_json::Value>,
+        success_notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(invoker) = shared_tool_invoker() else {
+            return;
+        };
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = invoker
+                .invoke_tool(
+                    SCENARIOS_SERVER,
+                    QUANTIFY_TOOL,
+                    serde_json::json!({ "events": events_json }),
+                )
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some(success_notice.into());
+                            panel.last_changes = None;
+                            panel.fetch_projects(cx);
+                        }
+                    }
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Quantify failed: {err}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ── Form openers & submitters (Declare, Resolve, Signposts, Link Board) ─
 
     pub(crate) fn open_declare_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let suggested_id = self
@@ -618,6 +1423,9 @@ impl ScenariosPanel {
     }
 
     pub(crate) fn submit_declare_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
         let Some(ActiveScenarioForm::DeclareForecast {
             forecast_id_editor,
             resolver_editor,
@@ -659,27 +1467,31 @@ impl ScenariosPanel {
             "resolution_at": resolution_at,
             "resolver": resolver,
         });
-        self.active_form = None;
+        self.submitting = true;
         self.mutation_error = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, DECLARE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice =
-                            Some("Prospective forecast declared and frozen.".into());
-                        panel.fetch_project_detail(cx);
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice =
+                                Some("Prospective forecast declared and frozen.".into());
+                            panel.fetch_project_detail(cx);
+                        }
                     }
-                    cx.notify();
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Declare failed: {err}").into());
+                    }
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Declare failed: {err}").into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -717,16 +1529,23 @@ impl ScenariosPanel {
     }
 
     pub(crate) fn submit_resolve_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
         let Some(ActiveScenarioForm::ResolveOutcome {
             forecast_id,
             event_id,
             resolver,
             occurred,
             ..
-        }) = self.active_form.take()
+        }) = &self.active_form
         else {
             return;
         };
+        let forecast_id = forecast_id.clone();
+        let event_id = event_id.clone();
+        let resolver = resolver.clone();
+        let occurred = *occurred;
         let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
             return;
         };
@@ -744,24 +1563,30 @@ impl ScenariosPanel {
             "resolver": resolver,
             "outcomes": [{ "event_id": event_id, "occurred": occurred }],
         });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, SCORE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice = Some("Outcome recorded and scored.".into());
-                        panel.fetch_project_detail(cx);
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some("Outcome recorded and scored.".into());
+                            panel.fetch_project_detail(cx);
+                        }
                     }
-                    cx.notify();
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Score failed: {err}").into());
+                    }
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Score failed: {err}").into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -821,8 +1646,97 @@ impl ScenariosPanel {
             note: (!note_raw.is_empty()).then_some(note_raw),
         });
         let project_id = detail.project_id.clone();
-        self.active_form = None;
-        self.persist_indicators(project_id, indicators, cx);
+        self.persist_indicators(project_id, indicators, true, cx);
+    }
+
+    pub(crate) fn open_edit_signpost_form(
+        &mut self,
+        indicator_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ind) = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.indicators.iter().find(|i| i.id == indicator_id))
+            .cloned()
+        else {
+            return;
+        };
+        self.mutation_error = None;
+        self.active_form = Some(ActiveScenarioForm::EditSignpost {
+            indicator_id: ind.id,
+            label_editor: single_line_editor("Signpost label", Some(&ind.label), window, cx),
+            target_event_editor: single_line_editor(
+                "Target event ID (optional)",
+                ind.target_event_id.as_deref(),
+                window,
+                cx,
+            ),
+            note_editor: single_line_editor("Note (optional)", ind.note.as_deref(), window, cx),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn submit_edit_signpost_form(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submitting {
+            return;
+        }
+        let Some(ActiveScenarioForm::EditSignpost {
+            indicator_id,
+            label_editor,
+            target_event_editor,
+            note_editor,
+        }) = &self.active_form
+        else {
+            return;
+        };
+        let indicator_id = indicator_id.clone();
+        let label = label_editor.read(cx).text(cx).trim().to_string();
+        let target_raw = target_event_editor.read(cx).text(cx).trim().to_string();
+        let note_raw = note_editor.read(cx).text(cx).trim().to_string();
+        if label.is_empty() {
+            self.mutation_error = Some("Signpost label must be non-empty.".into());
+            cx.notify();
+            return;
+        }
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let mut indicators = detail.indicators.clone();
+        if let Some(ind) = indicators.iter_mut().find(|i| i.id == indicator_id) {
+            ind.label = label;
+            ind.target_event_id = (!target_raw.is_empty()).then_some(target_raw);
+            ind.note = (!note_raw.is_empty()).then_some(note_raw);
+        }
+        let project_id = detail.project_id.clone();
+        self.persist_indicators(project_id, indicators, true, cx);
+    }
+
+    pub(crate) fn delete_signpost(
+        &mut self,
+        indicator_id: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submitting {
+            return;
+        }
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        let mut indicators = detail.indicators.clone();
+        let before = indicators.len();
+        indicators.retain(|i| i.id != indicator_id);
+        if indicators.len() == before {
+            return;
+        }
+        let project_id = detail.project_id.clone();
+        self.persist_indicators(project_id, indicators, false, cx);
     }
 
     pub(crate) fn cycle_signpost_status(
@@ -831,6 +1745,9 @@ impl ScenariosPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.submitting {
+            return;
+        }
         let Some(detail) = &self.detail else {
             return;
         };
@@ -838,7 +1755,7 @@ impl ScenariosPanel {
         if let Some(ind) = indicators.iter_mut().find(|i| i.id == indicator_id) {
             ind.status = ind.next_status().to_string();
             let project_id = detail.project_id.clone();
-            self.persist_indicators(project_id, indicators, cx);
+            self.persist_indicators(project_id, indicators, false, cx);
         }
     }
 
@@ -846,8 +1763,12 @@ impl ScenariosPanel {
         &mut self,
         project_id: String,
         indicators: Vec<IndicatorView>,
+        close_form_on_success: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.submitting {
+            return;
+        }
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
@@ -855,24 +1776,33 @@ impl ScenariosPanel {
             "project_id": project_id,
             "indicators": indicators,
         });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice = Some("Signposts updated.".into());
-                        panel.fetch_project_detail(cx);
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            if close_form_on_success {
+                                panel.active_form = None;
+                            }
+                            panel.status_notice = Some("Signposts updated.".into());
+                            panel.fetch_project_detail(cx);
+                        }
                     }
-                    cx.notify();
+                    Err(err) => {
+                        panel.mutation_error =
+                            Some(format!("Signpost update failed: {err}").into());
+                    }
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Signpost update failed: {err}").into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -889,6 +1819,9 @@ impl ScenariosPanel {
     }
 
     pub(crate) fn submit_link_board_form(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
         let Some(ActiveScenarioForm::LinkBoard { board_id_editor }) = &self.active_form else {
             return;
         };
@@ -904,64 +1837,77 @@ impl ScenariosPanel {
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
-        self.active_form = None;
         let args = serde_json::json!({
             "project_id": project_id,
             "linked_board_id": board_id,
         });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice = Some("Linked Kanban board updated.".into());
-                        panel.fetch_project_detail(cx);
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some("Linked Kanban board updated.".into());
+                            panel.fetch_project_detail(cx);
+                        }
                     }
-                    cx.notify();
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Link board failed: {err}").into());
+                    }
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Link board failed: {err}").into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
     }
 
     pub(crate) fn clear_linked_board(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.submitting {
+            return;
+        }
         let Some(project_id) = self.selected_project_id.clone() else {
             return;
         };
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
-        self.active_form = None;
         let args = serde_json::json!({
             "project_id": project_id,
             "clear_linked_board": true,
         });
+        self.submitting = true;
+        self.mutation_error = None;
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker
                 .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.mutation_error = Some(err.message.into());
-                    } else {
-                        panel.status_notice = Some("Kanban board unlinked.".into());
-                        panel.fetch_project_detail(cx);
+            let _ = this.update(cx, |panel, cx| {
+                panel.submitting = false;
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.mutation_error = Some(err.message.into());
+                        } else {
+                            panel.active_form = None;
+                            panel.status_notice = Some("Kanban board unlinked.".into());
+                            panel.fetch_project_detail(cx);
+                        }
                     }
-                    cx.notify();
+                    Err(err) => {
+                        panel.mutation_error = Some(format!("Unlink failed: {err}").into());
+                    }
                 }
-                Err(err) => {
-                    panel.mutation_error = Some(format!("Unlink failed: {err}").into());
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -1160,6 +2106,22 @@ impl ScenariosPanel {
                     .when_some(cal_pill, |row, pill| {
                         row.child(Label::new(pill).size(LabelSize::XSmall).color(Color::Muted))
                     })
+                    .child(
+                        Button::new("hdr-new-project", "+ New Project")
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_create_project_form(window, cx);
+                            })),
+                    )
+                    .when(self.detail.is_some(), |row| {
+                        row.child(
+                            Button::new("hdr-add-event", "+ Add Event")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_create_event_form(window, cx);
+                                })),
+                        )
+                    })
                     .when(has_tree, |row| {
                         row.child(
                             Button::new("hdr-declare", "Declare")
@@ -1175,6 +2137,13 @@ impl ScenariosPanel {
                                 .style(ButtonStyle::Subtle)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_link_board_form(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("hdr-delete-project", "Delete")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_delete_project_confirm(window, cx);
                                 })),
                         )
                     })
@@ -1214,19 +2183,32 @@ impl ScenariosPanel {
                                 .size(LabelSize::Small),
                         )
                         .child(
-                            Button::new(
-                                "toggle-charter",
-                                if self.charter_expanded {
-                                    "Hide"
-                                } else {
-                                    "Details"
-                                },
-                            )
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.charter_expanded = !this.charter_expanded;
-                                cx.notify();
-                            })),
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("edit-charter", "Edit Charter")
+                                        .style(ButtonStyle::Subtle)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.open_edit_charter_form(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new(
+                                        "toggle-charter",
+                                        if self.charter_expanded {
+                                            "Hide"
+                                        } else {
+                                            "Details"
+                                        },
+                                    )
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.charter_expanded = !this.charter_expanded;
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
                         ),
                 )
                 .when(self.charter_expanded, |strip| {
@@ -1280,11 +2262,22 @@ impl ScenariosPanel {
                     .color(Color::Muted),
             )
             .child(
-                Button::new("tree-launch-steer", "Launch Brainstorm & Extract in Steer")
-                    .style(ButtonStyle::Filled)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_steer_mode(window, cx);
-                    })),
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("tree-add-event", "+ Add Event")
+                            .style(ButtonStyle::Filled)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_create_event_form(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("tree-launch-steer", "Launch Brainstorm & Extract in Steer")
+                            .style(ButtonStyle::Subtle)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_steer_mode(window, cx);
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -1317,7 +2310,7 @@ impl Render for ScenariosPanel {
         let form_view = self
             .active_form
             .as_ref()
-            .map(|form| render_active_form(form, cx));
+            .map(|form| render_active_form(form, self.submitting, cx));
 
         let body: AnyElement = match self.mode {
             PanelMode::Steer => {
@@ -1352,11 +2345,22 @@ impl Render for ScenariosPanel {
                         .color(Color::Muted),
                     )
                     .child(
-                        Button::new("empty-start-steer", "Start Scenario in Steer")
-                            .style(ButtonStyle::Filled)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_steer_mode(window, cx);
-                            })),
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("empty-new-project", "+ New Project")
+                                    .style(ButtonStyle::Filled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_create_project_form(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("empty-start-steer", "Start Scenario in Steer")
+                                    .style(ButtonStyle::Subtle)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_steer_mode(window, cx);
+                                    })),
+                            ),
                     )
                     .into_any_element(),
                 Some(detail) => {

@@ -130,11 +130,22 @@ pub(crate) fn render_kanban_view(
                                     .color(Color::Muted),
                             )
                             .child(
-                                Button::new("kanban-launch-steer", "Brainstorm in Steer")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_steer_mode(window, cx);
-                                    })),
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("kanban-add-event", "+ Add Event")
+                                            .style(ButtonStyle::Filled)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_create_event_form(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kanban-launch-steer", "Brainstorm in Steer")
+                                            .style(ButtonStyle::Subtle)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_steer_mode(window, cx);
+                                            })),
+                                    ),
                             )
                             .into_any_element(),
                     )
@@ -233,6 +244,8 @@ fn render_kanban_card(
         }
     });
     let event_id_tree = card.event_id.clone();
+    let event_id_edit = card.event_id.clone();
+    let event_id_del = card.event_id.clone();
     let event_id_resolve = card.event_id.clone();
     let can_resolve = card.forecast_id.is_some() && card.outcome.is_none();
     let can_declare = card.forecast_id.is_none();
@@ -304,8 +317,9 @@ fn render_kanban_card(
             h_flex()
                 .gap_1()
                 .pt_1()
+                .flex_wrap()
                 .child(
-                    Button::new(("card-tree", ix), "Inspect in Tree")
+                    Button::new(("card-tree", ix), "Tree")
                         .style(ButtonStyle::Subtle)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_event_id = Some(event_id_tree.clone());
@@ -314,6 +328,20 @@ fn render_kanban_card(
                                 graph.update(cx, |g, cx| g.select_event(&event_id_tree, cx));
                             }
                             cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new(("card-edit", ix), "Edit")
+                        .style(ButtonStyle::Subtle)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_edit_event_form(&event_id_edit, window, cx);
+                        })),
+                )
+                .child(
+                    Button::new(("card-delete", ix), "Delete")
+                        .style(ButtonStyle::Subtle)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_delete_event_confirm(&event_id_del, window, cx);
                         })),
                 )
                 .when(can_declare, |row| {
