@@ -1,8 +1,8 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "1.1.1"
+last_updated: 2026-11-30
+version: "1.2.0"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -66,16 +66,17 @@ Three entry points trigger the same pipeline:
 flowchart TD
     A[Compaction requested] --> B[Build request copy]
     B --> C[Calibrate byte budget]
-    C --> D[Pre-shrink request copy]
+    C --> C2{Preserve prefix & unshrunk fits?}
+    C2 -->|yes| J[Single summary call]
+    C2 -->|no| D[Pre-shrink request copy]
     D --> D2[Head+tail windowing]
     D2 --> E{Fits budget?}
-    E -->|yes| F[Two-half concurrent plan]
+    E -->|yes| J
     E -->|no, splittable| G[Balanced N segments]
     E -->|no, indivisible| H[Last-resort elision]
-    F --> I[Segment summaries]
-    G --> I
-    H --> J[Single summary call]
-    I --> K[Chronological merge batches]
+    G --> I[Concurrent segment summaries]
+    H --> J
+    I --> K[Concurrent chronological merge batches]
     K --> L[Summary inserted into thread]
     J --> L
     L --> M[Stored history untouched]
@@ -94,8 +95,12 @@ status: VERIFIED
 
 `build_compaction_request` renders the system prefix, the history, and
 `COMPACTION_PROMPT` (`crates/agent_settings/src/prompts/compaction_prompt.txt`).
-No tools are attached. `thinking_allowed` follows the compaction model's
-`supports_thinking` (D38).
+When `PromptCompactionStrategy::PreserveRequestPrefix` is active on the
+thread's own model, tools (`tool_choice: None`), thinking settings, and speed
+are preserved so the provider's prompt cache can hit. Otherwise tools are
+omitted and thinking is disabled when `model.supports_disabling_thinking()` is
+true; reasoning-only models (`supports_thinking && !supports_disabling_thinking`)
+keep thinking enabled at their lowest supported effort level (D37).
 
 ### Stage 1 — Budget calibration (`kask_compaction` §2)
 
@@ -193,25 +198,33 @@ stored original is the ground truth.
 
 ### Stage 3 — Planning (`kask_compaction` §3–§5)
 
-Against the **shrunken** layout, at safe boundaries only (a tool call is
-never separated from its result; no outstanding tool use at a cut):
-
-- Fits budget → the ratified **two-half** split (byte-midpoint cut).
-- Over budget, splittable → **balanced N segments**: with
-  `n = ceil(remaining/budget)` segments left, a segment closes at the
-  first safe boundary past `remaining/n` bytes, never past budget — no
-  single request is near-window when boundaries allow a finer split.
-- Over budget, indivisible → **last-resort elision** of the whole history
-  copy to budget (the same head+tail primitive).
+- **Prefix-cache fast path:** when `PreserveRequestPrefix` is active and the
+  unshrunk history already fits `budget`, skip pre-shrink and return a single
+  untouched request so the provider's KV cache hits on the conversation prefix.
+- Otherwise, against the **shrunken** layout, at safe boundaries only (a tool
+  call is never separated from its result; no outstanding tool use at a cut):
+  - Fits budget → **single pass** (one LLM round-trip, no double-summarization
+    loss, immediate UI streaming).
+  - Over budget, splittable → **balanced N segments**: with
+    `n = ceil(remaining/budget)` segments left, a segment closes at the
+    first safe boundary past `remaining/n` bytes, never past budget — no
+    single request is near-window when boundaries allow a finer split. Tool
+    definitions are stripped on segment requests because the inserted segment
+    header breaks conversation prefix caching.
+  - Over budget, indivisible → **last-resort elision** of the whole history
+    copy to budget (the same head+tail primitive).
 
 ### Stage 4 — Dispatch and merge (native lifecycle, `thread.rs`)
 
 Segments summarize concurrently in batches of ≤ 8
 (`MAX_CONCURRENT_SEGMENT_SUMMARIES`); summaries merge chronologically
-through ordered merge batch call(s) via `merge_batches` regardless of completion order. Per-call
-high-water usage accounting prevents concurrent streams from being
-conflated. Truncation (`StopReason::MaxTokens`) drains final usage but
-rejects the summary; empty/failed/cancelled phases never commit a marker.
+through concurrent ordered merge batches (also ≤ 8) via `merge_batches`
+regardless of completion order. Merge calls use a lightweight shell
+(`merge_request_shell`) with a minimal 1-line merge system prompt and no tool
+definitions, allowing the full unshrunk request to be dropped before the Map
+phase begins. Per-call high-water usage accounting prevents concurrent streams
+from being conflated. Truncation (`StopReason::MaxTokens`) drains final usage
+but rejects the summary; empty/failed/cancelled phases never commit a marker.
 
 ## Invariants
 
@@ -369,7 +382,8 @@ compressor — a separate consumer with its own protected-tools policy,
   `oversized_tool_result_is_windowed_not_split`,
   `oversized_indivisible_prose_elides_for_summarizer_only`,
   `balanced_packing_keeps_the_largest_segment_small`,
-  `merge_request_lists_summaries_in_chronological_order`.
+  `merge_request_lists_summaries_in_chronological_order_and_strips_agent_prompt`,
+  `preserve_prefix_fast_path_skips_pre_shrink_when_unshrunk_fits`.
 - `kask_compaction.rs` C2 count-aware cap (2026-10-18):
   `count_aware_cap_windows_a_fleet_of_subcap_results`,
   `count_aware_cap_bounds_the_windowed_fleet_by_budget_half`.

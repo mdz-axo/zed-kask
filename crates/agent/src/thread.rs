@@ -4861,26 +4861,36 @@ impl Thread {
                     // that caused the rejection, and the 2.0 fallback can
                     // over-budget token-dense content), else the last
                     // completed request's input tokens (cache reads included).
-                    let last_input_tokens = match reported_input_tokens {
-                        Some(tokens) => Some(tokens),
-                        None => this.update(cx, |thread, _| {
-                            thread
+                    let (last_input_tokens, preserves_request_prefix) = this.update(cx, |thread, _| {
+                        let last_input = match reported_input_tokens {
+                            Some(tokens) => Some(tokens),
+                            None => thread
                                 .latest_request_token_usage()
-                                .map(total_input_tokens)
-                        })?,
-                    };
-                    let (request, planned) = cx.background_spawn(async move {
+                                .map(total_input_tokens),
+                        };
+                        let uses_thread_model = thread.model().is_some_and(|thread_model| {
+                            thread_model.provider_id == model.provider_id
+                                && thread_model.id == model.id
+                        });
+                        let preserves_prefix = uses_thread_model
+                            && model.prompt_compaction_strategy()
+                                == PromptCompactionStrategy::PreserveRequestPrefix;
+                        (last_input, preserves_prefix)
+                    })?;
+                    let (merge_shell, planned) = cx.background_spawn(async move {
                         let planned = crate::kask_compaction::plan_compaction(
                             &request,
                             input_capacity,
                             last_input_tokens,
+                            preserves_request_prefix,
                         )?;
-                        anyhow::Ok((request, planned))
+                        let merge_shell = crate::kask_compaction::merge_request_shell(&request);
+                        anyhow::Ok((merge_shell, planned))
                     }).await?;
                     let shrink = &planned.shrink;
                     if shrink.original_bytes > shrink.shrunk_bytes {
                         log::info!(
-                            "Compaction deterministic pre-shrink: {} -> {} bytes ({:.0}% reduction; {} results, cap {} bytes, {} result texts; windowed: {} results / {} bytes; runs collapsed: {} runs / {} bytes)",
+                            "Compaction deterministic pre-shrink: {} -> {} bytes ({:.0}% reduction; {} results, cap {} bytes, {} result texts; windowed: {} results / {} bytes)",
                             shrink.original_bytes,
                             shrink.shrunk_bytes,
                             shrink.reduction_pct(),
@@ -4889,8 +4899,6 @@ impl Thread {
                             shrink.result_texts,
                             shrink.windowed_results,
                             shrink.windowed_bytes,
-                            shrink.collapsed_runs,
-                            shrink.collapsed_bytes,
                         );
                     }
                     match planned.plan {
@@ -4957,33 +4965,45 @@ impl Thread {
                                     summaries.len(),
                                     batches.len()
                                 );
-                                let mut merged = Vec::with_capacity(batches.len());
-                                for batch in batches {
-                                    let batch_summaries: Vec<String> =
-                                        summaries[batch.clone()].to_vec();
-                                    let batch_result =
-                                        Self::collect_compaction_summary_with_usage(
-                                            this,
-                                            &model,
-                                            crate::kask_compaction::merge_request(
-                                                request.clone(),
-                                                &batch_summaries,
-                                            ),
-                                            None,
-                                            summary_cancellation_rx.clone(),
-                                            cx.clone(),
-                                        )
-                                        .await?;
-                                    let Some((batch_summary, _)) = batch_result else {
-                                        return Ok(None);
-                                    };
-                                    merged.push(batch_summary);
+                                let mut pending_batches: Vec<Vec<String>> = batches
+                                    .into_iter()
+                                    .map(|batch| summaries[batch].to_vec())
+                                    .collect();
+                                let mut merged = Vec::with_capacity(pending_batches.len());
+                                while !pending_batches.is_empty() {
+                                    let chunk_len = pending_batches
+                                        .len()
+                                        .min(MAX_CONCURRENT_SEGMENT_SUMMARIES);
+                                    let chunk: Vec<_> =
+                                        pending_batches.drain(..chunk_len).collect();
+                                    let chunk_results = futures::future::try_join_all(
+                                        chunk.into_iter().map(|batch_summaries| {
+                                            Self::collect_compaction_summary_with_usage(
+                                                this,
+                                                &model,
+                                                crate::kask_compaction::merge_request(
+                                                    merge_shell.clone(),
+                                                    &batch_summaries,
+                                                ),
+                                                None,
+                                                summary_cancellation_rx.clone(),
+                                                cx.clone(),
+                                            )
+                                        }),
+                                    )
+                                    .await?;
+                                    for batch_result in chunk_results {
+                                        let Some((batch_summary, _)) = batch_result else {
+                                            return Ok(None);
+                                        };
+                                        merged.push(batch_summary);
+                                    }
                                 }
                                 summaries = merged;
                                 }
                             }
                             let request =
-                                crate::kask_compaction::merge_request(request, &summaries);
+                                crate::kask_compaction::merge_request(merge_shell, &summaries);
                             // The merge call's token cost is surfaced from the
                             // same usage accounting the summary calls already
                             // run (operator-approved Decision 1): the
@@ -7270,11 +7290,17 @@ impl Thread {
                 self.thinking_enabled || !model.supports_disabling_thinking(),
                 self.thinking_effort.clone(),
             )
+        } else if model.supports_thinking && !model.supports_disabling_thinking() {
+            // zed-kask: D37 — reasoning-only compaction models reject a
+            // thinking-disabled request with 400 InvalidRequest; keep thinking
+            // enabled at the lowest supported effort level.
+            let lowest_effort = model
+                .supported_effort_levels
+                .first()
+                .map(|level| level.value.to_string());
+            (true, lowest_effort)
         } else {
-            // zed-kask: D37 — helper requests must not implicitly disable a
-            // reasoning model: a reasoning-only compaction model would reject
-            // a thinking-disabled request with 400 InvalidRequest.
-            (model.supports_thinking, None)
+            (false, None)
         };
 
         let mut request = LanguageModelRequest {
@@ -12701,6 +12727,7 @@ mod tests {
             model.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
             model.supports_thinking = true;
+            model.supports_disabling_thinking = false;
         });
         let user_message_id = ClientUserMessageId::new();
         let compact_message_id = ClientUserMessageId::new();
@@ -12735,7 +12762,7 @@ mod tests {
         );
         assert!(
             compaction_request.thinking_allowed,
-            "reasoning-capable compaction model must not receive an implicit disable"
+            "reasoning-only compaction model must not receive an implicit disable"
         );
         let compaction_texts = request_texts_after_system(&compaction_request.messages);
         assert_eq!(compaction_texts.len(), 3);
@@ -12825,7 +12852,14 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
-        let model = fake.update_model("fake", |m| m.supports_thinking = true);
+        // Below MIN_COMPACTION_CONTEXT_WINDOW exercises the legacy two-half
+        // concurrent-map + chronological-merge path.
+        let model = fake.update_model("fake", |m| {
+            m.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
+            m.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
+            m.supports_thinking = true;
+            m.supports_disabling_thinking = false;
+        });
         let original = two_half_compaction_history();
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
@@ -12978,7 +13012,10 @@ mod tests {
             "truncated-merge",
         ] {
             let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
-            let model = fake.model("fake");
+            let model = fake.update_model("fake", |m| {
+                m.max_token_count = MIN_COMPACTION_CONTEXT_WINDOW - 1;
+                m.max_input_tokens = MIN_COMPACTION_CONTEXT_WINDOW - 1;
+            });
             let original = two_half_compaction_history();
             thread.update(cx, |thread, cx| {
                 thread.set_model(model.clone(), cx);
@@ -13140,72 +13177,40 @@ mod tests {
         let requests = fake.pending_completions_for(&model);
         assert_eq!(
             requests.len(),
-            2,
-            "the windowed history fits, so the ratified two-half plan applies"
+            1,
+            "the windowed history fits, so it summarizes in a single pass"
         );
-        for request in &requests {
-            let text = request
-                .messages
-                .iter()
-                .map(|m| m.string_contents())
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert!(
-                text.contains("compaction elided"),
-                "each oversized result carries the honest window marker"
-            );
-            assert!(
-                text.len() < 100_000,
-                "the deterministic shrink, not the LLM, removes the bulk ({} bytes)",
-                text.len()
-            );
-        }
-        // The stored history keeps every byte of the original results.
-        thread.read_with(cx, |thread, _| {
-            assert_eq!(thread.messages, original);
-        });
-        for (request, summary) in requests
-            .iter()
-            .zip(["Earlier half summary.", "Later half summary."])
-        {
-            fake.send_text(&model, request, summary);
-            fake.send_event(
-                &model,
-                request,
-                LanguageModelCompletionEvent::UsageUpdate(TokenUsage {
-                    input_tokens: 10,
-                    output_tokens: 2,
-                    ..Default::default()
-                }),
-            );
-            fake.end_stream(&model, request);
-        }
-        cx.run_until_parked();
-        let merge = fake
-            .pending_completions_for(&model)
-            .pop()
-            .expect("merge request");
-        let text = merge
+        let request = &requests[0];
+        let text = request
             .messages
             .iter()
             .map(|m| m.string_contents())
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            text.find("Earlier half summary.").expect("earlier")
-                < text.find("Later half summary.").expect("later")
+            text.contains("compaction elided"),
+            "each oversized result carries the honest window marker"
         );
-        fake.send_text(&model, &merge, "All three exchanges kept.");
+        assert!(
+            text.len() < 100_000,
+            "the deterministic shrink, not the LLM, removes the bulk ({} bytes)",
+            text.len()
+        );
+        // The stored history keeps every byte of the original results.
+        thread.read_with(cx, |thread, _| {
+            assert_eq!(thread.messages, original);
+        });
+        fake.send_text(&model, request, "All three exchanges kept.");
         fake.send_event(
             &model,
-            &merge,
+            request,
             LanguageModelCompletionEvent::UsageUpdate(TokenUsage {
-                input_tokens: 9,
+                input_tokens: 10,
                 output_tokens: 2,
                 ..Default::default()
             }),
         );
-        fake.end_stream(&model, &merge);
+        fake.end_stream(&model, request);
         cx.run_until_parked();
         assert!(fake.pending_completions_for(&model).is_empty());
         thread.read_with(cx, |thread, _| {
@@ -13217,16 +13222,12 @@ mod tests {
     #[gpui::test]
     async fn test_segmented_compaction_over_budget_history(cx: &mut TestAppContext) {
         let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
-        // Forty 6 KiB results: each under the legacy fixed floor's 8 KiB
-        // per-result cap, but ~240 KiB total against the ~136 KiB budget —
-        // segmentation must engage. The count-aware cap (C2, operator ruling
-        // 2026-10-18) bounds the fleet's aggregate by the budget, so these
-        // sub-legacy-floor results ARE windowed now — the fixed floor's
-        // unbounded aggregate was the exact failure this history pinned.
-        // The pin's surviving intent: every segment fits, and each segment
-        // still carries whole tool exchanges.
+        // Eighty 6 KiB results: even after the count-aware cap (C2) windows
+        // each result to the 2 KiB floor, the aggregate still exceeds the
+        // ~136 KiB budget — segmentation must engage, every segment fits, and
+        // each segment carries whole tool exchanges.
         let model = fake.update_model("fake", |m| m.max_token_count = 80_000);
-        let original = segmented_compaction_history(40, 6_000);
+        let original = segmented_compaction_history(80, 6_000);
         thread.update(cx, |thread, cx| {
             thread.set_model(model.clone(), cx);
             thread.messages = original.clone();
@@ -13726,14 +13727,55 @@ mod tests {
 
         assert!(request.tools.is_empty());
         assert_eq!(request.tool_choice, None);
-        // zed-kask: D37 — the fork does not implicitly disable a reasoning
-        // model's thinking on helper requests: for a rebuild-prompt
-        // compaction the model's own `supports_thinking` governs (upstream
-        // hard-disables it). A reasoning-only compaction model would reject
-        // a thinking-disabled request with 400 InvalidRequest.
-        assert!(request.thinking_allowed);
+        // When the model supports disabling thinking and we are not preserving
+        // a thinking-enabled request prefix, compaction disables thinking to
+        // avoid burning reasoning output tokens on structured extraction.
+        assert!(!request.thinking_allowed);
         assert_eq!(request.thinking_effort, None);
         assert_eq!(request.speed, None);
+    }
+
+    #[gpui::test]
+    async fn test_prompt_compaction_keeps_lowest_effort_for_reasoning_only_model(
+        cx: &mut TestAppContext,
+    ) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.update_model("fake", |model| {
+            model.supports_thinking = true;
+            model.supports_disabling_thinking = false;
+            model.supported_effort_levels = Arc::from([
+                language_model::LanguageModelEffortLevel {
+                    name: "Low".into(),
+                    value: "low".into(),
+                    is_default: false,
+                    supports_disabling_thinking: None,
+                },
+                language_model::LanguageModelEffortLevel {
+                    name: "High".into(),
+                    value: "high".into(),
+                    is_default: true,
+                    supports_disabling_thinking: None,
+                },
+            ]);
+        });
+
+        let request = cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_thinking_enabled(true, cx);
+                thread.set_thinking_effort(Some("high".to_string()), cx);
+                thread
+                    .messages
+                    .push(user_text_message(ClientUserMessageId::new(), "old user"));
+                thread.build_compaction_request(thread.messages.len(), &model, cx)
+            })
+        });
+
+        // zed-kask: D37 — reasoning-only compaction models cannot disable
+        // thinking, so compaction keeps thinking enabled at the lowest
+        // supported effort level.
+        assert!(request.thinking_allowed);
+        assert_eq!(request.thinking_effort.as_deref(), Some("low"));
     }
 
     #[gpui::test]
@@ -13894,10 +13936,9 @@ mod tests {
 
         assert!(request.tools.is_empty());
         assert_eq!(request.tool_choice, None);
-        // zed-kask: D37 — same rule as the default-strategy test: a
-        // thinking-capable compaction model keeps thinking enabled on the
-        // rebuilt request (upstream hard-disables it).
-        assert!(request.thinking_allowed);
+        // Different model rebuilds the prompt; since the compaction model
+        // supports disabling thinking, compaction disables thinking.
+        assert!(!request.thinking_allowed);
         assert_eq!(request.thinking_effort, None);
         assert_eq!(request.speed, None);
     }
@@ -14796,14 +14837,19 @@ mod tests {
                 .any(|text| text.contains("new prompt"))
         );
         finish_compaction(&fake, &model, "summary", cx);
-        finish_compaction(&fake, &model, "summary", cx);
 
         let final_request = fake.pending_completions().pop().unwrap();
+        assert_eq!(final_request.intent, Some(CompletionIntent::UserPrompt));
         let final_texts = request_texts_after_system(&final_request.messages);
-        // The retried request carries the compacted history, not the raw
-        // messages.
+        // The retried request carries the compacted summary instead of the raw
+        // assistant history (recent user messages stay retained by upstream
+        // `extend_request_history_until`).
         assert!(final_texts.iter().any(|text| text.contains("summary")));
-        assert!(final_texts.iter().all(|text| !text.contains("old user")));
+        assert!(
+            final_texts
+                .iter()
+                .all(|text| !text.contains("old assistant"))
+        );
     }
 
     #[gpui::test]

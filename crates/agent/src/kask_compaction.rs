@@ -3,20 +3,23 @@
 //!
 //! The pipeline, in order:
 //!
-//! 1. **Deterministic pre-shrink** (§2) on the summarizer's *request copy*:
-//!    run-length collapse of repeated lines, then head+tail windowing of any
-//!    tool-result text over a per-result cap. No tool-name, JSON, error, or
-//!    positional exemptions — the stored thread history is never modified,
-//!    and every elision carries an in-band marker naming what was removed.
-//!    This is the stage that makes the rest cheap: coding threads are
-//!    dominated by large code-reading tool results that every previous
-//!    deterministic policy exempted.
-//! 2. **Budget calibration** (§3): the compaction model's input capacity,
+//! 1. **Budget calibration** (§2): the compaction model's input capacity,
 //!    translated to a per-thread byte budget via the provider's own last
 //!    reported token count.
-//! 3. **Planning** (§4–§5): a history that fits keeps the ratified two-half
-//!    split; an over-budget history packs into balanced segments; an
-//!    indivisible history is elided as a last resort.
+//! 2. **Prefix-cache fast path**: when the provider preserves the request
+//!    prefix (`PromptCompactionStrategy::PreserveRequestPrefix`) and the
+//!    unshrunk history already fits the calibrated budget, keep the request
+//!    untouched as a single pass so the provider's KV cache hits.
+//! 3. **Deterministic pre-shrink** (§1) on the summarizer's *request copy*:
+//!    head+tail windowing of any tool-result text over a count-aware per-result
+//!    cap. No tool-name, JSON, error, or positional exemptions — the stored
+//!    thread history is never modified, and every elision carries an in-band
+//!    marker naming what was removed.
+//! 4. **Planning** (§3–§5): a history that fits summarizes in a single pass
+//!    (one LLM round-trip, no double-summarization); an over-budget history
+//!    packs into balanced segments; an indivisible history is elided as a last
+//!    resort. Below `MIN_COMPACTION_CONTEXT_WINDOW`, the legacy two-half split
+//!    applies.
 //!
 //! Pure request algebra — no `Thread`, no `App`, no model — so the pipeline
 //! is testable where the behavioral contract lives, in this crate. The
@@ -29,6 +32,7 @@
 //! reference models the pipeline is based on — lives in
 //! `kask/docs/architecture/compaction-pipeline-spec.md`.
 
+use std::io;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -64,16 +68,12 @@ pub(crate) struct ShrinkStats {
     pub(crate) original_bytes: usize,
     /// Model-visible history bytes after the pre-shrink.
     pub(crate) shrunk_bytes: usize,
-    /// Tool-result texts examined by the shrink passes.
+    /// Tool-result texts examined by the shrink pass.
     pub(crate) result_texts: usize,
     /// Tool-result texts windowed head+tail to the per-result cap.
     pub(crate) windowed_results: usize,
-    /// Bytes removed by head+tail windowing (pass 2).
+    /// Bytes removed by head+tail windowing.
     pub(crate) windowed_bytes: usize,
-    /// Runs of identical adjacent lines collapsed to one line + count.
-    pub(crate) collapsed_runs: usize,
-    /// Bytes removed by run-length collapse (pass 1).
-    pub(crate) collapsed_bytes: usize,
     /// The active per-result window cap (the count-aware cap's value for
     /// this history), for observability.
     pub(crate) result_cap_bytes: usize,
@@ -87,8 +87,6 @@ impl ShrinkStats {
             result_texts: 0,
             windowed_results: 0,
             windowed_bytes: 0,
-            collapsed_runs: 0,
-            collapsed_bytes: 0,
             result_cap_bytes: 0,
         }
     }
@@ -119,15 +117,20 @@ pub(crate) struct PlannedCompaction {
 /// (the compaction model's input capacity, output allowance already
 /// reserved), calibrated by `last_input_tokens` (the last completed
 /// request's reported input tokens, cache reads included — the provider's
-/// own count of roughly this same history). The deterministic pre-shrink
-/// runs first on the request copy; the plan is then made against the
-/// shrunken layout. A capacity below
-/// [`crate::thread::MIN_COMPACTION_CONTEXT_WINDOW`] is not a usable
-/// budget: no shrink runs and the legacy two-half split applies.
+/// own count of roughly this same history).
+///
+/// When `preserve_request_prefix` is true and the unshrunk history already
+/// fits the calibrated budget, the request is returned untouched as a
+/// single pass so the provider's KV/prompt cache hits. Otherwise the
+/// deterministic pre-shrink runs on the request copy and a fitting history
+/// summarizes in a single pass; over-budget histories segment cleanly.
+/// A capacity below [`crate::thread::MIN_COMPACTION_CONTEXT_WINDOW`] is not
+/// a usable budget: no shrink runs and the legacy two-half split applies.
 pub(crate) fn plan_compaction(
     request: &LanguageModelRequest,
     input_capacity_tokens: u64,
     last_input_tokens: Option<u64>,
+    preserve_request_prefix: bool,
 ) -> Result<PlannedCompaction> {
     let prefix_len = request
         .messages
@@ -148,7 +151,6 @@ pub(crate) fn plan_compaction(
         .context("Missing compaction instruction")?;
     let history = &request.messages[prefix_len..end];
     let original_total = history_bytes(history)?;
-    let layout = history_layout(history)?;
 
     let Some(budget) = (input_capacity_tokens >= crate::thread::MIN_COMPACTION_CONTEXT_WINDOW)
         .then(|| {
@@ -164,6 +166,7 @@ pub(crate) fn plan_compaction(
         .flatten()
     else {
         // No usable budget: legacy behavior — no shrink, no fit guarantee.
+        let layout = history_layout(history)?;
         let plan = two_half_plan(request, &layout, prefix_len, instruction)
             .map(|(earlier, later)| CompactionPlan::Segments(vec![earlier, later]))
             .unwrap_or_else(|| CompactionPlan::Single(request.clone()));
@@ -174,9 +177,20 @@ pub(crate) fn plan_compaction(
         });
     };
 
-    let (mut shrunk, mut shrink) = pre_shrink(request, prefix_len, end, budget);
-    let shrunk_total = shrink.shrunk_bytes;
+    if preserve_request_prefix && original_total <= budget {
+        // Unshrunk history already fits: keep the exact request prefix so the
+        // provider's prompt cache hits on the entire conversation.
+        return Ok(PlannedCompaction {
+            plan: CompactionPlan::Single(request.clone()),
+            shrink: ShrinkStats::zero(original_total),
+            merge_budget_bytes: budget,
+        });
+    }
+
+    let (mut shrunk, mut shrink) = pre_shrink(request, prefix_len, end, budget, original_total);
     let layout = history_layout(&shrunk.messages[prefix_len..end])?;
+    let shrunk_total: usize = layout.sizes.iter().copied().sum();
+    shrink.shrunk_bytes = shrunk_total;
     let plan = if layout.cuts.is_empty() && shrunk_total > budget {
         // Indivisible even after windowing (e.g. one prose message larger
         // than the budget): last resort, elide the whole history copy.
@@ -192,11 +206,9 @@ pub(crate) fn plan_compaction(
             budget,
         )?)
     } else {
-        // Fits after the shrink: the ratified two-half split for splittable
-        // histories, single pass for the rest.
-        two_half_plan(&shrunk, &layout, prefix_len, instruction)
-            .map(|(earlier, later)| CompactionPlan::Segments(vec![earlier, later]))
-            .unwrap_or_else(|| CompactionPlan::Single(shrunk))
+        // Fits after the shrink: single pass (one LLM round-trip, no
+        // double-summarization loss).
+        CompactionPlan::Single(shrunk)
     };
     Ok(PlannedCompaction {
         plan,
@@ -205,29 +217,49 @@ pub(crate) fn plan_compaction(
     })
 }
 
+/// Minimal system instruction for merging chronological segment summaries.
+/// Merge calls never execute tools or need the agent's ~18 KB coding system
+/// prompt, so stripping both reduces prefill latency and keeps the merge
+/// signal clean.
+const MERGE_SYSTEM_PROMPT: &str = "You merge chronological conversation summaries faithfully.";
+
+/// Extract a lightweight request shell (scalar fields only, no messages or
+/// tools) for `merge_request` so `stream_compaction` can drop the full
+/// unshrunk history before the Map phase begins.
+pub(crate) fn merge_request_shell(request: &LanguageModelRequest) -> LanguageModelRequest {
+    let mut shell = clone_request_shell(request, Vec::new());
+    shell.tools.clear();
+    shell.tool_choice = None;
+    shell
+}
+
 /// Build the final merge request from completed segment summaries, in
-/// chronological order. Consumes the base request, keeping its scalar
-/// fields and system prefix; the merge instruction preserves later
-/// corrections and unresolved conflicts.
+/// chronological order. Consumes the base request (or lightweight shell),
+/// keeping its scalar fields while stripping the agent system prompt and
+/// tool definitions; the merge instruction preserves later corrections and
+/// unresolved conflicts.
 pub(crate) fn merge_request(
     mut base: LanguageModelRequest,
     summaries: &[String],
 ) -> LanguageModelRequest {
-    let prefix_len = base
-        .messages
-        .iter()
-        .take_while(|message| message.role == Role::System)
-        .count();
-    base.messages.truncate(prefix_len);
+    base.tools.clear();
+    base.tool_choice = None;
     let mut text = String::from(
         "Merge these chronological summaries. Preserve later corrections and unresolved conflicts.",
     );
     for (index, summary) in summaries.iter().enumerate() {
         text.push_str(&format!("\n\nSegment {}:\n{}", index + 1, summary));
     }
-    base.messages.push(context_message(text));
-    base.messages
-        .push(context_message(COMPACTION_PROMPT.into()));
+    base.messages = vec![
+        LanguageModelRequestMessage {
+            role: Role::System,
+            content: vec![MERGE_SYSTEM_PROMPT.into()],
+            cache: false,
+            reasoning_details: None,
+        },
+        context_message(text),
+        context_message(COMPACTION_PROMPT.into()),
+    ];
     base
 }
 
@@ -266,16 +298,12 @@ pub(crate) fn merge_batches(summaries: &[String], budget_bytes: usize) -> Vec<Ra
 
 // ─────────────────────── §1 Deterministic pre-shrink ──────────────────────
 //
-// Two passes over tool-result text, in order, on the summarizer's request
-// copy only:
+// One pass over tool-result text, on the summarizer's request copy only:
 //
-//   1. Run-length collapse: 3+ identical adjacent non-blank lines become one
-//      line plus an exact count marker (run-length encoding — the honest
-//      deterministic transform for repetition).
-//   2. Head+tail windowing: any remaining text over the per-result cap is
-//      cut to head+tail with an in-band marker naming the elided byte count
-//      (bounded-display truncation — the honest deterministic transform for
-//      bulk: it cannot corrupt structure the way mid-content ellipsis can).
+//   Head+tail windowing: any text over the count-aware per-result cap is cut
+//   to head+tail with an in-band marker naming the elided byte count
+//   (bounded-display truncation — the honest deterministic transform for
+//   bulk: it cannot corrupt structure the way mid-content ellipsis can).
 //
 // No exemptions: tool name, JSON shape, error state, and position in the
 // thread do not change the policy. The stored thread history is never
@@ -286,9 +314,6 @@ pub(crate) fn merge_batches(summaries: &[String], budget_bytes: usize) -> Vec<Ra
 const RESULT_WINDOW_BUDGET_DIVISOR: usize = 32;
 const MIN_RESULT_WINDOW_BYTES: usize = 8 * 1024;
 const MAX_RESULT_WINDOW_BYTES: usize = 64 * 1024;
-
-/// Runs of fewer than this many identical adjacent lines are kept verbatim.
-const REPEAT_RUN_THRESHOLD: usize = 3;
 
 fn result_window_cap(budget: usize) -> usize {
     (budget / RESULT_WINDOW_BUDGET_DIVISOR).clamp(MIN_RESULT_WINDOW_BYTES, MAX_RESULT_WINDOW_BYTES)
@@ -330,26 +355,26 @@ fn history_result_count(history: &[LanguageModelRequestMessage]) -> usize {
         .sum()
 }
 
-/// Apply both deterministic passes to every tool-result text between the
-/// system prefix and the summarization instruction. Returns the shrunk
-/// request copy and what the passes did.
+/// Apply head+tail windowing to every tool-result text between the system
+/// prefix and the summarization instruction. Returns the shrunk request copy
+/// and what the pass did. Sub-cap results are untouched with zero string
+/// allocations.
 fn pre_shrink(
     request: &LanguageModelRequest,
     prefix_len: usize,
     end: usize,
     budget: usize,
+    original_bytes: usize,
 ) -> (LanguageModelRequest, ShrinkStats) {
     let result_count = history_result_count(&request.messages[prefix_len..end]);
     let cap = result_window_cap_for(budget, result_count);
     let mut shrunk = request.clone();
     let mut stats = ShrinkStats {
-        original_bytes: 0,
-        shrunk_bytes: 0,
+        original_bytes,
+        shrunk_bytes: original_bytes,
         result_texts: 0,
         windowed_results: 0,
         windowed_bytes: 0,
-        collapsed_runs: 0,
-        collapsed_bytes: 0,
         result_cap_bytes: cap,
     };
     for message in &mut shrunk.messages[prefix_len..end] {
@@ -362,73 +387,17 @@ fn pre_shrink(
                     continue;
                 };
                 stats.result_texts += 1;
-                let original = text.to_string();
-                let (collapsed, runs, collapsed_removed) = collapse_repeated_lines(&original);
-                stats.collapsed_runs += runs;
-                stats.collapsed_bytes += collapsed_removed;
-                let mut current = collapsed;
-                if current.len() > cap {
-                    let elided = current.len() - cap;
-                    current = elide_string(&current, cap, elided);
+                if text.len() > cap {
+                    let elided = text.len() - cap;
+                    let windowed = elide_string(text, cap, elided);
+                    *text = Arc::from(windowed);
                     stats.windowed_results += 1;
                     stats.windowed_bytes += elided;
                 }
-                if current.len() != original.len() {
-                    *text = Arc::from(current);
-                }
             }
         }
     }
-    // Sizing may fail only on malformed message content; the shrink passes
-    // themselves cannot. Fall back to the original measurement rather than
-    // dropping the compaction on a sizing error.
-    stats.original_bytes =
-        history_bytes(&request.messages[prefix_len..end]).unwrap_or(stats.original_bytes);
-    stats.shrunk_bytes =
-        history_bytes(&shrunk.messages[prefix_len..end]).unwrap_or(stats.original_bytes);
     (shrunk, stats)
-}
-
-/// Collapse runs of `REPEAT_RUN_THRESHOLD`+ identical adjacent non-blank
-/// lines into one line plus an exact count marker. Ordering, unique lines,
-/// and blank runs are preserved verbatim. Returns the text, the number of
-/// runs collapsed, and the bytes removed. (Run-length encoding over lines —
-/// a compression citation, not a context-management claim; the 2026-10-18
-/// census measured this pass at 0.0% median on real coding threads, so it
-/// stays as a cheap lossless guard, not a load-bearing pass. Moved from
-/// the retired `BridgeThreadCondenser` precompression with identical marker
-/// semantics.)
-fn collapse_repeated_lines(input: &str) -> (String, usize, usize) {
-    let mut output = String::with_capacity(input.len());
-    let mut collapsed_runs = 0usize;
-    let mut lines = input.lines().peekable();
-    while let Some(line) = lines.next() {
-        let mut count = 1usize;
-        while lines.peek() == Some(&line) {
-            lines.next();
-            count += 1;
-        }
-        if count >= REPEAT_RUN_THRESHOLD && !line.trim().is_empty() {
-            collapsed_runs += 1;
-            output.push_str(line);
-            output.push('\n');
-            output.push_str(&format!(
-                "[preceding line repeated {} more times]\n",
-                count - 1
-            ));
-        } else {
-            for _ in 0..count {
-                output.push_str(line);
-                output.push('\n');
-            }
-        }
-    }
-    if collapsed_runs > 0 && output.len() < input.len() {
-        let removed = input.len() - output.len();
-        (output, collapsed_runs, removed)
-    } else {
-        (input.to_string(), 0, 0)
-    }
 }
 
 // ─────────────────────── §2 Budget calibration ───────────────────────────
@@ -539,16 +508,16 @@ fn history_layout(history: &[LanguageModelRequestMessage]) -> Result<HistoryLayo
             match part {
                 MessageContent::ToolUse(call) => {
                     outstanding.insert(&call.id);
-                    size = size.saturating_add(serde_json::to_vec(part)?.len());
+                    size = size.saturating_add(json_byte_len(part)?);
                 }
                 MessageContent::ToolResult(result) => {
                     has_result = true;
                     if !outstanding.remove(&result.tool_use_id) {
                         ordered = false;
                     }
-                    size = size.saturating_add(serde_json::to_vec(&result.content)?.len());
+                    size = size.saturating_add(json_byte_len(&result.content)?);
                 }
-                _ => size = size.saturating_add(serde_json::to_vec(part)?.len()),
+                _ => size = size.saturating_add(json_byte_len(part)?),
             }
         }
         sizes.push(size);
@@ -689,9 +658,35 @@ fn segment_requests(
     Ok(requests)
 }
 
+/// Clone a `LanguageModelRequest`'s scalar configuration without cloning its
+/// `messages` vector (avoids cloning-then-discarding multi-megabyte histories
+/// in `segment_request` and `merge_request_shell`).
+fn clone_request_shell(
+    request: &LanguageModelRequest,
+    messages: Vec<LanguageModelRequestMessage>,
+) -> LanguageModelRequest {
+    LanguageModelRequest {
+        thread_id: request.thread_id.clone(),
+        prompt_cache_key: request.prompt_cache_key.clone(),
+        prompt_id: request.prompt_id.clone(),
+        intent: request.intent,
+        messages,
+        tools: request.tools.clone(),
+        tool_choice: request.tool_choice.clone(),
+        stop: request.stop.clone(),
+        temperature: request.temperature,
+        thinking_allowed: request.thinking_allowed,
+        thinking_effort: request.thinking_effort.clone(),
+        speed: request.speed,
+        compact_at_tokens: request.compact_at_tokens,
+        max_output_tokens: request.max_output_tokens,
+    }
+}
+
 /// Build one segment's summarization request: the system prefix, a segment
 /// context note, the segment's slice of the history, and the final
-/// summarization instruction.
+/// summarization instruction. Tool definitions are stripped because the
+/// inserted segment header already breaks any conversation prefix cache.
 fn segment_request(
     request: &LanguageModelRequest,
     prefix_len: usize,
@@ -700,17 +695,21 @@ fn segment_request(
     segment_count: usize,
     instruction: &LanguageModelRequestMessage,
 ) -> LanguageModelRequest {
-    let mut segment = request.clone();
-    segment.messages = request.messages[..prefix_len].to_vec();
-    segment.messages.push(context_message(format!(
+    let slice_len = history_range.end.saturating_sub(history_range.start);
+    let mut messages = Vec::with_capacity(prefix_len + 1 + slice_len + 1);
+    messages.extend(request.messages[..prefix_len].iter().cloned());
+    messages.push(context_message(format!(
         "Summarize chronological segment {segment_index} of {segment_count} of the conversation below. Do not infer missing context."
     )));
-    segment.messages.extend(
+    messages.extend(
         request.messages[prefix_len + history_range.start..prefix_len + history_range.end]
             .iter()
             .cloned(),
     );
-    segment.messages.push(instruction.clone());
+    messages.push(instruction.clone());
+    let mut segment = clone_request_shell(request, messages);
+    segment.tools.clear();
+    segment.tool_choice = None;
     segment
 }
 
@@ -884,14 +883,34 @@ fn elide_string(text: &str, keep_bytes: usize, elided_bytes: usize) -> String {
 
 // ─────────────────────── §6 Sizing ───────────────────────────────────────
 
+/// Zero-allocation `io::Write` sink that counts serialized JSON bytes.
+struct ByteCounter(usize);
+
+impl io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_byte_len<T: serde::Serialize + ?Sized>(value: &T) -> Result<usize> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
+
 /// Model-visible byte size of one message's content. The replay-only raw
 /// tool `output` may hold a second, uncompressed copy of a tool result; it
 /// is not the text the model summarizes, so only `content` is sized.
 fn message_size(message: &LanguageModelRequestMessage) -> Result<usize> {
     message.content.iter().try_fold(0usize, |total, part| {
         let size = match part {
-            MessageContent::ToolResult(result) => serde_json::to_vec(&result.content)?.len(),
-            _ => serde_json::to_vec(part)?.len(),
+            MessageContent::ToolResult(result) => json_byte_len(&result.content)?,
+            _ => json_byte_len(part)?,
         };
         Ok::<_, anyhow::Error>(total.saturating_add(size))
     })
@@ -907,7 +926,7 @@ fn history_bytes(messages: &[LanguageModelRequestMessage]) -> Result<usize> {
 /// content. serde serialization of a plain string cannot fail; the fallback
 /// keeps the estimate conservative rather than panicking.
 fn string_json_len(text: &str) -> usize {
-    serde_json::to_string(text).map_or(text.len() + 2, |encoded| encoded.len())
+    json_byte_len(text).unwrap_or(text.len() + 2)
 }
 
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
@@ -1060,7 +1079,7 @@ mod tests {
         let request = request_with_messages(messages.clone());
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
         let cap = result_window_cap(budget);
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         assert_eq!(planned.shrink.windowed_results, 1);
         assert!(planned.shrink.original_bytes > planned.shrink.shrunk_bytes);
         assert!(
@@ -1083,32 +1102,30 @@ mod tests {
     }
 
     #[test]
-    fn pre_shrink_collapses_adjacent_repeats_with_counts() -> Result<()> {
-        let repeated_line = "progress: compiling the same module again";
-        let bulk: String = std::iter::repeat(repeated_line)
-            .take(100)
-            .map(|line| format!("{line}\n"))
-            .collect();
-        // Total under the window cap so only the RLE pass fires.
-        assert!(bulk.len() < MIN_RESULT_WINDOW_BYTES);
+    fn preserve_prefix_fast_path_skips_pre_shrink_when_unshrunk_fits() -> Result<()> {
+        // A 20 KiB tool result is over the per-result window cap, but the
+        // entire unshrunk history fits easily in an 80K-token budget (~136 KiB).
+        // When the provider preserves the request prefix, skipping pre-shrink
+        // keeps the conversation prefix byte-identical for KV-cache hits.
+        let medium = format!("HEAD-{}-TAIL", "x".repeat(20_000));
         let mut messages = vec![text_message(Role::System, "system")];
-        messages.push(tool_result_message_with_text("build", &bulk));
+        messages.push(text_message(Role::User, "request"));
+        messages.push(tool_use_message("read"));
+        messages.push(tool_result_message_with_text("read", &medium));
+        messages.push(text_message(Role::Assistant, "done"));
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
-        let request = request_with_messages(messages);
-        let planned = plan_compaction(&request, 80_000, None)?;
-        assert_eq!(planned.shrink.collapsed_runs, 1);
-        assert_eq!(planned.shrink.windowed_results, 0);
-        let text = request_text(single_plan_request(&planned));
-        assert!(text.contains("[preceding line repeated 99 more times]"));
-        assert_eq!(
-            text.matches(repeated_line).count(),
-            1,
-            "one kept line plus the count marker"
-        );
-        // Unique lines and sub-threshold runs are kept verbatim.
-        let (kept, runs, _) = collapse_repeated_lines("one\ntwo\n\n\nprogress\nprogress\n");
-        assert_eq!(runs, 0);
-        assert_eq!(kept, "one\ntwo\n\n\nprogress\nprogress\n");
+        let request = request_with_messages(messages.clone());
+
+        let preserved = plan_compaction(&request, 80_000, None, true)?;
+        assert_eq!(preserved.shrink.windowed_results, 0);
+        let single = single_plan_request(&preserved);
+        assert_eq!(single.messages, messages);
+
+        // Without prefix preservation, pre-shrink still windows the result
+        // and the fitting history stays a single pass.
+        let rebuilt = plan_compaction(&request, 80_000, None, false)?;
+        assert_eq!(rebuilt.shrink.windowed_results, 1);
+        assert!(matches!(rebuilt.plan, CompactionPlan::Single(_)));
         Ok(())
     }
 
@@ -1130,7 +1147,7 @@ mod tests {
         messages.push(tool_result_from("fail", "terminal", &bulk, true));
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         assert_eq!(
             planned.shrink.windowed_results, 3,
             "protected-tool, JSON, and error results are all windowed on the copy"
@@ -1172,6 +1189,7 @@ mod tests {
                 request,
                 80_000,
                 Some(((history_total_bytes(request)? as f64 / ratio).ceil()) as u64),
+                false,
             )?;
             match plan.plan {
                 CompactionPlan::Segments(segments) => Ok(segments.len()),
@@ -1227,7 +1245,7 @@ mod tests {
         let reported_tokens = ((history_total_bytes(&request)? as f64 / true_ratio).ceil()) as u64;
 
         let largest_segment_tokens = |last_input_tokens: Option<u64>| -> Result<f64> {
-            let planned = plan_compaction(&request, 80_000, last_input_tokens)?;
+            let planned = plan_compaction(&request, 80_000, last_input_tokens, false)?;
             let CompactionPlan::Segments(segments) = planned.plan else {
                 anyhow::bail!("expected a segmented plan");
             };
@@ -1264,13 +1282,12 @@ mod tests {
             messages.push(text_message(Role::Assistant, &"x".repeat(150_000)));
         }
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
-        let planned = plan_compaction(&request_with_messages(messages), 79_999, None)?;
+        let planned = plan_compaction(&request_with_messages(messages), 79_999, None, false)?;
         let CompactionPlan::Segments(segments) = planned.plan else {
             anyhow::bail!("expected the legacy two-half plan");
         };
         assert_eq!(segments.len(), 2);
         assert_eq!(planned.shrink.windowed_results, 0);
-        assert_eq!(planned.shrink.collapsed_runs, 0);
         for segment in &segments {
             let text = request_text(segment);
             assert!(!text.contains("compaction elided"));
@@ -1293,7 +1310,7 @@ mod tests {
             text_message(Role::Assistant, "result 3"),
             text_message(Role::User, COMPACTION_PROMPT),
         ];
-        let before = plan_compaction(&request_with_messages(messages.clone()), 0, None)?;
+        let before = plan_compaction(&request_with_messages(messages.clone()), 0, None, false)?;
         let Some(MessageContent::ToolResult(result)) = messages
             .get_mut(2)
             .and_then(|message| message.content.first_mut())
@@ -1301,7 +1318,7 @@ mod tests {
             anyhow::bail!("missing tool result fixture");
         };
         result.output = Some(serde_json::json!({"raw": "x".repeat(1_000_000)}));
-        let after = plan_compaction(&request_with_messages(messages), 0, None)?;
+        let after = plan_compaction(&request_with_messages(messages), 0, None, false)?;
         let segment_texts = |planned: &PlannedCompaction| match &planned.plan {
             CompactionPlan::Segments(segments) => Some(
                 segments
@@ -1328,9 +1345,9 @@ mod tests {
         }
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
-        let planned = plan_compaction(&request, 0, None)?;
+        let planned = plan_compaction(&request, 0, None, false)?;
         let CompactionPlan::Segments(segments) = planned.plan else {
-            anyhow::bail!("expected the ratified two-half plan");
+            anyhow::bail!("expected the legacy two-half plan");
         };
         assert_eq!(segments.len(), 2);
         // The byte-midpoint cut lands after the 2000-byte exchange.
@@ -1344,7 +1361,7 @@ mod tests {
             text_message(Role::Assistant, &"x".repeat(2000)),
             text_message(Role::User, COMPACTION_PROMPT),
         ];
-        let planned = plan_compaction(&request_with_messages(messages), 0, None)?;
+        let planned = plan_compaction(&request_with_messages(messages), 0, None, false)?;
         assert!(matches!(planned.plan, CompactionPlan::Single(_)));
 
         // A tool call and its result must never land in different segments.
@@ -1354,7 +1371,7 @@ mod tests {
             tool_result_message("earlier"),
             text_message(Role::User, COMPACTION_PROMPT),
         ];
-        let planned = plan_compaction(&request_with_messages(messages), 0, None)?;
+        let planned = plan_compaction(&request_with_messages(messages), 0, None, false)?;
         assert!(
             matches!(planned.plan, CompactionPlan::Single(_)),
             "cannot split one tool exchange"
@@ -1364,18 +1381,12 @@ mod tests {
 
     #[test]
     fn sub_cap_over_budget_history_plans_budget_fitting_segments() -> Result<()> {
-        // Forty paired 6KB tool exchanges: each result under the per-result
-        // window cap (so the deterministic shrink passes them through), but
-        // ~250KB total against the ~135KB budget — segmentation must engage
-        // and every segment must fit. The count-aware cap (C2, operator ruling
-        // 2026-10-18) windows this fleet: 40 results against a ~135KB budget
-        // give a per-result cap well under 6KB, so the fleet no longer rides
-        // through untouched — the fixed floor's unbounded aggregate is the
-        // exact failure this pinned. The pin's intent (every segment fits;
-        // fitting segments are never elided) survives; the through-untouched
-        // premise is superseded by the ratified count-aware cap.
+        // Eighty paired 6KB tool exchanges: even after the count-aware cap
+        // (C2) windows each result to the 2 KiB floor, the aggregate (~160KB+
+        // with tool-use overhead) still exceeds the ~135KB budget —
+        // segmentation must engage and every segment must fit.
         let mut messages = vec![text_message(Role::System, "system")];
-        for index in 0..40 {
+        for index in 0..80 {
             let id = format!("e{index}");
             messages.push(text_message(Role::User, &format!("request {index}")));
             messages.push(tool_use_message(&id));
@@ -1384,9 +1395,9 @@ mod tests {
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         assert_eq!(
-            planned.shrink.result_texts, 40,
+            planned.shrink.result_texts, 80,
             "every result text is examined"
         );
         assert!(
@@ -1410,8 +1421,9 @@ mod tests {
     #[test]
     fn oversized_tool_result_is_windowed_not_split() -> Result<()> {
         // One tool exchange larger than the whole budget: the deterministic
-        // shrink windows it, the call and its result stay together in one
-        // segment, and the stored history is never modified.
+        // shrink windows it down to a fitting history, so it summarizes in a
+        // single pass (keeping the call and its result together), and the
+        // stored history is never modified.
         let mut messages = vec![text_message(Role::System, "system")];
         messages.push(text_message(Role::User, "Keep authentication."));
         messages.push(tool_use_message("earlier"));
@@ -1423,13 +1435,10 @@ mod tests {
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         assert_eq!(planned.shrink.windowed_results, 1);
-        let CompactionPlan::Segments(segments) = &planned.plan else {
-            anyhow::bail!("expected the windowed history to plan as segments");
-        };
-        let first = segments.first().context("first segment")?;
-        let parts: Vec<_> = first.messages.iter().flat_map(|m| &m.content).collect();
+        let single = single_plan_request(&planned);
+        let parts: Vec<_> = single.messages.iter().flat_map(|m| &m.content).collect();
         assert!(
             parts.iter().any(
                 |p| matches!(p, MessageContent::ToolUse(call) if call.id.to_string() == "earlier")
@@ -1443,15 +1452,15 @@ mod tests {
             "the tool result stays with its call"
         );
         assert!(
-            request_text(first).contains("compaction elided"),
+            request_text(single).contains("compaction elided"),
             "the oversized result is windowed on the summarizer's copy"
         );
-        let bytes = history_bytes(segment_history_slice(first, 1))?;
+        assert!(request_text(single).contains("done"));
+        let bytes = history_bytes(&single.messages[1..single.messages.len() - 1])?;
         assert!(
             bytes <= budget,
-            "windowed segment ({bytes} bytes) must fit the budget ({budget} bytes)"
+            "windowed history ({bytes} bytes) must fit the budget ({budget} bytes)"
         );
-        assert!(request_text(segments.last().context("last segment")?).contains("done"));
         // The caller's request — the stored history — is untouched.
         assert!(
             request
@@ -1475,7 +1484,7 @@ mod tests {
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         assert_eq!(planned.shrink.windowed_results, 0);
         let plan_text = request_text(single_plan_request(&planned));
         assert!(plan_text.contains("compaction elided"));
@@ -1513,7 +1522,7 @@ mod tests {
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
-        let planned = plan_compaction(&request, 80_000, None)?;
+        let planned = plan_compaction(&request, 80_000, None, false)?;
         let CompactionPlan::Segments(segments) = planned.plan else {
             anyhow::bail!("expected a segmented plan");
         };
@@ -1536,19 +1545,25 @@ mod tests {
     }
 
     #[test]
-    fn merge_request_lists_summaries_in_chronological_order() {
-        let mut messages = vec![text_message(Role::System, "system")];
+    fn merge_request_lists_summaries_in_chronological_order_and_strips_agent_prompt() {
+        let mut messages = vec![text_message(Role::System, "huge agent system prompt")];
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
-        let base = request_with_messages(messages);
+        let mut base = request_with_messages(messages);
+        base.tool_choice = Some(language_model::LanguageModelToolChoice::None);
         let merged = merge_request(
-            base,
+            merge_request_shell(&base),
             &[
                 "First.".to_string(),
                 "Second.".to_string(),
                 "Third.".to_string(),
             ],
         );
+        assert!(merged.tools.is_empty());
+        assert_eq!(merged.tool_choice, None);
+        assert_eq!(merged.messages[0].role, Role::System);
+        assert_eq!(merged.messages[0].string_contents(), MERGE_SYSTEM_PROMPT);
         let text = request_text(&merged);
+        assert!(!text.contains("huge agent system prompt"));
         let first = text.find("Segment 1:\nFirst.").expect("first summary");
         let second = text.find("Segment 2:\nSecond.").expect("second summary");
         let third = text.find("Segment 3:\nThird.").expect("third summary");
@@ -1642,7 +1657,8 @@ mod tests {
             "the count-aware cap for 40 results must be under 6 KiB (budget/2/40 = {})",
             cap
         );
-        let (shrunk, stats) = pre_shrink(&request, 1, 41, budget);
+        let original_bytes = history_bytes(&request.messages[1..41])?;
+        let (shrunk, stats) = pre_shrink(&request, 1, 41, budget, original_bytes);
         assert_eq!(stats.result_texts, 40);
         assert_eq!(
             stats.windowed_results, 40,
@@ -1691,30 +1707,23 @@ mod tests {
 
     #[test]
     fn per_pass_byte_attribution_is_reported() -> Result<()> {
-        // The instrumentation claim: each pass's removed bytes are visible
-        // separately, so an inert pass is visible as a zero.
+        // The instrumentation claim: removed bytes are attributed to the
+        // windowing pass and the active per-result cap is surfaced.
         let large = format!("LARGE-{}-END", "x".repeat(200_000));
-        let repeated_line = "identical repeated line for the run-length pass";
-        let bulk: String = std::iter::repeat(repeated_line)
-            .take(50)
-            .map(|line| format!("{line}\n"))
-            .collect();
         let mut messages = vec![text_message(Role::System, "system")];
         messages.push(tool_result_message_with_text("bulk", &large));
-        messages.push(tool_result_message_with_text("run", &bulk));
+        messages.push(tool_result_message_with_text("small", "compact"));
         messages.push(text_message(Role::User, COMPACTION_PROMPT));
         let request = request_with_messages(messages);
         let budget = planned_budget(&request, FALLBACK_BYTES_PER_TOKEN)?;
-        let (_, stats) = pre_shrink(&request, 1, 3, budget);
+        let original_bytes = history_bytes(&request.messages[1..3])?;
+        let (_, stats) = pre_shrink(&request, 1, 3, budget, original_bytes);
         assert!(
             stats.windowed_bytes > 0,
             "the windowing pass's bytes are attributed"
         );
-        assert!(
-            stats.collapsed_bytes > 0,
-            "the run-length pass's bytes are attributed"
-        );
         assert_eq!(stats.result_texts, 2);
+        assert_eq!(stats.windowed_results, 1);
         assert_eq!(stats.result_cap_bytes, result_window_cap_for(budget, 2));
         Ok(())
     }
@@ -1808,7 +1817,8 @@ mod tests {
             request_messages.push(text_message(Role::User, COMPACTION_PROMPT));
             let request = request_with_messages(request_messages);
             for (cap_ix, (capacity, label)) in capacities.iter().enumerate() {
-                let planned = plan_compaction(&request, *capacity, None).expect("plan compaction");
+                let planned =
+                    plan_compaction(&request, *capacity, None, false).expect("plan compaction");
                 let (plan_kind, segments, calls) = match &planned.plan {
                     CompactionPlan::Single(_) => ("single", 1, 1),
                     CompactionPlan::Segments(segment_requests) => {
@@ -1817,13 +1827,12 @@ mod tests {
                     }
                 };
                 println!(
-                    "stage4-geometry id={id} cap={label}({capacity}) capped={capped} original_bytes={} shrunk_bytes={} reduction_pct={:.1} plan={plan_kind} segments={segments} calls={calls} windowed_results={} windowed_bytes={} collapsed_runs={}",
+                    "stage4-geometry id={id} cap={label}({capacity}) capped={capped} original_bytes={} shrunk_bytes={} reduction_pct={:.1} plan={plan_kind} segments={segments} calls={calls} windowed_results={} windowed_bytes={}",
                     planned.shrink.original_bytes,
                     planned.shrink.shrunk_bytes,
                     planned.shrink.reduction_pct(),
                     planned.shrink.windowed_results,
                     planned.shrink.windowed_bytes,
-                    planned.shrink.collapsed_runs,
                 );
                 reduction_by_cap[cap_ix].push(planned.shrink.reduction_pct());
                 calls_by_cap[cap_ix].push(calls as f64);
@@ -1831,7 +1840,9 @@ mod tests {
                     // Sensitivity re-plan forcing the 4.0 bytes/token ratio
                     // in-window (the prose-density upper trust edge).
                     let dense = (planned.shrink.original_bytes / 4) as u64;
-                    if let Ok(dense_planned) = plan_compaction(&request, *capacity, Some(dense)) {
+                    if let Ok(dense_planned) =
+                        plan_compaction(&request, *capacity, Some(dense), false)
+                    {
                         let dense_calls = match &dense_planned.plan {
                             CompactionPlan::Single(_) => 1,
                             CompactionPlan::Segments(s) => s.len() + 1,
@@ -2051,7 +2062,7 @@ mod tests {
             text_message(Role::User, COMPACTION_PROMPT),
         ];
         let request = request_with_messages(messages.clone());
-        let err = plan_compaction(&request, 80_000, None)
+        let err = plan_compaction(&request, 80_000, None, false)
             .err()
             .expect("un-fittable non-elidable segment must fail cleanly without spinning");
         assert!(
