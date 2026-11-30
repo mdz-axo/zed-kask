@@ -1,5 +1,5 @@
 //! Shared vertical split state and layout for Steer panels with a viewer above
-//! a director (`media_panel`, `nostr_panel`).
+//! a director (`media_panel`, `nostr_panel`, `kanban_panel`, `scenarios_panel`).
 
 use agent_ui::ConversationView;
 use gpui::{

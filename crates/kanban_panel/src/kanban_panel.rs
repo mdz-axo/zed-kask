@@ -42,8 +42,7 @@ use picker::{Picker, popover_menu::PickerPopoverMenu};
 use serde::Deserialize;
 use ui::{
     Button, CommonAnimationExt, ContextMenu, IconButton, IconName, IconSize, PopoverMenu,
-    PopoverMenuHandle, ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle,
-    ToggleButtonSimple, Tooltip, prelude::*,
+    PopoverMenuHandle, Tooltip, prelude::*,
 };
 use workspace::{
     Workspace,
@@ -287,14 +286,6 @@ pub enum TaskActionKind {
     ConfirmDeleteTask(String),
     /// Confirmation dialog for deleting a board.
     ConfirmDeleteBoard,
-}
-
-/// The panel's active mode: Browse (board view) or Steer (a cross-domain
-/// curator conversation framed around kanban coordination).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelMode {
-    Browse,
-    Steer,
 }
 
 actions!(
@@ -704,11 +695,9 @@ pub struct KanbanPanel {
     /// The board id a create/import gesture minted — opened as soon as the
     /// next board-list read contains it (reference model R7).
     pending_select_board: Option<String>,
-    /// The active panel mode (Browse or Steer).
-    mode: PanelMode,
     /// The Steer-mode surface: owns the cross-domain curator ConversationView
-    /// lifecycle (construction + invalidation). Empty until the operator
-    /// first selects Steer.
+    /// lifecycle (construction + invalidation). Always visible in the lower
+    /// split pane alongside the live board above.
     steer: SteerSurface,
     /// Project entity (needed for ConversationView construction).
     project: Option<Entity<project::Project>>,
@@ -719,6 +708,8 @@ pub struct KanbanPanel {
     /// The "Open Thread" picker — resumes a database thread in this panel's
     /// Steer surface.
     thread_picker: Entity<hkask_steer::ThreadPicker>,
+    /// The steer pane's share of the panel height (bottom of the split).
+    split: hkask_steer::VerticalSplitState,
     /// Subscriptions.
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -770,12 +761,12 @@ impl KanbanPanel {
                 board_picker: None,
                 board_picker_handle: PopoverMenuHandle::default(),
                 pending_select_board: None,
-                mode: PanelMode::Browse,
                 steer: SteerSurface::new(),
                 project: Some(project),
                 fs: Some(fs),
                 workspace_handle: Some(workspace_handle),
                 thread_picker,
+                split: hkask_steer::VerticalSplitState::default(),
                 _subscriptions: Vec::new(),
             };
             this.fetch_boards(cx);
@@ -1091,15 +1082,6 @@ impl KanbanPanel {
     }
 
     // ── Steer mode ─────────────────────────────────────────────────────────
-
-    /// Switch the panel mode (Browse or Steer).
-    fn set_mode(&mut self, mode: PanelMode, cx: &mut Context<Self>) {
-        if self.mode == mode {
-            return;
-        }
-        self.mode = mode;
-        cx.notify();
-    }
 
     /// Lazily construct the cross-domain ConversationView for Steer mode. The
     /// curator can create tasks, spawn subagents, move tasks, and compose work
@@ -1691,115 +1673,54 @@ impl Render for KanbanPanel {
             }
         }
 
-        // Lazily initialize the Steer mode conversation when the operator
-        // switches to Steer (ConversationView::new needs a Window).
-        if self.mode == PanelMode::Steer && self.steer.conversation().is_none() {
+        // Ensure the Steer conversation is built so the lower director pane
+        // is always live alongside the board above.
+        if self.steer.conversation().is_none() {
             self.ensure_steer_conversation(window, cx);
         }
 
-        let mode = self.mode;
-
-        v_flex()
+        let upper_board = v_flex()
             .size_full()
+            .min_h_0()
             .bg(cx.theme().colors().editor_background)
             .child(
                 v_flex()
                     .gap_3()
                     .pt_4()
                     .px_4()
-                    .child(
-                        // The board-name headline is gone (operator
-                        // decision 2026-09-18): the widget's header
-                        // already names the open board at the point
-                        // of use, and the tab carries
-                        // `Kanban — {name}` — a panel headline only
-                        // repeated the name. The mode controls stay
-                        // right-aligned in the top bar.
-                        h_flex().w_full().justify_end().child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    // Mode toggle: Browse / Steer — uses
-                                    // `ToggleButtonGroup` for consistency (the
-                                    // prior hand-rolled
-                                    // `div().cursor_pointer()` toggle had no
-                                    // measurement and could collide at narrow
-                                    // widths).
-                                    div().child(
-                                        ToggleButtonGroup::single_row(
-                                            "kanban-mode-buttons",
-                                            [
-                                                ToggleButtonSimple::new(
-                                                    "Browse",
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        this.set_mode(PanelMode::Browse, cx);
-                                                    }),
-                                                ),
-                                                ToggleButtonSimple::new(
-                                                    "Steer",
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        this.set_mode(PanelMode::Steer, cx);
-                                                    }),
-                                                ),
-                                            ],
-                                        )
-                                        .style(ToggleButtonGroupStyle::Outlined)
-                                        .size(ToggleButtonGroupSize::Custom(rems_from_px(30.0_f32)))
-                                        .label_size(LabelSize::Default)
-                                        .auto_width()
-                                        .selected_index(match mode {
-                                            PanelMode::Browse => 0,
-                                            PanelMode::Steer => 1,
-                                        })
-                                        .into_any_element(),
-                                    ),
-                                )
-                                .when(mode == PanelMode::Browse, |this| {
-                                    this.child(self.render_toolbar(window, cx))
-                                }),
-                        ),
-                    )
-                    .when(mode == PanelMode::Browse, |this| {
-                        this.when_some(self.render_error(), |this, error| this.child(error))
-                            .when_some(self.render_action_form(cx), |this, form| this.child(form))
-                            .when_some(self.render_task_actions(cx), |this, actions| {
-                                this.child(actions)
-                            })
+                    .child(self.render_toolbar(window, cx))
+                    .when_some(self.render_error(), |this, error| this.child(error))
+                    .when_some(self.render_action_form(cx), |this, form| this.child(form))
+                    .when_some(self.render_task_actions(cx), |this, actions| {
+                        this.child(actions)
                     }),
             )
-            .child(v_flex().px_4().size_full().overflow_y_hidden().map(|this| {
-                if mode == PanelMode::Steer {
-                    if let Some(conversation) = self.steer.conversation() {
-                        this.child(
-                            v_flex()
-                                .size_full()
-                                // The Open Thread affordance sits above the
-                                // conversation so the operator can resume a
-                                // previous steer session at any time.
-                                .child(
-                                    h_flex()
-                                        .px_2()
-                                        .py_1()
-                                        .border_b_1()
-                                        .border_color(cx.theme().colors().border_variant)
-                                        .child(self.thread_picker.clone()),
-                                )
-                                .child(conversation.clone()),
-                        )
-                        .into_any_element()
-                    } else {
-                        this.child(Label::new("Initializing Steer mode…").color(Color::Muted))
-                            .into_any_element()
-                    }
-                } else if self.fetching && self.kanban_widget.is_none() {
-                    this.child(self.render_loading()).into_any_element()
-                } else if let Some(widget) = &self.kanban_widget {
-                    this.child(widget.clone()).into_any_element()
-                } else {
-                    this.child(self.render_empty_state()).into_any_element()
-                }
-            }))
+            .child(
+                v_flex()
+                    .px_4()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_hidden()
+                    .map(|this| {
+                        if self.fetching && self.kanban_widget.is_none() {
+                            this.child(self.render_loading()).into_any_element()
+                        } else if let Some(widget) = &self.kanban_widget {
+                            this.child(widget.clone()).into_any_element()
+                        } else {
+                            this.child(self.render_empty_state()).into_any_element()
+                        }
+                    }),
+            );
+
+        hkask_steer::render_vertical_split(
+            "kanban-panel",
+            self.split.bottom_fraction(),
+            upper_board,
+            self.thread_picker.clone(),
+            self.steer.conversation().cloned(),
+            |this| &mut this.split,
+            cx,
+        )
     }
 }
 

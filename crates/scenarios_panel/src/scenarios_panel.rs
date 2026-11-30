@@ -24,6 +24,7 @@ use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString,
     Task, WeakEntity, Window, actions,
 };
+use gpui_util::ResultExt;
 use hkask_graph_widget::block::EvidenceKind;
 use hkask_graph_widget::{EvidenceCommitItem, GraphWidget};
 use hkask_ipc_wire::kanban_wire::KANBAN_SERVER_NAME;
@@ -72,12 +73,6 @@ const KANBAN_TASK_LIST_TOOL: &str = "kanban_task_list";
 const KANBAN_TASK_CREATE_TOOL: &str = "kanban_task_create";
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelMode {
-    Browse,
-    Steer,
-}
 
 actions!(
     scenarios_panel,
@@ -213,7 +208,6 @@ pub struct ScenariosPanel {
     fetch_error: Option<SharedString>,
     mutation_error: Option<SharedString>,
     status_notice: Option<SharedString>,
-    mode: PanelMode,
     pub(crate) active_view: ScenarioViewKind,
     pub(crate) selected_event_id: Option<String>,
     pub(crate) graph_widget: Option<Entity<GraphWidget>>,
@@ -223,6 +217,8 @@ pub struct ScenariosPanel {
     charter_expanded: bool,
     project_picker_handle: PopoverMenuHandle<Picker<ProjectPickerDelegate>>,
     steer: SteerSurface,
+    thread_picker: Entity<hkask_steer::ThreadPicker>,
+    split: hkask_steer::VerticalSplitState,
     project: Option<Entity<project::Project>>,
     fs: Option<Arc<dyn fs::Fs>>,
     workspace_handle: Option<WeakEntity<Workspace>>,
@@ -241,6 +237,17 @@ impl ScenariosPanel {
         let workspace_handle = workspace.weak_handle();
 
         cx.new(|cx| {
+            let panel_handle: WeakEntity<ScenariosPanel> = cx.weak_entity();
+            let thread_picker = cx.new(|cx| {
+                hkask_steer::ThreadPicker::new(
+                    Rc::new(move |session_id, window, cx: &mut App| {
+                        panel_handle
+                            .update(cx, |panel, cx| panel.open_thread(session_id, window, cx))
+                            .log_err();
+                    }),
+                    cx,
+                )
+            });
             let refresh_task = cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(REFRESH_INTERVAL).await;
@@ -263,7 +270,6 @@ impl ScenariosPanel {
                 fetch_error: None,
                 mutation_error: None,
                 status_notice: None,
-                mode: PanelMode::Browse,
                 active_view: ScenarioViewKind::EventTree,
                 selected_event_id: None,
                 graph_widget: None,
@@ -273,6 +279,8 @@ impl ScenariosPanel {
                 charter_expanded: true,
                 project_picker_handle: PopoverMenuHandle::default(),
                 steer: SteerSurface::new(),
+                thread_picker,
+                split: hkask_steer::VerticalSplitState::default(),
                 project: Some(project),
                 fs: Some(fs),
                 workspace_handle: Some(workspace_handle),
@@ -284,8 +292,24 @@ impl ScenariosPanel {
         })
     }
 
-    pub(crate) fn open_steer_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mode = PanelMode::Steer;
+    pub(crate) fn prompt_in_steer(
+        &mut self,
+        prompt: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_steer_conversation(window, cx);
+        self.steer.insert_prompt(prompt, window, cx);
+        cx.notify();
+    }
+
+    fn open_thread(
+        &mut self,
+        session_id: agent_client_protocol::v2::schema::SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.steer.stage_resume(session_id);
         self.ensure_steer_conversation(window, cx);
         cx.notify();
     }
@@ -2009,31 +2033,6 @@ impl ScenariosPanel {
         .render(window, cx)
         .into_any_element();
 
-        let mode_toggle = ToggleButtonGroup::single_row(
-            "scenarios-mode-toggle",
-            [
-                ToggleButtonSimple::new(
-                    "Browse",
-                    cx.listener(|this, _, _, cx| {
-                        this.mode = PanelMode::Browse;
-                        cx.notify();
-                    }),
-                ),
-                ToggleButtonSimple::new(
-                    "Steer",
-                    cx.listener(|this, _, window, cx| {
-                        this.open_steer_mode(window, cx);
-                    }),
-                ),
-            ],
-        )
-        .selected_index(match self.mode {
-            PanelMode::Browse => 0,
-            PanelMode::Steer => 1,
-        })
-        .size(ToggleButtonGroupSize::Custom(rems_from_px(26.0_f32)))
-        .style(ToggleButtonGroupStyle::Outlined);
-
         let view_toggle = ToggleButtonGroup::single_row(
             "scenarios-view-toggle",
             [
@@ -2093,13 +2092,7 @@ impl ScenariosPanel {
             .border_b_1()
             .border_color(border)
             .flex_wrap()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(picker_menu)
-                    .child(mode_toggle)
-                    .when(self.mode == PanelMode::Browse, |row| row.child(view_toggle)),
-            )
+            .child(h_flex().gap_2().child(picker_menu).child(view_toggle))
             .child(
                 h_flex()
                     .gap_2()
@@ -2275,7 +2268,11 @@ impl ScenariosPanel {
                         Button::new("tree-launch-steer", "Launch Brainstorm & Extract in Steer")
                             .style(ButtonStyle::Subtle)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_steer_mode(window, cx);
+                                this.prompt_in_steer(
+                                    "Run scenario_brainstorm for the active project and propose candidate events with deadlines and dependencies.",
+                                    window,
+                                    cx,
+                                );
                             })),
                     ),
             )
@@ -2293,7 +2290,7 @@ impl Focusable for ScenariosPanel {
 
 impl Render for ScenariosPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.mode == PanelMode::Steer && self.steer.conversation().is_none() {
+        if self.steer.conversation().is_none() {
             self.ensure_steer_conversation(window, cx);
         }
 
@@ -2312,81 +2309,68 @@ impl Render for ScenariosPanel {
             .as_ref()
             .map(|form| render_active_form(form, self.submitting, cx));
 
-        let body: AnyElement = match self.mode {
-            PanelMode::Steer => {
-                if let Some(conversation) = self.steer.conversation() {
-                    div()
-                        .size_full()
-                        .child(conversation.clone())
-                        .into_any_element()
-                } else {
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Label::new("Steer conversation unavailable.").color(Color::Muted))
-                        .into_any_element()
+        let body: AnyElement = match &self.detail {
+            None => v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_4()
+                .child(
+                    Label::new(if self.projects.is_empty() {
+                        "No scenario projects yet. Create one above or start in the Steer pane below."
+                    } else {
+                        "Loading scenario project…"
+                    })
+                    .color(Color::Muted),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("empty-new-project", "+ New Project")
+                                .style(ButtonStyle::Filled)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_create_project_form(window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("empty-start-steer", "Start Scenario in Steer")
+                                .style(ButtonStyle::Subtle)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.prompt_in_steer(
+                                        "Start a new scenario-planning project: triage my focal question and run the 7-turn framing conversation.",
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        ),
+                )
+                .into_any_element(),
+            Some(detail) => {
+                let detail_clone = detail.clone();
+                let drifts = self.drifts.clone();
+                let selected_event = self.selected_event_id.clone();
+                match self.active_view {
+                    ScenarioViewKind::Kanban => kanban_view::render_kanban_view(
+                        &detail_clone,
+                        &drifts,
+                        selected_event.as_deref(),
+                        cx,
+                    ),
+                    ScenarioViewKind::EventTree => self.render_event_tree_view(cx),
+                    ScenarioViewKind::Timeline => timeline_view::render_timeline_view(
+                        &detail_clone,
+                        selected_event.as_deref(),
+                        cx,
+                    ),
                 }
             }
-            PanelMode::Browse => match &self.detail {
-                None => v_flex()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .p_4()
-                    .child(
-                        Label::new(if self.projects.is_empty() {
-                            "No scenario projects yet. Start one in Steer mode."
-                        } else {
-                            "Loading scenario project…"
-                        })
-                        .color(Color::Muted),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("empty-new-project", "+ New Project")
-                                    .style(ButtonStyle::Filled)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_create_project_form(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("empty-start-steer", "Start Scenario in Steer")
-                                    .style(ButtonStyle::Subtle)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_steer_mode(window, cx);
-                                    })),
-                            ),
-                    )
-                    .into_any_element(),
-                Some(detail) => {
-                    let detail_clone = detail.clone();
-                    let drifts = self.drifts.clone();
-                    let selected_event = self.selected_event_id.clone();
-                    match self.active_view {
-                        ScenarioViewKind::Kanban => kanban_view::render_kanban_view(
-                            &detail_clone,
-                            &drifts,
-                            selected_event.as_deref(),
-                            cx,
-                        ),
-                        ScenarioViewKind::EventTree => self.render_event_tree_view(cx),
-                        ScenarioViewKind::Timeline => timeline_view::render_timeline_view(
-                            &detail_clone,
-                            selected_event.as_deref(),
-                            cx,
-                        ),
-                    }
-                }
-            },
         };
 
-        v_flex()
+        let upper_workbench = v_flex()
             .size_full()
+            .min_h_0()
             .track_focus(&self.focus_handle)
             .child(header)
             .when_some(charter, |v, c| v.child(c))
@@ -2417,7 +2401,17 @@ impl Render for ScenariosPanel {
                 )
             })
             .when_some(form_view, |v, form| v.child(form))
-            .child(div().flex_1().min_h_0().overflow_hidden().child(body))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(body));
+
+        hkask_steer::render_vertical_split(
+            "scenarios-panel",
+            self.split.bottom_fraction(),
+            upper_workbench,
+            self.thread_picker.clone(),
+            self.steer.conversation().cloned(),
+            |this| &mut this.split,
+            cx,
+        )
     }
 }
 

@@ -143,7 +143,11 @@ pub(crate) fn render_kanban_view(
                                         Button::new("kanban-launch-steer", "Brainstorm in Steer")
                                             .style(ButtonStyle::Subtle)
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_steer_mode(window, cx);
+                                                this.prompt_in_steer(
+                                                    "Run scenario_brainstorm for the active project and propose candidate events with deadlines and dependencies.",
+                                                    window,
+                                                    cx,
+                                                );
                                             })),
                                     ),
                             )
