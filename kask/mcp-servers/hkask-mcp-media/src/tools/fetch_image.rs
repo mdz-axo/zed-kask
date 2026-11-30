@@ -574,4 +574,35 @@ mod tests {
             png_bytes()
         );
     }
+
+    #[tokio::test]
+    async fn media_fetch_image_public_seam_refuses_blank_url_and_returns_envelope() {
+        let _lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
+        let artifacts = tempfile::tempdir().expect("artifacts dir");
+        let _env = ArtifactsEnvGuard::set(artifacts.path());
+        let server = crate::tools::gallery::tests::research_server();
+
+        let blank = server
+            .media_fetch_image(Parameters(MediaFetchImageRequest {
+                url: "   ".to_string(),
+            }))
+            .await
+            .expect_err("blank url must be refused");
+        assert_eq!(blank.kind, hkask_types::McpErrorKind::InvalidArgument);
+
+        let image = ServedImage::start("image/png", png_bytes());
+        let url = image.url("seam.png");
+        let raw = server
+            .media_fetch_image(Parameters(MediaFetchImageRequest {
+                url: format!("  {url}  "),
+            }))
+            .await
+            .expect("public seam fetch succeeds");
+        let envelope: serde_json::Value = serde_json::from_str(&raw).expect("valid json envelope");
+        let body = envelope.get("content").unwrap_or(&envelope);
+        assert_eq!(body["url"], url);
+        assert_eq!(body["content_type"], "image/png");
+        assert_eq!(body["cached"], false);
+        assert_eq!(body["bytes"], png_bytes().len() as u64);
+    }
 }
