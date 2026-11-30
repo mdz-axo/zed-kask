@@ -395,10 +395,17 @@ mod tests {
             init(app_state.client.clone(), app_state.user_store.clone(), cx);
         });
 
-        // Create an editor in a window so observe_new registers it.
+        // Create an editor with a project in a window so observe_new registers it.
+        let project = project::Project::test(app_state.fs.clone(), [], cx).await;
         let editor = cx.add_window(|window, cx| {
             let buffer = cx.new(|_cx| MultiBuffer::new(language::Capability::ReadWrite));
-            Editor::new(editor::EditorMode::full(), buffer, None, window, cx)
+            Editor::new(
+                editor::EditorMode::full(),
+                buffer,
+                Some(project),
+                window,
+                cx,
+            )
         });
 
         editor
