@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 version: "2.14.0"
 status: "Active"
 domain: "Cross-cutting"
@@ -10,7 +10,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 # zed-kask Documentation
 
-> **zed-kask** is a minimal-divergence fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process. The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 11 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
+> **zed-kask** is a **minimal-cost divergence** fork of the [Zed editor](https://zed.dev) with the hKask agent platform compiled in-process: it minimizes ongoing upstream-merge, maintenance, and cognitive cost while keeping `kask/` additive and registering every Zed-side seam or elimination in [`DIVERGENCE.md`](../../DIVERGENCE.md). The agent runtime, skills, Regulation nervous system, and sovereign memory run inside the editor as native surfaces; 11 managed MCP servers are launched as child processes over stdio by the governed `McpRuntime` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
 
 **Canonical reference:** [`architecture/zed-host-architecture-plan.md`](architecture/zed-host-architecture-plan.md) describes the composition root and current crate inventory. The authoritative integration surface is [`DIVERGENCE.md`](../../DIVERGENCE.md), which lists current and retired numbered seams (retired numbers are never reused).
 
@@ -18,7 +18,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-11-28):** 71 Markdown documents, one live YAML inventory, and 10 reference PDFs under `fish-papers/`, 82 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number) — under the formal **fewer-than-85** cap (working target 75; cap and target history: operator rulings 2026-09-30 and 2026-10-07, [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) §3; the target is condensation direction, not a gate). `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
+**Corpus size (measured 2026-11-30):** 73 tracked Markdown documents, one live YAML inventory, and 10 reference PDFs under `fish-papers/`, 84 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number) — under the formal **fewer-than-85** cap (working target 75; cap and target history: operator rulings 2026-09-30 and 2026-10-07, [`DOCUMENTATION_STANDARDS.md`](architecture/DOCUMENTATION_STANDARDS.md) §3; the target is condensation direction, not a gate). `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
 
@@ -105,7 +105,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 - [x] Internal links target retained documents — zero broken relative links across all 71 Markdown files.
 - [x] Diagram metadata has unique-ID/location registry parity (76 records, tree-verified 2026-11-28).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 @sym mismatches`, 2026-11-28).
-- [x] Document count is 82 in the working tree (measured 2026-11-28: 71 Markdown, 1 live `principle-constraints.yaml`, and 10 reference PDFs under `fish-papers/`), under the fewer-than-85 cap (working target 75).
+- [x] Document count is 84 in the tracked tree (measured 2026-11-30: 73 Markdown, 1 live `principle-constraints.yaml`, and 10 reference PDFs under `fish-papers/`), under the fewer-than-85 cap (working target 75).
 
 ## See also
 

@@ -28,7 +28,7 @@ A skill **is** a `SKILL.md` file — the upstream Zed model. The body contains t
 
 ## Divergence & Upstream Seam
 
-`zed-kask` is a minimal-divergence fork of Zed. **`DIVERGENCE.md`** (repo root) is the authoritative map of every upstream edit — the D1–D32 seams. Everything under `kask/` is ours (additive; upstream never touches → near-zero merge conflict). Everything else tracks upstream; the only divergences are the D-seams + the `[workspace.members]` / `[workspace.dependencies]` arrays in the root `Cargo.toml`.
+`zed-kask` is a **minimal-cost divergence** fork of Zed: it minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count. **`DIVERGENCE.md`** (repo root) is the authoritative map of every upstream edit and operator-approved Zed-side elimination — the numbered D-seams. Everything under `kask/` is ours (additive; upstream never touches → near-zero merge conflict). Outside `kask/`, the only divergences are the registered D-seams + the `[workspace.members]` / `[workspace.dependencies]` arrays in the root `Cargo.toml`.
 
 - Before touching `crates/` (upstream), consult `DIVERGENCE.md` for the relevant seam and its pinning tests.
 - **Governing invariant (§13.1):** hKask crates NEVER depend on zed-kask crates; zed-kask depends on hKask. The sole bidirectional seam is `kask_bridge` (D8). Enforced by `kask/scripts/check-hkask-no-zed-deps.sh`.

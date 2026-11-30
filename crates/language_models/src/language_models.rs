@@ -6,7 +6,6 @@ use collections::{HashMap, HashSet};
 use credentials_provider::CredentialsProvider;
 use gpui::{App, Context, Entity};
 use language_model::{LanguageModelProviderId, LanguageModelRegistry};
-use provider::deepseek::DeepSeekLanguageModelProvider;
 
 pub mod extension;
 pub mod provider;
@@ -16,23 +15,17 @@ pub use crate::extension::init_proxy as init_extension_proxy;
 
 use crate::provider::anthropic::AnthropicLanguageModelProvider;
 use crate::provider::anthropic_compatible::AnthropicCompatibleLanguageModelProvider;
-use crate::provider::bedrock::BedrockLanguageModelProvider;
 use crate::provider::cloud::CloudLanguageModelProvider;
 use crate::provider::google::GoogleLanguageModelProvider;
 use crate::provider::llama_cpp::LlamaCppLanguageModelProvider;
 use crate::provider::lmstudio::LmStudioLanguageModelProvider;
 pub use crate::provider::local_context::default_llama_serve_fit_ctx;
-pub use crate::provider::mistral::MistralLanguageModelProvider;
 use crate::provider::ollama::OllamaLanguageModelProvider;
 use crate::provider::open_ai::OpenAiLanguageModelProvider;
 use crate::provider::open_ai_compatible::OpenAiCompatibleLanguageModelProvider;
 use crate::provider::open_router::OpenRouterLanguageModelProvider;
-use crate::provider::openai_subscribed::OpenAiSubscribedProvider;
-use crate::provider::opencode::OpenCodeLanguageModelProvider;
 use crate::provider::runpod::RunpodLanguageModelProvider;
 use crate::provider::vercel_ai_gateway::VercelAiGatewayLanguageModelProvider;
-use crate::provider::x_ai::XAiLanguageModelProvider;
-use crate::provider::x_ai_subscribed::XAiSubscribedProvider;
 pub use crate::settings::*;
 
 pub fn init(user_store: Entity<UserStore>, client: Arc<Client>, cx: &mut App) {
@@ -304,14 +297,6 @@ fn register_language_model_providers(
         cx,
     );
     registry.register_provider(
-        Arc::new(DeepSeekLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
         Arc::new(RunpodLanguageModelProvider::new(
             client.http_client(),
             credentials_provider.clone(),
@@ -321,22 +306,6 @@ fn register_language_model_providers(
     );
     registry.register_provider(
         Arc::new(GoogleLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        MistralLanguageModelProvider::global(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        ),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(BedrockLanguageModelProvider::new(
             client.http_client(),
             credentials_provider.clone(),
             cx,
@@ -354,44 +323,13 @@ fn register_language_model_providers(
     registry.register_provider(
         Arc::new(VercelAiGatewayLanguageModelProvider::new(
             client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(XAiLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(XAiSubscribedProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    registry.register_provider(
-        Arc::new(OpenCodeLanguageModelProvider::new(
-            client.http_client(),
-            credentials_provider.clone(),
-            cx,
-        )),
-        cx,
-    );
-    // zed-kask: D117 — copilot_chat provider removed.
-    registry.register_provider(
-        Arc::new(OpenAiSubscribedProvider::new(
-            client.http_client(),
             credentials_provider,
             cx,
         )),
         cx,
     );
+    // zed-kask: D117/D118/D119 — unused proprietary/subscription providers removed
+    // (copilot_chat, bedrock, mistral, deepseek, opencode, x_ai, x_ai_subscribed, openai_subscribed).
 }
 
 #[cfg(test)]
@@ -430,8 +368,6 @@ mod tests {
         for wire in [
             round_trip::<open_ai::ToolDefinition>(&function),
             round_trip::<open_router::ToolDefinition>(&function),
-            round_trip::<deepseek::ToolDefinition>(&function),
-            round_trip::<mistral::ToolDefinition>(&function),
             round_trip::<llama_cpp::ToolDefinition>(&function),
             round_trip::<lmstudio::ToolDefinition>(&function),
             round_trip::<ollama::OllamaTool>(&function),
@@ -693,13 +629,13 @@ mod tests {
             .expect("RunPod must be registered as a dedicated provider");
         assert_eq!(runpod.id().0.as_ref(), "runpod");
 
-        // Control: DeepSeek is the dedicated-provider pattern D29 mirrors.
+        // Control: OpenRouter is a dedicated provider registered without settings.
         assert!(
             registry
                 .read(cx)
-                .provider(&LanguageModelProviderId::from("deepseek".to_string()))
+                .provider(&LanguageModelProviderId::from("openrouter".to_string()))
                 .is_some(),
-            "DeepSeek (the dedicated-provider pattern RunPod mirrors) must also be registered"
+            "OpenRouter (a dedicated-provider control) must also be registered"
         );
     }
 }

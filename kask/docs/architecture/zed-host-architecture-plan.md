@@ -1,26 +1,26 @@
 ---
-title: "zed-kask — Minimal-Divergence Fork Architecture & Migration Plan"
+title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-11-28
+last_updated: 2026-11-30
 version: "0.47.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [composition, trust, lifecycle]
 ---
 
-# zed-kask — Minimal-Divergence Fork Architecture & Migration Plan
+# zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan
 
 > **One-line frame:** `zed-kask` is a fork of Zed that tracks `upstream` and carries a named, test-pinned divergence surface. Zed-side files are not assumed byte-identical: `DIVERGENCE.md` records the current numbered seams and their retired gaps, while hKask libraries live under `kask/`, the editor owns the process-global Regulation/runtime graph, and 11 MCP servers run as governed child processes. The Agent panel, three cross-domain Steer panels (`kanban_panel`, `media_panel`, `nostr_panel`), and inline widgets are the live surfaces.
 
 ## Table of contents
 
 - [§0 — Fork Location & Upstream-Sync Strategy](#0-fork-location--upstream-sync-strategy-load-bearing)
-- [§1 — The Enhanced Prompt (minimal-divergence fork)](#1-the-enhanced-prompt-minimal-divergence-fork)
+- [§1 — The Enhanced Prompt (minimal-cost divergence fork)](#1-the-enhanced-prompt-minimal-cost-divergence-fork)
 - [§2 — The Essentialist Split](#2-the-essentialist-split-what-zed-kask-owns-vs-what-hkask-keeps)
-  - [§2.1 — zed-kask owns (generic)](#21-zed-kask-owns-generic--inherited-from-upstream-not-modified-except-integration-seams)
+  - [§2.1 — zed-kask owns (generic)](#21-zed-kask-owns-generic--inherited-from-upstream-not-modified-except-integration-seams-and-approved-eliminations)
   - [§2.2 — hKask keeps (unique: curator + sovereignty + tools)](#22-hkask-keeps-unique-curator--sovereignty--tools--compiled-into-zed-kask)
   - [§2.3 — MCP load set (11 on disk)](#23-mcp-load-set-11-on-disk)
-- [§3 — The Minimal Divergence Map (current numbered D-seams)](#3-the-minimal-divergence-map-exact-zed-kask-touch-points)
+- [§3 — The Divergence Map (current numbered D-seams)](#3-the-divergence-map-exact-zed-kask-touch-points)
 - [§4 — (removed)](#4-removed)
 - [§5 — (removed)](#5-removed)
 - [§6 — Migration Status](#6-migration-status)
@@ -47,13 +47,13 @@ mds_categories: [composition, trust, lifecycle]
 ## 0. Fork Location & Upstream-Sync Strategy (load-bearing)
 
 - **Fork:** `Clones/zed-kask` — `origin` = `github.com/mdz-axo/zed-kask.git`, `upstream` = `github.com/zed/zed.git`, on `main`, currently **in sync** with upstream.
-- **Divergence policy:** keep `main` a near-clone of `upstream/main`. All hKask integration is isolated to a **small, named set of crates/files** (§3) so `git fetch upstream && git merge upstream/main` stays low-conflict. No scattered edits across Zed's tree.
+- **Divergence policy (minimal-cost divergence):** minimize ongoing upstream-merge, maintenance, and cognitive cost — not raw edit count. All hKask integration is isolated to a **named, test-pinned set of D-seams** (§3) and additive `kask/` crates so `git fetch upstream && git merge upstream/main` stays low-conflict. No scattered invasive edits across high-churn Zed files. Where an unused upstream subsystem has low coupling and removing it lowers build, runtime, audit, or rebase cost compared to carrying it or patching around it (e.g., D90, D114, D116, D117), an operator-approved deletion seam is preferred over a brittle workaround.
 - **hKask wiring (FULL MERGE — §14):** hKask's keep-crates, MCP servers, template registry, scripts, and docs live **inside the zed-kask repo** under `kask/` (`kask/crates/hkask-*`, `kask/mcp-servers/hkask-mcp-*`, `kask/registry/`, `kask/scripts/`, `kask/docs/`); executable skill specifications live at the repo root under `.agents/skills/`. The `mdz-axo/hKask` repo is **archived** (read-only reference). zed-kask is the single source of truth — one clone, one build, one CI. (Replaces the prior path-dep/submodule approach, which dissolved once hKask could no longer run standalone.)
-- **Sync cadence (ongoing, Phase 7):** rebase/merge `upstream/main` regularly; resolve conflicts only in the divergent crates; run the hKask integration tests after each sync. The whole point of the fork is to _inherit Zed's improvements for free_ — divergence is the cost, so minimize it.[^fowler-strangler]
+- **Sync cadence (ongoing, Phase 7):** rebase/merge `upstream/main` regularly; resolve conflicts only in the divergent crates (and re-delete approved deletion seams); run the hKask integration tests after each sync. The whole point of the fork is to _inherit Zed's improvements at minimal ongoing cost_ — evaluate every seam and deletion by its recurring maintenance cost, not raw diff size.[^fowler-strangler]
 
 ---
 
-## 1. The Enhanced Prompt (minimal-divergence fork)
+## 1. The Enhanced Prompt (minimal-cost divergence fork)
 
 > Fork Zed into **`zed-kask`** (`Clones/zed-kask`), tracking `upstream` and diverging only in three areas.[^conway] hKask is trimmed to the Curator + sovereignty + tools, compiled into zed-kask under the `kask/` namespace. No backward compatibility.
 >
@@ -62,16 +62,16 @@ mds_categories: [composition, trust, lifecycle]
 > 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@main`, sink at `crates/zed/src/main.rs:1150-1164@main`). ACP is optional (only for external-agent interop).
 > 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 11 on-disk MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
 > 5. **Thread → memory:** zed-kask threads parsed into per-user / Curator memory (D6).
-> 6. **Remove everything redundant from hKask:** the former inference router, daemon, ACP seam, standalone MCP launcher, REPL, chat service, Matrix transport, communication MCP, and backward-compatibility shims. **Nothing is removed from zed-kask** — it tracks upstream.
+> 6. **Remove everything redundant from hKask and unused low-coupling subsystems from zed-kask:** the former hKask inference router, daemon, ACP seam, standalone MCP launcher, REPL, chat service, Matrix transport, communication MCP, and backward-compatibility shims are removed. On the Zed side, unused subsystems whose deletion lowers ongoing merge, build, or audit cost (such as collab/LiveKit under D90, `repl`/`journal` under D114, `ai_onboarding`/`feedback` under D116, and `copilot*`/`codestral` under D117) are removed by explicit operator ruling and registered in `DIVERGENCE.md`.
 > 7. **Magna Carta P1–P4, P12 non-negotiable.** Provider-side safety and refusal fallbacks are the active defense.
 
 ---
 
 ## 2. The Essentialist Split (what zed-kask owns vs what hKask keeps)
 
-### 2.1 zed-kask owns (generic — inherited from upstream, NOT modified except integration seams)
+### 2.1 zed-kask owns (generic — inherited from upstream, NOT modified except integration seams and approved eliminations)
 
-Inference routing (`crates/language_model`, `language_model_core`, `language_models`, `language_models_cloud`), provider keystore (`crates/credentials_provider`, `zed_credentials_provider`), chat/Agent Panel (`crates/agent`, `agent_ui`), editor/GitHub/comms/voip/CRDT (`crates/workspace`, `project`, etc.), thread storage (`crates/agent/src/thread_store.rs`), MCP stdio hosting (`crates/context_server`). These stay upstream-identical; we only _add seams_ where hKask plugs in.[^ousterhout]
+Inference routing (`crates/language_model`, `language_model_core`, `language_models`, `language_models_cloud`), provider keystore (`crates/credentials_provider`, `zed_credentials_provider`), chat/Agent Panel (`crates/agent`, `agent_ui`), editor/GitHub/CRDT (`crates/workspace`, `project`, etc.), thread storage (`crates/agent/src/thread_store.rs`), MCP stdio hosting (`crates/context_server`). These track upstream except for the named integration seams and operator-approved deletions of unused subsystems (e.g., D90 collab/voip/LiveKit, D114 `repl`/`journal`, D116 `ai_onboarding`/`feedback`, D117 `copilot*`/`codestral`) recorded in `DIVERGENCE.md`.[^ousterhout]
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
@@ -109,7 +109,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ---
 
-## 3. The Minimal Divergence Map (exact zed-kask touch points)
+## 3. The Divergence Map (exact zed-kask touch points)
 
 `DIVERGENCE.md` is the canonical map. Seam numbers are identifiers, not a
 continuous count of active changes. Consult its numbered table for live rows
@@ -310,7 +310,7 @@ sets without duplicating their implementation prose. In particular:
 
 - **hKask crates are not independently shippable** after the deletions — they only compile inside zed-kask. A separate repo for non-standalone crates is friction (cross-repo path-deps, R10 hermeticity, two-clone dev, ownership ambiguity) with no value. P5: a module/repo that can't stand alone shouldn't be kept apart.[^ousterhout]
 - **Removes R10 entirely** — no path-deps, no submodule, one clone/build/CI.
-- **Strengthens minimal divergence + upstream sync:** under a `kask/` namespace, hKask's crates/skills/scripts/docs are **additive paths upstream doesn't have** → `git merge upstream/main` never touches `kask/` → near-zero conflict. The only upstream-merge surfaces are the D-seams (in zed's tree) and the `[workspace.members]`/`[workspace.dependencies]` arrays.
+- **Strengthens minimal-cost divergence + upstream sync:** under a `kask/` namespace, hKask's crates/skills/scripts/docs are **additive paths upstream doesn't have** → `git merge upstream/main` never touches `kask/` → near-zero conflict. The only upstream-merge surfaces are the D-seams (in zed's tree) and the `[workspace.members]`/`[workspace.dependencies]` arrays.
 
 ### 14.2 The `kask/` namespace (ours vs upstream)
 
@@ -364,7 +364,7 @@ The repository consolidation is complete. `DIVERGENCE.md` lives at the repo root
 
 [^fowler-strangler]:
     Fowler, M. (2004). _StranglerFigApplication_. https://martinfowler.com/bliki/StranglerFigApplication.html
-    Cited for the incremental-migration pattern underlying the minimal-divergence fork strategy, the named divergence surface, and the repository consolidation.
+    Cited for the incremental-migration pattern underlying the minimal-cost divergence fork strategy, the named divergence surface, and the repository consolidation.
 
 [^conway]:
     Conway, M. E. (1968). How do committees invent? _Datamation_, 14(4), 28–31. https://www.melconway.com/research/committees.html

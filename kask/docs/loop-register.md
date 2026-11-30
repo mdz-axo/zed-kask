@@ -171,7 +171,7 @@ vocabulary is the one notable absence.
 | drift | `kask/crates/hkask-regulation/src/metacognition.rs:358` (skill-outcome/operator-feedback drift sense) |
 | feedback | `crates/agent/src/tools/record_skill_feedback_tool.rs:69-90`; `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:26@CuratorServer::curator_report_skill_use_issue` `curator_report_skill_use_issue` (the companies server's `result_feedback` retired with the server, 2026-10-18) |
 | Brier / calibration | `kask/crates/hkask-forecast/src/hkask_forecast.rs:190`/`:196`; `hkask-mcp-scenarios` (`scenario_calibration`, `forecast_record`); optional goal forecasts in the canonical `GOAL_INTERFACE.md`; no routine goal score (the prediction-markets `CalibrationStore` was retired with `hkask-mcp-prediction-markets`, 2026-11-28) |
-| toast / AlertSink | `kask/crates/hkask-regulation/src/metacognition.rs:61` `AlertEvent`, `:78` `AlertSink`; `crates/zed/src/main.rs:4202@ToastAlertSink::on_alert` (`ToastAlertSink` and its `AlertSink` implementation) |
+| toast / AlertSink | `kask/crates/hkask-regulation/src/metacognition.rs:61` `AlertEvent`, `:78` `AlertSink`; `crates/zed/src/main.rs:4112@ToastAlertSink::on_alert` (`ToastAlertSink` and its `AlertSink` implementation) |
 | loop-quality telemetry (coalesced) | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:672-735@CyberneticsLoop::tick` — "Coalesce only semantically identical persistent deviation/advisory cycles. Changed values and clearing always emit" |
 | `expect:` (doc convention) | `hkask-regulation` doc comments (`algedonic.rs:156`, `sensor_provider.rs:50`); validated statically by `bin/check_test_evidence.rs` (`:43` `InvalidExpectation`) — a design-evidence discipline, not a runtime signal |
 | expectation / surprise | **absent as feedback names**: "surprise" — 3 production hits, none cybernetic (`hkask-memory/src/memory_store.rs::tests::normalize_value_strips_punctuation_from_numeric_strings` comment; `hkask-mcp-scenarios/src/templates.rs:436` prompt text); "expectation" hits are the finance concept (`hkask-bridge-ontology/src/derived.rs:404-409`) and test-evidence contracts |
@@ -193,7 +193,7 @@ degrad 420, feedback 351, drift 198, h_mem 1160, brier 203, calibration
 | R4 | child stderr → host forward | `kask/crates/hkask-mcp/src/runtime.rs` (`info!(target: "hkask.mcp.child")`, per line) | A |
 | R5 | persisted RegulationRecords → curator.db archive | `kask/crates/hkask-types/src/event.rs:16-30`; `kask/crates/kask_bridge/src/memory/curator_stores.rs:38-45` `open_curator_regulation_archive`, skill outcomes `:63`/`:74`; readback `reg_query` `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1553@CuratorServer::reg_query` | A, B, C |
 | R6 | algedonic events → in-memory log + board cards | `kask/crates/hkask-regulation/src/algedonic.rs` (manager, cap, `AlgedonicLogApproachingCap` `:563-564`); `kask/crates/kask_bridge/src/algedonic_board.rs:1-2` (kanban cards; CONDITION/CONTEXT markers `:16-17`) | A → C |
-| R7 | alert channel → GPUI toasts | `kask/crates/hkask-regulation/src/metacognition.rs:150`/`:167`; `crates/zed/src/main.rs:4202@ToastAlertSink::on_alert` (`ToastAlertSink` channel drainer) | B |
+| R7 | alert channel → GPUI toasts | `kask/crates/hkask-regulation/src/metacognition.rs:150`/`:167`; `crates/zed/src/main.rs:4112@ToastAlertSink::on_alert` (`ToastAlertSink` channel drainer) | B |
 | R8 | curator memory h_mems | `kask/crates/hkask-memory/src/memory_store.rs:290@MemoryStore`; turn ingestion `crates/agent/src/thread.rs` → `curator:thread:{id}` chunks | B → C |
 | R10 | loop-quality telemetry spans (surprise-gated) | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:672-735@CyberneticsLoop::tick`; `SpanKind::LoopMetricsTelemetry` `kask/crates/hkask-types/src/event.rs:426@SpanKind`; hourly heartbeat + suppressed count | A, C |
 | R11 | GPUI render signal `cx.notify()` | 622 production sites; panel subscriptions `crates/agent_ui/src/agent_panel.rs:374` | B |
@@ -213,7 +213,7 @@ calibration tier demotion (`kask/crates/hkask-forecast/src/market_contract.rs:16
 skill-outcome recording (`crates/zed/src/main.rs:978@main` `persist_skill_outcome`);
 operator directives → inbox → `process_inbox` (`kask/crates/hkask-regulation/src/cybernetics_loop.rs:502@CyberneticsLoop::process_inbox`;
 tool `crates/agent/src/tools/curator_tools.rs:807-830` `curator_directive`);
-backpressure (`crates/zed/src/main.rs:4202@ToastAlertSink::on_alert`).
+backpressure (`crates/zed/src/main.rs:4112@ToastAlertSink::on_alert`).
 
 ### Pathway scoping (S6, 2026-09-30; operator-approved) — canonical vs diagnostics roles
 

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Production dependency / workspace denylist gate (D124 — Ned-inspired).
+#
+# Fails if any operator-deleted upstream Zed crate (D90, D114, D116, D117,
+# D118, D119, D120, D121, D123) is silently resurrected as a directory under
+# `crates/` or in root `Cargo.toml`.
+#
+# Usage:
+#   bash kask/scripts/check-banned-crates.sh
+#   REPO_ROOT=/tmp/fixture bash kask/scripts/check-banned-crates.sh
+set -euo pipefail
+
+root="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+manifest="$root/Cargo.toml"
+
+if [[ ! -f "$manifest" ]]; then
+    echo "FAIL: Cargo.toml not found at $manifest" >&2
+    exit 1
+fi
+
+BANNED_CRATES=(
+    # D90: collab/call/LiveKit stack
+    collab
+    call
+    collab_ui
+    livekit_api
+    livekit_client
+    channel
+    # D114: Jupyter/notebook + journal
+    repl
+    journal
+    # D116: Zed-Pro onboarding + feedback
+    ai_onboarding
+    feedback
+    # D117: Copilot + Codestral
+    copilot
+    copilot_chat
+    copilot_ui
+    codestral
+    # D118: AWS Bedrock stack
+    bedrock
+    aws_http_client
+    # D119: unused proprietary/subscription LLM providers
+    mistral
+    deepseek
+    opencode
+    x_ai
+    x_ai_subscribed
+    openai_subscribed
+    # D120: Sentry/minidump crash reporting
+    crashes
+    # D121: Zed Cloud web search provider
+    web_search_providers
+    # D123: Zed onboarding + language onboarding
+    onboarding
+    language_onboarding
+)
+
+failed=0
+for crate in "${BANNED_CRATES[@]}"; do
+    if [[ -d "$root/crates/$crate" ]]; then
+        echo "FAIL: banned crate directory resurrected: crates/$crate" >&2
+        failed=1
+    fi
+    if grep -Eq "^[[:space:]]*\"crates/${crate}\"" "$manifest"; then
+        echo "FAIL: banned crate listed in Cargo.toml workspace members: crates/$crate" >&2
+        failed=1
+    fi
+    if grep -Eq "^[[:space:]]*${crate}[[:space:]]*=[[:space:]]*\{[[:space:]]*path[[:space:]]*=[[:space:]]*\"crates/${crate}\"" "$manifest"; then
+        echo "FAIL: banned crate listed in Cargo.toml workspace dependencies: $crate" >&2
+        failed=1
+    fi
+done
+
+if [[ "$failed" -ne 0 ]]; then
+    echo "FAIL: banned-crate denylist violated (re-delete resurrected crates per DIVERGENCE.md)" >&2
+    exit 1
+fi
+
+echo "OK: all ${#BANNED_CRATES[@]} banned upstream crates remain absent."
