@@ -84,10 +84,10 @@ pub const HAS_TASK: OmcConcept = "omc:hasTask";
 pub const HAS_PARTICIPANT: OmcConcept = "omc:hasParticipant";
 /// Provenance creation timestamp.
 pub const CREATED_ON: OmcConcept = "omc:createdOn";
-/// A derived or modified form of a creative work — an upscale, transform,
-/// or remix output. OMC: `omc:VersionInfo` (a description of a version of
-/// an asset; OMC v2.8 publishes no `Version` class — versioning is modeled
-/// as VersionInfo plus the `hasVersion`/`isVersionOf` properties).
+/// A derived or modified version of a curated work — a trimmed clip,
+/// rendered reel, or redacted export. OMC: `omc:VersionInfo` (a description of
+/// a version of an asset; OMC v2.8 publishes no `Version` class — versioning
+/// is modeled as VersionInfo plus the `hasVersion`/`isVersionOf` properties).
 pub const VERSION_INFO: OmcConcept = "omc:VersionInfo";
 
 /// Every concept this module names, for the publication guard.

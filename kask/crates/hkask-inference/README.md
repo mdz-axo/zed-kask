@@ -71,10 +71,7 @@ configured host/base path instead of parsing model text as URL syntax.
 
 | Operation | Environment model when no override is supplied |
 |---|---|
-| `generate_image`, `image_to_image` | `HKASK_MEDIA_IMAGE_GEN_MODEL` |
-| `generate_speech` | `HKASK_MEDIA_TTS_MODEL` |
 | `transcribe`, `chat_audio`, `chat_json` | `HKASK_MEDIA_STT_MODEL` |
-| `generate_video`, `image_to_video` | `HKASK_MEDIA_VIDEO_MODEL` |
 
 `ProviderRegistry::execute` resolves once, verifies the named provider is
 registered and supports the operation, and calls exactly that provider with
@@ -86,11 +83,11 @@ selection is `Model`. Media MCP maps those to `permission_denied` and
 `invalid_argument`, respectively; provider 401/403 remains `Auth` →
 `permission_denied`.
 
-`remove_background` and `upscale` use the fixed DeepInfra native endpoints
-`Bria/remove_background` and `latentconsistency/upscale`. They need
-`DEEPINFRA_API_KEY`, not a model env var, and reject model overrides.
-OpenRouter does not serve image-to-image or TTS in these adapters;
-DeepInfra does not serve `chat_audio` or `chat_json`.
+DeepInfra serves `transcribe` only (not `chat_audio` or `chat_json`).
+OpenRouter serves `transcribe`, `chat_audio`, and `chat_json`. The retired
+creative operations (`generate_image`, `image_to_image`, `remove_background`,
+`upscale`, `generate_speech`, `generate_video`, `image_to_video`) are removed
+and return `InferenceError::Model("unknown media op: ...")`.
 
 This decision supersedes `d660f3b754` (scoring/automatic fallback) and
 `8cc79c797e` (registration-order routing), not `f86cf19a70` (child-local
@@ -101,17 +98,17 @@ are unchanged. The router is now media-only, with one inherent
 
 **Migration:** qualify existing bare/short-alias media model settings and
 replay overrides with the intended full provider name; install that
-provider's key. Remove overrides from fixed-model operations. Settings
-remain the source of defaults; standalone callers must configure the env
-model or pass an override. The current STT settings default remains
-`OpenRouter/openai/whisper-large-v3-turbo`; the reviewed Nemotron-Transcribe
-flip (DeepInfra) is prepared and pinned but held — the endpoint's word
-chunking was unstable 2026-10-29 (one success, then 0/7), and the live
-probe `live_stt_nemotron_returns_word_timings` re-checks it. Image, video,
-and TTS settings have no default. No compatibility fallback is provided.
+provider's key. Settings remain the source of defaults; standalone callers
+must configure the env model or pass an override. The current STT settings
+default remains `OpenRouter/openai/whisper-large-v3-turbo`; the reviewed
+Nemotron-Transcribe flip (DeepInfra) is prepared and pinned but held — the
+endpoint's word chunking was unstable 2026-10-29 (one success, then 0/7),
+and the live probe `live_stt_nemotron_returns_word_timings` re-checks it.
+No compatibility fallback is provided.
 
-Offline pins: `media_routing_tests` exercises all eight selectable ops,
-invalid selections, absent keys, fixed ops, typed failures, real adapter
-HTTP payloads, and child-local `LazyInferencePort` with zero IPC calls.
+Offline pins: `media_routing_tests` exercises all three live research-media
+ops (`transcribe`, `chat_audio`, `chat_json`), rejection of retired creative
+ops, invalid selections, absent keys, typed failures, real adapter HTTP
+payloads, and child-local `LazyInferencePort` with zero IPC calls.
 `hkask-mcp-media/src/error.rs` pins real router 401/403 → tool
 `permission_denied` and invalid model → `invalid_argument`.

@@ -56,48 +56,26 @@ pub type PortFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, InferenceErro
 
 /// Parameters for [`InferencePort::media_generate`].
 ///
-/// Carries the media-generation fields (image/video/speech/transcription)
-/// that the IPC bridge forwards to the MediaRouter. Grouped into a struct
-/// so the trait method signature doesn't grow 12+ optional parameters.
+/// Carries the research-media fields (`transcribe`, `chat_audio`, `chat_json`)
+/// dispatched by the child-local `MediaRouter`.
 ///
-/// The `op` string (e.g. "generate_image", "transcribe") is passed as the
-/// first argument to `media_generate`, not as a field here — it selects the
-/// backend method. The remaining fields are op-specific; the server-side
-/// dispatch reads only the fields relevant to each op.
+/// The `op` string (`"transcribe"`, `"chat_audio"`, `"chat_json"`) is passed as
+/// the first argument to `media_generate`, not as a field here — it selects the
+/// backend method. The remaining fields are op-specific; dispatch reads only
+/// the fields relevant to each op.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct MediaGenerateParams {
-    /// Text prompt for image/video generation.
+    /// Text prompt for `chat_audio` / `chat_json`.
     pub prompt: Option<String>,
-    /// Image URL for image-to-image, image-to-video, upscale, etc.
-    pub image_url: Option<String>,
-    /// Audio URL for transcription.
+    /// Audio URL or local path for `transcribe` / `chat_audio`.
     pub audio_url: Option<String>,
-    /// Text for speech synthesis.
-    pub text: Option<String>,
-    /// Voice name for speech synthesis.
-    pub voice: Option<String>,
-    /// Image size for image generation.
-    pub size: Option<String>,
-    /// Number of images to generate.
-    pub count: Option<u32>,
-    /// Strength for image-to-image.
-    pub strength: Option<f32>,
-    /// Scale factor for upscaling.
-    pub scale: Option<u32>,
-    /// Duration for video generation.
-    pub duration: Option<f32>,
     /// Language hint for transcription.
     pub language: Option<String>,
-    /// Mask image (base64 data URI or URL) for region-selective editing (inpainting).
-    /// White regions are edited; black regions are preserved. None for whole-image transform.
-    pub mask: Option<String>,
     /// JSON Schema (as a JSON string) for `chat_json`'s strict structured
     /// outputs — the provider embeds it as `response_format: json_schema`.
     pub schema: Option<String>,
-    /// Model override. When set, the provider uses this model id instead of
-    /// the env/default resolution (`model_constants::resolve`). Makes the
-    /// model browser (`model_list` / `model_info`) actionable: a listed id can
-    /// be passed through to the generation call.
+    /// Model override (`OpenRouter/<model>` or `DeepInfra/<model>`). When set,
+    /// the provider uses this model id instead of the env default.
     pub model: Option<String>,
 }
 

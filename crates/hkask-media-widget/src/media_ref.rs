@@ -596,11 +596,14 @@ mod block_body_tests {
 
     #[test]
     fn parses_body_with_ontology_and_provenance() {
-        let json = r##"{"kind":"image","src":"/a.png","ontology":"omc:CreativeWork","provenance":{"tool":"generate_image","server":"hkask-mcp-media","args":{"prompt":"a cat"}}}"##;
+        let json = r##"{"kind":"image","src":"/a.png","ontology":"omc:CreativeWork","provenance":{"tool":"image_create_collage","server":"media","args":{"layout":"grid"}}}"##;
         let body = MediaBlockBody::parse(json).expect("full body parses");
         assert_eq!(body.ontology.as_deref(), Some("omc:CreativeWork"));
         assert!(body.provenance.is_dispatchable());
-        assert_eq!(body.provenance.tool.as_deref(), Some("generate_image"));
+        assert_eq!(
+            body.provenance.tool.as_deref(),
+            Some("image_create_collage")
+        );
     }
 
     #[test]

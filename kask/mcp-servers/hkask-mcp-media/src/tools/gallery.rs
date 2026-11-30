@@ -1249,11 +1249,8 @@ impl MediaServer {
             } else {
                 Some(self.admit_heavy_operation()?)
             };
-            let image_id = self
-                .resolve_image_id(image_index)
-                .map_err(map_media_error)?;
-            let image_url = self
-                .resolve_image_url(image_index)
+            let (image_id, image_url) = self
+                .resolve_image_id_and_url(image_index)
                 .map_err(map_media_error)?;
 
             let (record, validation) = self

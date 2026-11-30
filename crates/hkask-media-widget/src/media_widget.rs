@@ -829,7 +829,8 @@ impl MediaWidget {
                     .provenance
                     .args
                     .get("image_indices")
-                    .filter(|v| v.is_array())
+                    .and_then(serde_json::Value::as_array)
+                    .filter(|arr| !arr.is_empty() && arr.iter().all(serde_json::Value::is_u64))
                 {
                     serde_json::json!({
                         "mode": "selection",
@@ -1832,7 +1833,7 @@ pub(crate) mod tests {
             ontology: Some(ontology.to_string()),
             provenance: BlockProvenance {
                 tool: Some(tool.to_string()),
-                server: Some("hkask-mcp-media".to_string()),
+                server: Some(hkask_media::wire::MEDIA_SERVER.to_string()),
                 args: serde_json::json!({ "prompt": prompt }),
                 span_id: None,
             },
@@ -1860,7 +1861,7 @@ pub(crate) mod tests {
         });
         hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
 
-        let block = block_with_provenance("omc:CreativeWork", "generate_image", "a cat");
+        let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
         let reference = block.to_media_ref().expect("resolves");
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
         cx.update(|cx| {
@@ -1918,12 +1919,54 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn explain_gallery_analyze_selection_validates_image_indices(cx: &mut TestAppContext) {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = InvokerGuard;
+        for (raw_args, expected_args) in [
+            (
+                serde_json::json!({ "image_indices": [0, 2] }),
+                serde_json::json!({ "mode": "selection", "image_indices": [0, 2] }),
+            ),
+            (
+                serde_json::json!({ "image_indices": [] }),
+                serde_json::json!({ "mode": "new" }),
+            ),
+            (
+                serde_json::json!({ "image_indices": ["bad"] }),
+                serde_json::json!({ "mode": "new" }),
+            ),
+        ] {
+            let mock = Arc::new(MockToolInvoker {
+                calls: Mutex::new(Vec::new()),
+                result: Mutex::new(Ok("scene analysis".to_string())),
+            });
+            hkask_tool_invoker::set_tool_invoker(Some(mock.clone()));
+
+            let mut block = block_with_provenance("omc:Scene", "gallery_analyze", "scene");
+            block.provenance.args = raw_args;
+            let reference = block.to_media_ref().expect("resolves");
+            let widget =
+                cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
+            cx.update(|cx| {
+                widget.update(cx, |widget, cx| widget.on_explain_click(cx));
+            });
+            cx.run_until_parked();
+
+            let calls = mock.calls.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].0, hkask_media::wire::MEDIA_SERVER);
+            assert_eq!(calls[0].1, "gallery_analyze");
+            assert_eq!(calls[0].2, expected_args);
+        }
+    }
+
+    #[gpui::test]
     async fn explain_surfaces_error_when_no_invoker(cx: &mut TestAppContext) {
         let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _restore = InvokerGuard;
         hkask_tool_invoker::set_tool_invoker(None);
 
-        let block = block_with_provenance("omc:CreativeWork", "generate_image", "a cat");
+        let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
         let reference = block.to_media_ref().expect("resolves");
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
         cx.update(|cx| {
@@ -1953,7 +1996,7 @@ pub(crate) mod tests {
         });
         hkask_tool_invoker::set_tool_invoker(Some(mock));
 
-        let block = block_with_provenance("omc:CreativeWork", "generate_image", "a cat");
+        let block = block_with_provenance("omc:CreativeWork", "image_create_collage", "a cat");
         let reference = block.to_media_ref().expect("resolves");
         let widget = cx.update(|cx| cx.new(|cx| MediaWidget::new_with_block(reference, block, cx)));
         cx.update(|cx| {

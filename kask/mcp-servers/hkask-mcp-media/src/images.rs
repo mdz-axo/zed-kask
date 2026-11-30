@@ -40,6 +40,17 @@ impl MediaServer {
             })
     }
 
+    /// Resolve an image index once to both its stable image ID and staleness-checked
+    /// base64 data URL (avoiding duplicate DB lookups and index-reordering races).
+    pub(crate) fn resolve_image_id_and_url(
+        &self,
+        image_index: usize,
+    ) -> Result<(String, String), MediaError> {
+        let img = self.resolve_image_record(image_index)?;
+        let url = image_record_url(&img)?;
+        Ok((img.id, url))
+    }
+
     /// Resolve an image index to a base64 data URL for vision LLM calls,
     /// enforcing the same staleness/hash check and MIME detection as `resolve_image_url_by_id`.
     pub(crate) fn resolve_image_url(&self, image_index: usize) -> Result<String, MediaError> {

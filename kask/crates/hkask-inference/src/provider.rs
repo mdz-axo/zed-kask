@@ -136,9 +136,8 @@ pub trait MediaProvider: Send + Sync {
 
     /// Execute `op` with resolved params, not user-facing configuration.
     ///
-    /// Direct callers must supply a nonempty provider-local `params.model` for
-    /// selectable operations (no provider prefix). Fixed operations require
-    /// `model: None`. Use `ProviderRegistry::execute` for user-facing models:
+    /// Direct callers must supply a nonempty provider-local `params.model`
+    /// (no provider prefix). Use `ProviderRegistry::execute` for user-facing models:
     /// adapters never resolve environment defaults or strip provider prefixes.
     /// Both selection and adapter execution validate provider-local URL safety;
     /// model components are identifiers, never query/fragment or traversal syntax.

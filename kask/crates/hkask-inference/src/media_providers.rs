@@ -1,4 +1,4 @@
-//! Media provider implementations for OpenRouter and DeepInfra.
+//! Research-media provider implementations for OpenRouter and DeepInfra.
 //!
 //! Both providers implement [`MediaProvider`] and are registered in
 //! [`crate::media_router::MediaRouter::new`]. Providers are constructed
@@ -6,22 +6,14 @@
 //!
 //! ## DeepInfra
 //!
-//! DeepInfra serves media generation via two API surfaces:
-//! - **OpenAI-compatible** (`/v1/openai/...`): image generation, image edits
-//! - **Native** (`/v1/inference/{model}`): TTS (Kokoro), STT (Whisper),
-//!   text-to-video (Wan), background removal (Bria RMBG), upscale
-//!
-//! The native API returns raw bytes for TTS (audio), inline `data:` URIs for
-//! video, and JSON for STT. Multipart form upload is used for STT audio input.
+//! DeepInfra serves speech-to-text via its OpenAI-compatible transcriptions
+//! endpoint (`/v1/openai/audio/transcriptions`) with multipart form upload.
 //!
 //! ## OpenRouter
 //!
-//! OpenRouter provides dedicated endpoints for media generation:
-//! - **Image generation**: `/v1/images` (base64 image responses)
-//! - **Audio/structured chat**: `/v1/chat/completions`
-//! - **TTS and image-to-image**: not supported by this adapter
+//! OpenRouter serves research-media operations via:
 //! - **STT**: `/v1/audio/transcriptions` (base64 JSON input, returns JSON)
-//! - **Video generation**: `/v1/videos` (async submit+poll, returns video URL)
+//! - **Audio-input & structured chat**: `/v1/chat/completions` (`chat_audio`, `chat_json`)
 
 use crate::config::InferenceConfig;
 use crate::openai_compat::{
@@ -225,18 +217,11 @@ impl MediaProvider for DeepInfraMediaProvider {
 
 // ── OpenRouter ────────────────────────────────────────────────────────────
 
-/// OpenRouter media generation backend.
+/// OpenRouter research-media backend.
 ///
-/// OpenRouter provides dedicated endpoints for media generation:
-/// - **Image generation**: `/v1/images` (dedicated Image API; returns
-///   `data[].b64_json` — the same shape the DeepInfra path returns)
+/// Serves:
 /// - **STT**: `/v1/audio/transcriptions` (base64 JSON input, returns JSON)
-/// - **Video generation**: `/v1/videos` (async submit+poll, returns video URL)
-///
-/// TTS is deliberately NOT supported here: OpenRouter's audio-output
-/// catalog contains no open-weight speech models (verified 2026-08-31 —
-/// only closed Google Lyria and OpenAI gpt-audio models), so speech
-/// synthesis stays on the DeepInfra primary (open-weight Kokoro).
+/// - **Audio-input chat (`chat_audio`) & strict structured chat (`chat_json`)**: `/v1/chat/completions`
 ///
 /// Auth: `Authorization: Bearer {OPENROUTER_API_KEY}`.
 pub struct OpenRouterMediaProvider {

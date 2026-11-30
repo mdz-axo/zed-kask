@@ -240,7 +240,7 @@ pub(crate) async fn precondition_local_stt_input(
         return Ok(None);
     }
     let runner = ffmpeg.ok_or_else(|| {
-        McpToolError::failed_precondition(
+        McpToolError::unavailable(
             "ffmpeg is required to extract the speech track before transcribing large local inputs — install ffmpeg or transcribe in shorter ranges",
         )
     })?;
