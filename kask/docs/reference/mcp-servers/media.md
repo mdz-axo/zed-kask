@@ -691,7 +691,7 @@ workspace's transcript sub-surface — never a standalone destination.
   transcripts nested beneath the recording's row
   (`educt_list_transcripts` at the server's 500 cap; media path + words +
   timings + the five-state alignment per row, lifecycle-protected at
-  `load_transcript_listing`, `crates/media_panel/src/media_viewer/transcript.rs:862`) — hand-annotatable rows
+  `load_transcript_listing`, `crates/media_panel/src/media_viewer/transcript.rs:343`) — hand-annotatable rows
   (original/aligned) carry no extra flag; gated rows say so before the
   click (`transcript_alignment_note`: "re-anchored — read view (annotation
   gated)", "unaligned — needs a realignment layer"; untimed rows carry the
@@ -709,8 +709,8 @@ workspace's transcript sub-surface — never a standalone destination.
   visible in the inspector pane's Transcripts tab alongside reel
   provenance, carrying the same alignment note.
 - **Workspace**: one strict-parsed `educt_get_transcript` dispatch
-  (`parse_transcript_payload`, `crates/media_panel/src/media_viewer/wire.rs:1840`) drives everything:
-  paragraph blocks (`build_pane_blocks`, `crates/media_panel/src/media_viewer/wire.rs:1725`), speaker labels, the layers
+  (`parse_transcript_payload`, `crates/media_panel/src/media_viewer/wire.rs:1637`) drives everything:
+  paragraph blocks (`build_pane_blocks`, `crates/media_panel/src/media_viewer/wire.rs:1542`), speaker labels, the layers
   strip, highlight overlays, and strike line-through marks. The bound player is the same shared widget
   the workspace and inline renders use (one player per media identity);
   clicking a word seeks to its start (`seek_workspace_transcript`, :4142);

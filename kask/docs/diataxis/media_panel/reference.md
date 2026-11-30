@@ -223,7 +223,7 @@ file — the panel shows it on the status line like any other refused edit.
 Published assets, imports, transcript renders, and deletions carry
 `gallery_changed: true` only after their durable gallery transition succeeds —
 the viewer reads the completed-result field
-(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer/wire.rs:2478`)
+(`tool_result_changed_gallery`, `crates/media_panel/src/media_viewer/wire.rs:2008`)
 inside `ingest_tool_result`
 (`crates/media_panel/src/media_viewer.rs:1277`). The panel observes that
 completed-result field rather than classifying tool names; read-only
@@ -300,7 +300,7 @@ consume one strict `JobListPayload` carrying `jobs`, `total`, `limit`,
 (`kask/crates/hkask-media/src/jobs_contract.rs:46@JobListPayload`). Legacy arrays,
 incomplete objects, incoherent counts, and unknown statuses surface degradation
 while the last-good page remains visible (`parse_job_listing`,
-`crates/media_panel/src/media_viewer/wire.rs:2332`).
+`crates/media_panel/src/media_viewer/wire.rs:1882`).
 
 While any nonterminal job is observed — anywhere in the bounded store, on any
 mode — one single-flight GPUI-native one-second poll task is armed
@@ -355,8 +355,8 @@ section and the asset workspace — never a standalone destination. The
 Library lists the recordings' stored transcripts nested beneath each
 recording's row (`educt_list_transcripts` at the server's 500 cap,
 lifecycle-protected at `load_transcript_listing`,
-`crates/media_panel/src/media_viewer/transcript.rs:862`); rows carry the five-state
-alignment note before the click (`transcript_alignment_note`, `crates/media_panel/src/media_viewer/wire.rs:371`). The
+`crates/media_panel/src/media_viewer/transcript.rs:343`); rows carry the five-state
+alignment note before the click (`transcript_alignment_note`, `crates/media_panel/src/media_viewer/wire.rs:315`). The
 alignment is the same working-transcript computation the workspace gate uses,
 so the rows never disagree with the opened view. Unlinked transcripts —
 their recordings left the gallery index — trail in their own section below
@@ -374,17 +374,17 @@ screen share on open; the header toggle restores it in one click (:2488).
 
 - **Workspace**: one strict `educt_get_transcript` dispatch drives paragraph
   blocks (`build_pane_blocks`,
-  `crates/media_panel/src/media_viewer/wire.rs:1725`), speaker
+  `crates/media_panel/src/media_viewer/wire.rs:1542`), speaker
   labels, highlight overlays, and cut line-through marks. The sub-surface's
   media body is the RECORDING's (`workspace_media_body`,
-  `crates/media_panel/src/media_viewer/transcript.rs:3423`):
+  `crates/media_panel/src/media_viewer/transcript.rs:2904`):
   a transcript linked to a live gallery recording renders the recording's
   asset body — a video-keyed transcript plays the video; an unlinked
   transcript falls to its stored media path, keeping the transcript and
   its durable exports reachable. The sub-surface composes as a PINNED
   INTERACTION BAND above ONE virtualized `gpui::list` (the composed
   two-pane fix, 2026-11-07 — `render_transcript_workspace`,
-  `crates/media_panel/src/media_viewer/transcript.rs:3444`): the bounded player row,
+  `crates/media_panel/src/media_viewer/transcript/render.rs:19`): the bounded player row,
   the surface/mode chips (Words/Events, Select-text, Follow), and the
   search input pin at the top as the persistent master object, while the
   status row, the section label, the transcript blocks, the
@@ -407,7 +407,7 @@ screen share on open; the header toggle restores it in one click (:2488).
   workflow; technical lineage remains available in the inspector.
 - **Sync**: clicking a word seeks the bound shared player to its start
   (`seek_workspace_transcript`,
-  `crates/media_panel/src/media_viewer/transcript.rs:3248` over
+  `crates/media_panel/src/media_viewer/transcript.rs:2729` over
   `MediaWidget::seek_to_secs`); while playing, a 4 Hz GPUI-native follow-along
   marks the containing word and KEEPS IT VISIBLE — the marked paragraph block
   is scrolled into the list's viewport by an item-anchored scroll
@@ -670,7 +670,7 @@ transcript sub-surface the close affordance and recording name live in the
 header row above the workspace list — the first thing in view — and a failed
 player never dead-ends navigation or transcript text
 (`render_workspace_header_item`,
-`crates/media_panel/src/media_viewer/transcript.rs:3867`). Playback speed is a
+`crates/media_panel/src/media_viewer/transcript/render.rs:442`). Playback speed is a
 transport affordance on both media kinds (2026-11-06, S4): the transport's
 speed button cycles 0.5×/1×/1.25×/1.5×/2× (`SPEED_STEPS`/`next_speed`,
 `crates/hkask-media-widget/src/transport.rs:18,23`), and the widget applies
