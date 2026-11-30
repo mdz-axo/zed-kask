@@ -301,7 +301,10 @@ pub struct SelectionRecordRequest {
     /// verdict or scientific_outcome is rejected.
     #[serde(default)]
     pub reject_reasons: Vec<String>,
-    /// The review record that decided the selection.
+    /// The review record that decided the selection. Required (non-empty) on
+    /// affirmative resolutions (`selected`, `corroborated`,
+    /// `evidence_of_practical_equivalence`) whenever the experiment declares a
+    /// `kind: disqualifier` rubric with `authority: "named_human"`.
     pub algedonic_reference: Option<String>,
     /// The outcome of a scientific design. Supply exactly one of this and
     /// `verdict`.
@@ -311,7 +314,8 @@ pub struct SelectionRecordRequest {
     /// Recorded outcomes for declared `kind: disqualifier` rubrics. Required on
     /// affirmative resolutions (`selected`, `corroborated`,
     /// `evidence_of_practical_equivalence`) whenever the experiment declares
-    /// disqualifier rubrics; any triggered disqualifier voids selection.
+    /// disqualifier rubrics; every item must carry a non-empty `evidence_ref`
+    /// and any triggered disqualifier voids selection.
     #[serde(default)]
     pub rubric_outcomes: Vec<DisqualifierOutcome>,
 }

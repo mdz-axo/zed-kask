@@ -2420,3 +2420,49 @@ async fn affirmative_selection_requires_disqualifier_evidence_ref_and_named_huma
     );
     assert_eq!(resolved["status"], "resolved");
 }
+
+/// Non-affirmative resolutions (`rejected`, `measurement_void`) on an experiment
+/// with a `named_human` disqualifier remain open without `evidence_ref` or
+/// `algedonic_reference`, so early/void terminations are never blocked.
+#[tokio::test]
+async fn non_affirmative_selection_with_named_human_disqualifier_stays_open() {
+    use hkask_experimentation::types::{
+        DisqualifierOutcome, RUBRIC_AUTHORITY_NAMED_HUMAN, RUBRIC_KIND_DISQUALIFIER,
+    };
+
+    let server = make_server();
+
+    let mut req = proposal("scientific_hypothesis");
+    req.rubrics.push(Rubric {
+        id: "zero_unapproved_publishes".to_string(),
+        description: "hard void if any unapproved publish occurred".to_string(),
+        kind: RUBRIC_KIND_DISQUALIFIER.to_string(),
+        verification: RubricVerification::NotContains {
+            spec: "unapproved_publish".to_string(),
+        },
+        authority: Some(RUBRIC_AUTHORITY_NAMED_HUMAN.to_string()),
+    });
+    let exp_id = invoke_tool!(server, experiment_propose, req)["experiment"]["id"]
+        .as_str()
+        .expect("exp id")
+        .to_string();
+
+    let resolved = invoke_tool!(
+        server,
+        selection_record,
+        SelectionRecordRequest {
+            experiment_id: exp_id,
+            verdict: None,
+            scientific_outcome: Some("measurement_void".to_string()),
+            selected_variant_id: None,
+            reject_reasons: Vec::new(),
+            algedonic_reference: None,
+            rubric_outcomes: vec![DisqualifierOutcome {
+                rubric_id: "zero_unapproved_publishes".to_string(),
+                triggered: false,
+                evidence_ref: None,
+            }],
+        }
+    );
+    assert_eq!(resolved["status"], "resolved");
+}

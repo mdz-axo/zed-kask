@@ -498,6 +498,7 @@ flowchart TD
         S[curator_status - board cards not Done, log cap] --> R[Algedonic review board - alert cards triaged in standard columns]
         R --> W[Gemba walk - reg_query reg.skill, issue memories, proposal cards]
         W --> V[record_skill_feedback - operator verdict, Curator session only]
+        LV[S4 label-validity sense - outcome >= 85 pct vs operator <= 50 pct, 5/3 floor] -->|FeedbackDrift alert| R
     end
     subgraph Propose
         P1[skill-maintenance proposal - board card]
@@ -511,9 +512,11 @@ flowchart TD
         T -->|unverified| W
     end
     O1 --> W
+    O1 --> LV
     O2 --> W
     O3 --> W
     O4 --> W
+    V --> LV
     W --> P1
     C --> P2
     P1 --> D
@@ -524,8 +527,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-LEARNING-LOOP-001
-verified_date: 2026-11-26
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs; crates/agent/src/curator_agent_server.rs
+verified_date: 2026-11-30
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs:339-510; crates/agent/src/curator_agent_server.rs
 status: VERIFIED
 -->
 
@@ -535,6 +538,7 @@ status: VERIFIED
 | Observe | `Thread::run_tool` (active skill set) | `reg.skill.<id>.tool_failure` — unclassified evidence | automatic |
 | Observe | `curator_report_skill_use_issue` | `skill_use_issue:<skill>` h_mem with `failure_origin` | Curator, unprompted |
 | Observe | native `kanban_goal_close` | Retained human choice, blinded findings and optional forecast projection (D58) | human ActionChoice; host drainer |
+| Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `FeedbackDrift` alert when `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans) | automatic |
 | Evaluate | `algedonic-review` (triage, then gemba walk) | one Algedonic review board + `reg.skill.<id>.operator_feedback` | operator with Curator |
 | Propose | `skill-maintenance`, delegated kanban task (schema evolution), `memory_insert` / `therapy` | proposal card, kanban task, curator memory | Curator / agent |
 | Execute | same card assigned or delegated to a spawned agent | card comments and deliverables | delegated agent |

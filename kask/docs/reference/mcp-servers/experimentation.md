@@ -1,7 +1,7 @@
 ---
 title: "Experimentation MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-11-30
 version: "0.44.1"
 status: "Active"
 domain: "Composition"
@@ -30,9 +30,13 @@ authenticate the reports).
    scientific_hypothesis — the general lab notebook, operator
    ruling D2 2026-10-15; five layers, `types.rs` `LAYERS`), genotype refs, eval set, fitness function, noise
    band, **a typed rubric bundle** (P1: non-empty; at least one `metric`
-   rubric and one `implementation` or `grounded_report` rubric; stable
+   rubric and one `implementation` or `grounded_report` rubric; optional
+   `disqualifier` rubrics naming hard-void Goodhart traps; stable
    snake_case ids; verification in the deterministic evaluator vocabulary —
-   contains / not_contains / regex / report_ref), a pre-registered
+   contains / not_contains / regex / report_ref; optional pinned `authority`
+   in `deterministic | pinned_ai_judge | named_human`, where `kind:
+   disqualifier` requires `deterministic` or `named_human` and refuses `None`
+   or `pinned_ai_judge`), a pre-registered
    prediction with confidence in [0,1], and an energy budget carrying
    `max_runs`. Optional `design_spec` carries a typed, versioned scientific
    DesignSpec — a JSON object with a non-empty `spec_version` string
@@ -69,8 +73,9 @@ authenticate the reports).
    with its keys in another order seals to a different fingerprint.
 4. **Test** — `fitness_record`: fitness — caller-asserted report references plus
    run_count (summed against `budget.max_runs`, typed `budget_exhausted`
-   refusal past the ceiling) and per-objective scores. Immutable once
-   written. A run ref a final evaluation already used is refused.
+   refusal past the ceiling), per-objective scores, and optional non-blank
+   `declared_assumptions` provenance. Immutable once written. A run ref a final
+   evaluation already used is refused.
 5. **Final evaluation** — `final_evaluation_record` (P3): the leading
    variant re-scored on the selection set. Run refs must be disjoint from
    every prior fitness record and final evaluation for the experiment (the
@@ -88,9 +93,16 @@ authenticate the reports).
    the `verdict` field is refused. Supplying both or neither is a typed
    refusal. A named `selected_variant_id` must be a variant of the
    experiment under every resolution. Both outcome classes persist as
-   fossils; the first selection resolves the experiment.
-   `algedonic_reference` names the review record that chaired the selection.
-   The server stores the resolution and computes no score from it.
+   fossils; the first selection resolves the experiment. On affirmative
+   resolutions (`selected`, `corroborated`,
+   `evidence_of_practical_equivalence`), every declared `kind: disqualifier`
+   rubric must appear in `rubric_outcomes` with `triggered: false` and a
+   non-empty `evidence_ref` (omission, missing `evidence_ref`, or `triggered:
+   true` is refused as `failed_precondition`); if any declared disqualifier
+   carries `authority: "named_human"`, a non-empty `algedonic_reference` naming
+   the human review record is also required. `algedonic_reference` names the
+   review record that chaired the selection. The server stores the resolution
+   and computes no score from it.
 
 Readback: `lineage_read` takes an experiment id or a variant id and returns
 the full experiment declaration, its seal, fitness records, final evaluations
