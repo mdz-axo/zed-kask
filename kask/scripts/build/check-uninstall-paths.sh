@@ -172,9 +172,10 @@ printf '%s\n' "$build_block" | grep -vE '^[[:space:]]*#' | grep -q 'assert_not_z
 
 # --- Test 4: jq locality ---------------------------------------------------
 # The source-time jq requirement was removed (it killed --help, --build-only
-# AND --uninstall on jq-less machines). jq is now checked at its consumers:
-# fatally in write_mcp_server_settings, loudly-skipped in
-# remove_mcp_server_settings.
+# AND --uninstall on jq-less machines). jq is checked at its remaining
+# consumer (loudly-skipped in remove_mcp_server_settings); install.sh no
+# longer writes raw context_servers entries into settings.json (McpRuntime
+# owns built-in servers, D3/D45).
 jq_shim="$sandbox/path-without-jq"
 mkdir -p "$jq_shim"
 for tool in cat dirname grep readlink sed; do
@@ -190,11 +191,10 @@ if ! PATH="$jq_shim" "$BASH" "$install_sh" --help >"$sandbox/help.log" 2>&1; the
 fi
 grep -q "Usage" "$sandbox/help.log" || fail "--help output missing without jq"
 
-# (b) The install-side settings write fails loudly at its real dependency.
-if (PATH="$jq_shim" write_mcp_server_settings) >"$sandbox/write.log" 2>&1; then
-    fail "write_mcp_server_settings succeeded without jq"
+# (b) install.sh must not invoke the obsolete write_mcp_server_settings hook.
+if grep -qE '^[[:space:]]*write_mcp_server_settings\b' "$install_sh"; then
+    fail "install.sh still invokes obsolete write_mcp_server_settings"
 fi
-grep -q "jq is required" "$sandbox/write.log" || fail "missing-jq error did not name jq"
 
 # (c) The uninstall-side cleanup degrades loudly, never blocks uninstall.
 printf '{"context_servers":{"kask-server":{"command":"%s/hkask-mcp-media"}}}' "$BIN_DIR" \

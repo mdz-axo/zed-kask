@@ -58,6 +58,25 @@ pub type State = ApiCompatibleProviderState<OpenAiCompatibleSettings>;
 /// Mirrors the OpenRouter `State` pattern: a `fetch_models_task` is spawned on
 /// authenticate / settings change, and `fetched_models` is merged into
 /// `provided_models` by the provider.
+const MODEL_DISCOVERY_RETRY_DELAYS: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+];
+
+fn is_transient_list_models_error(error: &open_ai::list_models::ListModelsError) -> bool {
+    match error {
+        open_ai::list_models::ListModelsError::HttpSend(_)
+        | open_ai::list_models::ListModelsError::ReadResponse(_) => true,
+        open_ai::list_models::ListModelsError::ApiError { status, .. } => {
+            *status == 408 || *status == 429 || *status >= 500
+        }
+        open_ai::list_models::ListModelsError::BuildRequest(_)
+        | open_ai::list_models::ListModelsError::DeserializeResponse(_) => false,
+    }
+}
+
 pub struct DiscoveryState {
     /// Models discovered via `/v1/models`. Empty until a successful fetch.
     fetched_models: Vec<AvailableModel>,
@@ -105,60 +124,75 @@ impl DiscoveryState {
         };
 
         let task = cx.spawn(async move |this, cx| {
-            let result = list_models(http_client.as_ref(), &api_url, &api_key, &extra_headers)
-                .await
-                .map(|models| {
-                    models
-                        .into_iter()
-                        .map(|m| {
-                            let supports_tools = m.supports_tools();
-                            let supports_images = m.supports_images();
-                            let display_name = {
-                                let name = m.name.clone().unwrap_or_default();
-                                if name.is_empty() { None } else { Some(name) }
-                            };
-                            AvailableModel {
-                                name: m.id,
-                                display_name,
-                                max_tokens: m.context_length.unwrap_or(128_000),
-                                max_output_tokens: m.max_output_tokens,
-                                max_completion_tokens: None,
-                                reasoning_effort: None,
-                                capabilities: ModelCapabilities {
-                                    tools: supports_tools,
-                                    images: supports_images,
-                                    parallel_tool_calls: supports_tools,
-                                    prompt_cache_key: false,
-                                    chat_completions: true,
-                                    interleaved_reasoning: false,
-                                    max_tokens_parameter: false,
-                                },
-                            }
+            for attempt in 0..=MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                let result = list_models(http_client.as_ref(), &api_url, &api_key, &extra_headers)
+                    .await
+                    .map(|models| {
+                        models
+                            .into_iter()
+                            .map(|m| {
+                                let supports_tools = m.supports_tools();
+                                let supports_images = m.supports_images();
+                                let display_name = {
+                                    let name = m.name.clone().unwrap_or_default();
+                                    if name.is_empty() { None } else { Some(name) }
+                                };
+                                AvailableModel {
+                                    name: m.id,
+                                    display_name,
+                                    max_tokens: m.context_length.unwrap_or(128_000),
+                                    max_output_tokens: m.max_output_tokens,
+                                    max_completion_tokens: None,
+                                    reasoning_effort: None,
+                                    capabilities: ModelCapabilities {
+                                        tools: supports_tools,
+                                        images: supports_images,
+                                        parallel_tool_calls: supports_tools,
+                                        prompt_cache_key: false,
+                                        chat_completions: true,
+                                        interleaved_reasoning: false,
+                                        max_tokens_parameter: false,
+                                    },
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                match result {
+                    Ok(models) => {
+                        // The registry observes this entity directly (see
+                        // `subscribe`), so the shared state is left untouched:
+                        // notifying it re-triggered discovery (D76).
+                        this.update(cx, |this, cx| {
+                            this.fetched_models = models;
+                            cx.notify();
                         })
-                        .collect::<Vec<_>>()
-                });
-            match result {
-                Ok(models) => {
-                    // The registry observes this entity directly (see
-                    // `subscribe`), so the shared state is left untouched:
-                    // notifying it re-triggered discovery (D76).
-                    this.update(cx, |this, cx| {
-                        this.fetched_models = models;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(e) => {
-                    // zed-kask (D76): `{e:#}` (anyhow's alternate format)
-                    // includes the full source chain — connect vs DNS vs TLS
-                    // vs timeout. The top-level Display alone logged "error
-                    // sending request" with no cause, leaving transport
-                    // failures undiagnosable (observed 2026-09-04: DeepInfra
-                    // discovery failure whose root cause could not be
-                    // recovered from the log).
-                    log::warn!(
-                        "OpenAI-compatible provider {provider_name}: model discovery from {api_url} failed: {e:#}"
-                    );
+                        .ok();
+                        break;
+                    }
+                    Err(e) => {
+                        let is_transient = is_transient_list_models_error(&e);
+                        // zed-kask (D76): `{e:#}` (anyhow's alternate format)
+                        // includes the full source chain — connect vs DNS vs TLS
+                        // vs timeout. The top-level Display alone logged "error
+                        // sending request" with no cause, leaving transport
+                        // failures undiagnosable (observed 2026-09-04: DeepInfra
+                        // discovery failure whose root cause could not be
+                        // recovered from the log).
+                        log::warn!(
+                            "OpenAI-compatible provider {provider_name}: model discovery from {api_url} failed: {e:#}"
+                        );
+                        if !is_transient || attempt == MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                            break;
+                        }
+                        let delay = MODEL_DISCOVERY_RETRY_DELAYS[attempt];
+                        log::warn!(
+                            "OpenAI-compatible provider {provider_name}: retrying model discovery (attempt {}/{}) in {}s",
+                            attempt + 2,
+                            MODEL_DISCOVERY_RETRY_DELAYS.len() + 1,
+                            delay.as_secs()
+                        );
+                        cx.background_executor().timer(delay).await;
+                    }
                 }
             }
             Ok(())
@@ -457,6 +491,15 @@ impl LanguageModelProvider for OpenAiCompatibleLanguageModelProvider {
 
     fn authenticate(&self, cx: &mut App) -> Task<Result<(), AuthenticateError>> {
         self.state.update(cx, |state, cx| state.authenticate(cx))
+    }
+
+    fn refresh_models(&self, cx: &mut App) {
+        let state = self.state.clone();
+        let http_client = self.http_client.clone();
+        let provider_name = self.name.clone();
+        self.discovery_state.update(cx, |discovery, cx| {
+            discovery.restart_fetch_models_task(state, http_client, provider_name, cx);
+        });
     }
 
     fn settings_view(&self, _cx: &mut App) -> Option<ProviderSettingsView> {
@@ -1045,5 +1088,117 @@ mod tests {
             source.contains(needle),
             "the discovery warn must use {{e:#}} (anyhow source chain), not plain {{e}}"
         );
+    }
+
+    #[gpui::test]
+    async fn discovery_retries_transient_error_and_refresh_models_retriggers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::UpdateGlobal as _;
+        use http_client::{AsyncBody, FakeHttpClient, Response};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct NoCredentialsProvider;
+        impl CredentialsProvider for NoCredentialsProvider {
+            fn read_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>,
+            > {
+                Box::pin(async { Ok(None) })
+            }
+            fn write_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _username: &'a str,
+                _password: &'a [u8],
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + 'a>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn delete_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + 'a>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_in_client = requests.clone();
+        let http_client = FakeHttpClient::create(move |_req| {
+            let requests = requests_in_client.clone();
+            async move {
+                let call = requests.fetch_add(1, Ordering::SeqCst);
+                if call == 0 {
+                    Err(anyhow::anyhow!("connect timed out"))
+                } else {
+                    Ok(Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from(r#"{"data":[{"id":"recovered-model"}]}"#))?)
+                }
+            }
+        });
+
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            crate::AllLanguageModelSettings::register(cx);
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    let lm = settings.language_models.get_or_insert_default();
+                    lm.openai_compatible = Some(
+                        [(
+                            Arc::from("TestRetryDiscovery"),
+                            settings::OpenAiCompatibleSettingsContent {
+                                api_url: "https://example.test/v1".to_string(),
+                                available_models: Vec::new(),
+                                custom_headers: None,
+                                auto_discover: true,
+                            },
+                        )]
+                        .into_iter()
+                        .collect(),
+                    );
+                });
+            });
+        });
+
+        let provider = cx.update(|cx| {
+            OpenAiCompatibleLanguageModelProvider::new(
+                Arc::from("TestRetryDiscovery"),
+                http_client,
+                Arc::new(NoCredentialsProvider),
+                cx,
+            )
+        });
+
+        cx.update(|cx| provider.set_api_key(Some("test-key".to_string()), cx))
+            .await
+            .unwrap();
+        cx.run_until_parked();
+
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        assert!(cx.read(|cx| provider.provided_models(cx).is_empty()));
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert!(cx.read(|cx| {
+            provider
+                .provided_models(cx)
+                .iter()
+                .any(|m| m.id().0.as_ref() == "recovered-model")
+        }));
+
+        // Explicit refresh_models re-triggers discovery.
+        cx.update(|cx| provider.refresh_models(cx));
+        cx.run_until_parked();
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
     }
 }

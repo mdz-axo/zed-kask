@@ -21,11 +21,19 @@ use open_router::{
 use settings::{OpenRouterAvailableModel as AvailableModel, Settings, SettingsStore};
 use sha2::{Digest as _, Sha256};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 use ui::IconName;
 use util::ResultExt;
 
 const PROVIDER_ID: LanguageModelProviderId = LanguageModelProviderId::new("openrouter");
 const PROVIDER_NAME: LanguageModelProviderName = LanguageModelProviderName::new("OpenRouter");
+
+const MODEL_DISCOVERY_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 
 const API_KEY_ENV_VAR_NAME: &str = "OPENROUTER_API_KEY";
 static API_KEY_ENV_VAR: LazyLock<EnvVar> = env_var!(API_KEY_ENV_VAR_NAME);
@@ -95,46 +103,59 @@ impl State {
         })
     }
 
-    fn fetch_models(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<(), LanguageModelCompletionError>> {
-        let http_client = self.http_client.clone();
-        let api_url = OpenRouterLanguageModelProvider::api_url(cx);
-        let extra_headers = OpenRouterLanguageModelProvider::settings(cx)
-            .custom_headers
-            .clone();
-        let Some(api_key) = self.api_key_state.key(&api_url) else {
-            return Task::ready(Err(LanguageModelCompletionError::NoApiKey {
-                provider: PROVIDER_NAME,
-            }));
-        };
-        cx.spawn(async move |this, cx| {
-            let models = list_models(http_client.as_ref(), &api_url, &api_key, &extra_headers)
-                .await
-                .map_err(LanguageModelCompletionError::from)?;
-
-            this.update(cx, |this, cx| {
-                this.available_models = models;
-                cx.notify();
-            })
-            .map_err(|e| LanguageModelCompletionError::Other(e))?;
-
-            Ok(())
-        })
-    }
-
     fn restart_fetch_models_task(&mut self, cx: &mut Context<Self>) {
         if self.is_authenticated() {
-            let fetch_task = self.fetch_models(cx);
+            let http_client = self.http_client.clone();
+            let api_url = OpenRouterLanguageModelProvider::api_url(cx);
+            let extra_headers = OpenRouterLanguageModelProvider::settings(cx)
+                .custom_headers
+                .clone();
+            let Some(api_key) = self.api_key_state.key(&api_url) else {
+                self.last_fetch_models_error = Some(
+                    LanguageModelCompletionError::NoApiKey {
+                        provider: PROVIDER_NAME,
+                    }
+                    .to_string(),
+                );
+                return;
+            };
             let task = cx.spawn(async move |this, cx| {
-                let result = fetch_task.await;
-                this.update(cx, |this, _cx| {
-                    this.last_fetch_models_error =
-                        result.as_ref().err().map(|error| format!("{error:#}"));
-                })
-                .ok();
-                result.log_err();
+                for attempt in 0..=MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                    let result =
+                        list_models(http_client.as_ref(), &api_url, &api_key, &extra_headers)
+                            .await
+                            .map_err(LanguageModelCompletionError::from);
+                    match result {
+                        Ok(models) => {
+                            this.update(cx, |this, cx| {
+                                this.available_models = models;
+                                this.last_fetch_models_error = None;
+                                cx.notify();
+                            })
+                            .ok();
+                            return;
+                        }
+                        Err(error) => {
+                            let is_transient = error.is_transient();
+                            this.update(cx, |this, _cx| {
+                                this.last_fetch_models_error = Some(format!("{error:#}"));
+                            })
+                            .ok();
+                            Err::<(), _>(error).log_err();
+                            if !is_transient || attempt == MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                                return;
+                            }
+                            let delay = MODEL_DISCOVERY_RETRY_DELAYS[attempt];
+                            log::warn!(
+                                "OpenRouter model discovery failed (attempt {}/{}); retrying in {}s",
+                                attempt + 1,
+                                MODEL_DISCOVERY_RETRY_DELAYS.len() + 1,
+                                delay.as_secs()
+                            );
+                            cx.background_executor().timer(delay).await;
+                        }
+                    }
+                }
             });
             self.fetch_models_task.replace(task);
         } else {
@@ -1503,6 +1524,109 @@ mod tests {
         assert!(
             error.is_some(),
             "a failed model fetch should be recorded, not silently dropped"
+        );
+    }
+
+    #[gpui::test]
+    async fn restart_fetch_models_task_retries_transient_error_and_recovers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_in_client = attempts.clone();
+        let http_client = http_client::FakeHttpClient::create(move |_request| {
+            let attempts = attempts_in_client.clone();
+            async move {
+                let call = attempts.fetch_add(1, Ordering::SeqCst);
+                if call == 0 {
+                    Err(anyhow::anyhow!("connect timed out"))
+                } else {
+                    Ok(http_client::Response::builder().status(200).body(
+                        http_client::AsyncBody::from(
+                            r#"{"data":[{"id":"openai/gpt-6-sol","name":"GPT-6 Sol","created":1700000000,"description":"test","context_length":128000,"supported_parameters":[]}]}"#,
+                        ),
+                    )?)
+                }
+            }
+        });
+
+        let provider = cx.update(|cx| {
+            OpenRouterLanguageModelProvider::new(http_client, Arc::new(TestCredentialsProvider), cx)
+        });
+
+        cx.update(|cx| provider.set_api_key(Some("test-key".to_string()), cx))
+            .await
+            .unwrap();
+        cx.run_until_parked();
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(
+            cx.read(|cx| provider.state.read(cx).last_fetch_models_error.is_some()),
+            "initial transient failure should be recorded while retry is pending"
+        );
+        assert!(cx.read(|cx| provider.provided_models(cx).is_empty()));
+
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(
+            cx.read(|cx| provider.state.read(cx).last_fetch_models_error.is_none()),
+            "successful retry should clear last_fetch_models_error"
+        );
+        assert!(
+            cx.read(|cx| {
+                provider
+                    .provided_models(cx)
+                    .iter()
+                    .any(|m| m.id().0.as_ref() == "openai/gpt-6-sol")
+            }),
+            "retried fetch must populate provided_models"
+        );
+    }
+
+    #[gpui::test]
+    async fn restart_fetch_models_task_does_not_retry_auth_error(cx: &mut gpui::TestAppContext) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_in_client = attempts.clone();
+        let http_client = http_client::FakeHttpClient::create(move |_request| {
+            let attempts = attempts_in_client.clone();
+            async move {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                Ok(http_client::Response::builder().status(401).body(
+                    http_client::AsyncBody::from(r#"{"error":{"message":"invalid key"}}"#),
+                )?)
+            }
+        });
+
+        let provider = cx.update(|cx| {
+            OpenRouterLanguageModelProvider::new(http_client, Arc::new(TestCredentialsProvider), cx)
+        });
+
+        cx.update(|cx| provider.set_api_key(Some("test-key".to_string()), cx))
+            .await
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            1,
+            "401 Unauthorized is non-transient and must not be retried"
         );
     }
 }

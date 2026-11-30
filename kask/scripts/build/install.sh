@@ -966,7 +966,9 @@ main() {
             install_icon
             install_desktop_entry
             setup_environment
-            write_mcp_server_settings
+            # Built-in Kask MCP servers are managed by McpRuntime (D3/D45);
+            # raw context_servers entries in settings.json are stripped on
+            # startup by sync_kask_mcp_servers, so the installer does not write them.
 
             if [ "$skip_corpora" = false ]; then
                 # The corpus stage's documented contract: a failure is loud

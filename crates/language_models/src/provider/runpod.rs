@@ -104,6 +104,22 @@ impl State {
     }
 }
 
+const MODEL_DISCOVERY_RETRY_DELAYS: [std::time::Duration; 4] = [
+    std::time::Duration::from_secs(2),
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+];
+
+fn is_transient_discovery_error(error: &anyhow::Error) -> bool {
+    let msg = error.to_string();
+    msg.starts_with("RunPod GraphQL request failed:")
+        || msg.starts_with("failed to read RunPod GraphQL")
+        || msg.contains("returned 408")
+        || msg.contains("returned 429")
+        || msg.contains("returned 5")
+}
+
 /// Discovery state for auto-discovering RunPod serverless endpoints via the
 /// RunPod GraphQL API. Mirrors the OpenAI-compatible `DiscoveryState` pattern:
 /// a `fetch_models_task` is spawned on authenticate / settings change, and
@@ -157,30 +173,49 @@ impl DiscoveryState {
         };
 
         let task = cx.spawn(async move |this, cx| {
-            let result =
-                fetch_runpod_endpoints(http_client.as_ref(), &api_url, &api_key, &extra_headers)
-                    .await;
-            match result {
-                Ok(models) => {
-                    // The registry observes this entity directly (see
-                    // `subscribe`), so the shared state is left untouched:
-                    // notifying it re-triggered discovery (D76).
-                    this.update(cx, |this, cx| {
-                        this.fetched_models = models;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-                Err(error) => {
-                    // `{error:#}` (anyhow's alternate format) includes the
-                    // full source chain — connect vs DNS vs TLS vs timeout.
-                    // The top-level Display alone logged "error sending
-                    // request" with no cause, leaving transport failures
-                    // undiagnosable (observed 2026-09-04: two discovery
-                    // failures whose root cause could not be recovered).
-                    log::warn!(
-                        "RunPod provider: endpoint discovery from {api_url}/graphql failed: {error:#}"
-                    );
+            for attempt in 0..=MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                let result = fetch_runpod_endpoints(
+                    http_client.as_ref(),
+                    &api_url,
+                    &api_key,
+                    &extra_headers,
+                )
+                .await;
+                match result {
+                    Ok(models) => {
+                        // The registry observes this entity directly (see
+                        // `subscribe`), so the shared state is left untouched:
+                        // notifying it re-triggered discovery (D76).
+                        this.update(cx, |this, cx| {
+                            this.fetched_models = models;
+                            cx.notify();
+                        })
+                        .ok();
+                        break;
+                    }
+                    Err(error) => {
+                        let is_transient = is_transient_discovery_error(&error);
+                        // `{error:#}` (anyhow's alternate format) includes the
+                        // full source chain — connect vs DNS vs TLS vs timeout.
+                        // The top-level Display alone logged "error sending
+                        // request" with no cause, leaving transport failures
+                        // undiagnosable (observed 2026-09-04: two discovery
+                        // failures whose root cause could not be recovered).
+                        log::warn!(
+                            "RunPod provider: endpoint discovery from {api_url}/graphql failed: {error:#}"
+                        );
+                        if !is_transient || attempt == MODEL_DISCOVERY_RETRY_DELAYS.len() {
+                            break;
+                        }
+                        let delay = MODEL_DISCOVERY_RETRY_DELAYS[attempt];
+                        log::warn!(
+                            "RunPod provider: retrying endpoint discovery (attempt {}/{}) in {}s",
+                            attempt + 2,
+                            MODEL_DISCOVERY_RETRY_DELAYS.len() + 1,
+                            delay.as_secs()
+                        );
+                        cx.background_executor().timer(delay).await;
+                    }
                 }
             }
             Ok(())
@@ -406,6 +441,14 @@ impl LanguageModelProvider for RunpodLanguageModelProvider {
 
     fn authenticate(&self, cx: &mut App) -> Task<Result<(), AuthenticateError>> {
         self.state.update(cx, |state, cx| state.authenticate(cx))
+    }
+
+    fn refresh_models(&self, cx: &mut App) {
+        let state = self.state.clone();
+        let http_client = self.http_client.clone();
+        self.discovery_state.update(cx, |discovery, cx| {
+            discovery.restart_fetch_endpoints_task(state, http_client, cx);
+        });
     }
 
     fn settings_view(&self, cx: &mut App) -> Option<ProviderSettingsView> {
@@ -987,5 +1030,100 @@ mod tests {
         let body_no_len = r#"{"data":[{"id":"m","object":"model"}],"object":"list"}"#;
         let parsed_no_len: OpenAiModelsListing = serde_json::from_str(body_no_len).unwrap();
         assert_eq!(parsed_no_len.data[0].max_model_len, None);
+    }
+
+    #[gpui::test]
+    async fn discovery_retries_transient_error_and_refresh_models_retriggers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use http_client::{AsyncBody, FakeHttpClient, Response};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct NoCredentialsProvider;
+        impl CredentialsProvider for NoCredentialsProvider {
+            fn read_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<
+                Box<dyn std::future::Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>,
+            > {
+                Box::pin(async { Ok(None) })
+            }
+            fn write_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _username: &'a str,
+                _password: &'a [u8],
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + 'a>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn delete_credentials<'a>(
+                &'a self,
+                _url: &'a str,
+                _cx: &'a AsyncApp,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + 'a>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let graphql_calls = Arc::new(AtomicUsize::new(0));
+        let graphql_calls_in_client = graphql_calls.clone();
+        let http_client = FakeHttpClient::create(move |req| {
+            let graphql_calls = graphql_calls_in_client.clone();
+            async move {
+                let uri = req.uri().to_string();
+                if uri.ends_with("/graphql") {
+                    let call = graphql_calls.fetch_add(1, Ordering::SeqCst);
+                    if call == 0 {
+                        Err(anyhow::anyhow!("connect timed out"))
+                    } else {
+                        Ok(Response::builder().status(200).body(AsyncBody::from(
+                            r#"{"data":{"myself":{"endpoints":[{"id":"ep123","name":"kask-ocr","template":{"env":[{"key":"MODEL_NAME","value":"olmocr"}]}}]}}}"#,
+                        ))?)
+                    }
+                } else {
+                    Ok(Response::builder()
+                        .status(200)
+                        .body(AsyncBody::from(r#"{"data":[{"id":"olmocr"}]}"#))?)
+                }
+            }
+        });
+
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            crate::AllLanguageModelSettings::register(cx);
+        });
+
+        let provider = cx.update(|cx| {
+            RunpodLanguageModelProvider::new(http_client, Arc::new(NoCredentialsProvider), cx)
+        });
+
+        cx.update(|cx| provider.set_api_key(Some("test-key".to_string()), cx))
+            .await
+            .unwrap();
+        cx.run_until_parked();
+
+        assert_eq!(graphql_calls.load(Ordering::SeqCst), 1);
+        assert!(cx.read(|cx| provider.provided_models(cx).is_empty()));
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+
+        assert_eq!(graphql_calls.load(Ordering::SeqCst), 2);
+        assert!(cx.read(|cx| {
+            provider
+                .provided_models(cx)
+                .iter()
+                .any(|m| m.name().0.as_ref() == "kask-ocr")
+        }));
+
+        // Explicit refresh_models re-triggers discovery.
+        cx.update(|cx| provider.refresh_models(cx));
+        cx.run_until_parked();
+        assert_eq!(graphql_calls.load(Ordering::SeqCst), 3);
     }
 }
