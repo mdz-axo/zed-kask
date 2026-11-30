@@ -10700,7 +10700,6 @@ dependencies = [
  "client",
  "collections",
  "command_palette_hooks",
- "edit_prediction",
  "editor",
  "futures 0.3.34",
  "gpui",

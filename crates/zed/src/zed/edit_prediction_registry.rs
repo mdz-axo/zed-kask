@@ -410,14 +410,15 @@ mod tests {
             })
             .unwrap();
 
-        // Change settings to Codestral. The observe_global closure updates its
-        // own copy of provider_config and assigns Codestral to all editors.
+        // zed-kask: D117 — Codestral removed; use Mercury to exercise provider transitions.
+        // Change settings to Mercury. The observe_global closure updates its
+        // own copy of provider_config and assigns Mercury to all editors.
         cx.update(|cx| {
             cx.update_global::<SettingsStore, _>(|store: &mut SettingsStore, cx| {
                 store.update_user_settings(cx, |settings| {
                     settings.project.all_languages.edit_predictions =
                         Some(settings::EditPredictionSettingsContent {
-                            provider: Some(EditPredictionProvider::Codestral),
+                            provider: Some(EditPredictionProvider::Mercury),
                             ..Default::default()
                         });
                 });
@@ -428,14 +429,13 @@ mod tests {
             .update(cx, |editor, _window, _cx| {
                 assert!(
                     editor.edit_prediction_provider().is_some(),
-                    "editor should have a provider after changing settings to Codestral"
+                    "editor should have a provider after changing settings to Mercury"
                 );
             })
             .unwrap();
 
         // Emit PrivateUserInfoUpdated. The subscribe closure should use the
-        // CURRENT provider config (Codestral), but due to the bug it uses the
-        // stale init-time value (None) and clears the provider.
+        // CURRENT provider config (Mercury), not the stale init-time value (None).
         cx.update(|cx| {
             app_state.user_store.update(cx, |_, cx| {
                 cx.emit(client::user::Event::PrivateUserInfoUpdated);
@@ -447,7 +447,7 @@ mod tests {
             .update(cx, |editor, _window, _cx| {
                 assert!(
                     editor.edit_prediction_provider().is_some(),
-                    "BUG: subscribe closure used stale provider_config (None) instead of current (Codestral)"
+                    "BUG: subscribe closure used stale provider_config (None) instead of current (Mercury)"
                 );
             })
             .unwrap();
