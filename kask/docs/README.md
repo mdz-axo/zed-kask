@@ -66,7 +66,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (24 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with mandatory native GPUI spend approval (10 tools). |
-| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 61 skills, 56 template namespaces, and 224 `.j2` resources. |
+| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 61 skills, 56 template namespaces, and 223 `.j2` resources. |
 | [`loop-register.md`](loop-register.md) | Loop audit register — 25 system loops with audit verdicts, three-layer (A/B/C) classifications, INV1–INV6 alignment verdicts, and the change-log ledger. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |

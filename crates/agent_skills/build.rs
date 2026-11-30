@@ -84,13 +84,27 @@ fn main() {
         }
     }
 
-    // Validate dependency existence and core delegation closure (Rule 3:
-    // all delegation targets of a core skill must also be core).
+    // Validate dependency existence, uniqueness, no self-dependencies, and
+    // core delegation closure (Rule 3: all delegation targets of a core skill
+    // must also be core).
     let known_names: HashSet<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
     let core_set: HashSet<&str> = core_names.iter().map(|name| name.as_str()).collect();
     for (skill_name, deps) in &dependencies_by_skill {
         let is_core = core_set.contains(skill_name.as_str());
+        let mut seen = HashSet::new();
         for dep in deps {
+            if dep == skill_name {
+                failures.push(format!(
+                    "{skill_name}: skill cannot declare itself in `dependencies:`"
+                ));
+                continue;
+            }
+            if !seen.insert(dep.as_str()) {
+                failures.push(format!(
+                    "{skill_name}: duplicate dependency `{dep}` in `dependencies:`"
+                ));
+                continue;
+            }
             if !known_names.contains(dep.as_str()) {
                 failures.push(format!(
                     "{skill_name}: declared dependency `{dep}` does not exist in .agents/skills/"

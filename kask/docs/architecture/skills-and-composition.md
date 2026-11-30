@@ -459,7 +459,7 @@ A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kas
     - `name` (required, matches directory name) and `description` (required, ≤ 1024 bytes).
     - `audience` (required on all shipped skills): `user` (35), `platform` (19), or `curator` (7). Labels purpose without gating availability; Settings > Skills groups skills into ordered non-empty sections (`User`, `Platform`, `Curator`, `Other`) via `crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`.
     - `core: true` (optional, bare boolean): marks the 9 system-critical Curator/infrastructure skills (`algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`), compiled into `CORE_SKILL_NAMES`. Core skills are re-seeded and content-verified on startup, unshadowable by project-local or user-global skills, pre-authorized in `SkillTool::run`, and locked in Settings > Skills.
-    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 17/61 skills). Validated at build time in `build.rs` for target existence and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
+    - `dependencies: [...]` (optional YAML list): skill names composed by this skill (currently declared on 18/61 skills). Validated at build time in `build.rs` for target existence, uniqueness, no self-dependencies, and **core delegation closure** (every dependency of a `core: true` skill must also be `core: true`), and checked fail-fast at invocation time by `SkillTool::run`.
     - `disable-model-invocation: true` (optional): prevents autonomous model invocation while keeping explicit user invocation available.
 - **Template crates** under `kask/registry/templates/<name>/` are optional companion resources. A skill body may instruct the model to call the `render_template` tool to render a Jinja2 template from a template crate. The template crate is not required for skill execution — it is a resource the skill body may reference.
 - **Development skill identity:** when this checkout exists, discovery reads authored skills directly from `.agents/skills/<name>/` as global catalog entries and skips those files in project discovery. Redundant global copies of authored skills are removed, not linked or archived. The model and `skill` tool therefore see one body per authored skill name; global-only user skills remain separate. Installed binaries without a source checkout seed a disk body from the bundled payload.
@@ -511,7 +511,7 @@ Invoke the skill-listing surface from the agent panel. The output shows the skil
 
 ### Skill Auditing
 
-Run the on-disk skill verification suite to check all **61 skills** and **224 `.j2` templates** (59/61 skills carry **203** executable `lisp-receipts` blocks across **288** Lisp candidates; the 2 non-Lisp skills are `grill-me` with 4 cargo-tested `jq -ce` filters and `program-manager`):
+Run the on-disk skill verification suite to check all **61 skills** and **223 `.j2` templates** (59/61 skills carry **203** executable `lisp-receipts` blocks across **288** Lisp candidates; the 2 non-Lisp skills are `grill-me` with 4 cargo-tested `jq -ce` filters and `program-manager`):
 - `kask/scripts/check-skill-lisp-forms.sh` — parses every Lisp candidate and evaluates every `lisp-receipts` block against `hkask-lisp`
 - `kask/scripts/check-skill-crossrefs.sh` — verifies skill↔template and retired-skill cross-references
 - `kask/scripts/check-skill-crate-refs.sh` — verifies crate references against the workspace
@@ -648,7 +648,7 @@ The convergence signal is typically produced by a `lisp_eval` call that determin
 
 ### Skill Inventory and Composition Topology (61 Skills)
 
-Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (17 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (224 `.j2` resources across 56 namespaces) and `lisp_eval` (59/61 skills with 203 executable `lisp-receipts` blocks) as deterministic scaffolding:
+Orchestrator and meta-skills compose peer skills by invoking them through the `skill` tool or delegating isolated sub-tasks via `spawn_agent` (18 composing skills declare explicit `dependencies:` lists enforced by `crates/agent_skills/build.rs`), while sharing `render_template` (223 `.j2` resources across 56 namespaces) and `lisp_eval` (59/61 skills with 203 executable `lisp-receipts` blocks) as deterministic scaffolding:
 
 ```mermaid
 flowchart TD
@@ -698,6 +698,8 @@ flowchart TD
 
     subgraph Governance["Governance & Learning Loop"]
         ar["algedonic-review"]
+        cs["create-skill"] --> sd
+        cs --> sm
         sm["skill-maintenance"] --> ar
         si --> ar
         si --> ki
@@ -708,7 +710,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SKILL-COMPOSITION-001
 verified_date: 2026-11-29
-verified_against: crates/agent_skills/build.rs; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
+verified_against: crates/agent_skills/build.rs; .agents/skills/create-skill/SKILL.md; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
 status: VERIFIED
 -->
 

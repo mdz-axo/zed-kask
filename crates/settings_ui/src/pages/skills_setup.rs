@@ -312,6 +312,7 @@ pub(crate) fn render_skills_setup_page(
                 )
             } else {
                 let sections = group_skills_by_audience(&skills);
+                let show_section_headers = should_show_audience_headers(&sections);
 
                 this.track_scroll(scroll_handle)
                     .overflow_y_scroll()
@@ -327,23 +328,28 @@ pub(crate) fn render_skills_setup_page(
                     .children(sections.into_iter().enumerate().flat_map(
                         |(section_idx, (heading, group_skills))| {
                             let mut elements: Vec<AnyElement> = Vec::new();
-                            elements.push(
-                                div()
-                                    .px_8()
-                                    .pt(if section_idx == 0 {
-                                        rems_from_px(4.0_f32)
-                                    } else {
-                                        rems_from_px(16.0_f32)
-                                    })
-                                    .pb_1()
-                                    .child(
-                                        Label::new(format!("{heading} ({})", group_skills.len()))
+                            if show_section_headers {
+                                elements.push(
+                                    div()
+                                        .px_8()
+                                        .pt(if section_idx == 0 {
+                                            rems_from_px(4.0_f32)
+                                        } else {
+                                            rems_from_px(16.0_f32)
+                                        })
+                                        .pb_1()
+                                        .child(
+                                            Label::new(format!(
+                                                "{heading} ({})",
+                                                group_skills.len()
+                                            ))
                                             .size(LabelSize::Small)
                                             .weight(FontWeight::SEMIBOLD)
                                             .color(Color::Muted),
-                                    )
-                                    .into_any_element(),
-                            );
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
 
                             for (i, skill) in group_skills.iter().enumerate() {
                                 elements.push(render_skill_row(
@@ -397,6 +403,12 @@ fn group_skills_by_audience(skills: &[Skill]) -> Vec<(&'static str, Vec<&Skill>)
     .into_iter()
     .filter(|(_, group)| !group.is_empty())
     .collect()
+}
+
+/// Omit section headers when every displayed skill is uncategorized ("Other"),
+/// such as a project tab containing only custom skills without `audience:`.
+fn should_show_audience_headers(sections: &[(&'static str, Vec<&Skill>)]) -> bool {
+    !(sections.len() == 1 && sections[0].0 == "Other")
 }
 
 /// `remote_project` is the one this row was rendered for. Its actions use it
@@ -660,5 +672,25 @@ mod tests {
                 ("Other", vec!["beta"]),
             ]
         );
+        assert!(should_show_audience_headers(&group_skills_by_audience(
+            &skills
+        )));
+    }
+
+    #[test]
+    fn solo_other_section_omits_audience_header() {
+        let custom_only = vec![
+            skill_with_audience("custom-a", None),
+            skill_with_audience("custom-b", None),
+        ];
+        let sections = group_skills_by_audience(&custom_only);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].0, "Other");
+        assert!(!should_show_audience_headers(&sections));
+
+        let user_only = vec![skill_with_audience("user-a", Some("user"))];
+        assert!(should_show_audience_headers(&group_skills_by_audience(
+            &user_only
+        )));
     }
 }

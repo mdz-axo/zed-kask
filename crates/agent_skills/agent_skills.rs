@@ -3809,7 +3809,17 @@ description: A skill with no body content
         }
 
         for (name, skill) in &parsed_skills {
+            let mut seen = HashSet::new();
             for dep in &skill.dependencies {
+                assert_ne!(
+                    dep.as_str(),
+                    *name,
+                    "shipped skill '{name}' must not declare itself as a dependency"
+                );
+                assert!(
+                    seen.insert(dep.as_str()),
+                    "shipped skill '{name}' declares duplicate dependency '{dep}'"
+                );
                 let target = parsed_skills.get(dep.as_str()).unwrap_or_else(|| {
                     panic!("shipped skill '{name}' declares unknown dependency '{dep}'")
                 });

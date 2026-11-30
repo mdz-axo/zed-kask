@@ -324,7 +324,7 @@ zed-kask/
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 25 crates (23 hkask-* + dme-harness + kask_bridge)
     ├── mcp-servers/   # the 11 on-disk servers (243 tools; curator may be unloaded via override)
-    ├── registry/      # 56 prompt-template directories (224 .j2 templates) under registry/templates/
+    ├── registry/      # 56 prompt-template directories (223 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```
