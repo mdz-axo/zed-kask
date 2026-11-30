@@ -1635,9 +1635,7 @@ impl MediaServer {
             // The span file is a transport artifact — removed on both the
             // success and failure paths (the preconditioning cleanup's
             // pattern; it must not accumulate in the ffmpeg temp dir).
-            let section = self
-                .transcribe_to_bundle(&span.display().to_string(), &language, None)
-                .await;
+            let section = self.transcribe_admitted_span(&span, &language, None).await;
             if let Err(error) = std::fs::remove_file(&span) {
                 tracing::warn!(
                     target: "hkask.mcp.media.ffmpeg",

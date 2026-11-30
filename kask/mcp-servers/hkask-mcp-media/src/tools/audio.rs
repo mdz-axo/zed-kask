@@ -183,8 +183,9 @@ pub(super) fn transcript_bundle_from_raw(
 /// unavailable ffmpeg on the large-input path fails closed naming
 /// transcription, not the video tools.
 /// Execute provider transcription with STT upload preconditioning and temp-file
-/// cleanup. Shared by direct `MediaServer::transcribe_to_bundle` and async
-/// `ResearchJob::run` (`tools/jobs.rs`).
+/// cleanup. Shared by `MediaServer::transcribe_to_bundle`,
+/// `MediaServer::transcribe_admitted_span`, and async `ResearchJob::run`
+/// (`tools/jobs.rs`).
 pub(crate) async fn transcribe_with_port(
     port: &Arc<dyn InferencePort>,
     ffmpeg: Option<&FfmpegRunner>,
@@ -316,6 +317,45 @@ impl MediaServer {
             &self.vision_port,
             ffmpeg,
             audio_url,
+            language.clone(),
+            model.map(str::to_string),
+        )
+        .await
+    }
+
+    /// Transcribe a server-generated ffmpeg intermediate span whose source was
+    /// already admitted at the tool boundary (e.g. `educt_retranscribe_section`).
+    /// Verifies the file lives inside `self.ffmpeg.temp_dir()` so caller paths
+    /// can never bypass `admit_media_source`.
+    pub(crate) async fn transcribe_admitted_span(
+        &self,
+        span_path: &std::path::Path,
+        language: &Option<String>,
+        model: Option<&str>,
+    ) -> Result<TranscriptBundle, McpToolError> {
+        let canonical_temp =
+            self.ffmpeg.temp_dir().canonicalize().map_err(|error| {
+                McpToolError::internal(format!("resolve ffmpeg temp dir: {error}"))
+            })?;
+        let canonical_span = span_path.canonicalize().map_err(|error| {
+            McpToolError::internal(format!(
+                "resolve ffmpeg span '{}': {error}",
+                span_path.display()
+            ))
+        })?;
+        if !canonical_span.starts_with(&canonical_temp) {
+            return Err(McpToolError::internal(format!(
+                "span '{}' is outside ffmpeg temp dir '{}'",
+                canonical_span.display(),
+                canonical_temp.display()
+            )));
+        }
+        let span_str = canonical_span.to_string_lossy();
+        let ffmpeg = self.ffmpeg.available.then_some(&self.ffmpeg);
+        transcribe_with_port(
+            &self.vision_port,
+            ffmpeg,
+            &span_str,
             language.clone(),
             model.map(str::to_string),
         )

@@ -75,18 +75,31 @@ async fn transcribe_bundle_missing_local_file_is_not_found() {
 
 /// Helper unit pins: remote URLs and data URIs pass untouched (their
 /// existence is the remote side's to discover); an existing local file
-/// and a file:// URI to it pass; a missing local path and a missing
-/// file:// URI are not_found.
+/// inside an admitted root and a file:// URI to it pass; an existing local
+/// file outside admitted roots is rejected as invalid_argument (SEC-01);
+/// a missing local path and a missing file:// URI are not_found.
 #[test]
 fn ensure_local_input_exists_classifies_by_input_kind() {
     ensure_local_input_exists("https://example.com/a.mp4").expect("remote URL passes");
     ensure_local_input_exists("data:audio/wav;base64,AAAA").expect("data URI passes");
-    let existing = std::env::temp_dir().join("mcp-review-exists.txt");
+    let admitted = crate::test_support::contained_tempdir().expect("contained tempdir");
+    let existing = admitted.path().join("mcp-review-exists.txt");
     std::fs::write(&existing, "x").expect("write temp");
     ensure_local_input_exists(existing.to_str().expect("utf8 path"))
-        .expect("existing local file passes");
+        .expect("existing local file in admitted root passes");
     ensure_local_input_exists(&format!("file://{}", existing.to_str().expect("utf8 path")))
-        .expect("file:// URI to an existing file passes");
+        .expect("file:// URI to an existing file in admitted root passes");
+
+    let outside_dir = tempfile::tempdir().expect("outside tempdir");
+    let outside = outside_dir.path().join("mcp-review-outside.txt");
+    std::fs::write(&outside, "x").expect("write outside temp");
+    let refused = ensure_local_input_exists(outside.to_str().expect("utf8 path"))
+        .expect_err("existing file outside admitted roots must fail");
+    assert!(
+        refused.to_string().contains("outside allowed roots"),
+        "expected outside-allowed-roots refusal, got: {refused}"
+    );
+
     let missing = ensure_local_input_exists("/nonexistent/mcp-review-probe.wav")
         .expect_err("missing file must fail");
     assert!(missing.to_string().contains("not_found"));
@@ -2796,11 +2809,8 @@ async fn transcribe_and_store_returns_summary_and_stores_word_timed_bundle() {
         audio_urls: audio_urls.clone(),
     }));
 
-    let fixture = std::env::temp_dir().join(format!(
-        "transcribe-and-store-{}-{}.m4a",
-        std::process::id(),
-        line!()
-    ));
+    let fixture_dir = crate::test_support::contained_tempdir().expect("contained tempdir");
+    let fixture = fixture_dir.path().join("transcribe-and-store.m4a");
     std::fs::write(&fixture, b"fixture").expect("fixture write");
     let audio_url = fixture.to_str().expect("utf-8 path").to_string();
 
@@ -2873,11 +2883,8 @@ async fn deepinfra_nemotron_response_parses_into_word_timed_bundle() {
         audio_urls: audio_urls.clone(),
     }));
 
-    let fixture = std::env::temp_dir().join(format!(
-        "nemotron-pin-{}-{}.wav",
-        std::process::id(),
-        line!()
-    ));
+    let fixture_dir = crate::test_support::contained_tempdir().expect("contained tempdir");
+    let fixture = fixture_dir.path().join("nemotron-pin.wav");
     std::fs::write(&fixture, b"fixture").expect("fixture write");
     let audio_url = fixture.to_str().expect("utf8 path").to_string();
 
@@ -5504,11 +5511,13 @@ async fn educt_speaker_pass_correction_requires_the_text_source() {
     );
 }
 
-/// A real 16 kHz mono WAV fixture (ffmpeg-generated — the render test's
-/// pattern): section re-transcribe clips it, so the file must be
-/// genuinely clip-able, not a dummy byte blob.
-async fn real_wav_fixture(name: &str) -> std::path::PathBuf {
-    let wav = std::env::temp_dir().join(format!("retranscribe-{name}-{}.wav", std::process::id()));
+/// A real 16 kHz mono WAV fixture inside an admitted contained tempdir
+/// (ffmpeg-generated — the render test's pattern): section re-transcribe clips
+/// it, so the file must be genuinely clip-able, admitted by SEC-01, and
+/// automatically cleaned up when the guard drops.
+async fn real_wav_fixture(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = crate::test_support::contained_tempdir().expect("contained tempdir");
+    let wav = dir.path().join(format!("retranscribe-{name}.wav"));
     let status = tokio::process::Command::new("ffmpeg")
         .args([
             "-y",
@@ -5530,7 +5539,7 @@ async fn real_wav_fixture(name: &str) -> std::path::PathBuf {
         "ffmpeg must generate the fixture: {}",
         String::from_utf8_lossy(&status.stderr)
     );
-    wav
+    (dir, wav)
 }
 
 /// Store a four-word timed transcript over `wav_path` — the section
@@ -5626,7 +5635,7 @@ fn retranscribe_stt_json() -> String {
 #[tokio::test]
 async fn educt_retranscribe_section_lands_a_candidate_correction() {
     let server = make_stt_server(retranscribe_stt_json());
-    let wav = real_wav_fixture("happy").await;
+    let (_wav_dir, wav) = real_wav_fixture("happy").await;
     let transcript_id = store_four_word_transcript(&server, &wav).await;
 
     let result = server
@@ -5677,7 +5686,7 @@ async fn educt_retranscribe_section_lands_a_candidate_correction() {
 async fn educt_retranscribe_section_surfaces_superseded_edits() {
     use crate::transcript_layers::CorrectionEdit;
     let server = make_stt_server(retranscribe_stt_json());
-    let wav = real_wav_fixture("supersede").await;
+    let (_wav_dir, wav) = real_wav_fixture("supersede").await;
     let transcript_id = store_four_word_transcript(&server, &wav).await;
     store_correction_layer(
         &server,
@@ -12283,7 +12292,8 @@ async fn gallery_refresh_before_init_returns_typed_error() {
 /// filesystem/ffmpeg boundary so the visible error retains its real cause.
 #[test]
 fn is_local_media_path_preserves_missing_filesystem_causes() {
-    let existing = std::env::temp_dir().join("is-local-media-path-test.txt");
+    let dir = crate::test_support::contained_tempdir().expect("contained tempdir");
+    let existing = dir.path().join("is-local-media-path-test.txt");
     std::fs::write(&existing, b"fixture").expect("fixture write");
     let existing_str = existing.to_str().expect("utf-8 path");
 
@@ -12580,5 +12590,30 @@ async fn face_register_accepts_unmodified_indexed_image_via_resolve_image_id_and
         "expected non-empty face_id in response: {registered}"
     );
 
+    Ok(())
+}
+
+/// dcterms:identifier: `hkask_mcp_media::tools::audio::transcribe_admitted_span`
+/// expect: `transcribe_admitted_span` refuses any path outside
+/// `self.ffmpeg.temp_dir()` so caller-controlled paths can never bypass
+/// `admit_media_source`.
+#[tokio::test]
+async fn transcribe_admitted_span_rejects_paths_outside_ffmpeg_temp_dir()
+-> Result<(), Box<dyn std::error::Error>> {
+    let server = make_stt_server(retranscribe_stt_json());
+    std::fs::create_dir_all(server.ffmpeg.temp_dir())?;
+    let outside_dir = crate::test_support::contained_tempdir()?;
+    let outside_file = outside_dir.path().join("not-a-span.wav");
+    std::fs::write(&outside_file, b"fixture")?;
+
+    let err = server
+        .transcribe_admitted_span(&outside_file, &None, None)
+        .await
+        .expect_err("transcribe_admitted_span must refuse paths outside ffmpeg temp dir");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("outside ffmpeg temp dir"),
+        "expected outside-ffmpeg-temp-dir refusal, got: {msg}"
+    );
     Ok(())
 }
