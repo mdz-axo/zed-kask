@@ -6428,6 +6428,7 @@ mod tests {
                 "multi_workspace",
                 "new_process_modal",
                 "nostr_panel",
+                "notebook",
                 "onboarding",
                 "outline",
                 "outline_panel",
