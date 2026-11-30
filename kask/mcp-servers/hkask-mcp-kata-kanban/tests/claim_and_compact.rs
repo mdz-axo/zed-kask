@@ -17,7 +17,8 @@ use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::{UnavailableWorktreeSpawn, parse};
+use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_test_support::parse_envelope as parse;
 
 fn make_server() -> KanbanServer {
     let driver = SqliteDriver::in_memory_driver();

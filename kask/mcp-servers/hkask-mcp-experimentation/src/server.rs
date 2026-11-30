@@ -819,6 +819,13 @@ impl ExperimentationServer {
 #[tool_handler(router = Self::experimentation_router())]
 impl rmcp::ServerHandler for ExperimentationServer {}
 
+/// Credential requirements declared by `run()` at server startup.
+pub fn credential_requirements() -> Vec<hkask_mcp_server::CredentialRequirement> {
+    vec![hkask_mcp_server::db_passphrase_requirement_with(
+        "SQLCipher encryption passphrase for the experiment registry — the server refuses to start without it (the registry is the record of record from day one; no legacy-import path)",
+    )]
+}
+
 /// Start the server: the registry lives in the per-agent experimentation database
 /// under the hKask data dir (`HKASK_EXPERIMENTATION_DB` overrides the path), opened
 /// through the canonical passphrase chain — a missing `HKASK_DB_PASSPHRASE`
@@ -845,15 +852,13 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 .map_err(|error| infrastructure(error.to_string()))?;
             let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
                 Arc::clone(&server_db.driver);
-            let store = Arc::new(
-                ExperimentationStore::with_driver(driver)
-                    .map_err(|error| infrastructure(format!("experimentation store init: {error}")))?,
-            );
+            let store =
+                Arc::new(ExperimentationStore::with_driver(driver).map_err(|error| {
+                    infrastructure(format!("experimentation store init: {error}"))
+                })?);
             Ok(ExperimentationServer::new(ctx.webid, store))
         },
-        vec![hkask_mcp_server::db_passphrase_requirement_with(
-            "SQLCipher encryption passphrase for the experiment registry — the server refuses to start without it (the registry is the record of record from day one; no legacy-import path)",
-        )],
+        credential_requirements(),
     )
     .await
 }

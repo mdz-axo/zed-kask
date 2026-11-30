@@ -31,7 +31,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::{UnavailableWorktreeSpawn, parse};
+use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_test_support::parse_envelope as parse;
 
 /// Build a server whose task- and goal-replay stores share `driver`, with
 /// caller identity `webid` — the construction the shared-driver tests

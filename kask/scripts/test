@@ -7,7 +7,7 @@
 # sequential-db-tests group (hkask-storage), slow-timeout grace periods, and
 # the failing-fast / termination semantics configured in nextest.toml.
 #
-# Package set: every hkask-* crate (which includes the eight MCP servers),
+# Package set: every hkask-* crate (which includes the eleven MCP servers),
 # kask_bridge, and dme-harness.
 #
 # Usage:

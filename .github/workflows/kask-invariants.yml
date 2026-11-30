@@ -188,6 +188,8 @@ jobs:
         run: |
           cargo build --locked -p hkask-regulation --bin check_test_evidence
           bash kask/scripts/evaluate-test-evidence-selftest.sh "$PWD/target/debug/check_test_evidence"
+      - name: Principle constraints — Magna Carta P1–P4 inventory structure & references
+        run: bash kask/scripts/check-principle-constraints.sh
 
   zed-check:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -208,5 +210,7 @@ jobs:
           sudo apt-get install -y -qq mold
       - name: Full workspace — cargo check -p zed
         run: cargo check -p zed
+      - name: Remote server version inheritance (D56)
+        run: bash kask/scripts/check-remote-server-version.sh
       - name: Zed-path kask seam tests — agent + agent_skills + settings_ui + media_panel (nextest with 60s per-test timeout)
         run: cargo nextest run -p agent -p agent_skills -p settings_ui -p media_panel --lib --no-fail-fast --no-tests auto

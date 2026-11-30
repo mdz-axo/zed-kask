@@ -3537,4 +3537,419 @@ mod tests {
             ExperimentationError::Empty("declared_assumptions entry")
         ));
     }
+
+    /// Loop-closure reopen/recovery check (testing-protocol.md §4):
+    /// a full lifecycle (propose → variants → baseline fitness → seal →
+    /// challenger fitness → final evaluation → selection fossil) written to a
+    /// file-backed SQLite store must survive closing the pool and reopening a
+    /// fresh store over the same file, preserving lineage, seal fingerprint,
+    /// declared assumptions, budget accounting, and replay convergence.
+    #[test]
+    fn file_backed_store_reopens_with_full_lifecycle_state_intact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("experimentation-reopen.db");
+        let db_path_str = db_path.to_string_lossy().to_string();
+
+        let (
+            experiment_id,
+            baseline_id,
+            challenger_id,
+            ablation_id,
+            seal_id,
+            seal_fingerprint,
+            final_eval_id,
+            selection_id,
+        ) = {
+            let pool = SqliteDriver::file_pool(&db_path_str).expect("file pool 1");
+            let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
+                Arc::new(SqliteDriver::new_labeled(pool, db_path_str.as_str()));
+            let store = ExperimentationStore::with_driver(driver).expect("store 1");
+
+            let experiment = propose(&store, "skill", Some("reopen-key"));
+            let baseline = store
+                .register_variant(
+                    &experiment.id,
+                    &serde_json::json!({"v": "base"}),
+                    None,
+                    VARIANT_ROLE_BASELINE,
+                    Some("base-key"),
+                )
+                .expect("baseline");
+            let challenger = store
+                .register_variant(
+                    &experiment.id,
+                    &serde_json::json!({"v": "challenger"}),
+                    Some(&baseline.id),
+                    VARIANT_ROLE_CHALLENGER,
+                    Some("challenger-key"),
+                )
+                .expect("challenger");
+            let ablation = store
+                .register_variant(
+                    &experiment.id,
+                    &serde_json::json!({"v": "ablation"}),
+                    Some(&challenger.id),
+                    VARIANT_ROLE_ABLATION,
+                    None,
+                )
+                .expect("ablation");
+
+            store
+                .record_fitness(
+                    &experiment.id,
+                    &baseline.id,
+                    &["run-base-1".to_string()],
+                    2,
+                    &serde_json::json!({"pass_rate": 0.6}),
+                    None,
+                    &["fixed local eval harness".to_string()],
+                )
+                .expect("baseline fitness");
+
+            let seal = store
+                .seal_experiment(&experiment.id, &baseline.id, Some(0.6), None)
+                .expect("seal");
+
+            store
+                .record_fitness(
+                    &experiment.id,
+                    &challenger.id,
+                    &["run-chal-1".to_string()],
+                    3,
+                    &serde_json::json!({"pass_rate": 0.85}),
+                    Some(&seal.id),
+                    &["same eval harness as baseline".to_string()],
+                )
+                .expect("challenger fitness");
+
+            let final_eval = store
+                .record_final_evaluation(
+                    &experiment.id,
+                    &challenger.id,
+                    &["held-out-1".to_string()],
+                    4,
+                    &serde_json::json!({"pass_rate": 0.88}),
+                )
+                .expect("final eval");
+
+            let (selection, _) = store
+                .record_selection(
+                    &experiment.id,
+                    VERDICT_SELECTED,
+                    Some(&challenger.id),
+                    &[],
+                    Some("algedonic-card-42"),
+                    None,
+                )
+                .expect("selection");
+
+            (
+                experiment.id,
+                baseline.id,
+                challenger.id,
+                ablation.id,
+                seal.id,
+                seal.fingerprint,
+                final_eval.id,
+                selection.id,
+            )
+        };
+
+        // Reopen the exact file from scratch in a fresh pool + store.
+        let pool2 = SqliteDriver::file_pool(&db_path_str).expect("file pool 2");
+        let driver2: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
+            Arc::new(SqliteDriver::new_labeled(pool2, db_path_str.as_str()));
+        let reopened = ExperimentationStore::with_driver(driver2).expect("store 2");
+
+        let loaded_exp = reopened
+            .experiment_by_id(&experiment_id)
+            .expect("experiment survives reopen");
+        assert_eq!(loaded_exp.status, STATUS_RESOLVED);
+        assert_eq!(loaded_exp.max_runs, 18);
+
+        let variants = reopened
+            .variants_for_experiment(&experiment_id)
+            .expect("variants survive reopen");
+        assert_eq!(variants.len(), 3);
+        let ancestry = reopened
+            .variant_ancestry(&ablation_id)
+            .expect("ancestry survives reopen");
+        let ancestry_ids: Vec<&str> = ancestry.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(
+            ancestry_ids,
+            vec![
+                baseline_id.as_str(),
+                challenger_id.as_str(),
+                ablation_id.as_str()
+            ]
+        );
+
+        let seal = reopened
+            .seal_for_experiment(&experiment_id)
+            .expect("seal query")
+            .expect("seal survives reopen");
+        assert_eq!(seal.id, seal_id);
+        assert_eq!(seal.fingerprint, seal_fingerprint);
+        assert_eq!(seal.baseline_fitness_ids.len(), 1);
+
+        let fitness = reopened
+            .fitness_for_experiment(&experiment_id)
+            .expect("fitness survives reopen");
+        assert_eq!(fitness.len(), 2);
+        assert_eq!(
+            fitness[0].declared_assumptions,
+            vec!["fixed local eval harness".to_string()]
+        );
+        assert_eq!(
+            fitness[1].declared_assumptions,
+            vec!["same eval harness as baseline".to_string()]
+        );
+
+        let final_evals = reopened
+            .final_evaluations_for_experiment(&experiment_id)
+            .expect("final evals survive reopen");
+        assert_eq!(final_evals.len(), 1);
+        assert_eq!(final_evals[0].id, final_eval_id);
+        assert_eq!(final_evals[0].run_count, 4);
+
+        let selections = reopened
+            .selections_for_experiment(&experiment_id)
+            .expect("selection survives reopen");
+        assert_eq!(selections.len(), 1);
+        assert_eq!(selections[0].id, selection_id);
+        assert_eq!(selections[0].verdict, VERDICT_SELECTED);
+        assert_eq!(
+            selections[0].selected_variant_id.as_deref(),
+            Some(challenger_id.as_str())
+        );
+        assert_eq!(
+            selections[0].algedonic_reference.as_deref(),
+            Some("algedonic-card-42")
+        );
+
+        // Replay convergence still holds after reopen.
+        let replayed = propose(&reopened, "skill", Some("reopen-key"));
+        assert_eq!(replayed.id, experiment_id);
+    }
+
+    mod prop_tests {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::HashSet;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            /// Seal fingerprint determinism & sensitivity: identical contract
+            /// declarations produce identical 64-hex SHA-256 fingerprints,
+            /// while mutating `fitness_fn`, `eval_set`, or `noise_band`
+            /// changes the fingerprint.
+            #[test]
+            fn seal_fingerprint_is_deterministic_and_sensitive_to_contract_fields(
+                fitness_fn in "[a-z][a-z0-9 _-]{2,24}",
+                eval_tag in "[a-z][a-z0-9_-]{1,16}",
+                cost_band in 1u64..100,
+                delta_band in 1u64..50,
+            ) {
+                let store = store();
+                let make_and_seal = |f_fn: &str, e_tag: &str, band: u64| -> String {
+                    let genotype = vec![".agents/skills/self-improvement/SKILL.md".to_string()];
+                    let eval_set = serde_json::json!({ "task_set": e_tag });
+                    let noise_band = serde_json::json!({ "cost_band_pct": band });
+                    let rubrics = rubrics();
+                    let prediction = Prediction {
+                        claim: "variant wins".to_string(),
+                        confidence: 0.7,
+                    };
+                    let budget = serde_json::json!({ "max_runs": 10 });
+                    let exp = store
+                        .propose_experiment(ExperimentProposal {
+                            hypothesis: "test hypothesis",
+                            layer: "skill",
+                            genotype_refs: &genotype,
+                            eval_set: &eval_set,
+                            fitness_fn: f_fn,
+                            noise_band: &noise_band,
+                            rubrics: &rubrics,
+                            prediction: &prediction,
+                            budget: &budget,
+                            max_runs: 10,
+                            design_spec: None,
+                            linked_goal_id: None,
+                            experiment_key: None,
+                        })
+                        .expect("propose");
+                    let base = baseline_with_fitness(&store, &exp.id, 0.5);
+                    store
+                        .seal_experiment(&exp.id, &base.id, Some(0.5), None)
+                        .expect("seal")
+                        .fingerprint
+                };
+
+                let fp1 = make_and_seal(&fitness_fn, &eval_tag, cost_band);
+                let fp2 = make_and_seal(&fitness_fn, &eval_tag, cost_band);
+                prop_assert_eq!(fp1.len(), 64);
+                prop_assert_eq!(&fp1, &fp2);
+
+                let fp_diff_fn = make_and_seal(&format!("{fitness_fn}_mut"), &eval_tag, cost_band);
+                prop_assert_ne!(&fp1, &fp_diff_fn);
+
+                let fp_diff_eval = make_and_seal(&fitness_fn, &format!("{eval_tag}_mut"), cost_band);
+                prop_assert_ne!(&fp1, &fp_diff_eval);
+
+                let fp_diff_band = make_and_seal(&fitness_fn, &eval_tag, cost_band + delta_band);
+                prop_assert_ne!(&fp1, &fp_diff_band);
+            }
+
+            /// Budget conservation & run-ref disjointness across arbitrary
+            /// post-seal sequences of fitness and final-evaluation records:
+            /// 1. Stored total runs never exceed `max_runs`.
+            /// 2. Any call that would exceed `max_runs` returns `BudgetExhausted`
+            ///    and leaves stored run totals unchanged.
+            /// 3. Every accepted `final_evaluation_record` uses run refs strictly
+            ///    disjoint from all prior fitness and final-eval run refs, and
+            ///    no subsequent `fitness_record` may reuse a final-eval run ref.
+            #[test]
+            fn budget_and_disjoint_run_refs_conserve_across_arbitrary_sequences(
+                max_runs in 2u64..=16,
+                ops in prop::collection::vec((any::<bool>(), 1u64..=5, 0u8..=7), 1..=12),
+            ) {
+                let store = store();
+                let genotype = vec![".agents/skills/self-improvement/SKILL.md".to_string()];
+                let eval_set = serde_json::json!({ "task_set": "fixed-5" });
+                let noise_band = serde_json::json!({ "cost_band_pct": 10 });
+                let rubrics = rubrics();
+                let prediction = Prediction {
+                    claim: "variant wins".to_string(),
+                    confidence: 0.7,
+                };
+                let budget = serde_json::json!({ "max_runs": max_runs });
+                let exp = store
+                    .propose_experiment(ExperimentProposal {
+                        hypothesis: "budget and disjointness invariant",
+                        layer: "skill",
+                        genotype_refs: &genotype,
+                        eval_set: &eval_set,
+                        fitness_fn: "pass_rate",
+                        noise_band: &noise_band,
+                        rubrics: &rubrics,
+                        prediction: &prediction,
+                        budget: &budget,
+                        max_runs,
+                        design_spec: None,
+                        linked_goal_id: None,
+                        experiment_key: None,
+                    })
+                    .expect("propose");
+                let baseline = store
+                    .register_variant(
+                        &exp.id,
+                        &serde_json::json!({"v": "base"}),
+                        None,
+                        VARIANT_ROLE_BASELINE,
+                        None,
+                    )
+                    .expect("baseline");
+                let challenger = store
+                    .register_variant(
+                        &exp.id,
+                        &serde_json::json!({"v": "chal"}),
+                        Some(&baseline.id),
+                        VARIANT_ROLE_CHALLENGER,
+                        None,
+                    )
+                    .expect("challenger");
+                store
+                    .record_fitness(
+                        &exp.id,
+                        &baseline.id,
+                        &["ref-base".to_string()],
+                        1,
+                        &serde_json::json!({"pass_rate": 0.5}),
+                        None,
+                        &[],
+                    )
+                    .expect("baseline fitness");
+                let seal = store
+                    .seal_experiment(&exp.id, &baseline.id, Some(0.5), None)
+                    .expect("seal");
+
+                let mut used_runs: u64 = 1;
+                let mut fitness_refs: HashSet<String> = HashSet::from(["ref-base".to_string()]);
+                let mut final_refs: HashSet<String> = HashSet::new();
+
+                for (is_final, run_count, ref_idx) in ops {
+                    let run_ref = format!("ref-{ref_idx}");
+                    let would_exceed = used_runs + run_count > max_runs;
+                    if is_final {
+                        let overlaps = fitness_refs.contains(&run_ref) || final_refs.contains(&run_ref);
+                        let res = store.record_final_evaluation(
+                            &exp.id,
+                            &challenger.id,
+                            std::slice::from_ref(&run_ref),
+                            run_count,
+                            &serde_json::json!({"pass_rate": 0.8}),
+                        );
+                        if overlaps {
+                            prop_assert!(
+                                matches!(res, Err(ExperimentationError::RunRefsNotDisjoint(_))),
+                                "expected RunRefsNotDisjoint, got {res:?}"
+                            );
+                        } else if would_exceed {
+                            prop_assert!(
+                                matches!(res, Err(ExperimentationError::BudgetExhausted(..))),
+                                "expected BudgetExhausted, got {res:?}"
+                            );
+                        } else {
+                            prop_assert!(res.is_ok(), "unexpected error: {res:?}");
+                            used_runs += run_count;
+                            final_refs.insert(run_ref);
+                        }
+                    } else {
+                        let overlaps_final = final_refs.contains(&run_ref);
+                        let res = store.record_fitness(
+                            &exp.id,
+                            &challenger.id,
+                            std::slice::from_ref(&run_ref),
+                            run_count,
+                            &serde_json::json!({"pass_rate": 0.7}),
+                            Some(&seal.id),
+                            &[],
+                        );
+                        if overlaps_final {
+                            prop_assert!(
+                                matches!(res, Err(ExperimentationError::RunRefsNotDisjoint(_))),
+                                "expected RunRefsNotDisjoint, got {res:?}"
+                            );
+                        } else if would_exceed {
+                            prop_assert!(
+                                matches!(res, Err(ExperimentationError::BudgetExhausted(..))),
+                                "expected BudgetExhausted, got {res:?}"
+                            );
+                        } else {
+                            prop_assert!(res.is_ok(), "unexpected error: {res:?}");
+                            used_runs += run_count;
+                            fitness_refs.insert(run_ref);
+                        }
+                    }
+                }
+
+                let stored_fitness_runs: u64 = store
+                    .fitness_for_experiment(&exp.id)
+                    .expect("load fitness")
+                    .iter()
+                    .map(|r| r.run_count)
+                    .sum();
+                let stored_final_runs: u64 = store
+                    .final_evaluations_for_experiment(&exp.id)
+                    .expect("load final evals")
+                    .iter()
+                    .map(|r| r.run_count)
+                    .sum();
+                prop_assert_eq!(stored_fitness_runs + stored_final_runs, used_runs);
+                prop_assert!(used_runs <= max_runs);
+                prop_assert!(fitness_refs.is_disjoint(&final_refs));
+            }
+        }
+    }
 }

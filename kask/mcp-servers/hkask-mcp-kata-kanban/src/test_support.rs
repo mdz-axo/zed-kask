@@ -30,8 +30,3 @@ impl WorktreeSpawnPort for UnavailableWorktreeSpawn {
         })
     }
 }
-
-/// Parse a tool's JSON output, failing loudly on malformed responses.
-pub fn parse(out: &str) -> serde_json::Value {
-    hkask_types::tool_response::parse_tool_response(out).expect("tool output must be valid JSON")
-}

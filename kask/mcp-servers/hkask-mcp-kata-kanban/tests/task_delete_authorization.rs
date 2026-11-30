@@ -20,7 +20,8 @@ use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::{UnavailableWorktreeSpawn, parse};
+use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_test_support::{invoke_tool, parse_envelope as parse};
 
 /// Build a server whose caller identity is `caller`, over a store that may
 /// already hold another owner's data (shared driver) — so a test can pin the
@@ -102,4 +103,81 @@ async fn delete_by_non_owner_is_permission_denied_and_preserves_the_task() {
         .await
         .expect("owner delete — also proves the refused delete preserved the task");
     parse(&deleted);
+}
+
+/// Reference model R8 (`kask/docs/research/kanban-board-reference-models.md` §4):
+/// deleting a board deletes all of its tasks (no orphan tasks), and only the
+/// board owner may invoke `kanban_board_delete` over a shared database.
+#[tokio::test]
+async fn board_delete_by_non_owner_is_permission_denied_and_owner_cascades_tasks() {
+    let driver = SqliteDriver::in_memory_driver();
+    let owner = WebID::new();
+    let owner_server = server_over_shared_driver(driver.clone(), owner);
+
+    let board = invoke_tool!(
+        owner_server,
+        kanban_board_create,
+        BoardCreateRequest {
+            name: "Cascade Target".to_string(),
+            columns: None,
+            idempotency_key: None,
+            done_requires_verification: None,
+        }
+    );
+    let board_id = board["board_id"].as_str().expect("board_id").to_string();
+    create_task(&owner_server, &board_id, "Task 1").await;
+    create_task(&owner_server, &board_id, "Task 2").await;
+
+    // Non-owner delete is refused and preserves both board and tasks.
+    let other_server = server_over_shared_driver(driver, WebID::new());
+    let err: McpToolError = other_server
+        .kanban_board_delete(Parameters(BoardDeleteRequest {
+            board_id: board_id.clone(),
+        }))
+        .await
+        .expect_err("non-owner board delete must fail");
+    assert!(
+        format!("{err:?}").to_lowercase().contains("permission"),
+        "expected permission error, got: {err:?}"
+    );
+
+    let tasks_before = invoke_tool!(
+        owner_server,
+        kanban_task_list,
+        TaskListRequest {
+            board_id: board_id.clone(),
+            status: None,
+            view: None,
+        }
+    );
+    assert_eq!(
+        tasks_before["tasks"].as_array().map(Vec::len),
+        Some(2),
+        "refused non-owner delete must leave both tasks intact"
+    );
+
+    // Owner delete cascades both tasks and removes the board.
+    let deleted = invoke_tool!(
+        owner_server,
+        kanban_board_delete,
+        BoardDeleteRequest {
+            board_id: board_id.clone(),
+        }
+    );
+    assert_eq!(deleted["tasks_deleted"].as_u64(), Some(2));
+
+    let boards_after = invoke_tool!(owner_server, kanban_board_list, BoardListRequest {});
+    assert_eq!(boards_after["boards"].as_array().map(Vec::len), Some(0));
+
+    let list_after = owner_server
+        .kanban_task_list(Parameters(TaskListRequest {
+            board_id,
+            status: None,
+            view: None,
+        }))
+        .await;
+    assert!(
+        list_after.is_err(),
+        "listing tasks on a deleted board must fail, got: {list_after:?}"
+    );
 }

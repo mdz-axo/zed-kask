@@ -4,9 +4,10 @@
 
 #![cfg(test)]
 
-use hkask_mcp_kata_kanban::test_support::{UnavailableWorktreeSpawn, parse};
+use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
 use hkask_mcp_kata_kanban::types::*;
 use hkask_mcp_kata_kanban::{KanbanServer, KanbanService};
+use hkask_mcp_test_support::parse_envelope as parse;
 use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::{McpErrorKind, WebID};

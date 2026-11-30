@@ -41,6 +41,7 @@ regex.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
+hkask-mcp-test-support.workspace = true
 # idempotent_creates.rs drives the real tool surface end-to-end (replay
 # protection through kanban_task_create/board_create/task_spawn).
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

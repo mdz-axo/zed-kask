@@ -865,19 +865,18 @@ async fn linked_goal_id_round_trips_through_the_declaration() {
 
 #[test]
 fn experimentation_declares_its_db_passphrase_as_required() {
-    let source = include_str!("../src/server.rs");
-    // The requirement is declared through the shared helper
-    // (db_passphrase_requirement_with — `required` semantics, pinned by
-    // hkask-mcp-server's db_passphrase_requirement_variants_share_the_env_var);
-    // this pin asserts the wiring, not the literal construction.
-    let declaration = [
-        "db_passphrase_requirement_with(",
-        "\n            \"SQLCipher encryption passphrase for the experiment registry",
-    ]
-    .concat();
+    let requirements = hkask_mcp_experimentation::server::credential_requirements();
+    let passphrase = requirements
+        .iter()
+        .find(|req| req.env_var == "HKASK_DB_PASSPHRASE")
+        .expect("HKASK_DB_PASSPHRASE must be declared in credential_requirements()");
     assert!(
-        source.contains(&declaration),
-        "the experimentation server must declare HKASK_DB_PASSPHRASE required — its run() \n         refuses to start without it, so an undeclared (vec![]) or optional form \n         misdescribes the startup contract"
+        passphrase.required,
+        "HKASK_DB_PASSPHRASE must be required — run() refuses to start without it"
+    );
+    assert!(
+        !passphrase.description.trim().is_empty(),
+        "credential requirement must carry a non-empty description"
     );
 }
 
