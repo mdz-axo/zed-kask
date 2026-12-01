@@ -13325,6 +13325,59 @@ mod tests {
     }
 
     #[test]
+    fn test_preferred_remote_url_prefers_branch_tracked_remote() {
+        let mut snapshot = RepositorySnapshot::empty(
+            RepositoryId(0),
+            Path::new("/home/user/dev/zed-kask").into(),
+            None,
+            None,
+            None,
+            PathStyle::Unix,
+        );
+        snapshot.remote_origin_url = Some("https://github.com/mdz-axo/zed-kask.git".into());
+        snapshot.remote_upstream_url = Some("https://github.com/zed-industries/zed.git".into());
+
+        // No branch-tracked remote recorded: origin beats upstream.
+        assert_eq!(
+            snapshot.preferred_remote_url().as_deref(),
+            Some("https://github.com/mdz-axo/zed-kask.git")
+        );
+
+        // The branch tracks `upstream` (e.g. a fork whose branch is based on
+        // and pushes to the source repo): the tracked remote wins.
+        snapshot.remote_branch_upstream_url =
+            Some("https://github.com/zed-industries/zed.git".into());
+        assert_eq!(
+            snapshot.preferred_remote_url().as_deref(),
+            Some("https://github.com/zed-industries/zed.git")
+        );
+
+        // The branch tracks a remote other than origin and upstream: still the winner.
+        snapshot.remote_branch_upstream_url =
+            Some("https://git.example.com/team/zed-kask.git".into());
+        assert_eq!(
+            snapshot.preferred_remote_url().as_deref(),
+            Some("https://git.example.com/team/zed-kask.git")
+        );
+
+        // No origin, no branch-tracked remote: upstream is the last resort.
+        let mut upstream_only = RepositorySnapshot::empty(
+            RepositoryId(0),
+            Path::new("/home/user/dev/zed-kask").into(),
+            None,
+            None,
+            None,
+            PathStyle::Unix,
+        );
+        upstream_only.remote_upstream_url =
+            Some("https://github.com/zed-industries/zed.git".into());
+        assert_eq!(
+            upstream_only.preferred_remote_url().as_deref(),
+            Some("https://github.com/zed-industries/zed.git")
+        );
+    }
+
+    #[test]
     fn test_new_worktree_path_uses_windows_style_for_remote_paths_on_unix_host() {
         let snapshot = RepositorySnapshot::empty(
             RepositoryId(0),
