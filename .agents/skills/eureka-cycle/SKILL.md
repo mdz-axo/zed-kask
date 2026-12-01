@@ -91,8 +91,9 @@ itself; it routes to the owners and carries the cycle's memory.
 
 ## Instructions
 
-1. **ORIENT.** Read the Open Questions board (`kanban_task_list` — pull only
-   `ready` cards), the agenda queue (`population_query` over `proposed`
+1. **ORIENT.** Read the Open Questions board (`kanban_task_list` with `view: "full"` — pull only
+   `ready` cards; the description carries the provenance, so the compact default is not enough),
+   the agenda queue (`population_query` over `proposed`
    experiments — read, never re-host), prior lineage (`lineage_read`) and curator
    memory (`curator_semantic_search` / `curator_federated_search`). Dedup: a
    question with a live experiment on the same
@@ -238,8 +239,10 @@ itself; it routes to the owners and carries the cycle's memory.
 
 Card conventions: title = the question; description = provenance (filed-by,
 signal source, context links) — the description is the readback-verifiable
-provenance carrier (`kanban_task_list` does not surface labels; labels are
-advisory). One row-mutating kanban call per task per tool batch, and a
+provenance carrier (`kanban_task_list` needs `view: "full"` to surface it; the
+compact default omits descriptions; the full view also surfaces `labels`, but
+labels stay advisory). One row-mutating kanban call per task per tool batch,
+and a
 `kanban_task_comment` only in a batch carrying no other mutation for that task.
 Every step's durable state lands in the board or the registry: an interrupted
 cycle resumes at ORIENT or the card returns to `ready`; an experiment abandoned
@@ -265,8 +268,9 @@ declared with prediction (confidence 0.9), baseline variant
 `sel_ac7505f3bf0d4f6e9e9e89341d383509` — `corroborated`. Two seam findings the
 rehearsal forced into this text: (1) the seal ordering — the baseline's pre-seal
 `fitness_record` (`seal_id: null`) must precede `experiment_seal` (the server's
-typed `failed_precondition` taught the order); (2) `kanban_task_list` does not
-surface card labels — the description is the provenance carrier.
+typed `failed_precondition` taught the order); (2) at the time, `kanban_task_list`
+did not surface card labels — the description was the provenance carrier (the
+full view now carries `labels`; they remain advisory).
 
 `bash kask/scripts/check-skill-lisp-forms.sh` evaluates the authored `EUR-1`
 and `EUR-2` (their `lisp-receipts` blocks beside the forms): `EUR-1` over two funded candidates

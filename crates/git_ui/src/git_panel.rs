@@ -5528,21 +5528,13 @@ impl GitPanel {
             .and_then(|upstream| upstream.branch_name())
             .ok_or_else(|| anyhow::anyhow!("No remote configured for repository"))?;
 
-        let remote_url = branch
-            .upstream
-            .as_ref()
-            .and_then(|upstream| match upstream.remote_name() {
-                Some("upstream") => repository.remote_upstream_url.as_deref(),
-                Some(_) => repository.remote_origin_url.as_deref(),
-                None => None,
-            })
-            .or(repository.remote_origin_url.as_deref())
-            .or(repository.remote_upstream_url.as_deref())
+        let remote_url = repository
+            .default_remote_url()
             .ok_or_else(|| anyhow::anyhow!("No remote configured for repository"))?;
 
         let provider_registry = GitHostingProviderRegistry::global(cx);
         let Some((provider, parsed_remote)) =
-            git::parse_git_remote_url(provider_registry, remote_url)
+            git::parse_git_remote_url(provider_registry, &remote_url)
         else {
             return Err(anyhow::anyhow!("Unsupported remote URL: {remote_url}"));
         };

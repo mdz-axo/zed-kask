@@ -788,6 +788,12 @@ pub struct RepositorySnapshot {
     pub merge: MergeDetails,
     pub remote_origin_url: Option<String>,
     pub remote_upstream_url: Option<String>,
+    /// URL of the remote the current branch tracks (e.g. `origin` for a
+    /// fork whose `main` tracks `origin/main`). This is "the remote repo
+    /// the user is working on"; `remote_upstream_url` is only the remote
+    /// literally named `upstream`. `None` when the branch tracks no remote
+    /// or its remote's URL is unknown.
+    pub remote_branch_upstream_url: Option<String>,
     pub stash_entries: GitStash,
     pub linked_worktrees: Arc<[GitWorktree]>,
 }
@@ -6150,6 +6156,14 @@ impl RepositoryId {
 }
 
 impl RepositorySnapshot {
+    pub fn preferred_remote_url(&self) -> Option<String> {
+        // The remote the current branch tracks — the repo the user is
+        // working on. Falls back to `origin`, then `upstream`.
+        self.remote_branch_upstream_url
+            .clone()
+            .or_else(|| self.remote_origin_url.clone())
+            .or_else(|| self.remote_upstream_url.clone())
+    }
     fn empty(
         id: RepositoryId,
         work_directory_abs_path: Arc<Path>,
@@ -6181,6 +6195,7 @@ impl RepositorySnapshot {
             merge: Default::default(),
             remote_origin_url: None,
             remote_upstream_url: None,
+            remote_branch_upstream_url: None,
             stash_entries: Default::default(),
             linked_worktrees: Arc::from([]),
             path_style,
@@ -6223,6 +6238,7 @@ impl RepositorySnapshot {
                 .collect(),
             remote_upstream_url: self.remote_upstream_url.clone(),
             remote_origin_url: self.remote_origin_url.clone(),
+            remote_branch_upstream_url: self.remote_branch_upstream_url.clone(),
             remote_default_branch: self.remote_default_branch.as_ref().map(ToString::to_string),
             repository_dir_abs_path: Some(
                 self.repository_dir_abs_path.to_string_lossy().into_owned(),
@@ -6311,6 +6327,7 @@ impl RepositorySnapshot {
                 .collect(),
             remote_upstream_url: self.remote_upstream_url.clone(),
             remote_origin_url: self.remote_origin_url.clone(),
+            remote_branch_upstream_url: self.remote_branch_upstream_url.clone(),
             remote_default_branch: self.remote_default_branch.as_ref().map(ToString::to_string),
             repository_dir_abs_path: Some(
                 self.repository_dir_abs_path.to_string_lossy().into_owned(),
@@ -10268,6 +10285,7 @@ impl Repository {
         self.snapshot.linked_worktrees = new_linked_worktrees;
         self.snapshot.remote_upstream_url = update.remote_upstream_url;
         self.snapshot.remote_origin_url = update.remote_origin_url;
+        self.snapshot.remote_branch_upstream_url = update.remote_branch_upstream_url;
         self.snapshot.remote_default_branch = update.remote_default_branch.map(SharedString::from);
 
         let edits = update
@@ -10864,9 +10882,7 @@ impl Repository {
     }
 
     pub fn default_remote_url(&self) -> Option<String> {
-        self.remote_upstream_url
-            .clone()
-            .or(self.remote_origin_url.clone())
+        self.preferred_remote_url()
     }
 }
 
@@ -13912,6 +13928,13 @@ async fn compute_snapshot(
         .collect();
 
     let mut remote_urls = backend.remote_urls().await;
+    // The remote the current branch actually tracks — "the remote repo the
+    // user is working on" — not a hardcoded origin/upstream precedence.
+    let remote_branch_upstream_url = branch
+        .as_ref()
+        .and_then(|branch| branch.upstream.as_ref())
+        .and_then(|upstream| upstream.remote_name())
+        .and_then(|name| remote_urls.get(name).cloned());
     let remote_origin_url = remote_urls.remove("origin");
     let remote_upstream_url = remote_urls.remove("upstream");
 
@@ -13933,6 +13956,7 @@ async fn compute_snapshot(
             head_commit,
             remote_origin_url,
             remote_upstream_url,
+            remote_branch_upstream_url,
             remote_default_branch,
             linked_worktrees,
             scan_id: prev_snapshot.scan_id + 1,

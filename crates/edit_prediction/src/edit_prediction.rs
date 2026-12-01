@@ -2813,10 +2813,7 @@ impl EditPredictionStore {
             .map(|(repository, _)| {
                 let snapshot = repository.read(cx).snapshot();
                 (
-                    snapshot
-                        .remote_origin_url
-                        .clone()
-                        .or_else(|| snapshot.remote_upstream_url.clone()),
+                    snapshot.preferred_remote_url(),
                     snapshot
                         .head_commit
                         .as_ref()

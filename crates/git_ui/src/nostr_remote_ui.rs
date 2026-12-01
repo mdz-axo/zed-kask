@@ -7,7 +7,7 @@
 //! Per operator rulings (2026-11-28):
 //! - Never flips global `default_visibility` to Public from a single click;
 //!   global defaults live in Settings → Kask → Nostr.
-//! - GitHub quickstart: detects an existing GitHub `origin` remote and exposes
+//! - GitHub quickstart: detects a GitHub URL on the branch's tracked remote and exposes
 //!   its normalized `https://github.com/<owner>/<repo>.git` clone URL for a
 //!   NIP-34 `kind: 30617` announcement without needing a local Grasp server.
 
