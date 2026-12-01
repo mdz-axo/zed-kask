@@ -71,6 +71,12 @@ pub struct SpawnAgentToolInput {
         skip_serializing_if = "crate::harness_profile::PromptVariant::is_default"
     )]
     pub prompt_variant: crate::harness_profile::PromptVariant,
+    /// Isolate the subagent from memory: no memory/skills context injection
+    /// into its turns, and its turns are not ingested into memory. Use for
+    /// controlled measurement runs (e.g. sealed experiments) so the subject
+    /// answers from its own knowledge, not from prior session recall.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isolate_memory: bool,
 }
 
 fn deserialize_session_id<'de, D>(deserializer: D) -> Result<Option<acp_v2::SessionId>, D::Error>
@@ -211,6 +217,7 @@ impl AgentTool for SpawnAgentTool {
                 session_id,
                 model,
                 prompt_variant,
+                isolate_memory,
             } = input;
             let (subagent, mut session_info) = cx.update(|cx| {
                 let subagent = match (session_id, model) {
@@ -222,6 +229,7 @@ impl AgentTool for SpawnAgentTool {
                         label,
                         model.map(AgentModelId::from),
                         prompt_variant,
+                        isolate_memory,
                         cx,
                     ),
                 };
@@ -420,6 +428,20 @@ mod tests {
             .unwrap();
             assert_eq!(input.prompt_variant, expected);
         }
+
+        let with_isolation: SpawnAgentToolInput = serde_json::from_value(json!({
+            "label": "label",
+            "message": "message",
+            "isolate_memory": true,
+        }))
+        .unwrap();
+        assert!(with_isolation.isolate_memory);
+        let default_isolation: SpawnAgentToolInput = serde_json::from_value(json!({
+            "label": "label",
+            "message": "message",
+        }))
+        .unwrap();
+        assert!(!default_isolation.isolate_memory);
 
         let invalid = serde_json::from_value::<SpawnAgentToolInput>(json!({
             "label": "label",

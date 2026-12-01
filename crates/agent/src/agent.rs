@@ -4626,6 +4626,7 @@ impl NativeThreadEnvironment {
         label: String,
         model: Option<AgentModelId>,
         prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
@@ -4656,8 +4657,13 @@ impl NativeThreadEnvironment {
         }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
-            let mut thread =
-                Thread::new_subagent(&parent_thread_entity, model.as_ref(), prompt_variant, cx);
+            let mut thread = Thread::new_subagent(
+                &parent_thread_entity,
+                model.as_ref(),
+                prompt_variant,
+                memory_isolated,
+                cx,
+            );
             thread.set_title(label.into(), cx);
             thread
         });
@@ -4868,9 +4874,10 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         label: String,
         model: Option<AgentModelId>,
         prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
-        self.create_subagent_thread(label, model, prompt_variant, cx)
+        self.create_subagent_thread(label, model, prompt_variant, memory_isolated, cx)
     }
 
     fn resume_subagent(
@@ -5911,6 +5918,7 @@ mod internal_tests {
                     "subagent".to_string(),
                     Some(AgentModelId::from("fake-corp/subagent-model".to_string())),
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })
@@ -10360,6 +10368,7 @@ mod internal_tests {
                     &parent_thread,
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })
@@ -12620,6 +12629,7 @@ mod internal_tests {
                     "first".to_string(),
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })
@@ -12630,6 +12640,7 @@ mod internal_tests {
                     "second".to_string(),
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })
@@ -12760,6 +12771,7 @@ mod internal_tests {
                     "child".to_string(),
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })

@@ -251,6 +251,7 @@ impl crate::ThreadEnvironment for FakeThreadEnvironment {
         _label: String,
         model: Option<AgentModelId>,
         _prompt_variant: crate::harness_profile::PromptVariant,
+        _isolate_memory: bool,
         _cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         self.subagent_models.borrow_mut().push(model);
@@ -299,6 +300,7 @@ impl crate::ThreadEnvironment for MultiTerminalEnvironment {
         _label: String,
         _model: Option<AgentModelId>,
         _prompt_variant: crate::harness_profile::PromptVariant,
+        _isolate_memory: bool,
         _cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         unimplemented!()
@@ -8124,6 +8126,7 @@ async fn test_spawn_agent_tool_forwards_explicit_model(cx: &mut TestAppContext) 
                     session_id: None,
                     model: Some("fake-corp/cheap-model".to_string()),
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
+                    isolate_memory: false,
                 }),
                 event_stream,
                 cx,
@@ -8158,6 +8161,7 @@ async fn test_spawn_agent_tool_rejects_model_when_resuming(cx: &mut TestAppConte
                     session_id: Some(acp_v2::SessionId::new("subagent-id")),
                     model: Some("fake-corp/other-model".to_string()),
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
+                    isolate_memory: false,
                 }),
                 event_stream,
                 cx,
@@ -8229,6 +8233,7 @@ async fn test_subagent_tool_call_end_to_end(cx: &mut TestAppContext) {
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8379,6 +8384,7 @@ async fn test_subagent_tool_output_does_not_include_thinking(cx: &mut TestAppCon
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8539,6 +8545,7 @@ async fn test_subagent_tool_call_cancellation_during_task_prompt(cx: &mut TestAp
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8678,6 +8685,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8751,6 +8759,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         session_id: Some(subagent_session_id.clone()),
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -8888,6 +8897,7 @@ async fn delegation_native_creation_and_resume(cx: &mut TestAppContext) {
                 "child".into(),
                 None,
                 crate::harness_profile::PromptVariant::Full,
+                false,
                 cx,
             )
             .unwrap();
@@ -9025,6 +9035,7 @@ async fn test_subagent_thread_inherits_parent_thread_properties(cx: &mut TestApp
             &parent_thread,
             None,
             crate::harness_profile::PromptVariant::Full,
+            false,
             cx,
         )
     });
@@ -9103,6 +9114,7 @@ async fn test_subagent_thread_model_selection(cx: &mut TestAppContext) {
             &parent_thread,
             None,
             crate::harness_profile::PromptVariant::Full,
+            false,
             cx,
         )
     });
@@ -9118,6 +9130,7 @@ async fn test_subagent_thread_model_selection(cx: &mut TestAppContext) {
             &parent_thread,
             Some(&explicit_selection),
             crate::harness_profile::PromptVariant::Full,
+            false,
             cx,
         )
     });
@@ -9206,6 +9219,7 @@ async fn test_max_subagent_depth_prevents_tool_registration(cx: &mut TestAppCont
             &deep_parent_thread,
             None,
             crate::harness_profile::PromptVariant::Full,
+            false,
             cx,
         );
         thread.add_default_tools(environment, cx);
@@ -9557,6 +9571,7 @@ async fn test_parent_cancel_stops_subagent(cx: &mut TestAppContext) {
             &parent,
             None,
             crate::harness_profile::PromptVariant::Full,
+            false,
             cx,
         )
     });
@@ -9754,6 +9769,7 @@ async fn test_subagent_context_window_warning(cx: &mut TestAppContext) {
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9898,6 +9914,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9979,6 +9996,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         session_id: Some(subagent_session_id.clone()),
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -10524,6 +10542,7 @@ async fn test_subagent_error_propagation(cx: &mut TestAppContext) {
         session_id: None,
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
+        isolate_memory: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -12699,6 +12718,7 @@ impl SubagentCompactionTest {
                     "subagent".to_string(),
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })

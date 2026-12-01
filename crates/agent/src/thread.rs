@@ -1208,6 +1208,7 @@ pub trait ThreadEnvironment {
         label: String,
         model: Option<AgentModelId>,
         prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>>;
 
@@ -1816,6 +1817,10 @@ pub struct Thread {
     /// `harness_profile::PromptVariant`). Root threads are always `Full`;
     /// subagents inherit it from `new_subagent`'s argument.
     prompt_variant: crate::harness_profile::PromptVariant,
+    /// When true, this thread neither receives memory/skills context injection
+    /// nor ingests its turns into memory. Set only for experimental
+    /// measurement subagents (spawn_agent `isolate_memory`).
+    pub(crate) memory_isolated: bool,
     /// The user's unsent prompt text, persisted so it can be restored when reloading the thread.
     draft_prompt: Option<Vec<acp_v2::ContentBlock>>,
     ui_scroll_position: Option<gpui::ListOffset>,
@@ -1863,6 +1868,7 @@ impl Thread {
         parent_thread: &Entity<Thread>,
         model_selection: Option<&LanguageModelSelection>,
         prompt_variant: crate::harness_profile::PromptVariant,
+        memory_isolated: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let project = parent_thread.read(cx).project.clone();
@@ -1888,6 +1894,7 @@ impl Thread {
             outcomes: Vec::new(),
         });
         thread.prompt_variant = prompt_variant;
+        thread.memory_isolated = memory_isolated;
         // zed-kask: D6 — inherit the parent thread's agent_id so
         // curator-spawned subagents route their turns to the curator's
         // sovereign DB for memory ingestion and context recall. Without
@@ -2012,6 +2019,7 @@ impl Thread {
             action_log,
             subagent_context: None,
             prompt_variant: crate::harness_profile::PromptVariant::Full,
+            memory_isolated: false,
             draft_prompt: None,
             ui_scroll_position: None,
             running_subagents: Vec::new(),
@@ -2466,6 +2474,8 @@ impl Thread {
             prompt_capabilities_tx,
             prompt_capabilities_rx,
             subagent_context: db_thread.subagent_context,
+            // Memory isolation is session-scoped and never persisted.
+            memory_isolated: false,
             // Prompt variants are session-scoped and never persisted; a
             // restored thread renders the full prompt.
             prompt_variant: crate::harness_profile::PromptVariant::Full,
@@ -3963,7 +3973,12 @@ impl Thread {
                         let thread_id_for_log = this
                             .read_with(cx, |thread, _| thread.id().to_string())
                             .unwrap_or_default();
-                        if let Some(port) = crate::memory_port() {
+                        let memory_isolated = this
+                            .read_with(cx, |thread, _| thread.memory_isolated)
+                            .unwrap_or(false);
+                        let memory_port =
+                            if memory_isolated { None } else { crate::memory_port() };
+                        if let Some(port) = memory_port {
                             let record = this.update(cx, |thread, _cx| crate::ThreadTurnRecord {
                                 thread_id: thread.id().to_string(),
                                 user_input: thread
@@ -4285,9 +4300,14 @@ impl Thread {
                 anyhow::Ok((model, provider, request))
             })??;
 
-            let (private_context, thread_id_for_turn) = this.read_with(cx, |this, _| {
-                (this.kask.is_private_inference(), this.id.to_string())
-            })?;
+            let (private_context, thread_id_for_turn, memory_isolated) =
+                this.read_with(cx, |this, _| {
+                    (
+                        this.kask.is_private_inference(),
+                        this.id.to_string(),
+                        this.memory_isolated,
+                    )
+                })?;
 
             // Explicit private-memory persistence: when a locked thread's user
             // prompt explicitly asks to remember a preference or note, write it
@@ -4372,6 +4392,7 @@ impl Thread {
                 intent,
                 CompletionIntent::UserPrompt | CompletionIntent::Subagent
             ) && (!uses_compact_profile(&model) || private_context)
+                && !memory_isolated
             {
                 // zed-kask: D6 — context injection dispatches by agent_id
                 let agent_id = this
@@ -4412,7 +4433,7 @@ impl Thread {
                 // injection. Strictly skipped on `private_context` and compact
                 // profiles because the affordance injector embeds through the
                 // configured cloud embedding port.
-                if !uses_compact_profile(&model) && !private_context {
+                if !uses_compact_profile(&model) && !private_context && !memory_isolated {
                     let affordance_input = this
                         .read_with(cx, |_, cx| {
                             let enabled = cx
@@ -15509,6 +15530,7 @@ mod tests {
                     &parent,
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             });
@@ -15561,6 +15583,7 @@ mod tests {
                     &parent,
                     None,
                     crate::harness_profile::PromptVariant::Full,
+                    false,
                     cx,
                 )
             })
@@ -15648,6 +15671,7 @@ mod tests {
                         parent,
                         None,
                         crate::harness_profile::PromptVariant::Full,
+                        false,
                         cx,
                     )
                 });
@@ -17175,6 +17199,7 @@ mod tests {
                 &parent,
                 None,
                 crate::harness_profile::PromptVariant::Full,
+                false,
                 cx,
             )
         });
