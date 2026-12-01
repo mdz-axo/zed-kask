@@ -52,7 +52,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-020
-verified_date: 2026-10-19
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:1-28,364-464; kask/crates/hkask-mcp-server/src/server.rs:22-50; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-149; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
 status: VERIFIED
 -->
@@ -274,7 +274,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-010
-verified_date: 2026-10-23
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-96; kask/crates/hkask-mcp-server/src/server/validation.rs:5-169,258-381,590-611; kask/crates/hkask-mcp-server/src/security.rs:334-397
 status: VERIFIED
 -->

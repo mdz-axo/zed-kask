@@ -207,7 +207,7 @@ measured the installed server refusing the reel-compose, correction, tag and
 redaction builders: they send `layer` and `payload` as JSON objects and the
 server decoded JSON text only ("invalid type: map, expected a string"); the
 server accepts both forms since `a41c7e0fa7`, pinned on both sides. Two
-server-side changes the panel inherits without a code change: all 90 request
+server-side changes the panel inherits without a code change: all 91 request
 schemas are now closed (an argument the server does not declare is refused as
 `invalid_argument`, not dropped — the builders send no undeclared key,
 measured by `panel-args.sh` over every `call_tool` site), and Trim-to-Marks

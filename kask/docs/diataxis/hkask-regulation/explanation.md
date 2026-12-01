@@ -47,7 +47,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-005
-verified_date: 2026-10-22
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:336-438 (sense),456-569 (act),575-723 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:143-160
 status: VERIFIED
 -->
@@ -92,7 +92,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-007
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/inference_resilience.rs:11-58,60-205,207-275; kask/crates/hkask-regulation/src/inference_resilience.rs:8-80; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:144-303 (sense_inference_resilience)
 status: VERIFIED
 -->
@@ -161,7 +161,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-006
-verified_date: 2026-11-10
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:601-729 (route_action_as_alert: board delivery L662, live channel L682, archive fallback L696-729); kask/crates/hkask-regulation/src/algedonic.rs:77-119 (AlertDeliveryOutcome, AlertEscalationSink)
 status: VERIFIED
 -->

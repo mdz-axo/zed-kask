@@ -52,7 +52,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-006
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-media/src/main.rs:6-9; kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:192,464-479,489; kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21
 status: VERIFIED
 -->
@@ -302,7 +302,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-008
-verified_date: 2026-10-14
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-136,645-672,678-774,788-841
 status: VERIFIED
 -->
@@ -356,7 +356,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-007
-verified_date: 2026-10-14
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:87-136,645-672,678-774,788-841
 status: VERIFIED
 -->

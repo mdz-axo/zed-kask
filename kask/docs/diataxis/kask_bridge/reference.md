@@ -222,7 +222,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-002
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443; kask/crates/kask_bridge/src/mcp_servers/env.rs:259-562
 status: VERIFIED
 -->

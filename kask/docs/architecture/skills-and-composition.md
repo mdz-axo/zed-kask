@@ -711,7 +711,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SKILL-COMPOSITION-001
-verified_date: 2026-11-29
+verified_date: 2026-12-01
 verified_against: crates/agent_skills/build.rs; .agents/skills/create-skill/SKILL.md; .agents/skills/eureka-cycle/SKILL.md; .agents/skills/hypothesis-testing/SKILL.md; .agents/skills/hypothesis-framer/SKILL.md; .agents/skills/refactor-architecture/SKILL.md; .agents/skills/essentialist/SKILL.md; .agents/skills/kask-seam-audit/SKILL.md; .agents/skills/verification-compression/SKILL.md; .agents/skills/diagnose/SKILL.md; .agents/skills/product-manager/SKILL.md; .agents/skills/co-composition/SKILL.md; .agents/skills/story-craft/SKILL.md; .agents/skills/metacognition/SKILL.md; .agents/skills/superforecasting/SKILL.md; .agents/skills/task-breakdown/SKILL.md; .agents/skills/skill-maintenance/SKILL.md; .agents/skills/therapy/SKILL.md; .agents/skills/self-improvement/SKILL.md; .agents/skills/algedonic-review/SKILL.md; kask/scripts/check-skill-lisp-forms.sh
 status: VERIFIED
 -->

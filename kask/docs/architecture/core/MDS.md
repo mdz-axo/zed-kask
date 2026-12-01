@@ -287,7 +287,7 @@ capability_separation:
   - "Tool authority is a list the calling party does not write: the parent-held delegation grant (minted from `kask.mcp.delegated_tools` at `kask_bridge/src/delegation_grants.rs:16`, revocable before unload) intersected with the request's tool narrowing at the inference IPC `create_worktree_thread` dispatch (fail-closed on a missing narrowing, `kask_bridge/src/inference_ipc_server.rs:954-961`), and the per-server MCP env/credential allowlists"
   - "`McpRuntime::invoke` performs NO per-call authorization — it meters the call against the agent's per-tick runaway ceiling, dispatches, and emits the span. Its `agent: WebID` is an accounting identity, not a credential"
   - "Information flow is NOT gated. Defense Layer 5 is absent by decision, as Layer 3 is — treat every tool path as taint-unaware"
-  - "Removed 2026-08-12: the per-call DelegationToken capability match (it compared a caller-supplied value against itself). Do not re-add a per-call authorization argument to `ToolPort::invoke`"
+  - "Removed 2026-08-12: the per-call DelegationToken capability match (it compared a caller-supplied value against itself). Do not re-add a per-call authorization argument to `McpRuntime::invoke`"
   - "Removed 2026-08-12: the FIDES Source→Sink taint check on `ToolInfo.taint` (both inputs were constants, so it could not deny). This is now an absence check; do not re-add the machinery without live inputs and a test proving a real block"
 
 keystore:
@@ -478,8 +478,8 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-condenser` | Curation | Context condensation — pure domain crate (compression algorithms, ontology-aware saliency, `CondenserEngine`). Consumed by `kask_bridge::BridgeThreadCondenser` for in-process thread condensation. |
 | `hkask-bridge-ontology` | Curation | Ontology bridge — Dublin Core + BIBO + CiTO + PKO core vocabulary and domain supplements (SEPIO, GOLEM, ML-Schema, RDF Data Cube, OMC, SUMO, Schema.org). Single source of truth for ontology URIs and the dual-axis domain-selection logic. |
 | `hkask-lisp` | Composition | Sandboxed Lisp interpreter (`hkask_lisp::eval_sandboxed_with_cancellation`) for deterministic compute steps invoked by skills via `lisp_eval` — bounded recursion, JSON-native, no I/O, no `eval`, no network. |
-| `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, `ToolPort` trait, metering, and dispatch. Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
-| `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `ToolPort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). |
+| `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, metering, and dispatch (`McpRuntime::invoke`; the single-implementor `ToolPort` trait was removed 2026-11-24, `e25a006`). Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
+| `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). |
 | 11 MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (250 registered tools). |
 
 > **Deleted crates:** see git history.

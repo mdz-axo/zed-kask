@@ -71,7 +71,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-WALLET-001
-verified_date: 2026-11-26
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-wallet/src/hkask_mcp_wallet.rs; kask/crates/kask_bridge/src/credentials.rs:128-170
 status: VERIFIED
 -->
@@ -182,7 +182,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-WALLET-002
-verified_date: 2026-11-26
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-wallet/src/hkask_mcp_wallet.rs
 status: VERIFIED
 -->

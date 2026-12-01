@@ -116,7 +116,7 @@ The wiring records — the six steps' landed state, the follow-up fixes (selecti
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-EUREKA-001
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35; kask/crates/hkask-experimentation/src/store.rs
 status: VERIFIED
 -->

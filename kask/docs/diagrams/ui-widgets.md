@@ -1,8 +1,8 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-11-28
-version: "1.4.0"
+last_updated: 2026-12-01
+version: "1.5.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -116,10 +116,6 @@ classDiagram
         +new(body, cx) GraphWidget
         +repropagate()
     }
-    class create_graph_widget {
-        +try_create~GraphWidget~ via VizWidget
-    }
-
     GraphBlockBody "1" o-- "many" NodeBody : nodes
     NodeBody "1" o-- "many" DependencyBody : depends_on
     LayeredLayout "1" o-- "many" LayoutNode : nodes
@@ -134,12 +130,11 @@ classDiagram
     GraphWidget o-- EvidenceKind : evidence map
     GraphWidget ..|> gpui_Focusable : Focusable
     GraphWidget ..|> gpui_Render : Render
-    create_graph_widget ..> GraphWidget : viz is event_tree
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
-verified_date: 2026-10-21
+verified_date: 2026-12-01
 verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind::apply, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
 status: VERIFIED
 -->
@@ -254,10 +249,6 @@ classDiagram
         +new(body, cx) KanbanWidget
         +render_dispatch_status(cx)
     }
-    class create_kanban_widget {
-        +try_create~KanbanWidget~ via VizWidget
-    }
-
     KanbanBlockBody "1" o-- "many" TaskBody : tasks
     KanbanBlockBody "1" o-- "many" ColumnBody : columns
     TaskBody "1" o-- "many" CommentBody : comments
@@ -268,13 +259,12 @@ classDiagram
     KanbanColumn "1" o-- "many" TaskBody : tasks
     KanbanWidget ..|> gpui_Focusable : Focusable
     KanbanWidget ..|> gpui_Render : Render
-    create_kanban_widget ..> KanbanWidget : viz is kanban
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-11-18
-verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L122, VerificationBody L136, TaskActivityBody L147, board_with_tasks L160); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98-119 — no disagree_draft, render_dispatch_status L231, KanbanColumn L81, group_tasks_into_columns L791); crates/hkask-kanban-widget/src/move_controller.rs (fields L62-77, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L254)
+verified_date: 2026-12-01
+verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L122, VerificationBody L136, TaskActivityBody L147, board_with_tasks L160); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98-119 — no disagree_draft, render_dispatch_status L231, KanbanColumn L81, group_tasks_into_columns L791); crates/hkask-kanban-widget/src/move_controller.rs (fields L62-77, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L260)
 status: VERIFIED
 -->
 
@@ -294,13 +284,15 @@ forecasting dashboard: pipeline overview, calibration summary, event matrix,
 event-tree list, and recent forecasts. The event-tree DAG itself (`viz:
 "event_tree"`) is rendered separately by `hkask-graph-widget`.
 
-**Correction (2026-08-28):** the widget is no longer purely passive — the
-pipeline overview's scaffolding rungs are **dispatchable** (T2): a rung click
-routes the rung's tool through the governed `ToolInvoker` using the block's
-dispatchable provenance (falling back to the hardcoded scenarios server when
-provenance is absent). `dispatch_in_flight` / `dispatch_error` /
-`dispatch_result` surface the dispatch state; a missing invoker or a
-provenance mismatch is a visible error, never a silent no-op.
+**SC-18 (2026-11-28):** the widget is strictly read-only. The 2026-08-28
+dispatchable scaffolding rungs (`dispatch_rung`, `dispatch_in_flight` /
+`dispatch_error` / `dispatch_result`, routed via the block's dispatchable
+provenance or a hardcoded server fallback) were removed; the widget has no
+tool-dispatch surface (`scenarios_widget_has_no_rung_dispatch_surface` pins
+this). The scaffolding strip renders a read-only "Next:" hint
+(`scaffolding_for_state`, `ScaffoldingPrompt { stage, prompt, tool_hint }`);
+the operator dispatches scenario tools from the conversation. D115 records
+the ruling.
 
 ```mermaid
 classDiagram
@@ -309,9 +301,7 @@ classDiagram
         +pipeline: PipelineOverview
         +calibration: Option~CalibrationSummary~
         +event_tree: Option~EventTreeSummary~
-        +recent_forecasts: Vec~RecentForecast~
         +provenance: BlockProvenance
-        +ontology: Option~String~
     }
     class PipelineOverview {
         +forecast_count: usize
@@ -325,7 +315,7 @@ classDiagram
         +event_id: String
         +event_name: String
         +subject: Option~String~
-        +probability: f64
+        +probability: Option~f64~
         +outcome: Option~bool~
     }
     class CalibrationSummary {
@@ -354,7 +344,8 @@ classDiagram
         +certainty_tier: Option~Value~
         +basis: Option~String~
         +parent_ids: Vec~String~
-        +brier_score: Option~f64~
+        +sub_question_count: Option~usize~
+        +has_base_rate: Option~bool~
     }
     class ScaffoldingPrompt {
         +stage: String
@@ -364,19 +355,14 @@ classDiagram
     class ScenariosWidget {
         +body: ScenariosBlockBody
         +focus_handle: FocusHandle
-        +dispatch_in_flight: Option~String~
-        +dispatch_error: Option~String~
-        +dispatch_result: Option~String~
         +new(body, cx) ScenariosWidget
-        +dispatch_rung(rung_tool, cx)
+        +render_scaffolding()
+        +render_pipeline_stages()
         +render_pipeline_overview()
         +render_calibration()
         +render_event_matrix()
         +render_event_tree_list()
         +render_recent_forecasts()
-    }
-    class create_scenarios_widget {
-        +try_create~ScenariosWidget~ via VizWidget
     }
 
     ScenariosBlockBody "1" o-- "1" PipelineOverview : pipeline
@@ -386,16 +372,16 @@ classDiagram
     PipelineOverview "1" o-- "many" RecentForecast : recent_forecasts
     EventTreeSummary "1" o-- "many" EventNode : nodes
     ScenariosWidget --> ScenariosBlockBody
-    ScenariosWidget ..> ScaffoldingPrompt : rung click dispatches tool_hint
+    ScenariosWidget ..> ScaffoldingPrompt : renders Next hint (read-only)
     ScenariosWidget ..|> gpui_Focusable : Focusable
     ScenariosWidget ..|> gpui_Render : Render
-    create_scenarios_widget ..> ScenariosWidget : viz is scenarios
+
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-SCENARIOS
-verified_date: 2026-10-28
-verified_against: crates/hkask-scenarios-widget/src/block.rs (ScenariosBlockBody L23, PipelineOverview L49, RecentForecast L63, CalibrationSummary L79, EventTreeSummary L93, EventNode L107); crates/hkask-scenarios-widget/src/view.rs (dispatch fields L37-43, DEFAULT_SERVER fallback L24, dispatch_rung L548, build_dispatch_args provenance routing L551-556, ScaffoldingPrompt L626, scaffolding_for_state L632)
+verified_date: 2026-12-01
+verified_against: crates/hkask-scenarios-widget/src/block.rs (ScenariosBlockBody L28, PipelineOverview L46, RecentForecast L60, CalibrationSummary L76, EventTreeSummary L96, EventNode L110); crates/hkask-scenarios-widget/src/view.rs (ScenariosWidget L53, ScaffoldingPrompt L495, scaffolding_for_state L501, SC-18 pin scenarios_widget_has_no_rung_dispatch_surface L684)
 status: VERIFIED
 -->
 

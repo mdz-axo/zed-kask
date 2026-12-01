@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "2.5.0"
+last_updated: 2026-12-01
+version: "2.6.0"
 status: "Active"
 domain: "Foundation"
 mds_categories: [domain, trust]
@@ -10,8 +10,8 @@ mds_categories: [domain, trust]
 
 # hkask-types — Reference
 
-`hkask-types` defines shared value types, identifiers, ports, paths, event and IPC
-envelopes, resource limits, and cross-process contracts. The crate forbids unsafe
+`hkask-types` defines shared value types, identifiers, ports, paths, and
+cross-process contracts (the wire envelopes live in `hkask-ipc-wire`). The crate forbids unsafe
 code at `kask/crates/hkask-types/src/hkask_types.rs:1` and follows the ports and
 adapters pattern.[^hexagonal] Its generic identifiers use Rust's newtype discipline
 to prevent cross-domain identifier confusion.[^newtype]
@@ -35,14 +35,11 @@ classDiagram
     class hashing
     class hmem_ontology
     class id
-    class inference_ipc
     class json_extract
+    class net_guard
     class kanban_status
-    class kanban_wire
     class maybe_string
-    class media_wire
     class model_names
-    class nostr_wire
     class ocr_health
     class regulation
     class secret
@@ -66,14 +63,11 @@ classDiagram
     hkask_types o-- hashing
     hkask_types o-- hmem_ontology
     hkask_types o-- id
-    hkask_types o-- inference_ipc
     hkask_types o-- json_extract
+    hkask_types o-- net_guard
     hkask_types o-- kanban_status
-    hkask_types o-- kanban_wire
     hkask_types o-- maybe_string
-    hkask_types o-- media_wire
     hkask_types o-- model_names
-    hkask_types o-- nostr_wire
     hkask_types o-- ocr_health
     hkask_types o-- regulation
     hkask_types o-- secret
@@ -90,8 +84,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-004
-verified_date: 2026-11-18
-verified_against: kask/crates/hkask-types/src/hkask_types.rs:6-50
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-types/src/hkask_types.rs:7-53
 status: VERIFIED
 -->
 
@@ -117,6 +111,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `kanban_status` / `kanban_wire` / `media_wire` / `nostr_wire` | task lifecycle and server/tool wire constants for panels | `kask/crates/hkask-types/src/kanban_status.rs:11-71`; `kask/crates/hkask-ipc-wire/src/kanban_wire.rs:17-36`; `kask/crates/hkask-ipc-wire/src/media_wire.rs:1-15`; `kask/crates/hkask-ipc-wire/src/nostr_wire.rs:1-45` |
 | `maybe_string` | numeric-string-tolerant serde deserializers for `Option<u64>`, `Option<u32>`, `Option<f64>` | `kask/crates/hkask-types/src/maybe_string.rs:20,47,74` |
 | `model_names` | `strip_provider_prefix` and provider-qualified model-name helpers | `kask/crates/hkask-types/src/model_names.rs:1-40` |
+| `net_guard` | canonical SSRF classification (IPv4/IPv6/hostname, IPv4-mapped/NAT64) shared by every network-reaching server | `kask/crates/hkask-types/src/net_guard.rs` |
 | `secret` | `SecretRef` — declarative env/keychain secret-source reference | `kask/crates/hkask-types/src/secret.rs:14-35` |
 | `template` | `LLMParameters` | `kask/crates/hkask-types/src/template.rs:14-85` |
 | `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-44` |
@@ -157,11 +152,7 @@ classDiagram
         +list_models()
         +list_vision_models()
         +media_generate()
-    }
-    class ToolDispatchPort {
-        <<interface>>
-        +invoke_tool()
-        +tool_definition()
+        +decide()
     }
     class WorktreeSpawnPort {
         <<interface>>
@@ -182,7 +173,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-006
-verified_date: 2026-10-23
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:115-183,184-431; kask/crates/hkask-types/src/ports/memory_port.rs:88-131; kask/crates/hkask-types/src/event.rs:497-515
 status: VERIFIED
 -->
@@ -191,7 +182,7 @@ status: VERIFIED
 |---|---|---|
 | Inference values | `ChatMessage`, `InferenceError`, `InferenceUsage` (with the `reported` flag), `ChatToolDefinition`, `ChatToolFunction`, `StructuredToolCall`, `InferenceResult`, `InferenceStreamChunk` | `kask/crates/hkask-types/src/ports/inference_types.rs:15-164` |
 | Inference port | `EmbedFuture`, `EmbedWithIdentityFuture`, `MediaFuture`, `RerankFuture`, `MediaGenerateParams`, `ModelEntry`, `InferencePort` | `kask/crates/hkask-types/src/ports/inference_port.rs:11-113,184-431` |
-| Tool/worktree ports | `ToolDispatchPort`, `WorktreeSpawnPort` | `kask/crates/hkask-types/src/ports/inference_port.rs:115-183` |
+| Worktree port | `WorktreeSpawnPort` | `kask/crates/hkask-types/src/ports/inference_port.rs:101-113` |
 | Memory | `TurnRecord`, `MemorySnippet`, `MemoryError`, `MemoryPort`; the obsolete goal-event wire type/re-export is removed | `kask/crates/hkask-types/src/ports/memory_port.rs` (current goal custody is the separate canonical pact and host drainer, not this turn port) |
 | Embedding | `EmbeddingBatch`, `EmbeddingGenerationError` | `kask/crates/hkask-types/src/ports/embedding.rs:3-26` |
 | Consolidation | `ConsolidationOutcome` (`deleted_count`, `failed_count`) | `kask/crates/hkask-types/src/ports/regulation.rs::ConsolidationOutcome` |
@@ -228,7 +219,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-010
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,87-345
 status: VERIFIED
 -->
@@ -350,14 +341,14 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-003
-verified_date: 2026-10-23
-verified_against: kask/crates/hkask-types/src/ports.rs:7-23; kask/crates/hkask-types/src/ports/inference_port.rs:17-40,115-183; kask/crates/hkask-types/src/ports/memory_port.rs:75,88-131; kask/crates/hkask-types/src/hkask_types.rs:74
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-types/src/ports.rs:7-23; kask/crates/hkask-types/src/ports/inference_port.rs:17-40,101-431; kask/crates/hkask-types/src/ports/memory_port.rs:75,88-131; kask/crates/hkask-types/src/hkask_types.rs:74
 status: VERIFIED
 -->
 
 1. Put the trait in the appropriate `ports/` module. Current public traits are
-   `ToolDispatchPort`, `WorktreeSpawnPort`, `InferencePort`, and `MemoryPort`
-   `kask/crates/hkask-types/src/ports/inference_port.rs:115-183`;
+   `WorktreeSpawnPort`, `InferencePort`, and `MemoryPort`
+   `kask/crates/hkask-types/src/ports/inference_port.rs:101-431`;
    `kask/crates/hkask-types/src/ports/memory_port.rs:88-131`).
 2. Use explicit `Pin<Box<dyn Future + Send>>` or a named alias when the trait must
    remain object-safe. Current aliases are `EmbedFuture`, `EmbedWithIdentityFuture`,

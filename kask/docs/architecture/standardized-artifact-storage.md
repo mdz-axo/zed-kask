@@ -193,7 +193,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARTIFACT-001
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-75,120-155,157-230,276-309; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21,26-443
 status: VERIFIED
 -->

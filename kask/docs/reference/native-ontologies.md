@@ -31,7 +31,7 @@ itself was deleted 2026-11-01 (git history retains it). This document is the
 inventory.
 
 Current counts: **248 pinned files across 20 source directories** — 19
-indexed vocabularies plus one non-RDF authority pin — and **225 derived
+indexed vocabularies plus one non-RDF authority pin — and **254 derived
 rulings** in the registry.
 
 ## 2. The resolution ladder in functional terms
@@ -44,7 +44,7 @@ listed in `alternatives` — never dropped.
 | Tier | What it is | What resolving here lets you do |
 |---|---|---|
 | `domain_supplement` | A pinned published domain vocabulary (RDF Data Cube, OMC, PKO, P-Plan, PROV, SEPIO, GOLEM, CIDOC-CRM, LRMoo, ML-Schema, RDF, RDFS, DPV, CSO) | Cite the published source's own definition — the claim is checkable against sha256-pinned bytes, and the resolution names the source file and version |
-| `derived` | A recorded composition over ladder-resolved constituents, with identity and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-2413@DERIVED_CONCEPTS`) | Use an operator ruling or a published standard as the term's authority; the identity is machine-checkable and the violation nameable |
+| `derived` | A recorded composition over ladder-resolved constituents, with identity and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-2712@DERIVED_CONCEPTS`) | Use an operator ruling or a published standard as the term's authority; the identity is machine-checkable and the violation nameable |
 | `upper` | The full SUMO distribution (65 pinned files) | Fall back on a formal upper-ontology category with SUMO's own documentation text |
 | `general_vocabulary` | The full schema.org 30.1 release | Fall back on the general web vocabulary with its definitions |
 | `state_axis` | Dublin Core, BIBO, CiTO | Artifact-typing senses stay visible as alternatives but never outrank a formal category |
@@ -151,7 +151,7 @@ Namespace IRIs and directory bindings are declared in
 
 ## 4. The derived registry
 
-225 rulings (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-2413@DERIVED_CONCEPTS`),
+254 rulings (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-2712@DERIVED_CONCEPTS`),
 each a `DerivedConcept` with: canonical `term`, `aliases`, a
 machine-checkable `identity`, a `definition` stating load-bearing
 semantics so a violation is nameable, `constituents` that must themselves

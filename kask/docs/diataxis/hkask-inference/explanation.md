@@ -44,7 +44,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-004
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:196-258; kask/crates/hkask-inference/src/inference_ipc_client.rs:351-450; kask/crates/kask_bridge/src/inference_chat.rs:579-621,700-715
 status: VERIFIED
 -->
@@ -75,7 +75,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-005
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:156-369,392-454; kask/crates/hkask-inference/src/media_router.rs:9-72; kask/crates/hkask-inference/src/provider.rs:218-288
 status: VERIFIED
 -->

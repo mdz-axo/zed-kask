@@ -103,7 +103,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STD-001
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:99-112
 status: VERIFIED
 -->

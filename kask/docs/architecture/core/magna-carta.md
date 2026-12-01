@@ -60,7 +60,7 @@ The Magna Carta is a **charter (OUGHT)** — it states the sovereignty principle
 The operator reaffirmed **parent-held delegation grants**: a child request may
 narrow, never enlarge, its grant. Implemented and checked
 through dispatch plus settings/launch tests: `delegation_grants::parent_allows`
-is checked before `ToolPort::invoke`, independently of the request allowlist.
+is checked before `McpRuntime::invoke`, independently of the request allowlist.
 Configuration is explicit and empty by default (`kask.mcp.delegated_tools`).
 Same-UID Unix processes are not OS-isolated by this protocol; tokens are not
 PID-bound. See the settings reference for provisioning and revocation behavior.
@@ -72,7 +72,7 @@ PID-bound. See the settings reference for provisioning and revocation behavior.
 | `Visibility` enum (`Private`/`Shared`/`Public`) | `kask/crates/hkask-types/src/visibility.rs:34-39` | Per-h_mem data-category classification |
 | Parent-held delegated-tool grant intersected with the request's tool narrowing | `kask/crates/kask_bridge/src/delegation_grants.rs:16` (mint), `:54` (revoke), `:67` (`worktree_tools` intersection) + the `create_worktree_thread` dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:954-961`) | Refuses a `server/tool` outside the intersection before a sibling thread is created; missing grant or narrowing denies. Settings unload revokes before child stop. |
 | Per-server MCP env / credential allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` and `kask/crates/kask_bridge/src/mcp_servers/env.rs:284@build_mcp_server_env` | Scopes credentials per server |
-| Call meter / runaway-loop breaker | `hkask-regulation::CallCapManager` (`kask/crates/hkask-regulation/src/energy.rs:131`), charged in `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`, `ToolPort::invoke`) | Bounds non-terminating loops and meters usage. **Fail-open** on an unseeded agent — not an authorization gate |
+| Call meter / runaway-loop breaker | `hkask-regulation::CallCapManager` (`kask/crates/hkask-regulation/src/energy.rs:131`), charged in `McpRuntime::invoke` (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`) | Bounds non-terminating loops and meters usage. **Fail-open** on an unseeded agent — not an authorization gate |
 
 > There is no longer a single "enforcement membrane." Authority is the allowlist
 > boundaries whose list the checked caller cannot choose. IPC requests can
@@ -485,7 +485,7 @@ When an assertion fails, the verification report is escalated to the Curator. Th
 > gate is the delegated-tool allowlist on the inference IPC `tool_invoke` dispatch
 > (`kask/crates/kask_bridge/src/inference_ipc_server.rs:918-940`), with the
 > runaway-loop call breaker charged in `McpRuntime::invoke`
-> (`kask/crates/hkask-mcp/src/runtime.rs`, `ToolPort::invoke`). Treat
+> (`kask/crates/hkask-mcp/src/runtime.rs`, `McpRuntime::invoke`). Treat
 > every block below as OUGHT, not IS.
 
 ### Sovereignty State Tracking

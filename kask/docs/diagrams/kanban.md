@@ -45,13 +45,13 @@ stateDiagram-v2
     Review --> InProgress : regress
     Review --> Done : advance or verify
     Done --> InProgress : task_reopen
-    Done --> [*] : task archived
+    Done --> [*] : kanban_task_delete (owner-only, any status)
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-TASK-STATUS
-verified_date: 2026-11-18
-verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:58; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:870,1334
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-types/src/kanban_status.rs:24; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs:97; kask/crates/hkask-kata-kanban/src/kanban/service_impl/service.rs:870,1259
 status: VERIFIED
 -->
 
@@ -94,8 +94,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-KANBAN-MOVE
-verified_date: 2026-11-18
-verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L62, optimistic_move L69, dispatch_error L73, pending_move L77, accessors L99-122, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L254); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98, render_dispatch_status L231, dispatch_error banner L315); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
+verified_date: 2026-12-01
+verified_against: crates/hkask-kanban-widget/src/move_controller.rs (dispatch_in_flight L62, optimistic_move L69, dispatch_error L73, pending_move L77, accessors L99-122, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L260); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98, render_dispatch_status L231, dispatch_error banner L315); evaluate_move removed with the D21 conversation-injector seam (commit fa95c2b8c7) — no evaluate path remains in crates/hkask-kanban-widget/src/
 status: VERIFIED
 -->
 
@@ -125,7 +125,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STATE-GOAL-LIFECYCLE
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs; crates/agent/src/tools/goal_tools.rs; kask/crates/kask_bridge/src/goals.rs
 status: VERIFIED
 -->

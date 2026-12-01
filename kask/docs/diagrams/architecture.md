@@ -23,7 +23,7 @@ vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
 **Regenerated (2026-11-18):** the crate is organized around the P8.3
-ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (225 `DerivedConcept` entries),
+ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (254 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:94-112` —
 15 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
@@ -44,7 +44,7 @@ flowchart TD
             sumo["sumo.rs - SUMO upper"]
         end
         subgraph ladder["Ladder and graph modules"]
-            derived["derived.rs - 225 concepts"]
+            derived["derived.rs - 254 concepts"]
             ontology_graph["ontology_graph.rs - BFS walk"]
             published["published.rs - 89 sources"]
             rdf["rdf.rs - RDF core"]
@@ -82,7 +82,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:94-112; kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
@@ -124,7 +124,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-002
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:207-381
 status: VERIFIED
 -->
@@ -174,7 +174,6 @@ architecture-beta
     service thread(agent)[Thread::enabled_tools]
     service list_mcp_tools(agent)[list_mcp_tools tool]
 
-    service tool_port(mcp)[ToolPort trait]
     service mcp_runtime(mcp)[McpRuntime]
     service call_cap(mcp)[CallCapManager]
     service servers(mcp)[11 MCP servers]
@@ -188,9 +187,8 @@ architecture-beta
     agent --> lisp_eval: deterministic checks
     lisp_eval --> lisp_runtime: cooperative eval
 
-    thread --> tool_port: registered surface
+    thread --> mcp_runtime: registered surface
     list_mcp_tools --> thread: pull discovery
-    tool_port --> mcp_runtime: invoke
     mcp_runtime --> call_cap: charge_call_metered
     mcp_runtime --> servers: stdio dispatch
     mcp_runtime --> unwrap: content envelope
@@ -203,12 +201,12 @@ verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agen
 status: VERIFIED
 -->
 
-The two dispatch paths into `ToolPort::invoke`:
+The two dispatch paths into `McpRuntime::invoke`:
 
 | Caller | Entry point | Action | Resolves to |
 | --- | --- | --- | --- |
-| Agent tool-use loop (LLM-decided) | `Thread::enabled_tools` (profile + delegation filters, D44 — no per-turn router; a small local model gets six file tools and no MCP tools, D107) | LLM emits a tool_use event | `ToolPort::invoke` under the agent's `WebID` |
-| Widget direct dispatch | `hkask_tool_invoker::ToolInvoker` impls | UI gesture (kanban board move) | `ToolPort::invoke` under the `kask-panel` persona |
+| Agent tool-use loop (LLM-decided) | `Thread::enabled_tools` (profile + delegation filters, D44 — no per-turn router; a small local model gets six file tools and no MCP tools, D107) | LLM emits a tool_use event | `McpRuntime::invoke` under the agent's `WebID` |
+| Widget direct dispatch | `hkask_tool_invoker::ToolInvoker` impls | UI gesture (kanban board move) | `McpRuntime::invoke` under the `kask-panel` persona |
 
 Both share the same metering (`CallCapManager::charge_metered`), the same
 `reg.tool.*` span emission, and the same `unwrap_tool_envelope` result seam.
@@ -283,7 +281,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ERD-CREDENTIAL-RESOLUTION-001
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs; kask/crates/hkask-mcp-server/src/server/context.rs; kask/crates/hkask-keystore/src/keychain.rs; kask/crates/kask_bridge/src/identity.rs; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:328
 status: VERIFIED
 -->
@@ -300,20 +298,17 @@ with `permission_denied` at tool time.
 
 ## hKask Tool Port
 
-The `ToolPort` dispatch seam lives in `hkask-mcp/src/tool_port.rs` (folded there
-from the deleted `hkask-tool-port` crate on 2026-11-07, commit `9b6b648a20`) —
-no tokens, no authorization check, no information-flow labels (the per-call
-capability gate and the FIDES taint lattice were removed 2026-08-12).
-`McpRuntime::invoke` meters the call and dispatches it; the only pre-dispatch
-refusal is the runaway-loop breaker. Verified current 2026-11-13.
+The dispatch seam is `McpRuntime::invoke` (inherent method; the single-implementor
+`ToolPort` trait was removed 2026-11-24, `e25a006`). The `hkask-mcp/src/tool_port.rs`
+module keeps the shared types — `ToolInfo`, `ToolPortError` — folded there from the
+deleted `hkask-tool-port` crate on 2026-11-07 (commit `9b6b648a20`); there is no
+`ToolPort` trait and no authorization check — the per-call capability gate and the
+FIDES taint lattice were removed 2026-08-12. `McpRuntime::invoke` meters the call
+and dispatches it; the only pre-dispatch refusal is the runaway-loop breaker.
+Verified current 2026-12-01.
 
 ```mermaid
 classDiagram
-    class ToolPort {
-        <<interface>>
-        +invoke(server, tool, args, agent) ToolFuture
-    }
-
     class ToolInfo {
         +name: String
         +description: String
@@ -351,8 +346,7 @@ classDiagram
         CeilingReached
     }
 
-    ToolPort ..> ToolPortError : returns
-    McpRuntime ..|> ToolPort : implements
+    McpRuntime ..> ToolPortError : returns (inherent invoke)
     McpRuntime ..> ToolInfo : inherent get_tool_info returns
     McpRuntime ..> CallCapManager : charges via CyberneticsLoop
     CallCapManager ..> CallMeterOutcome : returns
@@ -360,8 +354,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-11-13
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs (ToolPort trait L120 — invoke only; ToolInfo L142; ToolPortError variants L29-78, is_retryable L80); kask/crates/hkask-mcp/src/runtime.rs (impl ToolPort for McpRuntime L1500, inherent get_tool_info L1463); kask/crates/hkask-regulation/src/energy.rs (CallMeterOutcome L30-40, DEFAULT_RUNAWAY_CALL_CEILING L26)
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs (ToolPortError L26-84, is_retryable L77; ToolInfo L91-98); kask/crates/hkask-mcp/src/runtime.rs (invoke L1653, invoke_governed L1695, get_tool_info L1609); kask/crates/hkask-regulation/src/energy.rs (CallMeterOutcome L30-40, DEFAULT_RUNAWAY_CALL_CEILING L26)
 status: VERIFIED
 -->
 
@@ -455,7 +449,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/conversation_view.rs
 status: VERIFIED
 -->

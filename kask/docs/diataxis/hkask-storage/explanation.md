@@ -62,7 +62,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-005
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-storage/src/core/connection.rs:209-345,420-452,474-483,514-536,582; kask/crates/hkask-storage/src/maintenance_inventory.rs:41-48,103-152
 status: VERIFIED
 -->

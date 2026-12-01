@@ -28,7 +28,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-001
-verified_date: 2026-10-23
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:35-47,114-165; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:75-96; kask/crates/hkask-mcp-server/src/server/transport.rs (run_stdio_server)
 status: VERIFIED
 -->

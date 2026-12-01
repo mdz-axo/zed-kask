@@ -70,7 +70,7 @@ classDiagram
         +embed(model, texts) Result
         +embed_with_dimensions(model, texts, dimensions) Result
         +rerank_documents(model, query, documents) Result
-        +invoke_tool(server, tool, args, allowed) Result
+        +decide_questions(questions) Result
         +create_worktree_thread(prompt, title, worktree_name, base_ref) Result
     }
     class LazyInferencePort {
@@ -104,8 +104,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
-verified_date: 2026-09-28
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:299-349,526-750,747-920; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,155-375,411-490; kask/crates/hkask-inference/src/media_router.rs:9-72
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,155-375,411-490; kask/crates/hkask-inference/src/media_router.rs:9-72
 status: VERIFIED
 -->
 
@@ -245,7 +245,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-WIRE
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:101-110,156-369,392-454
 status: VERIFIED
 -->
@@ -321,7 +321,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:392-454; kask/crates/kask_bridge/src/inference_chat.rs:579-621
 status: VERIFIED
 -->

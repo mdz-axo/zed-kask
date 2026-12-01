@@ -74,7 +74,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-008
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:334-361@OcrHealthSensor
 status: VERIFIED
 -->
@@ -116,7 +116,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-009
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-types/src/event.rs:15-28,60-65,258-330,359-515
 status: VERIFIED
 -->

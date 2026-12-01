@@ -62,8 +62,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-006
-verified_date: 2026-09-28
-verified_against: crates/zed/src/main.rs:1589-1646 (deferred task + fallback identity); crates/zed/src/main.rs:1690-1760 (passphrase + archive hydration); crates/zed/src/main.rs:1982-2109 (memory port + context hooks); crates/zed/src/main.rs:2510-2519 (condenser); crates/zed/src/main.rs:2545-2600 (MCP launch)
+verified_date: 2026-12-01
+verified_against: crates/zed/src/main.rs:1420-1470 (deferred wiring, fallback identity); crates/zed/src/main.rs:1480-1540 (passphrase provisioning + curator archive); crates/zed/src/main.rs:1855-1990 (RealMemoryPort upgrade + context injector); crates/zed/src/main.rs:2600-2680 (MCP launch via McpRuntime)
 status: VERIFIED
 -->
 
@@ -125,8 +125,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-007
-verified_date: 2026-09-28
-verified_against: crates/zed/src/main.rs:1982-2030 (RealMemoryPort install); crates/zed/src/main.rs:2087-2109 (context injector install); kask/crates/kask_bridge/src/memory/curator_stores.rs:33-82,85-130
+verified_date: 2026-12-01
+verified_against: crates/zed/src/main.rs:1855-1935 (RealMemoryPort install); crates/zed/src/main.rs:1971-1985 (context injector install); crates/zed/src/main.rs:1338-1355 (restart observer + sync_kask_mcp_runtime_servers); kask/crates/kask_bridge/src/memory.rs:73-100
 status: VERIFIED
 -->
 

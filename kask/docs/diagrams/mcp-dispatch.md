@@ -1,8 +1,8 @@
 ---
 title: "MCP Dispatch Diagrams — Runtime Invoke and Tool-Call Sequence"
 audience: [architects, developers, agents]
-last_updated: 2026-11-18
-version: "1.2.0"
+last_updated: 2026-12-01
+version: "1.3.0"
 status: "Active"
 domain: "Trust"
 mds_categories: [trust, composition, domain]
@@ -36,8 +36,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
-verified_date: 2026-11-18
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:1500; kask/crates/hkask-regulation/src/energy.rs:26,30-40
+verified_date: 2026-12-01
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:1653,1700-1760; kask/crates/hkask-regulation/src/energy.rs:26,30-40
 status: VERIFIED
 -->
 
@@ -79,7 +79,6 @@ sequenceDiagram
     participant Agent as Agent Thread
     participant Enabled as Thread::enabled_tools
     participant ListTools as list_mcp_tools
-    participant ToolPort as ToolPort
     participant Runtime as McpRuntime
     participant Cap as CallCapManager
     participant Server as MCP server child
@@ -89,16 +88,14 @@ sequenceDiagram
     Enabled-->>Agent: enabled_tools set
     Agent->>ListTools: optional pull discovery
     ListTools-->>Agent: servers and tools
-    Agent->>ToolPort: invoke(server, tool, args, agent)
-    ToolPort->>Runtime: McpRuntime::invoke
+    Agent->>Runtime: McpRuntime::invoke(server, tool, args, agent)
     alt governance is wired
         Runtime->>Cap: charge_call_metered(agent)
         alt Charged or AutoRegistered
             Cap-->>Runtime: allowed
         else CeilingReached
             Cap-->>Runtime: CeilingReached
-            Runtime-->>ToolPort: EnergyBudgetExceeded
-            ToolPort-->>Agent: error
+            Runtime-->>Agent: ToolPortError::EnergyBudgetExceeded
         end
     else no governance
         Runtime->>Runtime: dispatch unmetered
@@ -106,8 +103,7 @@ sequenceDiagram
     Runtime->>Server: stdio dispatch
     Server-->>Runtime: tool output JSON
     Runtime->>Runtime: emit SpanKind::ToolCompleted
-    Runtime-->>ToolPort: result Value
-    ToolPort-->>Agent: result Value
+    Runtime-->>Agent: result Value
     Agent->>Unwrap: unwrap_tool_envelope(result)
     Unwrap-->>Agent: unwrapped result
 ```
@@ -115,7 +111,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
 verified_date: 2026-12-01
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1500; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1653,1700-1760; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
 

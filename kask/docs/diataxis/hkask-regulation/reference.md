@@ -98,7 +98,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-11-30
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:195-202,588-685,802-941; kask/crates/hkask-regulation/src/runtime.rs:509-617; kask/crates/hkask-regulation/src/sensor_provider.rs:45-80; kask/crates/hkask-regulation/src/energy.rs:131-230; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:171-510; kask/crates/hkask-regulation/src/algedonic.rs:97-119
 status: VERIFIED
 -->
@@ -134,7 +134,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-004
-verified_date: 2026-09-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:12-43,77-148
 status: VERIFIED
 -->
@@ -215,7 +215,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:27-80; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:14-112,189-288; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:143-160; kask/crates/hkask-regulation/src/set_points.rs:125-395
 status: VERIFIED
 -->

@@ -184,7 +184,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/memory.rs:73-375; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:290; kask/crates/kask_bridge/src/settings.rs:879@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
@@ -422,7 +422,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-ERD
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-29
 status: VERIFIED
 -->
@@ -557,7 +557,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-INGEST
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/goals.rs
 status: VERIFIED
 -->
@@ -687,7 +687,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-RECALL
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/kask_bridge/src/memory.rs:73-375
 status: VERIFIED
 -->
@@ -1208,8 +1208,8 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:779,962,1036,1253,1374,1462,1592,1693,1837,1908,2024,2129,2180,2230,2385; kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
-verified_date: 2026-11-18
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:993 (curator_semantic_search),1067 (curator_federated_search),1284 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:25 (curator_report_skill_use_issue),127 (memory_insert),318 (memory_update),409 (memory_resolve_contradiction),551 (curator_memory_prune),670 (curator_memory_dedup),752 (curator_memory_backfill_embeddings),804 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_date: 2026-12-01
 status: VERIFIED
 -->
 
@@ -1287,7 +1287,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-WHO
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/hkask-types/src/ports/memory_port.rs:106,113,136; kask/crates/hkask-memory/src/curator_store.rs:63-76
 status: VERIFIED
 -->
