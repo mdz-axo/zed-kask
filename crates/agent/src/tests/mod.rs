@@ -8884,7 +8884,12 @@ async fn delegation_native_creation_and_resume(cx: &mut TestAppContext) {
                 .is_err()
         );
         let child = environment
-            .create_subagent_thread("child".into(), None, crate::harness_profile::PromptVariant::Full, cx)
+            .create_subagent_thread(
+                "child".into(),
+                None,
+                crate::harness_profile::PromptVariant::Full,
+                cx,
+            )
             .unwrap();
         let child_thread = agent.read(cx).sessions[&child.id()].thread.clone();
         assert_eq!(child_thread.read(cx).parent_thread_id(), Some(root_id));
@@ -9015,7 +9020,14 @@ async fn test_subagent_thread_inherits_parent_thread_properties(cx: &mut TestApp
         )
     });
 
-    let subagent_thread = cx.new(|cx| Thread::new_subagent(&parent_thread, None, crate::harness_profile::PromptVariant::Full, cx));
+    let subagent_thread = cx.new(|cx| {
+        Thread::new_subagent(
+            &parent_thread,
+            None,
+            crate::harness_profile::PromptVariant::Full,
+            cx,
+        )
+    });
     subagent_thread.update(cx, |subagent_thread, cx| {
         assert!(subagent_thread.is_subagent());
         assert_eq!(subagent_thread.depth(), 1);
@@ -9086,7 +9098,14 @@ async fn test_subagent_thread_model_selection(cx: &mut TestAppContext) {
         )
     });
 
-    let subagent_thread = cx.new(|cx| Thread::new_subagent(&parent_thread, None, crate::harness_profile::PromptVariant::Full, cx));
+    let subagent_thread = cx.new(|cx| {
+        Thread::new_subagent(
+            &parent_thread,
+            None,
+            crate::harness_profile::PromptVariant::Full,
+            cx,
+        )
+    });
     let explicit_selection = LanguageModelSelection {
         provider: LanguageModelProviderSetting("fake-corp".to_string()),
         model: "explicit-model".to_string(),
@@ -9094,8 +9113,14 @@ async fn test_subagent_thread_model_selection(cx: &mut TestAppContext) {
         effort: None,
         speed: None,
     };
-    let explicit_subagent_thread =
-        cx.new(|cx| Thread::new_subagent(&parent_thread, Some(&explicit_selection), crate::harness_profile::PromptVariant::Full, cx));
+    let explicit_subagent_thread = cx.new(|cx| {
+        Thread::new_subagent(
+            &parent_thread,
+            Some(&explicit_selection),
+            crate::harness_profile::PromptVariant::Full,
+            cx,
+        )
+    });
 
     subagent_thread.read_with(cx, |subagent_thread, _cx| {
         assert_eq!(
@@ -9177,7 +9202,12 @@ async fn test_max_subagent_depth_prevents_tool_registration(cx: &mut TestAppCont
         thread
     });
     let deep_subagent_thread = cx.new(|cx| {
-        let mut thread = Thread::new_subagent(&deep_parent_thread, None, crate::harness_profile::PromptVariant::Full, cx);
+        let mut thread = Thread::new_subagent(
+            &deep_parent_thread,
+            None,
+            crate::harness_profile::PromptVariant::Full,
+            cx,
+        );
         thread.add_default_tools(environment, cx);
         thread
     });
@@ -9522,7 +9552,14 @@ async fn test_parent_cancel_stops_subagent(cx: &mut TestAppContext) {
         )
     });
 
-    let subagent = cx.new(|cx| Thread::new_subagent(&parent, None, crate::harness_profile::PromptVariant::Full, cx));
+    let subagent = cx.new(|cx| {
+        Thread::new_subagent(
+            &parent,
+            None,
+            crate::harness_profile::PromptVariant::Full,
+            cx,
+        )
+    });
 
     parent.update(cx, |thread, _cx| {
         thread.register_running_subagent(subagent.downgrade());
@@ -12657,7 +12694,14 @@ impl SubagentCompactionTest {
             acp_thread: acp_thread.downgrade(),
         };
         let handle = cx
-            .update(|cx| environment.create_subagent_thread("subagent".to_string(), None, crate::harness_profile::PromptVariant::Full, cx))
+            .update(|cx| {
+                environment.create_subagent_thread(
+                    "subagent".to_string(),
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
             .unwrap();
         let thread = agent.read_with(cx, |agent, _| {
             agent.sessions.get(&handle.id()).unwrap().thread.clone()

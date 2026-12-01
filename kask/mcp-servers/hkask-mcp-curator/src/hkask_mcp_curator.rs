@@ -869,7 +869,10 @@ impl CuratorServer {
             excluded_model_mismatch += outcome.excluded_model_mismatch;
             for result in outcome.results {
                 let entity_ref = result.embedding.entity_ref.clone();
-                if per_entity_counts.get(entity_ref.as_str()).copied().unwrap_or(0)
+                if per_entity_counts
+                    .get(entity_ref.as_str())
+                    .copied()
+                    .unwrap_or(0)
                     >= MAX_FRAGMENTS_PER_ENTITY
                 {
                     continue;
@@ -895,7 +898,10 @@ impl CuratorServer {
                         }
                         h_mems.sort_by_key(|h_mem| std::cmp::Reverse(h_mem.observed_at));
                         for h_mem in h_mems {
-                            if per_entity_counts.get(entity_ref.as_str()).copied().unwrap_or(0)
+                            if per_entity_counts
+                                .get(entity_ref.as_str())
+                                .copied()
+                                .unwrap_or(0)
                                 >= MAX_FRAGMENTS_PER_ENTITY
                             {
                                 break;

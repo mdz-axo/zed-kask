@@ -97,8 +97,8 @@ impl From<rusqlite::Error> for EmbeddingError {
         EmbeddingError::Storage(e)
     }
 }
-use crate::entity_ref::EntityRef;
 use crate::SqliteConnectionManager;
+use crate::entity_ref::EntityRef;
 use r2d2::Pool;
 
 use std::sync::Arc;
@@ -719,7 +719,8 @@ impl EmbeddingStore {
         })?;
         // Partition before decoding: the mismatch count must cover the
         // whole fetched window, and only the surviving rows pay the decode.
-        let mut matching: Vec<(String, f64, EntityRef, Vec<u8>, String, Option<String>)> = Vec::new();
+        let mut matching: Vec<(String, f64, EntityRef, Vec<u8>, String, Option<String>)> =
+            Vec::new();
         let mut excluded_model_mismatch = 0usize;
         for row in rows {
             let candidate = row.map_err(EmbeddingError::Storage)?;
@@ -925,7 +926,10 @@ impl EmbeddingStore {
     /// metadata rows, transactionally. `delete` resolves only the first
     /// id for an entity; a thread entity holds one embedding per chunk,
     /// and the forgetting pass must remove all of them.
-    pub fn delete_all_by_entity_ref(&self, entity_ref: &EntityRef) -> Result<usize, EmbeddingError> {
+    pub fn delete_all_by_entity_ref(
+        &self,
+        entity_ref: &EntityRef,
+    ) -> Result<usize, EmbeddingError> {
         self.delete_selected_ids(
             "SELECT id FROM embeddings WHERE entity_ref = ?",
             &[DbValue::Text(entity_ref.to_string())],
@@ -1160,7 +1164,12 @@ mod tests {
         let driver = Arc::new(crate::database::sqlite::SqliteDriver::new(pool.clone()));
         let dim = crate::embedding_dim();
         let store = EmbeddingStore::from_driver(driver, dim)?;
-        store.store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p"))?;
+        store.store(
+            &crate::EntityRef::from("probe"),
+            &vec![0.5; dim],
+            "model",
+            Some("p"),
+        )?;
 
         {
             let conn = pool.get()?;
@@ -1172,7 +1181,12 @@ mod tests {
         }
         assert!(
             store
-                .store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p2"))
+                .store(
+                    &crate::EntityRef::from("probe"),
+                    &vec![0.5; dim],
+                    "model",
+                    Some("p2")
+                )
                 .is_err(),
             "the trigger must fail the metadata INSERT mid-transaction"
         );
@@ -1182,7 +1196,12 @@ mod tests {
         }
         // The connection the failed write used must be back in the pool
         // clean — no open transaction leaked by the failed path.
-        store.store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p3"))?;
+        store.store(
+            &crate::EntityRef::from("probe"),
+            &vec![0.5; dim],
+            "model",
+            Some("p3"),
+        )?;
         Ok(())
     }
 
@@ -1201,8 +1220,18 @@ mod tests {
         let dim = crate::embedding_dim();
         let store = EmbeddingStore::from_driver(driver, dim)?;
         let source = vec![1.0; dim];
-        let first = store.store(&crate::EntityRef::from("passages"), &source, "source", Some("first"))?;
-        let second = store.store(&crate::EntityRef::from("passages"), &source, "source", Some("second"))?;
+        let first = store.store(
+            &crate::EntityRef::from("passages"),
+            &source,
+            "source",
+            Some("first"),
+        )?;
+        let second = store.store(
+            &crate::EntityRef::from("passages"),
+            &source,
+            "source",
+            Some("second"),
+        )?;
         assert_ne!(first, second);
         store.store(&crate::EntityRef::from("centroid"), &source, "old", None)?;
         store.store(&crate::EntityRef::from("centroid"), &source, "old", None)?;
@@ -1298,8 +1327,18 @@ mod tests {
         )?;
         let first_vector = vec![0.25; dim];
         let second_vector = vec![0.75; dim];
-        let first = store.store(&crate::EntityRef::from("curator:goal:test"), &first_vector, "m", Some("first"))?;
-        let second = store.store(&crate::EntityRef::from("curator:goal:test"), &second_vector, "m", Some("second"))?;
+        let first = store.store(
+            &crate::EntityRef::from("curator:goal:test"),
+            &first_vector,
+            "m",
+            Some("first"),
+        )?;
+        let second = store.store(
+            &crate::EntityRef::from("curator:goal:test"),
+            &second_vector,
+            "m",
+            Some("second"),
+        )?;
 
         store.delete_by_id(&first)?;
 

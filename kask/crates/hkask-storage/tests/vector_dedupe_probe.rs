@@ -39,7 +39,12 @@ fn vec0_returns_the_canonical_int8_bytes_and_the_store_decodes_them() -> anyhow:
     let dim = hkask_storage::embedding_dim();
     let mut vector = vec![0.0f32; dim];
     vector[7] = 1.0;
-    embeddings.store(&hkask_storage::EntityRef::from("probe:1"), &vector, "fixture-model", Some("probe passage"))?;
+    embeddings.store(
+        &hkask_storage::EntityRef::from("probe:1"),
+        &vector,
+        "fixture-model",
+        Some("probe passage"),
+    )?;
 
     let connection = pool.get()?;
     let from_vec0: Vec<u8> = connection.query_row(

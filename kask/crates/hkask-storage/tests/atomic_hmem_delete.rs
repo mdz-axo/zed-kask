@@ -214,7 +214,11 @@ fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow
     let insert_barrier = barrier.clone();
     let insert = std::thread::spawn(move || {
         insert_barrier.wait();
-        insert_store.insert_batch_if_key_exists_atomic(&[task, index], &hkask_storage::EntityRef::from("kanban:board"), procedure)
+        insert_store.insert_batch_if_key_exists_atomic(
+            &[task, index],
+            &hkask_storage::EntityRef::from("kanban:board"),
+            procedure,
+        )
     });
     let delete_store = store.clone();
     let delete = std::thread::spawn(move || {
@@ -270,7 +274,11 @@ fn procedure_delete_rejects_unanchored_or_mismatched_root_without_deleting_child
         store.insert(&root)?;
         store.insert(&child)?;
         let error = store
-            .delete_by_pko_procedure_if_key_exists_atomic("board-1", &hkask_storage::EntityRef::from("kanban:board"), "board-1")
+            .delete_by_pko_procedure_if_key_exists_atomic(
+                "board-1",
+                &hkask_storage::EntityRef::from("kanban:board"),
+                "board-1",
+            )
             .expect_err("root must be part of the procedure being deleted");
         assert!(error.to_string().contains("procedure root"), "{error}");
         assert!(store.get_by_id(&root.id)?.is_some());

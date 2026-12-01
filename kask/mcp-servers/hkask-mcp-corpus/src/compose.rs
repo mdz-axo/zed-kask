@@ -454,10 +454,9 @@ impl ComposeService {
         let validation = if request.no_validate {
             None
         } else {
-            match store
-                .embedding_store()
-                .get(&hkask_storage::EntityRef::from(&request.cognition.embedding.centroid_entity_ref))
-            {
+            match store.embedding_store().get(&hkask_storage::EntityRef::from(
+                &request.cognition.embedding.centroid_entity_ref,
+            )) {
                 Ok(centroid_embedding) => {
                     let prose_vector = inference
                         .embed_with_dimensions(

@@ -12755,7 +12755,14 @@ mod internal_tests {
         };
 
         let child = cx
-            .update(|cx| environment.create_subagent_thread("child".to_string(), None, crate::harness_profile::PromptVariant::Full, cx))
+            .update(|cx| {
+                environment.create_subagent_thread(
+                    "child".to_string(),
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
             .unwrap();
         cx.update(|cx| environment.resume_subagent_thread(child.id(), cx))
             .expect("resume the child");

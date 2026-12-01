@@ -834,7 +834,10 @@ fn criteria_store_only_their_description_and_older_rows_still_read() {
     let store = f.store();
     let row = |store: &HMemStore| {
         store
-            .query_by_entity_attribute(&hkask_storage::EntityRef::from("kanban:goal"), &goal.id.to_string())
+            .query_by_entity_attribute(
+                &hkask_storage::EntityRef::from("kanban:goal"),
+                &goal.id.to_string(),
+            )
             .expect("goal row")
             .into_iter()
             .next()
@@ -899,7 +902,9 @@ fn retired_verdict_fields_fail_decode_and_leave_stored_bytes_unchanged() {
         listed.to_string().contains("goal decode"),
         "{field}: {listed}"
     );
-    let rows = store.query_by_entity(&hkask_storage::EntityRef::from("kanban:goal")).expect("goal rows");
+    let rows = store
+        .query_by_entity(&hkask_storage::EntityRef::from("kanban:goal"))
+        .expect("goal rows");
     let row = rows
         .iter()
         .find(|row| row.attribute == key)
