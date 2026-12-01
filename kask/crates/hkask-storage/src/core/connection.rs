@@ -674,6 +674,49 @@ impl QuiescedDatabase {
     }
 }
 
+/// How long the exclusive (maintenance) lease waits for a shared lease to
+/// release before reporting failure. r2d2 establishes connections on worker
+/// threads and drops idle pooled connections asynchronously relative to the
+/// caller, and SQLCipher's KDF can hold a worker for seconds; a single
+/// non-blocking probe can therefore observe EWOULDBLOCK while no consumer is
+/// logically open. Waiting converts that recoverable race into a bounded
+/// wait instead of a spurious rotation failure.
+const EXCLUSIVE_LEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(1000);
+/// Shared (open) leases get only a short grace window: fail fast on a
+/// genuinely running maintenance pass, but don't lose the release race.
+const SHARED_LEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+const LEASE_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Try to take `file`'s lock, retrying for up to `wait` while it is held.
+/// Any other error returns immediately.
+fn try_lock_with_retry(
+    file: &std::fs::File,
+    exclusive: bool,
+    wait: std::time::Duration,
+) -> std::io::Result<()> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let result = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "lock acquisition failed because the operation would block",
+                    ));
+                }
+                std::thread::sleep(LEASE_POLL_INTERVAL);
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+        }
+    }
+}
+
 fn database_lease(
     path: &str,
     exclusive: bool,
@@ -707,16 +750,18 @@ fn database_lease(
             path: canonical.display().to_string(),
             reason: error.to_string(),
         })?;
-    let result = if exclusive {
-        file.try_lock()
+    let wait = if exclusive {
+        EXCLUSIVE_LEASE_WAIT
     } else {
-        file.try_lock_shared()
+        SHARED_LEASE_WAIT
     };
-    result.map_err(|error| DatabaseError::MaintenanceLease {
-        path: canonical.display().to_string(),
-        reason: format!(
-            "{error}; close existing database consumers or finish maintenance before retrying"
-        ),
+    try_lock_with_retry(&file, exclusive, wait).map_err(|error| {
+        DatabaseError::MaintenanceLease {
+            path: canonical.display().to_string(),
+            reason: format!(
+                "{error}; close existing database consumers or finish maintenance before retrying"
+            ),
+        }
     })?;
     if !exclusive {
         let canonical_path = canonical
@@ -1083,5 +1128,56 @@ mod tests {
     fn open_database_memory_path_bypasses_file_pool() {
         let db = open_database(":memory:", "test_passphrase").unwrap();
         drop(db);
+    }
+
+    #[test]
+    fn lease_retry_absorbs_a_transient_shared_holder() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let lock_path = dir.path().join("retry.maintenance-lock");
+        let holder = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open lock file");
+        holder.try_lock_shared().expect("take shared lease");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(holder);
+        });
+        let contender = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .expect("reopen lock file");
+        // Deadline exceeds the holder's remaining lease; the retry must absorb the race.
+        try_lock_with_retry(&contender, true, std::time::Duration::from_secs(5))
+            .expect("exclusive lease should succeed once the shared holder releases");
+        releaser.join().expect("releaser thread");
+    }
+
+    #[test]
+    fn lease_retry_gives_up_after_the_deadline() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let lock_path = dir.path().join("held.maintenance-lock");
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .expect("open lock file");
+        _held.try_lock_shared().expect("take shared lease");
+        let contender = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .expect("reopen lock file");
+        let started = std::time::Instant::now();
+        let error = try_lock_with_retry(&contender, true, std::time::Duration::from_millis(100))
+            .expect_err("a held shared lease must block the deadline");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
     }
 }
