@@ -333,7 +333,7 @@ zed-kask's `Cargo.toml` adds `kask/crates/*` + `kask/mcp-servers/*` as workspace
 
 ### 14.3 Documentation home (`kask/docs/`)
 
-All Kask documentation lives **inside zed-kask** under `kask/docs/`. Completed plans and superseded snapshots are folded into active documents or deleted (`git rm`), leaving `plans/` only for active or operator-retained `Proposed` work. `DOCUMENTATION_STANDARDS.md` §3 caps `kask/docs/` at fewer than 85 files with a working target of 75 files:
+All Kask documentation lives **inside zed-kask** under `kask/docs/`. Completed plans and superseded snapshots are folded into active documents or deleted (`git rm`), leaving `plans/` only for active or operator-retained `Proposed` work. `DOCUMENTATION_STANDARDS.md` §3 caps `kask/docs/` at fewer than 80 files with a working target of 70 files:
 
 - `kask/docs/architecture/` — this plan (`zed-host-architecture-plan.md`), the memory system ([`memory-system-specification.md`](memory-system-specification.md)), standardized artifact storage, the agent system prompt catalogue, principles, ADRs.
 - `kask/docs/reference/` — reference documentation (MCP servers incl. the forecasting stack, settings, regulation spans, skills).
