@@ -234,6 +234,96 @@ fn task_info(t: &Task) -> TaskInfo {
     }
 }
 
+/// Replace assessor-fetched artifact bytes with a marker that keeps the
+/// digest and size but drops the content — artifact bytes are fetched for
+/// the blinded assessor and are never re-served to ordinary callers.
+/// Returns the number of elided artifacts.
+fn elide_artifact_content(value: &mut serde_json::Value) -> usize {
+    let mut elided = 0;
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("status").and_then(serde_json::Value::as_str) == Some("fetched")
+                && let Some(serde_json::Value::String(content)) = map.get("content")
+            {
+                let bytes = content.len();
+                map.insert(
+                    "content".to_string(),
+                    serde_json::Value::String(format!(
+                        "[elided: {bytes} bytes fetched by the assessor; sha256 and byte_count preserved]"
+                    )),
+                );
+                elided += 1;
+            }
+            for (_, value) in map.iter_mut() {
+                elided += elide_artifact_content(value);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                elided += elide_artifact_content(item);
+            }
+        }
+        _ => {}
+    }
+    elided
+}
+
+fn latest_assessment_status(goal: &Goal) -> &'static str {
+    match goal.assessments.last() {
+        None => "none",
+        Some(attempt) => match &attempt.result {
+            None => "pending",
+            Some(Ok(_)) => "ok",
+            Some(Err(_)) => "error",
+        },
+    }
+}
+
+const COMPACT_GOAL_TEXT_CHARS: usize = 240;
+
+fn compact_goal(goal: &Goal) -> CompactGoalInfo {
+    let (state, closure, outcome) = match &goal.closure {
+        None => ("open".to_string(), None, None),
+        Some(closure) => {
+            let choice = serde_json::to_value(closure.input.choice)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string));
+            let outcome = closure
+                .input
+                .choice
+                .outcome()
+                .map(|achieved| if achieved { "achieved" } else { "not_achieved" }.to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            ("closed".to_string(), choice, Some(outcome))
+        }
+    };
+    let text: String = goal
+        .goal_text
+        .chars()
+        .take(COMPACT_GOAL_TEXT_CHARS)
+        .collect();
+    CompactGoalInfo {
+        goal_id: goal.id.to_string(),
+        goal_text: text,
+        text_truncated: goal.goal_text.chars().count() > COMPACT_GOAL_TEXT_CHARS,
+        criteria_count: goal.criteria.len(),
+        state,
+        closure,
+        outcome,
+        assessments: goal.assessments.len(),
+        latest_assessment: latest_assessment_status(goal).to_string(),
+        human_corrections: goal.human_corrections.len(),
+        forecast_status: serde_json::to_value(&goal.forecast_status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "unknown".to_string()),
+        task_id: goal.task_id.map(|t| t.to_string()),
+        supersedes: goal.supersedes.map(|s| s.to_string()),
+        created_at: goal.created_at.to_rfc3339(),
+        updated_at: goal.updated_at.to_rfc3339(),
+    }
+}
+
 /// The compact listing view's Done cap (P2) — "an old board has thousands
 /// of done tasks" (the kanzo pattern): agent-facing compact reads keep the
 /// newest [`COMPACT_DONE_CAP`] done tasks and disclose the hidden count.
@@ -547,12 +637,16 @@ impl KanbanServer {
     }
 
     /// Read the complete canonical specification and history, including archives.
+    /// Artifact bytes fetched for the assessor are elided unless `include_evidence` is set.
     #[tool(
-        description = "Get a caller-owned canonical goal: original criteria and specification digest, closure, human corrections, assessment attempts, forecast and scores."
+        description = "Get a caller-owned canonical goal: original criteria and specification digest, closure, human corrections, assessment attempts, forecast and scores. Artifact bytes fetched for the assessor are elided; pass include_evidence=true to receive them (bounded: 16 files / 64 KiB each / 256 KiB total)."
     )]
     pub async fn kanban_goal_get(
         &self,
-        Parameters(GoalGetRequest { goal_id }): Parameters<GoalGetRequest>,
+        Parameters(GoalGetRequest {
+            goal_id,
+            include_evidence,
+        }): Parameters<GoalGetRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "kanban_goal_get", async {
             let id = parse_goal_id(&goal_id)?;
@@ -561,20 +655,103 @@ impl KanbanServer {
                 .goal_get(id, self.webid)
                 .map_err(map_kanban_error)?
                 .ok_or_else(|| McpToolError::not_found(format!("goal {id} not found")))?;
-            serde_json::to_value(goal).map_err(|e| McpToolError::internal(e.to_string()))
+            let mut value =
+                serde_json::to_value(goal).map_err(|e| McpToolError::internal(e.to_string()))?;
+            if !include_evidence.unwrap_or(false) {
+                elide_artifact_content(&mut value);
+            }
+            Ok(value)
         })
         .await
     }
 
     #[tool(
-        description = "List caller-owned canonical goals with complete criteria and history. Closed goals remain visible. Invalid records or unsupported schemas return an error."
+        description = "List caller-owned canonical goals. Default view is compact: one small record per goal (id, truncated text, derived state, counts) — no artifact bytes, no criteria text. Pass view=full for the complete records with artifact bytes elided, status=open|closed to filter, and limit to cap the page (default 100; overflow disclosed in counts.not_shown). Closed goals remain visible. Invalid records or unsupported schemas return an error."
     )]
     pub async fn kanban_goal_list(
         &self,
-        Parameters(GoalListRequest {}): Parameters<GoalListRequest>,
+        Parameters(GoalListRequest {
+            view,
+            status,
+            limit,
+        }): Parameters<GoalListRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "kanban_goal_list", async {
-            respond(self.service.goal_list(&self.webid), |goals| goals)
+            let compact = match view.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("compact") => true,
+                Some("full") => false,
+                Some(other) => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "invalid view: {other} (expected {})",
+                        GOAL_VIEWS.join(" or ")
+                    )));
+                }
+            };
+            let status_filter = match status.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                None => None,
+                Some("open") => Some(false),
+                Some("closed") => Some(true),
+                Some(other) => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "invalid status: {other} (expected {})",
+                        GOAL_STATUSES.join(" or ")
+                    )));
+                }
+            };
+            const DEFAULT_GOAL_LIST_LIMIT: usize = 100;
+            let limit = limit
+                .map(|n| n.max(1) as usize)
+                .unwrap_or(DEFAULT_GOAL_LIST_LIMIT);
+
+            let goals = self
+                .service
+                .goal_list(&self.webid)
+                .map_err(map_kanban_error)?;
+            let mut filtered: Vec<crate::Goal> = match status_filter {
+                Some(true) => goals.into_iter().filter(|g| g.closure.is_some()).collect(),
+                Some(false) => goals.into_iter().filter(|g| g.closure.is_none()).collect(),
+                None => goals,
+            };
+            // Newest first, matching the task listing's order.
+            filtered.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+
+            let total = filtered.len();
+            let open = filtered.iter().filter(|g| g.closure.is_none()).count();
+            let closed = total - open;
+            let not_shown = total.saturating_sub(limit);
+            filtered.truncate(limit);
+            let counts = GoalListCounts {
+                total,
+                open,
+                closed,
+                returned: filtered.len(),
+                not_shown: (not_shown > 0).then_some(not_shown),
+            };
+
+            if compact {
+                Ok(serde_json::to_value(GoalListResponse {
+                    goals: Vec::new(),
+                    compact_goals: filtered.iter().map(compact_goal).collect(),
+                    counts,
+                })
+                .map_err(|e| McpToolError::internal(e.to_string()))?)
+            } else {
+                let rows: Vec<serde_json::Value> = filtered
+                    .into_iter()
+                    .map(|goal| {
+                        let mut value = serde_json::to_value(goal)
+                            .map_err(|e| McpToolError::internal(e.to_string()))?;
+                        elide_artifact_content(&mut value);
+                        Ok(value)
+                    })
+                    .collect::<Result<Vec<_>, McpToolError>>()?;
+                Ok(serde_json::to_value(GoalListResponse {
+                    goals: rows,
+                    compact_goals: Vec::new(),
+                    counts,
+                })
+                .map_err(|e| McpToolError::internal(e.to_string()))?)
+            }
         })
         .await
     }
@@ -716,7 +893,7 @@ impl KanbanServer {
     }
 
     #[tool(
-        description = "List tasks on a kanban board, optionally filtered by status. Set view=compact for token-frugal one-struct summaries: Done capped at 20 and operator-reserved tasks skipped, both disclosed by count. Any caller holding the board id may read; task changes are owner- or assignee-gated."
+        description = "List tasks on a kanban board, optionally filtered by status. Default view is compact (token-frugal one-line records; Done capped at 20, operator-reserved tasks skipped, both disclosed by count). Pass view=\"full\" for the complete TaskInfo objects — the panel's shape. Any caller holding the board id may read; task changes are owner- or assignee-gated."
     )]
     pub async fn kanban_task_list(
         &self,
@@ -729,14 +906,15 @@ impl KanbanServer {
         execute_tool(self, "kanban_task_list", async {
             let bid = parse_board_id(&board_id)?;
             // P2: closed view vocabulary — an unknown view name is a typed
-            // refusal, never a silent full listing.
+            // refusal, never a silent full listing. Compact is the default:
+            // the full record is one opt-in away.
             let compact = match view
                 .as_deref()
                 .map(|view| hkask_types::normalize_closed_vocab(view).to_lowercase())
                 .as_deref()
             {
-                None | Some("full") => false,
-                Some("compact") => true,
+                None | Some("compact") => true,
+                Some("full") => false,
                 Some(other) => {
                     return Err(McpToolError::invalid_argument(format!(
                         "invalid view: {other} (expected {})",
@@ -1503,7 +1681,7 @@ impl KanbanServer {
                         self.service
                             .store
                             .update_value_atomic::<(), hkask_storage::HMemError>(
-                                "kanban:board",
+                                &hkask_storage::EntityRef::from("kanban:board"),
                                 &board.id.to_string(),
                                 |_| Ok((Some(updated_value.clone()), ())),
                             )
@@ -1747,7 +1925,7 @@ impl KanbanServer {
                         .service
                         .store
                         .update_value_atomic::<(), hkask_storage::HMemError>(
-                            "kanban:task",
+                            &hkask_storage::EntityRef::from("kanban:task"),
                             &updated.id.to_string(),
                             |_| Ok((Some(val.clone()), ())),
                         )
@@ -2085,6 +2263,14 @@ fn closed_vocabulary_inputs_enumerate_their_values_in_the_live_schema() {
         statuses
     );
     assert_eq!(
+        enum_of("kanban_goal_list", &["properties", "view"]),
+        ["compact", "full"]
+    );
+    assert_eq!(
+        enum_of("kanban_goal_list", &["properties", "status"]),
+        ["open", "closed"]
+    );
+    assert_eq!(
         enum_of("kanban_task_list", &["properties", "view"]),
         ["full", "compact"]
     );
@@ -2271,4 +2457,127 @@ fn tool_descriptions_carry_no_retired_claims() {
     assert!(!spawn.contains("delegation_level") && !spawn.contains("memory_scope"));
     // The grant a spawn needs is named where the caller reads it (KK-22).
     assert!(spawn.contains("host/create_worktree_thread"));
+}
+// ── Goal list projections ─────────────────────────────────────────────────
+
+#[test]
+fn elide_artifact_content_redacts_only_fetched_bytes() {
+    let mut value = serde_json::json!({
+        "assessments": [{
+            "input": {
+                "artifacts": [
+                    {"evidence_id": "a", "observed_at": "t", "outcome": {"status": "fetched", "source": "/secret", "sha256": "abc", "byte_count": 5, "content": "abcde"}},
+                    {"evidence_id": "b", "observed_at": "t", "outcome": {"status": "unavailable", "source": "/missing", "reason": "gone", "observed_sha256": null, "bytes_read": 0}}
+                ]
+            }
+        }]
+    });
+    let elided = elide_artifact_content(&mut value);
+    assert_eq!(elided, 1);
+    let artifacts = &value["assessments"][0]["input"]["artifacts"];
+    let content = artifacts[0]["outcome"]["content"].as_str().expect("marker");
+    assert!(content.contains("[elided"), "content redacted: {content}");
+    assert_ne!(content, "abcde");
+    assert_eq!(artifacts[0]["outcome"]["sha256"], "abc");
+    assert_eq!(artifacts[0]["outcome"]["byte_count"], 5);
+    assert_eq!(artifacts[1]["outcome"]["status"], "unavailable");
+}
+
+#[cfg(test)]
+fn fixture_goal(goal_text: &str) -> hkask_kata_kanban::Goal {
+    let now = chrono::Utc::now().to_rfc3339();
+    serde_json::from_value(serde_json::json!({
+        "schema_version": 3,
+        "id": "00000000-0000-0000-0000-000000000001",
+        "goal_text": goal_text,
+        "criteria": [{ "description": "criterion one" }],
+        "criterion_ids": ["criterion-0"],
+        "task_id": null,
+        "source": { "interaction_id": "i", "session_id": "s", "source": "test" },
+        "supersedes": null,
+        "spec_digest": "ab".repeat(32),
+        "closure": null,
+        "human_corrections": [],
+        "assessments": [],
+        "forecast": null,
+        "forecast_status": "not_declared",
+        "scores": [],
+        "revision": 0,
+        "indexed_revision": 0,
+        "owner": "00000000-0000-0000-0000-000000000002",
+        "created_at": now.clone(),
+        "updated_at": now,
+    }))
+    .expect("fixture goal decodes")
+}
+
+#[test]
+fn compact_goal_truncates_long_text_and_reports_open_state() {
+    let long_text = "x".repeat(500);
+    let goal = fixture_goal(&long_text);
+    let compact = compact_goal(&goal);
+    assert_eq!(compact.goal_text.chars().count(), COMPACT_GOAL_TEXT_CHARS);
+    assert!(compact.text_truncated);
+    assert_eq!(compact.state, "open");
+    assert!(compact.closure.is_none());
+    assert!(compact.outcome.is_none());
+    assert_eq!(compact.criteria_count, 1);
+    assert_eq!(compact.assessments, 0);
+    assert_eq!(compact.latest_assessment, "none");
+    assert_eq!(compact.forecast_status, "not_declared");
+}
+
+#[test]
+fn compact_goal_reports_closed_outcome_and_assessment_state() {
+    let now = chrono::Utc::now();
+    let mut goal = fixture_goal("closed goal");
+    goal.closure = Some(hkask_kata_kanban::GoalClosure {
+        input: hkask_kata_kanban::NativeGoalClosure {
+            event_id: "e".into(),
+            expected_spec_digest: goal.spec_digest.clone(),
+            source: goal.source.clone(),
+            occurred_at: now,
+            choice: hkask_kata_kanban::HumanClosureChoice::AccomplishedAchieved,
+            evidence_manifest: vec![hkask_kata_kanban::GoalEvidence {
+                id: "file".into(),
+                source: "worker".into(),
+                locator: "/f".into(),
+                digest: "ab".into(),
+                reliability: "x".into(),
+                oracle: "y".into(),
+                limitation: "z".into(),
+            }],
+            artifact_access: None,
+        },
+        recorded_at: now,
+    });
+    goal.assessments.push(hkask_kata_kanban::AssessmentAttempt {
+        input: hkask_kata_kanban::GoalAssessmentInput {
+            goal_id: goal.id,
+            spec_digest: goal.spec_digest.clone(),
+            goal_text: goal.goal_text.clone(),
+            criteria: vec![hkask_kata_kanban::AssessmentCriterion {
+                id: "criterion-0".into(),
+                description: "c".into(),
+            }],
+            evidence_manifest: vec![],
+            artifacts: Vec::new(),
+        },
+        started_at: now,
+        result: Some(Ok(hkask_kata_kanban::AssessmentResult {
+            findings: vec![hkask_kata_kanban::CriterionFinding {
+                criterion_id: "criterion-0".into(),
+                status: hkask_kata_kanban::CriterionEvidenceStatus::Supported,
+                evidence_ids: vec!["file".into()],
+                note: "ok".into(),
+            }],
+            limitations: vec![],
+        })),
+    });
+    let compact = compact_goal(&goal);
+    assert_eq!(compact.state, "closed");
+    assert_eq!(compact.closure.as_deref(), Some("accomplished_achieved"));
+    assert_eq!(compact.outcome.as_deref(), Some("achieved"));
+    assert_eq!(compact.assessments, 1);
+    assert_eq!(compact.latest_assessment, "ok");
 }

@@ -224,10 +224,103 @@ pub(crate) struct GoalJudgeResponse {
 #[serde(deny_unknown_fields)]
 pub struct GoalGetRequest {
     pub goal_id: String,
+    /// Return the fetched artifact bytes recorded inside assessment
+    /// attempts (`artifacts[].content`). Default false — the bytes the
+    /// blinded assessor fetched are not re-served to ordinary callers;
+    /// digest and byte count remain visible either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_evidence: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct GoalListRequest {}
+#[serde(deny_unknown_fields)]
+pub struct GoalListRequest {
+    /// Response view: "compact" (the default) returns one small record per
+    /// goal — id, truncated text, derived state, counts — never artifact
+    /// bytes or criteria text. "full" returns the complete canonical
+    /// records with artifact bytes elided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "goal_view_schema")]
+    pub view: Option<String>,
+    /// Optional filter on derived state: "open" (no closure recorded) or
+    /// "closed". Unset returns both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(schema_with = "goal_status_schema")]
+    pub status: Option<String>,
+    /// Maximum goals to return (default 100). Overflow is disclosed in
+    /// `counts.not_shown`, never silently dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// The closed goal-state filter vocabulary.
+pub(crate) const GOAL_STATUSES: [&str; 2] = ["open", "closed"];
+/// The closed goal-view vocabulary.
+pub(crate) const GOAL_VIEWS: [&str; 2] = ["compact", "full"];
+
+fn goal_view_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    json_schema!({"anyOf": [{"type": "string", "enum": GOAL_VIEWS}, {"type": "null"}]})
+}
+
+fn goal_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    json_schema!({"anyOf": [{"type": "string", "enum": GOAL_STATUSES}, {"type": "null"}]})
+}
+
+/// One goal in the compact listing view — enough to decide whether to open
+/// the full record, nothing more. Artifact bytes and criteria text are not
+/// present by construction.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CompactGoalInfo {
+    pub goal_id: String,
+    /// Objective, truncated to 240 chars (`text_truncated` marks truncation).
+    pub goal_text: String,
+    pub text_truncated: bool,
+    pub criteria_count: usize,
+    /// `open` (no closure recorded) or `closed`.
+    pub state: String,
+    /// Closure choice when closed (e.g. `accomplished_achieved`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure: Option<String>,
+    /// Human outcome when closed: `achieved` | `not_achieved` | `unknown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    pub assessments: usize,
+    /// `none` | `pending` | `ok` | `error` — the latest attempt's status.
+    pub latest_assessment: String,
+    pub human_corrections: usize,
+    pub forecast_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GoalListCounts {
+    /// Goals matching the filter, before the limit is applied.
+    pub total: usize,
+    pub open: usize,
+    pub closed: usize,
+    /// Goals actually present in this response (after the limit).
+    pub returned: usize,
+    /// Goals dropped by the limit. Disclosed, never silent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_shown: Option<usize>,
+}
+
+/// Listing envelope. `goals` carries the full records with artifact bytes
+/// elided (only when `view="full"`); `compact_goals` carries the summary
+/// rows (only when `view="compact"`, the default).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GoalListResponse {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goals: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compact_goals: Vec<CompactGoalInfo>,
+    pub counts: GoalListCounts,
+}
 
 // ── Task tools ─────────────────────────────────────────────────────────────
 

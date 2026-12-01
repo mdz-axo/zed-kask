@@ -227,7 +227,7 @@ async fn compact_view_caps_done_skips_reserved_and_discloses() {
         .kanban_task_list(Parameters(TaskListRequest {
             board_id: board_id.clone(),
             status: None,
-            view: None,
+            view: Some("full".into()),
         }))
         .await
         .expect("full list ok");
@@ -478,7 +478,7 @@ async fn closed_sets_name_their_values_and_task_fields_read_back() {
 
     let full = parse(
         &server
-            .kanban_task_list(Parameters(list(None)))
+            .kanban_task_list(Parameters(list(Some("full"))))
             .await
             .expect("full list ok"),
     );

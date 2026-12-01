@@ -109,7 +109,7 @@ async fn task_count(server: &KanbanServer, board_id: &str) -> usize {
         .kanban_task_list(Parameters(TaskListRequest {
             board_id: board_id.to_string(),
             status: None,
-            view: None,
+            view: Some("full".into()),
         }))
         .await
         .expect("tool ok");
@@ -237,7 +237,7 @@ async fn imported_custom_columns_use_configured_statuses_and_replay_one_board() 
         .kanban_task_list(Parameters(TaskListRequest {
             board_id,
             status: None,
-            view: None,
+            view: Some("full".into()),
         }))
         .await
         .expect("imported task list succeeds");
@@ -287,13 +287,13 @@ async fn failed_import_rolls_back_before_same_key_retry() {
     let raw_store = HMemStore::from_driver(driver.clone()).expect("raw h_mem store");
     assert!(
         raw_store
-            .query_by_entity("kanban:board")
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:board"))
             .expect("board rows")
             .is_empty()
     );
     assert!(
         raw_store
-            .query_by_entity("kanban:task")
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))
             .expect("task rows")
             .is_empty()
     );
@@ -332,14 +332,14 @@ async fn failed_import_rolls_back_before_same_key_retry() {
     assert_eq!(task_count(&server, board_id).await, 1);
     assert_eq!(
         raw_store
-            .query_by_entity("kanban:board")
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:board"))
             .expect("board rows")
             .len(),
         1
     );
     assert_eq!(
         raw_store
-            .query_by_entity("kanban:task")
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))
             .expect("task rows")
             .len(),
         1
@@ -596,7 +596,7 @@ async fn task_list_exposes_description_for_edit_prefill() {
             .kanban_task_list(Parameters(TaskListRequest {
                 board_id: board_id.to_string(),
                 status: None,
-                view: None,
+                view: Some("full".into()),
             }))
             .await
             .expect("list tasks"),
@@ -814,12 +814,17 @@ async fn durable_protection_carries_no_degradation_label() {
 
 async fn listed_goal_ids(server: &KanbanServer) -> Vec<String> {
     let out = server
-        .kanban_goal_list(Parameters(GoalListRequest {}))
+        .kanban_goal_list(Parameters(GoalListRequest {
+            view: Some("full".into()),
+            status: None,
+            limit: None,
+        }))
         .await
         .expect("tool ok");
     let listed = parse(&out);
     listed
-        .as_array()
+        .get("goals")
+        .and_then(|g| g.as_array())
         .expect("goals array")
         .iter()
         .filter_map(|g| g["id"].as_str().map(str::to_string))
@@ -886,6 +891,7 @@ async fn goal_replay_across_handles_preserves_the_live_goal() {
     let full = process_b
         .kanban_goal_get(Parameters(GoalGetRequest {
             goal_id: first_id.clone(),
+            include_evidence: None,
         }))
         .await
         .expect("full goal");
@@ -1404,7 +1410,11 @@ async fn goal_listing_surfaces_invalid_current_records_as_tool_errors() {
         ))
         .expect("invalid current fixture");
     let error = server
-        .kanban_goal_list(Parameters(GoalListRequest {}))
+        .kanban_goal_list(Parameters(GoalListRequest {
+            view: Some("full".into()),
+            status: None,
+            limit: None,
+        }))
         .await
         .expect_err("invalid current record fails the tool call");
     assert!(error.to_string().contains("goal decode"));
@@ -1425,34 +1435,55 @@ async fn goal_listing_returns_current_goals_or_errors_without_cross_owner_disclo
     let foreign_supported = create_goal(&foreign, "Foreign supported", None).await;
     let ordinary = parse(
         &server
-            .kanban_goal_list(Parameters(GoalListRequest {}))
+            .kanban_goal_list(Parameters(GoalListRequest {
+                view: Some("full".into()),
+                status: None,
+                limit: None,
+            }))
             .await
             .expect("ordinary listing"),
     );
-    assert_eq!(ordinary.as_array().expect("goals array").len(), 1);
-    assert_eq!(ordinary[0]["id"], supported["id"]);
+    let ordinary_goals = ordinary
+        .get("goals")
+        .and_then(|g| g.as_array())
+        .expect("goals array");
+    assert_eq!(ordinary_goals.len(), 1);
+    assert_eq!(ordinary_goals[0]["id"], supported["id"]);
     let store = HMemStore::from_driver(driver.clone()).expect("store");
     let unsupported_id = hkask_types::GoalID::new().to_string();
     let raw = serde_json::json!({"schema_version":2,"id":unsupported_id});
     let row = hkask_storage::HMem::new("kanban:goal", &unsupported_id, raw, owner);
     store.insert(&row).expect("unsupported fixture");
     let error = server
-        .kanban_goal_list(Parameters(GoalListRequest {}))
+        .kanban_goal_list(Parameters(GoalListRequest {
+            view: Some("full".into()),
+            status: None,
+            limit: None,
+        }))
         .await
         .expect_err("unsupported schema fails the listing");
     assert!(error.to_string().contains("expected version 3"));
     let isolated = parse(
         &foreign
-            .kanban_goal_list(Parameters(GoalListRequest {}))
+            .kanban_goal_list(Parameters(GoalListRequest {
+                view: Some("full".into()),
+                status: None,
+                limit: None,
+            }))
             .await
             .expect("foreign listing"),
     );
-    assert_eq!(isolated.as_array().expect("isolated goals").len(), 1);
-    assert_eq!(isolated[0]["id"], foreign_supported["id"]);
+    let isolated_goals = isolated
+        .get("goals")
+        .and_then(|g| g.as_array())
+        .expect("isolated goals");
+    assert_eq!(isolated_goals.len(), 1);
+    assert_eq!(isolated_goals[0]["id"], foreign_supported["id"]);
     assert!(
         server
             .kanban_goal_get(Parameters(GoalGetRequest {
-                goal_id: unsupported_id.clone()
+                goal_id: unsupported_id.clone(),
+                include_evidence: None,
             }))
             .await
             .expect_err("direct unsupported read still rejects")
@@ -1462,6 +1493,7 @@ async fn goal_listing_returns_current_goals_or_errors_without_cross_owner_disclo
     let denied = foreign
         .kanban_goal_get(Parameters(GoalGetRequest {
             goal_id: unsupported_id,
+            include_evidence: None,
         }))
         .await
         .expect_err("foreign direct read is unauthorized");
@@ -1593,4 +1625,86 @@ async fn an_ungranted_spawn_is_permission_denied_naming_the_grant() {
             .expect("comments ok"),
     );
     assert_eq!(comments["total_count"], 0, "{comments}");
+}
+
+#[tokio::test]
+async fn goal_list_defaults_to_compact_view_and_full_view_carries_no_artifact_bytes() {
+    let server = make_server();
+    let created = create_goal(&server, "compact-listing probe", None).await;
+    let goal_id = created["id"].as_str().expect("goal id").to_string();
+
+    // Default call: compact view, envelope shape, counts disclosed.
+    let default_out = parse(
+        &server
+            .kanban_goal_list(Parameters(GoalListRequest {
+                view: None,
+                status: None,
+                limit: None,
+            }))
+            .await
+            .expect("compact list ok"),
+    );
+    assert!(
+        default_out.get("goals").is_none(),
+        "compact view must not carry full records: {default_out}"
+    );
+    let compact = default_out["compact_goals"]
+        .as_array()
+        .expect("compact_goals array");
+    assert_eq!(compact.len(), 1);
+    let entry = &compact[0];
+    assert_eq!(entry["goal_id"], goal_id);
+    assert_eq!(entry["state"], "open");
+    assert!(
+        entry.get("closure").is_none(),
+        "open goal carries no closure"
+    );
+    assert_eq!(default_out["counts"]["total"], 1);
+    assert_eq!(default_out["counts"]["open"], 1);
+    assert_eq!(default_out["counts"]["closed"], 0);
+    assert_eq!(default_out["counts"]["not_shown"], serde_json::Value::Null);
+
+    // Filter by state: no closed goals yet.
+    let closed_only = parse(
+        &server
+            .kanban_goal_list(Parameters(GoalListRequest {
+                view: None,
+                status: Some("closed".into()),
+                limit: None,
+            }))
+            .await
+            .expect("closed filter ok"),
+    );
+    assert_eq!(closed_only["counts"]["total"], 0);
+
+    // Invalid status is a typed refusal, not a silent empty list.
+    let bogus = server
+        .kanban_goal_list(Parameters(GoalListRequest {
+            view: None,
+            status: Some("bogus".into()),
+            limit: None,
+        }))
+        .await;
+    assert!(bogus.is_err(), "invalid status must be refused");
+
+    // Full view: canonical record present, artifact bytes absent (nothing
+    // fetched yet at this stage, but the elision marker class is absent too —
+    // the assessment artifacts only ever appear here post-assessment).
+    let full = parse(
+        &server
+            .kanban_goal_list(Parameters(GoalListRequest {
+                view: Some("full".into()),
+                status: None,
+                limit: None,
+            }))
+            .await
+            .expect("full list ok"),
+    );
+    let full_goals = full["goals"].as_array().expect("full goals array");
+    assert_eq!(full_goals.len(), 1);
+    assert_eq!(full_goals[0]["id"], goal_id);
+    assert!(
+        full_goals[0].get("artifact_content_marker").is_none(),
+        "no elision markers expected when no artifacts exist"
+    );
 }

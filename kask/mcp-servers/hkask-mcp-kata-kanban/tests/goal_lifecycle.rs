@@ -442,7 +442,7 @@ fn unsupported_schema_is_rejected_by_get_list_and_host_scan() {
     let id = hkask_types::GoalID::new();
     f.store()
         .insert(&HMem::new(
-            "kanban:goal",
+            &hkask_storage::EntityRef::from("kanban:goal"),
             &id.to_string(),
             serde_json::json!({"schema_version":2,"id":id}),
             f.owner,
@@ -723,7 +723,7 @@ fn an_accepted_judge_call_leaves_the_stored_goal_unchanged() {
     let goal = f.service.goal_create(declaration(), f.owner).expect("goal");
     let stored = |f: &Fixture| {
         f.store()
-            .query_by_entity("kanban:goal")
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:goal"))
             .expect("goal rows")
             .into_iter()
             .map(|row| row.value)
@@ -834,7 +834,7 @@ fn criteria_store_only_their_description_and_older_rows_still_read() {
     let store = f.store();
     let row = |store: &HMemStore| {
         store
-            .query_by_entity_attribute("kanban:goal", &goal.id.to_string())
+            .query_by_entity_attribute(&hkask_storage::EntityRef::from("kanban:goal"), &goal.id.to_string())
             .expect("goal row")
             .into_iter()
             .next()
@@ -855,7 +855,7 @@ fn criteria_store_only_their_description_and_older_rows_still_read() {
     }
     store
         .update_value_atomic::<_, hkask_storage::HMemError>(
-            "kanban:goal",
+            &hkask_storage::EntityRef::from("kanban:goal"),
             &goal.id.to_string(),
             |_| Ok((Some(older), ())),
         )
@@ -899,7 +899,7 @@ fn retired_verdict_fields_fail_decode_and_leave_stored_bytes_unchanged() {
         listed.to_string().contains("goal decode"),
         "{field}: {listed}"
     );
-    let rows = store.query_by_entity("kanban:goal").expect("goal rows");
+    let rows = store.query_by_entity(&hkask_storage::EntityRef::from("kanban:goal")).expect("goal rows");
     let row = rows
         .iter()
         .find(|row| row.attribute == key)

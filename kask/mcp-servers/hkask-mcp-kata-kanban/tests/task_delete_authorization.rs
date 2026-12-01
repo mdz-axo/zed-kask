@@ -147,7 +147,7 @@ async fn board_delete_by_non_owner_is_permission_denied_and_owner_cascades_tasks
         TaskListRequest {
             board_id: board_id.clone(),
             status: None,
-            view: None,
+            view: Some("full".into()),
         }
     );
     assert_eq!(
@@ -173,7 +173,7 @@ async fn board_delete_by_non_owner_is_permission_denied_and_owner_cascades_tasks
         .kanban_task_list(Parameters(TaskListRequest {
             board_id,
             status: None,
-            view: None,
+            view: Some("full".into()),
         }))
         .await;
     assert!(

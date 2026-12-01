@@ -203,7 +203,7 @@ impl KanbanPanel {
         self.error = None;
         cx.notify();
 
-        let args = json!({ "board_id": board_id });
+        let args = json!({ "board_id": board_id, "view": "full" });
         let task = invoker.invoke_tool(KANBAN_SERVER, TASK_LIST_TOOL, args);
         cx.spawn(async move |this, cx| match task.await {
             Ok(output) => {

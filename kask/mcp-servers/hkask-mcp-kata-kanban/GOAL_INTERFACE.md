@@ -59,8 +59,20 @@ place, with rows written either way reading under both builds
 (`criteria_store_only_their_description_and_older_rows_still_read`).
 
 The canonical `kanban:goal` row is keyed by the goal ID. Only schema version **3**
-is accepted. `goal_list(owner)` returns `Vec<Goal>`; the MCP list returns that
-array, including closed goals. Caller ownership is checked before decoding.
+is accepted. `goal_list(owner)` returns `Vec<Goal>`. The MCP route exposes two
+projections of it (2026-11-30 tightening): **`compact` (the default)** —
+one small record per goal (id, text truncated to 240 chars, criteria count,
+derived `state`/`closure`/`outcome`, assessment and correction counts,
+`forecast_status`, timestamps) under a `counts` envelope with `open`/`closed`/
+`total`/`not_shown` — and **`full`** — the complete records, *with assessor
+artifact bytes elided* (`content` replaced by an `[elided: N bytes ...]`
+marker that keeps `sha256` and `byte_count`). `kanban_goal_get` returns the
+full record with artifact bytes elided by default; `include_evidence: true`
+returns them (still bounded by the 16-file / 64 KiB / 256 KiB consent
+capture). Artifact bytes never cross the MCP boundary in a list response, in
+either view. Optional `status: open|closed` filters; `limit` (default 100)
+caps the page with overflow disclosed as `counts.not_shown`. Closed goals
+remain visible. Caller ownership is checked before decoding.
 Unsupported versions, malformed current records, key/owner mismatches and duplicate
 canonical identities fail visibly rather than being silently omitted. Query failures
 remain errors. There is no rejected-row map, rejection cache, historical-key

@@ -126,7 +126,7 @@ async fn export_import_round_trips_done_requires_verification_and_enforces_done_
             .kanban_task_list(Parameters(TaskListRequest {
                 board_id: imported_board_id,
                 status: None,
-                view: None,
+                view: Some("full".into()),
             }))
             .await
             .expect("task_list"),

@@ -104,7 +104,10 @@ impl BoardAlertEscalationSink {
     async fn list_board_tasks(&self) -> Result<Vec<Value>, String> {
         let board_id = self.board_id().await?;
         let listed = match self
-            .call("kanban_task_list", json!({ "board_id": board_id }))
+            .call(
+                "kanban_task_list",
+                json!({ "board_id": board_id, "view": "full" }),
+            )
             .await
         {
             Ok(listed) => listed,

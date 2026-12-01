@@ -73,7 +73,7 @@ async fn one_full_scan_drains_supported_owners() {
     // Prove the counter observes the real store operation before trusting its reading.
     counter.scans.store(0, Ordering::SeqCst);
     host.ledger
-        .query_by_entity("kanban:goal")
+        .query_by_entity(&hkask_storage::EntityRef::from("kanban:goal"))
         .expect("positive control");
     assert_eq!(counter.scans.load(Ordering::SeqCst), 1);
     counter.scans.store(0, Ordering::SeqCst);

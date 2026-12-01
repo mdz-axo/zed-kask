@@ -525,7 +525,7 @@ impl ScenariosPanel {
                 .invoke_tool(
                     KANBAN_SERVER_NAME,
                     KANBAN_TASK_LIST_TOOL,
-                    serde_json::json!({ "board_id": board_id }),
+                    serde_json::json!({ "board_id": board_id, "view": "full" }),
                 )
                 .await;
             let _ = this.update(cx, |panel, cx| {

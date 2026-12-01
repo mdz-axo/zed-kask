@@ -63,8 +63,8 @@ are distinct from worker progress and independent criterion assessment.
 |------|-------------|
 | `kanban_goal_create` | Declare 1–4 explicit criteria and their source; optionally freeze a prospective forecast |
 | `kanban_goal_judge` | Check a worker verdict against the frozen criteria (exact criterion coverage; done requires every criterion passed). The verdict is validated, not stored: the goal, its revision and its recall record are unchanged (read-only) |
-| `kanban_goal_get` | Get the complete caller-owned specification and lifecycle history |
-| `kanban_goal_list` | Return an array of complete caller-owned current-schema goals, including closed records; invalid current records fail visibly |
+| `kanban_goal_get` | Complete caller-owned specification and lifecycle history (assessor artifact bytes elided unless `include_evidence: true`) |
+| `kanban_goal_list` | Compact rows by default (id, truncated text, derived state, counts envelope); `view="full"` for full records with artifact bytes elided; `status=open\|closed` filter; `limit` (default 100, overflow disclosed) |
 
 Human closure and corrections are **native-only**; worker actor strings never
 grant human authority. The service owns assessment claim/expiry/conditional

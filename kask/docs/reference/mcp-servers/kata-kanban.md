@@ -135,6 +135,13 @@ explicit one-time reset, not runtime migration or archival compatibility. No res
 execution is claimed here.
 Scheduling remains gated by `curator.always_on`; missing capabilities and failed
 work remain visible and retryable. Canonical history is never deleted by indexing.
+The MCP `kanban_goal_list` route projects that `Vec<Goal>` into two views —
+`compact` (default: one small record per goal under a `counts` envelope, no
+criteria text, no artifact bytes) and `full` (the complete records with
+assessor artifact bytes elided to a digest/size marker) — filterable by
+`status=open|closed` and capped by `limit` (default 100, overflow disclosed
+as `counts.not_shown`); `kanban_goal_get` elides artifact bytes by default
+(`include_evidence: true` re-serves them within the consent bounds).
 
 ## Testing standard
 
