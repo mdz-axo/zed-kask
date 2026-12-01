@@ -1,6 +1,6 @@
 ---
 name: logic
-description: "Multi-modal formal reasoning: route the problem to deductive, inferential, description-logic or categorical mode; gate outputs with lisp_eval; delegate proofs to lean-prover and falsification to falsifiability. Refuses pattern-dynamics; see skill body."
+description: "Multi-modal formal reasoning: route the problem to deductive, inferential, description-logic or categorical mode; gate outputs with lisp_eval; delegate proofs to lean-prover and falsification to falsifiability. Refuses structural diagnosis; use the `patterns` skill for that."
 audience: user
 ---
 
@@ -71,9 +71,9 @@ below exist to make those category errors mechanically visible.
   it does not prove)
 - **Framing a study / PICO question** → `hypothesis-framer`
 - **Structural/dynamical diagnosis** (Mandelbrot boundaries, Toner–Tu
-  consensus, Wilson RG flow): **refused** — pattern-dynamics is deferred
-  to its own skill (operator decision 2026-11-30, Decision 4). LOG-1
-  rejects the `structural_diagnostic` label.
+  consensus, Wilson RG flow): **refused** here — route to the `patterns`
+  skill (built 2026-12-01, operator decisions 2026-11-30 Decision 4 and
+  2026-12-01). LOG-1 rejects the `structural_diagnostic` label.
 - **OUGHT claims** — value judgments need `pragmatic-semantics` first
 - **Workflow routing of a whole task** → `region-routing`
 
@@ -480,10 +480,10 @@ Copyable `render_template` context blocks (field names and types verified agains
   `splr`) and git-only/unreleased crates (e.g. `whelk-rs`) require an
   explicit per-crate operator exception; stale crates (e.g. `varisat`)
   need a recorded maturity note. (operator decision, 2026-11-30)
-- **Pattern-dynamics is refused.** `structural_diagnostic` is not a valid
-  mode; LOG-1 rejects it. The Mandelbrot/Toner–Tu/Wilson material is
-  deferred to a separate `pattern-dynamics` skill (operator decision
-  2026-11-30), not to be approximated here.
+- **Structural diagnosis is refused.** `structural_diagnostic` is not a valid
+  mode; LOG-1 rejects it. The Mandelbrot/Toner–Tu/Wilson material lives in the
+  `patterns` skill (built 2026-12-01; operator decisions 2026-11-30/2026-12-01),
+  not to be approximated here.
 - **zk-ref-open: external citations only.** This skill cites verification
   references externally; none are ingested into the corpus. Any ingestion
   routes through `zk-ref-open-sync` and the operator's D10 licensing gate
