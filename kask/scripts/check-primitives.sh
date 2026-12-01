@@ -7,6 +7,7 @@
 #                       per-check timeout (PRIMITIVES_CHECK_TIMEOUT_SECS, default 900).
 #                       ci_enforced entries are skipped (the named workflow runs them).
 #                       Opt-in only: the default invocation validates inventory only.
+#   --max-gaps N        override PRIMITIVES_MAX_GAPS (default 4)
 #   --primitives PATH   override the primitives registry (default: kask/registry/primitives.yaml)
 #   --composition PATH  override the composition registry (default: kask/registry/composition.yaml)
 #
@@ -22,6 +23,7 @@ RUN_CHECKS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --run-checks) RUN_CHECKS=1 ;;
+    --max-gaps) MAX_GAPS="$2"; shift ;;
     --primitives) PRIMITIVES="$2"; shift ;;
     --composition) COMPOSITION="$2"; shift ;;
     *) PRIMITIVES="$1" ;; # back-compat: positional arg = primitives path
