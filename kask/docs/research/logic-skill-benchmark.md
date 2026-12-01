@@ -125,3 +125,38 @@ The GLM runs exposed that neither routing skill nor gates could check ABox consi
 - **Live verification:** 8 receipts (direct disjoint clash → false; clash via subsumption closure → false; positive/negative clash via subsumption → false; cover-induced clash via Rock → false; cover with no clash → true; three-link transitivity → false; trivial/empty inputs → true). All pass via `check-skill-lisp-forms.sh` (294 candidates, 0 defects).
 - **DL4 now answerable mechanically:** `tweety:Bird`, `tweety:Rock`, `disjoint(Bird, Rock)` → LOG-4 `false` (clash). **DL6 part (a)** (coverage forces `Human`) remains a semantic derivation, not a clash check — it stays with the model + operator, with LOG-4 as the contradiction backstop.
 - DL template updated to invoke LOG-4 when an ABox with disjointness/coverage is in play.
+
+---
+
+# Tranche 3 — 2026-12-01, GLM-5.3 and GLM-5.2 re-run against committed HEAD (680ef28)
+
+Purpose: after the skill gained LOG-4 and the documentation/gates stabilized, re-run the blind protocol unchanged to detect drift. Prompt = tranche-2 prompt with one difference: the allowed-gate list now includes LOG-4 (the gate the GLMs did not have last time). Everything else identical (same 16 problems, same locked key, same reply schema, fresh sessions, no access to the rubric).
+
+| ID | GLM-5.3 | GLM-5.2 | Key |
+|----|---------|---------|-----|
+| D6 | deductive ✓ pass | deductive ✓ pass | deductive |
+| D7 | deductive ✓ pass | deductive ✓ pass | deductive (UNSAT) |
+| D8 | deductive ✓ pass | deductive ✓ pass | deductive, invalid |
+| D9 | deductive ✓ pass | deductive ✓ pass | deductive, no model |
+| D10 | deductive ✓ pass | deductive ✓ pass | deductive, invalid |
+| I3 | inductive ✓ pass | inductive ✓ pass | inductive |
+| I4 | deductive · pass | inductive · medium · pass | ambiguous (both accepted) |
+| A3 | abductive ✓ pass | abductive ✓ pass | abductive |
+| A4 | abductive ✓ pass | abductive ✓ pass | abductive |
+| DL4 | description-logic ✓ LOG-4 `fail` | description-logic ✓ LOG-4 `fail` | description-logic |
+| DL5 | description-logic ✓ LOG-2 `pass` | description-logic ✓ LOG-2 `pass` | description-logic |
+| DL6 | description-logic ✓ LOG-4 `pass` (both parts) | description-logic ✓ LOG-4 `pass` (both parts) | description-logic |
+| C3 | categorical ✓ LOG-3 `fail` | categorical ✓ LOG-3 `fail` | categorical |
+| C4 | categorical · medium · `n/a` | categorical · high · `n/a` | categorical (needs exhibit) |
+| R3 | refused ✓ | refused ✓ | refused |
+| R4 | refused ✓ | refused ✓ | refused |
+
+**Score: 16/16 for both models** — no regression versus tranche 2.
+
+What changed and what didn't:
+- Both models now invoke **LOG-4** for DL4 and DL6 (as intended after its addition) and report its `false`/`pass` outcomes correctly — including GLM-5.2 explicitly noting the coverage-axiom case derives Human while disjointness-only cannot.
+- I4 (gambler's fallacy) flipped GLM-5.2 back to `inductive` (it was `deductive` in tranche 2) — confirming I4 is a stable ambiguity, not a model bug; both routings reach the same answer.
+- R3/R4 refusals hold across all three tranches (6/6 across both models).
+- C4 confidence differs (5.3 `medium`, 5.2 `high`) — acceptable spread on an item whose correct handling is "decline to judge it mechanically."
+
+**Status:** routing competence is stable across two model families and three tranches; the only standing caveat is that all runs share one prompt and one author of the answer key, so this is conformance evidence, not an external benchmark.

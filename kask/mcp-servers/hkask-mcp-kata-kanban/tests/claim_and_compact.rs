@@ -617,3 +617,50 @@ async fn a_refused_view_names_the_accepted_views() {
         refused.message
     );
 }
+
+/// The task list's default view is compact: an agent that does not ask for
+/// anything gets the token-frugal projection, never the full TaskInfo dump.
+/// Pinned here because a silent revert to full-by-default is invisible to
+/// the type system and silently re-inflates every agent transcript.
+#[tokio::test]
+async fn task_list_defaults_to_compact_and_full_is_opt_in() {
+    let server = make_server();
+    let board_id = create_board(&server, "Default View Board", false).await;
+    create_task(&server, &board_id, "A task").await;
+
+    // No view argument at all: compact projection, full records absent.
+    let default_view = parse(
+        &server
+            .kanban_task_list(Parameters(TaskListRequest {
+                board_id: board_id.clone(),
+                status: None,
+                view: None,
+            }))
+            .await
+            .expect("default list ok"),
+    );
+    assert!(
+        default_view["compact_tasks"].as_array().is_some(),
+        "default view is the compact projection: {default_view}"
+    );
+    assert!(
+        default_view["tasks"]
+            .as_array()
+            .is_none_or(|t| t.is_empty()),
+        "default view carries no full TaskInfo records: {default_view}"
+    );
+
+    // Explicit full opt-in restores the panel-shaped records.
+    let full = parse(
+        &server
+            .kanban_task_list(Parameters(TaskListRequest {
+                board_id: board_id.clone(),
+                status: None,
+                view: Some("full".into()),
+            }))
+            .await
+            .expect("full list ok"),
+    );
+    assert_eq!(full["tasks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(full["tasks"][0]["title"], "A task");
+}

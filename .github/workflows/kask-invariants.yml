@@ -77,6 +77,7 @@ jobs:
           run_gate "Zero Python — no interpreter surface under kask/ or workflows" bash kask/scripts/check-no-python.sh
           run_gate "Structural traps — no net-new unwrap() beyond baseline" bash kask/scripts/check-structural-traps.sh
           run_gate "MCP tool-behavior contract tests — Parameters seam coverage" bash kask/scripts/check-mcp-tool-tests.sh
+          run_gate "Kanban list views stay compact-by-default (pinned in source)" bash kask/scripts/check-kanban-list-defaults.sh
           run_gate "MCP packaging — installer inventory matches runtime" bash kask/scripts/check-mcp-servers.sh
           run_gate "MCP registration pins — every server carries tool_surface_pin!" bash kask/scripts/check-mcp-registration.sh
           run_gate "MCP config_env delivery — every src/config.rs HKASK_* var is allowlisted in catalog.rs" bash kask/scripts/check-mcp-config-env.sh
