@@ -54,6 +54,11 @@ Each entry is `[domain, morphism, codomain]`:
 3. **Check composability of the chain** with LOG-3 (`lisp_eval`): every
    adjacent pair must satisfy codomain(f) = domain(g), and the endpoints
    must match the claimed composite. Report the gate result verbatim.
+   The gate checks **nominal** composability — label equality — never
+   schema, type, or artifact compatibility. A pair of stages whose labels
+   match but whose actual contracts differ (e.g., "junit-xml" upstream vs a
+   signed-manifest consumer) passes the gate; catching that is on you, not
+   on LOG-3.
 4. **Verify any higher claim only if exhibited:**
    - *functoriality*: images of identities and of composites are identity and composite;
    - *naturality*: the naturality square commutes for every component;

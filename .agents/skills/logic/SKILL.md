@@ -27,7 +27,7 @@ below exist to make those category errors mechanically visible.
 | `deductive` | Does C follow from P? | proof, machine-checked when possible | `lean-prover` (Lean 4), truth tables, LOG-1/LOG-3 discipline |
 | `inductive` | What does the evidence support, and how strongly? | calibrated probability over rivals | judgment + LOG-1 (never `certain`) |
 | `abductive` | Which rival explains this best? | named rivals + discriminating observation | judgment + LOG-1 |
-| `description-logic` | What is subsumed by what, in this TBox/ABox? | decidable fragment classification | LOG-2 (acyclicity) + fragment check |
+| `description-logic` | What is subsumed by what, in this TBox/ABox? | decidable fragment classification | LOG-2 (order) + LOG-4 (ABox clash); fragment named by the agent |
 | `categorical` | Does this composition compose? | exhibited structure, checked mechanically | LOG-3 (chain composability/endpoints) |
 
 ## D/P labelling
@@ -35,8 +35,9 @@ below exist to make those category errors mechanically visible.
 - **P** (model judgment): routing, rival enumeration, evidence weighting,
   DL fragment selection, named-pattern recognition. Critiqued by the
   gates where applicable and by the operator.
-- **D** (deterministic): LOG-1/2/3 via `lisp_eval`; acyclicity and chain
-  composability are computed, never judged; `lean_check` for proof
+- **D** (deterministic): LOG-1/2/3/4 via `lisp_eval`; acyclicity, chain
+  composability and ABox clash checks are computed, never judged;
+  `lean_check` for proof
   artifacts (via `lean-prover`); `render_template` for the mode templates.
 - `render_template` is D feeding P (a rendered prompt a model consumes).
 - LOG-1 is a consistency check on the *labeling* of claims, not on their
@@ -95,7 +96,7 @@ below exist to make those category errors mechanically visible.
 ```
 Plan:  Route      → render logic-route; anchor terms (onto-anchor); pick mode
 Do:    Analyze    → render the mode template; gather premises/evidence
-Check: Gate       → LOG-1 always; LOG-2 for DL mode; LOG-3 for categorical mode
+Check: Gate       → LOG-1 always; LOG-2 + LOG-4 for DL mode; LOG-3 for categorical mode
 Act:   Converge   → fix the labeling/structure that failed, or escalate/refuse
 ```
 
@@ -145,7 +146,9 @@ fields; put unknowns as empty values and say why.
 ### Step 3 — Gate (D)
 
 Run LOG-1 on every claim you intend to assert (see below). Run LOG-2 for
-DL mode. Run LOG-3 for categorical mode. A failed gate is a defect in the
+DL mode (order sanity over inclusion edges) and LOG-4 for DL mode whenever
+an ABox with disjointness/coverage axioms is in play. Run LOG-3 for
+categorical mode. A failed gate is a defect in the
 draft, not a judgment to argue with: fix the claim's mode/certainty or the
 structure, then re-run.
 
@@ -197,19 +200,41 @@ is refused. Returns boolean.
 {"gate":"LOG-1","case":"empty-claims-refused","env":{"claims":[]},"expected":false}
 ```
 
-## LOG-2 — finite TBox acyclicity gate
+## LOG-2 — finite TBox strict-order gate (equivalence-aware)
 
 Verifies a *candidate topological order* of the named concepts against the
-TBox inclusion edges. Verification, not synthesis: a `false` means the
-order is wrong or the hierarchy cycles. Empty edge set passes vacuously
-(a TBox with no inclusions is trivially acyclic); JSON `null` and `[]` are
-indistinguishable to the evaluator and both pass vacuously — callers must
-not pass `null` intending failure.
+TBox inclusion edges, after collapsing **mutual subsumption** (A⊑B and
+B⊑A — i.e. A≡B) out of the edge set: equivalent concepts impose no order
+constraint on each other. Verification, not synthesis: a `false` means
+either the order is wrong for the collapsed DAG, or a strict cycle of
+length ≥ 3 exists (mutual-pair cycles are collapsed; longer ones are not —
+the gate cannot tell a long equivalence cycle from an incoherent one;
+inspect before concluding either way; note a pure-subsumption TBox is
+never inconsistent — inconsistency requires a clash keyword such as
+disjointness, which this gate does not check). Empty edge set passes
+vacuously; JSON `null` and `[]` are indistinguishable to the evaluator
+and both pass vacuously — callers must not pass `null` intending failure.
+
+Semantics: an edge (x,y) with the reverse edge (y,x) present is dropped
+before ordering. The remaining (strict) edges must all go earlier→later
+in `order`, every node in `edges` must occur in `order`, and `order` must
+have no duplicates.
 
 Form:
 
 ```
 (begin
+  (define has-edge (lambda (a b es)
+    (if (is_null es) false
+        (or (and (string= a (car (car es))) (string= b (car (cdr (car es)))))
+            (has-edge a b (cdr es))))))
+  (define strip-rec (lambda (cur full)
+    (if (is_null cur) (list)
+        (let ((e (car cur)))
+          (if (has-edge (car (cdr e)) (car e) full)
+              (strip-rec (cdr cur) full)
+              (cons e (strip-rec (cdr cur) full)))))))
+  (define strip-reciprocals (lambda (es) (strip-rec es es)))
   (define pos (lambda (x xs) (if (is_null xs) -1 (if (string= x (car xs)) 0 (let ((r (pos x (cdr xs)))) (if (= r -1) -1 (+ 1 r)))))))
   (define count-occ (lambda (x xs) (if (is_null xs) 0 (+ (if (string= x (car xs)) 1 0) (count-occ x (cdr xs))))))
   (define unique-list (lambda (xs) (if (is_null xs) true (and (= (count-occ (car xs) xs) 1) (unique-list (cdr xs))))))
@@ -220,7 +245,7 @@ Form:
             (and (>= ps 0) (>= pt 0) (< ps pt))))
         false)))
   (define edges-ok (lambda (es) (if (is_null es) true (and (edge-ok (car es)) (edges-ok (cdr es))))))
-  (and (listp edges) (listp order) (unique-list order) (edges-ok edges)))
+  (and (listp edges) (listp order) (unique-list order) (edges-ok (strip-reciprocals edges))))
 ```
 
 Env: `{ "edges": [["SubClass","SuperClass"], ...], "order": ["A","B",...] }`
@@ -228,7 +253,9 @@ Returns boolean.
 
 ```lisp-receipts
 {"gate":"LOG-2","case":"acyclic-passes","env":{"edges":[["A","B"],["B","C"]],"order":["A","B","C"]},"expected":true}
-{"gate":"LOG-2","case":"cycle-rejected","env":{"edges":[["A","B"],["B","A"]],"order":["A","B"]},"expected":false}
+{"gate":"LOG-2","case":"mutual-subsumption-collapses-and-passes","env":{"edges":[["A","B"],["B","A"]],"order":["A","B"]},"expected":true}
+{"gate":"LOG-2","case":"equivalence-with-strict-tail-passes","env":{"edges":[["A","B"],["B","A"],["B","C"]],"order":["A","B","C"]},"expected":true}
+{"gate":"LOG-2","case":"three-cycle-rejected","env":{"edges":[["A","B"],["B","C"],["C","A"]],"order":["A","B","C"]},"expected":false}
 {"gate":"LOG-2","case":"missing-concept-rejected","env":{"edges":[["A","D"]],"order":["A","B"]},"expected":false}
 {"gate":"LOG-2","case":"duplicate-in-order-rejected","env":{"edges":[["A","B"]],"order":["A","A","B"]},"expected":false}
 {"gate":"LOG-2","case":"empty-edges-vacuous-pass","env":{"edges":[],"order":["A"]},"expected":true}
@@ -270,6 +297,116 @@ you get for free.
 {"gate":"LOG-3","case":"wrong-endpoint-refused","env":{"steps":[["A","f","B"],["B","g","C"]],"expected_source":"A","expected_target":"D"},"expected":false}
 {"gate":"LOG-3","case":"malformed-step-refused","env":{"steps":[["A","f"]],"expected_source":"A","expected_target":"B"},"expected":false}
 {"gate":"LOG-3","case":"empty-chain-refused","env":{"steps":[],"expected_source":"A","expected_target":"A"},"expected":false}
+```
+
+## LOG-4 — ABox clash gate (restricted DL)
+
+Detects contradictions inside a **finite ABox** under three axiom kinds:
+subsumption (`A ⊑ B`), disjointness (`A ⊓ B ⊑ ⊥`), and covering
+(`A ⊔ B ⊒ ⊤`, written `[A, B]`). This is the gap the KR literature calls
+inconsistency detection (Baader et al., *An Introduction to Description
+Logic*, 2017; Schlobach, *Debugging Incoherent Terminologies*, JAR 2007;
+Kalyanpur et al., *Finding All Justifications of OWL DL Entailments*, ISWC
+2007) — here deliberately scoped to a positive/negative membership ABox,
+transitively closed subsumption, and no role axioms, nominals, or number
+restrictions. **It answers "is there a clash?", never "why"** (justifications
+are a separate, harder problem) and never claims general satisfiability —
+absence of a clash under these axioms proves nothing about axioms outside
+them. Use it when a DL answer hinges on consistency of stated assertions —
+not as a DL reasoner.
+
+Semantics: close the fact set to a fixpoint over (1) forward subsumption on
+positive memberships, (2) backward subsumption on negative memberships,
+(3) covering (a negated member of a cover pair forces the other member
+positive). Then report a clash iff (i) some individual holds the same
+concept positively and negatively, or (ii) some individual holds both
+members of a disjoint pair. Returns boolean; `true` = clash-free under the
+stated axioms. Empty/absent inputs pass vacuously; JSON `null` and `[]` are
+indistinguishable to the evaluator and both pass. A `false` is a hard
+signal — incoherent TBox/ABox input, not a verdict on the domain.
+
+Form (asserts env keys `assertions` = `[["ind","+"|"-","Concept"], ...]`,
+`subsumed` = `[[A,B], ...]` meaning A ⊑ B, `disjoint` = `[[A,B], ...]`,
+`covers` = `[[A,B], ...]` meaning A ⊔ B ⊒ ⊤):
+
+```
+(begin
+  (define sf (lambda (f) (car f)))
+  (define f2 (lambda (f) (car (cdr f))))
+  (define f3 (lambda (f) (car (cdr (cdr f)))))
+  (define member-str (lambda (x xs) (if (is_null xs) false (if (string= x (car xs)) true (member-str x (cdr xs))))))
+  (define individuals (lambda (facts)
+    (begin
+      (define go (lambda (fs acc) (if (is_null fs) acc (let ((i (f2 (car fs)))) (go (cdr fs) (if (member-str i acc) acc (cons i acc)))))))
+      (go facts (list)))))
+  (define f-eq (lambda (a b) (if (is_null (cdr a)) (and (string= (car a) (car b)) (is_null (cdr b))) (and (string= (car a) (car b)) (f-eq (cdr a) (cdr b))))))
+  (define f-has (lambda (f fs) (if (is_null fs) false (if (f-eq f (car fs)) true (f-has f (cdr fs))))))
+  (define f-add (lambda (f fs) (if (f-has f fs) fs (cons f fs))))
+  (define norm (lambda (a) (list (car (cdr a)) (car a) (car (cdr (cdr a))))))
+  (define norm-all (lambda (xs) (if (is_null xs) (list) (cons (norm (car xs)) (norm-all (cdr xs))))))
+  (define derive-sub (lambda (f sub facts)
+    (if (is_null sub) facts
+        (let ((s (car sub)))
+          (if (string= (sf f) "+")
+              (if (string= (f3 f) (car s))
+                  (derive-sub f (cdr sub) (f-add (list "+" (f2 f) (car (cdr s))) facts))
+                  (derive-sub f (cdr sub) facts))
+              (if (string= (f3 f) (car (cdr s)))
+                  (derive-sub f (cdr sub) (f-add (list "-" (f2 f) (car s)) facts))
+                  (derive-sub f (cdr sub) facts)))))))
+  (define derive-cover (lambda (f cov facts)
+    (if (is_null cov) facts
+        (let ((c (car cov)))
+          (if (string= (sf f) "-")
+              (let ((a (car c)))
+                (let ((b (car (cdr c))))
+                  (cond ((string= (f3 f) a) (derive-cover f (cdr cov) (f-add (list "+" (f2 f) b) facts)))
+                        ((string= (f3 f) b) (derive-cover f (cdr cov) (f-add (list "+" (f2 f) a) facts)))
+                        (true (derive-cover f (cdr cov) facts)))))
+              (derive-cover f (cdr cov) facts))))))
+  (define step (lambda (facts subs covers)
+    (begin
+      (define foldf (lambda (fs acc) (if (is_null fs) acc (foldf (cdr fs) (derive-cover (car fs) covers (derive-sub (car fs) subs acc))))))
+      (foldf facts facts))))
+  (define grow (lambda (facts subs covers n)
+    (if (= n 0) facts
+        (let ((next (step facts subs covers)))
+          (if (= (length next) (length facts)) facts (grow next subs covers (- n 1)))))))
+  (define cl (grow (norm-all assertions) subsumed covers 64))
+  (define has-posneg-clash (lambda (fs)
+    (if (is_null fs) false
+        (let ((f (car fs)))
+          (if (string= (sf f) "+")
+              (if (f-has (list "-" (f2 f) (f3 f)) fs) true (has-posneg-clash (cdr fs)))
+              (has-posneg-clash (cdr fs)))))))
+  (define pos-has (lambda (fs i c) (f-has (list "+" i c) fs)))
+  (define has-disj-clash (lambda (fs disj)
+    (begin
+      (define for-ind (lambda (i dj)
+        (if (is_null dj) false
+            (let ((d (car dj)))
+              (if (and (pos-has fs i (car d)) (pos-has fs i (car (cdr d)))) true
+                  (for-ind i (cdr dj)))))))
+      (define go (lambda (inds)
+        (if (is_null inds) false
+            (if (for-ind (car inds) disj) true (go (cdr inds))))))
+      (go (individuals fs)))))
+  (and (listp assertions) (listp subsumed) (listp covers) (listp disjoint)
+       (not (has-posneg-clash cl))
+       (not (has-disj-clash cl disjoint))))
+```
+
+Env: `{ "assertions": [["tweety","+","Bird"],["tweety","-","Rock"]], "subsumed": [["Sub","Sup"]], "disjoint": [["A","B"]], "covers": [["A","B"]] }`.
+
+```lisp-receipts
+{"gate":"LOG-4","case":"disjoint-clash-direct","env":{"assertions":[["tweety","+","Bird"],["tweety","+","Rock"]],"subsumed":[],"disjoint":[["Bird","Rock"]],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"clash-via-subsumption","env":{"assertions":[["tweety","+","Employee"],["tweety","+","Robot"]],"subsumed":[["Employee","Person"]],"disjoint":[["Person","Robot"]],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"positneg-subsumption-clash","env":{"assertions":[["tweety","+","Employee"],["tweety","-","Person"]],"subsumed":[["Employee","Person"]],"disjoint":[],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"cover-forces-disjoint-clash","env":{"assertions":[["tweety","-","Machine"],["tweety","+","Rock"]],"subsumed":[],"disjoint":[["Human","Rock"]],"covers":[["Human","Machine"]]},"expected":false}
+{"gate":"LOG-4","case":"cover-without-clash-passes","env":{"assertions":[["alice","-","Machine"]],"subsumed":[],"disjoint":[],"covers":[["Human","Machine"]]},"expected":true}
+{"gate":"LOG-4","case":"three-link-transitivity-clash","env":{"assertions":[["x","+","C"],["x","-","E"]],"subsumed":[["C","D"],["D","E"]],"disjoint":[],"covers":[]},"expected":false}
+{"gate":"LOG-4","case":"no-clash-passes","env":{"assertions":[["tweety","+","Bird"]],"subsumed":[],"disjoint":[["Bird","Rock"]],"covers":[]},"expected":true}
+{"gate":"LOG-4","case":"empty-is-vacuous-pass","env":{"assertions":[],"subsumed":[["C","D"]],"disjoint":[["A","B"]],"covers":[["H","M"]]},"expected":true}
 ```
 
 ## Registry Templates
@@ -375,6 +512,8 @@ Copyable `render_template` context blocks (field names and types verified agains
 - Baader, Calvanese, McGuinness, Nardi & Patel-Schneider, *The Description Logic Handbook*, Cambridge University Press, 2003, doi:10.1017/cbo9780511711787
 - Baader, Horrocks, Lutz & Sattler, *An Introduction to Description Logic*, Cambridge University Press, 2017, doi:10.1017/9781139025355
 - Horrocks, Kutz & Sattler, *The Even More Irresistible SROIQ*, KR 2006, https://cdn.aaai.org/KR/2006/KR06-009.pdf
+- Schlobach, *Debugging Incoherent Terminologies*, Journal of Automated Reasoning 38(1–3), 2007, doi:10.1007/s10817-007-9076-z
+- Kalyanpur, Parsia, Horridge & Sirin, *Finding All Justifications of OWL DL Entailments*, ISWC 2007, doi:10.1007/978-3-540-76298-0_20
 - Baader, Brandt & Lutz, *Pushing the EL Envelope*, IJCAI 2005, https://www.ijcai.org/Proceedings/05/Papers/0372.pdf
 - Mac Lane, *Categories for the Working Mathematician*, Springer, 1978/1998, doi:10.1007/978-1-4757-4721-8
 - Fong & Spivak, *An Invitation to Applied Category Theory*, Cambridge, 2019, doi:10.1017/9781108668804
@@ -386,13 +525,15 @@ Copyable `render_template` context blocks (field names and types verified agains
 
 ## Regression case
 
-All LOG receipts above were produced by `lisp_eval` on 2026-11-30. Re-run
-them with `bash kask/scripts/check-skill-lisp-forms.sh` after any edit to
-the gates. Expected: every receipt matches; the gates reject exactly the
-refusal cases named in their receipts. A single mismatch is a regression,
-not a flake — the forms are deterministic. A full functional trial of the
-route → analyze → gate path on a live problem is still owed before the
-skill is declared validated.
+All `lisp_eval` gate receipts above were produced live on 2026-11-30,
+including the 2026-11-30 revision of LOG-2 (mutual-subsumption collapse) and
+the new LOG-4 ABox clash gate. Re-run them with
+`bash kask/scripts/check-skill-lisp-forms.sh` after any edit to the gates.
+Expected: every receipt matches; the gates reject exactly the refusal cases
+named in their receipts. A single mismatch is a regression, not a flake —
+the forms are deterministic. A full functional trial of the route → analyze →
+gate path on a live problem is still owed before the skill is declared
+validated.
 
 ## Failure surfacing
 
