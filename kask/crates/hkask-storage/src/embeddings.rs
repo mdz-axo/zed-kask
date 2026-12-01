@@ -39,7 +39,7 @@ impl From<crate::database::types::DbError> for EmbeddingError {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StoredEmbedding {
     pub id: String,
-    pub entity_ref: String,
+    pub entity_ref: EntityRef,
     pub vector: Vec<f32>,
     pub model: String,
     pub passage_text: Option<String>,
@@ -70,7 +70,7 @@ pub struct SearchOutcome {
 #[derive(Debug, Clone)]
 pub struct PassageRow {
     pub id: String,
-    pub entity_ref: String,
+    pub entity_ref: EntityRef,
     pub passage_text: Option<String>,
 }
 /// KNN over-fetch factor for the model gate: each search fetches
@@ -97,6 +97,7 @@ impl From<rusqlite::Error> for EmbeddingError {
         EmbeddingError::Storage(e)
     }
 }
+use crate::entity_ref::EntityRef;
 use crate::SqliteConnectionManager;
 use r2d2::Pool;
 
@@ -105,7 +106,7 @@ use std::sync::Arc;
 /// One passage + vector + companion metadata rows to publish inside a single
 /// atomic SQLite batch transaction (`EmbeddingStore::publish_corpus_batch`).
 pub struct CorpusPassageBatchEntry<'a> {
-    pub entity_ref: &'a str,
+    pub entity_ref: &'a EntityRef,
     pub text_h_mem: Option<&'a crate::HMem>,
     pub signals_h_mem: Option<&'a crate::HMem>,
     pub origin_h_mem: Option<&'a crate::HMem>,
@@ -227,7 +228,7 @@ impl EmbeddingStore {
     /// post: returns embedding ID
     pub fn store(
         &self,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         vector: &[f32],
         model: &str,
         passage_text: Option<&str>,
@@ -279,7 +280,7 @@ impl EmbeddingStore {
     /// (EFF-01, matching `publish_corpus_batch`).
     fn delete_vec_rows_for_entity(
         tx: &rusqlite::Transaction<'_>,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
     ) -> Result<(), rusqlite::Error> {
         let rowids: Vec<i64> = {
             let mut stmt =
@@ -300,7 +301,7 @@ impl EmbeddingStore {
     /// O(log N) index lookup + direct rowid deletes (EFF-01).
     fn delete_vec_rows_for_entity_and_passage(
         tx: &rusqlite::Transaction<'_>,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         passage_text: &str,
     ) -> Result<(), rusqlite::Error> {
         let rowids: Vec<i64> = {
@@ -323,7 +324,7 @@ impl EmbeddingStore {
 
     pub fn replace(
         &self,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         vector: &[f32],
         model: &str,
         passage_text: Option<&str>,
@@ -574,7 +575,7 @@ impl EmbeddingStore {
     /// post: returns StoredEmbedding if found
     /// post: returns Err(NotFound) if not found
     #[must_use = "result must be used"]
-    pub fn get(&self, entity_ref: &str) -> Result<StoredEmbedding, EmbeddingError> {
+    pub fn get(&self, entity_ref: &EntityRef) -> Result<StoredEmbedding, EmbeddingError> {
         use crate::database::value::DbValue;
         let rows = self.query_driver(
             "SELECT e.id, e.entity_ref, v.embedding, e.dimensions, e.model, e.passage_text FROM embeddings e JOIN vec_embeddings v ON v.rowid = e.rowid WHERE e.entity_ref = ?1",
@@ -583,7 +584,7 @@ impl EmbeddingStore {
         match rows.first() {
             Some(row) => {
                 let id = row.get(0)?.as_text()?.to_string();
-                let er = row.get(1)?.as_text()?.to_string();
+                let er = EntityRef::from_stored(row.get(1)?.as_text()?.to_string());
                 let blob = row.get(2)?.as_blob()?.to_vec();
                 let model = row.get(4)?.as_text()?.to_string();
                 let passage_text = row
@@ -610,7 +611,7 @@ impl EmbeddingStore {
     #[must_use = "result must be used"]
     pub fn contains_entity_passage(
         &self,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         passage_text: &str,
     ) -> Result<bool, EmbeddingError> {
         let rows = self.query_driver(
@@ -631,7 +632,7 @@ impl EmbeddingStore {
     /// establish semantic compatibility.
     pub fn contains_entity_passage_with_model(
         &self,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         passage_text: &str,
         producer_model: &str,
         fresh_vector: &[f32],
@@ -710,7 +711,7 @@ impl EmbeddingStore {
         let rows = stmt.query_map(rusqlite::params![&query_blob, fetch_k as i64], |row| {
             let id: String = row.get(0)?;
             let distance: f64 = row.get(1)?;
-            let entity_ref: String = row.get(2)?;
+            let entity_ref: EntityRef = row.get(2)?;
             let vector_blob: Vec<u8> = row.get(3)?;
             let model: String = row.get(4)?;
             let passage_text: Option<String> = row.get(5)?;
@@ -718,7 +719,7 @@ impl EmbeddingStore {
         })?;
         // Partition before decoding: the mismatch count must cover the
         // whole fetched window, and only the surviving rows pay the decode.
-        let mut matching: Vec<(String, f64, String, Vec<u8>, String, Option<String>)> = Vec::new();
+        let mut matching: Vec<(String, f64, EntityRef, Vec<u8>, String, Option<String>)> = Vec::new();
         let mut excluded_model_mismatch = 0usize;
         for row in rows {
             let candidate = row.map_err(EmbeddingError::Storage)?;
@@ -796,7 +797,7 @@ impl EmbeddingStore {
             let mut matched = stmt.query_map(rusqlite::params![id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
+                    row.get::<_, EntityRef>(1)?,
                     row.get::<_, Vec<u8>>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
@@ -859,7 +860,7 @@ impl EmbeddingStore {
     /// \[P3\] Motivating: Generative Space — delete embedding
     /// pre: entity_ref is non-empty
     /// post: one embedding is deleted if it exists
-    pub fn delete(&self, entity_ref: &str) -> Result<(), EmbeddingError> {
+    pub fn delete(&self, entity_ref: &EntityRef) -> Result<(), EmbeddingError> {
         let rows = self.query_driver(
             "SELECT id FROM embeddings WHERE entity_ref = ?",
             &[DbValue::Text(entity_ref.to_string())],
@@ -924,7 +925,7 @@ impl EmbeddingStore {
     /// metadata rows, transactionally. `delete` resolves only the first
     /// id for an entity; a thread entity holds one embedding per chunk,
     /// and the forgetting pass must remove all of them.
-    pub fn delete_all_by_entity_ref(&self, entity_ref: &str) -> Result<usize, EmbeddingError> {
+    pub fn delete_all_by_entity_ref(&self, entity_ref: &EntityRef) -> Result<usize, EmbeddingError> {
         self.delete_selected_ids(
             "SELECT id FROM embeddings WHERE entity_ref = ?",
             &[DbValue::Text(entity_ref.to_string())],
@@ -940,7 +941,7 @@ impl EmbeddingStore {
     /// legacy rows) are left in place — the caller decides what is covered.
     pub fn delete_by_entity_ref_and_passages(
         &self,
-        entity_ref: &str,
+        entity_ref: &EntityRef,
         passages: &[String],
     ) -> Result<usize, EmbeddingError> {
         if passages.is_empty() {
@@ -1159,7 +1160,7 @@ mod tests {
         let driver = Arc::new(crate::database::sqlite::SqliteDriver::new(pool.clone()));
         let dim = crate::embedding_dim();
         let store = EmbeddingStore::from_driver(driver, dim)?;
-        store.store("probe", &vec![0.5; dim], "model", Some("p"))?;
+        store.store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p"))?;
 
         {
             let conn = pool.get()?;
@@ -1171,7 +1172,7 @@ mod tests {
         }
         assert!(
             store
-                .store("probe", &vec![0.5; dim], "model", Some("p2"))
+                .store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p2"))
                 .is_err(),
             "the trigger must fail the metadata INSERT mid-transaction"
         );
@@ -1181,7 +1182,7 @@ mod tests {
         }
         // The connection the failed write used must be back in the pool
         // clean — no open transaction leaked by the failed path.
-        store.store("probe", &vec![0.5; dim], "model", Some("p3"))?;
+        store.store(&crate::EntityRef::from("probe"), &vec![0.5; dim], "model", Some("p3"))?;
         Ok(())
     }
 
@@ -1200,11 +1201,11 @@ mod tests {
         let dim = crate::embedding_dim();
         let store = EmbeddingStore::from_driver(driver, dim)?;
         let source = vec![1.0; dim];
-        let first = store.store("passages", &source, "source", Some("first"))?;
-        let second = store.store("passages", &source, "source", Some("second"))?;
+        let first = store.store(&crate::EntityRef::from("passages"), &source, "source", Some("first"))?;
+        let second = store.store(&crate::EntityRef::from("passages"), &source, "source", Some("second"))?;
         assert_ne!(first, second);
-        store.store("centroid", &source, "old", None)?;
-        store.store("centroid", &source, "old", None)?;
+        store.store(&crate::EntityRef::from("centroid"), &source, "old", None)?;
+        store.store(&crate::EntityRef::from("centroid"), &source, "old", None)?;
         assert_eq!(store.count()?, 4);
         {
             let a = pool.get()?;
@@ -1231,7 +1232,7 @@ mod tests {
                         barrier.wait();
                         for _ in 0..4 {
                             store.replace(
-                                "centroid",
+                                &crate::EntityRef::from("centroid"),
                                 &vector,
                                 &writer.to_string(),
                                 Some("current"),
@@ -1249,7 +1250,7 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(store.count()?, 3);
-        let current = store.get("centroid")?;
+        let current = store.get(&crate::EntityRef::from("centroid"))?;
         let writer: usize = current.model.parse()?;
         let expected_marker = (writer as f32 + 1.0) * 0.1;
         for component in &current.vector {
@@ -1297,8 +1298,8 @@ mod tests {
         )?;
         let first_vector = vec![0.25; dim];
         let second_vector = vec![0.75; dim];
-        let first = store.store("curator:goal:test", &first_vector, "m", Some("first"))?;
-        let second = store.store("curator:goal:test", &second_vector, "m", Some("second"))?;
+        let first = store.store(&crate::EntityRef::from("curator:goal:test"), &first_vector, "m", Some("first"))?;
+        let second = store.store(&crate::EntityRef::from("curator:goal:test"), &second_vector, "m", Some("second"))?;
 
         store.delete_by_id(&first)?;
 
@@ -1329,14 +1330,14 @@ mod tests {
         )?;
         let query_vector = vec![0.75; dim];
         store.store(
-            "current:model",
+            &crate::EntityRef::from("current:model"),
             &query_vector,
             "Qwen/Qwen3-Embedding-8B",
             Some("current"),
         )?;
         let legacy_vector = vec![0.25; dim];
         store.store(
-            "legacy:model",
+            &crate::EntityRef::from("legacy:model"),
             &legacy_vector,
             "qwen3-embedding:0.6b",
             Some("legacy"),
@@ -1374,14 +1375,14 @@ mod tests {
         let query_vector = vec![0.75; dim];
         let legacy_one = vec![0.25; dim];
         store.store(
-            "legacy:one",
+            &crate::EntityRef::from("legacy:one"),
             &legacy_one,
             "qwen3-embedding:0.6b",
             Some("one"),
         )?;
         let legacy_two = vec![0.5; dim];
         store.store(
-            "legacy:two",
+            &crate::EntityRef::from("legacy:two"),
             &legacy_two,
             "qwen3-embedding:0.6b",
             Some("two"),
@@ -1414,7 +1415,7 @@ mod tests {
         )?;
         let query_vector = vec![0.75; dim];
         store.store(
-            "requested:form",
+            &crate::EntityRef::from("requested:form"),
             &query_vector,
             "OpenRouter/qwen/qwen3-embedding-8b",
             Some("row"),

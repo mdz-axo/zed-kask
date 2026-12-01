@@ -40,7 +40,7 @@ fn sealed_store_searches_and_refuses_every_write() -> anyhow::Result<()> {
             WebID::new(),
         ))?;
         embeddings.store(
-            "corpus:test:1",
+            &hkask_storage::EntityRef::from("corpus:test:1"),
             &fixture_vector(1.0, 0.0),
             "fixture-model",
             Some("sealed evidence"),
@@ -70,7 +70,7 @@ fn sealed_store_searches_and_refuses_every_write() -> anyhow::Result<()> {
     assert!(
         h_mems
             .insert(&HMem::new(
-                "corpus:test:blocked",
+                &hkask_storage::EntityRef::from("corpus:test:blocked"),
                 "text",
                 serde_json::json!("must fail"),
                 WebID::new(),
@@ -80,7 +80,7 @@ fn sealed_store_searches_and_refuses_every_write() -> anyhow::Result<()> {
     assert!(
         embeddings
             .store(
-                "corpus:test:blocked",
+                &hkask_storage::EntityRef::from("corpus:test:blocked"),
                 &fixture_vector(0.0, 1.0),
                 "fixture-model",
                 Some("must fail"),
@@ -121,7 +121,7 @@ fn sweeping_orphaned_vectors_preserves_retrieval() -> anyhow::Result<()> {
         WebID::new(),
     ))?;
     embeddings.store(
-        "corpus:test:keep",
+        &hkask_storage::EntityRef::from("corpus:test:keep"),
         &fixture_vector(1.0, 0.0),
         "fixture-model",
         Some("kept evidence"),

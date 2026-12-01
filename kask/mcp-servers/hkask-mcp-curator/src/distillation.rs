@@ -620,7 +620,7 @@ pub(crate) async fn distill_store(
                             .and_then(serde_json::Value::as_str)
                             .map(|text| {
                                 (
-                                    lesson.entity,
+                                    lesson.entity.to_string(),
                                     lesson.attribute,
                                     text.to_string(),
                                     lesson.inference_provenance,
@@ -3034,7 +3034,7 @@ pub(crate) mod tests {
                         .h_mems_by_entity_prefix(entity)
                         .expect("query before")
                         .into_iter()
-                        .map(|h| (h.entity, h.attribute, h.value))
+                        .map(|h| (h.entity.to_string(), h.attribute, h.value))
                 })
                 .collect();
         let before_count = store.h_mem_count().expect("count before");
@@ -3066,7 +3066,7 @@ pub(crate) mod tests {
                         .h_mems_by_entity_prefix(entity)
                         .expect("query after")
                         .into_iter()
-                        .map(|h| (h.entity, h.attribute, h.value))
+                        .map(|h| (h.entity.to_string(), h.attribute, h.value))
                 })
                 .collect();
         assert_eq!(before, after);

@@ -1049,7 +1049,7 @@ impl RealMemoryPort {
                     Some((
                         MemorySnippet {
                             text,
-                            entity: h_mem.entity,
+                            entity: h_mem.entity.to_string(),
                             confidence: h_mem.confidence.value(),
                             relevance_score: 1.0,
                         },
@@ -1437,7 +1437,7 @@ impl RealMemoryPort {
                                 candidates.push(Candidate {
                                     snippet: MemorySnippet {
                                         text,
-                                        entity: h_mem.entity.clone(),
+                                        entity: h_mem.entity.to_string(),
                                         confidence: h_mem.confidence.value(),
                                         relevance_score: 1.0 - result.distance,
                                     },
@@ -1512,7 +1512,7 @@ impl RealMemoryPort {
                         candidates.push(Candidate {
                             snippet: MemorySnippet {
                                 text,
-                                entity: h_mem.entity.clone(),
+                                entity: h_mem.entity.to_string(),
                                 confidence: h_mem.confidence.value(),
                                 // Keep the keyword leg's ceiling below a strong KNN
                                 // match, but distinguish full-query from incidental hits.
@@ -1708,7 +1708,7 @@ impl RealMemoryPort {
             candidates.push((
                 MemorySnippet {
                     text,
-                    entity: h_mem.entity.clone(),
+                    entity: h_mem.entity.to_string(),
                     confidence: h_mem.confidence.value(),
                     relevance_score: 1.0,
                 },

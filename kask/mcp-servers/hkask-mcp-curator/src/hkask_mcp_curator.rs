@@ -704,7 +704,7 @@ fn dedup_admitted_by_normalized_value(
         };
         let normalized = normalize_dedup_value(value_str);
         let key = (
-            h_mem.entity.clone(),
+            h_mem.entity.to_string(),
             h_mem.attribute.clone(),
             normalized,
             h_mem.inference_provenance,
@@ -869,7 +869,7 @@ impl CuratorServer {
             excluded_model_mismatch += outcome.excluded_model_mismatch;
             for result in outcome.results {
                 let entity_ref = result.embedding.entity_ref.clone();
-                if per_entity_counts.get(&entity_ref).copied().unwrap_or(0)
+                if per_entity_counts.get(entity_ref.as_str()).copied().unwrap_or(0)
                     >= MAX_FRAGMENTS_PER_ENTITY
                 {
                     continue;
@@ -895,7 +895,7 @@ impl CuratorServer {
                         }
                         h_mems.sort_by_key(|h_mem| std::cmp::Reverse(h_mem.observed_at));
                         for h_mem in h_mems {
-                            if per_entity_counts.get(&entity_ref).copied().unwrap_or(0)
+                            if per_entity_counts.get(entity_ref.as_str()).copied().unwrap_or(0)
                                 >= MAX_FRAGMENTS_PER_ENTITY
                             {
                                 break;
@@ -912,7 +912,7 @@ impl CuratorServer {
                                 continue;
                             }
                             per_entity_counts
-                                .entry(entity_ref.clone())
+                                .entry(entity_ref.to_string())
                                 .and_modify(|count| *count += 1)
                                 .or_insert(1);
                             fragments.push((h_mem, result.distance));
@@ -1128,7 +1128,7 @@ impl CuratorServer {
                                     source_id: "curator".to_string(),
                                     source_kind: hkask_memory::FederatedSourceKind::Curator,
                                     record_id: h_mem.id.to_string(),
-                                    entity_ref: h_mem.entity,
+                                    entity_ref: h_mem.entity.to_string(),
                                     text,
                                     run_id: None,
                                     model: embedding_model.clone(),

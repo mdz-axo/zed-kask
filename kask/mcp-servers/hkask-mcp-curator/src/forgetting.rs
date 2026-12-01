@@ -504,7 +504,7 @@ pub fn sweep_stale_code_citations(
         if !reasons.is_empty() {
             outcome.candidates.push(StaleCitationCandidate {
                 h_mem_id: row.id.to_string(),
-                entity: row.entity,
+                entity: row.entity.to_string(),
                 attribute: row.attribute,
                 reasons,
             });

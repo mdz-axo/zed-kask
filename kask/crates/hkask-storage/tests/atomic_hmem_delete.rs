@@ -36,21 +36,28 @@ fn txn_reads_see_committed_rows_and_name_missing_keys() -> anyhow::Result<()> {
     ))?;
 
     let seen = store.update_value_atomic_with_reads::<_, hkask_storage::HMemError>(
-        "guard:primary",
+        &hkask_storage::EntityRef::from("guard:primary"),
         "root",
         |current, reads| {
-            let indexed = reads.attributes_by_entity("guard:index")?;
+            let indexed =
+                reads.attributes_by_entity(&hkask_storage::EntityRef::from("guard:index"))?;
             assert_eq!(indexed, vec!["task-1", "task-2"]);
-            let task = reads.value_by_key("guard:task", "task-1")?;
+            let task =
+                reads.value_by_key(&hkask_storage::EntityRef::from("guard:task"), "task-1")?;
             assert_eq!(task, Some(serde_json::json!({"status": "ready"})));
-            assert!(reads.value_by_key("guard:task", "task-2")?.is_none());
+            assert!(
+                reads
+                    .value_by_key(&hkask_storage::EntityRef::from("guard:task"), "task-2")?
+                    .is_none()
+            );
             let mut root: serde_json::Value = current;
             root["n"] = serde_json::json!(1);
             Ok((Some(root), ()))
         },
     )?;
     assert!(seen.is_some());
-    let rows = store.query_by_entity_attribute("guard:primary", "root")?;
+    let rows = store
+        .query_by_entity_attribute(&hkask_storage::EntityRef::from("guard:primary"), "root")?;
     let value = rows.into_iter().next().map(|row| row.value);
     assert_eq!(value, Some(serde_json::json!({"n": 1})));
     Ok(())
@@ -93,7 +100,12 @@ fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result
 
     assert!(
         store
-            .delete_related_keys_atomic("delete:target", "first", "delete:target", "second")
+            .delete_related_keys_atomic(
+                &hkask_storage::EntityRef::from("delete:target"),
+                "first",
+                &hkask_storage::EntityRef::from("delete:target"),
+                "second"
+            )
             .is_err()
     );
     for memory in [&first, &second, &unrelated] {
@@ -104,10 +116,10 @@ fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result
         .driver()
         .execute_batch("DROP TRIGGER fail_second_target_delete;")?;
     assert!(store.delete_related_keys_atomic(
-        "delete:target",
+        &hkask_storage::EntityRef::from("delete:target"),
         "first",
-        "delete:target",
-        "second"
+        &hkask_storage::EntityRef::from("delete:target"),
+        "second",
     )?);
     assert!(store.get_by_id(&first.id)?.is_none());
     assert!(store.get_by_id(&second.id)?.is_none());
@@ -137,15 +149,21 @@ fn atomic_key_delete_follows_replaced_row_identity() -> anyhow::Result<()> {
     store.update(&payload.id, serde_json::json!("after"), 1.0)?;
     assert!(store.get_by_id(&payload.id)?.is_none());
     assert!(store.delete_related_keys_atomic(
-        "kanban:task",
+        &hkask_storage::EntityRef::from("kanban:task"),
         "task-1",
-        "kanban:board_tasks:board-1",
+        &hkask_storage::EntityRef::from("kanban:board_tasks:board-1"),
         "task-1",
     )?);
-    assert!(store.query_by_entity("kanban:task")?.is_empty());
     assert!(
         store
-            .query_by_entity("kanban:board_tasks:board-1")?
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))?
+            .is_empty()
+    );
+    assert!(
+        store
+            .query_by_entity(&hkask_storage::EntityRef::from(
+                "kanban:board_tasks:board-1"
+            ))?
             .is_empty()
     );
     Ok(())
@@ -196,14 +214,14 @@ fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow
     let insert_barrier = barrier.clone();
     let insert = std::thread::spawn(move || {
         insert_barrier.wait();
-        insert_store.insert_batch_if_key_exists_atomic(&[task, index], "kanban:board", procedure)
+        insert_store.insert_batch_if_key_exists_atomic(&[task, index], &hkask_storage::EntityRef::from("kanban:board"), procedure)
     });
     let delete_store = store.clone();
     let delete = std::thread::spawn(move || {
         barrier.wait();
         delete_store.delete_by_pko_procedure_if_key_exists_atomic(
             procedure,
-            "kanban:board",
+            &hkask_storage::EntityRef::from("kanban:board"),
             procedure,
         )
     });
@@ -215,8 +233,16 @@ fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow
         .join()
         .map_err(|_| anyhow::anyhow!("procedure delete thread panicked"))??;
     assert!(store.query_by_pko_procedure(procedure)?.is_empty());
-    assert!(store.query_by_entity("kanban:board")?.is_empty());
-    assert!(store.query_by_entity("kanban:task")?.is_empty());
+    assert!(
+        store
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:board"))?
+            .is_empty()
+    );
+    assert!(
+        store
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))?
+            .is_empty()
+    );
     assert!(
         store
             .query_by_entity_prefix("kanban:board_tasks:", 100)?
@@ -244,7 +270,7 @@ fn procedure_delete_rejects_unanchored_or_mismatched_root_without_deleting_child
         store.insert(&root)?;
         store.insert(&child)?;
         let error = store
-            .delete_by_pko_procedure_if_key_exists_atomic("board-1", "kanban:board", "board-1")
+            .delete_by_pko_procedure_if_key_exists_atomic("board-1", &hkask_storage::EntityRef::from("kanban:board"), "board-1")
             .expect_err("root must be part of the procedure being deleted");
         assert!(error.to_string().contains("procedure root"), "{error}");
         assert!(store.get_by_id(&root.id)?.is_some());
@@ -270,13 +296,17 @@ fn goal_value_transitions_serialize_under_immediate_write_lock() -> anyhow::Resu
     let (started_tx, started_rx) = mpsc::channel();
     let first_store = store.clone();
     let first = std::thread::spawn(move || -> anyhow::Result<()> {
-        first_store.update_value_atomic("kanban:goal", "goal-1", |value| {
-            entered_tx.send(()).expect("signal first transaction");
-            release_rx.recv().expect("release first transaction");
-            let mut history: Vec<String> = serde_json::from_value(value)?;
-            history.push("first".into());
-            Ok::<_, anyhow::Error>((Some(serde_json::to_value(history)?), ()))
-        })?;
+        first_store.update_value_atomic(
+            &hkask_storage::EntityRef::from("kanban:goal"),
+            "goal-1",
+            |value| {
+                entered_tx.send(()).expect("signal first transaction");
+                release_rx.recv().expect("release first transaction");
+                let mut history: Vec<String> = serde_json::from_value(value)?;
+                history.push("first".into());
+                Ok::<_, anyhow::Error>((Some(serde_json::to_value(history)?), ()))
+            },
+        )?;
         Ok(())
     });
     entered_rx.recv_timeout(Duration::from_secs(5))?;
@@ -284,11 +314,15 @@ fn goal_value_transitions_serialize_under_immediate_write_lock() -> anyhow::Resu
     let second = std::thread::spawn(move || -> anyhow::Result<Vec<String>> {
         started_tx.send(())?;
         second_store
-            .update_value_atomic("kanban:goal", "goal-1", |value| {
-                let mut history: Vec<String> = serde_json::from_value(value)?;
-                history.push("second".into());
-                Ok::<_, anyhow::Error>((Some(serde_json::to_value(&history)?), history))
-            })?
+            .update_value_atomic(
+                &hkask_storage::EntityRef::from("kanban:goal"),
+                "goal-1",
+                |value| {
+                    let mut history: Vec<String> = serde_json::from_value(value)?;
+                    history.push("second".into());
+                    Ok::<_, anyhow::Error>((Some(serde_json::to_value(&history)?), history))
+                },
+            )?
             .ok_or_else(|| anyhow::anyhow!("goal disappeared"))
     });
     started_rx.recv_timeout(Duration::from_secs(5))?;

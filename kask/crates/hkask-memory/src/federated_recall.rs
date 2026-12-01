@@ -781,7 +781,7 @@ impl ReadOnlyPassageSource {
             Ok(rows) => {
                 let index = lexical::LexicalIndex::build(
                     rows.into_iter()
-                        .map(|row| (row.id, row.entity_ref, row.passage_text)),
+                        .map(|row| (row.id, row.entity_ref.to_string(), row.passage_text)),
                 );
                 tracing::info!(
                     target: "reg.memory",
@@ -966,13 +966,13 @@ impl ReadOnlyPassageSource {
             let (entity_ref, text, model, distance) = match (dense_by_id.get(*id), fetched.get(*id))
             {
                 (Some(result), _) => (
-                    result.embedding.entity_ref.clone(),
+                    result.embedding.entity_ref.to_string(),
                     result.embedding.passage_text.clone(),
                     result.embedding.model.clone(),
                     result.distance,
                 ),
                 (None, Some(row)) => (
-                    row.entity_ref.clone(),
+                    row.entity_ref.to_string(),
                     row.passage_text.clone(),
                     row.model.clone(),
                     cosine_distance(query_vector, &row.vector),

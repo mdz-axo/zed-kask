@@ -439,7 +439,7 @@ impl ConsolidationService {
                                     .zip(vectors.iter())
                                     .map(|((entity_ref, text, _, origin), vector)| {
                                         crate::index::DurableBatchItem {
-                                            entity_ref,
+                                            entity_ref: hkask_storage::EntityRef::from(entity_ref),
                                             text,
                                             embedding: vector,
                                             model: &emb_model,

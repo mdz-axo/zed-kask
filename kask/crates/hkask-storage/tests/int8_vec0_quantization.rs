@@ -59,7 +59,7 @@ fn fresh_stores_declare_int8_and_round_trip_one_hot_vectors() -> anyhow::Result<
 
     for index in 0..4 {
         store.store(
-            &format!("probe:{index}"),
+            &hkask_storage::EntityRef::from(format!("probe:{index}")),
             &one_hot(index, dim),
             "fixture-model",
             Some("probe passage"),
@@ -90,7 +90,7 @@ fn fresh_stores_declare_int8_and_round_trip_one_hot_vectors() -> anyhow::Result<
             "quantization-exact one-hot recalls at distance ~0: {}",
             top.distance
         );
-        let stored = store.get(&format!("probe:{index}"))?;
+        let stored = store.get(&hkask_storage::EntityRef::from(format!("probe:{index}")))?;
         let max_error = stored
             .vector
             .iter()
@@ -111,13 +111,13 @@ fn the_model_gate_excludes_other_models_under_int8() -> anyhow::Result<()> {
     let (_database, store) = open_store(&directory.path().join("gate.db"));
     let dim = hkask_storage::embedding_dim();
     store.store(
-        "gate:ours",
+        &hkask_storage::EntityRef::from("gate:ours"),
         &one_hot(1, dim),
         "provider/actual-model",
         Some("p"),
     )?;
     store.store(
-        "gate:theirs",
+        &hkask_storage::EntityRef::from("gate:theirs"),
         &one_hot(2, dim),
         "provider/other-model",
         Some("p"),
@@ -142,20 +142,20 @@ fn contains_entity_passage_with_model_compares_quantized_forms_under_int8() -> a
     let dim = hkask_storage::embedding_dim();
     let vector = one_hot(3, dim);
     store.store(
-        "exact:1",
+        &hkask_storage::EntityRef::from("exact:1"),
         &vector,
         "provider/actual-model",
         Some("the passage"),
     )?;
     assert!(store.contains_entity_passage_with_model(
-        "exact:1",
+        &hkask_storage::EntityRef::from("exact:1"),
         "the passage",
         "provider/actual-model",
         &vector
     )?);
     let different = one_hot(9, dim);
     assert!(!store.contains_entity_passage_with_model(
-        "exact:1",
+        &hkask_storage::EntityRef::from("exact:1"),
         "the passage",
         "provider/actual-model",
         &different

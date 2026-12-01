@@ -1,6 +1,7 @@
 //! Uni-temporal h_mems — entity/attribute/value with observed_at timestamp.
 
 use crate::database::value::{DbRow, DbValue};
+use crate::entity_ref::EntityRef;
 use chrono::{DateTime, Utc};
 
 use hkask_types::HMemOntology;
@@ -57,7 +58,7 @@ pub struct TxnReads<'a, 'conn> {
 impl TxnReads<'_, '_> {
     /// Attributes (row keys) of every row stored under `entity`, sorted
     /// ascending — the canonical id list of an index entity.
-    pub fn attributes_by_entity(&self, entity: &str) -> Result<Vec<String>, HMemError> {
+    pub fn attributes_by_entity(&self, entity: &EntityRef) -> Result<Vec<String>, HMemError> {
         let database = |error: rusqlite::Error| {
             HMemError::Infra(InfrastructureError::database(error.to_string()))
         };
@@ -79,7 +80,11 @@ impl TxnReads<'_, '_> {
     /// under the key is refused visibly (the same uniqueness invariant
     /// [`HMemStore::update_value_atomic`] enforces on the row it
     /// transforms) rather than silently reading the first.
-    pub fn value_by_key(&self, entity: &str, attribute: &str) -> Result<Option<Value>, HMemError> {
+    pub fn value_by_key(
+        &self,
+        entity: &EntityRef,
+        attribute: &str,
+    ) -> Result<Option<Value>, HMemError> {
         let database = |error: rusqlite::Error| {
             HMemError::Infra(InfrastructureError::database(error.to_string()))
         };
@@ -170,7 +175,7 @@ impl Provenance {
 #[derive(Debug, Clone)]
 pub struct HMem {
     pub id: HMemId,
-    pub entity: String,
+    pub entity: EntityRef,
     pub attribute: String,
     pub value: Value,
     /// When this memory was formed (observation timestamp).
@@ -207,11 +212,16 @@ impl HMem {
     /// \[P1\] Constraining: User Sovereignty — owner_webid carries ownership
     /// pre:  entity and attribute are non-empty, owner_webid is valid
     /// post: returns HMem with defaults for temporal, confidence, access
-    pub fn new(entity: &str, attribute: &str, value: Value, owner_webid: WebID) -> Self {
+    pub fn new(
+        entity: impl Into<EntityRef>,
+        attribute: &str,
+        value: Value,
+        owner_webid: WebID,
+    ) -> Self {
         let now = Utc::now();
         Self {
             id: HMemId::new(),
-            entity: entity.to_string(),
+            entity: entity.into(),
             attribute: attribute.to_string(),
             value,
             observed_at: now,
@@ -381,7 +391,7 @@ impl HMemStore {
                     .as_text()?
                     .parse()
                     .map_err(|_| HMemError::Infra(InfrastructureError::database("invalid id")))?,
-                entity: row.get(1)?.as_text()?.to_string(),
+                entity: EntityRef::from_stored(row.get(1)?.as_text()?.to_string()),
                 attribute: row.get(2)?.as_text()?.to_string(),
                 value: value_text,
                 valid_from: row.get(4)?.as_text()?.to_string(),
@@ -467,7 +477,7 @@ impl HMemStore {
             ),
             &[
                 DbValue::Text(h_mem.id.to_string()),
-                DbValue::Text(h_mem.entity.clone()),
+                DbValue::Text(h_mem.entity.as_str().to_string()),
                 DbValue::Text(h_mem.attribute.clone()),
                 DbValue::Text(value),
                 DbValue::Text(h_mem.observed_at.to_rfc3339()),
@@ -531,7 +541,7 @@ impl HMemStore {
     pub fn insert_batch_replacing_key_atomic(
         &self,
         h_mems: &[HMem],
-        entity: &str,
+        entity: &EntityRef,
         attribute: &str,
     ) -> Result<(), HMemError> {
         self.insert_batch_with_controls(h_mems, Some((entity, attribute)), None)
@@ -548,7 +558,7 @@ impl HMemStore {
     pub fn insert_batch_if_key_exists_atomic(
         &self,
         h_mems: &[HMem],
-        required_entity: &str,
+        required_entity: &EntityRef,
         required_attribute: &str,
     ) -> Result<bool, HMemError> {
         self.insert_batch_with_controls(h_mems, None, Some((required_entity, required_attribute)))
@@ -557,8 +567,8 @@ impl HMemStore {
     fn insert_batch_with_controls(
         &self,
         h_mems: &[HMem],
-        replacement: Option<(&str, &str)>,
-        required: Option<(&str, &str)>,
+        replacement: Option<(&EntityRef, &str)>,
+        required: Option<(&EntityRef, &str)>,
     ) -> Result<bool, HMemError> {
         if h_mems.is_empty() && required.is_none() {
             return Ok(true);
@@ -616,7 +626,7 @@ impl HMemStore {
     /// post: returns None if absent; otherwise commits an optional new value and returns the change result
     pub fn update_value_atomic<T, E: From<HMemError>>(
         &self,
-        entity: &str,
+        entity: &EntityRef,
         attribute: &str,
         change: impl FnOnce(Value) -> Result<(Option<Value>, T), E>,
     ) -> Result<Option<T>, E> {
@@ -692,7 +702,7 @@ impl HMemStore {
     /// modified by this call.
     pub fn update_value_atomic_with_reads<T, E: From<HMemError>>(
         &self,
-        entity: &str,
+        entity: &EntityRef,
         attribute: &str,
         change: impl FnOnce(Value, &TxnReads<'_, '_>) -> Result<(Option<Value>, T), E>,
     ) -> Result<Option<T>, E> {
@@ -782,9 +792,9 @@ impl HMemStore {
     /// post: true removes both keys atomically, false leaves state unchanged when the primary is absent
     pub fn delete_related_keys_atomic(
         &self,
-        primary_entity: &str,
+        primary_entity: &EntityRef,
         primary_attribute: &str,
-        related_entity: &str,
+        related_entity: &EntityRef,
         related_attribute: &str,
     ) -> Result<bool, HMemError> {
         let mut connection = self.pooled_sqlite_connection("atomic related-key deletion")?;
@@ -835,7 +845,7 @@ impl HMemStore {
     pub fn delete_by_pko_procedure_if_key_exists_atomic(
         &self,
         procedure: &str,
-        required_entity: &str,
+        required_entity: &EntityRef,
         required_attribute: &str,
     ) -> Result<Option<Vec<(String, String)>>, HMemError> {
         let mut connection = self.pooled_sqlite_connection("atomic procedure deletion")?;
@@ -908,7 +918,7 @@ impl HMemStore {
     /// pre:  entity is non-empty
     /// post: returns Vec of h_mems matching entity
     #[must_use = "result must be used"]
-    pub fn query_by_entity(&self, entity: &str) -> Result<Vec<HMem>, HMemError> {
+    pub fn query_by_entity(&self, entity: &EntityRef) -> Result<Vec<HMem>, HMemError> {
         self.query_rows(
             &format!("SELECT {HMEM_COLUMNS} FROM hmems WHERE entity = ?1 ORDER BY valid_from DESC"),
             &[DbValue::Text(entity.to_string())],
@@ -1085,7 +1095,7 @@ impl HMemStore {
     /// post: returns Vec of matching h_mems
     pub fn query_by_entity_attribute(
         &self,
-        entity: &str,
+        entity: &EntityRef,
         attribute: &str,
     ) -> Result<Vec<HMem>, HMemError> {
         self.query_rows(
@@ -1558,7 +1568,7 @@ impl HMemStore {
 
 struct HMemRow {
     id: HMemId,
-    entity: String,
+    entity: EntityRef,
     attribute: String,
     value: String,
     valid_from: String,
@@ -1643,7 +1653,7 @@ mod tests {
         let entities = ["a", "ab", "abc", "ab:x", "ab\u{007F}", "ac", "b"];
         for (index, entity) in entities.iter().enumerate() {
             store.insert(&HMem::new(
-                entity,
+                *entity,
                 &format!("fact{index}"),
                 serde_json::json!(index),
                 WebID::new(),
@@ -1652,7 +1662,7 @@ mod tests {
         let expected: Vec<&str> = vec!["ab", "abc", "ab:x", "ab\u{007F}"];
 
         let listed = store.query_by_entity_prefix("ab", 10)?;
-        let mut got: Vec<String> = listed.iter().map(|h| h.entity.clone()).collect();
+        let mut got: Vec<String> = listed.iter().map(|h| h.entity.to_string()).collect();
         got.sort();
         let mut want: Vec<String> = expected
             .iter()
@@ -1685,7 +1695,7 @@ mod tests {
         );
         let survivors = store.query_all(100)?;
         let mut survivor_entities: Vec<String> =
-            survivors.iter().map(|h| h.entity.clone()).collect();
+            survivors.iter().map(|h| h.entity.to_string()).collect();
         survivor_entities.sort();
         let mut remaining: Vec<String> = ["a", "ac", "b"]
             .iter()
@@ -1812,7 +1822,7 @@ mod tests {
         store.insert(&marked)?;
         store.update(&marked.id, serde_json::json!("refreshed"), 0.4)?;
         let replaced = store
-            .query_by_entity("company:A")?
+            .query_by_entity(&crate::EntityRef::from("company:A"))?
             .into_iter()
             .find(|h_mem| h_mem.value == serde_json::json!("refreshed"))
             .expect("replacement row");
@@ -1942,7 +1952,7 @@ mod tests {
             store
                 .insert_batch_replacing_key_atomic(
                     &[lesson.clone(), new_marker.clone()],
-                    entity,
+                    &crate::EntityRef::from(entity),
                     "distilled_through",
                 )
                 .is_err()

@@ -347,7 +347,7 @@ impl ComposeService {
                 continue;
             }
 
-            matched.push((r.distance, r.embedding.entity_ref.clone(), salience));
+            matched.push((r.distance, r.embedding.entity_ref.to_string(), salience));
         }
 
         debug!(
@@ -456,7 +456,7 @@ impl ComposeService {
         } else {
             match store
                 .embedding_store()
-                .get(&request.cognition.embedding.centroid_entity_ref)
+                .get(&hkask_storage::EntityRef::from(&request.cognition.embedding.centroid_entity_ref))
             {
                 Ok(centroid_embedding) => {
                     let prose_vector = inference

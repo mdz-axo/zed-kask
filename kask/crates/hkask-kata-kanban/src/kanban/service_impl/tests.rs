@@ -334,7 +334,10 @@ fn task_comment_preserves_the_task_row_h_mem_id() {
         .unwrap();
     let before = svc
         .store
-        .query_by_entity_attribute("kanban:task", &task.id.to_string())
+        .query_by_entity_attribute(
+            &hkask_storage::EntityRef::from("kanban:task"),
+            &task.id.to_string(),
+        )
         .unwrap()
         .into_iter()
         .next()
@@ -344,7 +347,10 @@ fn task_comment_preserves_the_task_row_h_mem_id() {
         .expect("comment lands");
     let after = svc
         .store
-        .query_by_entity_attribute("kanban:task", &task.id.to_string())
+        .query_by_entity_attribute(
+            &hkask_storage::EntityRef::from("kanban:task"),
+            &task.id.to_string(),
+        )
         .unwrap()
         .into_iter()
         .next()
@@ -826,7 +832,7 @@ fn task_list_surfaces_undecodable_task_rows() -> anyhow::Result<()> {
     // parse (schema drift, a torn write) — the index entry stays intact.
     svc.store
         .update_value_atomic::<_, hkask_storage::HMemError>(
-            "kanban:task",
+            &hkask_storage::EntityRef::from("kanban:task"),
             &task.id.to_string(),
             |_| Ok((Some(serde_json::json!({"corrupted": true})), ())),
         )?
@@ -861,7 +867,7 @@ fn wip_count_fails_closed_on_undecodable_sibling() -> anyhow::Result<()> {
     let mover = svc.task_create(board.id, TaskSpec::new("Mover".into()), owner)?;
     svc.store
         .update_value_atomic::<_, hkask_storage::HMemError>(
-            "kanban:task",
+            &hkask_storage::EntityRef::from("kanban:task"),
             &corrupted.id.to_string(),
             |_| Ok((Some(serde_json::json!({"corrupted": true})), ())),
         )?
@@ -1673,7 +1679,10 @@ fn board_rename_preserves_the_board_row_h_mem_id() {
     let (svc, board, _owner) = make_service_with_board();
     let before = svc
         .store
-        .query_by_entity_attribute("kanban:board", &board.id.to_string())
+        .query_by_entity_attribute(
+            &hkask_storage::EntityRef::from("kanban:board"),
+            &board.id.to_string(),
+        )
         .unwrap()
         .into_iter()
         .next()
@@ -1682,7 +1691,10 @@ fn board_rename_preserves_the_board_row_h_mem_id() {
     svc.board_rename(board.id, "Renamed").unwrap();
     let after = svc
         .store
-        .query_by_entity_attribute("kanban:board", &board.id.to_string())
+        .query_by_entity_attribute(
+            &hkask_storage::EntityRef::from("kanban:board"),
+            &board.id.to_string(),
+        )
         .unwrap()
         .into_iter()
         .next()
@@ -1729,10 +1741,17 @@ fn task_create_atomic_when_index_insert_fails() -> anyhow::Result<()> {
             .is_err()
     );
     assert!(env.service.task_list(env.board.id, None)?.tasks.is_empty());
-    assert!(env.store.query_by_entity("kanban:task")?.is_empty());
     assert!(
         env.store
-            .query_by_entity(&format!("kanban:board_tasks:{}", env.board.id))?
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))?
+            .is_empty()
+    );
+    assert!(
+        env.store
+            .query_by_entity(&hkask_storage::EntityRef::from(format!(
+                "kanban:board_tasks:{}",
+                env.board.id
+            )))?
             .is_empty()
     );
     Ok(())
@@ -2222,10 +2241,17 @@ fn task_delete_after_update_removes_replacement_payload() -> anyhow::Result<()> 
     service.task_delete(task.id, owner)?;
     assert!(service.task_get(task.id)?.is_none());
     assert!(service.task_list(board.id, None)?.tasks.is_empty());
-    assert!(store.query_by_entity("kanban:task")?.is_empty());
     assert!(
         store
-            .query_by_entity(&format!("kanban:board_tasks:{}", board.id))?
+            .query_by_entity(&hkask_storage::EntityRef::from("kanban:task"))?
+            .is_empty()
+    );
+    assert!(
+        store
+            .query_by_entity(&hkask_storage::EntityRef::from(format!(
+                "kanban:board_tasks:{}",
+                board.id
+            )))?
             .is_empty()
     );
     assert_eq!(
@@ -2679,7 +2705,7 @@ fn board_list_surfaces_undecodable_board_rows() -> anyhow::Result<()> {
     let healthy = svc.board_create(owner, "Healthy", &make_default_columns())?;
     svc.store
         .update_value_atomic::<_, hkask_storage::HMemError>(
-            "kanban:board",
+            &hkask_storage::EntityRef::from("kanban:board"),
             &board.id.to_string(),
             |_| Ok((Some(serde_json::json!({"corrupted": true})), ())),
         )?
@@ -2847,7 +2873,7 @@ fn task_criteria_store_only_their_description_and_older_rows_still_read() -> any
     }
     svc.store
         .update_value_atomic::<_, hkask_storage::HMemError>(
-            "kanban:task",
+            &hkask_storage::EntityRef::from("kanban:task"),
             &task.id.to_string(),
             |_| Ok((Some(older), ())),
         )?

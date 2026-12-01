@@ -104,7 +104,7 @@ fn validate_entity_key(entity: &str) -> Result<(), MemoryStoreError> {
 /// provenance-bearing `recall_text`; durable lessons use `text`. Goal projections
 /// preserve their complete canonical payload, without score-based redaction.
 pub fn semantic_passage_for_h_mem(h_mem: &HMem) -> Option<String> {
-    semantic_passage_for_value(&h_mem.entity, &h_mem.attribute, &h_mem.value)
+    semantic_passage_for_value(h_mem.entity.as_str(), &h_mem.attribute, &h_mem.value)
 }
 
 fn semantic_passage_for_value(
@@ -194,7 +194,7 @@ impl SemanticWrite<'_> {
             vector,
             model,
             &self.passage,
-            |attribute, value| semantic_passage_for_value(&self.h_mem.entity, attribute, value),
+            |attribute, value| semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value),
         )?;
         self.memory.emit_store_event(&self.h_mem);
         Ok(self.h_mem.id)
@@ -419,7 +419,7 @@ impl MemoryStore {
         &self,
         h_mem: HMem,
     ) -> Result<SemanticWrite<'_>, MemoryStoreError> {
-        validate_entity_key(&h_mem.entity)?;
+        validate_entity_key(h_mem.entity.as_str())?;
         Ok(self.semantic_write(h_mem, None))
     }
 
@@ -492,7 +492,7 @@ impl MemoryStore {
     ///
     /// Emits a `reg.memory.encode` span for observability.
     pub fn store(&self, h_mem: HMem) -> Result<(), MemoryStoreError> {
-        validate_entity_key(&h_mem.entity)?;
+        validate_entity_key(h_mem.entity.as_str())?;
         self.h_mem_store.insert(&h_mem)?;
         self.emit_store_event(&h_mem);
         Ok(())
@@ -509,10 +509,10 @@ impl MemoryStore {
         attribute: &str,
     ) -> Result<(), MemoryStoreError> {
         for h_mem in h_mems {
-            validate_entity_key(&h_mem.entity)?;
+            validate_entity_key(h_mem.entity.as_str())?;
         }
         self.h_mem_store
-            .insert_batch_replacing_key_atomic(h_mems, entity, attribute)?;
+            .insert_batch_replacing_key_atomic(h_mems, &hkask_storage::EntityRef::from(entity), attribute)?;
         for h_mem in h_mems {
             self.emit_store_event(h_mem);
         }
@@ -536,7 +536,7 @@ impl MemoryStore {
             .into());
         }
         for entry in entries {
-            validate_entity_key(entry.entity_ref)?;
+            validate_entity_key(entry.entity_ref.as_str())?;
         }
         self.embedding.publish_corpus_batch(entries)?;
         for entry in entries {
@@ -588,7 +588,7 @@ impl MemoryStore {
     /// touching `recalled_at`. Use for recall paths that inspect many
     /// candidates but only act on a few.
     pub fn query_deduped_untouched(&self, entity: &str) -> Result<Vec<HMem>, MemoryStoreError> {
-        let h_mems = self.h_mem_store.query_by_entity(entity)?;
+        let h_mems = self.h_mem_store.query_by_entity(&hkask_storage::EntityRef::from(entity))?;
         let decayed: Vec<HMem> = h_mems
             .into_iter()
             .map(|mut t| {
@@ -660,7 +660,7 @@ impl MemoryStore {
     /// key (one thread's turns, one thread's watermark, one lesson key) use
     /// this, and it cannot return a sibling whose key merely starts the same.
     pub fn h_mems_by_entity(&self, entity: &str) -> Result<Vec<HMem>, MemoryStoreError> {
-        self.h_mem_store.query_by_entity(entity).map_err(Into::into)
+        self.h_mem_store.query_by_entity(&hkask_storage::EntityRef::from(entity)).map_err(Into::into)
     }
 
     /// Query all h_mems by entity prefix, without decay or dedup.
@@ -788,7 +788,7 @@ impl MemoryStore {
     ) -> Result<String, MemoryStoreError> {
         Ok(self
             .embedding
-            .store(entity_ref, vector, model, passage_text)?)
+            .store(&hkask_storage::EntityRef::from(entity_ref), vector, model, passage_text)?)
     }
 
     /// Return whether one entity already has an embedding for exact passage text.
@@ -799,7 +799,7 @@ impl MemoryStore {
     ) -> Result<bool, MemoryStoreError> {
         Ok(self
             .embedding
-            .contains_entity_passage(entity_ref, passage_text)?)
+            .contains_entity_passage(&hkask_storage::EntityRef::from(entity_ref), passage_text)?)
     }
 
     /// Check exact-passage semantic eligibility for a resolved active producer.
@@ -815,7 +815,7 @@ impl MemoryStore {
         fresh_vector: &[f32],
     ) -> Result<bool, MemoryStoreError> {
         Ok(self.embedding.contains_entity_passage_with_model(
-            entity_ref,
+            &hkask_storage::EntityRef::from(entity_ref),
             passage_text,
             producer_model,
             fresh_vector,
@@ -833,7 +833,7 @@ impl MemoryStore {
     ) -> Result<usize, MemoryStoreError> {
         Ok(self
             .embedding
-            .delete_by_entity_ref_and_passages(entity_ref, &[passage_text.to_string()])?)
+            .delete_by_entity_ref_and_passages(&hkask_storage::EntityRef::from(entity_ref), &[passage_text.to_string()])?)
     }
 
     /// KNN search gated on model identity: rows whose recorded model matches
@@ -932,7 +932,7 @@ impl MemoryStore {
                 && hkask_types::corpus::is_corpus_passage_ref(entity_ref)
                 && seen.insert(entity_ref)
             {
-                let embedding = self.embedding.get(entity_ref)?;
+                let embedding = self.embedding.get(&hkask_storage::EntityRef::from(entity_ref))?;
                 matching.push((entity_ref.clone(), embedding.vector));
             }
         }
@@ -977,7 +977,7 @@ impl MemoryStore {
             match model {
                 Some(m) => {
                     // A centroid has one current value, unlike multi-passage entities.
-                    self.embedding.replace(ref_to_store, &centroid, m, None)?;
+                    self.embedding.replace(&hkask_storage::EntityRef::from(ref_to_store), &centroid, m, None)?;
                     true
                 }
                 None => false,
@@ -997,7 +997,7 @@ impl MemoryStore {
         let to_delete = self.embedding.query_by_prefix(prefix)?;
         let mut count = 0;
         for entity_ref in &to_delete {
-            match self.embedding.delete(entity_ref) {
+            match self.embedding.delete(&hkask_storage::EntityRef::from(entity_ref)) {
                 Ok(()) => count += 1,
                 Err(e) => tracing::warn!(
                     target: "hkask.memory",
@@ -1089,7 +1089,7 @@ impl MemoryStore {
     /// The forgetting pass uses this so a forgotten thread's turn
     /// embeddings stop dominating semantic recall.
     pub fn delete_embeddings_by_entity(&self, entity_ref: &str) -> Result<usize, MemoryStoreError> {
-        Ok(self.embedding.delete_all_by_entity_ref(entity_ref)?)
+        Ok(self.embedding.delete_all_by_entity_ref(&hkask_storage::EntityRef::from(entity_ref))?)
     }
 
     /// Delete the embedding rows of one entity whose passage text is in
@@ -1105,7 +1105,7 @@ impl MemoryStore {
     ) -> Result<usize, MemoryStoreError> {
         Ok(self
             .embedding
-            .delete_by_entity_ref_and_passages(entity_ref, passages)?)
+            .delete_by_entity_ref_and_passages(&hkask_storage::EntityRef::from(entity_ref), passages)?)
     }
 
     /// Delete orphaned rows in all three coupled stores: embeddings whose
@@ -1190,7 +1190,7 @@ impl MemoryStore {
             return Ok(());
         };
         let passage = semantic_passage_for_h_mem(&deleted);
-        self.cleanup_orphaned_references_for_entity(&deleted.entity, passage.as_deref());
+        self.cleanup_orphaned_references_for_entity(deleted.entity.as_str(), passage.as_deref());
         Ok(())
     }
 
@@ -1203,7 +1203,7 @@ impl MemoryStore {
     /// [`Self::delete_orphaned_embeddings`] is the backstop that catches
     /// anything a failed cleanup leaves behind.
     fn cleanup_orphaned_references_for_entity(&self, entity: &str, deleted_passage: Option<&str>) {
-        let remaining = match self.h_mem_store.query_by_entity(entity) {
+        let remaining = match self.h_mem_store.query_by_entity(&hkask_storage::EntityRef::from(entity)) {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(
@@ -1216,7 +1216,7 @@ impl MemoryStore {
             }
         };
         if remaining.is_empty() {
-            match self.embedding.delete_all_by_entity_ref(entity) {
+            match self.embedding.delete_all_by_entity_ref(&hkask_storage::EntityRef::from(entity)) {
                 Ok(count) if count > 0 => tracing::debug!(
                     target: "hkask.memory",
                     entity,
@@ -1442,7 +1442,7 @@ impl MemoryStore {
                 continue;
             };
             let normalized = normalize_value(value_str);
-            let key = (h_mem.entity.clone(), h_mem.attribute.clone(), normalized);
+            let key = (h_mem.entity.to_string(), h_mem.attribute.clone(), normalized);
             groups.entry(key).or_default().push(h_mem);
         }
 
@@ -1650,7 +1650,7 @@ mod tests {
         assert_eq!(store.embedding_count()?, 0);
         assert!(
             HMemStore::from_driver(Arc::clone(&h_mem_driver))?
-                .query_by_entity("semantic:target")?
+                .query_by_entity(&hkask_storage::EntityRef::from("semantic:target"))?
                 .is_empty()
         );
         Ok(())
@@ -2087,14 +2087,14 @@ mod tests {
         // The recent h_mem survives.
         let remaining = store
             .h_mem_store
-            .query_by_entity("company:msft")
+            .query_by_entity(&hkask_storage::EntityRef::from("company:msft"))
             .expect("query");
         assert_eq!(remaining.len(), 1);
 
         // The old h_mem is gone.
         let old_remaining = store
             .h_mem_store
-            .query_by_entity("company:aapl")
+            .query_by_entity(&hkask_storage::EntityRef::from("company:aapl"))
             .expect("query");
         assert!(old_remaining.is_empty(), "old h_mem was pruned");
         assert!(store.get_by_id(&old.id).expect("query pruned ID").is_none());
@@ -2142,13 +2142,13 @@ mod tests {
 
         let ruling = store
             .h_mem_store
-            .query_by_entity("zed-kask/provider_budget_blocks")
+            .query_by_entity(&hkask_storage::EntityRef::from("zed-kask/provider_budget_blocks"))
             .expect("query ruling");
         assert_eq!(ruling.len(), 1, "knowledge row survives the scoped valve");
 
         let turn = store
             .h_mem_store
-            .query_by_entity("curator:thread:prune-scope-test")
+            .query_by_entity(&hkask_storage::EntityRef::from("curator:thread:prune-scope-test"))
             .expect("query turn");
         assert!(turn.is_empty(), "aged turn row was pruned");
 
@@ -2197,14 +2197,14 @@ mod tests {
         // The recalled one survives.
         let survived = store
             .h_mem_store
-            .query_by_entity("company:aapl")
+            .query_by_entity(&hkask_storage::EntityRef::from("company:aapl"))
             .expect("query");
         assert_eq!(survived.len(), 1, "recently-recalled old h_mem was spared");
 
         // The stale one is gone.
         let gone = store
             .h_mem_store
-            .query_by_entity("company:goog")
+            .query_by_entity(&hkask_storage::EntityRef::from("company:goog"))
             .expect("query");
         assert!(gone.is_empty(), "stale old h_mem was pruned");
     }
@@ -2242,7 +2242,7 @@ mod tests {
         // The remaining h_mems for ticker: one of the AAPL variants + MSFT.
         let remaining = store
             .h_mem_store
-            .query_by_entity_attribute("company:aapl", "ticker")
+            .query_by_entity_attribute(&hkask_storage::EntityRef::from("company:aapl"), "ticker")
             .expect("query");
         // query_by_entity_attribute returns all current h_mems — forgetting
         // deletes rows; there is no validity filter.
@@ -2267,7 +2267,7 @@ mod tests {
         assert_eq!(outcome.skipped_turn_storage, 2);
         let remaining = store
             .h_mem_store
-            .query_by_entity("curator:thread:t1")
+            .query_by_entity(&hkask_storage::EntityRef::from("curator:thread:t1"))
             .expect("query");
         assert_eq!(remaining.len(), 2, "both turns survive");
     }
@@ -2304,7 +2304,7 @@ mod tests {
         // The high-confidence one survives.
         let remaining = store
             .h_mem_store
-            .query_by_entity_attribute("company:aapl", "sector")
+            .query_by_entity_attribute(&hkask_storage::EntityRef::from("company:aapl"), "sector")
             .expect("query");
         assert_eq!(remaining.len(), 1);
         assert!((remaining[0].confidence.value() - 0.9).abs() < 1e-9);
@@ -2418,7 +2418,7 @@ mod tests {
 
         let first = store
             .h_mem_store
-            .query_by_entity("thread:a")
+            .query_by_entity(&hkask_storage::EntityRef::from("thread:a"))
             .expect("query first")
             .remove(0);
         store.delete_h_mem(&first.id).expect("delete one");
@@ -2435,7 +2435,7 @@ mod tests {
 
         let second = store
             .h_mem_store
-            .query_by_entity("thread:a")
+            .query_by_entity(&hkask_storage::EntityRef::from("thread:a"))
             .expect("query second")
             .remove(0);
         store.delete_h_mem(&second.id).expect("delete last");
@@ -2485,7 +2485,7 @@ mod tests {
 
         let first = store
             .h_mem_store
-            .query_by_entity("thread:t10")
+            .query_by_entity(&hkask_storage::EntityRef::from("thread:t10"))
             .expect("query rows")
             .into_iter()
             .find(|row| row.value == serde_json::json!("alpha content"))
@@ -2509,7 +2509,7 @@ mod tests {
         assert_eq!(
             store
                 .h_mem_store
-                .query_by_entity("thread:t10")
+                .query_by_entity(&hkask_storage::EntityRef::from("thread:t10"))
                 .expect("query rows")
                 .len(),
             1,
@@ -2550,7 +2550,7 @@ mod tests {
 
         let survivors = store
             .h_mem_store
-            .query_by_entity("company:a")
+            .query_by_entity(&hkask_storage::EntityRef::from("company:a"))
             .expect("query rows");
         assert_eq!(survivors.len(), 1, "one of the near-duplicates survives");
         let survivor_passage = survivors[0].value.as_str().expect("string value");
@@ -2590,7 +2590,7 @@ mod tests {
 
         let first = store
             .h_mem_store
-            .query_by_entity("thread:t11")
+            .query_by_entity(&hkask_storage::EntityRef::from("thread:t11"))
             .expect("query rows")
             .into_iter()
             .find(|row| row.attribute == "chunk:0")
@@ -2678,12 +2678,12 @@ mod tests {
         for entity in &retained {
             store
                 .h_mem_store
-                .insert(&HMem::new(entity, "qa", serde_json::json!("keep"), owner))?;
+                .insert(&HMem::new(*entity, "qa", serde_json::json!("keep"), owner))?;
             store.store_embedding(entity, &vector, "test-model", Some("keep"))?;
         }
         for entity in [&bulk.entity, &tail.entity] {
             store.store_embedding(entity, &vector, "test-model", Some("delete"))?;
-            store.record_co_occurrence(&[entity.clone(), retained[0].to_string()])?;
+            store.record_co_occurrence(&[entity.to_string(), retained[0].to_string()])?;
         }
         store.record_co_occurrence(&[retained[0].to_string(), retained[1].to_string()])?;
         assert_eq!(store.h_mem_count()?, 100_001 + retained.len());
@@ -2698,15 +2698,15 @@ mod tests {
                 "deleted entity {entity} must not retain an embedding"
             );
             assert_eq!(
-                store.connectedness(entity)?,
+                store.connectedness(entity.as_str())?,
                 0,
                 "deleted entity links must go"
             );
         }
         for entity in &retained {
-            assert_eq!(store.h_mem_store.query_by_entity(entity)?.len(), 1);
+            assert_eq!(store.h_mem_store.query_by_entity(&hkask_storage::EntityRef::from(*entity))?.len(), 1);
             assert_eq!(
-                store.embedding.get(entity)?.passage_text.as_deref(),
+                store.embedding.get(&hkask_storage::EntityRef::from(*entity))?.passage_text.as_deref(),
                 Some("keep")
             );
         }
@@ -3064,12 +3064,12 @@ mod tests {
         }
         let stored_first = store
             .embedding
-            .get("corpus:first")
+            .get(&hkask_storage::EntityRef::from("corpus:first"))
             .expect("stored first")
             .vector;
         let stored_second = store
             .embedding
-            .get("other:second")
+            .get(&hkask_storage::EntityRef::from("other:second"))
             .expect("stored second")
             .vector;
         let expected_centroid: Vec<f32> = stored_first
@@ -3112,7 +3112,7 @@ mod tests {
         assert_eq!(
             store
                 .embedding
-                .get("corpus:first")
+                .get(&hkask_storage::EntityRef::from("corpus:first"))
                 .expect("original")
                 .vector,
             stored_first
@@ -3120,7 +3120,7 @@ mod tests {
         assert_eq!(
             store
                 .embedding
-                .get("other:second")
+                .get(&hkask_storage::EntityRef::from("other:second"))
                 .expect("original")
                 .vector,
             stored_second
@@ -3201,8 +3201,8 @@ mod tests {
             let source_id = store.store_embedding("corpus:source", &source, "m", Some("source"))?;
             let original_id =
                 store.store_embedding(destination, &original, "old", Some("original"))?;
-            let stored_source = store.embedding.get("corpus:source")?.vector;
-            let stored_original = store.embedding.get(destination)?.vector;
+            let stored_source = store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.vector;
+            let stored_original = store.embedding.get(&hkask_storage::EntityRef::from(destination))?.vector;
             let pool = driver.sqlite_pool().expect("SQLite pool");
             pool.get()?.execute_batch(trigger)?;
 
@@ -3222,14 +3222,14 @@ mod tests {
                 ),
                 "{error}"
             );
-            let retained = store.embedding.get(destination)?;
+            let retained = store.embedding.get(&hkask_storage::EntityRef::from(destination))?;
             assert_eq!(retained.id, original_id);
             assert_eq!(retained.vector, stored_original);
             assert_eq!(retained.model, "old");
             assert_eq!(retained.passage_text.as_deref(), Some("original"));
             assert_eq!(store.embedding_count()?, 2);
-            assert_eq!(store.embedding.get("corpus:source")?.id, source_id);
-            assert_eq!(store.embedding.get("corpus:source")?.vector, stored_source);
+            assert_eq!(store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.id, source_id);
+            assert_eq!(store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.vector, stored_source);
             let nearest = store.search_similar(&original, 1, "old", None)?;
             let nearest = nearest
                 .results
@@ -3253,7 +3253,7 @@ mod tests {
         let destination = "style:test:hopper:centroid";
         let source = vec![0.5; dim];
         let source_id = store.store_embedding("corpus:source", &source, "m", Some("source"))?;
-        let stored_source = store.embedding.get("corpus:source")?.vector;
+        let stored_source = store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.vector;
         // Ordinary embedding writes must still append, including old duplicate destinations.
         store.store_embedding(destination, &vec![0.0; dim], "old", None)?;
         store.store_embedding(destination, &vec![0.2; dim], "old", None)?;
@@ -3289,7 +3289,7 @@ mod tests {
         assert_eq!(store.embedding_count()?, 2);
         for (actual, expected) in store
             .embedding
-            .get(destination)?
+            .get(&hkask_storage::EntityRef::from(destination))?
             .vector
             .iter()
             .zip(&stored_source)
@@ -3299,8 +3299,8 @@ mod tests {
                 "stored centroid drifted beyond int8 quantum: got {actual}, expected {expected}"
             );
         }
-        assert_eq!(store.embedding.get("corpus:source")?.id, source_id);
-        assert_eq!(store.embedding.get("corpus:source")?.vector, stored_source);
+        assert_eq!(store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.id, source_id);
+        assert_eq!(store.embedding.get(&hkask_storage::EntityRef::from("corpus:source"))?.vector, stored_source);
         assert_eq!(
             store.search_similar(&source, 10, "m", None)?.results.len(),
             1,

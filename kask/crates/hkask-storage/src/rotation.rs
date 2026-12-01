@@ -1181,7 +1181,7 @@ pub(crate) mod tests {
         let mut other = vec![0.0f32; 1024];
         other[0] = 1.0;
         embeddings
-            .store("new-entity", &other, "test-model", None)
+            .store(&crate::EntityRef::from("new-entity"), &other, "test-model", None)
             .expect("new embedding");
         for (vector, entity) in [(&query, "test-entity"), (&other, "new-entity")] {
             let result = embeddings

@@ -106,7 +106,7 @@ fn database_origin(path: &str) -> Result<Origin, McpToolError> {
 
 /// One passage item for `PassageIndex::publish_durable_batch`.
 pub struct DurableBatchItem<'a> {
-    pub entity_ref: &'a str,
+    pub entity_ref: hkask_storage::EntityRef,
     pub text: &'a str,
     pub embedding: &'a [f32],
     pub model: &'a str,
@@ -206,7 +206,7 @@ impl PassageIndex {
                     let mut ontology = hkask_types::HMemOntology::state(
                         hkask_bridge_ontology::dc_bibo::DOCUMENT,
                         Vec::new(),
-                        item.entity_ref,
+                        item.entity_ref.as_str(),
                     );
                     ontology.pko_procedure = Some(proc_name.to_string());
                     ontology.pko_step = Some(item.entity_ref.to_string());
@@ -214,14 +214,14 @@ impl PassageIndex {
                 };
 
                 let text_h_mem = hkask_storage::HMem::new(
-                    item.entity_ref,
+                    &item.entity_ref,
                     "text",
                     json!(item.text),
                     write.writer,
                 )
                 .with_ontology(make_ontology("PassageIndex::publish_durable_batch"));
                 let signals_h_mem = hkask_storage::HMem::new(
-                    item.entity_ref,
+                    &item.entity_ref,
                     "method_signals",
                     signals,
                     write.writer,
@@ -233,7 +233,7 @@ impl PassageIndex {
                     .filter(|s| !s.is_empty())
                     .map(|provider| {
                         hkask_storage::HMem::new(
-                            item.entity_ref,
+                            &item.entity_ref,
                             "origin_provider",
                             json!(provider),
                             write.writer,
@@ -250,7 +250,7 @@ impl PassageIndex {
                 .zip(prepared_hmems.iter())
                 .map(|(item, (text_h_mem, signals_h_mem, origin_h_mem))| {
                     hkask_storage::CorpusPassageBatchEntry {
-                        entity_ref: item.entity_ref,
+                        entity_ref: &item.entity_ref,
                         text_h_mem: Some(text_h_mem),
                         signals_h_mem: Some(signals_h_mem),
                         origin_h_mem: origin_h_mem.as_ref(),
@@ -264,7 +264,7 @@ impl PassageIndex {
             items
                 .iter()
                 .map(|item| hkask_storage::CorpusPassageBatchEntry {
-                    entity_ref: item.entity_ref,
+                    entity_ref: &item.entity_ref,
                     text_h_mem: None,
                     signals_h_mem: None,
                     origin_h_mem: None,
@@ -595,7 +595,7 @@ mod tests {
             index.publish_durable_batch(
                 &write,
                 &[DurableBatchItem {
-                    entity_ref: entity,
+                    entity_ref: hkask_storage::EntityRef::from(entity),
                     text,
                     embedding: emb,
                     model: "test-model",

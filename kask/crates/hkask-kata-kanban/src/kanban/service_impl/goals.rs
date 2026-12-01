@@ -10,6 +10,10 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 const GOAL_ENTITY: &str = "kanban:goal";
+
+fn eref(s: impl Into<String>) -> hkask_storage::EntityRef {
+    hkask_storage::EntityRef::new(s)
+}
 impl From<hkask_storage::HMemError> for KanbanError {
     fn from(error: hkask_storage::HMemError) -> Self {
         KanbanError::Internal(format!("atomic goal transition failed: {error}"))
@@ -370,7 +374,7 @@ impl KanbanService {
     pub fn goal_get(&self, id: GoalID, owner: WebID) -> Result<Option<Goal>, KanbanError> {
         let rows = self
             .store
-            .query_by_entity_attribute(GOAL_ENTITY, &id.to_string())?;
+            .query_by_entity_attribute(&eref(GOAL_ENTITY), &id.to_string())?;
         if rows.len() > 1 {
             return Err(invalid("duplicate canonical goal key"));
         }
@@ -392,14 +396,14 @@ impl KanbanService {
             .transpose()
     }
     pub fn goal_list(&self, owner: &WebID) -> Result<Vec<Goal>, KanbanError> {
-        owned_goals(*owner, self.store.query_by_entity(GOAL_ENTITY)?)
+        owned_goals(*owner, self.store.query_by_entity(&eref(GOAL_ENTITY))?)
     }
 
     /// Trusted native-host scheduling scan, not an MCP route. Validate each
     /// owner's records through the same collector as caller-scoped listing.
     pub fn goal_scan_for_host(&self) -> Result<HashMap<WebID, Vec<Goal>>, KanbanError> {
         let mut rows_by_owner: HashMap<WebID, Vec<HMem>> = HashMap::new();
-        for row in self.store.query_by_entity(GOAL_ENTITY)? {
+        for row in self.store.query_by_entity(&eref(GOAL_ENTITY))? {
             rows_by_owner
                 .entry(row.access.owner_webid)
                 .or_default()
@@ -418,7 +422,7 @@ impl KanbanService {
         change: impl FnOnce(&mut Goal) -> Result<bool, KanbanError>,
     ) -> Result<Goal, KanbanError> {
         self.store
-            .update_value_atomic(GOAL_ENTITY, &id.to_string(), |value| {
+            .update_value_atomic(&eref(GOAL_ENTITY), &id.to_string(), |value| {
                 let mut goal = decode_goal(value)?;
                 if goal.id != id {
                     return Err(invalid("goal identity changed during update"));

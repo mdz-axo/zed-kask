@@ -559,7 +559,7 @@ impl CorpusServer {
                     .iter()
                     .zip(vectors.iter())
                     .map(|(c, vector)| crate::index::DurableBatchItem {
-                        entity_ref: &c.0,
+                        entity_ref: hkask_storage::EntityRef::from(&c.0),
                         text: &c.1,
                         embedding: vector,
                         model: &durable_model,

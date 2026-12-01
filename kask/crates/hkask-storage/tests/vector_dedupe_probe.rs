@@ -39,7 +39,7 @@ fn vec0_returns_the_canonical_int8_bytes_and_the_store_decodes_them() -> anyhow:
     let dim = hkask_storage::embedding_dim();
     let mut vector = vec![0.0f32; dim];
     vector[7] = 1.0;
-    embeddings.store("probe:1", &vector, "fixture-model", Some("probe passage"))?;
+    embeddings.store(&hkask_storage::EntityRef::from("probe:1"), &vector, "fixture-model", Some("probe passage"))?;
 
     let connection = pool.get()?;
     let from_vec0: Vec<u8> = connection.query_row(
@@ -69,7 +69,7 @@ fn vec0_returns_the_canonical_int8_bytes_and_the_store_decodes_them() -> anyhow:
             .all(|(index, byte)| index == 7 || *byte == 0),
         "zero components quantize to 0"
     );
-    let stored = embeddings.get("probe:1")?;
+    let stored = embeddings.get(&hkask_storage::EntityRef::from("probe:1"))?;
     let max_error = stored
         .vector
         .iter()
@@ -106,7 +106,7 @@ fn drop_and_vacuum_work_without_the_vec0_module_loaded() -> anyhow::Result<()> {
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?;
         for index in 0..8 {
             embeddings.store(
-                &format!("probe:{index}"),
+                &hkask_storage::EntityRef::from(format!("probe:{index}")),
                 &fixture_vector(index as f32),
                 "fixture-model",
                 Some("probe passage"),
@@ -181,7 +181,7 @@ fn drop_and_vacuum_work_on_an_attached_database() -> anyhow::Result<()> {
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?;
         for index in 0..4 {
             embeddings.store(
-                &format!("probe:{index}"),
+                &hkask_storage::EntityRef::from(format!("probe:{index}")),
                 &fixture_vector(index as f32),
                 "fixture-model",
                 Some("probe passage"),

@@ -79,6 +79,10 @@ const BOARD_TASKS_PREFIX: &str = "kanban:board_tasks:";
 const CHANGES_ENTITY: &str = "kanban:changes";
 const CHANGES_ATTRIBUTE: &str = "revision";
 
+fn eref(s: impl Into<String>) -> hkask_storage::EntityRef {
+    hkask_storage::EntityRef::new(s)
+}
+
 impl KanbanService {
     /// Create a KanbanService backed by the given HMemStore.
     ///
@@ -172,7 +176,7 @@ impl KanbanService {
         let bumped: Result<Option<()>, KanbanError> = self
             .store
             .update_value_atomic::<(), TaskWriteError>(
-                CHANGES_ENTITY,
+                &eref(CHANGES_ENTITY),
                 CHANGES_ATTRIBUTE,
                 |current| {
                     let current: u64 = serde_json::from_value(current).unwrap_or(0);
@@ -196,7 +200,7 @@ impl KanbanService {
                 if self.store.insert(&counter).is_err() {
                     // Another process created the row first — bump it.
                     let _ = self.store.update_value_atomic::<(), TaskWriteError>(
-                        CHANGES_ENTITY,
+                        &eref(CHANGES_ENTITY),
                         CHANGES_ATTRIBUTE,
                         |current| {
                             let current: u64 = serde_json::from_value(current).unwrap_or(0);
@@ -226,7 +230,7 @@ impl KanbanService {
     pub fn changes_revision(&self) -> Result<u64, KanbanError> {
         let h_mems = self
             .store
-            .query_by_entity_attribute(CHANGES_ENTITY, CHANGES_ATTRIBUTE)
+            .query_by_entity_attribute(&eref(CHANGES_ENTITY), CHANGES_ATTRIBUTE)
             .map_err(|e| KanbanError::Internal(format!("h_mem query failed: {e}")))?;
         if let Some(h_mem) = h_mems.into_iter().next() {
             Ok(serde_json::from_value(h_mem.value).unwrap_or(0))
@@ -462,7 +466,7 @@ impl KanbanService {
     pub fn board_list(&self, owner: &WebID) -> Result<BoardListReport, KanbanError> {
         let h_mems = self
             .store
-            .query_by_entity(BOARD_ENTITY)
+            .query_by_entity(&eref(BOARD_ENTITY))
             .map_err(|e| KanbanError::Internal(format!("h_mem query failed: {e}")))?;
 
         let mut boards: Vec<Board> = Vec::new();
@@ -495,7 +499,7 @@ impl KanbanService {
     pub fn board_get(&self, board_id: BoardId) -> Result<Option<Board>, KanbanError> {
         let h_mems = self
             .store
-            .query_by_entity_attribute(BOARD_ENTITY, &board_id.to_string())
+            .query_by_entity_attribute(&eref(BOARD_ENTITY), &board_id.to_string())
             .map_err(|e| KanbanError::Internal(format!("h_mem query failed: {e}")))?;
 
         if let Some(t) = h_mems.into_iter().next() {
@@ -562,7 +566,7 @@ impl KanbanService {
         let value = serde_json::to_value(&board)
             .map_err(|e| KanbanError::Internal(format!("serialization failed: {e}")))?;
         let updated = self.store.update_value_atomic::<(), TaskWriteError>(
-            BOARD_ENTITY,
+            &eref(BOARD_ENTITY),
             &board_id.to_string(),
             |_| Ok((Some(value), ())),
         )?;
@@ -600,7 +604,7 @@ impl KanbanService {
         // carried the same resolve→write race as the task path
         // (card 84c7e7b8).
         let renamed = self.store.update_value_atomic::<(), TaskWriteError>(
-            BOARD_ENTITY,
+            &eref(BOARD_ENTITY),
             &board_id.to_string(),
             |_| Ok((Some(value), ())),
         )?;
@@ -715,7 +719,7 @@ impl KanbanService {
         let board_id_text = board_id.to_string();
         let inserted = self
             .store
-            .insert_batch_if_key_exists_atomic(&records, BOARD_ENTITY, &board_id_text)
+            .insert_batch_if_key_exists_atomic(&records, &eref(BOARD_ENTITY), &board_id_text)
             .map_err(|error| {
                 KanbanError::Internal(format!("atomic task publication failed: {error}"))
             })?;
@@ -757,7 +761,7 @@ impl KanbanService {
         let index_entity = format!("{BOARD_TASKS_PREFIX}{board_id}");
         let index_triples = self
             .store
-            .query_by_entity(&index_entity)
+            .query_by_entity(&eref(index_entity.as_str()))
             .map_err(|e| KanbanError::Internal(format!("index query failed: {e}")))?;
         let mut tasks = Vec::new();
         let mut undecodable = Vec::new();
@@ -771,7 +775,7 @@ impl KanbanService {
             };
             let task_triples = self
                 .store
-                .query_by_entity_attribute(TASK_ENTITY, task_id_str)
+                .query_by_entity_attribute(&eref(TASK_ENTITY), task_id_str)
                 .map_err(|e| KanbanError::Internal(format!("task query failed: {e}")))?;
             let Some(row) = task_triples.into_iter().next() else {
                 undecodable.push(TaskIndexFault {
@@ -828,7 +832,7 @@ impl KanbanService {
     pub fn task_get(&self, task_id: TaskId) -> Result<Option<Task>, KanbanError> {
         let h_mems = self
             .store
-            .query_by_entity_attribute(TASK_ENTITY, &task_id.to_string())
+            .query_by_entity_attribute(&eref(TASK_ENTITY), &task_id.to_string())
             .map_err(|e| KanbanError::Internal(format!("h_mem query failed: {e}")))?;
 
         if let Some(t) = h_mems.into_iter().next() {
@@ -852,16 +856,21 @@ impl KanbanService {
         status: TaskStatus,
     ) -> Result<usize, KanbanError> {
         let index_entity = format!("{BOARD_TASKS_PREFIX}{board_id}");
-        let indexed = reads.attributes_by_entity(&index_entity).map_err(|error| {
-            KanbanError::Internal(format!("WIP count index read failed: {error}"))
-        })?;
+        let indexed = reads
+            .attributes_by_entity(&eref(index_entity.as_str()))
+            .map_err(|error| {
+                KanbanError::Internal(format!("WIP count index read failed: {error}"))
+            })?;
         let mut count = 0usize;
         for task_id in indexed {
-            let Some(value) = reads.value_by_key(TASK_ENTITY, &task_id).map_err(|error| {
-                KanbanError::Internal(format!(
-                    "WIP count unreliable: task {task_id} row read failed: {error}"
-                ))
-            })?
+            let Some(value) =
+                reads
+                    .value_by_key(&eref(TASK_ENTITY), &task_id)
+                    .map_err(|error| {
+                        KanbanError::Internal(format!(
+                            "WIP count unreliable: task {task_id} row read failed: {error}"
+                        ))
+                    })?
             else {
                 return Err(KanbanError::Internal(format!(
                     "WIP count unreliable: indexed task {task_id} has no row"
@@ -1255,9 +1264,9 @@ impl KanbanService {
         let deleted = self
             .store
             .delete_related_keys_atomic(
-                TASK_ENTITY,
+                &eref(TASK_ENTITY),
                 &task_id.to_string(),
-                &index_entity,
+                &eref(index_entity),
                 &task_id.to_string(),
             )
             .map_err(|error| {
@@ -1425,7 +1434,7 @@ impl KanbanService {
             .store
             .delete_by_pko_procedure_if_key_exists_atomic(
                 &board_id_text,
-                BOARD_ENTITY,
+                &eref(BOARD_ENTITY),
                 &board_id_text,
             )
             .map_err(|error| {
@@ -1476,7 +1485,7 @@ impl KanbanService {
         let (task, result) = self
             .store
             .update_value_atomic::<_, TaskWriteError>(
-                TASK_ENTITY,
+                &eref(TASK_ENTITY),
                 &task_id.to_string(),
                 |current| {
                     let mut task: Task = serde_json::from_value(current).map_err(|error| {
@@ -1526,7 +1535,7 @@ impl KanbanService {
         let (task, result) = self
             .store
             .update_value_atomic_with_reads::<_, TaskWriteError>(
-                TASK_ENTITY,
+                &eref(TASK_ENTITY),
                 &task_id.to_string(),
                 |current, reads| {
                     let mut task: Task = serde_json::from_value(current).map_err(|error| {

@@ -41,6 +41,9 @@ pub use embeddings::{
 pub mod vec0;
 pub use vec0::decode_int8_blob;
 
+mod entity_ref;
+pub use entity_ref::EntityRef;
+
 pub use hkask_types::HMemId;
 pub use hmem::{HMem, HMemError, HMemStore, Provenance, TxnReads};
 pub use regulation_store::RegulationArchive;

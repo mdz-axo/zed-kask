@@ -264,7 +264,8 @@ primitives:
     note: >-
       Pinned 2026-11-30 by a dedicated store-level join test (KNN hit
       resolves to exactly the h_mem under the same entity). Still no type
-      and no FK; the spec's deferred EntityRef newtype remains the real fix.
+      no FK; both stores now take the shared `EntityRef` newtype (landed 2026-11-30),
+      and the regression test pins the recall-side join.
 
   - id: rt-skill-single-source
     tier: runtime

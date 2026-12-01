@@ -295,9 +295,11 @@ enforced by:
    `semantic_search_resolves_the_named_passage_not_newer_siblings`, and
    `object_thread_memory_uses_one_passage_across_recall_legs`.
 
-A future `EntityRef(String)` newtype shared between `HMemStore` and
-`EmbeddingStore` would make this compile-time-enforced, but that is a
-cross-crate refactor deferred until a third embedding call site appears.
+`EntityRef` (`hkask-storage::EntityRef`, 2026-11-30) is the shared newtype
+for `HMemStore` and `EmbeddingStore`: `HMem::entity`, `EmbeddingStore`'s
+key parameter and `StoredEmbedding.entity_ref` are all `EntityRef`, so the
+join is type-enforced at the API boundary (prefix scans stay `&str` by
+design). The regression tests below remain the behavioral pin.
 
 ### Canonical entity keys (the key-space protocol)
 
@@ -981,10 +983,11 @@ FK. But the string-key design has three advantages:
 3. **Simplicity** — one store type, one join rule, no type system to keep
    in sync with the ontology blob.
 
-The trade-off: the invariant (`entity_ref == entity`) is enforced by a
-comment + test, not by the type system. A future `EntityRef(String)`
-newtype would make it compile-time-enforced, but that's deferred until a
-third embedding call site appears (YAGNI).
+The trade-off was: the invariant (`entity_ref == entity`) was enforced by a
+comment + test, not by the type system. `EntityRef`
+(`hkask-storage::EntityRef`, landed 2026-11-30) closed that gap — the
+invariant is now compile-time-enforced at the store APIs; the regression
+tests remain as behavioral pins.
 
 ### Why the embedding lives under the shared-copy entity
 
