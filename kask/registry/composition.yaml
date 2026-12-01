@@ -1,0 +1,264 @@
+# Co-research composition registry — the junctions where primitives meet.
+#
+# This file is the machine-checked junction inventory for zed-kask's co-research
+# environment. `primitives.yaml` says WHAT the primitives are; this file says
+# HOW they may touch. Same rules: this file is the specification; the docs are
+# prose commentary. Validated by `kask/scripts/check-primitives.sh` (same gate,
+# same schema discipline). An edge with status `gap` is an open junction, not a
+# covered one.
+#
+# ── C0 — the co-research composition charter ─────────────
+# RATIFIED by the operator 2026-11-30 with two amendments to the draft:
+#   Amendment A (C0-1): the rule binds the PROCEDURE, not the identity of the
+#     human. The code enforces a digest-checked ActionChoice on the native path;
+#     it cannot prove a human finger, only that the closing act had the human
+#     shape. Rubber-stamping is a socio-technical failure outside the gate.
+#   Amendment B (C0-4): the 2026-09-04 ruling stands. Every turn is ingested
+#     ambiently into curator memory — one write contract, yes; consent-gated,
+#     no. C0-4 is honored by construction of the single store and write path,
+#     not by a per-turn consent check; consent is the operator's standing
+#     instruction, revocable by deleting the store or excluding a thread.
+#   C0-5 remains OUTSTANDING by explicit operator decision: no egress gate
+#     exists; it is owned, scheduled (see egress spike), and not waived.
+# The agent may not widen or reinterpret these rules. Changes require the
+# operator's ruling recorded in this file's header.
+#
+# The five charter rules:
+#   C0-1 Closure is human.   No agent, tool, or loop may close a goal, an
+#        acceptance, a publication, or a spend. A verdict is work product;
+#        only a human ActionChoice closes.            (edges: e-goal-judge, e-goal-close)
+#   C0-2 Authority only narrows.  Every hop may only shrink the parent's grant;
+#        no primitive may mint authority.              (edges: e-agent-ipc, e-agent-mcp, e-runtime-server)
+#   C0-3 Every state change leaves a record.  Spans, h_mems, or goal events —
+#        never silence.                             (edges: e-turn-ingest, e-mcp-complete, e-goal-close)
+#   C0-4 One memory, one write contract.  All durable knowledge flows through
+#        MemoryStore under `semantic_passage_for_h_mem`; ambient ingest is
+#        operator-ratified (see Amendment B).          (edge: e-turn-ingest, e-recall)
+#   C0-5 Irreversibility is human-gated.  Anything unrecallable (publish, spend,
+#        delete-beyond-restore) requires a human act or an explicit grant.
+#        (edge: e-egress)  — OUTSTANDING, no mechanism today.
+#
+schema: composition/1
+edges:
+  # ── Goal lifecycle (protocol P-goal; anchor: GOAL_INTERFACE.md) ─────────
+  - id: e-goal-declare
+    from: human
+    to: goal-store
+    via: kanban_goal_create (spec + criteria + frozen digest)
+    pre: Goal requirements present; digest frozen at declaration
+    post: Goal recorded once, idempotently; replay returns the same record
+    failure: Changed spec under a reused id is refused as a new declaration
+    status: test_pinned
+    owner: kata-kanban maintainer
+    enforced_at: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+      command: cargo test -p hkask-mcp-kata-kanban --test goal_lifecycle
+
+  - id: e-goal-judge
+    from: agent
+    to: goal-store
+    via: kanban_goal_judge (verdict against frozen criteria)
+    pre: Verdict covers every criterion exactly once; confidence in [0,1]
+    post: Progress recorded; goal stays OPEN — verdicts never close
+    failure: Partial or extra criterion coverage is refused
+    status: test_pinned
+    owner: kata-kanban maintainer
+    enforced_at: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+      command: cargo test -p hkask-mcp-kata-kanban --test goal_lifecycle
+
+  - id: e-goal-close
+    from: human
+    to: goal-store
+    via: kanban_goal_close (native ActionChoice, spec digest check)
+    pre: Human accepts/stops; digest matches; closure event id unique
+    post: Goal closed with provenance; corrections are append-only
+    failure: Non-human close has no path; digest mismatch refused; replay-tolerant
+    status: runtime_enforced
+    owner: kata-kanban maintainer
+    enforced_at: kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+      command: cargo test -p hkask-mcp-kata-kanban --test goal_lifecycle
+
+  # ── Authority and execution (protocol P-authority) ──────────────────────
+  - id: e-agent-ipc
+    from: agent (child, inference IPC)
+    to: kask_bridge (inference_ipc_server)
+    via: tool_allowlist ∩ delegation grant (fail-closed)
+    pre: Caller declares a narrowing; parent grant exists and names the tool
+    post: Dispatch only within the intersection; everything else refused
+    failure: Missing grant, missing narrowing, or poisoned lock → no dispatch
+    status: runtime_enforced
+    owner: kask_bridge maintainer
+    enforced_at: kask/crates/kask_bridge/src/delegation_grants.rs
+    check:
+      path: kask/crates/kask_bridge/src/delegation_grants.rs
+      symbol: worktree_tools
+      command: cargo test -p kask_bridge delegation_grants
+
+  - id: e-agent-mcp
+    from: agent
+    to: McpRuntime (in-process governor)
+    via: invoke → cap charge → dispatch (or refusal)
+    pre: Tool is registered and enabled for the surface
+    post: Call metered; completion recorded
+    failure: Cap exhausted → refusal (fail-closed); unseeded agent → fail-OPEN (documented)
+    status: runtime_enforced
+    owner: hkask-mcp maintainer
+    enforced_at: kask/crates/hkask-mcp/src/runtime.rs
+    check:
+      path: kask/crates/hkask-mcp/src/runtime.rs
+      command: cargo test -p hkask-mcp exhausted_ceiling_trips_the_runaway_breaker
+
+  - id: e-runtime-server
+    from: McpRuntime
+    to: MCP child process (stdio, env-allowlisted)
+    via: spawned child + schema-bounded tool call
+    pre: Server id known; env/credential allowlist applied (unknown id → no env at all)
+    post: Tool result or typed error; stderr captured for diagnostics
+    failure: Unavailable → one retry; Interrupted → never retried; unknown id → fail-closed
+    status: ci_enforced
+    owner: kask_bridge maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-mcp-config-env.sh
+      command: bash kask/scripts/check-mcp-config-env.sh
+
+  - id: e-mcp-complete
+    from: MCP child
+    to: hkask-mcp (completion path)
+    via: ToolPort result (typed) + reg.mcp span
+    pre: A governed call occurred
+    post: Completion span recorded; interrupted ≠ truncated ≠ completed
+    failure: Silent success with no span is a defect; classification is pinned by D36/D25 tests
+    status: documented_process
+    owner: hkask-mcp maintainer
+    enforced_at: kask/crates/hkask-mcp/src/runtime.rs
+    note: Span emission is code, not a gate; classification pins exist (D36/D25) but no single command owns this edge — deliberately not overclaimed as test_pinned.
+
+  # ── Memory (protocol P-memory) ─────────────────────────────────────────
+  - id: e-turn-ingest
+    from: agent (any turn, incl. curator)
+    to: h_mem store (hkask-memory)
+    via: chunk → tag → embed → insert via semantic_passage_for_h_mem
+    pre: Turn completed
+    post: Chunks + vectors under one entity key; ambient, always-on
+    failure: Partial ingest is possible and unflagged; no consent gate on this edge
+    status: test_pinned
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/memory_store.rs
+    check:
+      path: kask/crates/hkask-memory/src/memory_store.rs
+      command: cargo test -p hkask-memory semantic_publication
+    note: The ambient, ungated write is deliberate (2026-09-04 ruling) — the C0-4-rated gap; author provenance is now stamped (2026-11-30) which unblocks future recall-side policy, but the write path itself remains ungated. Closing C0-4 requires a P2 amendment or an operator ruling, not code.
+
+  - id: e-recall
+    from: h_mem store
+    to: agent context
+    via: KNN + keyword leg, merged and ranked (relevance × confidence × connectedness)
+    pre: None — recall is ambient
+    post: Snippets injected; no provenance labels travel with them
+    failure: Empty or stale snippets are indistinguishable from good ones; no quality gate
+    status: documented_process
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/memory_store.rs
+    note: Recall fidelity is tested at the store; the injection decision is untested and unlabeled.
+
+  - id: e-curator-selfloop
+    from: curator
+    to: memory + curator context
+    via: curator turns ingested; curator recalls its own output next turn
+    pre: Curator acts
+    post: Self-referential memory accumulates
+    failure: Self-reinforcement / drift; attenuated by decay, the human veto, and (since 2026-11-30) an opt-in recall exclusion (`kask.memory.recall_exclude_curator_authored`, default off) that drops curator-authored rows from the ambient prompt-context recall; thread recall is unaffected
+    status: documented_process
+    owner: operator
+    enforced_at: kask/docs/architecture/memory-system-specification.md
+    note: Pilot landed 2026-11-30 (provenance stamp + exclusion seam, pinned by kask_bridge::memory::tests::recall_excluding_curator_authored_hides_only_curator_rows). The observer still shares the store; whether the default should flip is the operator's call after observing recall-quality deltas.
+
+  # ── Skills and determinism (protocol P-skill) ─────────────────────────
+  - id: e-skill-invoke
+    from: agent
+    to: SKILL.md body (rendered into context)
+    via: project-aware resolver (buffers → filesystem)
+    pre: Skill exists and is readable
+    post: Body present in context or absent — never partial
+    failure: Missing skill reads as "skill absent"; no error boundary at the seam
+    status: documented_process
+    owner: skills maintainer
+    enforced_at: crates/agent/src/tools/skill_tool.rs
+
+  - id: e-skill-lisp
+    from: skill step (markdown instructing the model)
+    to: lisp_eval sandbox
+    via: deterministic D-steps
+    pre: Source within admission limits; env is plain JSON
+    post: Deterministic value or refused error; never partial execution past a breach
+    failure: Budget/depth/size breach → refusal (not silent truncation)
+    status: runtime_enforced
+    owner: hkask-lisp maintainer
+    enforced_at: kask/crates/hkask-lisp/src/hkask_lisp.rs
+    check:
+      path: kask/crates/hkask-lisp/src/hkask_lisp.rs
+      symbol: eval_with_budget
+      command: cargo test -p hkask-lisp
+
+  # ── System seams (protocol P-seam) ─────────────────────────────────────
+  - id: e-kask-zed
+    from: kask/ crates
+    to: zed-kask crates
+    via: forbidden dependency direction (§13.1)
+    pre: Code compiles only if direction holds
+    post: kask crates never link zed crates
+    failure: Linkage refused at CI
+    status: ci_enforced
+    owner: fork maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-hkask-no-zed-deps.sh
+      command: bash kask/scripts/check-hkask-no-zed-deps.sh
+
+  - id: e-zed-zed
+    from: zed-kask
+    to: upstream zed
+    via: git merge seam (D-seam registry)
+    pre: Merge touches only seam files + workspace arrays; deletions re-asserted
+    post: Upstream improvements flow in without D-seam loss
+    failure: Unregistered upstream edits are unreviewable — hence the preflight and isolation gates
+    status: ci_enforced
+    owner: fork maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/build/check-zed-isolation.sh
+      command: bash kask/scripts/build/check-zed-isolation.sh
+
+  # ── The open edge (C0-5 stress point) ───────────────────────────────────
+  - id: e-egress
+    from: agent (any capability)
+    to: outside world (nostr publish, ecash send, file writes outside artifacts root, outbound HTTP)
+    via: whichever tool the model selects
+    pre: Tool is allowed by the profile
+    post: External world changed; no label records the data's provenance
+    failure: Prompt-injection-driven egress is indistinguishable from intentional egress
+    status: gap
+    owner: operator (accepted risk)
+    enforced_at: kask/docs/architecture/core/PRINCIPLES.md
+    note: The sharpest unenforced edge in the system. Authority is checked; information flow is not. C0-5 has no mechanism here today.
+
+  # ── The meta edge ───────────────────────────────────────────────────────
+  - id: e-registry-gate
+    from: primitives.yaml + composition.yaml
+    to: kask-invariants CI
+    via: check-primitives.sh (structure) — this file names the rule that checks the rules
+    pre: Registry parses; ids unique; checks resolve
+    post: CI green/red; claims cannot outpace evidence
+    failure: Gate green ≠ system correct (it proves bookkeeping, not behavior)
+    status: ci_enforced
+    owner: fork maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-primitives.sh
+      command: bash kask/scripts/check-primitives.sh

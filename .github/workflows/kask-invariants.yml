@@ -190,6 +190,8 @@ jobs:
         run: bash kask/scripts/check-clippy.sh
       - name: Kask subtree — canonical runner (nextest --profile kask; fails if zero tests ran)
         run: bash kask/scripts/test
+      - name: Registry checks — primitives & composition checks execute and pass
+        run: bash kask/scripts/check-primitives.sh --run-checks --max-gaps 4
       - name: MCP registration pins — every server's exact-name pin executes
         run: |
           while IFS= read -r server; do
@@ -207,6 +209,8 @@ jobs:
           bash kask/scripts/evaluate-test-evidence-selftest.sh "$PWD/target/debug/check_test_evidence"
       - name: Principle constraints — Magna Carta P1–P4 inventory structure & references
         run: bash kask/scripts/check-principle-constraints.sh
+      - name: Primitive registry — invariant/enforcement inventory is coherent
+        run: bash kask/scripts/check-primitives.sh
 
   zed-check:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

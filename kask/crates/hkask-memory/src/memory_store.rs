@@ -3363,4 +3363,39 @@ mod tests {
         assert_eq!(store.delete_h_mems_by_entity("curator:thread:a")?, 0);
         Ok(())
     }
+    /// The entity_ref invariant: an embedding's `entity_ref` must name the
+    /// h_mem whose `entity` it vectorizes. Recall hydrates KNN hits by
+    /// joining on this string; a drift between the two stores would make
+    /// recall silently return nothing or the wrong passage. There is no
+    /// foreign key — this test is the named pin.
+    #[test]
+    fn entity_ref_joins_embedding_to_its_own_h_mem() -> anyhow::Result<()> {
+        let store = test_store();
+        let dim = hkask_storage::embedding_dim();
+        let entities = ["thread:join-a", "thread:join-b"];
+        for (index, entity) in entities.iter().enumerate() {
+            let mut vector = vec![0.0f32; dim];
+            vector[index] = 1.0;
+            store.store(hkask_storage::HMem::new(
+                *entity,
+                "note",
+                serde_json::json!(format!("join-passage-{index}")),
+                WebID::new(),
+            ))?;
+            store.store_embedding(entity, &vector, "test-model", None)?;
+        }
+        for (index, entity) in entities.iter().enumerate() {
+            let mut query = vec![0.0f32; dim];
+            query[index] = 1.0;
+            let hits = store.search_similar(&query, 1, "test-model", None)?;
+            assert_eq!(hits.results.len(), 1, "one nearest neighbour expected");
+            let hit_entity = hits.results[0].embedding.entity_ref.as_str();
+            assert_eq!(hit_entity, *entity, "KNN hit must name the embedding's own entity_ref");
+            let rows = store.h_mems_by_entity(hit_entity)?;
+            assert_eq!(rows.len(), 1, "entity_ref must resolve to exactly one h_mem");
+            assert_eq!(rows[0].entity, hit_entity);
+        }
+        Ok(())
+    }
+
 }

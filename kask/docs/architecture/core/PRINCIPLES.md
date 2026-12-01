@@ -36,6 +36,25 @@ Everything below is the architectural expression of this lazy-universe grounding
 
 ---
 
+## The primitive and composition registries (machine-checked)
+
+Those principles are restated as enforceable primitives in
+[`kask/registry/primitives.yaml`](../../../registry/primitives.yaml) — a
+machine-readable inventory naming, for each invariant, its tier
+(constitutional / architectural / runtime), its status
+(`runtime_enforced` / `ci_enforced` / `test_pinned` / `documented_process` /
+`gap`) and the exact check that backs the claim. The junctions between
+primitives — goal lifecycle, authority, memory, skills, the fork seams,
+the egress boundary — are declared in
+[`kask/registry/composition.yaml`](../../../registry/composition.yaml) with
+their preconditions, failure semantics and conformance pins, plus the draft
+C0 co-research composition charter. Both are validated by
+`kask/scripts/check-primitives.sh` (inventory only by default; `--run-checks`
+executes each runnable check; CI runs the inventory gate) and wired into
+`kask-invariants.yml`. A gap entry is a declared hole with an owner, not an
+oversight; promotion from `documented_process` requires a named check in the
+same edit.
+
 ## 1. The Twelve Principles
 
 ### 1.1 Magna Carta Principles (Foundational)
