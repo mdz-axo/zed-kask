@@ -4625,6 +4625,7 @@ impl NativeThreadEnvironment {
         &self,
         label: String,
         model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
@@ -4655,7 +4656,8 @@ impl NativeThreadEnvironment {
         }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
-            let mut thread = Thread::new_subagent(&parent_thread_entity, model.as_ref(), cx);
+            let mut thread =
+                Thread::new_subagent(&parent_thread_entity, model.as_ref(), prompt_variant, cx);
             thread.set_title(label.into(), cx);
             thread
         });
@@ -4865,9 +4867,10 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         &self,
         label: String,
         model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
-        self.create_subagent_thread(label, model, cx)
+        self.create_subagent_thread(label, model, prompt_variant, cx)
     }
 
     fn resume_subagent(
@@ -4958,6 +4961,10 @@ impl SubagentHandle for NativeSubagentHandle {
 
     fn num_entries(&self, cx: &App) -> usize {
         self.acp_thread.read(cx).entries().len()
+    }
+
+    fn cumulative_usage(&self, cx: &App) -> Option<language_model::TokenUsage> {
+        Some(self.subagent_thread.read(cx).cumulative_token_usage())
     }
 
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>> {
@@ -5903,6 +5910,7 @@ mod internal_tests {
                 environment.create_subagent_thread(
                     "subagent".to_string(),
                     Some(AgentModelId::from("fake-corp/subagent-model".to_string())),
+                    crate::harness_profile::PromptVariant::Full,
                     cx,
                 )
             })
@@ -10346,8 +10354,16 @@ mod internal_tests {
         });
         assert_eq!(parent_project_id, project_id);
 
-        let subagent_thread =
-            cx.update(|cx| cx.new(|cx| Thread::new_subagent(&parent_thread, None, cx)));
+        let subagent_thread = cx.update(|cx| {
+            cx.new(|cx| {
+                Thread::new_subagent(
+                    &parent_thread,
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
+        });
 
         let _subagent_acp = agent.update(cx, |agent, cx| {
             agent.register_session(subagent_thread.clone(), parent_project_id, cx)
@@ -12599,10 +12615,24 @@ mod internal_tests {
         };
 
         let first_subagent = cx
-            .update(|cx| environment.create_subagent_thread("first".to_string(), None, cx))
+            .update(|cx| {
+                environment.create_subagent_thread(
+                    "first".to_string(),
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
             .unwrap();
         let second_subagent = cx
-            .update(|cx| environment.create_subagent_thread("second".to_string(), None, cx))
+            .update(|cx| {
+                environment.create_subagent_thread(
+                    "second".to_string(),
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
             .unwrap();
         cx.run_until_parked();
 
@@ -12725,7 +12755,7 @@ mod internal_tests {
         };
 
         let child = cx
-            .update(|cx| environment.create_subagent_thread("child".to_string(), None, cx))
+            .update(|cx| environment.create_subagent_thread("child".to_string(), None, crate::harness_profile::PromptVariant::Full, cx))
             .unwrap();
         cx.update(|cx| environment.resume_subagent_thread(child.id(), cx))
             .expect("resume the child");

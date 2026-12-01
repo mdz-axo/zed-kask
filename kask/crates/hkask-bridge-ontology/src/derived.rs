@@ -2685,6 +2685,30 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["valid_time"],
         authority: "operator ruling 2026-11-29 (kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md); Allen, CACM 26(11):832–843 (1983), doi:10.1145/182.358434",
     },
+    DerivedConcept {
+        term: "deductive_logic",
+        aliases: &["deductive logic", "deduction", "classical deduction"],
+        identity: "truth-preserving inference: the conclusion is entailed by the premises via valid rules, so true premises cannot yield a false conclusion",
+        definition: "Classical deductive reasoning: argument validity is a property of form, not content. A sound argument is a valid form with true premises. Decidability is per-fragment (propositional: decidable; first-order: semi-decidable; higher-order: not). In zed-kask it is the mode owned by lean-prover for machine-checked proofs and by pragmatic-semantics' D/P routing when a claim must be settled by rule application rather than judgment. The nameable violation: presenting a merely plausible or corroborated claim as deductively settled.",
+        constituents: &["deductive argument", "formal proofs", "inference"],
+        authority: "operator ruling 2026-11-30; Nieuwenhuis, Oliveras & Tinelli, 'Solving SAT and SAT Modulo Theories: From an abstract Davis–Putnam–Logemann–Loveland procedure to DPLL(T)', JACM 53(6):937–977 (2006), doi:10.1145/1217856.1217859; de Moura & Ullrich, 'The Lean 4 Theorem Prover and Programming Language', CADE-28 (2021), doi:10.1007/978-3-030-79876-5_37",
+    },
+    DerivedConcept {
+        term: "category_theory",
+        aliases: &["category theory", "category-theoretic"],
+        identity: "the study of structures via objects and structure-preserving maps (morphisms), their composition, and the equations they satisfy, up to isomorphism",
+        definition: "Category theory: mathematical structure characterized by objects, morphisms, identity and associative composition, with functors between categories and natural transformations between functors. In zed-kask it grounds compositional reasoning about typed interfaces and pipeline composition — the categorical lens on composition, duality and adjunctions — never a claim that a domain is 'a category' without exhibited objects, morphisms and laws. The nameable violation: categorical vocabulary applied decoratively, with no objects, morphisms or composition laws exhibited.",
+        constituents: &["functors", "formal proofs", "deductive_logic"],
+        authority: "operator ruling 2026-11-30; Mac Lane, Categories for the Working Mathematician (2nd ed., 1998), doi:10.1007/978-1-4757-4721-8; Fong & Spivak, An Invitation to Applied Category Theory (2019), doi:10.1017/9781108668804; Selinger, 'A Survey of Graphical Languages for Monoidal Categories' in New Structures for Physics (2010), doi:10.1007/978-3-642-12821-9_4",
+    },
+    DerivedConcept {
+        term: "inductive_inference",
+        aliases: &["inductive inference", "induction", "ampliative inference"],
+        identity: "ampliative generalization from observed instances to unobserved cases, valid in degree but never deductively certain",
+        definition: "Inductive inference: inferring general rules from finite observations. Unlike deduction it is not truth-preserving; its discipline is the quantification and control of ampliative risk — Jaynes' probability-as-extended-logic (2003), Solomonoff's universal induction as the limiting ideal (1964). In zed-kask it belongs to the inferential mode with calibrated uncertainty, distinct from deductive proof (no validity) and from abduction (inference to the best explanation). The nameable violation: reporting an inductive conclusion with deductive certainty.",
+        constituents: &["inference", "probabilistic_reasoning"],
+        authority: "operator ruling 2026-11-30; Jaynes, Probability Theory: The Logic of Science (2003), doi:10.1017/cbo9780511790423; Solomonoff, 'A formal theory of inductive inference, Parts I & II', Information and Control 7(1):1–22 & 7(3):224–254 (1964), doi:10.1016/s0019-9958(64)90223-2",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase alphanumeric
 /// characters only, separators and case folded away.
@@ -4637,6 +4661,47 @@ mod tests {
             assert!(
                 concept.authority.contains("operator ruling 2026-11-28"),
                 "{expected_term} must cite the 2026-11-28 operator ruling"
+            );
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to core"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn logic_ruling_2026_11_30_resolves_above_core_with_authority() {
+        let cases: &[(&str, &[&str])] = &[
+            ("deductive_logic", &["deductive logic", "deduction"]),
+            (
+                "category_theory",
+                &["category theory", "category-theoretic"],
+            ),
+            (
+                "inductive_inference",
+                &["inductive inference", "induction", "ampliative inference"],
+            ),
+        ];
+        for (expected_term, candidates) in cases {
+            for candidate in *candidates {
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung: {resolved:?}"
+                );
+            }
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            assert!(
+                concept.authority.contains("operator ruling 2026-11-30"),
+                "{expected_term} must cite the 2026-11-30 operator ruling"
             );
             for constituent in concept.constituents {
                 let resolved = crate::term_resolution::resolve_term(constituent);

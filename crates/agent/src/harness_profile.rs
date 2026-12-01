@@ -6,6 +6,55 @@
 //! `deepseek-tui`, `minimal`, `compact-local`) from `zed-kask`'s native Rust
 //! tool runtime without altering frontier cloud models (`full`).
 
+/// Per-subagent system-prompt variant for controlled prompt experiments.
+///
+/// The default is [`PromptVariant::Full`], byte-identical to the stock
+/// rendering. `WithoutOntoAnchor` drops the `onto_anchor` mandate from the
+/// system prompt *and* hides the tool from the subagent's toolset;
+/// `SelectiveOntoAnchor` replaces the mandate with the selective (load-bearing
+/// terms only, `core:5w1h_core` → coarse-anchor no-stall) wording and keeps
+/// the tool. Used by experiment `exp_27ab456db14949adb6b8609f4820b7f9`
+/// (slice 1, arms A–C); resolved at subagent creation and immutable for the
+/// subagent's lifetime.
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptVariant {
+    /// Stock system prompt; the `onto_anchor` mandate and tool are present.
+    #[default]
+    Full,
+    /// No `onto_anchor` mandate in the prompt and no `onto_anchor` tool.
+    WithoutOntoAnchor,
+    /// Selective mandate: anchor the 1–2 load-bearing terms only; a
+    /// `core:5w1h_core` (`coarse_anchor`) result is flagged, not stalled on.
+    SelectiveOntoAnchor,
+}
+
+impl PromptVariant {
+    /// Stable lowercase tag used in the system-prompt cache digest.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::WithoutOntoAnchor => "without-onto-anchor",
+            Self::SelectiveOntoAnchor => "selective-onto-anchor",
+        }
+    }
+
+    /// Serde skip predicate: the default arm serializes to nothing.
+    pub fn is_default(&self) -> bool {
+        *self == Self::Full
+    }
+}
+
 /// Context-window ceiling below which a local model receives the ultra-compact
 /// D107 tool & prompt budget (6 core tools, no cloud affordance injection).
 pub const COMPACT_PROFILE_MAX_CONTEXT: u64 = 16_384;

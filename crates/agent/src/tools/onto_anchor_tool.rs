@@ -56,7 +56,7 @@ use ui::SharedString;
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct OntoAnchorToolInput {
     /// The domain term to anchor (e.g. "net margin", "corporation",
-    /// "market capitalization") or a full prefixed URI
+    /// "sustainable growth rate") or a full prefixed URI
     /// (e.g. "pko:Procedure").
     #[serde(deserialize_with = "deserialize_term_field")]
     term: String,

@@ -78,6 +78,13 @@ pub struct SystemPromptTemplate<'a> {
     pub mcp_tools_hidden: usize,
     /// The shell terminal commands run in.
     pub shell: String,
+    /// Render the stock `onto_anchor` mandate (arms A/B omit it via the
+    /// `spawn_agent` `prompt_variant`). Mutually exclusive with
+    /// `selective_onto_anchor`.
+    pub anchor_full: bool,
+    /// Render the selective (load-bearing terms only, coarse-anchor no-stall)
+    /// `onto_anchor` mandate instead of the stock one.
+    pub selective_onto_anchor: bool,
 }
 
 impl Template for SystemPromptTemplate<'_> {
@@ -150,6 +157,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -259,6 +268,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template
             .render(&Templates::new())
@@ -297,6 +308,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -328,6 +341,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -371,6 +386,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -406,6 +423,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 321,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -440,6 +459,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -472,6 +493,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         // The standalone section is gone — de-ghettoization is pinned, not
@@ -524,6 +547,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -551,6 +576,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -585,6 +612,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -723,6 +752,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template
             .render(&Templates::new())
@@ -771,6 +802,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template
             .render(&Templates::new())
@@ -805,6 +838,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         }
         .render(&Templates::new())
         .expect("render discipline goal prompt");
@@ -824,6 +859,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         }
         .render(&Templates::new())
         .expect("render goal-only prompt");
@@ -844,6 +881,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         }
         .render(&Templates::new())
         .expect("render bare prompt");
@@ -871,6 +910,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
@@ -910,6 +951,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let rendered = template.render(&Templates::new()).unwrap();
         for directive in [
@@ -960,6 +1003,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -992,6 +1037,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1028,6 +1075,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1074,6 +1123,8 @@ mod tests {
             is_linux: true,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1110,6 +1161,8 @@ mod tests {
             is_linux: false,
             is_windows: true,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "powershell".to_string(),
         };
         let templates = Templates::new();
@@ -1142,6 +1195,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1167,6 +1222,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1190,6 +1247,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1211,6 +1270,8 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
             shell: "bash".to_string(),
         };
         let templates = Templates::new();
@@ -1246,6 +1307,8 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            anchor_full: true,
+            selective_onto_anchor: false,
         };
         let templates = Templates::new();
         let rendered = template.render(&templates).unwrap();
@@ -1358,5 +1421,46 @@ mod tests {
                  registers that NAME — update the overlay or the tool together"
             );
         }
+    }
+
+    #[test]
+    fn system_prompt_onto_anchor_variants() {
+        let project = prompt_store::ProjectContext::default();
+        let templates = Templates::new();
+        let render = |anchor_full: bool, selective_onto_anchor: bool| {
+            SystemPromptTemplate {
+                project: &project,
+                available_tools: vec!["onto_anchor".into()],
+                model_name: Some("test-model".to_string()),
+                date: "2026-01-01".to_string(),
+                user_agents_md: None,
+                static_context: None,
+                sandboxing: false,
+                is_linux: false,
+                is_windows: false,
+                mcp_tools_hidden: 0,
+                shell: "bash".to_string(),
+                anchor_full,
+                selective_onto_anchor,
+            }
+            .render(&templates)
+            .unwrap()
+        };
+
+        let full = render(true, false);
+        assert!(full.contains("resolve it with the `onto_anchor` tool"));
+        assert!(full.contains("relation_query"));
+        assert!(!full.contains("load-bearing domain terms only"));
+
+        let stripped = render(false, false);
+        assert!(!stripped.contains("resolve it with the `onto_anchor` tool"));
+        assert!(!stripped.contains("relation_query"));
+        assert!(!stripped.contains("load-bearing domain terms only"));
+
+        let selective = render(false, true);
+        assert!(!selective.contains("resolve it with the `onto_anchor` tool"));
+        assert!(!selective.contains("relation_query"));
+        assert!(selective.contains("load-bearing domain terms only"));
+        assert!(selective.contains("coarse_anchor"));
     }
 }

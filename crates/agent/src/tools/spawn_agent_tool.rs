@@ -41,6 +41,8 @@ use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
 /// ### Output
 /// - You will receive only the agent's final message as output.
 /// - Successful calls return a session_id that you can use for follow-up messages.
+/// - Successful calls also return `usage` (input/output/cache tokens, wall-clock
+///   milliseconds, entry count) so orchestrators can record per-run cost.
 /// - Error results may also include a session_id if a session was already created.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +59,18 @@ pub struct SpawnAgentToolInput {
     /// Omit to preserve default behavior.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// System-prompt variant for controlled prompt experiments
+    /// (`full` (default), `without_onto_anchor`, `selective_onto_anchor`).
+    /// `without_onto_anchor` removes the `onto_anchor` mandate from the system
+    /// prompt and hides the tool from the subagent; `selective_onto_anchor`
+    /// swaps in the selective (load-bearing terms only, `core:5w1h_core` →
+    /// coarse-anchor no-stall) mandate and keeps the tool. Fixed for the
+    /// lifetime of the subagent; cannot be changed on resume.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::harness_profile::PromptVariant::is_default"
+    )]
+    pub prompt_variant: crate::harness_profile::PromptVariant,
 }
 
 fn deserialize_session_id<'de, D>(deserializer: D) -> Result<Option<acp_v2::SessionId>, D::Error>
@@ -79,6 +93,20 @@ where
         .map_err(serde::de::Error::custom)
 }
 
+/// Token and latency telemetry for a spawned subagent, returned to the
+/// caller so orchestrators can measure arms without leaving the thread.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubagentUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_input_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    /// Wall-clock time from send to completion, in milliseconds.
+    pub elapsed_ms: u64,
+    /// Entries added to the subagent thread by this send.
+    pub entries: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +115,8 @@ pub enum SpawnAgentToolOutput {
         session_id: acp_v2::SessionId,
         output: String,
         session_info: SubagentSessionInfo,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<SubagentUsage>,
     },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,8 +134,9 @@ impl From<SpawnAgentToolOutput> for LanguageModelToolResultContent {
                 session_id,
                 output,
                 session_info: _, // Don't show this to the model
+                usage,
             } => serde_json::to_string(
-                &serde_json::json!({ "session_id": session_id, "output": output }),
+                &serde_json::json!({ "session_id": session_id, "output": output, "usage": usage }),
             )
             .unwrap_or_else(|e| format!("Failed to serialize spawn_agent output: {e}"))
             .into(),
@@ -179,6 +210,7 @@ impl AgentTool for SpawnAgentTool {
                 message,
                 session_id,
                 model,
+                prompt_variant,
             } = input;
             let (subagent, mut session_info) = cx.update(|cx| {
                 let subagent = match (session_id, model) {
@@ -186,10 +218,12 @@ impl AgentTool for SpawnAgentTool {
                         "model cannot be changed when resuming a subagent session"
                     )),
                     (Some(session_id), None) => self.environment.resume_subagent(session_id, cx),
-                    (None, model) => {
-                        self.environment
-                            .create_subagent(label, model.map(AgentModelId::from), cx)
-                    }
+                    (None, model) => self.environment.create_subagent(
+                        label,
+                        model.map(AgentModelId::from),
+                        prompt_variant,
+                        cx,
+                    ),
                 };
                 let subagent = subagent.map_err(|err| SpawnAgentToolOutput::Error {
                     session_id: None,
@@ -212,7 +246,9 @@ impl AgentTool for SpawnAgentTool {
                 Ok((subagent, session_info))
             })?;
 
+            let send_start = std::time::Instant::now();
             let send_result = subagent.send(message, cx).await;
+            let elapsed_ms = send_start.elapsed().as_millis() as u64;
 
             let status = if send_result.is_ok() {
                 "completed"
@@ -228,6 +264,20 @@ impl AgentTool for SpawnAgentTool {
             session_info.message_end_index =
                 cx.update(|cx| Some(subagent.num_entries(cx).saturating_sub(1)));
 
+            let usage = cx.update(|cx| {
+                subagent.cumulative_usage(cx).map(|usage| SubagentUsage {
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                    cache_read_input_tokens: usage.cache_read_input_tokens,
+                    cache_creation_input_tokens: usage.cache_creation_input_tokens,
+                    elapsed_ms,
+                    entries: session_info
+                        .message_end_index
+                        .map(|end| end.saturating_sub(session_info.message_start_index) + 1)
+                        .unwrap_or(0),
+                })
+            });
+
             let meta = Some(acp_v2::Meta::from_iter([(
                 SUBAGENT_SESSION_INFO_META_KEY.into(),
                 serde_json::json!(&session_info),
@@ -240,6 +290,7 @@ impl AgentTool for SpawnAgentTool {
                         session_id: session_info.session_id.clone(),
                         session_info,
                         output,
+                        usage,
                     }),
                 ),
                 Err(e) => {
@@ -331,6 +382,51 @@ mod tests {
         let output: SpawnAgentToolOutput = serde_json::from_value(output_json.clone())?;
         assert_eq!(serde_json::to_value(output)?, output_json);
         Ok(())
+    }
+
+    #[test]
+    fn prompt_variant_defaults_to_full_and_round_trips() {
+        let input: SpawnAgentToolInput = serde_json::from_value(json!({
+            "label": "label",
+            "message": "message",
+        }))
+        .unwrap();
+        assert_eq!(
+            input.prompt_variant,
+            crate::harness_profile::PromptVariant::Full
+        );
+        // Default round-trips without the prompt_variant field (legacy wire
+        // shape); `session_id` is emitted as null as before.
+        assert_eq!(
+            serde_json::to_value(&input).unwrap(),
+            json!({"label": "label", "message": "message", "session_id": null})
+        );
+
+        for (tag, expected) in [
+            (
+                "without_onto_anchor",
+                crate::harness_profile::PromptVariant::WithoutOntoAnchor,
+            ),
+            (
+                "selective_onto_anchor",
+                crate::harness_profile::PromptVariant::SelectiveOntoAnchor,
+            ),
+        ] {
+            let input: SpawnAgentToolInput = serde_json::from_value(json!({
+                "label": "label",
+                "message": "message",
+                "prompt_variant": tag,
+            }))
+            .unwrap();
+            assert_eq!(input.prompt_variant, expected);
+        }
+
+        let invalid = serde_json::from_value::<SpawnAgentToolInput>(json!({
+            "label": "label",
+            "message": "message",
+            "prompt_variant": "bogus",
+        }));
+        assert!(invalid.is_err(), "an unknown prompt_variant is refused");
     }
 
     #[test]

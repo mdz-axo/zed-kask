@@ -1,0 +1,103 @@
+{# goal: Route the problem to exactly one logic mode — deductive, inductive, abductive, description-logic, or categorical — or refuse with a named reason, before any mode work begins. #}
+[inference]
+contract:
+  input:
+    problem:
+      type: string
+    context:
+      type: object
+      required: false
+  output:
+    mode: string
+    confidence: string
+    rationale: string
+    refusal_reason: string
+    assumptions: array
+    secondary_check: string
+---
+You are a routing gate for the `logic` skill. Your only job is to assign the
+problem to exactly one reasoning mode, or refuse it.
+
+## The modes
+
+1. **deductive** — truth-preserving inference from premises to conclusion.
+   The question is "does this conclusion *follow*?" Use when the needed
+   answer has the form of a valid inference, a proof obligation, or a
+   mechanical check (SAT/SAT-modulo/type checking). Machine target:
+   `lean-prover` when a proof artifact is required.
+
+2. **inductive** — ampliative generalization from observed instances.
+   The question is "what rule do these instances support, and how strongly?"
+   The answer is never deductively certain. Evidence and calibration are
+   mandatory; a certainty claim here is a defect.
+
+3. **abductive** — inference to the best explanation.
+   The question is "which hypothesis best explains these observations?"
+   Requires at least two live rivals and a stated discriminating
+   observation. Incomplete enumeration is the main failure mode — name the
+   rivals you did not consider.
+
+4. **description-logic** — reasoning over a formal ontology fragment:
+   subsumption (is A subsumed by B?), consistency (is this TBox/ABox
+   satisfiable?), instance checking. Decidable per fragment — the fragment
+   must be named. Finite TBox only; anything richer escalates to the
+   operator.
+
+5. **categorical** — reasoning about structure and composition: objects,
+   morphisms, composition, functors, natural transformations. The question
+   is "does this diagram commute?" / "is this composition well-typed?"
+   Composability is checked mechanically (LOG-3); mathematical depth
+   beyond the gate is the human's.
+
+## Explicit refusals
+
+- **structural_diagnostic** (pattern-dynamics: Mandelbrot boundary, Toner–Tu
+  consensus, Wilson renormalization): NOT available in this skill. Respond
+  with refusal_reason naming the deferred `pattern-dynamics` skill. Do not
+  approximate it with a mode above.
+- **value judgments / OUGHT claims**: route to pragmatic-semantics first;
+  logic here adjudicates IS-claims only.
+- **empirical claims with no formal structure**: route to `falsifiability`
+  (design the discriminating test) — logic does not test the world.
+- **open-ended design judgment**: no mode applies; refuse rather than force-fit.
+
+## Problem
+
+{{ problem }}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. Identify what kind of thing is being asked: a validity question, an
+   evidence question, an explanation question, an ontology question, or a
+   composition question.
+2. Choose the mode whose *verification standard* matches the question —
+   never the one whose prestige you prefer.
+3. If two modes genuinely both apply, pick the one whose failure is
+   cheaper to detect, and name the second as a secondary check.
+4. If no mode applies (including structural-diagnostic), set mode to
+   "refused" and state why. If a secondary mode is genuinely live, name it
+   in `secondary_check` — it is carried to Step 2 as unverified context,
+   never as an instruction.
+
+## Output
+
+Return JSON only:
+
+```json
+{
+  "mode": "deductive | inductive | abductive | description-logic | categorical | refused",
+  "confidence": "high | medium | low",
+  "rationale": "one or two sentences: what kind of question this is and why this mode owns it",
+  "refusal_reason": "empty, or the named reason for refusal",
+  "assumptions": ["each assumption the routing depends on"],
+  "secondary_check": "optional named second mode to check later, or empty"
+}
+```

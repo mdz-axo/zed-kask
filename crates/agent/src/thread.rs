@@ -1144,6 +1144,11 @@ pub trait SubagentHandle {
     /// The current number of entries in the thread.
     /// Useful for knowing where the next turn will begin
     fn num_entries(&self, cx: &App) -> usize;
+    /// Cumulative token usage over the subagent's lifetime, when the
+    /// implementation tracks it (native threads do; test fakes may not).
+    fn cumulative_usage(&self, _cx: &App) -> Option<language_model::TokenUsage> {
+        None
+    }
     /// Runs a turn for a given message and returns both the response and the index of that output message.
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>>;
     /// Runs a turn for a given message non-blockingly. Returns a receiver
@@ -1202,6 +1207,7 @@ pub trait ThreadEnvironment {
         &self,
         label: String,
         model: Option<AgentModelId>,
+        prompt_variant: crate::harness_profile::PromptVariant,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>>;
 
@@ -1806,6 +1812,10 @@ pub struct Thread {
     pub(crate) action_log: Entity<ActionLog>,
     /// If this is a subagent thread, contains context about the parent
     subagent_context: Option<SubagentContext>,
+    /// Prompt variant for controlled prompt experiments (see
+    /// `harness_profile::PromptVariant`). Root threads are always `Full`;
+    /// subagents inherit it from `new_subagent`'s argument.
+    prompt_variant: crate::harness_profile::PromptVariant,
     /// The user's unsent prompt text, persisted so it can be restored when reloading the thread.
     draft_prompt: Option<Vec<acp_v2::ContentBlock>>,
     ui_scroll_position: Option<gpui::ListOffset>,
@@ -1852,6 +1862,7 @@ impl Thread {
     pub fn new_subagent(
         parent_thread: &Entity<Thread>,
         model_selection: Option<&LanguageModelSelection>,
+        prompt_variant: crate::harness_profile::PromptVariant,
         cx: &mut Context<Self>,
     ) -> Self {
         let project = parent_thread.read(cx).project.clone();
@@ -1876,6 +1887,7 @@ impl Thread {
             depth: parent_thread.read(cx).depth() + 1,
             outcomes: Vec::new(),
         });
+        thread.prompt_variant = prompt_variant;
         // zed-kask: D6 — inherit the parent thread's agent_id so
         // curator-spawned subagents route their turns to the curator's
         // sovereign DB for memory ingestion and context recall. Without
@@ -1999,6 +2011,7 @@ impl Thread {
             project,
             action_log,
             subagent_context: None,
+            prompt_variant: crate::harness_profile::PromptVariant::Full,
             draft_prompt: None,
             ui_scroll_position: None,
             running_subagents: Vec::new(),
@@ -2453,6 +2466,9 @@ impl Thread {
             prompt_capabilities_tx,
             prompt_capabilities_rx,
             subagent_context: db_thread.subagent_context,
+            // Prompt variants are session-scoped and never persisted; a
+            // restored thread renders the full prompt.
+            prompt_variant: crate::harness_profile::PromptVariant::Full,
             draft_prompt: db_thread.draft_prompt,
             ui_scroll_position: db_thread.ui_scroll_position.map(|sp| gpui::ListOffset {
                 item_ix: sp.item_ix,
@@ -6977,6 +6993,12 @@ impl Thread {
             })
             .filter(|(tool_name, _)| crate::tools::tool_feature_flag_enabled(tool_name, cx))
             .collect::<BTreeMap<_, _>>();
+        // zed-kask: prompt-variant arms of the onto_anchor experiment
+        // (exp_27ab456db14949adb6b8609f4820b7f9): the without-onto-anchor
+        // arm runs with neither the mandate in the prompt nor the tool.
+        if self.prompt_variant == crate::harness_profile::PromptVariant::WithoutOntoAnchor {
+            tools.remove(crate::tools::OntoAnchorTool::NAME);
+        }
 
         // zed-kask: D107 — the compact profile: a small local model is
         // offered only the file and search tools, and no MCP server tools.
@@ -7339,6 +7361,7 @@ impl Thread {
             is_linux,
             is_windows,
             mcp_tools_hidden,
+            self.prompt_variant.tag(),
         );
 
         if let Some(cached) = self.kask.cached_system_prompt(&digest) {
@@ -7346,6 +7369,9 @@ impl Thread {
         }
 
         // Digest changed (or first render): re-render and cache.
+        let anchor_full = self.prompt_variant == crate::harness_profile::PromptVariant::Full;
+        let selective_onto_anchor =
+            self.prompt_variant == crate::harness_profile::PromptVariant::SelectiveOntoAnchor;
         let system_prompt = SystemPromptTemplate {
             project: &filtered_project_context,
             available_tools,
@@ -7358,6 +7384,8 @@ impl Thread {
             is_windows,
             shell,
             mcp_tools_hidden,
+            anchor_full,
+            selective_onto_anchor,
         }
         .render(&self.templates)
         .context("failed to build system prompt")
@@ -8001,6 +8029,7 @@ fn system_prompt_digest(
     is_linux: bool,
     is_windows: bool,
     mcp_tools_hidden: usize,
+    prompt_variant: &str,
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     // Project context: worktrees (root_name, abs_path), rules files (path +
@@ -8034,6 +8063,8 @@ fn system_prompt_digest(
     // change that alters only the count would serve a stale cached prompt.
     hasher.update(b"\nmcp_tools_hidden:");
     hasher.update(mcp_tools_hidden.to_be_bytes());
+    hasher.update(b"\nprompt_variant:");
+    hasher.update(prompt_variant.as_bytes());
     hasher.finalize().into()
 }
 
@@ -15473,7 +15504,14 @@ mod tests {
                 thread.set_model(FakeLanguageModelProvider::default().model("fake"), cx);
                 thread.restrict_delegation(crate::DelegationAuthority::default(), cx);
             });
-            let child = cx.new(|cx| Thread::new_subagent(&parent, None, cx));
+            let child = cx.new(|cx| {
+                Thread::new_subagent(
+                    &parent,
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            });
             child.update(cx, |thread, cx| {
                 thread.add_tool(ReplayImageTool);
                 thread.set_profile(AgentProfileId::default(), cx);
@@ -15518,7 +15556,14 @@ mod tests {
                 thread.set_profile(AgentProfileId("delegation-narrow".into()), cx);
                 assert_eq!(thread.enabled_tools(cx).len(), 1);
             });
-            cx.new(|cx| Thread::new_subagent(&parent, None, cx))
+            cx.new(|cx| {
+                Thread::new_subagent(
+                    &parent,
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    cx,
+                )
+            })
         });
         let saved = child.read_with(cx, |thread, cx| thread.to_db(cx)).await;
         let saved: DbThread = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -15598,7 +15643,14 @@ mod tests {
         cx.update(|cx| {
             let mut subagents = Vec::new();
             for _ in 0..count {
-                let subagent = cx.new(|cx| Thread::new_subagent(parent, None, cx));
+                let subagent = cx.new(|cx| {
+                    Thread::new_subagent(
+                        parent,
+                        None,
+                        crate::harness_profile::PromptVariant::Full,
+                        cx,
+                    )
+                });
                 parent.update(cx, |thread, _cx| {
                     thread.register_running_subagent(subagent.downgrade());
                 });
@@ -17118,7 +17170,14 @@ mod tests {
             });
         });
 
-        let subagent = cx.new(|cx| Thread::new_subagent(&parent, None, cx));
+        let subagent = cx.new(|cx| {
+            Thread::new_subagent(
+                &parent,
+                None,
+                crate::harness_profile::PromptVariant::Full,
+                cx,
+            )
+        });
 
         let subagent_id = cx.update(|cx| subagent.read(cx).agent_id().clone());
         assert_eq!(
