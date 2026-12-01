@@ -5677,7 +5677,7 @@ struct RemoteSkillsTest {
 }
 
 impl RemoteSkillsTest {
-    /// With no `remote_skills`, the remote has no `~/.agents/skills`.
+    /// With no `remote_skills`, the remote has no global skills directory.
     async fn new(
         remote_skills: &[&str],
         cx: &mut TestAppContext,
@@ -5713,7 +5713,7 @@ impl RemoteSkillsTest {
         cx.run_until_parked();
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let agent = cx.update(|cx| NativeAgent::new(thread_store, Templates::new(), local_fs, cx));
-        let connection = Rc::new(NativeAgentConnection(agent.clone()));
+        let connection = Rc::new(NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone()));
         let acp_thread = cx
             .update(|cx| {
                 connection
@@ -5775,7 +5775,10 @@ impl RemoteSkillsTest {
         let (event_stream, mut event_stream_rx) = ToolCallEventStream::test();
         let task = cx.update(|cx| {
             skill_tool.run(
-                ToolInput::resolved(SkillToolInput { name: name.into() }),
+                ToolInput::resolved(SkillToolInput {
+                    name: name.into(),
+                    task: name.into(),
+                }),
                 event_stream,
                 cx,
             )
@@ -5989,13 +5992,15 @@ async fn test_agent_file_tools_reach_remote_global_skill_files(
                 .run(ToolInput::resolved(input), event_stream, cx)
         })
     };
+    let remote_skill_file = test.skills_dir.join("remote-skill/references/api.md");
+    let local_only_file = test.skills_dir.join("local-only/SKILL.md");
     assert_eq!(
-        read("~/.agents/skills/remote-skill/references/api.md", cx)
+        read(&remote_skill_file.to_string_lossy(), cx)
             .await
             .unwrap(),
         LanguageModelToolResultContent::Text("     1\tremote reference".into())
     );
-    read("~/.agents/skills/local-only/SKILL.md", cx)
+    read(&local_only_file.to_string_lossy(), cx)
         .await
         .expect_err("a skill only on this machine isn't in the remote project");
 
@@ -6200,7 +6205,9 @@ async fn test_agent_write_tools_reach_remote_global_skill_files(
     server_cx: &mut TestAppContext,
 ) {
     let test = RemoteSkillsTest::new(&["remote-skill"], cx, server_cx).await;
-    run_write_tools_on_remote_global_skills(&test, "~/.agents/skills", cx).await;
+    // zed-kask (D28): the global skills directory lives at {data_dir}/agents/skills,
+    // not the upstream ~/.agents/skills.
+    run_write_tools_on_remote_global_skills(&test, &test.skills_dir.to_string_lossy(), cx).await;
 }
 
 #[gpui::test]
@@ -6245,7 +6252,7 @@ async fn test_remote_global_skills_leave_the_index_when_their_agent_is_dropped(
         .read_with(cx, |project, _| project.fs().clone());
     let thread_store = cx.new(|cx| ThreadStore::new(cx));
     let agent = cx.update(|cx| NativeAgent::new(thread_store, Templates::new(), local_fs, cx));
-    let connection = NativeAgentConnection(agent.clone());
+    let connection = NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone());
     let RemoteSkillsTest {
         project,
         agent: session_agent,

@@ -332,11 +332,16 @@ impl GlobalSkillFiles {
     }
 }
 
-/// Whether `path` could be under a `.agents/skills` directory. It can't be
-/// without naming both, however it spells the rest.
+/// Whether `path` could be under a skills directory. It can't be without
+/// naming both the parent (`agents`, the zed-kask data-dir layout's
+/// `{data_dir}/agents/skills`, D28; upstream used `.agents`) and `skills`,
+/// however it spells the rest — including `..` segments, which is why this
+/// is a loose substring pre-filter rather than a component match.
+/// Case-insensitive on all platforms; false positives cost one RPC
+/// round trip, false negatives silently skip the remote skills gate.
 fn mentions_skills_dir(path: &Path) -> bool {
-    let path = path.to_string_lossy();
-    path.contains(agent_skills::AGENTS_DIR_NAME) && path.contains(agent_skills::SKILLS_DIR_NAME)
+    let lower = path.to_string_lossy().to_lowercase();
+    lower.contains("agents") && lower.contains("skills")
 }
 
 #[cfg(test)]
