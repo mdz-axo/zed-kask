@@ -141,8 +141,11 @@ while kill -0 "$PPID" 2>/dev/null; do
 
     # Interval utilization: percent-of-one-core summed over the tree.
     cpu_x10=$(( total_delta * 1000 / (CLK_TCK * elapsed) ))
-    cpu_pct="$(printf '%d.%d' $((cpu_x10 / 10)) $((cpu_x10 % 10)))"
-    rss_mb="$(printf '%d.%d' $((total_rss_kb / 1024)) $(((total_rss_kb % 1024) * 10 / 1024)))"
+    # printf -v assigns in-shell: no subshell, no pipe, so a SIGTERM landing
+    # mid-assignment cannot produce bash's "write error: Broken pipe" on
+    # this process's stderr (same failure class as the date case above).
+    printf -v cpu_pct '%d.%d' $((cpu_x10 / 10)) $((cpu_x10 % 10))
+    printf -v rss_mb '%d.%d' $((total_rss_kb / 1024)) $(((total_rss_kb % 1024) * 10 / 1024))
 
     # 2>/dev/null on each date: a SIGTERM landing mid-substitution (the
     # stop protocol) kills the substitution's pipe reader with the write
