@@ -118,11 +118,14 @@ Take `a = 0.65` (typical better-than-average anchor on moderately hard tasks), `
 
 | t (true percentile) | w | θ̂ = w·t + (1−w)·a | error θ̂−t |
 |---|---|---|---|
-| 0.10 (novice) | 0.2 | 0.62 | +0.52 |
-| 0.10 (novice) | 0.9 | 0.16 | +0.06 |
-| 0.50 (mid) | 0.65 | 0.53 | +0.03 |
-| 0.90 (expert) | 0.9 | 0.86 | −0.04 |
-| 0.90 (expert) | 0.2 | 0.74 | −0.16 |
+| 0.10 (novice) | 0.2 | 0.54 | +0.44 |
+| 0.10 (novice) | 0.9 | 0.155 | +0.055 |
+| 0.50 (mid) | 0.65 | 0.5525 | +0.0525 |
+| 0.90 (expert) | 0.9 | 0.875 | −0.025 |
+| 0.90 (expert) | 0.2 | 0.70 | −0.20 |
+
+(All five rows machine-checked via `lisp_eval`, 2026-11-30; an earlier version of this
+table was wrong in 4 of 5 rows — fittingly, this document's own subject matter.)
 
 Three observations from the algebra alone (deductive, certain within the model):
 
