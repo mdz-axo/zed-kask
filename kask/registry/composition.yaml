@@ -174,9 +174,13 @@ edges:
     pre: Curator acts
     post: Self-referential memory accumulates
     failure: Self-reinforcement / drift; attenuated by decay, the human veto, and (since 2026-11-30) an opt-in recall exclusion (`kask.memory.recall_exclude_curator_authored`, default off) that drops curator-authored rows from the ambient prompt-context recall; thread recall is unaffected
-    status: documented_process
+    status: test_pinned
     owner: operator
-    enforced_at: kask/docs/architecture/memory-system-specification.md
+    enforced_at: kask/crates/kask_bridge/src/memory/tests.rs
+    check:
+      path: kask/crates/kask_bridge/src/memory/tests.rs
+      symbol: recall_excluding_curator_authored_hides_only_curator_rows
+      command: cargo test -p kask_bridge recall_excluding_curator_authored
     note: Pilot landed 2026-11-30 (provenance stamp + exclusion seam, pinned by kask_bridge::memory::tests::recall_excluding_curator_authored_hides_only_curator_rows). The observer still shares the store; whether the default should flip is the operator's call after observing recall-quality deltas.
 
   # ── Skills and determinism (protocol P-skill) ─────────────────────────
