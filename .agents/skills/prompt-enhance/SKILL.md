@@ -166,4 +166,4 @@ Deliver the enhanced prompt directly in Markdown—never spend a `render_templat
 | `enhance-rewrite.j2` | Optional explicit rewrite render (`high` tier or complex unfolding). |
 | `enhance-verify.j2` | Decoupled `spawn_agent` critic rubric (`medium`/`high`). |
 
-Regression scenarios and historical rulings live in `kask/docs/reference/prompt-enhance-regression.md`.
+Regression scenarios and historical rulings live in `regression.md` (next to this file).

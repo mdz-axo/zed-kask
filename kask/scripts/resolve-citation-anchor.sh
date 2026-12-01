@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # resolve-citation-anchor.sh — symbol-anchored citation resolution (UC-3
-# of the tree-sitter adoption proposal,
-# kask/docs/research/tree-sitter-adoption-proposal.md).
+# of the tree-sitter adoption proposal — deleted 2026-12-01,
+# archived in git history).
 #
 # A `file:line` citation rots when lines shift above it (.rules: "a
 # line-shifting edit ... silently invalidates every doc citing those

@@ -10561,10 +10561,10 @@ async fn the_paid_tools_refuse_bad_arguments_before_the_provider()
     Ok(())
 }
 
-/// expect: every one of the 90 tools refuses an argument it does not
+/// expect: every one of the 91 tools refuses an argument it does not
 /// declare, at every level of its arguments.
 /// [P1] Measured on the installed server: an unknown or misspelled
-/// argument was dropped without a word by all 90. The review closed the
+/// argument was dropped without a word by all 91. The review closed the
 /// schemas family by family; this is the count that says none is left.
 #[test]
 fn every_tool_schema_is_closed_at_every_level() {

@@ -26,7 +26,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | --- | --- | --- |
 | **Per-user storage isolation (P4.1)** | Dedicated SQLCipher DB per user data directory; no cross-user handle exists | `kask/docs/architecture/core/PRINCIPLES.md:67` |
 | **Delegated tool grant intersection (P4.2)** | Parent-minted `delegation_grants` intersected with caller narrowing; missing token or poisoned lock fails closed | `kask/crates/kask_bridge/src/delegation_grants.rs:19,57,85`; `kask/crates/kask_bridge/src/inference_ipc_server.rs:954-960` |
-| **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:284` |
+| **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:284` |
 | **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
 
 **Honest limit:** Information flow control (taint tracking, Defense Layer 5) is absent by decision (`PRINCIPLES.md:75`); treat tool paths as taint-unaware.

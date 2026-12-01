@@ -1,5 +1,5 @@
 # ast-grep project config — the structural-rule index (UC-1 of the
-# tree-sitter adoption proposal, kask/docs/research/tree-sitter-adoption-proposal.md).
+# tree-sitter adoption proposal — accepted 2026-10-11, deleted 2026-12-01, archived in git history).
 #
 # Rules are data, not code. A rule's admission bar is the .rules bar —
 # non-obvious, repeatedly encountered, specific — and a rule for a trap

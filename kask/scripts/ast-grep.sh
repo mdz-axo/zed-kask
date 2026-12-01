@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ast-grep.sh — the pinned structural-analysis instrument (UC-1 of the
-# tree-sitter adoption proposal, kask/docs/research/tree-sitter-adoption-proposal.md).
+# tree-sitter adoption proposal — accepted 2026-10-11, deleted 2026-12-01, archived in git history).
 #
 # tree-sitter parsing + query language via ast-grep (sg), pinned to
 # AST_GREP_VERSION below — the jscpd/JSCPD_VERSION pinning precedent in

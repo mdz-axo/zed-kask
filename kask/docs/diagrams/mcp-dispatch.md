@@ -55,7 +55,7 @@ Where authority is enforced instead:
   dispatch (`kask/crates/kask_bridge/src/inference_ipc_server.rs:954-961`),
   fail-closed on a missing narrowing
 - the per-server MCP env/credential allowlists
-  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`)
+  (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`)
 
 ## MCP Tool Call — enabled_tools to McpRuntime::invoke to unwrap_tool_envelope
 
@@ -114,8 +114,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
-verified_date: 2026-11-18
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1500; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424
+verified_date: 2026-12-01
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1500; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
 

@@ -1,8 +1,8 @@
 ---
 title: "kask_bridge — Reference"
 audience: [developers, architects, agents working at the zed↔hKask seam]
-last_updated: 2026-11-18
-version: "1.6.0"
+last_updated: 2026-12-01
+version: "1.7.0"
 status: "Active"
 domain: "Integration"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -38,8 +38,8 @@ exports no skill executor (`kask/crates/kask_bridge/src/kask_bridge.rs:59-143`).
 
 `KaskSettings` contains the data and artifact roots plus 13 subsystem sections:
 `general`, `mcp`, `curator`, `memory`, `condenser`, `research`,
-`corpus`, `scenarios`, `prediction_markets`, `media`, `models`,
-`private_inference`, and `nostr` (`kask/crates/kask_bridge/src/settings.rs:38-96@KaskSettings`).
+`corpus`, `scenarios`, `media`, `models`,
+`private_inference`, `nostr`, and `wallet` (`kask/crates/kask_bridge/src/settings.rs:37-99@KaskSettings`).
 
 ```mermaid
 classDiagram
@@ -54,11 +54,11 @@ classDiagram
         +research: KaskResearchSettings
         +corpus: KaskCorpusSettings
         +scenarios: KaskScenariosSettings
-        +prediction_markets: KaskPredictionMarketsSettings
         +media: KaskMediaSettings
         +models: KaskModelsSettings
         +private_inference: KaskPrivateInferenceSettings
         +nostr: KaskNostrSettings
+        +wallet: KaskWalletSettings
     }
     class KaskGeneralSettings {
         +max_concurrency: u32
@@ -87,8 +87,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-003
-verified_date: 2026-11-18
-verified_against: kask/crates/kask_bridge/src/settings.rs:36-94; kask/crates/kask_bridge/src/settings.rs:107-166; kask/crates/kask_bridge/src/settings.rs:524-702
+verified_date: 2026-12-01
+verified_against: kask/crates/kask_bridge/src/settings.rs:37-99; kask/crates/kask_bridge/src/settings.rs:1237-1245
 status: VERIFIED
 -->
 
@@ -116,7 +116,7 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 ## Built-in MCP registry
 
 `BUILT_IN_MCP_SERVERS` contains 11 descriptors
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`). IDs and descriptions
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). IDs and descriptions
 are derived from that registry
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:447@builtin_mcp_server_ids,494@builtin_mcp_server_pairs`).
 
@@ -136,26 +136,26 @@ classDiagram
         kata-kanban
         research
         scenarios
-        prediction-markets
         media
         nostr-relay
         nostr-client
         nostr-blossom
+        wallet
     }
     Registry --> BuiltinMcpServer : 11 entries
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-004
-verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424
+verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
-verified_date: 2026-11-18
+verified_date: 2026-12-01
 -->
 
 ### Allowlist sizes
 
 Sizes below are counted directly from each descriptor in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS` (method: extraction of the
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` (method: extraction of the
 env-var names — quoted strings and const references — inside each
 `credentials` / `config_env` array).
 
@@ -165,13 +165,13 @@ env-var names — quoted strings and const references — inside each
 | `curator` | 1 | 14 |
 | `kata-kanban` | 1 | 2 |
 | `research` | 7 | 8 |
-| `scenarios` | 0 | 2 |
-| `prediction-markets` | 1 | 4 |
-| `media` | 4 | 11 |
+| `scenarios` | 0 | 4 |
+| `media` | 4 | 12 |
 | `experimentation` | 1 | 2 |
 | `nostr-relay` | 0 | 4 |
-| `nostr-client` | 0 | 5 |
+| `nostr-client` | 0 | 8 |
 | `nostr-blossom` | 0 | 5 |
+| `wallet` | 0 | 9 |
 
 The media server's live router is pinned at 91 tools
 (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`).
@@ -209,7 +209,7 @@ condenser, and launches the configured servers
 
 Use this procedure to add a managed MCP server without leaking unrelated
 configuration or credentials. The canonical registry currently contains 11
-servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`).
+servers (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 ```mermaid
 flowchart TD
@@ -223,7 +223,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-002
 verified_date: 2026-11-18
-verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424; kask/crates/kask_bridge/src/mcp_servers/env.rs:259-562
+verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443; kask/crates/kask_bridge/src/mcp_servers/env.rs:259-562
 status: VERIFIED
 -->
 
@@ -232,7 +232,7 @@ status: VERIFIED
 Add one `BuiltinMcpServer` value to `BUILT_IN_MCP_SERVERS`. Supply a unique
 `id`, the binary name, the settings description, and both allowlists. The
 registry order is stable and used by the panel
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`). The ID and description
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). The ID and description
 views derive from the registry, so no companion list is maintained
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:447@builtin_mcp_server_ids,494@builtin_mcp_server_pairs`).
 
@@ -262,7 +262,7 @@ The current `media` descriptor is the worked example: four credentials
 `HKASK_DB_PASSPHRASE`) and eleven configuration variables, including the
 IPC socket, data/artifact roots, gallery DB, six media-model fields (STT,
 cross-check fleet, vision, sound-annotation, tagging, pass), and the
-embedding model (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:287-339`).
+embedding model (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:275-331`).
 
 #### 4. Emit new settings through `mcp_env`
 

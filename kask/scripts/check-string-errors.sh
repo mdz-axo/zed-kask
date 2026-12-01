@@ -5,8 +5,8 @@
 # callers from matching on specific error variants. Use `thiserror` enums
 # for library code, `anyhow` for application binaries.
 #
-# Structural since 2026-10-11 (the tree-sitter adoption proposal's
-# accepted follow-up, kask/docs/research/tree-sitter-adoption-proposal.md):
+# Structural since 2026-10-11 (the tree-sitter adoption proposal's accepted
+# follow-up; the proposal itself was deleted 2026-12-01, archived in git history):
 # the match runs via the pinned ast-grep instrument
 # (kask/scripts/ast-grep.sh) over the rule
 # kask/ast-grep/rules/no-string-errors.yml. The pattern matches the

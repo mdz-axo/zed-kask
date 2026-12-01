@@ -1,8 +1,8 @@
 ---
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-28
-version: "0.46.0"
+last_updated: 2026-12-01
+version: "0.47.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -11,7 +11,7 @@ mds_categories: [composition, domain]
 # MCP Server Registry
 
 **Diataxis type:** Reference
-**Status:** Active (v0.46.0)
+**Status:** Active (v0.47.0)
 
 > Built-in MCP servers shipped with hKask and launched by the in-process governed
 > `McpRuntime` as child processes over stdio (D3 — single spawn authority since 2026-08-29; kask
@@ -24,11 +24,11 @@ mds_categories: [composition, domain]
 >
 > **Hosting note (v0.32.2):** hKask runs in-process inside zed-kask. The standalone `kask mcp start
 > <id>` and `kask serve` CLI surfaces have been **deleted**. The `BUILT_IN_MCP_SERVERS` constant in
-> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS` enumerates the 11 on-disk servers.
+> `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` enumerates the 11 on-disk servers.
 
 ## Server Catalog
 
-11 built-in MCP servers, **243 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-447@BUILT_IN_MCP_SERVERS`).
+11 built-in MCP servers, **250 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -41,16 +41,16 @@ mds_categories: [composition, domain]
 | [Nostr Client](nostr-client.md) | `kask/mcp-servers/hkask-mcp-nostr-client` | Reads Nostr for the identity configured in `kask.nostr` across the local relay and up to 8 `wss://` seed relays (account/relay probes, events with `#e` references, NIP-50 `search`, and opt-in NIP-65 `use_outbox`, NIP-10/NIP-22 conversations, profiles with opt-in NIP-05 verification, NIP-65 relay lists, notifications, NIP-19 decoding), plus editor-signed IPC steps (`nostr_publish_note` with optional Blossom `media_paths` and NIP-10 quote target, `nostr_publish_article`, `nostr_publish_profile`, `nostr_publish_highlight`, `nostr_publish_kanban` for NIP-100 `30301`/`30302`, `nostr_publish_git_announcement`, `nostr_publish_git_issue`, `nostr_publish_git_state`, and `nostr_publish_git_status` for NIP-34 `30617`/`30618`/`1621`/`1630–1633`, `nostr_publish_list` for NIP-51/NIP-65/NIP-17/NIP-61 replaceable lists, `nostr_publish_reaction`, `nostr_publish_reply`, `nostr_publish_repost`, `nostr_publish_follows`, `nostr_publish_deletion`, `nostr_blossom_archive`, `nostr_blossom_mirror`, `nostr_prepare_zap`, `nostr_publish_nutzap`). Holds no key and does not sign; refused on private threads | 26 |
 | [Nostr Relay](nostr-relay.md) | `kask/mcp-servers/hkask-mcp-nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB: status, archive query, pull-only sync from public relays, admission log. Announces its listener address at `mcp/nostr-relay/listener.json` under the data dir so the client server can read it as a redundant copy. Holds no key; refused on private threads | 4 |
 | [Research](research.md) | `kask/mcp-servers/hkask-mcp-research` | Web search, extraction, evidence scoring, APA citation, research-run ledger, paper identity | 11 |
-| [Scenarios](scenarios.md) | `kask/mcp-servers/hkask-mcp-scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, equity persistence, raw loss, EQM rationale scoring, and MCDA weighting | 28 |
+| [Scenarios](scenarios.md) | `kask/mcp-servers/hkask-mcp-scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, equity persistence, raw loss, EQM rationale scoring, and MCDA weighting | 29 |
 | [Wallet](wallet.md) | `kask/mcp-servers/hkask-mcp-wallet` | Cashu e-cash (CDK SQLCipher, NUT-04/05/07/08/09/11/12/13/19) + Lightning (editor-side NIP-47 NWC) with mandatory native GPUI spend approval, hard editor caps, and append-only audit ledger. Refused on private threads | 10 |
 
-### Count verification (unified 2026-10-05; re-verified 2026-11-28)
+### Count verification (unified 2026-10-05; re-verified 2026-12-01)
 
-Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 24 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_24_registered_tools`), curator 16 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_16_registered_tools`), experimentation 8 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_8_registered_tools`), kata-kanban 28 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_28_registered_tools`), media 91 (`tool_surface_tests.rs` → `tool_surface_is_exactly_91_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 26 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_26_registered_tools`), nostr-relay 4 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_4_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 28 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_28_registered_tools`), wallet 10 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_10_registered_tools`).
+Every server pins its exact tool surface with the shared `tool_surface_pin!` macro (landed `ede1ba0ca8`, 2026-10-05): one macro call pins the exact tool count and the generated `TOOL_NAMES` set against the live router, so additions, drops, and same-count renames fail CI instead of degrading to tool-not-found. `kask/scripts/check-mcp-registration.sh` gates on the pin's presence for every server in `mcp-servers.txt` (CI: `.github/workflows/kask-invariants.yml`). Live pin sites: corpus 24 (`hkask_mcp_corpus.rs` → `tool_surface_is_exactly_24_registered_tools`), curator 16 (`hkask_mcp_curator.rs` → `tool_surface_is_exactly_16_registered_tools`), experimentation 8 (`hkask_mcp_experimentation.rs` → `tool_surface_is_exactly_8_registered_tools`), kata-kanban 28 (`hkask_mcp_kata_kanban.rs` → `tool_surface_is_exactly_28_registered_tools`), media 91 (`tool_surface_tests.rs` → `tool_surface_is_exactly_91_registered_tools`), nostr-blossom 3 (`hkask_mcp_nostr_blossom.rs` → `tool_surface_is_exactly_3_registered_tools`), nostr-client 26 (`hkask_mcp_nostr_client.rs` → `tool_surface_is_exactly_26_registered_tools`), nostr-relay 4 (`hkask_mcp_nostr_relay.rs` → `tool_surface_is_exactly_4_registered_tools`), research 11 (`hkask_mcp_research.rs` → `tool_surface_is_exactly_11_registered_tools`), scenarios 29 (`hkask_mcp_scenarios.rs` → `tool_surface_is_exactly_29_registered_tools`), wallet 10 (`hkask_mcp_wallet.rs` → `tool_surface_is_exactly_10_registered_tools`).
 
 Per-server specifics that survive the unification: the curator pin additionally asserts the removed escalation/advice-review tools stay unregistered (`curator_escalations`, `curator_escalation_resolve`, `curator_escalation_dismiss`, `curator_escalation_dismiss_by_pattern`, `curator_advice_mark_applied`, `curator_advice_reviews`); the experimentation tool-behavior suite drives every tool end-to-end over the real engine actor (`tests/tool_behavior.rs`).
 
-Arithmetic: `24 + 16 + 8 + 28 + 91 + 3 + 26 + 4 + 11 + 28 + 10 = 249`.
+Arithmetic: `24 + 16 + 8 + 28 + 91 + 3 + 26 + 4 + 11 + 29 + 10 = 250`.
 
 ## Common Patterns
 
@@ -130,7 +130,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-003
-verified_date: 2026-11-28
+verified_date: 2026-12-01
 verified_against: kask/crates/hkask-forecast/src/hkask_forecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs
 status: VERIFIED
 -->
@@ -245,16 +245,16 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
 ## Cross-links
 
 - [Corpus MCP Server Reference](corpus.md) — 24 `#[tool]` methods: corpus gathering, document processing, QA generation, style replicas
-- [Curator MCP Server Reference](curator.md) — 15 `#[tool]` methods: memory recall/write, federated search, regulation query, algedonic signals
+- [Curator MCP Server Reference](curator.md) — 16 `#[tool]` methods: memory recall/write, federated search, regulation query, algedonic signals
 - [Experimentation MCP Server Reference](experimentation.md) — 8 `#[tool]` methods: pre-registered experiments, variant lineages, seals, fitness and selection records
-- [Kata Kanban MCP Server Reference](kata-kanban.md) — 26 `#[tool]` methods: Toyota Kata boards, tasks, and canonical goals
+- [Kata Kanban MCP Server Reference](kata-kanban.md) — 28 `#[tool]` methods: Toyota Kata boards, tasks, and canonical goals
 - [Media MCP Server Reference](media.md) — 91 `#[tool]` methods: gallery, transcription, educt timeline, media layers, voice, reading-image fetch
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — 3 `#[tool]` methods: local Blossom sidecar status, blob list, decision log
-- [Nostr Client MCP Server Reference](nostr-client.md) — 21 `#[tool]` methods: Nostr reads (incl. NIP-50 search, opt-in NIP-65 outbox, opt-in NIP-05 verify), editor-signed note/quote/article/profile/highlight/list/reaction/reply/repost/follows/deletion publish, NIP-57/NIP-61 zaps, Blossom archive and mirror
+- [Nostr Client MCP Server Reference](nostr-client.md) — 26 `#[tool]` methods: Nostr reads (incl. NIP-50 search, opt-in NIP-65 outbox, opt-in NIP-05 verify), editor-signed note/quote/article/profile/highlight/list/reaction/reply/repost/follows/deletion publish, NIP-57/NIP-61 zaps, Blossom archive and mirror
 - [Nostr Relay MCP Server Reference](nostr-relay.md) — 4 `#[tool]` methods: loopback relay status, query, sync, admission log
 - [Research MCP Server Reference](research.md) — 11 `#[tool]` methods: web search, extraction, evidence scoring, APA citation, research-run ledger, paper identity
-- [Scenario Forecasting Pipeline Diagram](scenarios.md) — 24 `#[tool]` methods, scenarios tool flow plus equity forecast loop, EQM rationale scoring, and MCDA weighting (DIAG-RF-005 inline)
-- [The Forecasting Stack: Three-Layer Architecture](#the-forecasting-stack-three-layer-architecture) — how scenarios + prediction-markets layer over `hkask-forecast`
+- [Scenario Forecasting Pipeline Diagram](scenarios.md) — 29 `#[tool]` methods, scenarios tool flow plus equity forecast loop, EQM rationale scoring, and MCDA weighting (DIAG-RF-005 inline)
+- [The Forecasting Stack: Three-Layer Architecture](#the-forecasting-stack-three-layer-architecture) — how scenarios layers over `hkask-forecast`
 - [MCP Tool Dispatch Sequence](../../diataxis/hkask-mcp-server/explanation.md) — MCP dispatch and governance (replaces the deleted `explanation/architecture-patterns.md`)
 - The point-in-time adversarial reviews of the scenarios and research servers (2026-07) are archived in git history; they are not current-state references.
 

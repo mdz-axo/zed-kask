@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-relay`
 **Tools:** 4 — `nostr_relay_status`, `nostr_relay_query`, `nostr_relay_sync`, `nostr_relay_log` (pinned by `tool_surface_is_exactly_4_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-relay/src/hkask_mcp_nostr_relay.rs:36-45@tool_surface_tests` and wire-matched to `hkask_types::nostr_wire::RELAY_TOOL_NAMES`).
-**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-relay"`, `binary: "hkask-mcp-nostr-relay"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:363-383@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
+**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-relay"`, `binary: "hkask-mcp-nostr-relay"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:355-375@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
 
 The Nostr relay server (D105) runs an in-process loopback WebSocket relay (`127.0.0.1:<port>`) backed by an unencrypted LMDB event archive under `{data_dir}/mcp/nostr-relay/events`, admitting only verified public events authored by public keys on the operator's allowlist.[^nip-01][^nip-11] It holds no Nostr key, receives no credentials (`credentials: &[]`), and never signs or pushes events out to public relays.
 

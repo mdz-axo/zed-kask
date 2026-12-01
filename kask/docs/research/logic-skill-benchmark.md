@@ -1,3 +1,13 @@
+---
+title: "logic skill — routing and gate benchmark (2026-11-30)"
+audience: [developers, agents]
+last_updated: 2026-11-30
+version: "1.0.0"
+status: "Active"
+domain: "Composition"
+mds_categories: [composition, lifecycle, trust]
+---
+
 # `logic` skill — routing & gate benchmark (2026-11-30)
 
 **Status:** exploratory benchmark, n=16 problems, two same-model-family routers (operator session + one independent sub-agent), no end-to-end quality judging. Not a CI gate; it is a repeatable human-run check of routing and gate behavior.

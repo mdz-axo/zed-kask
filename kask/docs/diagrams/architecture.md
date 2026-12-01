@@ -198,8 +198,8 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-11-18
-verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424
+verified_date: 2026-12-01
+verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
 
@@ -208,7 +208,7 @@ The two dispatch paths into `ToolPort::invoke`:
 | Caller | Entry point | Action | Resolves to |
 | --- | --- | --- | --- |
 | Agent tool-use loop (LLM-decided) | `Thread::enabled_tools` (profile + delegation filters, D44 — no per-turn router; a small local model gets six file tools and no MCP tools, D107) | LLM emits a tool_use event | `ToolPort::invoke` under the agent's `WebID` |
-| Widget direct dispatch | `hkask_tool_invoker::ToolInvoker` impls | UI gesture (kanban move, scenarios rung) | `ToolPort::invoke` under the `kask-panel` persona |
+| Widget direct dispatch | `hkask_tool_invoker::ToolInvoker` impls | UI gesture (kanban board move) | `ToolPort::invoke` under the `kask-panel` persona |
 
 Both share the same metering (`CallCapManager::charge_metered`), the same
 `reg.tool.*` span emission, and the same `unwrap_tool_envelope` result seam.
@@ -217,7 +217,7 @@ runaway-loop breaker). The model decides every tool call; skills do not
 dispatch MCP tools deterministically.
 
 The 11 on-disk MCP servers are enumerated by `BUILT_IN_MCP_SERVERS` in
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-424@BUILT_IN_MCP_SERVERS`: `corpus`,
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`: `corpus`,
 `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`,
 `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`.
 

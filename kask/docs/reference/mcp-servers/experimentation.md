@@ -12,7 +12,7 @@ mds_categories: [domain, composition, lifecycle, trust]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-experimentation`
 **Tools:** 8 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`
-**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:340-362@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:332-354@BUILT_IN_MCP_SERVERS`).
 
 The experimentation server is the **experiment registry** for the sharded
 experimentation program (the repair plan §P8, extended by the

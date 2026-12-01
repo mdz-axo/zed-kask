@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-11-29
-version: "0.45.1"
+last_updated: 2026-12-01
+version: "0.46.0"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -44,8 +44,8 @@ mds_categories: [domain, composition]
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
-> `disable-model-invocation: true`) plus a markdown body of process instructions. **61 skills** are
-> authored here and available in every zed-kask install. **223 Jinja2 templates across 56
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **62 skills** are
+> authored here and available in every zed-kask install. **228 Jinja2 templates across 57
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -63,16 +63,16 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-11-29)
+## Registry counts (re-verified 2026-12-01)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **61** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **62** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
-| Audience breakdown (`audience:`) | **35 `user` · 19 `platform` · 7 `curator`** | Enforced on all 61 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
-| Declared composition edges (`dependencies:`) | **18 / 61 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **56** (**223** `.j2` templates) | Companion Jinja2 resources for `render_template` (54 skill namespaces + `docproc` [6] + `experimentation` [1]); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **59 / 61 skills** (**203** blocks, **290** Lisp candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
+| Audience breakdown (`audience:`) | **36 `user` · 19 `platform` · 7 `curator`** | Enforced on all 62 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **18 / 62 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Template namespaces (`kask/registry/templates/*/`) | **57** (**228** `.j2` templates) | Companion Jinja2 resources for `render_template` (55 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **60 / 62 skills** (**170** fenced blocks; checker parses **294** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 291 files scanned). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.

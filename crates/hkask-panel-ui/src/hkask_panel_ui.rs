@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 //! zed-kask: shared UI chrome and workspace-action registration for the kask
-//! GPUI panels (`kanban_panel`, `media_panel`, `nostr_panel`):
+//! GPUI panels (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`):
 //! - `PanelToggleButton` — status-bar button configured per-panel.
 //! - `register_center_panel_actions` — shared `Toggle` / `ToggleFocus`
 //!   workspace action registration for center-pane panel items.

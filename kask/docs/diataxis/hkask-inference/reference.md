@@ -1,8 +1,8 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "3.5.0"
+last_updated: 2026-12-01
+version: "3.6.0"
 status: "Active"
 domain: "Inference"
 mds_categories: [domain, composition]
@@ -338,19 +338,19 @@ transcription/passes and `HKASK_MEDIA_VISION_MODEL` for source analysis. See the
 
 For a direct shared-library consumer's selectable media operations, provide a
 full model name either in `MediaGenerateParams.model` or that consumer's
-operation environment. The following is provider-library capability/configuration,
-not a recipe for re-enabling retired media MCP tools:
+operation environment. The shared library routes exactly three media operations —
+the former creative operations (`generate_image`, `image_to_image`,
+`remove_background`, `upscale`, `generate_speech`, `generate_video`,
+`image_to_video`) were removed; `MediaOp::from_str` refuses any other op string
+with `unknown media op` before a provider is contacted
+(`kask/crates/hkask-inference/src/provider.rs:25-40`), and the media MCP server
+never exposes them:
 
 | Operations | Environment setting |
 |---|---|
-| `generate_image`, `image_to_image` | `HKASK_MEDIA_IMAGE_GEN_MODEL` |
-| `generate_speech` | `HKASK_MEDIA_TTS_MODEL` |
 | `transcribe`, `chat_audio`, `chat_json` | `HKASK_MEDIA_STT_MODEL` |
-| `generate_video`, `image_to_video` | `HKASK_MEDIA_VIDEO_MODEL` |
 
-The mapping is implemented by `MediaOp::model_env` (`kask/crates/hkask-inference/src/provider.rs:56-69`). Use `OpenRouter/<provider-local-model>` or `DeepInfra/<provider-local-model>`. `ProviderRegistry::execute` validates the identifier, selects exactly one registered provider, strips only the provider prefix, verifies operation support, and returns that provider's error unchanged (`kask/crates/hkask-inference/src/provider.rs:218-288`).
-
-`remove_background` and `upscale` are fixed DeepInfra operations; pass no model override (`kask/crates/hkask-inference/src/provider.rs:57-68`, `kask/crates/hkask-inference/src/provider.rs:257-265`). Missing provider configuration returns `InferenceError::NotConfigured` naming the required key (`kask/crates/hkask-inference/src/provider.rs:266-275`).
+The mapping is implemented by `MediaOp::model_env` (`kask/crates/hkask-inference/src/provider.rs:42-50`). Use `OpenRouter/<provider-local-model>` or `DeepInfra/<provider-local-model>`. `ProviderRegistry::execute` validates the identifier, selects exactly one registered provider, strips only the provider prefix, verifies operation support, and returns that provider's error unchanged (`kask/crates/hkask-inference/src/provider.rs:198-243`). A missing provider credential returns `InferenceError::NotConfigured` naming the required key (`kask/crates/hkask-inference/src/provider.rs:208-216`).
 
 ### Resolve zed-side tool and worktree capabilities
 

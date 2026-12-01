@@ -19,21 +19,21 @@ See [`kask/docs/architecture/core/co-research-environment.md`](./kask/docs/archi
 ## The contract
 
 - **Local, single-user, human-chaired.** Not a cloud platform, not an autonomous agent framework. The human is the principal investigator — holding the question, the judgment, and the veto — while agents hold the instruments, methods, and memory. There is no unattended autonomous loop by default: skills and the Curator escalate _to the user_, and privacy-marked threads (D100) lock model routing to local providers while disabling external-network MCP servers.
-- **Sovereign data.** Memory, ledgers, goals, experiment registries, and galleries live in local SQLCipher databases under a single passphrase (`hkask_db_passphrase`) held in your OS keychain; rotating it re-keys every managed database, with rollback on partial failure. Server infrastructure lives under a single rooted data tree (`{kask_data_dir}/`, including local Nostr relay and Blossom archives), and visible content outputs land in `~/Documents/zk-data/`. External services — inference providers (OpenRouter, DeepInfra, RunPod serverless endpoints), web research providers, Nostr seed relays, and prediction-market APIs — are integrations you configure with your own credentials, not a host.
-- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D124; 30 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.0**, tracking upstream Zed `008f850512`.
+- **Sovereign data.** Memory, ledgers, goals, experiment registries, and galleries live in local SQLCipher databases under a single passphrase (`hkask_db_passphrase`) held in your OS keychain; rotating it re-keys every managed database, with rollback on partial failure. Server infrastructure lives under a single rooted data tree (`{kask_data_dir}/`, including local Nostr relay and Blossom archives), and visible content outputs land in `~/Documents/zk-data/`. External services — inference providers (OpenRouter, DeepInfra, RunPod serverless endpoints), web research providers, and Nostr seed relays — are integrations you configure with your own credentials, not a host.
+- **Minimal-cost divergence.** Everything Kask lives under [`kask/`](./kask/) (additive — `git merge upstream/main` never touches it). Outside `kask/`, zed-kask minimizes ongoing upstream-merge, maintenance, and cognitive cost rather than raw edit count: every integration seam and every operator-approved elimination of an unused upstream subsystem is documented in [`DIVERGENCE.md`](./DIVERGENCE.md) (D1–D125; 30 retired) and pinned by tests. Clean, low-coupling removals can cost less to carry than unused dependencies or brittle workarounds, while high-churn invasive edits remain discouraged. The current workspace release is **0.42.0**, tracking upstream Zed `008f850512`.
 
 ## What you get
 
 ### Skills
 
-**61 skills** execute inside the agent panel. A skill is a _process_, not a prompt: its `SKILL.md` body is injected into the conversation via the `skill` tool, and the model — the executor — self-iterates against the convergence criteria the body describes using built-in host instruments:
+**62 skills** execute inside the agent panel. A skill is a _process_, not a prompt: its `SKILL.md` body is injected into the conversation via the `skill` tool, and the model — the executor — self-iterates against the convergence criteria the body describes using built-in host instruments:
 
 - `lisp_eval` — a sandboxed Lisp interpreter (no I/O, no network, bounded steps and depth) for deterministic checks and arithmetic.
-- `render_template` — renders **224 Jinja2 templates across 56 namespaces** under [`kask/registry/templates/`](./kask/registry/templates/) for structured prompt scaffolding, with `context_path` support for large payloads.
+- `render_template` — renders **228 Jinja2 templates across 57 namespaces** under [`kask/registry/templates/`](./kask/registry/templates/) for structured prompt scaffolding, with `context_path` support for large payloads.
 - `onto_anchor` — resolves domain terms (and optional directed relation paths) along the published ontology fallback ladder (W3C RDF Data Cube, OMC, PKO/P-Plan/PROV, SEPIO, GOLEM/CIDOC-CRM, ML-Schema, derived concepts, SUMO, schema.org, Dublin Core/BIBO/CiTO, 5W1H).
 - `unfold_plan` and `lean_check` — deterministic DAG fan-out/reconsolidate planning and approval-gated local Lean/Lake proof checking.
 
-Skills are authored in-repo under [`.agents/skills/`](./.agents/skills/) and seeded **once** to the global skills directory (`~/.local/share/zed-kask/skills/`); the disk copy is the runtime source of truth, and edits to non-core skills take effect immediately without recompilation. The **13 core skills** (quality gates, curator methodologies, task coordination) are the exception: re-seeded on every startup, locked against hand-weakening, and unshadowable by a project-local skill of the same name. See [`kask/docs/reference/skills/README.md`](./kask/docs/reference/skills/README.md) for the registry and [`kask/docs/diataxis/`](./kask/docs/diataxis/) for per-crate documentation.
+Skills are authored in-repo under [`.agents/skills/`](./.agents/skills/) and seeded **once** to the global skills directory (`~/.local/share/zed-kask/skills/`); the disk copy is the runtime source of truth, and edits to non-core skills take effect immediately without recompilation. The **9 core skills** (quality gates, curator methodologies, task coordination) are the exception: re-seeded on every startup, locked against hand-weakening, and unshadowable by a project-local skill of the same name. See [`kask/docs/reference/skills/README.md`](./kask/docs/reference/skills/README.md) for the registry and [`kask/docs/diataxis/`](./kask/docs/diataxis/) for per-crate documentation.
 
 ### The Curator
 
@@ -41,11 +41,12 @@ The **Curator** is a native in-process agent — an `Agent::Curator` variant sel
 
 ### Steer panels
 
-Three native GPUI panels extend the steering surface:
+Four native GPUI panels extend the steering surface:
 
 - **Kanban panel** (`kanban_panel`) — persistent, auto-refreshing kata-kanban boards with create/edit/spawn/delete actions alongside a Steer conversation.
 - **Media panel** (`media_panel`) — Library and Asset workspace viewer over a Steer curator conversation driving `hkask-mcp-media`, with structural extraction of tool-returned `display_hint` assets.
 - **Nostr panel** (`nostr_panel`) — read-first event timeline, conversation, and local-relay state viewer over a Steer curator conversation driving the Nostr MCP servers. No key ever reaches the panel or servers; publishing tools (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, replaceable lists, reactions/replies/reposts, and NIP-57/NIP-61 zaps) request editor-side signing with per-post operator approval (high-impact operations and zaps always require approval and are never bypassed by `kask.nostr.autopublish`).
+- **Scenarios panel** (`scenarios_panel`) — center-pane workspace for building, maintaining, and evolving scenario projects backed by `hkask-mcp-scenarios`. Three synchronized views of one project: a WIP-limited **Scenario Kanban** (active work columns vs. clock-driven Live Monitoring / Due / Resolved bands, with linked kata-kanban board drift detection), an **Event-Tree DAG** (probability deltas, plain-language If-Then conditional rules, one-click Commit Update into `scenario_propagate` / `scenario_recompute_posteriors`), and a chronological **Timeline** (Tactical/Strategic/Long-Term lanes, decision-deadline bar, overdue alerts, early-warning signposts, belief-update history). Steer mode advertises the scenarios server's tools; human-gated inline forms cover `scenario_declare`, `scenario_score`, and signpost creation. D115.
 
 Each panel attaches a per-context system-prompt overlay via `hkask_steer`, with advertised tool lists generated mechanically from each server's `TOOL_NAMES` and verified by tests so renames degrade loudly rather than silently. Outside the panels, fenced `media`, `graph`, `kanban`, and `scenarios` blocks also render inline as native widgets in any agent conversation (D18).
 
@@ -55,7 +56,7 @@ The `media` MCP server is the fleet's largest (**91 tools**): research-evidence 
 
 ### MCP servers
 
-**11 built-in MCP servers** (**243 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
+**11 built-in MCP servers** (**250 registered tools** fleet-wide, every count and generated `TOOL_NAMES` set pinned by `tool_surface_pin!` and CI-checked) are launched by the in-process governed `McpRuntime` (D3 — single spawn authority) as child processes over stdio and exposed as agent tools through `rmcp`. Each is a thin surface over in-process domain crates — the binary entrypoint is a one-line wrapper around a library `run()`. The fleet:
 
 | Server | Surface | Tools |
 | --- | --- | ---: |
@@ -65,10 +66,10 @@ The `media` MCP server is the fleet's largest (**91 tools**): research-evidence 
 | `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 28 |
 | `media` | Research-evidence ingestion, gallery annotation, transcription, educt transcript layers, time-keyed video/audio layers, reels, redactions | 91 |
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |
-| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 24 |
+| `nostr-client` | Read Nostr across the local relay and seed relays, plus editor-signed publishing (notes, articles, profiles, highlights, NIP-34 Git, NIP-100 Kanban, lists, zaps) and Blossom archive/mirror | 26 |
 | `nostr-relay` | Loopback Nostr relay archiving allowlisted authors' public events over LMDB (pull-only sync, admission log, NIP-34/NIP-100 admitted) | 4 |
 | `research` | Web search, extraction, evidence scoring, APA citation, server-ledgered research runs, paper identity resolution | 11 |
-| `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, equity forecast persistence, EQM rationale scoring, and MCDA weighting | 24 |
+| `scenarios` | Event-tree forecasting (Tetlock/Schwartz/Chermack) with prospective declaration, posterior recomputation, equity forecast persistence, EQM rationale scoring, and MCDA weighting | 29 |
 | `wallet` | Cashu e-cash (CDK SQLCipher) + Lightning (editor-side NWC) with mandatory native GPUI spend approval, hard editor caps, and append-only audit ledger | 10 |
 
 All eleven servers auto-load by default (`load_default: true`) unless disabled in Settings → AI → MCP Servers (D45); `list_mcp_tools` lets any session inspect hidden registered tools on demand (D44), and external-network servers (including the Nostr trio and `wallet`) are refused on privacy-marked threads by default (D100). See [`kask/docs/reference/mcp-servers/README.md`](./kask/docs/reference/mcp-servers/README.md) for the full registry, architecture, and per-server pins.

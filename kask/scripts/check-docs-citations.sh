@@ -9,8 +9,8 @@
 # citation-gates step, 2026-11-04 operator ratification): the same gate
 # over the real checkout, blocking tier only — warnings log, never
 # redden.
-# Docs-citation gate (the tree-sitter adoption proposal's UC-3 cleanup,
-# kask/docs/research/tree-sitter-adoption-proposal.md): every
+# Docs-citation gate (the tree-sitter adoption proposal's UC-3 cleanup; the
+# proposal was deleted 2026-12-01, archived in git history): every
 # `path.rs:line` citation in kask/docs resolves to a live file in the
 # current tree, via a resolution ladder — repo root, then doc-relative,
 # then a unique repo-wide path-suffix match, then a unique basename

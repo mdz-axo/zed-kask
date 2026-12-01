@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI gate: no net-new structural trap instances beyond the committed
-# baseline (UC-2 of the tree-sitter adoption proposal,
-# kask/docs/research/tree-sitter-adoption-proposal.md).
+# baseline (UC-2 of the tree-sitter adoption proposal — deleted 2026-12-01,
+# archived in git history).
 #
 # The .rules trap "No `unwrap()` in production code" had no dedicated
 # enforcement: a textual grep cannot exclude `#[cfg(test)]` modules,

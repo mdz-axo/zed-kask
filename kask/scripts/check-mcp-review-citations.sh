@@ -29,8 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 pass=0
 fail=0
 
-# UC-3 (tree-sitter adoption proposal,
-# kask/docs/research/tree-sitter-adoption-proposal.md): mechanical
+# UC-3 (tree-sitter adoption proposal — accepted and implemented 2026-10-11;
+# deleted 2026-12-01, archived in git history): mechanical
 # re-anchor suggestion for a failed citation — advisory output only, the
 # gate's exit contract is unchanged. Preference order: the excerpt's
 # current verbatim line when unique, else the enclosing definition's

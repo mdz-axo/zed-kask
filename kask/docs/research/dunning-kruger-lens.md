@@ -1,3 +1,13 @@
+---
+title: "The Dunning lens — metacognitive expertise asymmetry as one failure operator"
+audience: [developers, architects, agents]
+last_updated: 2026-11-30
+version: "1.0.0"
+status: "Active"
+domain: "Composition"
+mds_categories: [composition, trust]
+---
+
 # The Dunning lens — metacognitive expertise asymmetry as one failure operator
 
 Status: analysis, not measurement. Abductive synthesis over published findings; every claim is

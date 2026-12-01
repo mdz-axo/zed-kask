@@ -1,8 +1,8 @@
 ---
 title: "Scenarios MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-11-29
-version: "0.46.0"
+last_updated: 2026-12-01
+version: "0.47.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, lifecycle]
@@ -12,7 +12,7 @@ mds_categories: [composition, lifecycle]
 
 **Crate:** `kask/mcp-servers/hkask-mcp-scenarios`
 **Tools:** 29 — `scenario_frame`, `scenario_frame_document`, `scenario_brainstorm`, `scenario_build`, `scenario_quantify`, `scenario_propagate`, `scenario_recompute_posteriors`, `scenario_calibrate`, `scenario_update`, `scenario_synthesize`, `scenario_cross_validate`, `scenario_declare`, `scenario_score`, `scenario_calibration`, `scenario_assess`, `scenario_triage`, `scenario_status`, `scenario_project_list`, `scenario_project_get`, `scenario_forecast_list`, `scenario_project_update`, `scenario_project_delete`, `scenario_from_markets_set`, `forecast_persist`, `forecast_record`, `forecast_list`, `scenario_risk_measure`, `market_score_rationale`, `mcda_weight_score`. The direct market-record bridge is `scenario_from_markets_set`; a single record is passed as a set of one. The four forecast tools were ported from the retired companies server (2026-10-18), the two decision-model scoring tools (`market_score_rationale`, `mcda_weight_score`) were re-homed from the retired prediction-markets server (2026-11-28, Option B), and the five project/forecast read-and-CRUD tools (`scenario_project_list`, `scenario_project_get`, `scenario_forecast_list`, `scenario_project_update`, `scenario_project_delete`) were added for `scenarios_panel` (2026-11-29/30).
-**Auto-start:** Yes by default with the full built-in set; operators can disable the fleet or this server through `kask.mcp` (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:256-270@BUILT_IN_MCP_SERVERS`).
+**Auto-start:** Yes by default with the full built-in set; operators can disable the fleet or this server through `kask.mcp` (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:256-274@BUILT_IN_MCP_SERVERS`).
 
 Tool count is pinned against the live `combined_router()` by `tool_surface_is_exactly_29_registered_tools` (the `mod tests` pin in `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs`).
 
@@ -68,8 +68,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-005
-verified_date: 2026-11-28
-verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs (24 #[tool] handlers across scenario_router + equity_forecast_router + decision_tools_router; tool_surface_is_exactly_24_registered_tools pin); kask/mcp-servers/hkask-mcp-scenarios/src/decision_tools.rs; kask/mcp-servers/hkask-mcp-scenarios/src/superforecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/types.rs
+verified_date: 2026-12-01
+verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs (29 #[tool] handlers across scenario_router + equity_forecast_router + decision_tools_router; tool_surface_is_exactly_29_registered_tools pin); kask/mcp-servers/hkask-mcp-scenarios/src/decision_tools.rs; kask/mcp-servers/hkask-mcp-scenarios/src/superforecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/types.rs
 status: VERIFIED
 -->
 

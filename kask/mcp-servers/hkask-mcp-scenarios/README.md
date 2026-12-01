@@ -10,8 +10,8 @@ Scenario-planning MCP server. It turns a framed decision into candidate events, 
 
 ## Tools
 
-Twenty-four registered tools (pinned against the live `combined_router()` by
-`tool_surface_is_exactly_24_registered_tools` in the crate's tests).
+Twenty-nine registered tools (pinned against the live `combined_router()` by
+`tool_surface_is_exactly_29_registered_tools` in the crate's tests).
 
 ### Frame and explore
 
@@ -44,6 +44,16 @@ Twenty-four registered tools (pinned against the live `combined_router()` by
 | `scenario_triage` | Classify a question as well_specified, goldilocks, or needs_refinement. |
 | `scenario_cross_validate` | Compare independent probability estimates. |
 | `scenario_assess` | Assess a scenario project across five phases, anchored on its project record. Reads only. |
+
+### Projects (scenarios panel)
+
+| Tool | Description |
+|---|---|
+| `scenario_project_list` | List stored scenario projects with summary metadata (focal question, horizon, event count, forecast/overdue counts, linked board/goal ids, signpost count, monotonic `changes` counter). |
+| `scenario_project_get` | Fetch one project's full record: framing document, quantified event tree with conditionals and marginals, linked board/goal ids, signposts, and belief-update history. |
+| `scenario_forecast_list` | List stored scenario forecasts with resolution cutoffs, declared-at timestamps, outcomes, and overdue flags (optionally filtered by subject or `project_id`). |
+| `scenario_project_update` | Update linked board/goal ids, the early-warning signpost watchlist, or (with `clear_tree`) the stored event tree of an existing project. |
+| `scenario_project_delete` | Delete a scenario project from the project store; append-only forecast history is preserved. |
 
 ### Market bridges
 

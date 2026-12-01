@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Diataxis Documentation Index"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-11-28
-version: "1.9.0"
+last_updated: 2026-12-01
+version: "1.10.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -19,7 +19,7 @@ its reference (that set was deleted with its crate on 2026-11-07, commit
 `hkask-tool-port` set row and its retired diagram rows were removed).
 `hkask-mcp-server/tutorial.md` is the one retained
 tutorial. The count is the current filesystem result under
-`kask/docs/diataxis/*/*.md` on 2026-11-18, excluding this index.
+`kask/docs/diataxis/*/*.md` on 2026-12-01, excluding this index.
 
 Artifacts are expected to carry repo-relative implementation evidence. This
 index does not claim that every citation in every retained artifact has been
@@ -66,7 +66,7 @@ than receiving another per-crate set:
 `hkask-mcp-research`, `hkask-mcp-scenarios`, and `hkask-mcp-wallet`.
 
 The authoritative managed registry contains the same 11 IDs at
-`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-445@BUILT_IN_MCP_SERVERS` (the companies server was removed
+`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` (the companies server was removed
 2026-10-18, commit `3439db5e00`; the prediction-markets server was removed 2026-11-28, commit `fae272a`).
 
 ### hKask library and composition crates — complete 25-crate inventory
