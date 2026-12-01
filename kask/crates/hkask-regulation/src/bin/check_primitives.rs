@@ -387,6 +387,9 @@ enum CheckOutcome {
 }
 
 fn run_check(root: &Path, command: &str, timeout: Duration) -> Result<CheckOutcome> {
+    // Deliberately blocking: synchronous check runner with its own deadline
+    // loop; smol's Command does not preserve the stdio configuration.
+    #[allow(clippy::disallowed_methods)]
     let mut child = Command::new("sh")
         .arg("-c")
         .arg(command)
@@ -438,7 +441,6 @@ fn main() -> Result<()> {
     let mut registries = Vec::new();
     let mut run_checks = false;
     let mut max_gaps: Option<usize> = None;
-    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--run-checks" {
             run_checks = true;
