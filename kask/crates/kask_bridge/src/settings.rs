@@ -247,6 +247,12 @@ pub struct KaskMemorySettings {
     /// are deprecated (operator ruling 2026-09-04). Default 7, matching
     /// the curator server's `DEFAULT_FORGETTING_DAYS`.
     pub forgetting_days: u64,
+
+    /// Exclude the Curator's own prior turns from the context recall
+    /// injected into Curator prompts. Attenuates the self-observation loop
+    /// (the Curator reading its own output as ambient evidence).
+    /// Default: false — opt in after evaluating the recall tradeoff.
+    pub recall_exclude_curator_authored: bool,
 }
 
 impl Default for KaskMemorySettings {
@@ -263,6 +269,7 @@ impl Default for KaskMemorySettings {
             distillation_cadence_secs: 600,
             distillation_idle_secs: 300,
             forgetting_days: 7,
+            recall_exclude_curator_authored: false,
         }
     }
 }
@@ -1116,6 +1123,9 @@ impl From<KaskMemorySettingsContent> for KaskMemorySettings {
                 .distillation_idle_secs
                 .unwrap_or(default.distillation_idle_secs),
             forgetting_days: c.forgetting_days.unwrap_or(default.forgetting_days),
+            recall_exclude_curator_authored: c
+                .recall_exclude_curator_authored
+                .unwrap_or(default.recall_exclude_curator_authored),
         }
     }
 }
@@ -1822,6 +1832,7 @@ mod tests {
                 distillation_cadence_secs: None,
                 distillation_idle_secs: None,
                 forgetting_days: None,
+                recall_exclude_curator_authored: None,
             }),
             ..Default::default()
         };

@@ -232,6 +232,7 @@ There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side 
 | `distillation_cadence_secs` | `u64` | `600` | ALWAYS-mode distillation cadence in seconds (0 = disabled); the curator server's background pass distills finished threads into additive candidate lesson h_mems at the 0.5 confidence floor |
 | `distillation_idle_secs` | `u64` | `300` | A thread counts as finished when its newest turn is at least this many seconds old |
 | `forgetting_days` | `u64` | `7` | Distillation-gated forgetting age in days (0 = disabled). Default matches the curator server's `DEFAULT_FORGETTING_DAYS`. Since 2026-11-06 (D100 item 4) the same knob also drives the BRIDGE-SIDE private-store forgetting leg: an age-gated sweep over the private store's turn storage (`curator:thread:` rows only), sparing rows recalled within the window — the private store has no child-side forgetting, so this and the consolidation twin are its only forgetting surfaces |
+| `recall_exclude_curator_authored` | `bool` | `false` | When true, the Curator's own prior turns (rows whose ontology author is `curator`) are excluded from its ambient prompt-context recall — the self-observation attenuator. Thread continuity recall is unaffected. Off by default; enable per workspace to evaluate |
 
 These are the only `KaskMemorySettings` fields (`kask/crates/kask_bridge/src/settings.rs:205-271@KaskMemorySettings`).
 

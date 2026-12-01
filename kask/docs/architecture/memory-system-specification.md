@@ -80,7 +80,10 @@ narrative generation loop.
      `curator:thread:{thread_id}`, attribute `chunk:{turn_ms}:{index}` (turn-scoped)
    - Tag: structural 5W1H dimensions (who/when/where/how) deterministically;
      content dimensions (what/why), subjects, domain concepts, and
-     expertise via one batched classifier-model call per turn
+     expertise via one batched classifier-model call per turn. Since
+     2026-11-30 the ontology also carries `author` (the producing agent's
+     lowercased id, e.g. `curator` for the Curator, `zed agent` for the
+     stock agent) for the recall-exclusion pilot below
    - Embed: every chunk in one batched call; each vector stored under the
      thread entity with its `passage_text`, so KNN pinpoints the matched
      chunk
@@ -635,7 +638,11 @@ The injector then filters by `recall_min_confidence` (prompt snippets) and
 `recall_min_confidence + 0.1` (thread snippets), wraps each snippet in
 data-boundary markers with the closing marker neutralized against injection
 (`kask/crates/kask_bridge/src/context_injector.rs:46-77`), and injects the
-result as a `Role::System` message. Zero-result recalls on Curator threads return an explicit
+result as a `Role::System` message. Since 2026-11-30 the prompt-context
+leg can drop rows whose ontology `author` equals an excluded agent
+(`kask.memory.recall_exclude_curator_authored`, default `false`) — the
+self-observation attenuator for the Curator; thread-scoped recall is never
+filtered by it. Zero-result recalls on Curator threads return an explicit
 absence message (the hypocognition guard, `kask/crates/kask_bridge/src/context_injector.rs:494-510@BridgeContextInjector::inject_context`).
 
 ### Thread-scoped recall (per turn)

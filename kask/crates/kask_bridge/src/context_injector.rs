@@ -364,6 +364,10 @@ pub struct BridgeContextInjector {
     federated_source_ids: Vec<String>,
     federated_auto_inject: bool,
     federated_manifest_path: Option<std::path::PathBuf>,
+    /// Exclude rows authored by the curator itself from the ambient
+    /// prompt-context recall. Attenuates the self-observation loop;
+    /// thread recall (continuity) is unaffected.
+    recall_exclude_curator_authored: bool,
 }
 
 impl BridgeContextInjector {
@@ -386,6 +390,7 @@ impl BridgeContextInjector {
             federated_source_ids: Vec::new(),
             federated_auto_inject: false,
             federated_manifest_path: None,
+            recall_exclude_curator_authored: false,
         }
     }
 
@@ -411,7 +416,16 @@ impl BridgeContextInjector {
             federated_source_ids: Vec::new(),
             federated_auto_inject: false,
             federated_manifest_path: None,
+            recall_exclude_curator_authored: false,
         }
+    }
+
+    /// Enable the self-observation attenuation: exclude curator-authored
+    /// rows from the ambient prompt-context recall. Thread recall keeps
+    /// them (continuity needs the curator's own prior turns).
+    pub fn with_recall_exclude_curator_authored(mut self, exclude: bool) -> Self {
+        self.recall_exclude_curator_authored = exclude;
+        self
     }
 
     /// Enable Curator chat injection from a selection of manifest-registered
@@ -517,12 +531,18 @@ impl ContextInjector for BridgeContextInjector {
             let (prompt_snippets, thread_snippets) = if !run_query_recall {
                 (Vec::new(), Vec::new())
             } else if is_curator {
+                let exclude_authors: Vec<String> = if self.recall_exclude_curator_authored {
+                    vec!["curator".to_string()]
+                } else {
+                    Vec::new()
+                };
                 let prompt_res = memory_port
                     .recall_context_curator_cached(
                         &prompt,
                         prompt_limit,
                         private_context,
                         &mut embed_cache,
+                        exclude_authors,
                     )
                     .await;
                 let prompt_snippets = match prompt_res {

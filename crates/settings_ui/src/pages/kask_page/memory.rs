@@ -36,6 +36,7 @@ pub(crate) fn render_memory_page(
     let recall_limit = memory.recall_limit.to_string();
     let recall_min_confidence = memory.recall_min_confidence.to_string();
     let auto_inject = memory.auto_inject;
+    let recall_exclude_curator_authored = memory.recall_exclude_curator_authored;
     let memory_life_days = memory.memory_life_days.to_string();
     let forgetting_days = memory.forgetting_days.to_string();
     let selected_ids = memory.federated_source_ids;
@@ -403,6 +404,26 @@ pub(crate) fn render_memory_page(
                         .memory
                         .get_or_insert_default()
                         .auto_inject = Some(value);
+                },
+            ),
+        )
+        .child(Divider::horizontal())
+        .child(
+            kask_toggle(
+                "kask-memory-exclude-curator-authored",
+                Some("Exclude Curator-Authored Memories"),
+                Some(
+                    "Filter the Curator's own prior turns out of its ambient recall (the self-observation attenuator; thread continuity is unaffected). Off by default.".into(),
+                ),
+                recall_exclude_curator_authored,
+                0,
+                move |value, settings| {
+                    settings
+                        .kask
+                        .get_or_insert_default()
+                        .memory
+                        .get_or_insert_default()
+                        .recall_exclude_curator_authored = Some(value);
                 },
             ),
         )

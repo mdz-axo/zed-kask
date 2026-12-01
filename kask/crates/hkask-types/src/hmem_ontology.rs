@@ -89,6 +89,13 @@ pub struct HMemOntology {
     /// Published concepts grouped under resolver-selected namespaces.
     #[serde(default)]
     pub ontology_tags: HashMap<String, Vec<String>>,
+
+    /// The authoring agent for this h_mem (normalized lowercase, e.g.
+    /// `curator`, `zed-agent`). `None` for legacy rows and non-agent
+    /// producers. Used only by recall-time exclusion filters (the
+    /// curator self-observation attenuation); never used for authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 impl HMemOntology {
@@ -113,6 +120,7 @@ impl HMemOntology {
             ontology_protocol: None,
             expertise_level: None,
             ontology_tags: HashMap::new(),
+            author: None,
         }
     }
 
@@ -134,6 +142,7 @@ impl HMemOntology {
             ontology_protocol: None,
             expertise_level: None,
             ontology_tags: HashMap::new(),
+            author: None,
         }
     }
 

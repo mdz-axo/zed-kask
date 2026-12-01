@@ -2111,6 +2111,9 @@ fn main() {
                                         kask_settings.memory.federated_auto_inject,
                                         kask_settings.memory.federated_source_ids.clone(),
                                         kask_settings.federated_sources_manifest_path(),
+                                    )
+                                    .with_recall_exclude_curator_authored(
+                                        kask_settings.memory.recall_exclude_curator_authored,
                                     ),
                                 );
                                 agent::set_curator_context_injector(Some(curator_injector));

@@ -3041,3 +3041,65 @@ async fn bridge_ingest_turn_calls_reask_correlator() {
         "ingest_turn with correlator wired should succeed: {result:?}"
     );
 }
+
+/// The self-observation attenuation (operator-approved pilot, 2026-11-30):
+/// with `exclude_curator_authored`, the curator's own turns drop out of the
+/// ambient context recall; the zed-agent's turns remain. Default recall is
+/// unchanged — the flag is opt-in via `kask.memory.recall_exclude_curator_authored`.
+#[tokio::test]
+async fn recall_excluding_curator_authored_hides_only_curator_rows() {
+    let embed_fn = Arc::new(|_text: &str| -> Vec<f32> {
+        let mut v = vec![0.0f32; 1024];
+        v[0] = 1.0;
+        v
+    });
+    let port = in_memory_port_with_embed_fn(embed_fn);
+
+    for (thread_id, agent) in [("t-curator-turn", "Curator"), ("t-zed-turn", "Zed Agent")] {
+        port.ingest_turn(TurnRecord {
+            thread_id: thread_id.to_string(),
+            user_input: "omega psi chi upsilon sharedtoken".to_string(),
+            agent_response: format!("response produced by {agent}"),
+            model: "test-model".to_string(),
+            thread_title: None,
+            agent_id: Some(agent.to_string()),
+            inference_provenance: hkask_types::InferenceProvenance::PublicProvider,
+        })
+        .await
+        .expect("ingest succeeds");
+    }
+
+    // Default behavior (no exclusion): both threads' chunks are recallable.
+    let all = port
+        .recall_context_curator("omega psi chi upsilon sharedtoken", 10, false)
+        .await
+        .expect("recall succeeds");
+    assert_eq!(
+        all.len(),
+        2,
+        "default recall must see both turns, got: {all:?}"
+    );
+
+    // With the exclusion: the curator-authored row disappears; the agent's stays.
+    let mut cache = crate::memory::QueryEmbedCache::default();
+    let filtered = port
+        .recall_context_curator_cached(
+            "omega psi chi upsilon sharedtoken",
+            10,
+            false,
+            &mut cache,
+            vec!["curator".to_string()],
+        )
+        .await
+        .expect("filtered recall succeeds");
+    assert_eq!(
+        filtered.len(),
+        1,
+        "exactly the non-curator turn may remain, got: {filtered:?}"
+    );
+    assert!(
+        filtered[0].text.contains("Zed Agent"),
+        "the surviving chunk must be the agent-authored one, got: {:?}",
+        filtered[0].text
+    );
+}

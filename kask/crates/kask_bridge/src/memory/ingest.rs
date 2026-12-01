@@ -440,7 +440,8 @@ pub(crate) async fn write_turn(
         ctx.embedding_model
     };
     for (index, chunk_text) in chunk_texts.iter().enumerate() {
-        let mut ontology = structural_ontology(&thread_id, turn_ms, index);
+        let author = record.agent_id.as_deref().map(str::to_lowercase);
+        let mut ontology = structural_ontology(&thread_id, turn_ms, index, author.as_deref());
         if let Some(tags) = content_tags.as_ref().and_then(|tags| tags.get(index)) {
             ontology.merge_tag_judgments(&tags.dimensions, &tags.candidate_terms, tags.expertise);
         }
@@ -610,7 +611,12 @@ fn looks_like_base64(line: &str) -> bool {
 /// process) plus the PKO process anchor and per-turn provenance. The
 /// content-derived half (what/why, subjects, domain concepts, expertise)
 /// comes from the classifier-model pass and merges on top.
-fn structural_ontology(thread_id: &str, turn_ms: u128, chunk_index: usize) -> HMemOntology {
+fn structural_ontology(
+    thread_id: &str,
+    turn_ms: u128,
+    chunk_index: usize,
+    author: Option<&str>,
+) -> HMemOntology {
     HMemOntology {
         dimensions: vec![
             Dimension::How.as_str().to_string(),
@@ -627,6 +633,7 @@ fn structural_ontology(thread_id: &str, turn_ms: u128, chunk_index: usize) -> HM
         ontology_protocol: None,
         expertise_level: None,
         ontology_tags: std::collections::HashMap::new(),
+        author: author.map(|a| a.to_lowercase()),
     }
 }
 
@@ -763,7 +770,8 @@ mod tests {
 
     #[test]
     fn structural_ontology_carries_structural_dimensions_and_provenance() {
-        let ontology = structural_ontology("t1", 123, 2);
+        let ontology = structural_ontology("t1", 123, 2, Some("Curator"));
+        assert_eq!(ontology.author.as_deref(), Some("curator"));
         assert_eq!(
             ontology.dimensions,
             vec!["how", "when", "who", "where"],

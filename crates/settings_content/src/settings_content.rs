@@ -1981,6 +1981,11 @@ pub struct KaskMemorySettingsContent {
     /// shared-copy turns of threads whose distillation watermark is
     /// older than this — the goldfish principle's automatic leg.
     pub forgetting_days: Option<u64>,
+    /// Exclude the Curator's own prior turns from the context recall injected
+    /// into Curator prompts. Attenuates the self-observation loop (the Curator
+    /// reading its own output as ambient evidence). Default: false (off) —
+    /// opt in after evaluating the recall-quality tradeoff.
+    pub recall_exclude_curator_authored: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]

@@ -917,8 +917,14 @@ impl RealMemoryPort {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<MemorySnippet>, MemoryError>> + Send + 'a>> {
         Box::pin(async move {
             let mut embed_cache = QueryEmbedCache::default();
-            self.recall_context_curator_cached(query, limit, private_context, &mut embed_cache)
-                .await
+            self.recall_context_curator_cached(
+                query,
+                limit,
+                private_context,
+                &mut embed_cache,
+                Vec::new(),
+            )
+            .await
         })
     }
 
@@ -928,6 +934,7 @@ impl RealMemoryPort {
         limit: usize,
         private_context: bool,
         embed_cache: &mut QueryEmbedCache,
+        exclude_authors: Vec<String>,
     ) -> Result<Vec<MemorySnippet>, MemoryError> {
         let mut snippets: Vec<MemorySnippet> = Vec::new();
         // zed-kask: D100/FR-4 (operator ruling 2026-11-05) — store
@@ -945,6 +952,7 @@ impl RealMemoryPort {
                     private_context,
                     self.curator_store.embedding_dim() as u32,
                     embed_cache,
+                    exclude_authors.clone(),
                 )
                 .await?,
             );
@@ -960,6 +968,7 @@ impl RealMemoryPort {
                     private_context,
                     self.private_curator_store.embedding_dim() as u32,
                     embed_cache,
+                    exclude_authors,
                 )
                 .await?,
             );
@@ -1083,6 +1092,7 @@ impl RealMemoryPort {
                 true,
                 self.private_curator_store.embedding_dim() as u32,
                 embed_cache,
+                Vec::new(),
             )
             .await?;
         let thread_snippets = self
@@ -1254,6 +1264,7 @@ impl RealMemoryPort {
         private_context: bool,
         dimensions: u32,
         embed_cache: &mut QueryEmbedCache,
+        exclude_authors: Vec<String>,
     ) -> Result<Vec<MemorySnippet>, MemoryError> {
         let (outcome, computed_now) = self
             .embed_query_cached(query, private_context, dimensions, embed_cache)
@@ -1287,7 +1298,15 @@ impl RealMemoryPort {
         let store = Arc::clone(store);
         let query = query.to_string();
         self.store_work(move || {
-            Self::recall_from_blocking(&store, embedded, &query, limit, log_label, private_context)
+            Self::recall_from_blocking(
+                &store,
+                embedded,
+                &query,
+                limit,
+                log_label,
+                private_context,
+                &exclude_authors,
+            )
         })
         .await
     }
@@ -1301,7 +1320,25 @@ impl RealMemoryPort {
         limit: usize,
         log_label: &'static str,
         private_context: bool,
+        exclude_authors: &[String],
     ) -> Result<Vec<MemorySnippet>, MemoryError> {
+        // Author exclusion (curator self-observation attenuation): rows whose
+        // ontology author matches an excluded name never become candidates.
+        // `None`-authored rows (legacy rows, non-agent content) always pass.
+        let author_excluded = |h_mem: &hkask_storage::HMem| -> bool {
+            if exclude_authors.is_empty() {
+                return false;
+            }
+            h_mem
+                .ontology
+                .as_ref()
+                .and_then(|o| o.author.as_deref())
+                .is_some_and(|author| {
+                    exclude_authors
+                        .iter()
+                        .any(|excluded| excluded.eq_ignore_ascii_case(author))
+                })
+        };
         // Collect (snippet, h_mem_id) pairs so we can sort, truncate, and
         // touch only the survivors. Both the embedding-KNN and keyword paths
         // read from the same `store`, so no per-candidate source tag is
@@ -1386,6 +1423,10 @@ impl RealMemoryPort {
                                     excluded_private += 1;
                                     continue;
                                 }
+                                if author_excluded(&h_mem) {
+                                    excluded_private += 1;
+                                    continue;
+                                }
                                 let Some(text) = hkask_memory::semantic_passage_for_h_mem(&h_mem)
                                 else {
                                     continue;
@@ -1449,6 +1490,10 @@ impl RealMemoryPort {
                             && h_mem.inference_provenance
                                 == hkask_types::InferenceProvenance::PrivateInference
                         {
+                            excluded_private += 1;
+                            continue;
+                        }
+                        if author_excluded(&h_mem) {
                             excluded_private += 1;
                             continue;
                         }
