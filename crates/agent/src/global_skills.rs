@@ -332,16 +332,35 @@ impl GlobalSkillFiles {
     }
 }
 
-/// Whether `path` could be under a skills directory. It can't be without
-/// naming both the parent (`agents`, the zed-kask data-dir layout's
-/// `{data_dir}/agents/skills`, D28; upstream used `.agents`) and `skills`,
-/// however it spells the rest — including `..` segments, which is why this
-/// is a loose substring pre-filter rather than a component match.
-/// Case-insensitive on all platforms; false positives cost one RPC
-/// round trip, false negatives silently skip the remote skills gate.
+/// Whether `path` could be under a skills directory. Mirrors the project-
+/// local matcher ([`agent_skills::is_agents_skills_path`]) but accepts both
+/// the upstream `.agents/skills` and the zed-kask data-dir `agents/skills`
+/// component pair, resolution of `.` and `..` segments included — the same
+/// lexical resolution the downstream RPC applies. Case-insensitive on all
+/// platforms. False positives cost one RPC round trip; false negatives
+/// silently skip the remote skills gate, so this errs toward matching.
 fn mentions_skills_dir(path: &Path) -> bool {
-    let lower = path.to_string_lossy().to_lowercase();
-    lower.contains("agents") && lower.contains("skills")
+    use std::path::Component;
+
+    fn component_eq(component: &std::ffi::OsStr, wanted: &str) -> bool {
+        component.eq_ignore_ascii_case(std::ffi::OsStr::new(wanted))
+    }
+
+    let mut normalized: Vec<std::ffi::OsString> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(segment) => normalized.push(segment.to_os_string()),
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+        }
+    }
+    normalized.windows(2).any(|pair| {
+        let parent_ok = component_eq(pair[0].as_os_str(), agent_skills::AGENTS_DIR_NAME)
+            || component_eq(pair[0].as_os_str(), "agents");
+        parent_ok && component_eq(pair[1].as_os_str(), agent_skills::SKILLS_DIR_NAME)
+    })
 }
 
 #[cfg(test)]
@@ -353,5 +372,47 @@ mod tests {
     fn test_local_global_skill_files_use_the_local_path_style(cx: &mut TestAppContext) {
         let global_skill_files = GlobalSkillFiles::Local(fs::FakeFs::new(cx.executor()));
         cx.update(|cx| assert_eq!(global_skill_files.path_style(cx), PathStyle::local()));
+    }
+
+    #[test]
+    fn mentions_skills_dir_matches_both_layouts() {
+        // zed-kask data-dir layout (D28)
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.local/share/zed-kask/agents/skills"
+        )));
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.local/share/zed-kask/agents/skills/new-skill/SKILL.md"
+        )));
+        // convoluted spelling with `..` — resolves into the skills dir
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.local/share/zed-kask/agents/other/../skills/new-skill"
+        )));
+        // upstream `.agents/skills` layout
+        assert!(mentions_skills_dir(Path::new("/home/u/.agents/skills")));
+        assert!(mentions_skills_dir(Path::new(
+            "/home/u/.agents/skills/x/SKILL.md"
+        )));
+        assert!(mentions_skills_dir(Path::new(
+            "/repo/.agents/skills/relative/ok"
+        )));
+        // case-insensitive
+        assert!(mentions_skills_dir(Path::new("/home/u/.AGENTS/SKILLS/x")));
+        // not skills paths
+        assert!(!mentions_skills_dir(Path::new("/home/u/agents")));
+        assert!(!mentions_skills_dir(Path::new("/home/u/.agents")));
+        assert!(!mentions_skills_dir(Path::new("/home/u/skills")));
+        // agents without skills under it, and skills without agents above it
+        assert!(!mentions_skills_dir(Path::new("/home/u/agents/other")));
+        assert!(!mentions_skills_dir(Path::new("/home/u/other/skills")));
+        // not substring matches: different component names
+        assert!(!mentions_skills_dir(Path::new("/x/agents-tools/skills")));
+        assert!(!mentions_skills_dir(Path::new("/x/myagents/skills")));
+        assert!(!mentions_skills_dir(Path::new("/x/agentsx/skills")));
+        // agents must come before skills
+        assert!(!mentions_skills_dir(Path::new("/x/skills/agents")));
+        // empty and relative paths that normalize into the layout
+        assert!(mentions_skills_dir(Path::new("agents/skills")));
+        assert!(mentions_skills_dir(Path::new("./agents/./skills")));
+        assert!(!mentions_skills_dir(Path::new("agents/other/../skills/..")));
     }
 }
