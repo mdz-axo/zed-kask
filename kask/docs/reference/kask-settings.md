@@ -251,7 +251,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
-| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:302-307@KaskResearchSettings`) |
+| `research_db` | `String` | `""` | Empty resolves under the Kask data directory; feeds and research-run ledger share this server-owned database path (`kask/crates/kask_bridge/src/settings.rs:306-311@KaskResearchSettings`) |
 
 ## Corpus (`KaskCorpusSettings`)
 
@@ -261,7 +261,7 @@ Step 6 of the settings-flow checklist is **already implemented**, not skipped: S
 | `embedding_model` | `String` | `"OpenRouter/qwen/qwen3-embedding-8b"` | Corpus-layer default (moved from `ollama/qwen3-embedding:0.6b` on 2026-09-28); `models.embedding_model` overrides it; the OpenRouter route needs `OPENROUTER_API_KEY` |
 | `template_root` | `String` | `"kask/registry"` | Jinja2 registry root; `mcp_env()` publishes the effective root to MCP servers and `KaskSettings::resolved_template_root()` resolves the same rule in-process (curator memory chunk tagging) |
 
-These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:311-332@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
+These are the only `KaskCorpusSettings` fields (`kask/crates/kask_bridge/src/settings.rs:315-336@KaskCorpusSettings`). OCR model selection lives under `KaskModelsSettings`; OCR pipeline thresholds are not Kask settings fields.
 
 ### Embedding model lifecycle (2026-09-28 migration)
 
@@ -361,7 +361,7 @@ down there is no file, and `nostr_account` reports the local relay as
 `not_announced`. Relays named inside events (an author's relay list, the hints
 in an identifier) are reported and never contacted.
 
-Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:510@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:482@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
+Two subsections, `relay` (`KaskNostrRelaySettings`, `kask/crates/kask_bridge/src/settings.rs:513@KaskNostrRelaySettings`) and `blossom` (`KaskNostrBlossomSettings`, `kask/crates/kask_bridge/src/settings.rs:485@KaskNostrBlossomSettings`), configure the local relay and Blossom media sidecar policies. The operator sets them here or on Settings > Kask > Nostr; no agent tool can change them, and a change restarts the affected server.
 
 | Field | Type | Default | Env var injected | Notes |
 |-------|------|---------|-------------------|-------|
@@ -474,7 +474,7 @@ installed automatically.
 `classifier_model()`, `embedding_model()`, `ocr_model()`, `rerank_model()` —
 each returning `Option<String>` (`None` = env var not injected; the settings
 layers carry the code defaults and inject these env vars for MCP server
-children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:624-711@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
+children). The general/chat, embedding, classifier, QA-generation, OCR, rerank, and decision defaults live in the settings `Default` implementations (`kask/crates/kask_bridge/src/settings.rs:631-718@KaskModelsSettings`; `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`). Shared constants remain where multiple settings layers consume one ratified value (`kask/crates/hkask-inference/src/model_constants.rs:350-458`).
 
 ## Private Inference (`KaskPrivateInferenceSettings`)
 

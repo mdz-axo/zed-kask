@@ -130,7 +130,7 @@ narrative generation loop.
   (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`)
 - Curator-scoped public recall + private-thread preference/context recall (D6 + D100 + D107):
   `BridgeContextInjector::inject_context` returns empty for public non-Curator
-  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:438-560@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:73@RealMemoryPort`).
+  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:73@RealMemoryPort`).
   The `MemoryPort` trait's `recall_context` / `recall_thread` keep their
   default no-op implementations (`kask/crates/hkask-types/src/ports/memory_port.rs:106,136`), while `store_private_memory` (`kask/crates/hkask-types/src/ports/memory_port.rs:113-123`) persists explicit locked-thread preferences synchronously to `curator-private.db`.
 - External-evidence injection is opt-in for Curator chat and off by default.
@@ -196,12 +196,12 @@ status: VERIFIED
 | `Thread` turn loop           | `agent`         | Calls `ingest_turn` on turn completion; calls `inject_context` per prompt                   |
 | `BridgeMemoryPort`           | `kask_bridge`   | Adapts `agent::ThreadMemoryPort` (`crates/agent/src/agent.rs:3029`) → `RealMemoryPort`     |
 | `RealMemoryPort`             | `kask_bridge`   | Ingestion, public/private curator recall, explicit private-memory saves, consolidation timer (`kask/crates/kask_bridge/src/memory.rs:73@RealMemoryPort`) |
-| `BridgeContextInjector`      | `kask_bridge`   | Implements `agent::ContextInjector`; recalls public Curator memory and locked-thread private preferences/context (`kask/crates/kask_bridge/src/context_injector.rs:399@BridgeContextInjector::new_curator`, `kask/crates/kask_bridge/src/context_injector.rs:438-560@BridgeContextInjector::inject_context`) |
+| `BridgeContextInjector`      | `kask_bridge`   | Implements `agent::ContextInjector`; recalls public Curator memory and locked-thread private preferences/context (`kask/crates/kask_bridge/src/context_injector.rs:404@BridgeContextInjector::new_curator`, `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`) |
 | `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore` (`kask/crates/kask_bridge/src/memory/curator_stores.rs:134`; `kask/crates/hkask-memory/src/curator_store.rs:343@SelfHealingStore`) |
 | `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:290@MemoryStore`) |
 | `MemoryConsolidator`         | `hkask-memory`  | Confidence-floor cleanup (`kask/crates/hkask-memory/src/consolidation_service.rs`) |
 | `HMemStore`                  | `hkask-storage` | Relational EAV table (`hmems`, `kask/crates/hkask-storage/src/hmem.rs:135`)                 |
-| `EmbeddingStore`             | `hkask-storage` | Vector metadata + `vec_embeddings` int8 virtual table via `sqlite-vec` (single-transaction `publish_corpus_batch` with O(1) `vec0` delete at `kask/crates/hkask-storage/src/embeddings.rs:464@EmbeddingStore::publish_corpus_batch`) |
+| `EmbeddingStore`             | `hkask-storage` | Vector metadata + `vec_embeddings` int8 virtual table via `sqlite-vec` (single-transaction `publish_corpus_batch` with O(1) `vec0` delete at `kask/crates/hkask-storage/src/embeddings.rs:465@EmbeddingStore::publish_corpus_batch`) |
 | `LanguageModelEmbeddingPort` | `kask_bridge`   | OpenAI-compatible `/embeddings` HTTP client (cloud + loopback local Ollama port; 60s timeout; OpenRouter `qwen/` pinned to `only: ["DeepInfra"]`; Qwen3 asymmetric query formatting per `arXiv:2506.05176`; legacy `embed` wrapper removed) |
 
 ## 3. Storage schema
@@ -592,7 +592,7 @@ status: VERIFIED
 
 **Source:** `kask/crates/kask_bridge/src/memory.rs:73@RealMemoryPort` (`RealMemoryPort::recall_from`,
 `RealMemoryPort::recall_thread_from`), and
-`kask/crates/kask_bridge/src/context_injector.rs:438-560@BridgeContextInjector::inject_context`
+`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`
 (`inject_context`). Each recall function embeds on the async side and hands
 its store half (`RealMemoryPort::recall_from_blocking`,
 `RealMemoryPort::recall_thread_from_blocking` — the legs, ranking and touch
@@ -1357,7 +1357,7 @@ share one passphrase architecture:
 ### Settings (`kask.memory` section in settings.json)
 
 Defined in `kask/crates/kask_bridge/src/settings.rs:205-254@KaskMemorySettings`; defaults at
-`kask/crates/kask_bridge/src/settings.rs:256-271@KaskMemorySettings::default`:
+`kask/crates/kask_bridge/src/settings.rs:259-274@KaskMemorySettings::default`:
 
 | Setting                      | Default | Description                                           |
 | ---------------------------- | ------- | ----------------------------------------------------- |

@@ -76,7 +76,7 @@ control.
    both recall legs filter `inference_provenance == PrivateInference`
    rows out of non-private contexts **with surfaced exclusion counts**
    — an empty result must not read as "no memory found"
-   (`kask/crates/kask_bridge/src/memory.rs:1248-1506@RealMemoryPort::recall_from`, `kask/crates/kask_bridge/src/memory.rs:1604-1690`). Pinned by
+   (`kask/crates/kask_bridge/src/memory.rs:1258-1516@RealMemoryPort::recall_from`, `kask/crates/kask_bridge/src/memory.rs:1604-1690`). Pinned by
    `private_context_injection_recalls_its_private_rows` and the public-
    context counterpart (`kask/crates/kask_bridge/src/context_injector.rs:839`).
 
