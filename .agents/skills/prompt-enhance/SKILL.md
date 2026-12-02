@@ -83,6 +83,8 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
 
 *(Streamlined `PE-State` gate — explicit `action: "admit"|"settle"` eliminates `raw-shape.jq`; pass `max_steps: 2000000`.)*
 
+**Never hand-transcribe the gate form below.** Copy it byte-for-byte from this file, or verify a saved copy with `cargo run -q -p hkask-lisp --bin check-skill-lisp-forms -- --eval <form-file> '<env-json>'` (the repo's engine; the form passes its own receipts). Hand-transcription of ~6.5 KB of parens is the recorded failure mode (`bdba3ef0`): one dropped paren surfaces as `parse error: unexpected ')'`, an off-by-one as `arity error: define expects (name value)` — both pointing at an innocent line. If the form fails to parse, re-extract it from this file and retry once; if it still fails, report the raw error and mark verification as `not run` — do not debug the form by editing it in place.
+
 ```lisp
 (begin
   (define pe-get (lambda (r k) (assoc! k r)))
