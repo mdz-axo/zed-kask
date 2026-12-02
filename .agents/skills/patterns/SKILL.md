@@ -374,7 +374,7 @@ Env: `{ "pattern": "...", "rival": "..." }`. Returns boolean.
 
 All receipts above are produced live by `bash kask/scripts/check-skill-lisp-forms.sh`
 (advisory; not CI-enforced). Re-run after any edit to the forms. A full routing benchmark
-(`kask/docs/research/patterns-benchmark.md`, n≥16 with ≥4 refusals and the three confusion
+(`kask/docs/research/patterns-benchmark-2026-12-01.md`, initial n=12 run; a full n≥16 routing benchmark with ≥4 refusals and the three confusion
 pairs) is owed before the skill is declared validated — mirroring `logic`'s benchmark
 discipline (2026-11-30).
 
