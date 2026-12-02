@@ -15,8 +15,16 @@ path = "src/hkask_types.rs"
 # Modules that need capability types (kanban, goal, loops/curation) are being
 # migrated to their domain crates.
 # Ontology vocabulary bridge — fixture-guarded concept URIs. The bridge is a
-# leaf crate (serde/schemars only); it must STAY leaf — if it ever needs
-# hkask-types, this dependency becomes a cycle.
+# leaf crate (serde/schemars + its build.rs-verified vendored registry); it
+# must STAY leaf — if it ever needs hkask-types, this dependency becomes a
+# cycle.
+# Audit 2026-12-01 (K-001): the dependency is real and required —
+# `hmem_ontology` calls `term_resolution::canonicalize_terms`, which walks
+# the pinned registry the bridge exists to carry; it cannot move down into a
+# cheaper leaf without duplicating the resolver. The 46 MB vendored registry
+# is hashed at build time of this one crate (once per clean build, not per
+# workspace member). Accepted, documented; revisit only if the registry is
+# ever split from the resolver.
 hkask-bridge-ontology.workspace = true
 serde.workspace = true
 serde_json.workspace = true
