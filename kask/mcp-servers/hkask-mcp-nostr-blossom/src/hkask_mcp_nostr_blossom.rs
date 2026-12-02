@@ -39,7 +39,8 @@ pub async fn start_with(
     };
     let store = Arc::new(BlobStore::open(store_dir.clone()).map_err(infrastructure)?);
 
-    let (bound, listener_state) = match http::bind(config.port).await {
+    let (bound, listener_state) = match hkask_mcp_server::loopback::bind_loopback(config.port).await
+    {
         Ok((listener, addr)) => (Some((listener, addr)), ListenerState::Listening(addr)),
         Err(error) => {
             tracing::warn!(port = config.port, %error, "blossom HTTP listener did not bind");

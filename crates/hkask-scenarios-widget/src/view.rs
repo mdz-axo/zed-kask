@@ -58,7 +58,7 @@ pub struct ScenariosWidget {
 impl ScenariosWidget {
     /// Create a new scenarios widget for the parsed block body.
     pub fn new(body: ScenariosBlockBody, cx: &mut Context<Self>) -> Self {
-        hkask_tool_invoker::record_render(
+        hkask_types::render_probe::record_render(
             body.provenance.tool.clone(),
             body.provenance.span_id.clone(),
         );

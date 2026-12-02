@@ -128,7 +128,7 @@ impl KanbanWidget {
     /// The widget renders one board per block. The agent emits multiple
     /// blocks for multiple boards.
     pub fn new(body: KanbanBlockBody, cx: &mut Context<Self>) -> Self {
-        hkask_tool_invoker::record_render(
+        hkask_types::render_probe::record_render(
             body.provenance.tool.clone(),
             body.provenance.span_id.clone(),
         );

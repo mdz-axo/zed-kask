@@ -11,7 +11,7 @@
 //! document and in `nostr_relay_status`.
 
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +31,6 @@ use sha1::{Digest, Sha1};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-const MAX_PENDING_HTTP_CONNECTIONS: usize = 128;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// RFC 6455 §1.3: the fixed GUID appended to the client's key.
@@ -174,32 +173,15 @@ impl Service<Request<Incoming>> for Front {
     }
 }
 
-/// Bind the loopback listener. Port 0 asks the OS for a free port.
-pub async fn bind(port: u16) -> std::io::Result<(TcpListener, SocketAddr)> {
-    let listener =
-        TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)).await?;
-    let address = listener.local_addr()?;
-    Ok((listener, address))
-}
-
-fn is_transient_accept_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::Interrupted
-            | std::io::ErrorKind::WouldBlock
-            | std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::ConnectionReset
-            | std::io::ErrorKind::TimedOut
-    ) || matches!(error.raw_os_error(), Some(23 | 24))
-}
-
 /// Serve connections until the listener fails. Each connection is one task.
 pub async fn serve(listener: TcpListener, relay: LocalRelay, port: u16, relay_info: String) {
-    let pending_sem = Arc::new(Semaphore::new(MAX_PENDING_HTTP_CONNECTIONS));
+    let pending_sem = Arc::new(Semaphore::new(
+        hkask_mcp_server::loopback::MAX_PENDING_CONNECTIONS,
+    ));
     loop {
         let (socket, remote) = match listener.accept().await {
             Ok(accepted) => accepted,
-            Err(error) if is_transient_accept_error(&error) => {
+            Err(error) if hkask_mcp_server::loopback::is_transient_accept_error(&error) => {
                 tracing::warn!(%error, "transient accept error on relay listener; backing off");
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;

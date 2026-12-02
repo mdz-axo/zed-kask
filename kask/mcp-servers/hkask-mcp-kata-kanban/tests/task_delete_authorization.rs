@@ -11,41 +11,17 @@
 
 #![cfg(test)]
 
+use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_kata_kanban::{KanbanServer, KanbanService};
 use hkask_mcp_server::server::McpToolError;
-use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
 use hkask_mcp_test_support::{invoke_tool, parse_envelope as parse};
 
-/// Build a server whose caller identity is `caller`, over a store that may
-/// already hold another owner's data (shared driver) — so a test can pin the
-/// ownership gate: a task created by caller A must not be deletable by
-/// caller B.
-fn server_over_shared_driver(
-    driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
-    caller: WebID,
-) -> KanbanServer {
-    let store = HMemStore::from_driver(driver).expect("hmem store init");
-    let idempotency_driver = SqliteDriver::in_memory_driver();
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(idempotency_driver)
-            .expect("idempotency schema"),
-    );
-    let goal_idempotency = Arc::clone(&idempotency);
-    KanbanServer::new(
-        caller,
-        KanbanService::new(store),
-        Arc::new(UnavailableWorktreeSpawn),
-        idempotency,
-        goal_idempotency,
-    )
-}
+// Topology A constructor lives in test_support (audit S-07).
+use hkask_mcp_kata_kanban::test_support::make_server_over_driver;
 
 async fn create_task(server: &KanbanServer, board_id: &str, title: &str) -> serde_json::Value {
     let out = server
@@ -66,7 +42,7 @@ async fn create_task(server: &KanbanServer, board_id: &str, title: &str) -> serd
 async fn delete_by_non_owner_is_permission_denied_and_preserves_the_task() {
     let driver = SqliteDriver::in_memory_driver();
     let owner = WebID::new();
-    let owner_server = server_over_shared_driver(driver.clone(), owner);
+    let owner_server = make_server_over_driver(driver.clone(), owner);
     let board = owner_server
         .kanban_board_create(Parameters(BoardCreateRequest {
             name: "Owner's Board".to_string(),
@@ -83,7 +59,7 @@ async fn delete_by_non_owner_is_permission_denied_and_preserves_the_task() {
 
     // A second caller over the same database must not be able to delete the
     // owner's task.
-    let other_server = server_over_shared_driver(driver, WebID::new());
+    let other_server = make_server_over_driver(driver, WebID::new());
     let err: McpToolError = other_server
         .kanban_task_delete(Parameters(TaskDeleteRequest {
             task_id: task_id.clone(),
@@ -112,7 +88,7 @@ async fn delete_by_non_owner_is_permission_denied_and_preserves_the_task() {
 async fn board_delete_by_non_owner_is_permission_denied_and_owner_cascades_tasks() {
     let driver = SqliteDriver::in_memory_driver();
     let owner = WebID::new();
-    let owner_server = server_over_shared_driver(driver.clone(), owner);
+    let owner_server = make_server_over_driver(driver.clone(), owner);
 
     let board = invoke_tool!(
         owner_server,
@@ -129,7 +105,7 @@ async fn board_delete_by_non_owner_is_permission_denied_and_owner_cascades_tasks
     create_task(&owner_server, &board_id, "Task 2").await;
 
     // Non-owner delete is refused and preserves both board and tasks.
-    let other_server = server_over_shared_driver(driver, WebID::new());
+    let other_server = make_server_over_driver(driver, WebID::new());
     let err: McpToolError = other_server
         .kanban_board_delete(Parameters(BoardDeleteRequest {
             board_id: board_id.clone(),

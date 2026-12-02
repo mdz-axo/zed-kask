@@ -1769,7 +1769,7 @@ impl RealMemoryPort {
 ///
 /// Retained as an explicit boundary because `ingest_turn` translates
 /// `agent::ThreadTurnRecord` (`AgentId`, `private_inference: bool`) to
-/// `hkask_types::TurnRecord` and invokes `hkask_tool_invoker::correlate_reask`
+/// `hkask_types::TurnRecord` and invokes `hkask_types::render_probe::correlate_reask`
 /// (which `agent` does not depend on).
 pub struct BridgeMemoryPort {
     inner: std::sync::Arc<dyn MemoryPort>,
@@ -1825,7 +1825,7 @@ impl agent::ThreadMemoryPort for BridgeMemoryPort {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
         let inner = self.inner.clone();
         let user_message = !record.user_input.trim().is_empty();
-        hkask_tool_invoker::correlate_reask(user_message);
+        hkask_types::render_probe::correlate_reask(user_message);
         Box::pin(async move {
             inner
                 .ingest_turn(TurnRecord {

@@ -25,6 +25,7 @@ pub mod net_guard;
 pub mod ocr_health;
 
 pub mod regulation;
+pub mod render_probe;
 pub mod secret;
 pub mod server_env;
 pub mod template;

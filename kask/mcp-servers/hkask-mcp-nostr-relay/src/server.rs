@@ -504,7 +504,7 @@ pub async fn open_relay(config: Config, store_path: &Path) -> Result<RelayState,
 /// Bind the loopback listener and start serving. A bind failure is recorded
 /// in the state, not returned: the tools still work without the listener.
 pub async fn start_listener(state: &mut RelayState) {
-    match crate::accept::bind(state.config.port).await {
+    match hkask_mcp_server::loopback::bind_loopback(state.config.port).await {
         Ok((listener, address)) => {
             tokio::spawn(crate::accept::serve(
                 listener,

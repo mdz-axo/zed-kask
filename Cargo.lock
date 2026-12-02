@@ -8381,7 +8381,6 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_util",
- "hkask-tool-invoker",
  "hkask-types",
  "serde",
  "serde_json",
@@ -8443,7 +8442,6 @@ dependencies = [
  "gpui",
  "hkask-types",
  "serde_json",
- "tracing",
 ]
 
 [[package]]

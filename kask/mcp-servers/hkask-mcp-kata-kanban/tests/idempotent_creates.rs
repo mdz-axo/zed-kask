@@ -31,40 +31,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_kata_kanban::test_support::{
+    UnavailableWorktreeSpawn, make_server_shared_idempotency, make_server_with_shared_driver,
+};
 use hkask_mcp_test_support::parse_envelope as parse;
-
-/// Build a server whose task- and goal-replay stores share `driver`, with
-/// caller identity `webid` — the construction the shared-driver tests
-/// hand-rolled before this helper existed.
-fn make_server_over_driver(
-    driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
-    webid: WebID,
-) -> KanbanServer {
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(Arc::clone(&driver))
-            .expect("idempotency schema"),
-    );
-    KanbanServer::new(
-        webid,
-        KanbanService::new(HMemStore::from_driver(driver).expect("hmem store")),
-        Arc::new(UnavailableWorktreeSpawn),
-        Arc::clone(&idempotency),
-        idempotency,
-    )
-}
-
-/// Build a server whose replay-protection store shares the kanban driver, as
-/// production does. Returns the server plus the shared driver so a test can
-/// simulate a second process over the same database.
-fn make_server_with_shared_driver() -> (
-    KanbanServer,
-    Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
-) {
-    let driver = SqliteDriver::in_memory_driver();
-    let server = make_server_over_driver(Arc::clone(&driver), WebID::new());
-    (server, driver)
-}
 
 fn make_server() -> KanbanServer {
     make_server_with_shared_driver().0
@@ -418,7 +388,7 @@ async fn changed_request_with_same_key_is_rejected_without_effect() {
 async fn other_webid_cannot_replay_a_key_on_shared_driver() {
     let (owner, driver) = make_server_with_shared_driver();
     let first = create_board(&owner, "Owner board", Some("shared-key")).await;
-    let other = make_server_over_driver(driver, WebID::new());
+    let other = make_server_shared_idempotency(driver, WebID::new());
     let error = other
         .kanban_board_create(Parameters(BoardCreateRequest {
             name: "Owner board".to_string(),
@@ -803,7 +773,7 @@ async fn durable_protection_carries_no_degradation_label() {
     let pool = SqliteDriver::in_memory_pool().expect("pool");
     let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
         Arc::new(SqliteDriver::new(pool).with_durability(true));
-    let server = make_server_over_driver(driver, WebID::new());
+    let server = make_server_shared_idempotency(driver, WebID::new());
     let board = create_board(&server, "Board", Some("durable")).await;
     assert!(
         board.get("idempotency_durable").is_none(),
@@ -865,7 +835,7 @@ async fn create_goal(
 async fn goal_replay_across_handles_preserves_the_live_goal() {
     let webid = WebID::new();
     let driver = SqliteDriver::in_memory_driver();
-    let make_process = || make_server_over_driver(driver.clone(), webid);
+    let make_process = || make_server_shared_idempotency(driver.clone(), webid);
     let process_a = make_process();
     let first = create_goal(&process_a, "Goal", Some("goal-key")).await;
     let first_id = first["id"].as_str().expect("goal_id").to_string();
@@ -1429,8 +1399,8 @@ async fn goal_listing_returns_current_goals_or_errors_without_cross_owner_disclo
         Arc::new(SqliteDriver::new(pool));
     let owner = WebID::new();
     let foreign_owner = WebID::new();
-    let server = make_server_over_driver(driver.clone(), owner);
-    let foreign = make_server_over_driver(driver.clone(), foreign_owner);
+    let server = make_server_shared_idempotency(driver.clone(), owner);
+    let foreign = make_server_shared_idempotency(driver.clone(), foreign_owner);
     let supported = create_goal(&server, "Supported", None).await;
     let foreign_supported = create_goal(&foreign, "Foreign supported", None).await;
     let ordinary = parse(

@@ -8,31 +8,19 @@
 
 #![cfg(test)]
 
+use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_kata_kanban::{KanbanServer, KanbanService};
 use hkask_mcp_server::server::McpToolError;
-use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_kata_kanban::test_support::make_server_shared_idempotency;
 use hkask_mcp_test_support::parse_envelope as parse;
 
+// Topology B: the idempotency store shares the board driver (audit S-07).
 fn make_server() -> KanbanServer {
-    let driver = SqliteDriver::in_memory_driver();
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(Arc::clone(&driver))
-            .expect("idempotency schema"),
-    );
-    KanbanServer::new(
-        WebID::new(),
-        KanbanService::new(HMemStore::from_driver(driver).expect("hmem store")),
-        Arc::new(UnavailableWorktreeSpawn),
-        Arc::clone(&idempotency),
-        idempotency,
-    )
+    make_server_shared_idempotency(SqliteDriver::in_memory_driver(), WebID::new())
 }
 
 async fn create_board(server: &KanbanServer, name: &str, two_column: bool) -> String {

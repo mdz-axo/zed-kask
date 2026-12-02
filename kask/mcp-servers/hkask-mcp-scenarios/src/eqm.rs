@@ -29,6 +29,8 @@
 use hkask_types::InferencePort;
 use serde::{Deserialize, Serialize};
 
+use crate::decision_common::answer_level;
+
 // ── EQM catalog ────────────────────────────────────────────────────────────
 
 /// Directional hypothesis: does this EQM help or hurt forecasting accuracy?
@@ -266,28 +268,6 @@ fn decision_questions() -> Vec<hkask_ipc_wire::inference_ipc::DecisionQuestion> 
         .collect()
 }
 
-/// Map a decision answer to the integer EQM score: the most probable level
-/// (argmax over the calibrated per-level probabilities) — the same 0-2
-/// integer scale the composite, the flags and the skill's EQM-2 screens
-/// consume. Never a fabricated value: a levelless answer reads `None` and
-/// the caller records the marker as missing.
-fn answer_level(answer: &hkask_ipc_wire::inference_ipc::DecisionAnswer) -> Option<u8> {
-    if answer.level_probabilities.is_empty()
-        || answer
-            .level_probabilities
-            .iter()
-            .any(|e| !e.probability.is_finite() || e.probability < 0.0)
-    {
-        return None;
-    }
-    let best = answer.level_probabilities.iter().max_by(|a, b| {
-        a.probability
-            .total_cmp(&b.probability)
-            .then_with(|| b.level.cmp(&a.level))
-    })?;
-    (best.probability > 0.0).then_some(best.level)
-}
-
 // ── Scoring function ───────────────────────────────────────────────────────
 
 /// Score a forecast rationale against the 12 key EQMs using the decision
@@ -507,20 +487,9 @@ mod tests {
         );
     }
 
-    /// A port whose every call is unreachable — the refusal paths under
-    /// test must never reach it (the private guard and the unset-model
-    /// resolution both precede any port call).
-    struct RefusingPort;
-    impl hkask_types::InferencePort for RefusingPort {
-        fn generate<'a>(
-            &'a self,
-            _prompt: &str,
-            _parameters: &hkask_types::template::LLMParameters,
-            _tools: Option<&[hkask_types::ChatToolDefinition]>,
-        ) -> hkask_types::InferenceFuture<'a> {
-            unreachable!("no port call may precede the refusal paths under test")
-        }
-    }
+    use crate::decision_common::test_support::{
+        RefusingPort, jev_fixture_answer, levelless_fixture_answer,
+    };
 
     fn request(rationale: &str) -> ScoreRationaleRequest {
         ScoreRationaleRequest {
@@ -563,32 +532,9 @@ mod tests {
     fn answer_level_takes_the_most_probable_level() {
         // The documented Jev score shape (research run b1f1663057722f5d):
         // probabilities {0: 0.0, 1: 0.79, 2: 0.21} → the argmax level is 1.
-        let answer = hkask_ipc_wire::inference_ipc::DecisionAnswer {
-            id: "severity".to_string(),
-            score: 1.21,
-            level_probabilities: vec![
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 0,
-                    probability: 0.0,
-                },
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 1,
-                    probability: 0.79,
-                },
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 2,
-                    probability: 0.21,
-                },
-            ],
-            confidence: 0.69,
-        };
+        let answer = jev_fixture_answer();
         assert_eq!(answer_level(&answer), Some(1));
-        let levelless = hkask_ipc_wire::inference_ipc::DecisionAnswer {
-            id: "q".to_string(),
-            score: 0.0,
-            level_probabilities: Vec::new(),
-            confidence: 0.0,
-        };
+        let levelless = levelless_fixture_answer();
         assert_eq!(
             answer_level(&levelless),
             None,

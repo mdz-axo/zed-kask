@@ -45,6 +45,8 @@
 use hkask_types::InferencePort;
 use serde::Deserialize;
 
+use crate::decision_common::answer_level;
+
 // ── Request types ──────────────────────────────────────────────────────────
 
 /// benefit | cost — the mcda skill's criterion classification
@@ -304,31 +306,6 @@ fn decision_questions(
     questions
 }
 
-/// Map a decision answer to the most probable level (argmax over the
-/// calibrated per-level probabilities) — the eqm extraction. The wire
-/// keys probabilities by 0-based index into the question's criteria
-/// (DecisionLevelProbability's own contract; the eqm probe's legend and
-/// probability-weighted score field both confirm it), so this returns
-/// the INDEX, not the level's number in the 1-10 rubric — `usable_level`
-/// owns that renumbering. Never a fabricated value: a levelless answer
-/// reads `None` and the caller refuses naming the question.
-fn answer_level(answer: &hkask_ipc_wire::inference_ipc::DecisionAnswer) -> Option<u8> {
-    if answer.level_probabilities.is_empty()
-        || answer
-            .level_probabilities
-            .iter()
-            .any(|e| !e.probability.is_finite() || e.probability < 0.0)
-    {
-        return None;
-    }
-    let best = answer.level_probabilities.iter().max_by(|a, b| {
-        a.probability
-            .total_cmp(&b.probability)
-            .then_with(|| b.level.cmp(&a.level))
-    })?;
-    (best.probability > 0.0).then_some(best.level)
-}
-
 /// The usable judgment for one question id: the answer present, with
 /// levels, and inside the question's ten-item criteria list — mapped
 /// from the wire's 0-based level index to the chosen level's NUMBER in
@@ -499,20 +476,9 @@ fn assemble_result(
 mod tests {
     use super::*;
 
-    /// A port whose every generate call is unreachable — the refusal
-    /// paths under test must never reach it (validation, the private
-    /// guard and the unset-model resolution all precede any port call).
-    struct RefusingPort;
-    impl hkask_types::InferencePort for RefusingPort {
-        fn generate<'a>(
-            &'a self,
-            _prompt: &str,
-            _parameters: &hkask_types::template::LLMParameters,
-            _tools: Option<&[hkask_types::ChatToolDefinition]>,
-        ) -> hkask_types::InferenceFuture<'a> {
-            unreachable!("no port call may precede the refusal paths under test")
-        }
-    }
+    use crate::decision_common::test_support::{
+        RefusingPort, jev_fixture_answer, levelless_fixture_answer,
+    };
 
     fn request() -> WeightScoreRequest {
         WeightScoreRequest {
@@ -680,32 +646,9 @@ mod tests {
     fn answer_level_takes_the_most_probable_level() {
         // The documented Jev score shape (research run b1f1663057722f5d):
         // probabilities {0: 0.0, 1: 0.79, 2: 0.21} → the argmax level is 1.
-        let answered = hkask_ipc_wire::inference_ipc::DecisionAnswer {
-            id: "severity".to_string(),
-            score: 1.21,
-            level_probabilities: vec![
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 0,
-                    probability: 0.0,
-                },
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 1,
-                    probability: 0.79,
-                },
-                hkask_ipc_wire::inference_ipc::DecisionLevelProbability {
-                    level: 2,
-                    probability: 0.21,
-                },
-            ],
-            confidence: 0.69,
-        };
+        let answered = jev_fixture_answer();
         assert_eq!(answer_level(&answered), Some(1));
-        let levelless = hkask_ipc_wire::inference_ipc::DecisionAnswer {
-            id: "q".to_string(),
-            score: 0.0,
-            level_probabilities: Vec::new(),
-            confidence: 0.0,
-        };
+        let levelless = levelless_fixture_answer();
         assert_eq!(
             answer_level(&levelless),
             None,

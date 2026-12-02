@@ -45,6 +45,7 @@
 use hkask_mcp_server::server::{McpToolError, execute_tool};
 use rmcp::{handler::server::wrapper::Parameters, tool, tool_router};
 
+pub(crate) mod decision_common;
 pub mod decision_tools;
 pub mod eqm;
 pub mod equity_forecast;

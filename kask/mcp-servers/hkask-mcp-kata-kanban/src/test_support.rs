@@ -30,3 +30,74 @@ impl WorktreeSpawnPort for UnavailableWorktreeSpawn {
         })
     }
 }
+
+// ── Server constructors ───────────────────────────────────────────────
+// Two topologies, single-sourced here (audit S-07): the per-test-file
+// copies had drifted — some wired the idempotency store onto a *separate*
+// in-memory driver, others onto the *same* driver as the board store, with
+// no marker distinguishing them.
+//
+// Topology A (production default): the board store and the idempotency
+// store live on separate drivers.
+// Topology B: both stores share one driver — required to simulate a second
+// process replaying against the same database.
+
+use hkask_storage::HMemStore;
+use hkask_storage::database::sqlite::SqliteDriver;
+use std::sync::Arc;
+
+use crate::{KanbanServer, KanbanService};
+use hkask_types::WebID;
+
+fn server_over_driver_pair(
+    board_driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
+    idempotency_driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
+    caller: WebID,
+) -> KanbanServer {
+    let store = HMemStore::from_driver(board_driver).expect("hmem store init");
+    let idempotency = Arc::new(
+        crate::idempotency::IdempotencyStore::with_driver(idempotency_driver)
+            .expect("idempotency schema"),
+    );
+    let goal_idempotency = Arc::clone(&idempotency);
+    KanbanServer::new(
+        caller,
+        KanbanService::new(store),
+        Arc::new(UnavailableWorktreeSpawn),
+        idempotency,
+        goal_idempotency,
+    )
+}
+
+/// Topology A over a caller-supplied board driver, with a fresh separate
+/// in-memory idempotency driver.
+pub fn make_server_over_driver(
+    driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
+    caller: WebID,
+) -> KanbanServer {
+    server_over_driver_pair(driver, SqliteDriver::in_memory_driver(), caller)
+}
+
+/// Topology B: board store and idempotency store share the driver.
+pub fn make_server_shared_idempotency(
+    driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
+    caller: WebID,
+) -> KanbanServer {
+    server_over_driver_pair(Arc::clone(&driver), driver, caller)
+}
+
+/// Topology A with fresh in-memory drivers and a fresh WebID.
+pub fn make_server() -> KanbanServer {
+    make_server_over_driver(SqliteDriver::in_memory_driver(), WebID::new())
+}
+
+/// Fresh topology-B server plus the shared driver handle, for tests that
+/// simulate a second process over the same database.
+pub fn make_server_with_shared_driver() -> (
+    KanbanServer,
+    Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
+) {
+    let driver = SqliteDriver::in_memory_driver();
+    let server = make_server_shared_idempotency(Arc::clone(&driver), WebID::new());
+    (server, driver)
+}

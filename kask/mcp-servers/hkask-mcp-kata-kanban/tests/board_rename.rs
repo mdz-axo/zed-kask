@@ -11,46 +11,19 @@
 #![cfg(test)]
 
 use hkask_ipc_wire::kanban_wire::KANBAN_BOARD_NAME_MAX_CHARS;
+use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_kata_kanban::{KanbanServer, KanbanService};
 use hkask_mcp_server::server::McpToolError;
-use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
 use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
-use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
 use hkask_mcp_test_support::parse_envelope as parse;
 
-/// Build a server whose caller identity is `caller`, over a store that may
-/// already hold another owner's boards (shared driver) — so a test can pin
-/// the ownership gate: a board created by caller A must not be renamable by
-/// caller B.
-fn server_over_shared_driver(
-    driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
-    caller: WebID,
-) -> KanbanServer {
-    let store = HMemStore::from_driver(driver).expect("hmem store init");
-    let idempotency_driver = SqliteDriver::in_memory_driver();
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(idempotency_driver)
-            .expect("idempotency schema"),
-    );
-    let goal_idempotency = Arc::clone(&idempotency);
-    KanbanServer::new(
-        caller,
-        KanbanService::new(store),
-        Arc::new(UnavailableWorktreeSpawn),
-        idempotency,
-        goal_idempotency,
-    )
-}
-
-fn make_server() -> KanbanServer {
-    let driver = SqliteDriver::in_memory_driver();
-    server_over_shared_driver(driver, WebID::new())
-}
+// Topology A constructors live in test_support (audit S-07):
+// `make_server_over_driver(driver, caller)` for the shared-board-driver
+// ownership gate, `make_server()` for a fresh standalone server.
+use hkask_mcp_kata_kanban::test_support::{make_server, make_server_over_driver};
 
 async fn create_board(server: &KanbanServer, name: &str) -> serde_json::Value {
     let out = server
@@ -112,13 +85,13 @@ async fn rename_by_owner_round_trips_through_the_tool() {
 async fn rename_by_non_owner_is_permission_denied() {
     let driver = SqliteDriver::in_memory_driver();
     let owner = WebID::new();
-    let owner_server = server_over_shared_driver(driver.clone(), owner);
+    let owner_server = make_server_over_driver(driver.clone(), owner);
     let board = create_board(&owner_server, "Owner's Board").await;
     let board_id = board["board_id"].as_str().expect("board_id").to_string();
 
     // A second caller over the same database: can see nothing of the owner's
     // boards, and must not be able to rename one.
-    let other_server = server_over_shared_driver(driver, WebID::new());
+    let other_server = make_server_over_driver(driver, WebID::new());
     let err: McpToolError = other_server
         .kanban_board_update(Parameters(BoardUpdateRequest {
             board_id: board_id.clone(),

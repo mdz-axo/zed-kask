@@ -4,34 +4,11 @@
 
 #![cfg(test)]
 
-use hkask_mcp_kata_kanban::test_support::UnavailableWorktreeSpawn;
+use hkask_mcp_kata_kanban::test_support::make_server;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_mcp_kata_kanban::{KanbanServer, KanbanService};
 use hkask_mcp_test_support::parse_envelope as parse;
-use hkask_storage::HMemStore;
-use hkask_storage::database::sqlite::SqliteDriver;
-use hkask_types::{McpErrorKind, WebID};
+use hkask_types::McpErrorKind;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
-
-fn make_server() -> KanbanServer {
-    let driver = SqliteDriver::in_memory_driver();
-    let store = HMemStore::from_driver(driver).expect("hmem store init");
-    let idempotency = Arc::new(
-        hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(
-            SqliteDriver::in_memory_driver(),
-        )
-        .expect("idempotency schema"),
-    );
-    let goal_idempotency = Arc::clone(&idempotency);
-    KanbanServer::new(
-        WebID::new(),
-        KanbanService::new(store),
-        Arc::new(UnavailableWorktreeSpawn),
-        idempotency,
-        goal_idempotency,
-    )
-}
 
 #[tokio::test]
 async fn export_import_round_trips_done_requires_verification_and_enforces_done_gate() {

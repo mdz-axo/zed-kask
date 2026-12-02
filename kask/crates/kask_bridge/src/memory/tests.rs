@@ -3006,7 +3006,7 @@ async fn curator_store_heals_after_outage() {
 }
 
 /// T7b wiring pin: `BridgeMemoryPort::ingest_turn` must call the reask
-/// correlator (`hkask_tool_invoker::correlate_reask`) without panicking.
+/// correlator (`hkask_types::render_probe::correlate_reask`) without panicking.
 /// The correlator drains the process-global render buffer that
 /// provenance-carrying widgets populate via `record_render`. We cannot
 /// easily assert the `reg.widget.reask` tracing span fired without a
@@ -3018,7 +3018,7 @@ async fn bridge_ingest_turn_calls_reask_correlator() {
     use agent::ThreadMemoryPort as _;
 
     // Record a widget render so the correlator has state to drain.
-    hkask_tool_invoker::record_render(Some("portfolio_returns".into()), None);
+    hkask_types::render_probe::record_render(Some("portfolio_returns".into()), None);
 
     // Construct a BridgeMemoryPort over the in-memory RealMemoryPort.
     let inner: std::sync::Arc<dyn MemoryPort> = std::sync::Arc::new(in_memory_port());

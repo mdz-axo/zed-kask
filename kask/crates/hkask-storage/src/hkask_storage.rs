@@ -5,6 +5,23 @@
 //! Consolidated from hkask-storage + hkask-database + hkask-storage-core.
 //! Database driver abstraction and storage core foundation are now modules
 //! within this crate. Domain-specific storage modules follow.
+//!
+//! ## Error vocabularies (three, on purpose)
+//!
+//! - [`DatabaseError`] — connection/pool/lease/open failures for the
+//!   SQLCipher file itself (this crate's `core::connection`). Anything that
+//!   happened while *getting hold of* the database.
+//! - [`hkask_types::DbError`] — query/execution failures from the
+//!   [`database::driver`] seam (rusqlite errors surfaced through the driver).
+//!   Re-exported by [`database::types`] for query-layer callers.
+//! - `hkask_types::InfrastructureError` — the ports-layer vocabulary for
+//!   inference/storage services above the driver.
+//!
+//! The first two do not convert losslessly (a `DbError::Constraint` has no
+//! native `DatabaseError` variant). No `From` impl is provided: no call site
+//! converts between them today, and a speculative conversion would only
+//! disguise which vocabulary a failure belongs to. Keep new code on the
+//! vocabulary of the layer it is in.
 
 pub(crate) mod core;
 pub mod database;

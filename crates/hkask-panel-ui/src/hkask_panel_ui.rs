@@ -72,3 +72,30 @@ pub fn register_center_panel_actions<P, Toggle, ToggleFocus>(
     })
     .detach();
 }
+
+#[cfg(test)]
+mod tests {
+    //! Wiring pin for `register_center_panel_actions`. A full GPUI test of
+    //! the action dispatch needs a Workspace harness (window, project,
+    //! settings); until one exists in this crate, pin the wiring shape by
+    //! source inspection — the same pattern the panels use for their
+    //! registration pins (media/nostr `serializable_item_registration_is_pinned`).
+
+    const SOURCE: &str = include_str!("hkask_panel_ui.rs");
+
+    #[test]
+    fn register_wires_toggle_and_toggle_focus_actions() {
+        assert!(
+            SOURCE.contains("register_action(move |workspace, _: &Toggle, window, cx|"),
+            "register_center_panel_actions must register a Toggle handler"
+        );
+        assert!(
+            SOURCE.contains("register_action(move |workspace, _: &ToggleFocus, window, cx|"),
+            "register_center_panel_actions must register a ToggleFocus handler"
+        );
+        assert!(
+            SOURCE.contains("focus_handle(cx).focus(window, cx)"),
+            "the Toggle path must focus the newly created panel"
+        );
+    }
+}

@@ -254,7 +254,7 @@ impl MediaWidget {
         block: MediaBlockBody,
         cx: &mut Context<Self>,
     ) -> Self {
-        hkask_tool_invoker::record_render(
+        hkask_types::render_probe::record_render(
             block.provenance.tool.clone(),
             block.provenance.span_id.clone(),
         );
