@@ -195,6 +195,14 @@ pub static INFERENCE_PROVIDERS: &[InferenceProviderDescriptor] = &[
     },
 ];
 
+/// OpenRouter's decision-scoring endpoint (Decisions API). Not part of the
+/// OpenAI-compatible surface, so it has no `INFERENCE_PROVIDERS` descriptor.
+pub const OPENROUTER_DECISIONS_URL: &str = "https://openrouter.ai/api/alpha/decisions";
+
+/// OpenRouter base URL for `/rerank` when `INFERENCE_PROVIDERS` has no
+/// `OpenRouter` entry (it always does today; kept as the honest fallback).
+pub const OPENROUTER_API_V1: &str = "https://openrouter.ai/api/v1";
+
 /// Case-insensitive ASCII prefix strip (`str::get` guards UTF-8 boundaries).
 #[must_use]
 pub fn strip_prefix_ascii_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {

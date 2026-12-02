@@ -24,7 +24,7 @@
 //!   outcome named and each event's sources kept.
 //! - [`identifiers`] and [`thread`] — reading NIP-19 identifiers and
 //!   ordering a NIP-10 conversation; neither contacts a relay.
-//! - [`server`] — eight tools: seven reads, and the ruled publish path
+//! - [`server`] — 26 tools: the read surface plus the ruled publish path
 //!   that asks the editor to sign over the inference IPC wire.
 //!
 //! Design: `kask/docs/research/curator-nostr-client-design-2026-11-11.md`.

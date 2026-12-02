@@ -62,9 +62,8 @@ fn priority_rank(lowered: &str) -> Option<u8> {
 /// `kanban_wire` module. The args shape is confirmed against the server's
 /// `TaskMoveRequest { task_id, target_status }` schema (no `board_id`).
 const MOVE_TOOL: &str = kanban_wire::KANBAN_TASK_MOVE_TOOL;
-/// Surfaced when the process-global `ToolInvoker` is not wired. Visible state,
-/// not a silent no-op (repo `.rules` startup-failure-signal trap).
-pub(crate) const INVOKER_NOT_WIRED_MSG: &str = "tool invoker not wired";
+/// The process-global `ToolInvoker` not being wired is shown verbatim via
+/// `hkask_tool_invoker::NOT_WIRED_MESSAGE` — one message repo-wide.
 /// Surfaced when provenance is not dispatchable: the widget refuses to
 /// dispatch against an unknown server and asks the user to route through the
 /// agent. Empty provenance (no tool/server) is treated the same as partial —
@@ -89,7 +88,7 @@ pub(crate) struct KanbanColumn {
 
 /// A staged but unconfirmed move (consent gate H). The chip click stages a
 /// pending move; the banner's Confirm/Cancel pair either dispatches it (via
-/// `dispatch_move`, which surfaces `INVOKER_NOT_WIRED_MSG` when the invoker is
+/// `dispatch_move`, which surfaces `hkask_tool_invoker::NOT_WIRED_MESSAGE` when the invoker is
 /// absent — never a silent drop) or discards it without any tool call. Only one
 /// move may be pending at a time (chips are disabled while pending).
 ///
@@ -1395,8 +1394,8 @@ mod tests {
         );
         assert_eq!(
             error.as_deref(),
-            Some(INVOKER_NOT_WIRED_MSG),
-            "unwired invoker surfaces INVOKER_NOT_WIRED_MSG, not a silent drop"
+            Some(hkask_tool_invoker::NOT_WIRED_MESSAGE),
+            "unwired invoker surfaces NOT_WIRED_MESSAGE, not a silent drop"
         );
     }
 

@@ -323,7 +323,7 @@ mod tool_surface_tests {
         );
     }
 
-    // The corpus server registers exactly 25 tools. A `#[tool]` method in an
+    // The corpus server registers exactly 24 tools. A `#[tool]` method in an
     // impl block WITHOUT `#[tool_router]` silently registers nothing while
     // `cargo check` passes — the former `corpus_prepare_training_dataset`
     // shipped that way (attributed, implemented, unreachable) until this pin
@@ -344,16 +344,8 @@ mod tool_surface_tests {
     /// (CO2-12, operator ruling 2026-11-14: "same as research").
     #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
-        for tool in CorpusServer::combined_router().list_all() {
-            let schema =
-                serde_json::to_value(&tool.input_schema).expect("router schema serializes");
-            assert_eq!(
-                schema["additionalProperties"],
-                serde_json::json!(false),
-                "{} must refuse unknown arguments in its schema",
-                tool.name
-            );
-        }
+        let tools = CorpusServer::combined_router().list_all();
+        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 
     /// Schema-shape pins for the calibration/grounding tools — the
@@ -820,8 +812,7 @@ mod smoke {
             .await
             .expect("directory chunk call succeeds");
 
-        let content =
-            hkask_types::tool_response::parse_tool_response(&response).expect("parse response");
+        let content = hkask_mcp_test_support::parse_envelope(&response);
         let zero = content
             .get("zero_chunk_files")
             .expect("zero_chunk_files present in result");
@@ -883,8 +874,7 @@ mod smoke {
             .await
             .expect("directory chunk call succeeds");
 
-        let content = hkask_types::tool_response::parse_tool_response(&response)
-            .expect("parse chunk response");
+        let content = hkask_mcp_test_support::parse_envelope(&response);
         let reports = content
             .get("boilerplate_exclusion_reports")
             .and_then(serde_json::Value::as_array)
@@ -970,8 +960,7 @@ mod smoke {
             .await
             .expect("directory chunk call succeeds");
 
-        let content =
-            hkask_types::tool_response::parse_tool_response(&response).expect("parse response");
+        let content = hkask_mcp_test_support::parse_envelope(&response);
         let rows: Vec<serde_json::Value> = std::fs::read_to_string(&output)
             .expect("read chunk output")
             .lines()
@@ -1070,8 +1059,7 @@ mod smoke {
             .corpus_build_prompts(request())
             .await
             .expect("mixed corpus builds prompts");
-        let parsed =
-            hkask_types::tool_response::parse_tool_response(&output).expect("parse response");
+        let parsed = hkask_mcp_test_support::parse_envelope(&output);
         assert_eq!(
             parsed["brave_excluded"], 1,
             "the brave chunk is excluded and surfaced"
@@ -1142,8 +1130,7 @@ mod smoke {
             .corpus_convert(call())
             .await
             .expect("directory convert succeeds");
-        let parsed =
-            hkask_types::tool_response::parse_tool_response(&response).expect("parse response");
+        let parsed = hkask_mcp_test_support::parse_envelope(&response);
         assert_eq!(
             parsed.get("extracted").and_then(serde_json::Value::as_u64),
             Some(1),
@@ -1160,8 +1147,7 @@ mod smoke {
             .corpus_convert(call())
             .await
             .expect("second directory convert succeeds");
-        let parsed2 = hkask_types::tool_response::parse_tool_response(&response2)
-            .expect("parse second response");
+        let parsed2 = hkask_mcp_test_support::parse_envelope(&response2);
         assert_eq!(
             parsed2.get("skipped").and_then(serde_json::Value::as_u64),
             Some(1),

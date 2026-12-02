@@ -335,20 +335,6 @@ pub fn init(cx: &mut App) {
 /// TOOL_NAMES by `verify_tool_advertisement`; the
 /// `steer_prompt_advertises_only_known_tools` and
 /// `server_tools_are_all_advertised` tests are the enforcement points.
-/// Render a board name for interpolation into the Steer system prompt.
-/// Board names are operator-authored but importable from clipboard mermaid
-/// markdown, so third-party content can reach this clause: strip the
-/// quoting character and collapse whitespace so a name cannot break out of
-/// its backticks or add prompt lines (KS-01, batch-9 audit).
-fn board_name_for_prompt(name: &str) -> String {
-    name.chars()
-        .filter(|c| *c != '`')
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn steer_system_prompt(board_name: Option<&str>, board_id: Option<&str>) -> SharedString {
     // Reference model R2: the binding names the active board — the operator
     // and agents address boards by name — with the id kept as the dispatch
@@ -357,7 +343,7 @@ fn steer_system_prompt(board_name: Option<&str>, board_id: Option<&str>) -> Shar
     // (quoting characters or whitespace only).
     let board_clause = match (board_name, board_id) {
         (Some(name), Some(id)) => {
-            let safe_name = board_name_for_prompt(name);
+            let safe_name = hkask_steer::sanitize_for_prompt(name);
             if safe_name.is_empty() {
                 format!(
                     "\nThe active board is `{id}`. Use this board id when creating or moving tasks."
@@ -1815,6 +1801,20 @@ mod tests {
     };
     use hkask_tool_invoker::InvokeError;
     use std::time::Duration;
+
+    #[test]
+    fn serializable_item_registration_is_pinned() {
+        assert_eq!(
+            <super::KanbanPanel as workspace::item::SerializableItem>::serialized_item_kind(),
+            "KanbanPanel",
+            "the serialized kind string is the dock persistence identity"
+        );
+        let source = include_str!("kanban_panel.rs");
+        assert!(
+            source.contains("register_serializable_item::<KanbanPanel>(cx)"),
+            "kanban_panel::init must register the serializable item — dock persistence depends on it"
+        );
+    }
 
     /// expect: "An exhausted interrupted mutation remains uncertain; an undelivered one does not."
     /// [P2] Motivating: Transparent Imperfection — feedback distinguishes unknown from known absence.

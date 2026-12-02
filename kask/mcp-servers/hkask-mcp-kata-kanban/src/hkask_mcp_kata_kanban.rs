@@ -2,7 +2,7 @@
 #![warn(clippy::let_underscore_future)]
 //! hkask-mcp-kata-kanban — Kata-Kanban workflow coordination MCP server.
 //!
-//! Provides 26 MCP tools for kanban board, task, and goal management.
+//! Provides 28 MCP tools for kanban board, task, and goal management.
 //! All tools carry the caller's WebID for P12 compliance.
 //!
 //! The KanbanServer struct and tool methods are exported from the library
@@ -2183,7 +2183,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     .await
 }
 
-// Pins the registered tool surface end-to-end: the exact count (26) plus
+// Pins the registered tool surface end-to-end: the exact count (28) plus
 // the generated TOOL_NAMES const against the live rmcp surface — a tool
 // added/removed/renamed without regenerating (or a `name =` override the
 // build script can't see) fails here instead of degrading to "tool not
@@ -2216,36 +2216,8 @@ fn closed_vocabulary_inputs_enumerate_their_values_in_the_live_schema() {
     let tools = KanbanServer::tool_router().list_all();
     // The enum a property carries, directly or inside an `anyOf` arm, with
     // `$ref`s into the tool's own `$defs` followed for nested items.
-    let enum_of = |tool: &str, path: &[&str]| -> Vec<String> {
-        let schema = tools
-            .iter()
-            .find(|candidate| candidate.name == tool)
-            .map(|candidate| serde_json::to_value(&candidate.input_schema).expect("schema"))
-            .unwrap_or_else(|| panic!("{tool} is registered"));
-        let mut node = &schema;
-        for key in path {
-            node = &node[*key];
-            if let Some(reference) = node.get("$ref").and_then(|value| value.as_str()) {
-                let name = reference
-                    .rsplit('/')
-                    .next()
-                    .expect("$ref names a definition");
-                node = &schema["$defs"][name];
-            }
-        }
-        let direct = node.get("enum");
-        let nested = node
-            .get("anyOf")
-            .and_then(|arms| arms.as_array())
-            .and_then(|arms| arms.iter().find_map(|arm| arm.get("enum")));
-        direct
-            .or(nested)
-            .and_then(|values| values.as_array())
-            .unwrap_or_else(|| panic!("{tool} {path:?} carries no enum: {node}"))
-            .iter()
-            .map(|value| value.as_str().expect("enum value is a string").to_string())
-            .collect()
-    };
+    let enum_of =
+        |tool: &str, path: &[&str]| hkask_mcp_test_support::schema::enum_values(&tools, tool, path);
     let statuses = ["backlog", "ready", "in_progress", "review", "done"];
     assert_eq!(
         enum_of("kanban_task_move", &["properties", "target_status"]),

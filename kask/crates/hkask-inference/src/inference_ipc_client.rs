@@ -54,7 +54,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures_util::FutureExt;
 use hkask_ipc_wire::inference_ipc::{
     INFERENCE_SOCKET_ENV, InferenceMethod, InferenceOutcome, InferenceParams, InferenceRequest,
-    InferenceResponse,
+    InferenceResponse, MAX_IPC_LINE_BYTES,
 };
 use hkask_types::strip_provider_prefix;
 use hkask_types::template::LLMParameters;
@@ -64,14 +64,6 @@ use hkask_types::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-
-/// Maximum size of a single newline-delimited IPC response line.
-///
-/// Responses carry generated text and base64 media, so this is generous;
-/// 16 MiB caps unbounded `read_line` growth (CWE-400). Must match the
-/// server side in `kask_bridge/src/inference_ipc_server.rs`; duplicated here
-/// because the shared types crate is owned by another workstream.
-const MAX_IPC_LINE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Fallback file path for the inference IPC socket path.
 ///

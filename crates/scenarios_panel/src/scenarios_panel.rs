@@ -105,25 +105,16 @@ pub fn init(cx: &mut App) {
     );
 }
 
-fn sanitize_for_prompt(name: &str) -> String {
-    name.chars()
-        .filter(|c| *c != '`')
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
     let project_clause = match (project_id, focal_question) {
         (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
             "\nThe active scenario project is `{}` — focal question: \"{}\".",
-            sanitize_for_prompt(id),
-            sanitize_for_prompt(fq),
+            hkask_steer::sanitize_for_prompt(id),
+            hkask_steer::sanitize_for_prompt(fq),
         ),
         (Some(id), _) => format!(
             "\nThe active scenario project is `{}`.",
-            sanitize_for_prompt(id)
+            hkask_steer::sanitize_for_prompt(id)
         ),
         _ => String::new(),
     };
@@ -2491,6 +2482,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn serializable_item_registration_is_pinned() {
+        assert_eq!(
+            ScenariosPanel::serialized_item_kind(),
+            "ScenariosPanel",
+            "the serialized kind string is the dock persistence identity"
+        );
+        let source = include_str!("scenarios_panel.rs");
+        assert!(
+            source.contains("register_serializable_item::<ScenariosPanel>(cx)"),
+            "scenarios_panel::init must register the serializable item — dock persistence depends on it"
+        );
+    }
+
+    #[test]
     fn steer_prompt_advertises_only_known_scenario_tools() {
         // verify_tool_advertisement panics in debug builds on any unknown tool name.
         let prompt = steer_system_prompt(Some("ACME"), Some("Will ACME ship v2?"));
@@ -2499,5 +2504,20 @@ mod tests {
         assert!(prompt.contains("scenario_declare"));
         assert!(prompt.contains("scenario_score"));
         assert!(prompt.contains("ACME"));
+        // The name promises containment, not mere presence: every tool the
+        // prompt advertises under the advertised prefixes must exist in the
+        // server's TOOL_NAMES (same check the kanban/nostr panels run).
+        const PREFIXES: &[&str] = &["scenario_", "forecast_", "market_", "mcda_"];
+        let advertised = hkask_steer::advertised_tool_names(&prompt, PREFIXES);
+        assert!(
+            !advertised.is_empty(),
+            "the prompt must advertise tools for this check to mean anything"
+        );
+        for name in advertised {
+            assert!(
+                hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES.contains(&name.as_str()),
+                "the prompt advertises `{name}`, which is not in the server's TOOL_NAMES"
+            );
+        }
     }
 }

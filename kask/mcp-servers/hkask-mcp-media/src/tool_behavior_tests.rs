@@ -226,7 +226,7 @@ async fn video_extract_frames_reports_partial_and_cleans_failed_copies()
             max_frames: 2,
         }))
         .await?;
-    let payload = content_of(&response);
+    let payload = hkask_mcp_test_support::parse_envelope(&response);
     assert_eq!(payload["status"], "partial");
     assert_eq!(payload["frames_imported"], 1);
     assert_eq!(
@@ -355,7 +355,7 @@ async fn collage_refuses_impossible_canvases_and_unknown_layouts()
         before,
         "a refused collage publishes nothing"
     );
-    let seven = content_of(
+    let seven = hkask_mcp_test_support::parse_envelope(
         &server
             .image_create_collage(crate::test_support::wire(
                 serde_json::json!({"image_indices": [0, 1, 2, 3, 4, 5, 6]}),
@@ -403,7 +403,7 @@ async fn collage_publishes_through_canonical_storage() -> Result<(), Box<dyn std
             canvas_size: "1200x900".into(),
         }))
         .await?;
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(content["status"], serde_json::json!("created"));
     assert_eq!(content["image_count"], serde_json::json!(2));
     let asset_id = content["gallery_asset_id"]
@@ -455,7 +455,6 @@ crate::test_support::media_inference_stub! {
     }
 }
 
-/// Parse a tool result's `{"content": …}` envelope into its JSON value.
 /// The gallery every produced asset is filed under (its root holds `media-mcp/generated/`).
 fn generated_gallery(store: &GalleryStore) -> String {
     crate::assets::owning_gallery_id(
@@ -464,14 +463,6 @@ fn generated_gallery(store: &GalleryStore) -> String {
         &crate::assets::generated_assets_dir(),
     )
     .expect("generated gallery resolves")
-}
-
-fn content_of(result: &str) -> serde_json::Value {
-    serde_json::from_str::<serde_json::Value>(result)
-        .expect("tool result is JSON")
-        .get("content")
-        .cloned()
-        .expect("tool result has the content envelope")
 }
 
 struct ArtifactsEnvGuard {
@@ -778,7 +769,7 @@ async fn video_fetch_publishes_one_canonical_asset() -> Result<(), Box<dyn std::
             url: "https://93.184.216.34/video".into(),
         }))
         .await?;
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     let expected = serde_json::json!({
         "source_url": "https://93.184.216.34/video",
         "format": "mp4",
@@ -1196,7 +1187,7 @@ async fn switch_to_gallery_b_and_finish(
         gallery_id: Some(gallery_b_id.to_string()),
     });
     resume.notify_one();
-    let content = content_of(&operation.await??);
+    let content = hkask_mcp_test_support::parse_envelope(&operation.await??);
     let asset_id = content["gallery_asset_id"]
         .as_str()
         .ok_or("missing stable gallery asset id")?
@@ -1218,7 +1209,7 @@ async fn audio_trim_publishes_durable_asset_and_lineage_after_server_drop()
     let source = gallery_root.path().join("source.wav");
     create_real_audio(&source).await?;
     let server = server_with_gallery(store.clone(), gallery.id, gallery_root.path());
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_trim(Parameters(AudioTrimRequest {
                 audio_url: source.to_string_lossy().into_owned(),
@@ -1239,7 +1230,7 @@ async fn audio_trim_publishes_durable_asset_and_lineage_after_server_drop()
         "duration_sec": 1.0,
         "format": "wav",
     });
-    let detail = content_of(
+    let detail = hkask_mcp_test_support::parse_envelope(
         &server
             .gallery_asset_detail(Parameters(GalleryAssetDetailRequest {
                 image_index: None,
@@ -1281,7 +1272,7 @@ async fn audio_concat_publishes_durable_asset_and_lineage_after_server_drop()
         second.to_string_lossy().into_owned(),
     ];
     let server = server_with_gallery(store.clone(), gallery.id, gallery_root.path());
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_concat(Parameters(AudioConcatRequest {
                 audio_urls: sources.clone(),
@@ -1313,7 +1304,7 @@ async fn audio_capture_publishes_canonical_asset_without_output_path()
         gallery_root.path(),
         artifacts.path(),
     )?;
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_capture(Parameters(AudioCaptureRequest { duration_secs: 1.0 }))
             .await?,
@@ -1385,7 +1376,7 @@ async fn audio_trim_publishes_pcm_of_the_requested_length() -> Result<(), Box<dy
     ] {
         let source = gallery_root.path().join(name);
         sine_fixture(&source, 3, codec_args).await?;
-        let content = content_of(
+        let content = hkask_mcp_test_support::parse_envelope(
             &server
                 .audio_trim(crate::test_support::wire(serde_json::json!({
                     "audio_url": source, "start_sec": 0.5, "end_sec": 1.5,
@@ -1467,7 +1458,7 @@ async fn audio_concat_decodes_mixed_sources_into_one_pcm_wav()
     sine_fixture(&mp3, 2, &["-c:a", "libmp3lame"]).await?;
     let server = server_with_gallery(store, gallery.id, gallery_root.path());
 
-    let joined = content_of(
+    let joined = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_concat(crate::test_support::wire(
                 serde_json::json!({"audio_urls": [pcm16, pcm24, mp3]}),
@@ -1478,7 +1469,7 @@ async fn audio_concat_decodes_mixed_sources_into_one_pcm_wav()
     assert_eq!(codec, "pcm_s16le");
     assert!((duration - 6.0).abs() < 0.1, "{duration} s");
 
-    let single = content_of(
+    let single = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_concat(crate::test_support::wire(
                 serde_json::json!({"audio_urls": [mp3]}),
@@ -1493,7 +1484,7 @@ async fn audio_concat_decodes_mixed_sources_into_one_pcm_wav()
     // recordings is not reduced to 16-bit.
     let other24 = gallery_root.path().join("zz24b.wav");
     sine_fixture(&other24, 2, &["-ar", "48000", "-c:a", "pcm_s24le"]).await?;
-    let same_format = content_of(
+    let same_format = hkask_mcp_test_support::parse_envelope(
         &server
             .audio_concat(crate::test_support::wire(
                 serde_json::json!({"audio_urls": [pcm24, other24]}),
@@ -1543,7 +1534,7 @@ async fn an_audio_reel_is_pcm_of_the_kept_length_at_the_source_bit_depth()
             "format": "hkask-transcript-v1", "audio_path": source, "audio_duration_secs": 8.0,
             "full_text": "zz", "words": words, "segments": [], "language": "en", "model": "zz",
         });
-        let stored = content_of(
+        let stored = hkask_mcp_test_support::parse_envelope(
             &server
                 .educt_store_transcript(crate::test_support::wire(
                     serde_json::json!({"transcript": bundle.to_string()}),
@@ -1564,7 +1555,7 @@ async fn an_audio_reel_is_pcm_of_the_kept_length_at_the_source_bit_depth()
                 "transcript_id": transcript_id, "layer": layer.to_string(),
             }))?)
             .await?;
-        let reel = content_of(
+        let reel = hkask_mcp_test_support::parse_envelope(
             &server
                 .educt_render_edl(crate::test_support::wire(
                     serde_json::json!({"transcript_id": transcript_id}),
@@ -1686,7 +1677,7 @@ async fn record_and_transcribe_publishes_the_recording_and_returns_its_transcrip
             audio_urls: heard.clone(),
         }),
     )?;
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .record_and_transcribe(crate::test_support::wire(
                 serde_json::json!({"duration_secs": 1.0}),
@@ -1732,7 +1723,7 @@ async fn record_and_transcribe_keeps_the_recording_when_transcription_fails()
         artifacts.path(),
         Arc::new(NoopInferencePort),
     )?;
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .record_and_transcribe(crate::test_support::wire(
                 serde_json::json!({"duration_secs": 1.0, "language": "en"}),
@@ -1974,7 +1965,7 @@ async fn video_clip_publishes_durable_asset_and_lineage_across_store_reopen()
                 end_sec: 1.25,
             }))
             .await?;
-        let content = content_of(&result);
+        let content = hkask_mcp_test_support::parse_envelope(&result);
         let output_path =
             std::path::PathBuf::from(content["output"].as_str().ok_or("missing durable output")?);
         let asset_id = content["gallery_asset_id"]
@@ -2087,7 +2078,7 @@ async fn video_clip_trims_audio_inputs_to_audio_kind_assets()
             end_sec: 1.25,
         }))
         .await?;
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     let output_path =
         std::path::PathBuf::from(content["output"].as_str().ok_or("missing durable output")?);
     assert_eq!(
@@ -2361,7 +2352,7 @@ fn temp_media_files(
 async fn video_to_gif_publishes_durable_asset_and_lineage_after_server_drop()
 -> Result<(), Box<dyn std::error::Error>> {
     let env = video_server_env().await?;
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_to_gif(Parameters(VideoToGifRequest {
                 video_url: env.source.to_string_lossy().into_owned(),
@@ -2402,7 +2393,7 @@ async fn video_to_gif_publishes_durable_asset_and_lineage_after_server_drop()
 async fn video_add_caption_publishes_durable_asset_and_lineage_after_server_drop()
 -> Result<(), Box<dyn std::error::Error>> {
     let env = video_server_env().await?;
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_add_caption(Parameters(VideoAddCaptionRequest {
                 video_url: env.source.to_string_lossy().into_owned(),
@@ -2451,7 +2442,7 @@ async fn video_concat_publishes_durable_asset_and_lineage_after_server_drop()
         second.to_string_lossy().into_owned(),
     ];
     let server = server_with_gallery(store.clone(), gallery.id, gallery_root.path());
-    let content = content_of(
+    let content = hkask_mcp_test_support::parse_envelope(
         &server
             .video_concat(Parameters(VideoConcatRequest {
                 video_urls: sources.clone(),
@@ -2823,7 +2814,7 @@ async fn transcribe_and_store_returns_summary_and_stores_word_timed_bundle() {
         }))
         .await
         .expect("transcribe_and_store succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         *audio_urls.lock().expect("audio URL recorder"),
         vec![Some(audio_url)]
@@ -2840,7 +2831,7 @@ async fn transcribe_and_store_returns_summary_and_stores_word_timed_bundle() {
         }))
         .await
         .expect("get transcript succeeds");
-    let stored = content_of(&stored);
+    let stored = hkask_mcp_test_support::parse_envelope(&stored);
     let words = stored["transcript"]["words"]
         .as_array()
         .expect("words array");
@@ -2897,7 +2888,7 @@ async fn deepinfra_nemotron_response_parses_into_word_timed_bundle() {
         }))
         .await
         .expect("transcribe_and_store succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         *audio_urls.lock().expect("audio URL recorder"),
         vec![Some(audio_url)]
@@ -2914,7 +2905,7 @@ async fn deepinfra_nemotron_response_parses_into_word_timed_bundle() {
         }))
         .await
         .expect("get transcript succeeds");
-    let stored = content_of(&stored);
+    let stored = hkask_mcp_test_support::parse_envelope(&stored);
     let words = stored["transcript"]["words"]
         .as_array()
         .expect("words array");
@@ -2977,7 +2968,7 @@ async fn store_two_word_transcript_over(server: &MediaServer, audio_path: &str) 
         }))
         .await
         .expect("store succeeds");
-    content_of(&stored)["id"]
+    hkask_mcp_test_support::parse_envelope(&stored)["id"]
         .as_str()
         .expect("id present")
         .to_string()
@@ -3012,7 +3003,7 @@ async fn store_n_word_transcript(server: &MediaServer, count: usize) -> String {
         }))
         .await
         .expect("store succeeds");
-    content_of(&stored)["id"]
+    hkask_mcp_test_support::parse_envelope(&stored)["id"]
         .as_str()
         .expect("id present")
         .to_string()
@@ -3039,7 +3030,7 @@ async fn educt_paragraph_pass_windows_long_transcripts() {
         }))
         .await
         .expect("pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("paragraph")
@@ -3063,7 +3054,7 @@ async fn educt_paragraph_pass_stores_a_valid_layer() {
         }))
         .await
         .expect("pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("paragraph")
@@ -3084,7 +3075,10 @@ async fn educt_paragraph_pass_stores_a_valid_layer() {
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(1));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(1)
+    );
 }
 
 #[tokio::test]
@@ -3111,7 +3105,10 @@ async fn educt_paragraph_pass_rejects_out_of_bounds_indices() {
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(0));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(0)
+    );
 }
 
 #[tokio::test]
@@ -3137,7 +3134,10 @@ async fn educt_paragraph_pass_surfaces_unparseable_output() {
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(0));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(0)
+    );
 }
 
 #[tokio::test]
@@ -3157,7 +3157,10 @@ async fn educt_paragraph_pass_requires_word_timings() {
         }))
         .await
         .expect("degraded transcript is stored with a surfaced note");
-    let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
     let error = server
         .educt_paragraph_pass(Parameters(crate::types::EductParagraphPassRequest {
             transcript_id,
@@ -3208,7 +3211,7 @@ async fn educt_speaker_pass_stores_a_valid_layer() {
         }))
         .await
         .expect("pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("speaker")
@@ -3229,7 +3232,10 @@ async fn educt_speaker_pass_stores_a_valid_layer() {
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(1));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(1)
+    );
 }
 
 /// Assert a rejected pass surfaces its named invariant and stores no
@@ -3251,7 +3257,10 @@ async fn assert_rejection_stores_no_layer(
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(0));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(0)
+    );
 }
 
 #[tokio::test]
@@ -3294,7 +3303,7 @@ async fn educt_speaker_pass_defaults_to_the_audio_source() {
         }))
         .await
         .expect("audio pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("speaker")
@@ -3370,7 +3379,7 @@ async fn educt_correction_pass_stores_and_applies() {
         }))
         .await
         .expect("pass succeeds");
-    let content = content_of(&stored);
+    let content = hkask_mcp_test_support::parse_envelope(&stored);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("correction")
@@ -3384,7 +3393,7 @@ async fn educt_correction_pass_stores_and_applies() {
         }))
         .await
         .expect("apply succeeds");
-    let applied = content_of(&applied);
+    let applied = hkask_mcp_test_support::parse_envelope(&applied);
     assert_eq!(applied["corrected_text"], serde_json::json!("Alpha beta"));
     assert_eq!(applied["applied_layer"]["edits"].as_u64(), Some(1));
 }
@@ -3417,7 +3426,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         }))
         .await
         .expect("transcript inspection");
-    let inspected = content_of(&inspected);
+    let inspected = hkask_mcp_test_support::parse_envelope(&inspected);
     assert_eq!(inspected["working_transcript"]["text"], "Alpha beta");
     assert_eq!(inspected["working_transcript"]["alignment"], "aligned");
     assert_eq!(inspected["transcript"]["words"][0]["word"], "alpha");
@@ -3435,7 +3444,10 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         }))
         .await
         .expect("corrected quote locates");
-    assert_eq!(content_of(&located)["count"].as_u64(), Some(1));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&located)["count"].as_u64(),
+        Some(1)
+    );
     let stale = server
         .educt_locate(Parameters(crate::types::EductLocateRequest {
             transcript_id: transcript_id.clone(),
@@ -3444,7 +3456,10 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         }))
         .await
         .expect("stale quote returns no-match");
-    assert_eq!(content_of(&stale)["status"], "no_match");
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&stale)["status"],
+        "no_match"
+    );
 
     let exported = server
         .educt_export(Parameters(crate::types::EductExportRequest {
@@ -3454,7 +3469,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         }))
         .await
         .expect("corrected SRT export");
-    let exported = content_of(&exported);
+    let exported = hkask_mcp_test_support::parse_envelope(&exported);
     let srt =
         std::fs::read_to_string(exported["output"].as_str().expect("SRT path")).expect("read SRT");
     assert!(srt.contains("Alpha beta"), "{srt}");
@@ -3468,7 +3483,7 @@ async fn aligned_correction_drives_inspection_locate_and_srt_export() {
         }))
         .await
         .expect("aligned corpus export");
-    let corpus = content_of(&corpus);
+    let corpus = hkask_mcp_test_support::parse_envelope(&corpus);
     assert_eq!(
         std::fs::read_to_string(corpus["output"].as_str().expect("corpus path"))
             .expect("read corpus text"),
@@ -3580,7 +3595,7 @@ async fn unaligned_correction_blocks_timed_consumers_and_exports_text_with_degra
         }))
         .await
         .expect("unaligned view remains readable");
-    let applied = content_of(&applied);
+    let applied = hkask_mcp_test_support::parse_envelope(&applied);
     assert_eq!(applied["corrected_text"], "AlphaBeta");
     assert_eq!(applied["alignment"], "unaligned");
     assert!(applied["alignment_error"].as_str().is_some());
@@ -3635,7 +3650,7 @@ async fn unaligned_correction_blocks_timed_consumers_and_exports_text_with_degra
         }))
         .await
         .expect("corrected text-only corpus export");
-    let corpus = content_of(&corpus);
+    let corpus = hkask_mcp_test_support::parse_envelope(&corpus);
     assert_eq!(
         std::fs::read_to_string(corpus["output"].as_str().expect("corpus path"))
             .expect("read corpus text"),
@@ -3699,7 +3714,7 @@ async fn educt_highlight_pass_stores_a_selection() {
         }))
         .await
         .expect("pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("highlight")
@@ -3717,7 +3732,10 @@ async fn educt_highlight_pass_stores_a_selection() {
         }))
         .await
         .expect("list layers succeeds");
-    assert_eq!(content_of(&layers)["count"].as_u64(), Some(1));
+    assert_eq!(
+        hkask_mcp_test_support::parse_envelope(&layers)["count"].as_u64(),
+        Some(1)
+    );
 }
 
 #[tokio::test]
@@ -3732,7 +3750,7 @@ async fn educt_paragraph_pass_structured_mode_stores_via_chat_json() {
         }))
         .await
         .expect("structured pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["stored"]["layer"]["kind"],
         serde_json::json!("paragraph")
@@ -3857,7 +3875,7 @@ async fn educt_edl_from_highlights_merges_overlapping_selections() {
         }))
         .await
         .expect("compose succeeds");
-    let content = content_of(&composed);
+    let content = hkask_mcp_test_support::parse_envelope(&composed);
     assert_eq!(
         content["composed_from"]["highlights_selected"].as_u64(),
         Some(2)
@@ -3984,7 +4002,10 @@ async fn educt_render_edl_produces_a_clip_from_a_real_media_file()
         }))
         .await
         .expect("transcript stored");
-    let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
 
     // EDL: keep word 0 only (the first second).
     let edl = TranscriptLayer::Edl(EdlLayer {
@@ -4021,7 +4042,7 @@ async fn educt_render_edl_produces_a_clip_from_a_real_media_file()
         }))
         .await
         .expect("render succeeds");
-    let content = content_of(&rendered);
+    let content = hkask_mcp_test_support::parse_envelope(&rendered);
     assert_eq!(content["clips"].as_u64(), Some(2));
     assert_eq!(
         content["clip_plan"],
@@ -4147,10 +4168,13 @@ async fn strike_annotation_renders_full_transcript_minus_the_strike()
         }))
         .await
         .expect("transcript stored");
-    let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
 
     // Strike the middle word (1-1.5s) through the annotation surface.
-    let strike = content_of(
+    let strike = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_annotation_create(Parameters(EductAnnotationCreateRequest {
                 transcript_id: transcript_id.clone(),
@@ -4178,7 +4202,7 @@ async fn strike_annotation_renders_full_transcript_minus_the_strike()
         }))
         .await
         .expect("the strike renders subtractively");
-    let content = content_of(&rendered);
+    let content = hkask_mcp_test_support::parse_envelope(&rendered);
     // Whole transcript minus the struck middle word: two clips, the
     // 1-1.5s word gone.
     assert_eq!(content["clips"].as_u64(), Some(2));
@@ -4240,7 +4264,10 @@ async fn store_three_words_over(server: &MediaServer, source: &str) -> String {
         )
         .await
         .expect("store succeeds");
-    content_of(&stored)["id"].as_str().expect("id").to_string()
+    hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string()
 }
 
 /// Store a layer through the tool with the layer as a JSON OBJECT, the
@@ -4257,7 +4284,7 @@ async fn store_layer_object(
     server
         .educt_store_layer(request)
         .await
-        .map(|stored| content_of(&stored))
+        .map(|stored| hkask_mcp_test_support::parse_envelope(&stored))
 }
 
 const PIN_PROVENANCE: &str =
@@ -4300,7 +4327,7 @@ async fn structured_arguments_decode_as_objects_and_as_json_text() {
         .await
         .expect("the text form stores");
     assert_eq!(
-        content_of(&as_text)["stored"]["layer"]["edits"],
+        hkask_mcp_test_support::parse_envelope(&as_text)["stored"]["layer"]["edits"],
         as_object["stored"]["layer"]["edits"]
     );
     // A bundle as an object, and a layer item payload as an object.
@@ -4368,7 +4395,7 @@ async fn an_unreadable_bundle_is_refused_and_cannot_poison_the_store() {
         );
         assert!(error.message.contains(names), "{}", error.message);
     }
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_list_transcripts(wire(serde_json::json!({})).expect("wire"))
             .await
@@ -4405,7 +4432,10 @@ async fn backwards_word_timings_are_refused_wherever_a_time_range_is_cut() {
         )
         .await
         .expect("a provider's words are stored as they arrive");
-    let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
     store_layer_object(
         &server,
         &transcript_id,
@@ -4493,7 +4523,7 @@ async fn otio_export_holds_the_clips_the_render_cuts() -> Result<(), Box<dyn std
             .as_str()
             .ok_or("layer id")?
             .to_string();
-        let rendered = content_of(
+        let rendered = hkask_mcp_test_support::parse_envelope(
             &server
                 .educt_render_edl(wire(
                     serde_json::json!({"transcript_id": transcript_id, "layer_id": layer_id}),
@@ -4504,7 +4534,7 @@ async fn otio_export_holds_the_clips_the_render_cuts() -> Result<(), Box<dyn std
             rendered["clip_plan"], expected_plan,
             "render plan for {ops}"
         );
-        let exported = content_of(
+        let exported = hkask_mcp_test_support::parse_envelope(
             &server
                 .educt_export(wire(serde_json::json!({"transcript_id": transcript_id, "format": "otio", "layer_id": layer_id}))?)
                 .await?,
@@ -4571,7 +4601,7 @@ async fn educt_export_s7_otio_layer_resolution_and_standards_formats()
     assert_eq!(err.kind, hkask_types::McpErrorKind::NotFound);
 
     // 3. Create a researcher highlight so we can test both web_annotation and wrong-kind OTIO.
-    let hl_stored = content_of(
+    let hl_stored = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_annotation_create(wire(serde_json::json!({
                 "transcript_id": transcript_id,
@@ -4627,7 +4657,7 @@ async fn educt_export_s7_otio_layer_resolution_and_standards_formats()
     )
     .await
     .map_err(|error| error.message)?;
-    let otio_out = content_of(
+    let otio_out = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_export(wire(serde_json::json!({
                 "transcript_id": transcript_id,
@@ -4640,7 +4670,7 @@ async fn educt_export_s7_otio_layer_resolution_and_standards_formats()
     assert_eq!(otio_json["OTIO_SCHEMA"].as_str(), Some("Timeline.1"));
 
     // 6. WebVTT export succeeds with WEBVTT header and karaoke cues.
-    let vtt_out = content_of(
+    let vtt_out = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_export(wire(serde_json::json!({
                 "transcript_id": transcript_id,
@@ -4653,7 +4683,7 @@ async fn educt_export_s7_otio_layer_resolution_and_standards_formats()
     assert!(vtt_text.contains(" --> "));
 
     // 7. Web Annotation JSON export succeeds with dual selectors.
-    let wa_out = content_of(
+    let wa_out = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_export(wire(serde_json::json!({
                 "transcript_id": transcript_id,
@@ -4760,7 +4790,7 @@ async fn a_reel_follows_the_streams_of_its_source_not_its_file_name()
         )
         .await
         .map_err(|error| error.message)?;
-        let rendered = content_of(
+        let rendered = hkask_mcp_test_support::parse_envelope(
             &server
                 .educt_render_edl(wire(serde_json::json!({"transcript_id": transcript_id}))?)
                 .await?,
@@ -4787,7 +4817,7 @@ async fn a_reel_follows_the_streams_of_its_source_not_its_file_name()
         );
     }
     // The media layer reel tool takes the same decision.
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(wire(serde_json::json!({
                 "media_path": opus, "kind": "researcher", "label": "zz",
@@ -4799,14 +4829,14 @@ async fn a_reel_follows_the_streams_of_its_source_not_its_file_name()
             }))?)
             .await?,
     );
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(wire(
                 serde_json::json!({"media_path": opus, "layer_id": stored["id"]}),
             )?)
             .await?,
     );
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_edl(wire(
                 serde_json::json!({"media_path": opus, "layer_id": composed["layer"]["id"]}),
@@ -5140,7 +5170,7 @@ async fn realign_reports_the_decision_not_the_transcript() {
     )
     .await
     .expect("correction stores");
-    let realigned = content_of(
+    let realigned = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_realign_transcript(
                 wire(serde_json::json!({"transcript_id": transcript_id})).expect("wire"),
@@ -5152,7 +5182,7 @@ async fn realign_reports_the_decision_not_the_transcript() {
     assert_eq!(realigned["working_word_count"], serde_json::json!(4));
     assert!(realigned.get("working_words").is_none());
     // The words are where a reader looks for them.
-    let applied = content_of(
+    let applied = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_apply_corrections(
                 wire(serde_json::json!({"transcript_id": transcript_id})).expect("wire"),
@@ -5201,7 +5231,7 @@ async fn export_content_and_metadata(
         }))
         .await
         .expect("export succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     let output = content["output"].as_str().expect("output path").to_string();
     let metadata_path = content["metadata_path"].as_str().expect("metadata path");
     let metadata: serde_json::Value = serde_json::from_str(
@@ -5308,7 +5338,7 @@ async fn educt_get_transcript_derives_review_flags() {
         }))
         .await
         .expect("get transcript succeeds");
-    let review = content_of(&result)["review"].clone();
+    let review = hkask_mcp_test_support::parse_envelope(&result)["review"].clone();
     assert_eq!(review["threshold"].as_f64(), Some(0.75));
     assert_eq!(review["note"], serde_json::json!(null));
     assert!(review["paragraph_layer_id"].as_str().is_some());
@@ -5349,7 +5379,7 @@ async fn educt_get_transcript_review_names_missing_layers() {
         }))
         .await
         .expect("get transcript succeeds");
-    let review = content_of(&result)["review"].clone();
+    let review = hkask_mcp_test_support::parse_envelope(&result)["review"].clone();
     assert_eq!(review["blocks"].as_array().map(Vec::len), Some(0));
     let note = review["note"].as_str().expect("note names the absence");
     assert!(note.contains("educt_paragraph_pass"), "note: {note}");
@@ -5440,7 +5470,7 @@ async fn educt_speaker_pass_correction_mode_gates_locality() {
         }))
         .await
         .expect("correction pass succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     // The gate: word 0's one-word change accepted; the ten-word
     // rewrite reverted — and both counted, never silent.
     assert_eq!(content["gate"]["runs_accepted"], serde_json::json!(1));
@@ -5575,7 +5605,7 @@ async fn store_four_word_transcript(server: &MediaServer, wav_path: &std::path::
         }))
         .await
         .expect("store succeeds");
-    content_of(&stored)["id"]
+    hkask_mcp_test_support::parse_envelope(&stored)["id"]
         .as_str()
         .expect("id present")
         .to_string()
@@ -5647,7 +5677,7 @@ async fn educt_retranscribe_section_lands_a_candidate_correction() {
         }))
         .await
         .expect("section re-transcribe succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(content["section"]["text"], serde_json::json!("gamma delta"));
     assert_eq!(content["section"]["words_count"], serde_json::json!(2));
     assert_eq!(content["section"]["start_ms"], serde_json::json!(500));
@@ -5670,7 +5700,7 @@ async fn educt_retranscribe_section_lands_a_candidate_correction() {
         }))
         .await
         .expect("get transcript succeeds");
-    let words = content_of(&stored)["transcript"]["words"]
+    let words = hkask_mcp_test_support::parse_envelope(&stored)["transcript"]["words"]
         .as_array()
         .expect("words array")
         .clone();
@@ -5717,7 +5747,7 @@ async fn educt_retranscribe_section_surfaces_superseded_edits() {
         }))
         .await
         .expect("section re-transcribe succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     let superseded = content["superseded_edits"]
         .as_array()
         .expect("superseded list");
@@ -5779,7 +5809,10 @@ async fn educt_retranscribe_section_rejects_bad_ranges_and_untimed() {
         }))
         .await
         .expect("store succeeds");
-    let untimed_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let untimed_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
     let error = server
         .educt_retranscribe_section(Parameters(EductRetranscribeSectionRequest {
             transcript_id: untimed_id,
@@ -5809,7 +5842,7 @@ async fn educt_export_srt_writes_captions() {
         }))
         .await
         .expect("srt export succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     let output = content["output"].as_str().expect("output path").to_string();
     assert!(
         std::path::Path::new(&output).exists(),
@@ -5923,7 +5956,10 @@ async fn educt_export_corpus_text_surfaces_the_no_timings_degradation() {
         }))
         .await
         .expect("degraded transcript stored");
-    let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+    let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
     let result = server
         .educt_export(Parameters(crate::types::EductExportRequest {
             transcript_id,
@@ -5932,7 +5968,7 @@ async fn educt_export_corpus_text_surfaces_the_no_timings_degradation() {
         }))
         .await
         .expect("corpus export still succeeds for text-only search");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert!(
         content["degradation"].as_str().is_some(),
         "the degradation must be surfaced, not silent: {content}"
@@ -5998,7 +6034,7 @@ async fn educt_store_transcript_accepts_the_stringified_transport_form() {
         }))
         .await
         .expect("the stringified transport form must store");
-    let content = content_of(&stored);
+    let content = hkask_mcp_test_support::parse_envelope(&stored);
     assert_eq!(content["words_count"].as_u64(), Some(2));
     assert_eq!(content["has_word_timings"], serde_json::json!(true));
 }
@@ -6015,7 +6051,7 @@ async fn educt_locate_maps_a_quote_to_word_and_time_ranges() {
         }))
         .await
         .expect("locate succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(content["status"], serde_json::json!("located"));
     assert_eq!(content["count"].as_u64(), Some(1));
     assert_eq!(
@@ -6050,7 +6086,7 @@ async fn store_bundle_transcript(
         }))
         .await
         .expect("store succeeds");
-    content_of(&stored)["id"]
+    hkask_mcp_test_support::parse_envelope(&stored)["id"]
         .as_str()
         .expect("id present")
         .to_string()
@@ -6113,7 +6149,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
         }))
         .await
         .expect("correction stores");
-    let correction_layer_id = content_of(&correction)["stored"]["id"]
+    let correction_layer_id = hkask_mcp_test_support::parse_envelope(&correction)["stored"]["id"]
         .as_str()
         .expect("correction layer id")
         .to_string();
@@ -6146,7 +6182,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
         }))
         .await
         .expect("realign succeeds");
-    let realigned = content_of(&realigned);
+    let realigned = hkask_mcp_test_support::parse_envelope(&realigned);
     assert_eq!(realigned["alignment"], serde_json::json!("re_anchored"));
     assert_eq!(
         realigned["reanchored"]["correction_layer_id"],
@@ -6167,7 +6203,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
         }))
         .await
         .expect("locate succeeds after realignment");
-    let located = content_of(&located);
+    let located = hkask_mcp_test_support::parse_envelope(&located);
     assert_eq!(located["status"], serde_json::json!("located"));
     assert_eq!(located["count"].as_u64(), Some(1));
     assert_eq!(located["ranges"][0]["start_word"], serde_json::json!(0));
@@ -6187,7 +6223,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
         .await
         .expect("highlight pass succeeds after realignment");
     assert_eq!(
-        content_of(&highlighted)["stored"]["layer"]["kind"],
+        hkask_mcp_test_support::parse_envelope(&highlighted)["stored"]["layer"]["kind"],
         serde_json::json!("highlight")
     );
     // The discriminating pin (2026-10-26 review): the canned selection
@@ -6196,7 +6232,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
     // [2, 2]. Without the translation the stored entry would read
     // [2, 3] — in-bounds, silently spanning "ela curve" — so this
     // assertion fails if the translation block is deleted.
-    let stored_layer = content_of(&highlighted);
+    let stored_layer = hkask_mcp_test_support::parse_envelope(&highlighted);
     let stored_highlights = stored_layer["stored"]["layer"]["highlights"]
         .as_array()
         .expect("stored highlight entries");
@@ -6213,7 +6249,7 @@ async fn realignment_restores_timed_consumers_after_cardinality_change() {
         }))
         .await
         .expect("SRT export succeeds after realignment");
-    let srt_content = content_of(&srt);
+    let srt_content = hkask_mcp_test_support::parse_envelope(&srt);
     let output = srt_content["output"].as_str().expect("output path");
     let srt_body = std::fs::read_to_string(output).expect("read SRT");
     assert!(
@@ -6255,7 +6291,7 @@ async fn educt_locate_surfaces_all_candidates_on_ambiguity() {
         }))
         .await
         .expect("locate succeeds");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(
         content["count"].as_u64(),
         Some(2),
@@ -6275,7 +6311,7 @@ async fn educt_locate_no_match_is_surfaced_not_silent() {
         }))
         .await
         .expect("no_match is a surfaced status, not an error");
-    let content = content_of(&result);
+    let content = hkask_mcp_test_support::parse_envelope(&result);
     assert_eq!(content["status"], serde_json::json!("no_match"));
     assert_eq!(content["count"].as_u64(), Some(0));
 }
@@ -6347,7 +6383,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         }))
         .await
         .expect("educt_store_transcript succeeds");
-    let stored = content_of(&stored);
+    let stored = hkask_mcp_test_support::parse_envelope(&stored);
     let transcript_id = stored["id"].as_str().expect("id present").to_string();
     assert_eq!(stored["words_count"].as_u64(), Some(2));
     assert_eq!(stored["has_word_timings"], serde_json::json!(true));
@@ -6361,7 +6397,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         }))
         .await
         .expect("educt_list_transcripts succeeds");
-    let listed = content_of(&listed);
+    let listed = hkask_mcp_test_support::parse_envelope(&listed);
     assert_eq!(listed["count"].as_u64(), Some(1));
 
     // Store a highlight layer (validated against words_count).
@@ -6387,7 +6423,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         }))
         .await
         .expect("educt_store_layer succeeds");
-    let layer_stored = content_of(&layer_stored);
+    let layer_stored = hkask_mcp_test_support::parse_envelope(&layer_stored);
     assert_eq!(
         layer_stored["stored"]["layer"]["kind"],
         serde_json::json!("highlight")
@@ -6402,7 +6438,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         }))
         .await
         .expect("educt_get_transcript succeeds");
-    let got = content_of(&got);
+    let got = hkask_mcp_test_support::parse_envelope(&got);
     assert_eq!(got["layers"].as_array().map(Vec::len), Some(1));
     assert_eq!(got["summary"]["id"], serde_json::json!(transcript_id));
 
@@ -6411,7 +6447,7 @@ async fn educt_transcript_store_lifecycle_round_trip() {
         .educt_delete_transcript(Parameters(EductDeleteTranscriptRequest { transcript_id }))
         .await
         .expect("educt_delete_transcript succeeds");
-    let deleted = content_of(&deleted);
+    let deleted = hkask_mcp_test_support::parse_envelope(&deleted);
     assert_eq!(deleted["transcripts_removed"].as_u64(), Some(1));
     assert_eq!(deleted["layers_removed"].as_u64(), Some(1));
 }
@@ -6460,7 +6496,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
     let env = video_server_env().await?;
     let media_path = env.source.to_string_lossy().into_owned();
     let server = &env.server;
-    content_of(
+    hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -6468,7 +6504,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
             )))
             .await?,
     );
-    content_of(
+    hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(crate::types::LayersStoreRequest {
                 media_path: media_path.clone(),
@@ -6483,7 +6519,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
             }))
             .await?,
     );
-    let read = content_of(
+    let read = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6518,7 +6554,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
     assert!(read["next_from"].is_null());
 
     // Kind filter reads only the audio events.
-    let only = content_of(
+    let only = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6534,7 +6570,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
 
     // Source-PTS window keeps only overlapping events (the researcher
     // item starts past the window's end).
-    let windowed = content_of(
+    let windowed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6555,7 +6591,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
     );
 
     // Limit pages and hands back a resume cursor.
-    let page = content_of(
+    let page = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6572,7 +6608,7 @@ async fn layers_transcript_reads_one_time_ordered_surface_across_kinds()
     assert_eq!(page["next_from"], serde_json::json!(1));
 
     // No stored layers is the named degradation, never a silent empty.
-    let missing = content_of(
+    let missing = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: "no-such-recording.mp4".to_string(),
@@ -6602,7 +6638,7 @@ async fn layers_transcript_rejects_reversed_time_range() -> Result<(), Box<dyn s
     let env = video_server_env().await?;
     let media_path = env.source.to_string_lossy().into_owned();
     let server = &env.server;
-    content_of(
+    hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -6650,7 +6686,7 @@ async fn layers_transcript_rejects_reversed_time_range() -> Result<(), Box<dyn s
 
     // The boundary the rejection must not break: a zero-width instant
     // window still reads the events intersecting the instant.
-    let instant = content_of(
+    let instant = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6679,7 +6715,7 @@ async fn layers_transcript_no_layers_note_names_the_filtered_kind()
     let env = video_server_env().await?;
     let media_path = env.source.to_string_lossy().into_owned();
     let server = &env.server;
-    content_of(
+    hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(crate::types::LayersStoreRequest {
                 media_path: media_path.clone(),
@@ -6697,7 +6733,7 @@ async fn layers_transcript_no_layers_note_names_the_filtered_kind()
 
     // A kind filter that matches nothing names the kind and the
     // unfiltered remedy — the recording demonstrably carries layers.
-    let filtered = content_of(
+    let filtered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6720,7 +6756,7 @@ async fn layers_transcript_no_layers_note_names_the_filtered_kind()
     );
 
     // The recording does carry layers — the unfiltered read completes.
-    let unfiltered = content_of(
+    let unfiltered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -6736,7 +6772,7 @@ async fn layers_transcript_no_layers_note_names_the_filtered_kind()
 
     // Without a kind filter over a recording that has nothing stored,
     // the note keeps the honest "no stored layers" message.
-    let bare = content_of(
+    let bare = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: "no-such-recording.mp4".to_string(),
@@ -6773,7 +6809,7 @@ async fn researcher_layer_round_trips_store_list_get_on_a_real_fixture_video()
         )),
         ..wire_item(1.0, Some(1.5))
     };
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &env.server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -6792,7 +6828,7 @@ async fn researcher_layer_round_trips_store_list_get_on_a_real_fixture_video()
         "the real fixture carries a positive ffprobe duration"
     );
 
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &env.server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path.clone()),
@@ -6807,7 +6843,7 @@ async fn researcher_layer_round_trips_store_list_get_on_a_real_fixture_video()
     assert_eq!(summary["items_count"].as_u64(), Some(2));
     assert_eq!(summary["provenance"]["model"], serde_json::json!("user"));
 
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &env.server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -6846,7 +6882,7 @@ async fn layers_store_rejects_reversed_and_out_of_bounds_ranges_naming_the_bound
 -> Result<(), Box<dyn std::error::Error>> {
     let env = video_server_env().await?;
     let media_path = env.source.to_string_lossy().into_owned();
-    let info = content_of(
+    let info = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_info(Parameters(crate::types::VideoInfoRequest {
                 video_url: media_path.clone(),
@@ -6908,7 +6944,7 @@ async fn layers_store_rejects_reversed_and_out_of_bounds_ranges_naming_the_bound
         "names the offending bound: {message}"
     );
 
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &env.server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path.clone()),
@@ -6979,7 +7015,7 @@ async fn layers_shot_pass_detects_a_hard_cut_as_ordered_disjoint_shots()
     create_real_hard_cut_video(&source).await?;
     let media_path = source.to_string_lossy().into_owned();
     let server = server_with_gallery(store.clone(), gallery.id, gallery_root.path());
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_shot_pass(Parameters(crate::types::LayersShotPassRequest {
                 media_path: media_path.clone(),
@@ -7021,7 +7057,7 @@ async fn layers_shot_pass_detects_a_hard_cut_as_ordered_disjoint_shots()
     // The items are recallable through the store: ordered, disjoint,
     // and inside the probed duration.
     let layer_id = layer["id"].as_str().ok_or("layer id")?.to_string();
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -7068,7 +7104,7 @@ async fn layers_shot_pass_no_cut_fixture_returns_the_named_no_shots_note()
     create_real_video(&source).await?;
     let media_path = source.to_string_lossy().into_owned();
     let server = server_with_gallery(store.clone(), gallery.id, gallery_root.path());
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_shot_pass(Parameters(crate::types::LayersShotPassRequest {
                 media_path: media_path.clone(),
@@ -7097,7 +7133,7 @@ async fn layers_shot_pass_no_cut_fixture_returns_the_named_no_shots_note()
             .as_f64()
             .is_some_and(|d| d > 0.0)
     );
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path.clone()),
@@ -7154,7 +7190,7 @@ async fn layers_shot_pass_audio_only_is_refused_naming_the_requirement()
         message.contains(&media_path),
         "names the media path: {message}"
     );
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path.clone()),
@@ -8109,7 +8145,9 @@ async fn layers_semantic_pass_grounded_mode_records_grounded_provenance()
         vision_pass_env(canned_grounded_response()).await?;
     let mut request = semantic_pass_request(source.to_string_lossy().into_owned());
     request.grounded = Some(true);
-    let result = content_of(&server.layers_semantic_pass(Parameters(request)).await?);
+    let result = hkask_mcp_test_support::parse_envelope(
+        &server.layers_semantic_pass(Parameters(request)).await?,
+    );
     assert_eq!(result["status"], serde_json::json!("completed"));
     let object_layer = result["layers"]
         .as_array()
@@ -8118,7 +8156,7 @@ async fn layers_semantic_pass_grounded_mode_records_grounded_provenance()
         .find(|layer| layer["kind"] == serde_json::json!("object"))
         .ok_or("an object layer was stored")?;
     let layer_id = object_layer["id"].as_str().ok_or("layer id")?.to_string();
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -8165,7 +8203,7 @@ async fn layers_stitch_tracks_derives_a_track_layer_from_stored_detections()
     let (_env_lock, _artifacts, _env, _gallery_root, source, server) =
         vision_pass_env(canned_grounded_response()).await?;
     let media_path = source.to_string_lossy().into_owned();
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_semantic_pass(Parameters(semantic_pass_request(media_path.clone())))
             .await?,
@@ -8178,7 +8216,7 @@ async fn layers_stitch_tracks_derives_a_track_layer_from_stored_detections()
         .ok_or("an object layer was stored")?;
     let layer_id = object_layer["id"].as_str().ok_or("layer id")?.to_string();
 
-    let stitched = content_of(
+    let stitched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_stitch_tracks(Parameters(crate::types::LayersStitchTracksRequest {
                 media_path,
@@ -8197,7 +8235,7 @@ async fn layers_stitch_tracks_derives_a_track_layer_from_stored_detections()
         serde_json::json!(0)
     );
     assert_eq!(stitched["source_layer_id"], serde_json::json!(layer_id));
-    let derived = content_of(
+    let derived = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: stitched["layer"]["id"]
@@ -8271,7 +8309,7 @@ async fn layers_stitch_tracks_degradations_name_the_layer() -> Result<(), Box<dy
         "names the missing layer: {not_found}"
     );
 
-    let researcher_layer = content_of(
+    let researcher_layer = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(LayersStoreRequest {
                 media_path: media_path.clone(),
@@ -8513,7 +8551,7 @@ async fn store_layer(
     model: &str,
     items: Vec<LayersStoreItemRequest>,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(LayersStoreRequest {
                 media_path: media_path.to_string(),
@@ -8858,7 +8896,7 @@ async fn layers_render_redactions_end_to_end_black_box() -> Result<(), Box<dyn s
         )],
     )
     .await?;
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_redactions(render_redactions(&media_path, &layer_id))
             .await?,
@@ -9018,7 +9056,7 @@ async fn layers_render_redactions_end_to_end_h264_blur() -> Result<(), Box<dyn s
         )],
     )
     .await?;
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_redactions(render_redactions(&media_path, &layer_id))
             .await?,
@@ -9276,7 +9314,7 @@ async fn layers_audio_pass_labels_a_distinctive_sound_inside_duration()
     let temp_before = temp_media_files(server.ffmpeg.temp_dir())?;
     let media_path = source.to_string_lossy().into_owned();
 
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_audio_pass(Parameters(audio_pass_request(media_path.clone())))
             .await?,
@@ -9289,7 +9327,7 @@ async fn layers_audio_pass_labels_a_distinctive_sound_inside_duration()
         .ok_or("layer id")?
         .to_string();
 
-    let layer = content_of(
+    let layer = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -9343,7 +9381,7 @@ async fn layers_audio_pass_without_an_audio_stream_is_a_named_degradation()
         "the degradation names the requirement: {error}"
     );
 
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(video.to_string_lossy().into_owned()),
@@ -9365,7 +9403,7 @@ async fn layers_audio_pass_with_no_events_is_a_named_no_events_note()
         audio_pass_env(serde_json::json!({"events": []}).to_string()).await?;
     let media_path = source.to_string_lossy().into_owned();
 
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_audio_pass(Parameters(audio_pass_request(media_path.clone())))
             .await?,
@@ -9379,7 +9417,7 @@ async fn layers_audio_pass_with_no_events_is_a_named_no_events_note()
         result["note"]
     );
 
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path),
@@ -9409,7 +9447,7 @@ async fn layers_search_hits_two_layer_kinds_plus_a_transcript()
         crate::layer_store::MediaLayerKind::Researcher,
         crate::layer_store::MediaLayerKind::AudioEvent,
     ] {
-        let stored = content_of(
+        let stored = hkask_mcp_test_support::parse_envelope(
             &server
                 .layers_store(Parameters(LayersStoreRequest {
                     media_path: media_path.to_string(),
@@ -9455,7 +9493,7 @@ async fn layers_search_hits_two_layer_kinds_plus_a_transcript()
             "beep one".to_string(),
         )
     };
-    let _ = content_of(
+    let _ = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
                 transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle).unwrap()),
@@ -9463,7 +9501,7 @@ async fn layers_search_hits_two_layer_kinds_plus_a_transcript()
             }))
             .await?,
     );
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_search(Parameters(crate::types::LayersSearchRequest {
                 query: "beep".to_string(),
@@ -9525,7 +9563,7 @@ async fn layers_edl_compose_union_merges_overlapping_selections()
     let recording = gallery_root.path().join("compose-fixture.wav");
     create_real_audio(&recording).await?;
     let media_path = recording.to_string_lossy().into_owned();
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -9534,7 +9572,7 @@ async fn layers_edl_compose_union_merges_overlapping_selections()
             .await?,
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(Parameters(crate::types::LayersEdlComposeRequest {
                 media_path: media_path.clone(),
@@ -9555,7 +9593,7 @@ async fn layers_edl_compose_union_merges_overlapping_selections()
         .as_str()
         .ok_or("composed layer id")?
         .to_string();
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: edl_layer_id.clone(),
@@ -9689,7 +9727,7 @@ async fn a_caption_is_drawn_where_asked_and_never_parsed_as_a_filter()
     let video = video.to_string_lossy().into_owned();
 
     for (position, dark_band) in [("top", 0..60), ("bottom", 180..240), ("center", 90..150)] {
-        let captioned = content_of(
+        let captioned = hkask_mcp_test_support::parse_envelope(
             &env.server
                 .video_add_caption(wire(serde_json::json!({
                     "video_url": video, "text": "zz zz zz", "position": position,
@@ -9709,7 +9747,7 @@ async fn a_caption_is_drawn_where_asked_and_never_parsed_as_a_filter()
         );
     }
     // The default is the bottom.
-    let captioned = content_of(
+    let captioned = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_add_caption(wire(
                 serde_json::json!({"video_url": video, "text": "zz zz zz"}),
@@ -9728,7 +9766,7 @@ async fn a_caption_is_drawn_where_asked_and_never_parsed_as_a_filter()
         format!("zz',drawtext=textfile={},drawtext=text='", secret.display()),
         "line one\nline two".to_string(),
     ] {
-        let captioned = content_of(
+        let captioned = hkask_mcp_test_support::parse_envelope(
             &env.server
                 .video_add_caption(wire(serde_json::json!({"video_url": video, "text": text}))?)
                 .await?,
@@ -9803,7 +9841,7 @@ async fn a_clip_follows_the_streams_and_reports_what_was_cut()
         error.message
     );
 
-    let clipped = content_of(
+    let clipped = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_clip(wire(
                 serde_json::json!({"video_url": source, "start_sec": 1.5, "end_sec": 60.0}),
@@ -9848,7 +9886,7 @@ async fn a_clip_follows_the_streams_and_reports_what_was_cut()
     )
     .await?;
     for (input, codec) in [(&wav24, "audio:pcm_s24le"), (&aac, "audio:pcm_s16le")] {
-        let clipped = content_of(
+        let clipped = hkask_mcp_test_support::parse_envelope(
             &env.server
                 .video_clip(wire(
                     serde_json::json!({"video_url": input, "start_sec": 0.5, "end_sec": 1.5}),
@@ -9992,7 +10030,7 @@ async fn a_gif_request_is_bounded_before_ffmpeg_runs() -> Result<(), Box<dyn std
             error.message
         );
     }
-    let gif = content_of(
+    let gif = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_to_gif(wire(serde_json::json!({"video_url": source, "duration_sec": 1.0, "width": 32, "fps": 5}))?)
             .await?,
@@ -10068,7 +10106,7 @@ async fn clips_that_differ_are_not_joined() -> Result<(), Box<dyn std::error::Er
         );
         assert!(error.message.contains(names), "{clips}: {}", error.message);
     }
-    let joined = content_of(
+    let joined = hkask_mcp_test_support::parse_envelope(
         &env.server
             .video_concat(wire(serde_json::json!({"video_urls": [sound, sound]}))?)
             .await?,
@@ -10106,7 +10144,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
     let item = |start: f64, end: Option<f64>| serde_json::json!({"start_sec": start, "end_sec": end, "searchable_text": "zz", "payload": "{}"});
     let store = |media: &str, kind: &str, items: serde_json::Value| serde_json::json!({"media_path": media, "kind": kind, "label": "zz-sel", "provenance": user, "items": items});
     let stored = |value: String| {
-        content_of(&value)["id"]
+        hkask_mcp_test_support::parse_envelope(&value)["id"]
             .as_str()
             .expect("layer id")
             .to_string()
@@ -10210,7 +10248,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
             error.message
         );
     }
-    let page = content_of(
+    let page = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(wire(
                 serde_json::json!({"media_path": media, "limit": 1000}),
@@ -10234,7 +10272,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
             error.message
         );
     }
-    let export_page1 = content_of(
+    let export_page1 = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_export(wire(serde_json::json!({"media_path": media, "limit": 1}))?)
             .await?,
@@ -10242,7 +10280,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
     assert_eq!(export_page1["items"], 1);
     assert!(export_page1["items_total"].as_u64().unwrap_or(0) >= 2);
     assert_eq!(export_page1["next_from"], 1);
-    let export_page2 = content_of(
+    let export_page2 = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_export(wire(
                 serde_json::json!({"media_path": media, "limit": 1000, "resume_from": 1}),
@@ -10280,7 +10318,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
             error.message
         );
     }
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(wire(
                 serde_json::json!({"media_path": media, "layer_id": selections}),
@@ -10330,7 +10368,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
             error.message
         );
     }
-    let reel = content_of(
+    let reel = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_edl(wire(
                 serde_json::json!({"media_path": media, "layer_id": hand_edl}),
@@ -10357,7 +10395,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
         "{}",
         error.message
     );
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(wire(serde_json::json!({"media_path": other}))?)
             .await?,
@@ -10394,7 +10432,7 @@ async fn the_layer_tools_refuse_what_they_cannot_mean() -> Result<(), Box<dyn st
 async fn the_searches_answer_on_an_empty_store_and_over_backwards_timings()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::test_support::wire;
-    let empty = content_of(
+    let empty = hkask_mcp_test_support::parse_envelope(
         &make_server()
             .layers_search(wire(serde_json::json!({"query": "zz", "mode": "lexical"}))?)
             .await?,
@@ -10425,12 +10463,14 @@ async fn the_searches_answer_on_an_empty_store_and_over_backwards_timings()
     ] {
         let arguments = serde_json::json!({"query": query, "mode": "lexical"});
         for found in [
-            content_of(
+            hkask_mcp_test_support::parse_envelope(
                 &server
                     .educt_search_transcripts(wire(arguments.clone())?)
                     .await?,
             ),
-            content_of(&server.layers_search(wire(arguments.clone())?).await?),
+            hkask_mcp_test_support::parse_envelope(
+                &server.layers_search(wire(arguments.clone())?).await?,
+            ),
         ] {
             assert_eq!(found["count"], 1, "{query}: the text matched");
             let hit = &found["hits"][0];
@@ -10620,7 +10660,7 @@ async fn an_exported_passage_carries_no_debug_notation() -> Result<(), Box<dyn s
             ],
         }))?)
         .await?;
-    let exported = content_of(
+    let exported = hkask_mcp_test_support::parse_envelope(
         &env.server
             .layers_export(wire(serde_json::json!({"media_path": media}))?)
             .await?,
@@ -10684,7 +10724,7 @@ async fn layers_render_edl_succeeds_with_a_linked_transcript()
         }],
         ..crate::transcript::TranscriptBundle::new(media_path.to_string(), 1.0, "kept".to_string())
     };
-    let _ = content_of(
+    let _ = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
                 transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle).unwrap()),
@@ -10727,7 +10767,7 @@ async fn layers_render_edl_over_b_frames_is_frame_exact_and_bit_stable()
     // unaligned head, a whole GOP-aligned interior and an unaligned
     // tail. The compose path sorts and union-merges, so the reel
     // order is [1.0, 2.0] then [3.2, 5.8].
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -10736,7 +10776,7 @@ async fn layers_render_edl_over_b_frames_is_frame_exact_and_bit_stable()
             .await?,
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(Parameters(crate::types::LayersEdlComposeRequest {
                 media_path: media_path.clone(),
@@ -10756,7 +10796,7 @@ async fn layers_render_edl_over_b_frames_is_frame_exact_and_bit_stable()
         .as_str()
         .ok_or("composed layer id")?
         .to_string();
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_edl(Parameters(crate::types::LayersRenderEdlRequest {
                 media_path: media_path.clone(),
@@ -11026,7 +11066,7 @@ async fn layers_render_edl_plays_true_length_in_sync() -> Result<(), Box<dyn std
     // this pins out) and [3.2, 5.5] (re-encoded head, copied
     // interior, re-encoded tail). The fixture's audio gates a 440Hz
     // tone: tone [n, n+0.5), silence [n+0.5, n+1).
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -11035,7 +11075,7 @@ async fn layers_render_edl_plays_true_length_in_sync() -> Result<(), Box<dyn std
             .await?,
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(Parameters(crate::types::LayersEdlComposeRequest {
                 media_path: media_path.clone(),
@@ -11055,7 +11095,7 @@ async fn layers_render_edl_plays_true_length_in_sync() -> Result<(), Box<dyn std
         .as_str()
         .ok_or("composed layer id")?
         .to_string();
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_edl(Parameters(crate::types::LayersRenderEdlRequest {
                 media_path: media_path.clone(),
@@ -11246,7 +11286,7 @@ async fn layers_export_ids_resolve_through_layers_get() -> Result<(), Box<dyn st
     let recording = gallery_root.path().join("export-roundtrip.wav");
     create_real_audio(&recording).await?;
     let media_path = recording.to_string_lossy().into_owned();
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -11255,7 +11295,7 @@ async fn layers_export_ids_resolve_through_layers_get() -> Result<(), Box<dyn st
             .await?,
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -11263,7 +11303,7 @@ async fn layers_export_ids_resolve_through_layers_get() -> Result<(), Box<dyn st
             .await?,
     );
     let items = fetched["layer"]["items"].as_array().ok_or("items array")?;
-    let exported = content_of(
+    let exported = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_export(Parameters(crate::types::LayersExportRequest {
                 media_path: media_path.clone(),
@@ -11299,7 +11339,7 @@ async fn layers_export_reads_detached_media_layers() -> Result<(), Box<dyn std::
     let recording = gallery_root.path().join("export-detached.wav");
     create_real_audio(&recording).await?;
     let media_path = recording.to_string_lossy().into_owned();
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.clone(),
@@ -11309,7 +11349,7 @@ async fn layers_export_reads_detached_media_layers() -> Result<(), Box<dyn std::
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
     std::fs::remove_file(&recording)?;
-    let exported = content_of(
+    let exported = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_export(Parameters(crate::types::LayersExportRequest {
                 media_path: media_path.clone(),
@@ -11332,7 +11372,7 @@ async fn layers_export_reads_detached_media_layers() -> Result<(), Box<dyn std::
         passages.contains("### item: "),
         "the detached layer's items export as passages"
     );
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest { layer_id }))
             .await?,
@@ -11354,7 +11394,7 @@ async fn compose_and_render(
     server: &MediaServer,
     media_path: &str,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(researcher_layer_request(
                 media_path.to_string(),
@@ -11363,7 +11403,7 @@ async fn compose_and_render(
             .await?,
     );
     let layer_id = stored["id"].as_str().ok_or("stored layer id")?.to_string();
-    let composed = content_of(
+    let composed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_edl_compose(Parameters(crate::types::LayersEdlComposeRequest {
                 media_path: media_path.to_string(),
@@ -11378,7 +11418,7 @@ async fn compose_and_render(
         .as_str()
         .ok_or("composed layer id")?
         .to_string();
-    let rendered = content_of(
+    let rendered = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_render_edl(Parameters(crate::types::LayersRenderEdlRequest {
                 media_path: media_path.to_string(),
@@ -11467,7 +11507,7 @@ async fn video_caption_parity_pins_the_response_envelope_and_prompt()
     );
     let source = gallery_root.path().join("caption-parity.mp4");
     create_real_video(&source).await?;
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .video_caption(Parameters(
                 crate::tools::processing::SampledVideoCaptionRequest {
@@ -11533,7 +11573,7 @@ async fn video_caption_resolves_through_the_pass_chain() -> Result<(), Box<dyn s
     );
     let source = gallery_root.path().join("caption-chain.mp4");
     create_real_video(&source).await?;
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .video_caption(Parameters(
                 crate::tools::processing::SampledVideoCaptionRequest {
@@ -11582,7 +11622,7 @@ async fn layers_search_matching_matches_educt_search_transcripts()
         ],
         ..crate::transcript::TranscriptBundle::new(media_path.clone(), 1.0, "beep one".to_string())
     };
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
                 transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle).unwrap()),
@@ -11591,7 +11631,7 @@ async fn layers_search_matching_matches_educt_search_transcripts()
             .await?,
     );
     let transcript_id = stored["id"].as_str().unwrap().to_string();
-    let educt = content_of(
+    let educt = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_search_transcripts(Parameters(
                 crate::tools::educt::EductSearchTranscriptsRequest {
@@ -11606,7 +11646,7 @@ async fn layers_search_matching_matches_educt_search_transcripts()
             ))
             .await?,
     );
-    let unified = content_of(
+    let unified = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_search(Parameters(crate::types::LayersSearchRequest {
                 query: "beep".to_string(),
@@ -11641,7 +11681,7 @@ async fn layers_search_matching_matches_educt_search_transcripts()
     );
     // Now a layer item over the same recording: the stream shifts the
     // transcript hit by exactly the item text's length.
-    let stored_layer = content_of(
+    let stored_layer = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(LayersStoreRequest {
                 media_path: media_path.clone(),
@@ -11663,7 +11703,7 @@ async fn layers_search_matching_matches_educt_search_transcripts()
             .await?,
     );
     let _ = stored_layer;
-    let shifted = content_of(
+    let shifted = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_search(Parameters(crate::types::LayersSearchRequest {
                 query: "beep".to_string(),
@@ -11703,7 +11743,7 @@ async fn layers_search_names_missing_sides_in_scope_notes() -> Result<(), Box<dy
     create_real_audio(&transcript_only_path).await?;
     let layers_only = layers_only_path.to_string_lossy().into_owned();
     let transcript_only = transcript_only_path.to_string_lossy().into_owned();
-    let _ = content_of(
+    let _ = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(LayersStoreRequest {
                 media_path: layers_only.clone(),
@@ -11745,7 +11785,7 @@ async fn layers_search_names_missing_sides_in_scope_notes() -> Result<(), Box<dy
             "beep two".to_string(),
         )
     };
-    let _ = content_of(
+    let _ = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
                 transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle).unwrap()),
@@ -11753,7 +11793,7 @@ async fn layers_search_names_missing_sides_in_scope_notes() -> Result<(), Box<dy
             }))
             .await?,
     );
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_search(Parameters(crate::types::LayersSearchRequest {
                 query: "beep".to_string(),
@@ -11814,7 +11854,7 @@ async fn layers_semantic_pass_yields_objects_with_valid_boxes_and_resolvable_fra
 -> Result<(), Box<dyn std::error::Error>> {
     let (_env_lock, _artifacts, _env, _gallery_root, source, server) =
         vision_pass_env(canned_vision_response()).await?;
-    let result = content_of(
+    let result = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_semantic_pass(Parameters(semantic_pass_request(
                 source.to_string_lossy().into_owned(),
@@ -11837,7 +11877,7 @@ async fn layers_semantic_pass_yields_objects_with_valid_boxes_and_resolvable_fra
         .ok_or("object layer id")?
         .to_string();
 
-    let fetched = content_of(
+    let fetched = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_get(Parameters(crate::types::LayersGetRequest {
                 layer_id: layer_id.clone(),
@@ -11905,7 +11945,7 @@ async fn layers_semantic_pass_structured_and_prompt_modes_both_store_layers()
             vision_pass_env(canned_vision_response()).await?;
         let mut request = semantic_pass_request(source.to_string_lossy().into_owned());
         request.structured = Some(structured);
-        let result = content_of(
+        let result = hkask_mcp_test_support::parse_envelope(
             &server
                 .layers_semantic_pass(Parameters(request))
                 .await
@@ -11951,7 +11991,9 @@ async fn layers_semantic_pass_beyond_max_chunks_returns_resume_cursor_with_cover
     let mut request = semantic_pass_request(source.to_string_lossy().into_owned());
     request.chunk_duration_secs = Some(0.5);
     request.max_chunks = Some(2);
-    let result = content_of(&server.layers_semantic_pass(Parameters(request)).await?);
+    let result = hkask_mcp_test_support::parse_envelope(
+        &server.layers_semantic_pass(Parameters(request)).await?,
+    );
     assert_eq!(
         result["resume_from"].as_u64(),
         Some(2),
@@ -11969,7 +12011,9 @@ async fn layers_semantic_pass_beyond_max_chunks_returns_resume_cursor_with_cover
     resume.chunk_duration_secs = Some(0.5);
     resume.max_chunks = Some(2);
     resume.resume_from = Some(2);
-    let result = content_of(&server.layers_semantic_pass(Parameters(resume)).await?);
+    let result = hkask_mcp_test_support::parse_envelope(
+        &server.layers_semantic_pass(Parameters(resume)).await?,
+    );
     assert_eq!(
         result["resume_from"],
         serde_json::Value::Null,
@@ -12003,7 +12047,7 @@ async fn layers_semantic_pass_audio_only_is_refused_naming_the_requirement()
         message.contains("video stream"),
         "names the requirement: {message}"
     );
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path.clone()),
@@ -12053,7 +12097,7 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
     // store the semantic-pass server resolves shot_layer_id through.
     let hard_cut = gallery_root.path().join("hard-cut.mp4");
     create_real_hard_cut_video(&hard_cut).await?;
-    let shot_layer = content_of(
+    let shot_layer = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_shot_pass(Parameters(crate::types::LayersShotPassRequest {
                 media_path: hard_cut.to_string_lossy().into_owned(),
@@ -12088,7 +12132,9 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
     let mut request = semantic_pass_request(media_path.clone());
     request.time_range = None;
     request.shot_layer_id = Some(shot_layer_id.clone());
-    let result = content_of(&server.layers_semantic_pass(Parameters(request)).await?);
+    let result = hkask_mcp_test_support::parse_envelope(
+        &server.layers_semantic_pass(Parameters(request)).await?,
+    );
     assert_eq!(result["status"], serde_json::json!("completed"));
     assert_eq!(
         result["coverage"]["chunking_mode"],
@@ -12101,7 +12147,7 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
     );
 
     // Zero shots in shot mode: the t2-style no_shots note, nothing stored.
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_store(Parameters(crate::types::LayersStoreRequest {
                 media_path: media_path.clone(),
@@ -12130,7 +12176,9 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
     let mut request = semantic_pass_request(media_path.clone());
     request.time_range = None;
     request.shot_layer_id = Some(empty_shot_layer_id.clone());
-    let result = content_of(&server.layers_semantic_pass(Parameters(request)).await?);
+    let result = hkask_mcp_test_support::parse_envelope(
+        &server.layers_semantic_pass(Parameters(request)).await?,
+    );
     assert_eq!(result["status"], serde_json::json!("no_shots"));
     assert!(
         result["note"]
@@ -12139,7 +12187,7 @@ async fn layers_semantic_pass_shot_mode_chunks_over_stored_shots_and_degrades_on
         "the note names the degradation: {}",
         result["note"]
     );
-    let listed = content_of(
+    let listed = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_list(Parameters(crate::types::LayersListRequest {
                 media_path: Some(media_path),
@@ -12212,7 +12260,7 @@ async fn layers_semantic_pass_rejects_out_of_range_model_output()
             message.contains(expected_fragment),
             "{name} names the bound: {message}"
         );
-        let listed = content_of(
+        let listed = hkask_mcp_test_support::parse_envelope(
             &server
                 .layers_list(Parameters(crate::types::LayersListRequest {
                     media_path: Some(source.to_string_lossy().into_owned()),
@@ -12346,7 +12394,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
             },
         ))
         .await?;
-    let ann_val = content_of(
+    let ann_val = hkask_mcp_test_support::parse_envelope(
         &server
             .gallery_annotation_list(Parameters(
                 crate::tools::gallery::GalleryAnnotationListRequest {
@@ -12365,7 +12413,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
         audio_path: media_path.clone(),
         ..two_word_bundle()
     };
-    let stored = content_of(
+    let stored = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_store_transcript(Parameters(crate::types::EductStoreTranscriptRequest {
                 transcript: hkask_types::AnyJsonValue(serde_json::to_value(&bundle)?),
@@ -12375,7 +12423,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
     );
     let transcript_id = stored["id"].as_str().ok_or("transcript id")?.to_string();
 
-    let list_val = content_of(
+    let list_val = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_list_transcripts(Parameters(crate::types::EductListTranscriptsRequest {
                 media_path: None,
@@ -12389,7 +12437,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
     assert_eq!(list_dto.count, 1);
     assert_eq!(list_dto.transcripts[0].id, transcript_id);
 
-    let get_val = content_of(
+    let get_val = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_get_transcript(Parameters(crate::types::EductGetTranscriptRequest {
                 transcript_id: transcript_id.clone(),
@@ -12410,7 +12458,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
             serde_json::from_value(review.clone())?;
     }
 
-    let export_val = content_of(
+    let export_val = hkask_mcp_test_support::parse_envelope(
         &server
             .educt_export(Parameters(crate::types::EductExportRequest {
                 transcript_id: transcript_id.clone(),
@@ -12423,7 +12471,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
     assert!(!export_dto.output.is_empty());
 
     // 3. layers_transcript (completed path — transcript events present)
-    let vt_val = content_of(
+    let vt_val = hkask_mcp_test_support::parse_envelope(
         &server
             .layers_transcript(Parameters(crate::types::LayersTranscriptRequest {
                 media_path: media_path.clone(),
@@ -12441,7 +12489,7 @@ async fn wire_response_dtos_deserialize_live_server_outputs()
     }
 
     // 4. gallery_delete_image
-    let del_val = content_of(
+    let del_val = hkask_mcp_test_support::parse_envelope(
         &server
             .gallery_delete_image(Parameters(crate::types::GalleryDeleteImageRequest {
                 image_index: None,
@@ -12570,7 +12618,7 @@ async fn face_register_accepts_unmodified_indexed_image_via_resolve_image_id_and
         &data_url[..data_url.len().min(32)]
     );
 
-    let registered = content_of(
+    let registered = hkask_mcp_test_support::parse_envelope(
         &server
             .face_register(Parameters(crate::types::FaceRegisterRequest {
                 image_index: 0,

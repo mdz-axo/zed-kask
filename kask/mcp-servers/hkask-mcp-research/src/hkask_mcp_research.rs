@@ -33,15 +33,15 @@ use crate::research::{
     MAX_JSON_SCHEMA_BYTES, MAX_QUERY_LENGTH, MAX_SEARCH_ANSWER_BOX_BYTES,
     MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES, MAX_URL_LENGTH, NewResearchRun,
     PingOutput, PingRequest, ProviderProfileOutput, ProviderRecommendation, RateLimiter,
-    RerankInfo, RerankOutcome, ResolvePaperRequest, ResponseCache, RunSourceRecord, SearchMetadata,
-    SearchOutput, SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy, WebSearchPort,
-    build_provider_pool, cache_key, clamp_utf8_bytes, llm_rerank, normalize_closed_vocab,
-    parse_closed_vocab, parse_closed_vocab_const, provider_profile, score_evidence_set,
+    RerankInfo, RerankOutcome, ResolvePaperRequest, ResponseCache, RunSourceRecord, SERVER_VERSION,
+    SearchMetadata, SearchOutput, SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy,
+    WebSearchPort, build_provider_pool, cache_key, clamp_utf8_bytes, llm_rerank,
+    normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const, provider_profile,
+    score_evidence_set,
 };
 
 // ── Constants ──
 
-const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RATE_LIMIT_MAX_REQUESTS: u32 = 30;
 const RATE_LIMIT_WINDOW_SECS: u64 = 60;
 
@@ -1822,18 +1822,9 @@ mod tool_surface_tests {
     /// that an unknown argument is refused. `web_ping` takes none.
     #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
-        for tool in ResearchServer::tool_router().list_all() {
-            if tool.name == "web_ping" {
-                continue;
-            }
-            let schema = serde_json::to_value(&tool.input_schema).expect("tool input schema");
-            assert_eq!(
-                schema["additionalProperties"],
-                serde_json::json!(false),
-                "{} must refuse unknown arguments in its schema",
-                tool.name
-            );
-        }
+        // web_ping takes no arguments, so there is no schema to close.
+        let tools = ResearchServer::tool_router().list_all();
+        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &["web_ping"]);
     }
 
     include!(concat!(env!("OUT_DIR"), "/tool_names.gen.rs"));

@@ -103,7 +103,7 @@ pub async fn rerank_documents(
     documents: &[String],
 ) -> Result<Vec<RerankScoreEntry>, RerankError> {
     let base_url = crate::openai_compat::provider_by_id("OpenRouter")
-        .map_or("https://openrouter.ai/api/v1", |p| p.api_url);
+        .map_or(crate::openai_compat::OPENROUTER_API_V1, |p| p.api_url);
     let response = rerank_http_client()
         .post(format!("{base_url}/rerank"))
         .bearer_auth(api_key.trim())

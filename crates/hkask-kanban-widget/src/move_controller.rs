@@ -23,13 +23,12 @@ use hkask_types::tool_response::parse_tool_error;
 
 use crate::block::TaskBody;
 use crate::view::{
-    INVOKER_NOT_WIRED_MSG, KanbanColumn, apply_move_to_tasks, build_move_dispatch_args,
-    group_tasks_into_columns,
+    KanbanColumn, apply_move_to_tasks, build_move_dispatch_args, group_tasks_into_columns,
 };
 
 /// A staged but unconfirmed move (consent gate H). The chip click stages a
 /// pending move; the banner's Confirm/Cancel pair either dispatches it (via
-/// `dispatch_move`, which surfaces `INVOKER_NOT_WIRED_MSG` when the invoker is
+/// `dispatch_move`, which surfaces `hkask_tool_invoker::NOT_WIRED_MESSAGE` when the invoker is
 /// absent — never a silent drop) or discards it without any tool call. Only one
 /// move may be pending at a time (chips are disabled while pending).
 #[derive(Clone, Debug)]
@@ -139,7 +138,7 @@ impl KanbanMoveController {
 
     /// Confirm the staged move: take the pending move (clearing it) and
     /// dispatch it. If the invoker is unwired, `dispatch_move` surfaces
-    /// `INVOKER_NOT_WIRED_MSG` as usual — the pending move is already taken, so
+    /// `hkask_tool_invoker::NOT_WIRED_MESSAGE` as usual — the pending move is already taken, so
     /// no stale pending survives a failed dispatch. A no-op when no move is
     /// pending.
     pub(crate) fn confirm_move(
@@ -169,7 +168,7 @@ impl KanbanMoveController {
     /// Surfaced states (never silent per repo `.rules`):
     /// - `MISSING_TASK_ID_MSG` / `INVALID_TARGET_STATUS_MSG` /
     ///   `PROVENANCE_INCOMPLETE_MSG` when the pure planner rejects the request.
-    /// - `INVOKER_NOT_WIRED_MSG` when `shared_tool_invoker()` returns `None`.
+    /// - `hkask_tool_invoker::NOT_WIRED_MESSAGE` when `shared_tool_invoker()` returns `None`.
     /// - The tool's own error string when dispatch fails.
     pub(crate) fn dispatch_move(
         &mut self,
@@ -193,7 +192,7 @@ impl KanbanMoveController {
 
         let invoker = match shared_tool_invoker() {
             None => {
-                self.dispatch_error = Some(INVOKER_NOT_WIRED_MSG.to_string());
+                self.dispatch_error = Some(hkask_tool_invoker::NOT_WIRED_MESSAGE.to_string());
                 self.dispatch_in_flight = None;
                 cx.notify();
                 return;

@@ -59,6 +59,16 @@ use hkask_types::{
 
 /// Environment variable name for the Unix socket path.
 pub const INFERENCE_SOCKET_ENV: &str = "HKASK_INFERENCE_SOCKET";
+
+/// Maximum bytes for one newline-delimited IPC frame, on both the client
+/// read path and the server `CappedReader`. Requests carry base64-encoded
+/// images and multi-message transcripts (CWE-400 cap). This is a
+/// cross-process protocol invariant: both sides must agree or one rejects
+/// frames the other legitimately sends.
+pub const MAX_IPC_LINE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Error string the server returns when a frame exceeds `MAX_IPC_LINE_BYTES`.
+pub const LINE_TOO_LONG: &str = "IPC line exceeds MAX_IPC_LINE_BYTES";
 /// Opaque parent-owned delegated-tool grant, scoped to a launched MCP child.
 pub const TOOL_GRANT_ENV: &str = "HKASK_TOOL_GRANT";
 

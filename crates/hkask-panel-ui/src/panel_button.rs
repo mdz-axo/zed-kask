@@ -1,4 +1,5 @@
-//! Shared status bar toggle button for center-pane catalog pages.
+//! Shared status bar toggle button for the center-pane panel pages
+//! (kanban, scenarios, media, nostr).
 //!
 //! `kanban_panel::KanbanPanelButton`
 //! implement the same `StatusItemView` pattern — track the active pane item's focus

@@ -40,3 +40,5 @@ macro_rules! invoke_tool {
 pub mod fixtures {
     pub mod noop_inference_port;
 }
+
+pub mod schema;

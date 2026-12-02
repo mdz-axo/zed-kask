@@ -45,7 +45,7 @@ pub use vertical_split::{VerticalSplitState, render_vertical_split};
 // (`hkask_steer::render_tool_names` etc.) are unchanged by the split.
 pub use hkask_steer_core::{
     advertised_tool_names, render_grouped_tool_advertisement, render_tool_names,
-    verify_tool_advertisement,
+    sanitize_for_prompt, verify_tool_advertisement,
 };
 
 /// The per-panel inputs a Steer conversation is constructed from.

@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use hkask_ipc_wire::inference_ipc::{
     InferenceErrorPayload, InferenceMethod, InferenceOutcome, InferenceRequest, InferenceResponse,
-    ModelListEntry, WorktreeThreadInfo,
+    LINE_TOO_LONG, MAX_IPC_LINE_BYTES, ModelListEntry, WorktreeThreadInfo,
 };
 use hkask_types::process_global::ProcessGlobal;
 use hkask_types::{InferenceError, InferencePort, InferenceResult};
@@ -187,18 +187,6 @@ pub struct InferenceIpcServer {
     /// detached GPUI tasks above.
     _task: tokio::task::JoinHandle<()>,
 }
-
-/// Maximum size of a single newline-delimited IPC message.
-///
-/// Requests carry base64-encoded images and multi-message transcripts, so
-/// this is generous; 16 MiB caps unbounded `read_line` growth (CWE-400).
-/// Duplicated in `hkask-inference/src/inference_ipc_client.rs` because the
-/// shared types crate is owned by another workstream.
-const MAX_IPC_LINE_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Error returned by [`CappedReader::read_line`] when the peer sends more
-/// than `MAX_IPC_LINE_BYTES` without a newline.
-const LINE_TOO_LONG: &str = "IPC line exceeds MAX_IPC_LINE_BYTES";
 
 /// A connection-side reader that hands out one capped line at a time.
 struct CappedReader<R> {

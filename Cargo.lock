@@ -8223,6 +8223,7 @@ name = "hkask-media"
 version = "0.42.0"
 dependencies = [
  "hkask-bridge-ontology",
+ "hkask-ipc-wire",
  "hkask-types",
  "proptest",
  "schemars 1.0.4",

@@ -1886,3 +1886,52 @@ fn credential_trim_strips_whitespace_but_never_the_passphrase() {
     );
     assert_eq!(passphrase, "pass phrase \n");
 }
+
+/// The shared wire crate (`hkask-ipc-wire`) carries each built-in server's
+/// id as a compile-time constant so panels, servers and the bridge agree on
+/// the spelling without linking the registry. Nothing previously bound those
+/// constants to `BUILT_IN_MCP_SERVERS` — a one-character registry edit would
+/// silently unpin every panel↔server contract. Pin them here.
+#[test]
+fn wire_crate_server_ids_match_the_builtin_catalog() {
+    use hkask_ipc_wire::{kanban_wire, media_wire, nostr_wire, scenarios_wire, wallet_wire};
+
+    let catalog: std::collections::HashSet<&str> =
+        BUILT_IN_MCP_SERVERS.iter().map(|s| s.id).collect();
+
+    let wire_ids = [
+        (
+            "kanban_wire::KANBAN_SERVER_NAME",
+            kanban_wire::KANBAN_SERVER_NAME,
+        ),
+        ("media_wire::MEDIA_SERVER", media_wire::MEDIA_SERVER),
+        (
+            "nostr_wire::NOSTR_RELAY_SERVER",
+            nostr_wire::NOSTR_RELAY_SERVER,
+        ),
+        (
+            "nostr_wire::NOSTR_CLIENT_SERVER",
+            nostr_wire::NOSTR_CLIENT_SERVER,
+        ),
+        (
+            "nostr_wire::NOSTR_BLOSSOM_SERVER",
+            nostr_wire::NOSTR_BLOSSOM_SERVER,
+        ),
+        (
+            "scenarios_wire::SCENARIOS_SERVER",
+            scenarios_wire::SCENARIOS_SERVER,
+        ),
+        (
+            "wallet_wire::WALLET_SERVER_ID",
+            wallet_wire::WALLET_SERVER_ID,
+        ),
+    ];
+
+    for (name, id) in wire_ids {
+        assert!(
+            catalog.contains(id),
+            "{name} ({id:?}) is not an id in BUILT_IN_MCP_SERVERS — \
+             the wire constant and the catalog have drifted"
+        );
+    }
+}

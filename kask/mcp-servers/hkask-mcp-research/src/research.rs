@@ -42,9 +42,10 @@ pub(crate) use types::{
     MAX_EXTRACT_CONTENT_BYTES, MAX_JSON_PROMPT_LENGTH, MAX_JSON_SCHEMA_BYTES, MAX_QUERY_LENGTH,
     MAX_SEARCH_ANSWER_BOX_BYTES, MAX_SEARCH_CONTENT_PREVIEW_BYTES, MAX_SEARCH_DESCRIPTION_BYTES,
     MAX_URL_LENGTH, PingOutput, PingRequest, ProviderProfileOutput, ProviderRecommendation,
-    RerankInfo, RerankOutcome, ResolvePaperRequest, SearchMetadata, SearchOutput, SearchQuery,
-    SearchRequest, SearchResultOutput, SearchStrategy, WebError, clamp_utf8_bytes, llm_rerank,
-    normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const, provider_profile,
+    RerankInfo, RerankOutcome, ResolvePaperRequest, SERVER_VERSION, SearchMetadata, SearchOutput,
+    SearchQuery, SearchRequest, SearchResultOutput, SearchStrategy, WebError, clamp_utf8_bytes,
+    llm_rerank, normalize_closed_vocab, parse_closed_vocab, parse_closed_vocab_const,
+    provider_profile,
 };
 
 /// Build a `ProviderPool` from a credential map.

@@ -151,7 +151,7 @@ pub async fn decide(
         );
     }
     let response = decisions_http_client()
-        .post("https://openrouter.ai/api/alpha/decisions")
+        .post(crate::openai_compat::OPENROUTER_DECISIONS_URL)
         .bearer_auth(api_key.trim())
         .json(&serde_json::json!({
             "model": model,

@@ -1944,7 +1944,7 @@ mod tests {
     }
 
     /// expect: "The curator server refuses startup without its DB
-    /// passphrase — 13 of 15 tools fail without its stores (ping reports
+    /// passphrase — most tools fail without its stores (ping reports
     /// them; federated search reports each source's state) and there is
     /// no in-memory store to fall back to, so a limping start would surface
     /// permission_denied on every memory tool instead of one startup error
@@ -2012,15 +2012,7 @@ mod tool_surface_tests {
     fn every_tool_schema_is_closed_to_unknown_arguments() {
         let tools = CuratorServer::tool_router().list_all();
         assert_eq!(tools.len(), 16);
-        for tool in tools {
-            let schema = serde_json::to_value(&tool.input_schema).expect("schema serializes");
-            assert_eq!(
-                schema["additionalProperties"],
-                serde_json::json!(false),
-                "{} must refuse undeclared arguments in its schema",
-                tool.name
-            );
-        }
+        hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 
     /// mcp-tool-review CU-15 pin: each closed-vocabulary input names its
@@ -2029,26 +2021,8 @@ mod tool_surface_tests {
     #[test]
     fn closed_vocabulary_inputs_enumerate_their_values_in_the_live_schema() {
         let tools = CuratorServer::tool_router().list_all();
-        let enum_of = |tool: &str, property: &str| -> Vec<String> {
-            let schema = tools
-                .iter()
-                .find(|candidate| candidate.name == tool)
-                .map(|candidate| serde_json::to_value(&candidate.input_schema).expect("schema"))
-                .unwrap_or_else(|| panic!("{tool} is registered"));
-            let node = &schema["properties"][property];
-            let values = node
-                .get("enum")
-                .or_else(|| {
-                    node["anyOf"]
-                        .as_array()
-                        .and_then(|arms| arms.iter().find_map(|arm| arm.get("enum")))
-                })
-                .and_then(|values| values.as_array())
-                .unwrap_or_else(|| panic!("{tool}.{property} carries an enum: {node}"));
-            values
-                .iter()
-                .map(|value| value.as_str().expect("string").to_string())
-                .collect()
+        let enum_of = |tool: &str, property: &str| {
+            hkask_mcp_test_support::schema::enum_values(&tools, tool, &["properties", property])
         };
         assert_eq!(
             enum_of("curator_memory_recall", "ontology_axis"),

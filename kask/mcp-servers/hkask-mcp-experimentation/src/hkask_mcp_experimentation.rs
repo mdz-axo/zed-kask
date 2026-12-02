@@ -140,32 +140,9 @@ mod tool_surface_tests {
         use hkask_experimentation::types::{
             LAYERS, RUBRIC_KINDS, SCIENTIFIC_OUTCOMES, VARIANT_ROLES, VERDICTS,
         };
-        let enum_of = |tool: &str, path: &[&str]| -> Vec<String> {
-            let schema = schema_of(tool);
-            let mut node = &schema;
-            for key in path {
-                node = &node[*key];
-                if let Some(reference) = node.get("$ref").and_then(|value| value.as_str()) {
-                    let name = reference
-                        .rsplit('/')
-                        .next()
-                        .expect("$ref names a definition");
-                    node = &schema["$defs"][name];
-                }
-            }
-            let follow = |arm: &serde_json::Value| -> Option<serde_json::Value> {
-                arm.get("enum").cloned().or_else(|| {
-                    let name = arm.get("$ref")?.as_str()?.rsplit('/').next()?;
-                    schema["$defs"][name].get("enum").cloned()
-                })
-            };
-            follow(node)
-                .or_else(|| node.get("anyOf")?.as_array()?.iter().find_map(follow))
-                .and_then(|values| values.as_array().cloned())
-                .unwrap_or_else(|| panic!("{tool} {path:?} carries no enum: {node}"))
-                .iter()
-                .map(|value| value.as_str().expect("enum value is a string").to_string())
-                .collect()
+        let tools = crate::server::ExperimentationServer::experimentation_router().list_all();
+        let enum_of = |tool: &str, path: &[&str]| {
+            hkask_mcp_test_support::schema::enum_values(&tools, tool, path)
         };
         assert_eq!(
             enum_of("experiment_propose", &["properties", "layer"]),

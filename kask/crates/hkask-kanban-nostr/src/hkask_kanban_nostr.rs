@@ -24,10 +24,11 @@ pub const KIND_KANBAN_BOARD: u16 = 30_301;
 pub const KIND_KANBAN_CARD: u16 = 30_302;
 /// NIP-22 threaded comment kind (`1111`) used for card discussions.
 pub const KIND_KANBAN_COMMENT: u16 = 1_111;
-/// Reference-model R1 maximum board title length (characters).
-pub const KANBAN_BOARD_NAME_MAX_CHARS: usize = 128;
-/// Reserved governance board name that is permanently local-only.
-pub const ALGEDONIC_REVIEW_BOARD_NAME: &str = "Algedonic review";
+// The R1 board-name cap and the reserved Algedonic board name are defined
+// once in the shared wire crate; re-exported here so existing call sites
+// keep their local names.
+pub use hkask_ipc_wire::kanban_wire::ALGEDONIC_BOARD_NAME as ALGEDONIC_REVIEW_BOARD_NAME;
+pub use hkask_ipc_wire::kanban_wire::KANBAN_BOARD_NAME_MAX_CHARS;
 
 /// Visibility policy for a Kanban board.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

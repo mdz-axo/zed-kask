@@ -720,11 +720,6 @@ mod tests {
         }
     }
 
-    fn content_of(result: &str) -> serde_json::Value {
-        let envelope: serde_json::Value = serde_json::from_str(result).expect("tool JSON");
-        envelope["content"].clone()
-    }
-
     fn enrollment() -> NewVoiceEnrollment {
         NewVoiceEnrollment {
             speaker_name: "Test Speaker".to_string(),
@@ -801,7 +796,7 @@ mod tests {
             }))
             .await
             .expect("store transcript");
-        content_of(&stored)["id"]
+        hkask_mcp_test_support::parse_envelope(&stored)["id"]
             .as_str()
             .expect("transcript id")
             .to_string()
@@ -906,7 +901,7 @@ mod tests {
             }))
             .await
             .expect("store transcript");
-        let transcript_id = content_of(&stored)["id"]
+        let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
             .as_str()
             .expect("transcript id")
             .to_string();
@@ -922,7 +917,7 @@ mod tests {
             .expect("enroll exact range");
         assert!(!enrolled.contains("centroid"));
         assert!(!enrolled.contains("embedding"));
-        let content = content_of(&enrolled);
+        let content = hkask_mcp_test_support::parse_envelope(&enrolled);
         assert_eq!(
             content["profile"]["fingerprint"]["dimension"],
             serde_json::json!(512)
@@ -987,7 +982,7 @@ mod tests {
                 }))
                 .await
                 .expect("export transcript");
-            let document_path = content_of(&exported)["output"]
+            let document_path = hkask_mcp_test_support::parse_envelope(&exported)["output"]
                 .as_str()
                 .expect("export document path")
                 .to_string();
@@ -1068,7 +1063,7 @@ mod tests {
             .await
             .expect("retry removal");
         assert_eq!(
-            content_of(&removed)["derived_layers_removed"],
+            hkask_mcp_test_support::parse_envelope(&removed)["derived_layers_removed"],
             serde_json::json!(1)
         );
         assert_eq!(identification_layer_count(&server), 0);
@@ -1173,7 +1168,7 @@ mod tests {
             .voice_prune(Parameters(VoicePruneRequest { max_age_days: 0 }))
             .await
             .expect("prune stale profiles");
-        let content = content_of(&pruned);
+        let content = hkask_mcp_test_support::parse_envelope(&pruned);
         assert_eq!(content["candidates"], serde_json::json!(1));
         assert_eq!(content["profiles_removed"], serde_json::json!(1));
         assert_eq!(content["embeddings_removed"], serde_json::json!(1));
@@ -1369,7 +1364,7 @@ mod tests {
             .voice_list(Parameters(VoiceListRequest {}))
             .await
             .expect("list profiles");
-        let listed_json = content_of(&listed);
+        let listed_json = hkask_mcp_test_support::parse_envelope(&listed);
         assert_eq!(listed_json["count"], serde_json::json!(1));
         assert!(!listed.contains("centroid"));
         assert!(!listed.contains("embedding"));
@@ -1385,14 +1380,17 @@ mod tests {
             .await
             .expect("remove profile");
         assert_eq!(
-            content_of(&removed)["embeddings_removed"],
+            hkask_mcp_test_support::parse_envelope(&removed)["embeddings_removed"],
             serde_json::json!(1)
         );
         let listed = server
             .voice_list(Parameters(VoiceListRequest {}))
             .await
             .expect("list after removal");
-        assert_eq!(content_of(&listed)["count"], serde_json::json!(0));
+        assert_eq!(
+            hkask_mcp_test_support::parse_envelope(&listed)["count"],
+            serde_json::json!(0)
+        );
     }
 
     /// A deleted authorization transcript detaches the profile's
@@ -1434,7 +1432,7 @@ mod tests {
             .await
             .expect("list profiles");
         assert_eq!(
-            content_of(&listed)["profiles"][0]["authorization_transcript_status"],
+            hkask_mcp_test_support::parse_envelope(&listed)["profiles"][0]["authorization_transcript_status"],
             serde_json::json!("present")
         );
 
@@ -1445,7 +1443,7 @@ mod tests {
             .voice_list(Parameters(VoiceListRequest {}))
             .await
             .expect("list after transcript deletion");
-        let listed = content_of(&listed);
+        let listed = hkask_mcp_test_support::parse_envelope(&listed);
         assert_eq!(
             listed["count"],
             serde_json::json!(1),
@@ -1632,7 +1630,10 @@ mod tests {
             )
             .await
             .expect("store transcript");
-        let transcript_id = content_of(&stored)["id"].as_str().expect("id").to_string();
+        let transcript_id = hkask_mcp_test_support::parse_envelope(&stored)["id"]
+            .as_str()
+            .expect("id")
+            .to_string();
         server
             .educt_store_layer(
                 wire(serde_json::json!({

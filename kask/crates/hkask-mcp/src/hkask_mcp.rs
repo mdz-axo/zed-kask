@@ -15,5 +15,3 @@ pub mod tool_port;
 
 pub use runtime::{McpRuntime, McpTool, set_spawn_runtime};
 pub use tool_port::{ToolInfo, ToolPortError};
-
-// ── Canonical MCP server registry ─────────────────────────────────────────

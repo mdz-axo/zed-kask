@@ -9,9 +9,10 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The media MCP server id — matches `BUILT_IN_MCP_SERVERS` (`"media"`) and
-/// `hkask_ipc_wire::media_wire::MEDIA_SERVER`.
-pub const MEDIA_SERVER: &str = "media";
+/// The media MCP server id — single-sourced in `hkask-ipc-wire` (pinned
+/// there against `BUILT_IN_MCP_SERVERS`); re-exported so existing callers
+/// keep `hkask_media::wire::MEDIA_SERVER`.
+pub use hkask_ipc_wire::media_wire::MEDIA_SERVER;
 
 /// Canonical sorted list of every tool exposed by `hkask-mcp-media`.
 /// Pinned against `hkask_mcp_media::TOOL_NAMES` in `hkask-mcp-media`'s tests.

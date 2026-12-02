@@ -37,9 +37,6 @@ use crate::video_decoder::{PlaybackState, VideoDeliveryStats};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Surfaced when the process-global `ToolInvoker` is not wired. Visible state,
-/// not a silent no-op (repo `.rules` startup-failure-signal trap).
-const INVOKER_NOT_WIRED_MSG: &str = "tool invoker not wired";
 /// A playing/loading shared widget that has not been requested by a renderer
 /// within this interval is offscreen and must suspend its active work.
 const VISIBILITY_GRACE: Duration = Duration::from_millis(250);
@@ -805,12 +802,12 @@ impl MediaWidget {
     /// - others (CreativeWork, Version, MediaSource, …) → `describe_image`
     ///
     /// Surfaced states (never silent per repo `.rules`):
-    /// - `INVOKER_NOT_WIRED_MSG` when `shared_tool_invoker()` returns `None`.
+    /// - `hkask_tool_invoker::NOT_WIRED_MESSAGE` when `shared_tool_invoker()` returns `None`.
     /// - The tool's own error string when dispatch fails.
     fn on_explain_click(&mut self, cx: &mut Context<Self>) {
         let invoker = match shared_tool_invoker() {
             None => {
-                self.explain_error = Some(INVOKER_NOT_WIRED_MSG.to_string());
+                self.explain_error = Some(hkask_tool_invoker::NOT_WIRED_MESSAGE.to_string());
                 self.explain_result = None;
                 cx.notify();
                 return;
@@ -1979,7 +1976,10 @@ pub(crate) mod tests {
                 (widget.explain_error.clone(), widget.explain_result.clone())
             })
         });
-        assert_eq!(error.as_deref(), Some(INVOKER_NOT_WIRED_MSG));
+        assert_eq!(
+            error.as_deref(),
+            Some(hkask_tool_invoker::NOT_WIRED_MESSAGE)
+        );
         assert!(result.is_none(), "no result without an invoker");
     }
 
