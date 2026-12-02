@@ -99,12 +99,14 @@ pass only). Magic-constant axis: items fixed except P-007 (open).
 ## Verification record
 
 - `cargo check --workspace --tests`: exit 0 (after every phase).
-- `cargo test --workspace` (FULL): **not run** to completion — targeted
-  suites were run per phase instead (media 474, corpus 301, research
-  195+85, curator 75, inference 80, kata-kanban all targets, kanban-panel
-  42, scenarios-panel 10, hkask-mcp-server `--all-features` 52 — note
-  `bootstrap` integration test requires the `storage` feature; it fails to
-  compile without it, pre-existing).
+- `cargo test --workspace --no-fail-fast` (full run, 2026-12-02 after rebuild+restart):
+  363 test binaries, **15,993 passed, 4 failed**. The four failures are all
+  outside this audit's changes and are reproducible standalone:
+  - `crates/extensions_ui --lib :: extension_suggestions::test_suggestion_returns_after_failed_install` — upstream test, `outstanding_operations().len()` still 1 after `run_until_parked`; no relation to any kask crate; fails 4/4 repeat runs in this environment.
+  - `remote_server --test command :: test_remote_command_inherits_shell_environment` — fails because this machine's `sh` is a sandbox wrapper (`bash: no job control`, security violation on `shell-only-printenv`); environment-specific.
+  - `sandbox --lib :: tests::network_events_report_denied_hosts` — expects a denied-host network event; this VM does not produce it (sandbox semantics differ).
+  - `zed --bin zed-kask :: tests::test_action_namespaces` — the upstream-merged expected-namespace list still contains `bedrock`, `copilot`, `copilot_edit_predictions` (reintroduced by upstream merge d2a4fb6) although the fork removed those providers (D117 etc.); the kask panels' namespaces are all present and correct in the expected list.
+  None of the four touch code modified by this audit (the kask bins/panels/servers all pass; hkask-mcp-server `bootstrap` integration test still requires `--all-features` as before).
 - `cargo test --workspace -- --list` for the S-16 `#[ignore]` census: not run.
 - Clippy/rustfmt not run workspace-wide (pre-existing repo state unknown);
   edited files were kept rustfmt-clean.
