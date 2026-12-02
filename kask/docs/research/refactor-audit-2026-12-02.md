@@ -109,6 +109,15 @@ pass only). Magic-constant axis: items fixed except P-007 (open).
 - Clippy/rustfmt not run workspace-wide (pre-existing repo state unknown);
   edited files were kept rustfmt-clean.
 
+## Post-rebuild verification (2026-12-02, after operator rebuild+restart)
+
+- `.zed-kask-build-info`: `commit=480ace3`, `built_at_utc=2026-12-02T10:38:05Z`, profile `release-fast`; all 11 `hkask-mcp-*` binaries and `zed-kask` share that mtime.
+- `HEAD == origin/main == 480ace3`; the working tree was clean at rebuild time.
+- Running instances (zed-kask PID 437548; MCP children started 02:38:35) are the rebuilt artifacts.
+- Fresh checks against the rebuilt tree: `cargo check --workspace --tests` exit 0; targeted suites re-run green (hkask-ipc-wire 11, hkask-types 96+1, hkask-mcp-corpus 303, hkask-mcp-media 636, hkask-mcp-kata-kanban 97, hkask-inference 80).
+- Live probe: `hkask-mcp-nostr-relay` over stdio answered `initialize` and `tools/list` (relay/query/log tools, correct schemas). The relay binds its loopback listener through the shared `hkask_mcp_server::loopback` path introduced by this audit.
+- Full `cargo test --workspace` was started after the rebuild; result recorded in the session log. Rendered-UI behaviour of the panel refactor is verified only by compile + unit tests — no interactive GPUI pass was run.
+
 ## Limitations
 
 - Audit began on a dirty tree (another session's in-flight edits); those
