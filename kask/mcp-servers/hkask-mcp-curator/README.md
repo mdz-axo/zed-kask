@@ -4,7 +4,7 @@ MCP server exposing Regulation history, memory search and per-store liveness (`c
 
 **Version:** v0.42.0 | **Crate:** `hkask-mcp-curator`
 
-## Tools (17)
+## Tools (18)
 
 | Tool | Description |
 | --- | --- |
@@ -16,7 +16,8 @@ MCP server exposing Regulation history, memory search and per-store liveness (`c
 | `curator_algedonic_log` | Read the newest algedonic events in a time window (at most 500; `limit_reached`). |
 | `reg_query` | Query chronological Regulation records across all namespaces, optionally filtering an exact/dot-descendant namespace prefix before limiting (`limit_reached`). |
 | `curator_report_skill_use_issue` | Record a failed or unexpected skill/tool execution with granular `failure_type` and controlled `failure_origin` ownership. |
-| `curator_list_skill_use_issues` | List stored skill-use issue reports, newest first; filter by `skill`, `since`, `failure_origin`. Read-only; private rows excluded with the count surfaced. |
+| `curator_list_skill_use_issues` | List stored skill-use issue reports, newest first; filter by `skill`, `since`, `failure_origin`, `status`. Read-only; private rows excluded with the count surfaced. |
+| `curator_resolve_skill_use_issue` | Close a skill-use incident: records `resolution` (`fixed`/`not_a_defect`/`wont_fix`/`superseded` + what fixed it) on the incident h_mem. |
 | `memory_insert` | Insert an evidence-cited semantic memory; returns its id. |
 | `memory_update` | Bayesian-combine a new confidence into a memory, optionally replacing its value. |
 | `memory_resolve_contradiction` | Resolve contradictory memories by forgetting one or setting its confidence. |

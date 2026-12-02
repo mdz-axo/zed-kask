@@ -25,6 +25,7 @@ pub const CURATOR_TOOL_NAMES: &[&str] = &[
     "curator_memory_recall",
     "curator_ping",
     "curator_report_skill_use_issue",
+    "curator_resolve_skill_use_issue",
     "curator_semantic_search",
     "memory_insert",
     "memory_resolve_contradiction",

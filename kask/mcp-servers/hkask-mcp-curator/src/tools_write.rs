@@ -398,6 +398,103 @@ impl CuratorServer {
         .await
     }
 
+    /// Close a skill-use incident: record what resolved it. The resolution is
+    /// written into the incident h_mem's value — outcome, resolved_by,
+    /// resolved_at, optional note — via the same row-replacement path as
+    /// `memory_update`, so the returned h_mem_id is a NEW id (the old one
+    /// does not survive), confidence is preserved, the embedded passage is
+    /// recomputed including the resolution, and `observed_at` resets to now.
+    /// The entity (`skill_use_issue:<skill>`) and attribute are unchanged,
+    /// so log listings still find the incident. Refuses rows that are not
+    /// `skill_use_issue:*` incidents and refuses to overwrite an existing
+    /// resolution — resolution is recorded once, never revised in place
+    /// (record a successor incident instead).
+    #[tool(
+        description = "Record the resolution of a skill-use incident: outcome (fixed | not_a_defect | wont_fix | superseded), resolved_by (commit, card id, path), optional note. The incident row is replaced (memory_update semantics): the returned h_mem_id is new, confidence is preserved, the embedded passage is recomputed, observed_at resets. Refuses non-incident rows and re-resolution of an already-resolved incident."
+    )]
+    pub async fn curator_resolve_skill_use_issue(
+        &self,
+        Parameters(req): Parameters<ResolveSkillUseIssueRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "curator_resolve_skill_use_issue", async {
+            require_text("resolved_by", &req.resolved_by)?;
+            if let Some(note) = req.note.as_deref() {
+                require_text("note", note)?;
+            }
+            let (source_memory, h_mem_id, existing_h_mem) = fetch_existing_h_mem_routed(
+                &self.db,
+                "h_mem_id",
+                &req.h_mem_id,
+                format!("h_mem '{}' not found", req.h_mem_id),
+                "Failed to fetch h_mem for resolution",
+            )?;
+            if !existing_h_mem.entity.starts_with("skill_use_issue:") {
+                return Err(McpToolError::invalid_argument(format!(
+                    "h_mem '{}' is not a skill-use incident (entity '{}' does not start with 'skill_use_issue:')",
+                    req.h_mem_id, existing_h_mem.entity
+                )));
+            }
+            if existing_h_mem.value.get("resolution").is_some() {
+                return Err(McpToolError::failed_precondition(format!(
+                    "incident '{}' is already resolved; resolution is recorded once — file a successor incident if the situation changed",
+                    req.h_mem_id
+                )));
+            }
+            let mut value = existing_h_mem.value.clone();
+            let resolved_at = chrono::Utc::now().to_rfc3339();
+            let mut resolution = json!({
+                "outcome": req.outcome.as_str(),
+                "resolved_by": req.resolved_by,
+                "resolved_at": resolved_at,
+            });
+            if let Some(note) = req.note {
+                resolution["note"] = json!(note);
+            }
+            value["resolution"] = resolution.clone();
+
+            let effective_provenance = join_provenance(
+                hkask_mcp_server::current_call_provenance(),
+                existing_h_mem.inference_provenance,
+            );
+            let target_memory = self.db.write_memory_for_provenance(effective_provenance)?;
+            let written_id = if effective_provenance == existing_h_mem.inference_provenance
+                && Arc::ptr_eq(&source_memory, &target_memory)
+            {
+                let write = source_memory
+                    .prepare_semantic_revision(
+                        &h_mem_id,
+                        value,
+                        existing_h_mem.confidence,
+                    )
+                    .map_err(|e| map_memory_store_error(e, "Failed to prepare incident resolution"))?;
+                publish_semantic_write(self.inference_port.as_ref(), write).await?
+            } else {
+                publish_provenance_upgraded_revision(
+                    self.inference_port.as_ref(),
+                    &source_memory,
+                    &target_memory,
+                    &h_mem_id,
+                    &existing_h_mem,
+                    value,
+                    existing_h_mem.confidence,
+                    effective_provenance,
+                )
+                .await?
+            };
+
+            RegulationSpan::Curation.emit("skill_use_issue_resolved");
+
+            Ok(json!({
+                "resolved": true,
+                "h_mem_id": written_id.to_string(),
+                "entity": existing_h_mem.entity,
+                "resolution": resolution,
+                "guidance": "The incident is closed. curator_list_skill_use_issues with status=open no longer returns it; status=resolved does."
+            }))
+        })
+        .await
+    }
+
     /// Resolve a contradiction between two or more memories.
     ///
     /// This is the therapy process tool — it resolves cognitive dissonance

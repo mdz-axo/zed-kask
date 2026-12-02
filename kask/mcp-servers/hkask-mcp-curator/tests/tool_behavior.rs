@@ -5924,6 +5924,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: None,
             limit: None,
+            status: None,
         }
     );
     assert_eq!(
@@ -5948,6 +5949,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: None,
             limit: None,
+            status: None,
         }
     );
     assert_eq!(out["total"], serde_json::json!(2), "skill filter: {out}");
@@ -5969,6 +5971,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: Some(SkillUseFailureOrigin::ToolImplementation),
             since: None,
             limit: None,
+            status: None,
         }
     );
     assert_eq!(out["total"], serde_json::json!(2), "origin filter: {out}");
@@ -5990,6 +5993,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: None,
             limit: Some(1),
+            status: None,
         }
     );
     assert_eq!(out["returned"], serde_json::json!(1));
@@ -6005,6 +6009,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: Some("2999-01-01".to_string()),
             limit: None,
+            status: None,
         }
     );
     assert_eq!(out["total"], serde_json::json!(0), "future since: {out}");
@@ -6016,6 +6021,7 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: None,
             limit: None,
+            status: None,
         }))
         .await
         .expect_err("an invalid skill filter must be rejected");
@@ -6029,11 +6035,133 @@ async fn list_skill_use_issues_filters_orders_and_excludes_private() {
             failure_origin: None,
             since: Some("last tuesday".to_string()),
             limit: None,
+            status: None,
         }))
         .await
         .expect_err("an unparseable since must be rejected");
     assert!(
         matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
         "since must be invalid_argument — got: {error:?}",
+    );
+}
+
+/// `curator_resolve_skill_use_issue` closes an incident in place: the
+/// incident h_mem gains a `resolution` block, the list tool's `status`
+/// filter sees it, re-resolution is refused, and non-incident rows are
+/// refused too.
+#[tokio::test]
+async fn resolve_skill_use_issue_records_resolution_and_refuses_redo() {
+    let (server, memory) = make_server_with_embeddings();
+
+    let report = invoke_tool!(
+        server,
+        curator_report_skill_use_issue,
+        ReportSkillUseIssueRequest {
+            skill_name: "prompt-enhance".to_string(),
+            tool_name: "lisp_eval".to_string(),
+            step_ordinal: 2,
+            error: "gate form did not parse".to_string(),
+            tool_input: None,
+            failure_type: None,
+            failure_origin: SkillUseFailureOrigin::AgentExecution,
+        }
+    );
+    let incident_id = report["h_mem_id"].as_str().expect("h_mem_id").to_string();
+
+    // Resolving a non-incident h_mem is refused.
+    let non_incident = seed_h_mem(
+        &memory,
+        "zed-kask-note",
+        "note",
+        "not an incident".to_string(),
+    );
+    let error = server
+        .curator_resolve_skill_use_issue(Parameters(ResolveSkillUseIssueRequest {
+            h_mem_id: non_incident,
+            outcome: IssueResolutionOutcome::Fixed,
+            resolved_by: "commit deadbeef".to_string(),
+            note: None,
+        }))
+        .await
+        .expect_err("a non-incident h_mem must be refused");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "non-incident must be invalid_argument — got: {error:?}",
+    );
+
+    // Resolve the real incident.
+    let resolved = invoke_tool!(
+        server,
+        curator_resolve_skill_use_issue,
+        ResolveSkillUseIssueRequest {
+            h_mem_id: incident_id.clone(),
+            outcome: IssueResolutionOutcome::Fixed,
+            resolved_by: "commit deadbeef".to_string(),
+            note: Some("gate form verified via check-skill-lisp-forms --eval".to_string()),
+        }
+    );
+    assert_eq!(resolved["resolved"], serde_json::json!(true), "{resolved}");
+    assert_eq!(
+        resolved["resolution"]["outcome"],
+        serde_json::json!("fixed"),
+        "{resolved}"
+    );
+
+    // The list tool now shows it under status=resolved, not status=open.
+    let resolved_list = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: Some("prompt-enhance".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Resolved),
+        }
+    );
+    assert_eq!(
+        resolved_list["total"],
+        serde_json::json!(1),
+        "{resolved_list}"
+    );
+    assert_eq!(
+        resolved_list["issues"][0]["value"]["resolution"]["resolved_by"],
+        serde_json::json!("commit deadbeef"),
+        "{resolved_list}"
+    );
+    let open_list = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: Some("prompt-enhance".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Open),
+        }
+    );
+    assert_eq!(open_list["total"], serde_json::json!(0), "{open_list}");
+
+    // Re-resolution is refused (on the replacement row the resolve produced).
+    let replacement_id = resolved["h_mem_id"]
+        .as_str()
+        .expect("replacement h_mem_id")
+        .to_string();
+    assert_ne!(
+        replacement_id, incident_id,
+        "resolution replaces the row, like memory_update"
+    );
+    let error = server
+        .curator_resolve_skill_use_issue(Parameters(ResolveSkillUseIssueRequest {
+            h_mem_id: replacement_id,
+            outcome: IssueResolutionOutcome::WontFix,
+            resolved_by: "later change of heart".to_string(),
+            note: None,
+        }))
+        .await
+        .expect_err("re-resolving must be refused");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::FailedPrecondition),
+        "re-resolution must be failed_precondition — got: {error:?}",
     );
 }

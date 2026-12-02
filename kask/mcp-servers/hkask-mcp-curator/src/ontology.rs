@@ -69,7 +69,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "memory_resolve_contradiction"
         | "curator_memory_prune"
         | "curator_memory_dedup"
-        | "curator_memory_backfill_embeddings" => Some(STEP_EXECUTION),
+        | "curator_memory_backfill_embeddings"
+        | "curator_resolve_skill_use_issue" => Some(STEP_EXECUTION),
         // The liveness check verifies the server's readiness — the
         // stores are attached and responsive.
         "curator_ping" => Some(STEP_VERIFICATION),
@@ -89,7 +90,8 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "curator_memory_prune"
         | "curator_memory_dedup"
         | "curator_memory_backfill_embeddings"
-        | "curator_report_skill_use_issue" => Some(DATASET),
+        | "curator_report_skill_use_issue"
+        | "curator_resolve_skill_use_issue" => Some(DATASET),
         "curator_list_skill_use_issues"
         | "curator_memory_extract"
         | "curator_citation_staleness_sweep"

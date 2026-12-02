@@ -199,6 +199,62 @@ pub struct ReportSkillUseIssueRequest {
     pub failure_origin: SkillUseFailureOrigin,
 }
 
+/// Closed vocabulary for how a skill-use incident was resolved.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueResolutionOutcome {
+    /// The reported defect was fixed (skill, tool, or docs).
+    Fixed,
+    /// Investigation showed the system behaved as designed / the report was wrong.
+    NotADefect,
+    /// Acknowledged and deliberately left unfixed.
+    WontFix,
+    /// Displaced by a later incident or a superseding change.
+    Superseded,
+}
+
+impl IssueResolutionOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::NotADefect => "not_a_defect",
+            Self::WontFix => "wont_fix",
+            Self::Superseded => "superseded",
+        }
+    }
+}
+
+/// Close a skill-use incident: record what resolved it. The resolution is
+/// written into the incident h_mem's value — the incident keeps its identity;
+/// confidence is not adjusted and the row stays in the same bundle for the
+/// incident log.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveSkillUseIssueRequest {
+    /// The h_mem ID of the incident report (as returned by
+    /// `curator_report_skill_use_issue` / `curator_list_skill_use_issues`).
+    pub h_mem_id: String,
+    /// How the incident was resolved.
+    pub outcome: IssueResolutionOutcome,
+    /// What resolved it — a commit sha, a card id, or a path a reviewer can
+    /// audit. Free text, never blank.
+    pub resolved_by: String,
+    /// Optional note for the reviewer.
+    pub note: Option<String>,
+}
+
+/// Resolution-state filter for listing the incident log.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueListStatus {
+    /// Rows carrying no `resolution` block (the default review queue).
+    Open,
+    /// Rows carrying a `resolution` block.
+    Resolved,
+    /// No filter.
+    All,
+}
+
 /// List the stored skill-use issue reports — the read half of the
 /// `skill_use_issue:<skill>` incident log, newest first. Untrusted-store
 /// read: rows are filtered by the caller's provenance before they are
@@ -216,6 +272,9 @@ pub struct ListSkillUseIssuesRequest {
     pub since: Option<String>,
     /// Maximum rows to return (default 50, max 200).
     pub limit: Option<u32>,
+    /// Filter by resolution state: `open` (no resolution recorded),
+    /// `resolved`, or `all` (default).
+    pub status: Option<IssueListStatus>,
 }
 
 #[cfg(test)]

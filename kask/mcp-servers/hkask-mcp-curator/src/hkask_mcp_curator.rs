@@ -1417,7 +1417,7 @@ impl CuratorServer {
     /// not touch decay clocks, and rows the call's provenance does not
     /// admit are excluded with the count surfaced as `excluded_private_rows`.
     #[tool(
-        description = "List skill-use issue reports (the skill_use_issue incident log), newest first. Filters: skill (exact manifest ID), since (RFC 3339 or YYYY-MM-DD), failure_origin (closed vocabulary); limit defaults to 50, max 200. Returns each report with its h_mem_id, entity, confidence, provenance and the stored error text. Read-only; private-marked rows are excluded from public calls and the exclusion count is surfaced."
+        description = "List skill-use issue reports (the skill_use_issue incident log), newest first. Filters: skill (exact manifest ID), since (RFC 3339 or YYYY-MM-DD), failure_origin (closed vocabulary), status (open|resolved|all, default all); limit defaults to 50, max 200. Returns each report with its h_mem_id, entity, confidence, provenance, resolution (when recorded) and the stored error text. Read-only; private rows excluded from public calls with the exclusion count surfaced."
     )]
     pub async fn curator_list_skill_use_issues(
         &self,
@@ -1461,6 +1461,13 @@ impl CuratorServer {
                     row.value.get("failure_origin").and_then(|v| v.as_str()) == Some(want)
                 });
             }
+            match req.status.unwrap_or(IssueListStatus::All) {
+                IssueListStatus::Open => rows.retain(|row| row.value.get("resolution").is_none()),
+                IssueListStatus::Resolved => {
+                    rows.retain(|row| row.value.get("resolution").is_some())
+                }
+                IssueListStatus::All => {}
+            }
             rows.sort_by(|a, b| {
                 b.observed_at
                     .cmp(&a.observed_at)
@@ -1491,6 +1498,14 @@ impl CuratorServer {
             }
             if let Some(since) = req.since {
                 result["since"] = json!(since);
+            }
+            if let Some(status) = req.status {
+                let label = match status {
+                    IssueListStatus::Open => "open",
+                    IssueListStatus::Resolved => "resolved",
+                    IssueListStatus::All => "all",
+                };
+                result["status"] = json!(label);
             }
             if excluded_private > 0 {
                 result["excluded_private_rows"] = json!(excluded_private);
@@ -2091,8 +2106,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         CuratorServer::tool_router(),
         "tool_router",
-        17,
-        tool_surface_is_exactly_17_registered_tools,
+        18,
+        tool_surface_is_exactly_18_registered_tools,
     );
 
     /// mcp-tool-review CU-02 pin: every registered tool's live input schema
@@ -2120,7 +2135,7 @@ mod tool_surface_tests {
     #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
         let tools = CuratorServer::tool_router().list_all();
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 18);
         hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 
