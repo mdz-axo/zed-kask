@@ -17,6 +17,7 @@ fs.workspace = true
 fuzzy.workspace = true
 gpui.workspace = true
 hkask-steer-core.workspace = true
+log.workspace = true
 picker.workspace = true
 project.workspace = true
 ui.workspace = true

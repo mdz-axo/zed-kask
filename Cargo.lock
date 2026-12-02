@@ -8402,6 +8402,7 @@ dependencies = [
  "fuzzy",
  "gpui",
  "hkask-steer-core",
+ "log",
  "picker",
  "project",
  "ui",

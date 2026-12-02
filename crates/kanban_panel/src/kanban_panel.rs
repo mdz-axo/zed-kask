@@ -27,14 +27,14 @@ use std::collections::HashSet;
 use anyhow::Result;
 use editor::Editor;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString, Task,
-    WeakEntity, Window, actions,
+    App, Context, Entity, EventEmitter, FocusHandle, Render, SharedString, Task, WeakEntity,
+    Window, actions,
 };
 use gpui_util::ResultExt;
 use hkask_ipc_wire::kanban_wire::{KANBAN_BOARD_NAME_MAX_CHARS, KANBAN_SERVER_NAME};
 use hkask_kanban_widget::block::{KanbanBlockBody, TaskActivityBody, TaskBody};
 use hkask_kanban_widget::view::KanbanWidget;
-use hkask_steer::{SteerContext, SteerSurface};
+use hkask_steer::{SteerContext, SteerPanel, SteerSurface};
 use hkask_tool_invoker::shared_tool_invoker;
 use hkask_types::BlockProvenance;
 use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
@@ -44,11 +44,7 @@ use ui::{
     Button, CommonAnimationExt, ContextMenu, IconButton, IconName, IconSize, PopoverMenu,
     PopoverMenuHandle, Tooltip, prelude::*,
 };
-use workspace::{
-    Workspace,
-    item::{Item, ItemEvent, SerializableItem},
-    register_serializable_item,
-};
+use workspace::{Workspace, item::ItemEvent, register_serializable_item};
 
 // Steer mode: a cross-domain ConversationView framed around kanban
 // coordination. The curator can combine kanban operations with company,
@@ -711,16 +707,7 @@ impl KanbanPanel {
         let fs = workspace.app_state().fs.clone();
         cx.new(|cx| {
             let panel_handle: gpui::WeakEntity<KanbanPanel> = cx.weak_entity();
-            let thread_picker = cx.new(|cx| {
-                hkask_steer::ThreadPicker::new(
-                    std::rc::Rc::new(move |session_id, window, cx: &mut gpui::App| {
-                        panel_handle
-                            .update(cx, |panel, cx| panel.open_thread(session_id, window, cx))
-                            .log_err();
-                    }),
-                    cx,
-                )
-            });
+            let thread_picker = hkask_steer::steering_thread_picker(&panel_handle, cx);
             let mut this = Self {
                 focus_handle: cx.focus_handle(),
                 selected_board_id: None,
@@ -1069,53 +1056,6 @@ impl KanbanPanel {
 
     // ── Steer mode ─────────────────────────────────────────────────────────
 
-    /// Lazily construct the cross-domain ConversationView for Steer mode. The
-    /// curator can create tasks, spawn subagents, move tasks, and compose work
-    /// with any other domain tools the analysis requires.
-    fn ensure_steer_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.project.clone() else {
-            return;
-        };
-        let Some(fs) = self.fs.clone() else {
-            return;
-        };
-        let Some(workspace) = self.workspace_handle.clone() else {
-            return;
-        };
-
-        hkask_steer::ensure_steer(
-            &mut self.steer,
-            SteerContext {
-                system_prompt: steer_system_prompt(
-                    self.board_name.as_deref(),
-                    self.selected_board_id.as_deref(),
-                ),
-                fs,
-                project,
-                workspace,
-            },
-            hkask_kata_kanban::wire::TOOL_NAMES,
-            &["kanban_"],
-            window,
-            cx,
-        );
-    }
-
-    /// Resume a database thread in this panel's Steer surface, replacing the
-    /// live conversation. The board-scoped system prompt is rebuilt from the
-    /// current board selection, so the resumed thread steers against the
-    /// board the operator is looking at.
-    fn open_thread(
-        &mut self,
-        session_id: agent_client_protocol::v2::schema::SessionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.steer.stage_resume(session_id);
-        self.ensure_steer_conversation(window, cx);
-        cx.notify();
-    }
-
     fn select_board(&mut self, board_id: String, cx: &mut Context<Self>) {
         if self.selected_board_id.as_ref() == Some(&board_id) {
             return;
@@ -1131,7 +1071,7 @@ impl KanbanPanel {
         self.comments_fetched.clear();
         self.last_detail_open = None;
         // The Steer conversation bakes the active board id into its system
-        // prompt at construction (`ensure_steer_conversation` reads
+        // prompt at construction (`ensure_steer` reads
         // `selected_board_id` once). Switching boards while Steer is open would
         // leave the curator creating and moving tasks on the previously selected
         // board. Drop the conversation so the next Steer selection rebuilds with
@@ -1662,7 +1602,7 @@ impl Render for KanbanPanel {
         // Ensure the Steer conversation is built so the lower director pane
         // is always live alongside the board above.
         if self.steer.conversation().is_none() {
-            self.ensure_steer_conversation(window, cx);
+            self.ensure_steer(window, cx);
         }
 
         let upper_board = v_flex()
@@ -1712,81 +1652,52 @@ impl Render for KanbanPanel {
 
 impl EventEmitter<ItemEvent> for KanbanPanel {}
 
-impl Focusable for KanbanPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        // Stable handle created in the constructor — not delegated to a child
-        // entity, so the `.rules` deploy-and-focus trap does not apply. The
-        // `Toggle` handler focuses explicitly anyway.
-        self.focus_handle.clone()
+impl SteerPanel for KanbanPanel {
+    fn steer_surface_mut(&mut self) -> &mut SteerSurface {
+        &mut self.steer
+    }
+
+    /// Lazily construct the cross-domain ConversationView for Steer mode.
+    /// The curator can create tasks, spawn subagents, move tasks, and compose
+    /// work with any other domain tools the analysis requires. The
+    /// board-scoped system prompt is rebuilt from the current board selection,
+    /// so a resumed thread steers against the board the operator is looking at.
+    fn ensure_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        let Some(fs) = self.fs.clone() else {
+            return;
+        };
+        let Some(workspace) = self.workspace_handle.clone() else {
+            return;
+        };
+
+        hkask_steer::ensure_steer(
+            &mut self.steer,
+            SteerContext {
+                system_prompt: steer_system_prompt(
+                    self.board_name.as_deref(),
+                    self.selected_board_id.as_deref(),
+                ),
+                fs,
+                project,
+                workspace,
+            },
+            hkask_kata_kanban::wire::TOOL_NAMES,
+            &["kanban_"],
+            window,
+            cx,
+        );
     }
 }
 
-impl Item for KanbanPanel {
-    type Event = ItemEvent;
-
-    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        panel_tab_title(self.board_name.as_deref())
-    }
-
-    fn telemetry_event_text(&self) -> Option<&'static str> {
-        Some("Kanban Panel Opened")
-    }
-
-    fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
-        Some(Icon::new(IconName::ListTodo).color(Color::Muted))
-    }
-
-    fn show_toolbar(&self) -> bool {
-        false
-    }
-
-    fn to_item_events(event: &Self::Event, function: &mut dyn FnMut(ItemEvent)) {
-        function(*event)
-    }
-}
-
-impl SerializableItem for KanbanPanel {
-    fn serialized_item_kind() -> &'static str {
-        "KanbanPanel"
-    }
-
-    fn cleanup(
-        _workspace_id: workspace::WorkspaceId,
-        _alive_items: Vec<workspace::ItemId>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Task<Result<()>> {
-        Task::ready(Ok(()))
-    }
-
-    fn deserialize(
-        _project: Entity<project::Project>,
-        workspace: WeakEntity<Workspace>,
-        _workspace_id: workspace::WorkspaceId,
-        _item_id: workspace::ItemId,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<Entity<Self>>> {
-        cx.spawn(async move |cx| {
-            workspace.update_in(cx, |workspace, window, cx| {
-                KanbanPanel::new(workspace, window, cx)
-            })
-        })
-    }
-
-    fn serialize(
-        &mut self,
-        _workspace: &mut Workspace,
-        _item_id: workspace::ItemId,
-        _closing: bool,
-        _cx: &mut Context<Self>,
-    ) -> Option<Task<Result<()>>> {
-        None
-    }
-
-    fn should_serialize(&self, _event: &Self::Event) -> bool {
-        false
-    }
+hkask_steer::center_pane_panel_impls! {
+    panel = KanbanPanel,
+    serialized_kind = "KanbanPanel",
+    tab_title = |this: &KanbanPanel| panel_tab_title(this.board_name.as_deref()),
+    tab_icon = Icon::new(IconName::ListTodo).color(Color::Muted),
+    telemetry = Some("Kanban Panel Opened"),
 }
 
 #[cfg(test)]

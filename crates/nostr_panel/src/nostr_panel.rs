@@ -30,17 +30,12 @@ pub(crate) mod nostr_zap_view;
 pub mod nostr_viewer;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Task, WeakEntity,
-    Window, actions,
+    App, Context, Entity, EventEmitter, FocusHandle, SharedString, WeakEntity, Window, actions,
 };
 use hkask_ipc_wire::nostr_wire::{BLOSSOM_TOOL_NAMES, CLIENT_TOOL_NAMES, RELAY_TOOL_NAMES};
+use hkask_steer::SteerPanel;
 use ui::{Icon, IconName, prelude::*};
-use util::ResultExt as _;
-use workspace::{
-    Workspace,
-    item::{Item, ItemEvent, SerializableItem},
-    register_serializable_item,
-};
+use workspace::{Workspace, item::ItemEvent, register_serializable_item};
 
 pub use nostr_viewer::NostrViewer;
 
@@ -115,16 +110,7 @@ impl NostrPanel {
         let fs = workspace.app_state().fs.clone();
         cx.new(|cx| {
             let panel_handle: gpui::WeakEntity<NostrPanel> = cx.weak_entity();
-            let thread_picker = cx.new(|cx| {
-                hkask_steer::ThreadPicker::new(
-                    std::rc::Rc::new(move |session_id, window, cx: &mut gpui::App| {
-                        panel_handle
-                            .update(cx, |panel, cx| panel.open_thread(session_id, window, cx))
-                            .log_err();
-                    }),
-                    cx,
-                )
-            });
+            let thread_picker = hkask_steer::steering_thread_picker(&panel_handle, cx);
             let viewer = cx.new(|_| NostrViewer::new());
             let viewer_steer_subscription = cx.subscribe_in(
                 &viewer,
@@ -150,25 +136,20 @@ impl NostrPanel {
         })
     }
 
-    /// Resume a database thread in this panel's Steer surface, replacing the
-    /// live conversation. The viewer's observation is dropped so the next
-    /// render re-wires it against the resumed conversation's thread.
-    fn open_thread(
-        &mut self,
-        session_id: agent_client_protocol::v2::schema::SessionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.steer.stage_resume(session_id);
-        self.thread_observation = None;
-        self.ensure_steer(window, cx);
-        cx.notify();
-    }
-
     /// Open and focus the public note compose drawer (`nostr_panel::Compose`).
     fn open_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.viewer
             .update(cx, |viewer, cx| viewer.open_compose(window, cx));
+    }
+}
+
+impl SteerPanel for NostrPanel {
+    fn steer_surface_mut(&mut self) -> &mut hkask_steer::SteerSurface {
+        &mut self.steer
+    }
+
+    fn clear_thread_observation(&mut self) {
+        self.thread_observation = None;
     }
 
     /// Lazily construct the Steer conversation. The prompt's tool names are
@@ -313,79 +294,18 @@ impl gpui::Render for NostrPanel {
 
 impl EventEmitter<ItemEvent> for NostrPanel {}
 
-impl Focusable for NostrPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl Item for NostrPanel {
-    type Event = ItemEvent;
-
-    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        "Nostr".into()
-    }
-
-    fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
-        Some(Icon::new(IconName::Public).color(Color::Muted))
-    }
-
-    fn show_toolbar(&self) -> bool {
-        false
-    }
-
-    fn to_item_events(event: &Self::Event, function: &mut dyn FnMut(ItemEvent)) {
-        function(*event)
-    }
-}
-
-impl SerializableItem for NostrPanel {
-    fn serialized_item_kind() -> &'static str {
-        "NostrPanel"
-    }
-
-    fn cleanup(
-        _workspace_id: workspace::WorkspaceId,
-        _alive_items: Vec<workspace::ItemId>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Task<anyhow::Result<()>> {
-        Task::ready(Ok(()))
-    }
-
-    fn serialize(
-        &mut self,
-        _workspace: &mut Workspace,
-        _item_id: workspace::ItemId,
-        _closing: bool,
-        _cx: &mut Context<Self>,
-    ) -> Option<Task<anyhow::Result<()>>> {
-        None
-    }
-
-    fn should_serialize(&self, _event: &Self::Event) -> bool {
-        false
-    }
-
-    fn deserialize(
-        _project: Entity<project::Project>,
-        workspace: WeakEntity<Workspace>,
-        _workspace_id: workspace::WorkspaceId,
-        _item_id: workspace::ItemId,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<Entity<Self>>> {
-        cx.spawn(async move |cx| {
-            workspace.update_in(cx, |workspace, window, cx| {
-                NostrPanel::new(workspace, window, cx)
-            })
-        })
-    }
+hkask_steer::center_pane_panel_impls! {
+    panel = NostrPanel,
+    serialized_kind = "NostrPanel",
+    tab_title = |_this: &NostrPanel| -> gpui::SharedString { "Nostr".into() },
+    tab_icon = Icon::new(IconName::Public).color(Color::Muted),
+    telemetry = None,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use workspace::item::SerializableItem;
 
     /// The serializable-item registration is what restores the panel after
     /// a workspace reload. Deleting it fails here.

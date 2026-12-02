@@ -35,8 +35,10 @@ use gpui::{
 use project::Project;
 use workspace::Workspace;
 
+pub mod center_panel;
 pub mod thread_picker;
 pub mod vertical_split;
+pub use center_panel::{SteerPanel, steering_thread_picker};
 pub use thread_picker::ThreadPicker;
 pub use vertical_split::{VerticalSplitState, render_vertical_split};
 

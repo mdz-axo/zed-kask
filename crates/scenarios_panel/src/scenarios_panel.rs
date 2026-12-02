@@ -19,16 +19,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString,
-    Task, WeakEntity, Window, actions,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Render, SharedString, Task,
+    WeakEntity, Window, actions,
 };
-use gpui_util::ResultExt;
 use hkask_graph_widget::block::EvidenceKind;
 use hkask_graph_widget::{EvidenceCommitItem, GraphWidget};
 use hkask_ipc_wire::kanban_wire::KANBAN_SERVER_NAME;
-use hkask_steer::{SteerContext, SteerSurface};
+use hkask_steer::{SteerContext, SteerPanel, SteerSurface};
 use hkask_tool_invoker::shared_tool_invoker;
 use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
 use picker::{Picker, popover_menu::PickerPopoverMenu};
@@ -37,11 +35,7 @@ use ui::{
     ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip,
     prelude::*,
 };
-use workspace::{
-    Workspace,
-    item::{Item, ItemEvent, SerializableItem},
-    register_serializable_item,
-};
+use workspace::{Workspace, item::ItemEvent, register_serializable_item};
 
 mod forms;
 mod kanban_view;
@@ -229,16 +223,7 @@ impl ScenariosPanel {
 
         cx.new(|cx| {
             let panel_handle: WeakEntity<ScenariosPanel> = cx.weak_entity();
-            let thread_picker = cx.new(|cx| {
-                hkask_steer::ThreadPicker::new(
-                    Rc::new(move |session_id, window, cx: &mut App| {
-                        panel_handle
-                            .update(cx, |panel, cx| panel.open_thread(session_id, window, cx))
-                            .log_err();
-                    }),
-                    cx,
-                )
-            });
+            let thread_picker = hkask_steer::steering_thread_picker(&panel_handle, cx);
             let refresh_task = cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(REFRESH_INTERVAL).await;
@@ -289,48 +274,9 @@ impl ScenariosPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ensure_steer_conversation(window, cx);
+        self.ensure_steer(window, cx);
         self.steer.insert_prompt(prompt, window, cx);
         cx.notify();
-    }
-
-    fn open_thread(
-        &mut self,
-        session_id: agent_client_protocol::v2::schema::SessionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.steer.stage_resume(session_id);
-        self.ensure_steer_conversation(window, cx);
-        cx.notify();
-    }
-
-    fn ensure_steer_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(project), Some(fs), Some(workspace)) = (
-            self.project.clone(),
-            self.fs.clone(),
-            self.workspace_handle.clone(),
-        ) else {
-            return;
-        };
-        let fq = self
-            .detail
-            .as_ref()
-            .and_then(|d| d.framing_document.as_ref())
-            .map(|f| f.focal_question.as_str());
-        hkask_steer::ensure_steer(
-            &mut self.steer,
-            SteerContext {
-                system_prompt: steer_system_prompt(self.selected_project_id.as_deref(), fq),
-                fs,
-                project,
-                workspace,
-            },
-            hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
-            &["scenario_", "forecast_", "market_", "mcda_"],
-            window,
-            cx,
-        );
     }
 
     fn select_project(&mut self, project_id: String, cx: &mut Context<Self>) {
@@ -2273,16 +2219,49 @@ impl ScenariosPanel {
 
 impl EventEmitter<ItemEvent> for ScenariosPanel {}
 
-impl Focusable for ScenariosPanel {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
+impl SteerPanel for ScenariosPanel {
+    fn steer_surface_mut(&mut self) -> &mut SteerSurface {
+        &mut self.steer
+    }
+
+    /// Lazily construct the cross-domain ConversationView for Steer mode.
+    /// The curator can create scenario projects, declare events, and compare
+    /// forecasts with any other domain tools the analysis requires. The
+    /// project-scoped system prompt is rebuilt from the current selection,
+    /// so a resumed thread steers against the project on screen.
+    fn ensure_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(project), Some(fs), Some(workspace)) = (
+            self.project.clone(),
+            self.fs.clone(),
+            self.workspace_handle.clone(),
+        ) else {
+            return;
+        };
+        let fq = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.framing_document.as_ref())
+            .map(|f| f.focal_question.as_str());
+        hkask_steer::ensure_steer(
+            &mut self.steer,
+            SteerContext {
+                system_prompt: steer_system_prompt(self.selected_project_id.as_deref(), fq),
+                fs,
+                project,
+                workspace,
+            },
+            hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
+            &["scenario_", "forecast_", "market_", "mcda_"],
+            window,
+            cx,
+        );
     }
 }
 
 impl Render for ScenariosPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.steer.conversation().is_none() {
-            self.ensure_steer_conversation(window, cx);
+            self.ensure_steer(window, cx);
         }
 
         let header = self.render_header(window, cx);
@@ -2406,80 +2385,21 @@ impl Render for ScenariosPanel {
     }
 }
 
-impl Item for ScenariosPanel {
-    type Event = ItemEvent;
-
-    fn tab_content_text(&self, _detail: usize, _cx: &App) -> SharedString {
-        match &self.selected_project_id {
-            Some(id) => format!("Scenarios: {id}").into(),
-            None => "Scenarios".into(),
-        }
-    }
-
-    fn telemetry_event_text(&self) -> Option<&'static str> {
-        Some("Scenarios Panel Opened")
-    }
-
-    fn tab_icon(&self, _window: &Window, _cx: &App) -> Option<Icon> {
-        Some(Icon::new(IconName::Sparkle).color(Color::Muted))
-    }
-
-    fn show_toolbar(&self) -> bool {
-        false
-    }
-
-    fn to_item_events(event: &Self::Event, function: &mut dyn FnMut(ItemEvent)) {
-        function(*event)
-    }
-}
-
-impl SerializableItem for ScenariosPanel {
-    fn serialized_item_kind() -> &'static str {
-        "ScenariosPanel"
-    }
-
-    fn cleanup(
-        _workspace_id: workspace::WorkspaceId,
-        _alive_items: Vec<workspace::ItemId>,
-        _window: &mut Window,
-        _cx: &mut App,
-    ) -> Task<Result<()>> {
-        Task::ready(Ok(()))
-    }
-
-    fn deserialize(
-        _project: Entity<project::Project>,
-        workspace: WeakEntity<Workspace>,
-        _workspace_id: workspace::WorkspaceId,
-        _item_id: workspace::ItemId,
-        _window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<Entity<Self>>> {
-        cx.spawn(async move |cx| {
-            workspace.update_in(cx, |workspace, window, cx| {
-                ScenariosPanel::new(workspace, window, cx)
-            })
-        })
-    }
-
-    fn serialize(
-        &mut self,
-        _workspace: &mut Workspace,
-        _item_id: workspace::ItemId,
-        _closing: bool,
-        _cx: &mut Context<Self>,
-    ) -> Option<Task<Result<()>>> {
-        None
-    }
-
-    fn should_serialize(&self, _event: &Self::Event) -> bool {
-        false
-    }
+hkask_steer::center_pane_panel_impls! {
+    panel = ScenariosPanel,
+    serialized_kind = "ScenariosPanel",
+    tab_title = |this: &ScenariosPanel| match &this.selected_project_id {
+        Some(id) => format!("Scenarios: {id}").into(),
+        None => "Scenarios".into(),
+    },
+    tab_icon = Icon::new(IconName::Sparkle).color(Color::Muted),
+    telemetry = Some("Scenarios Panel Opened"),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use workspace::item::SerializableItem;
 
     #[test]
     fn serializable_item_registration_is_pinned() {
