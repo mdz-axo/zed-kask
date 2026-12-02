@@ -59,6 +59,11 @@ pub struct TermResolution {
     /// Recorded authority for a derived concept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authority: Option<String>,
+    /// Constituents of the resolved derived concept, exactly as recorded in the
+    /// pinned registry (`hkask-bridge-ontology/src/derived.rs`). Present only
+    /// for derived rung resolutions; published senses leave this absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constituents: Option<Vec<String>>,
     /// Ruling path when resolution reaches the coarse core rung.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -90,6 +95,7 @@ impl TermResolution {
             concept: "5w1h_core".to_string(),
             identity: None,
             authority: None,
+            constituents: None,
             note: Some(note),
             definition: None,
             status: None,
@@ -152,6 +158,7 @@ struct Sense {
     sense: TermSense,
     identity: Option<String>,
     authority: Option<String>,
+    constituents: Option<Vec<String>>,
 }
 
 fn sense(tier: &str, namespace: &str, concept: &str) -> Sense {
@@ -166,6 +173,7 @@ fn sense(tier: &str, namespace: &str, concept: &str) -> Sense {
         },
         identity: None,
         authority: None,
+        constituents: None,
     }
 }
 
@@ -205,6 +213,7 @@ pub fn resolve_term(term: &str) -> TermResolution {
         found.sense.definition = Some(concept.definition.to_string());
         found.identity = Some(concept.identity.to_string());
         found.authority = Some(concept.authority.to_string());
+        found.constituents = Some(concept.constituents.iter().map(|c| c.to_string()).collect());
         senses.push(found);
     }
 
@@ -238,6 +247,7 @@ pub fn resolve_term(term: &str) -> TermResolution {
         concept: primary.sense.concept,
         identity: primary.identity,
         authority: primary.authority,
+        constituents: primary.constituents,
         note: None,
         definition: primary.sense.definition,
         status: primary.sense.status,
@@ -676,6 +686,22 @@ mod tests {
             canonical.concepts,
             ["sumo:Corporation", "sumo:Quantity", "5w1h_core"]
         );
+    }
+
+    #[test]
+    fn derived_resolution_carries_constituents_verbatim() {
+        let resolved = resolve_term("superforecasting");
+        assert_eq!(
+            resolved.constituents,
+            Some(vec![
+                "base rate".to_string(),
+                "fermi decomposition".to_string(),
+                "bayesian updating".to_string(),
+                "brier score".to_string(),
+            ])
+        );
+        let coarse = resolve_term("zephyr coefficient");
+        assert_eq!(coarse.constituents, None);
     }
 
     #[test]
