@@ -207,7 +207,7 @@ These maintain the platform itself — the skill system, the Curator role, this 
 | Skill | Purpose |
 |-------|---------|
 | `create-skill` | Author or translate a skill: ontology research, PDCA derivation, scaffold under the artifact contract, prescreen, validate |
-| `skill-maintenance` | Validate and audit existing skills, including the template-logic audit of `.j2` goals and callsites and the prescreen's body-side D/P labelling presence and label-vs-tool checks (P8.4); compare designs and file proposals for the algedonic review |
+| `skill-maintenance` | Validate and audit existing skills, including the template-goal audit of `.j2` goals and callsites and the prescreen's body-side D/P labelling presence and label-vs-tool checks (P8.4); compare designs and file proposals for the algedonic review |
 | `skill-discovery` | Route tasks to installed skills (fit-scored recommendations), detect capability gaps, evaluate candidates before installation |
 | `skill-bundler` | Merge peer-level skill outputs into one grounded unified report (per-skill summaries, cross-skill insights, explicit conflicts, one bounded correction) |
 | `self-improvement` | Unified self-induced update operator: nested PDCA + outer Improvement Kata across two pathways — Foundation Model (θ) and Scaffolding (Σ), including the GEPA prompt-evolution sub-loop |

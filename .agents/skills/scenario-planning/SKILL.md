@@ -326,6 +326,7 @@ Copyable `render_template` context blocks (field names and types from each templ
 - Probabilities outside [0,1], conditionals whose length is not
   2^parents, and cycles are rejected by the server — fix the input,
   never work around the rejection.
+- Scenarios are plausible narratives, not claims with a modality; quantified events are inductive/probable estimates — if any are exported as claims, `logic`'s LOG-1 applies to them; no scenario ever carries `certain`.
 - Withhold is honest: an unverified or low-confidence external prior is
   an unknown, not a base rate. Report withheld inputs as unknowns.
 - If any MCP tool call fails, call `curator_report_skill_use_issue`

@@ -109,3 +109,4 @@ Before this repair the gate took `weak_finer`, `testable`, `misalignment_count` 
 - Secondary aims must have clear rationale — avoid "nice to know" add-ons
 - The alignment check must be honest — flag misalignments, do not paper over them
 - If PICO comparison is "none," acknowledge the descriptive/pre-post design limitation rather than fabricating a comparator
+- H₁/H₀ are subjunctive/probabilistic (or declarative) claims, never `deductive`/`certain`; they are labeled via the `falsifiability-admit` delegation (LOG-1 in `logic`) — this skill mints no certainty of its own

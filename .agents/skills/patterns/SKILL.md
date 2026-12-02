@@ -72,6 +72,7 @@ and never upgrades analogy into proof.
 - `superforecasting` / `scenario-planning` — consumes the diagnosis as an outside view;
   never receives a probability from this skill.
 - `pragmatic-semantics` — required before a diagnosis is used to justify action on people.
+- `pragmatic-cybernetics` — control-loop structure (polarity, delay, gain, closure, fidelity) is diagnosed there; this skill refuses control-loop claims, and `pragmatic-cybernetics` refuses regime classification.
 - `onto-anchor` — every load-bearing term is promoted to the derived rung **in
   source** as of the operator ruling 2026-12-01 (`hkask-bridge-ontology`, receipt test
   `patterns_ruling_2026_12_01_resolves_above_core_with_authority`). The running MCP

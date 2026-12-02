@@ -1400,7 +1400,7 @@ fn skill_maintenance_goal_filter_extracts_the_goal_from_a_real_template_header()
             .expect("read the essentialist template");
     let goal = authored_jq_with_args(
         "skill-maintenance",
-        "skill-maintenance template-logic audit (formerly skill-logic-audit)",
+        "skill-maintenance template-goal audit (formerly template-logic audit, formerly skill-logic-audit)",
         &[],
         serde_json::Value::String(template),
     )

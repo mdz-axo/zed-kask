@@ -44,7 +44,7 @@ Fermi decomposition, outside-view comparability, and dragonfly-eye
 synthesis — each names its critique (`scenario_triage` cross-check,
 falsifiability delegation, the gate's steelman step, the operator). The forecast probability itself is P — calibrated
 judgment, scored only by Brier over resolved forecasts, never falsified by
-one outcome.
+one outcome. Forecast probabilities are inductive judgments: if they are exported as claims anywhere, `logic`'s LOG-1 labels them `inductive`/`probable` — never `deductive`, never `certain`.
 
 ## Initial and target condition
 

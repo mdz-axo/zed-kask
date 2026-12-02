@@ -194,7 +194,7 @@ Act:    Phase 5 — Converge     → Re-enter at the phase that owns the failure
 - Validating an existing skill — use `skill-maintenance` (this skill's Phase 4 delegates there anyway).
 - Matching tasks to installed skills — use `skill-discovery` (route); this skill's Phase 0 runs that route before creating anything.
 - Extending an existing skill that Phase 0 found covers the need — use `skill-maintenance`'s optimize loop.
-- Auditing template/manifest logic — use `skill-maintenance`'s template-logic audit (SKILL.md bodies go through its optimize loop).
+- Auditing template/manifest logic — use `skill-maintenance`'s template-goal audit (SKILL.md bodies go through its optimize loop).
 
 ## Instructions
 

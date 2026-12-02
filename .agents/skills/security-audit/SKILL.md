@@ -284,6 +284,7 @@ probes detect their planted fixtures).
   what was not covered.
 - Never cite a CWE identifier (no MITRE enumeration in the local corpus — any
   CWE citation is fabricated). Classify by OWASP LLM 2025 and ATLAS only.
+- A finding whose existence or exploitability the author contests may be routed to `logic` for argument checking (abductive mode); the inline falsifier plus re-verification stays the default, and the disputed claim is what goes, not the whole finding.
 - Every finding cites file:line with a verbatim evidence snippet and survives
   spot re-verification; uncited or uncorroborated observations are dropped,
   not recorded.
