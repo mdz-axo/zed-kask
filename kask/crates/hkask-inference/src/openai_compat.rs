@@ -156,6 +156,10 @@ pub struct InferenceProviderDescriptor {
 
 /// Canonical inference provider registry shared by `kask_bridge` and
 /// `hkask-inference` (eliminating `DIRECT_EMBEDDING_PROVIDERS` drift).
+/// Registry below holds the full API base (used by embeddings/rerank); the
+/// `InferenceConfig` defaults hold the provider origin and are pinned to
+/// this table by `registry_and_config_defaults_agree_on_provider_origins`
+/// (audit K-006).
 pub static INFERENCE_PROVIDERS: &[InferenceProviderDescriptor] = &[
     InferenceProviderDescriptor {
         id: "OpenRouter",

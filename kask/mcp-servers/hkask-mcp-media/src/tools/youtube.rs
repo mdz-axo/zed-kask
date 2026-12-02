@@ -12,11 +12,13 @@ use serde::Deserialize;
 const SERPAPI_SEARCH_URL: &str = "https://serpapi.com/search";
 const DEFAULT_MAX_RESULTS: usize = 20;
 const MAX_RESULTS: usize = 50;
+/// Timeout for the single SerpApi search request. Named separately from the
+/// asset-download timeout so a retune of one cannot silently move the other.
+const SERPAPI_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The HTTP client for the one SerpApi request, bounded by the same
-/// timeout the asset download path uses (`crate::assets::DOWNLOAD_ASSET_TIMEOUT`):
-/// a stalled connection refuses at 60 s instead of holding the tool call
-/// open until the caller gives up (MD-C2).
+/// The HTTP client for the one SerpApi request, bounded by `timeout` —
+/// production passes [`SERPAPI_SEARCH_TIMEOUT`]; a stalled connection must
+/// refuse at the client bound (MD-C2).
 fn serpapi_client(timeout: std::time::Duration) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder().timeout(timeout).build()
 }
@@ -170,7 +172,7 @@ impl MediaServer {
     /// This path deliberately does not invoke `yt-dlp`. Use `video_fetch` only
     /// after selecting a result when a durable local media Asset is required.
     #[tool(
-        description = "Search one YouTube provider page through one paid SerpApi request and return structured video metadata including views, duration, channel, publication date, provider extensions, and URL. max_results caps that one page; the response discloses count, more_results_available, provider_pages_fetched, and provider_request_limit. Does not download media; use video_fetch for that. A stalled provider connection is refused after 60 s, the same bound the asset download path uses."
+        description = "Search one YouTube provider page through one paid SerpApi request and return structured video metadata including views, duration, channel, publication date, provider extensions, and URL. max_results caps that one page; the response discloses count, more_results_available, provider_pages_fetched, and provider_request_limit. Does not download media; use video_fetch for that. A stalled provider connection is refused after 60 s."
     )]
     pub async fn youtube_search(
         &self,
@@ -190,7 +192,7 @@ impl MediaServer {
                 McpToolError::permission_denied("youtube_search requires HKASK_SERPAPI_API_KEY")
             })?;
 
-            let client = serpapi_client(crate::assets::DOWNLOAD_ASSET_TIMEOUT).map_err(
+            let client = serpapi_client(SERPAPI_SEARCH_TIMEOUT).map_err(
                 |error| McpToolError::internal(format!("build SerpApi HTTP client: {error}")),
             )?;
             let response = client
@@ -334,7 +336,7 @@ mod tests {
         assert_eq!(duration_seconds("live"), None);
     }
 
-    /// MD-C2: the request is bounded by the asset-download timeout — a
+    /// MD-C2: the request is bounded by the SerpApi timeout — a
     /// stalled connection must refuse at the client bound, not hold the
     /// call open until the caller gives up.
     #[tokio::test]

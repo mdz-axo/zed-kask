@@ -81,6 +81,10 @@ pub struct InferenceConfig {
     /// Base URL defaults to `https://api.deepinfra.com` (native inference
     /// endpoints under `/v1/inference/...`; the OpenAI-compatible surface
     /// lives under `/v1/openai/...`).
+    ///
+    /// Must stay consistent with `openai_compat::INFERENCE_PROVIDERS` (the
+    /// config default is the origin, the registry holds the API base; pinned
+    /// by `registry_and_config_defaults_agree_on_provider_origins`).
     pub deepinfra_base_url: String,
     pub deepinfra_api_key: String,
     /// Ollama local inference — defaults to `http://localhost:11434`. The API key
@@ -120,9 +124,10 @@ impl InferenceConfig {
     /// post: returns InferenceConfig resolved from env vars
     /// post: defaults to OpenRouter cloud if env vars unset
     pub fn from_env() -> Self {
-        let or = ProviderConfig::from_env("OpenRouter", "https://openrouter.ai/api");
-        let om = ProviderConfig::from_env("ollama", "http://localhost:11434");
-        let di = ProviderConfig::from_env("DeepInfra", "https://api.deepinfra.com");
+        let defaults = Self::default();
+        let or = ProviderConfig::from_env("OpenRouter", &defaults.openrouter_base_url);
+        let om = ProviderConfig::from_env("ollama", &defaults.ollama_base_url);
+        let di = ProviderConfig::from_env("DeepInfra", &defaults.deepinfra_base_url);
 
         Self {
             default_provider: resolve_default_provider(),
@@ -261,5 +266,32 @@ mod tests {
         // defaults to OpenRouter but warns naming the value (E5 fix).
         assert_eq!(parse_provider_code(""), ProviderId::OpenRouter);
         assert_eq!(parse_provider_code("runpod"), ProviderId::OpenRouter);
+    }
+
+    /// The inference config's default base URLs and the `INFERENCE_PROVIDERS`
+    /// registry carry the same providers in two different shapes: the config
+    /// keeps the origin (callers append `/v1/...` paths), the registry holds
+    /// the full API base. Audit K-006 found the pair silently drifting; this
+    /// pins the exact suffix relationship so a drift fails loudly.
+    #[test]
+    fn registry_and_config_defaults_agree_on_provider_origins() {
+        let config = InferenceConfig::default();
+        for (id, config_base, registry_suffix) in [
+            ("OpenRouter", config.openrouter_base_url.as_str(), "/v1"),
+            (
+                "DeepInfra",
+                config.deepinfra_base_url.as_str(),
+                "/v1/openai",
+            ),
+            ("ollama", config.ollama_base_url.as_str(), "/v1"),
+        ] {
+            let provider = crate::openai_compat::provider_by_id(id)
+                .unwrap_or_else(|| panic!("provider {id} must be registered"));
+            assert_eq!(
+                provider.api_url,
+                format!("{config_base}{registry_suffix}"),
+                "{id}: registry api_url and config default disagree"
+            );
+        }
     }
 }

@@ -839,37 +839,8 @@ fn label_collision(
     label: &str,
 ) -> Result<(), McpToolError> {
     let sidecar = cache_dir.join(format!("{safe_label}.origin.json"));
-    match std::fs::symlink_metadata(&sidecar) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(map_io_error(
-                e,
-                &format!("Failed to inspect origin sidecar '{}'", sidecar.display()),
-            ));
-        }
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(McpToolError::invalid_argument(format!(
-                "Origin sidecar '{}' must not be a symlink",
-                sidecar.display()
-            )));
-        }
-        Ok(_) => {}
-    }
-    let sidecar_str = sidecar
-        .to_str()
-        .ok_or_else(|| McpToolError::invalid_argument("sidecar path is not valid UTF-8"))?;
-    let existing = crate::helpers::read_text_capped(sidecar_str, "origin sidecar")?;
-    let value = serde_json::from_str::<serde_json::Value>(&existing).map_err(|error| {
-        McpToolError::invalid_argument(format!(
-            "Malformed origin sidecar '{}': {error}",
-            sidecar.display()
-        ))
-    })?;
-    let Some(obj) = value.as_object() else {
-        return Err(McpToolError::invalid_argument(format!(
-            "Malformed origin sidecar '{}': root must be a JSON object",
-            sidecar.display()
-        )));
+    let Some(obj) = crate::helpers::read_origin_sidecar_object(&sidecar)? else {
+        return Ok(());
     };
     match obj.get("label") {
         None | Some(serde_json::Value::Null) => Ok(()),

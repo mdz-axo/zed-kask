@@ -2440,4 +2440,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn dispatch_tool_literals_exist_in_wire_tool_lists() {
+        // Every tool name this panel can dispatch must exist in the server's
+        // published TOOL_NAMES — a server-side rename must fail compilation
+        // of this test, not fail silently at runtime.
+        const SCENARIO_TOOLS: &[&str] = &[
+            PROJECT_LIST_TOOL,
+            PROJECT_GET_TOOL,
+            PROJECT_UPDATE_TOOL,
+            PROJECT_DELETE_TOOL,
+            FRAME_DOCUMENT_TOOL,
+            QUANTIFY_TOOL,
+            PROPAGATE_TOOL,
+            RECOMPUTE_POSTERIORS_TOOL,
+            DECLARE_TOOL,
+            SCORE_TOOL,
+        ];
+        for tool in SCENARIO_TOOLS {
+            assert!(
+                hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES.contains(tool),
+                "dispatch literal `{tool}` is not in the scenarios server's TOOL_NAMES"
+            );
+        }
+        for tool in [KANBAN_TASK_LIST_TOOL, KANBAN_TASK_CREATE_TOOL] {
+            assert!(
+                hkask_kata_kanban::wire::TOOL_NAMES.contains(&tool),
+                "dispatch literal `{tool}` is not in the kata-kanban server's TOOL_NAMES"
+            );
+        }
+    }
 }

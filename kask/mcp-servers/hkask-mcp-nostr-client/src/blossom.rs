@@ -31,6 +31,18 @@ pub const MAX_BLOSSOM_SERVERS: usize = 4;
 /// Per-upload HTTP timeout (120 seconds covers tens of megabytes on ordinary uplinks).
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Per-request timeout for fetching blobs from a public Blossom server
+/// (archive path: download + verify).
+pub const PUBLIC_FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Per-request timeout for talking to the loopback Blossom sidecar.
+pub const LOCAL_SIDECAR_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Per-request timeout for the public mirror path — download from one
+/// public Blossom and re-announce to another. Order of magnitude matches
+/// `UPLOAD_TIMEOUT` because the mirror moves full payloads.
+pub const PUBLIC_MIRROR_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Maximum bytes read from a Blossom JSON `BlobDescriptor` or error response.
 const MAX_DESCRIPTOR_RESPONSE_BYTES: u64 = 64 * 1024;
 

@@ -21,6 +21,12 @@ pub use security::http_guard;
 // `BUILTIN_SERVERS` used id `"kanban"` while the canonical list uses
 // `"kata-kanban"`, and the two contradicted each other silently).
 
+// `hkask_types::tool_schema` is the canonical home of these items; this
+// re-export is the documented single import site for MCP servers (see
+// docs/diataxis/hkask-mcp-server/reference.md — "re-exported from
+// `hkask_types::tool_schema` at the crate root" so server crates need no
+// direct hkask-types dependency for the tool-schema contract). Do not
+// remove without updating those docs and the pin test.
 pub use hkask_types::{AnyJsonValue, find_boolean_schema_positions};
 #[cfg(feature = "memory")]
 pub use server::map_memory_store_error;

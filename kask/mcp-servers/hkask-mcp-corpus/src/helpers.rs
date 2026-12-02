@@ -8,6 +8,54 @@ use serde::de::DeserializeOwned;
 /// appropriate `McpToolError` kind.
 pub(crate) use hkask_mcp_server::server::map_memory_store_error;
 
+use hkask_mcp_server::server::map_io_error;
+
+/// Shared reader for the `{stem}.origin.json` provenance sidecar, used by
+/// both the cache writer (label-collision guard) and the chunker
+/// (provenance stamping). Single enforcement point so the two paths cannot
+/// drift on what counts as a valid sidecar.
+///
+/// `None` = absent (NotFound). Everything else — symlink, unreadable file,
+/// non-UTF-8, malformed JSON, non-object root — fails closed as `Err`, so
+/// corrupted Brave provenance never degrades to `None` in either caller.
+pub(crate) fn read_origin_sidecar_object(
+    sidecar: &std::path::Path,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>, McpToolError> {
+    match std::fs::symlink_metadata(sidecar) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(map_io_error(
+                e,
+                &format!("Failed to inspect origin sidecar '{}'", sidecar.display()),
+            ));
+        }
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(McpToolError::invalid_argument(format!(
+                "Origin sidecar '{}' must not be a symlink",
+                sidecar.display()
+            )));
+        }
+        Ok(_) => {}
+    }
+    let sidecar_str = sidecar
+        .to_str()
+        .ok_or_else(|| McpToolError::invalid_argument("origin sidecar path is not valid UTF-8"))?;
+    let text = read_text_capped(sidecar_str, "origin sidecar")?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+        McpToolError::invalid_argument(format!(
+            "Malformed origin sidecar '{}': {error}",
+            sidecar.display()
+        ))
+    })?;
+    let obj = value.as_object().cloned().ok_or_else(|| {
+        McpToolError::invalid_argument(format!(
+            "Malformed origin sidecar '{}': root must be a JSON object",
+            sidecar.display()
+        ))
+    })?;
+    Ok(Some(obj))
+}
+
 // ── Corpus DB passphrase ───────────────────────────────────────────────────
 
 /// Default passphrase for the corpus memory DB.

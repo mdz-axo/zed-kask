@@ -1218,37 +1218,8 @@ pub(crate) fn inspect_origin_sidecar(
     source: &std::path::Path,
 ) -> Result<OriginSidecar, McpToolError> {
     let sidecar = source.with_extension("origin.json");
-    match std::fs::symlink_metadata(&sidecar) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(OriginSidecar::Absent),
-        Err(e) => {
-            return Err(map_io_error(
-                e,
-                &format!("Failed to inspect origin sidecar '{}'", sidecar.display()),
-            ));
-        }
-        Ok(meta) if meta.file_type().is_symlink() => {
-            return Err(McpToolError::invalid_argument(format!(
-                "Origin sidecar '{}' must not be a symlink",
-                sidecar.display()
-            )));
-        }
-        Ok(_) => {}
-    }
-    let sidecar_str = sidecar
-        .to_str()
-        .ok_or_else(|| McpToolError::invalid_argument("Origin sidecar path is not valid UTF-8"))?;
-    let text = crate::helpers::read_text_capped(sidecar_str, "origin sidecar")?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
-        McpToolError::invalid_argument(format!(
-            "Malformed origin sidecar '{}': {error}",
-            sidecar.display()
-        ))
-    })?;
-    let Some(obj) = value.as_object() else {
-        return Err(McpToolError::invalid_argument(format!(
-            "Malformed origin sidecar '{}': root must be a JSON object",
-            sidecar.display()
-        )));
+    let Some(obj) = crate::helpers::read_origin_sidecar_object(&sidecar)? else {
+        return Ok(OriginSidecar::Absent);
     };
     let provider = match obj.get(hkask_types::corpus::ORIGIN_PROVIDER_FIELD) {
         None | Some(serde_json::Value::Null) => None,
@@ -1264,7 +1235,7 @@ pub(crate) fn inspect_origin_sidecar(
             )));
         }
     };
-    let raw_bytes = serde_json::to_vec(&value)
+    let raw_bytes = serde_json::to_vec(&serde_json::Value::Object(obj))
         .map_err(|e| McpToolError::internal(format!("Serialize origin sidecar: {e}")))?;
     Ok(OriginSidecar::Recorded {
         provider,

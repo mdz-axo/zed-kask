@@ -2491,4 +2491,45 @@ mod tests {
         let loc_del = super::delete_board_confirmation_text("Private", "local");
         assert!(!loc_del.contains("public relays"));
     }
+
+    #[test]
+    fn dispatch_tool_literals_exist_in_wire_tool_lists() {
+        // Every tool name this panel can dispatch must exist in the server's
+        // published TOOL_NAMES — a server-side rename must fail this test,
+        // not fail silently at runtime.
+        const KATA_KANBAN_TOOLS: &[&str] = &[
+            super::BOARD_LIST_TOOL,
+            super::TASK_LIST_TOOL,
+            super::BOARD_CREATE_TOOL,
+            super::BOARD_DELETE_TOOL,
+            super::BOARD_UPDATE_TOOL,
+            super::BOARD_EXPORT_TOOL,
+            super::BOARD_IMPORT_TOOL,
+            super::BOARD_EXPORT_NIP100_TOOL,
+            super::BOARD_IMPORT_NIP100_TOOL,
+            super::TASK_CREATE_TOOL,
+            super::TASK_DELETE_TOOL,
+            super::TASK_UPDATE_TOOL,
+            super::TASK_SPAWN_TOOL,
+            super::TASK_ASSIGN_TOOL,
+            super::TASK_UNASSIGN_TOOL,
+        ];
+        for tool in KATA_KANBAN_TOOLS {
+            assert!(
+                hkask_kata_kanban::wire::TOOL_NAMES.contains(&tool),
+                "dispatch literal `{tool}` is not in the kata-kanban server's TOOL_NAMES"
+            );
+        }
+        for tool in [
+            super::NOSTR_ACCOUNT_TOOL,
+            super::NOSTR_DECODE_TOOL,
+            super::NOSTR_FETCH_EVENTS_TOOL,
+            super::NOSTR_PUBLISH_KANBAN_TOOL,
+        ] {
+            assert!(
+                hkask_ipc_wire::nostr_wire::CLIENT_TOOL_NAMES.contains(&tool),
+                "dispatch literal `{tool}` is not in the nostr-client server's TOOL_NAMES"
+            );
+        }
+    }
 }

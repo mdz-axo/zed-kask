@@ -341,11 +341,11 @@ impl NostrClientServer {
                 }
             };
             let remote_http = build_blossom_http_client(
-                std::time::Duration::from_secs(60),
+                crate::blossom::PUBLIC_FETCH_TIMEOUT,
                 BUILD_ADDRESS_POLICY,
             )?;
             let local_http = build_blossom_http_client(
-                std::time::Duration::from_secs(60),
+                crate::blossom::LOCAL_SIDECAR_TIMEOUT,
                 AddressPolicy::LoopbackAllowed,
             )?;
 
@@ -470,11 +470,11 @@ impl NostrClientServer {
                 ));
             };
             let local_http = build_blossom_http_client(
-                std::time::Duration::from_secs(60),
+                crate::blossom::LOCAL_SIDECAR_TIMEOUT,
                 AddressPolicy::LoopbackAllowed,
             )?;
             let public_http = build_blossom_http_client(
-                std::time::Duration::from_secs(120),
+                crate::blossom::PUBLIC_MIRROR_FETCH_TIMEOUT,
                 BUILD_ADDRESS_POLICY,
             )?;
 
