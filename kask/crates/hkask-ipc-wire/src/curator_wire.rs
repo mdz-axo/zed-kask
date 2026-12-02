@@ -17,6 +17,7 @@ pub const CURATOR_TOOL_NAMES: &[&str] = &[
     "curator_citation_staleness_sweep",
     "curator_consult",
     "curator_federated_search",
+    "curator_list_skill_use_issues",
     "curator_memory_backfill_embeddings",
     "curator_memory_dedup",
     "curator_memory_extract",

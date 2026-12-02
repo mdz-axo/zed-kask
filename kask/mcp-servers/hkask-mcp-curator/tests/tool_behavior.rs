@@ -5857,3 +5857,183 @@ async fn citation_staleness_sweep_reports_a_missing_divergence_md_visibly() {
         "only the missing-file row is flagged: {out}"
     );
 }
+
+/// `curator_list_skill_use_issues` lists the stored reports newest first,
+/// filters by skill / failure_origin / since, honors the limit, and hides
+/// private-marked rows from a public call while surfacing the exclusion
+/// count — the read half of the incident log the report tool writes.
+#[tokio::test]
+async fn list_skill_use_issues_filters_orders_and_excludes_private() {
+    let (server, _memory) = make_server_with_embeddings();
+
+    for (skill, tool, origin) in [
+        (
+            "alpha-skill",
+            "lisp_eval",
+            SkillUseFailureOrigin::AgentExecution,
+        ),
+        (
+            "beta-skill",
+            "render_template",
+            SkillUseFailureOrigin::ToolImplementation,
+        ),
+        (
+            "alpha-skill",
+            "render_template",
+            SkillUseFailureOrigin::ToolImplementation,
+        ),
+    ] {
+        let _ = invoke_tool!(
+            server,
+            curator_report_skill_use_issue,
+            ReportSkillUseIssueRequest {
+                skill_name: skill.to_string(),
+                tool_name: tool.to_string(),
+                step_ordinal: 1,
+                error: format!("{tool} failed in test"),
+                tool_input: None,
+                failure_type: None,
+                failure_origin: origin,
+            }
+        );
+    }
+
+    // Seed one private-marked report directly.
+    let private_response = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_report_skill_use_issue(Parameters(wire(serde_json::json!({
+            "skill_name": "private-skill", "tool_name": "lisp_eval", "step_ordinal": 1,
+            "error": "a private failure", "failure_origin": "unknown"
+        })))),
+    )
+    .await
+    .expect("private report must land");
+    let private_response = parse_envelope(&private_response);
+    assert_eq!(
+        private_response["reported"],
+        serde_json::json!(true),
+        "the private report must be stored: {private_response}"
+    );
+
+    // Unfiltered listing: three public rows, private row excluded and counted.
+    let out = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: None,
+            since: None,
+            limit: None,
+        }
+    );
+    assert_eq!(
+        out["total"],
+        serde_json::json!(3),
+        "public rows only: {out}"
+    );
+    assert_eq!(out["returned"], serde_json::json!(3));
+    assert_eq!(
+        out["excluded_private_rows"],
+        serde_json::json!(1),
+        "the private row must surface as an exclusion count, not vanish: {out}"
+    );
+    assert_eq!(out["limit_reached"], serde_json::json!(false));
+
+    // Skill filter.
+    let out = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: Some("alpha-skill".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+        }
+    );
+    assert_eq!(out["total"], serde_json::json!(2), "skill filter: {out}");
+    assert!(
+        out["issues"]
+            .as_array()
+            .expect("issues array")
+            .iter()
+            .all(|row| row["entity"] == serde_json::json!("skill_use_issue:alpha-skill")),
+        "every returned row must carry the requested skill: {out}"
+    );
+
+    // Origin filter.
+    let out = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: Some(SkillUseFailureOrigin::ToolImplementation),
+            since: None,
+            limit: None,
+        }
+    );
+    assert_eq!(out["total"], serde_json::json!(2), "origin filter: {out}");
+    assert!(
+        out["issues"]
+            .as_array()
+            .expect("issues array")
+            .iter()
+            .all(|row| row["value"]["failure_origin"] == serde_json::json!("tool_implementation")),
+        "every returned row must carry the requested origin: {out}"
+    );
+
+    // Limit is honored and reported.
+    let out = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: None,
+            since: None,
+            limit: Some(1),
+        }
+    );
+    assert_eq!(out["returned"], serde_json::json!(1));
+    assert_eq!(out["limit_reached"], serde_json::json!(true));
+    assert_eq!(out["total"], serde_json::json!(3));
+
+    // A `since` in the future excludes everything; a bare date parses.
+    let out = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: None,
+            since: Some("2999-01-01".to_string()),
+            limit: None,
+        }
+    );
+    assert_eq!(out["total"], serde_json::json!(0), "future since: {out}");
+
+    // Invalid input is refused, not defaulted.
+    let error = server
+        .curator_list_skill_use_issues(Parameters(ListSkillUseIssuesRequest {
+            skill: Some("Bad Skill!".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+        }))
+        .await
+        .expect_err("an invalid skill filter must be rejected");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "skill filter must be invalid_argument — got: {error:?}",
+    );
+    let error = server
+        .curator_list_skill_use_issues(Parameters(ListSkillUseIssuesRequest {
+            skill: None,
+            failure_origin: None,
+            since: Some("last tuesday".to_string()),
+            limit: None,
+        }))
+        .await
+        .expect_err("an unparseable since must be rejected");
+    assert!(
+        matches!(error.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "since must be invalid_argument — got: {error:?}",
+    );
+}

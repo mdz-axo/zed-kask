@@ -198,6 +198,23 @@ fn lookback_start(
         })
 }
 
+/// Parse a `since` argument: RFC 3339, or a bare `YYYY-MM-DD` read as
+/// 00:00:00 UTC. Anything else is the caller's error, not a silent now().
+fn parse_since(raw: &str) -> Result<chrono::DateTime<chrono::Utc>, McpToolError> {
+    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Ok(ts.with_timezone(&chrono::Utc));
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return date
+            .and_hms_opt(0, 0, 0)
+            .map(|naive| naive.and_utc())
+            .ok_or_else(|| McpToolError::invalid_argument("since is out of range"));
+    }
+    Err(McpToolError::invalid_argument(format!(
+        "since must be RFC 3339 or YYYY-MM-DD, got {raw:?}"
+    )))
+}
+
 /// A confidence argument must be a probability; the store would otherwise
 /// clamp an out-of-range value silently.
 fn checked_confidence(field: &str, value: f64) -> Result<hkask_types::Confidence, McpToolError> {
@@ -1391,6 +1408,98 @@ impl CuratorServer {
         .await
     }
 
+    /// List the stored skill-use issue reports — the read half of the
+    /// `skill_use_issue:<skill>` incident log written by
+    /// `curator_report_skill_use_issue`. Newest first, bounded by `limit`
+    /// (default 50, max 200). Filters: `skill` (exact manifest ID),
+    /// `since` (RFC 3339, or a bare `YYYY-MM-DD` read as 00:00:00 UTC),
+    /// `failure_origin` (the closed ownership vocabulary). Read-only: does
+    /// not touch decay clocks, and rows the call's provenance does not
+    /// admit are excluded with the count surfaced as `excluded_private_rows`.
+    #[tool(
+        description = "List skill-use issue reports (the skill_use_issue incident log), newest first. Filters: skill (exact manifest ID), since (RFC 3339 or YYYY-MM-DD), failure_origin (closed vocabulary); limit defaults to 50, max 200. Returns each report with its h_mem_id, entity, confidence, provenance and the stored error text. Read-only; private-marked rows are excluded from public calls and the exclusion count is surfaced."
+    )]
+    pub async fn curator_list_skill_use_issues(
+        &self,
+        Parameters(req): Parameters<ListSkillUseIssuesRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "curator_list_skill_use_issues", async {
+            let limit = req.limit.unwrap_or(50).clamp(1, 200) as usize;
+            if let Some(skill) = req.skill.as_deref() {
+                let valid = !skill.is_empty()
+                    && skill.chars().all(|c| {
+                        c.is_ascii_lowercase()
+                            || c.is_ascii_digit()
+                            || matches!(c, ':' | '.' | '_' | '-')
+                    });
+                if !valid {
+                    return Err(McpToolError::invalid_argument(
+                        "skill must be a lowercase [a-z0-9:._-] manifest ID",
+                    ));
+                }
+            }
+            let since = match req.since.as_deref() {
+                None => None,
+                Some(raw) => Some(parse_since(raw)?),
+            };
+            let memories = read_memories_for_call(&self.db)?;
+            let mut rows = Vec::new();
+            for memory in &memories {
+                let fetched = match req.skill.as_deref() {
+                    Some(skill) => memory.h_mems_by_entity(&format!("skill_use_issue:{skill}")),
+                    None => memory.h_mems_by_entity_prefix("skill_use_issue:"),
+                }
+                .map_err(|e| map_memory_store_error(e, "Listing skill-use issues failed"))?;
+                rows.extend(fetched);
+            }
+            if let Some(since) = since {
+                rows.retain(|row| row.observed_at >= since);
+            }
+            if let Some(origin) = req.failure_origin {
+                let want = origin.as_str();
+                rows.retain(|row| {
+                    row.value.get("failure_origin").and_then(|v| v.as_str()) == Some(want)
+                });
+            }
+            rows.sort_by(|a, b| {
+                b.observed_at
+                    .cmp(&a.observed_at)
+                    .then_with(|| b.id.to_string().cmp(&a.id.to_string()))
+            });
+            let (admitted_rows, excluded_private) = admitted(rows);
+            let total = admitted_rows.len();
+            let shown: Vec<serde_json::Value> = admitted_rows
+                .into_iter()
+                .take(limit)
+                .map(|row| {
+                    let mut fragment = h_mem_fragment(&row);
+                    fragment["observed_at"] = json!(row.observed_at.to_rfc3339());
+                    fragment
+                })
+                .collect();
+            let mut result = json!({
+                "issues": shown,
+                "returned": shown.len(),
+                "total": total,
+                "limit_reached": total > shown.len(),
+            });
+            if let Some(skill) = req.skill {
+                result["skill"] = json!(skill);
+            }
+            if let Some(origin) = req.failure_origin {
+                result["failure_origin"] = json!(origin.as_str());
+            }
+            if let Some(since) = req.since {
+                result["since"] = json!(since);
+            }
+            if excluded_private > 0 {
+                result["excluded_private_rows"] = json!(excluded_private);
+            }
+            Ok(result)
+        })
+        .await
+    }
+
     // ── Consultation (Slice 8 — curator-as-callable-tool) ────────────────
 
     /// Consult the curator's memory with a question. A delegated agent calls
@@ -1982,8 +2091,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         CuratorServer::tool_router(),
         "tool_router",
-        16,
-        tool_surface_is_exactly_16_registered_tools,
+        17,
+        tool_surface_is_exactly_17_registered_tools,
     );
 
     /// mcp-tool-review CU-02 pin: every registered tool's live input schema
@@ -2011,7 +2120,7 @@ mod tool_surface_tests {
     #[test]
     fn every_tool_schema_is_closed_to_unknown_arguments() {
         let tools = CuratorServer::tool_router().list_all();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 17);
         hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
     }
 

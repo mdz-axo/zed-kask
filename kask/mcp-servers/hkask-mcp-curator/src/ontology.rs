@@ -51,7 +51,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "curator_federated_search"
         | "curator_consult"
         | "curator_memory_extract"
-        | "curator_citation_staleness_sweep" => Some(PROCEDURE_EXECUTION),
+        | "curator_citation_staleness_sweep"
+        | "curator_list_skill_use_issues" => Some(PROCEDURE_EXECUTION),
         // Recording a skill-use issue is the canonical issue occurrence:
         // an error or unexpected output an agent encountered during
         // execution, filed for review.
@@ -89,7 +90,8 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "curator_memory_dedup"
         | "curator_memory_backfill_embeddings"
         | "curator_report_skill_use_issue" => Some(DATASET),
-        "curator_memory_extract"
+        "curator_list_skill_use_issues"
+        | "curator_memory_extract"
         | "curator_citation_staleness_sweep"
         | "curator_memory_recall"
         | "curator_semantic_search"

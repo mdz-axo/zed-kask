@@ -199,6 +199,25 @@ pub struct ReportSkillUseIssueRequest {
     pub failure_origin: SkillUseFailureOrigin,
 }
 
+/// List the stored skill-use issue reports — the read half of the
+/// `skill_use_issue:<skill>` incident log, newest first. Untrusted-store
+/// read: rows are filtered by the caller's provenance before they are
+/// returned; the response carries the exclusion count, never a silent drop.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListSkillUseIssuesRequest {
+    /// Exact skill manifest ID filter (e.g. "prompt-enhance"). Omit to list
+    /// across all skills. Lowercase [a-z0-9:._-] only.
+    pub skill: Option<String>,
+    /// Only rows whose failure_origin equals this value.
+    pub failure_origin: Option<SkillUseFailureOrigin>,
+    /// Only rows observed at or after this instant: RFC 3339, or a bare
+    /// `YYYY-MM-DD` (read as 00:00:00 UTC).
+    pub since: Option<String>,
+    /// Maximum rows to return (default 50, max 200).
+    pub limit: Option<u32>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ReportSkillUseIssueRequest, SkillUseFailureOrigin};

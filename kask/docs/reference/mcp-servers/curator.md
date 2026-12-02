@@ -1,7 +1,7 @@
 ---
 title: "Curator MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-12-01
 version: "0.42.2"
 status: "Active"
 domain: "Composition"
@@ -11,7 +11,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 # Curator MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-curator`
-**Tools:** 16 — `curator_ping`, `curator_semantic_search`, `curator_federated_search`, `curator_memory_recall`, `curator_consult`, `curator_algedonic_log`, `reg_query`, `curator_report_skill_use_issue`, `memory_insert`, `memory_update`, `memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`, `curator_memory_backfill_embeddings`, `curator_memory_extract`, `curator_citation_staleness_sweep`
+**Tools:** 17 — `curator_ping`, `curator_semantic_search`, `curator_federated_search`, `curator_memory_recall`, `curator_consult`, `curator_algedonic_log`, `reg_query`, `curator_report_skill_use_issue`, `curator_list_skill_use_issues`, `memory_insert`, `memory_update`, `memory_resolve_contradiction`, `curator_memory_prune`, `curator_memory_dedup`, `curator_memory_backfill_embeddings`, `curator_memory_extract`, `curator_citation_staleness_sweep`
 **Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.curator=false` disables this server (server id `curator`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:80`).
 
 The curator server is the **Curator's sovereign memory and regulation-readback
@@ -36,7 +36,7 @@ resolution finds the same root the editor uses (`resolve_curator_db_path`,
 `kask/crates/hkask-memory/src/curator_store.rs:63`; `open_curator_stores`,
 `kask/mcp-servers/hkask-mcp-curator/src/db.rs:219`).
 
-## Request contract (all 16 tools)
+## Request contract (all 17 tools)
 
 - **Undeclared arguments are refused.** Every request type denies unknown
   fields and every input schema carries `additionalProperties: false`. A
@@ -71,7 +71,12 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
 - **Recall and consult** — `curator_semantic_search` (`:671`),
   `curator_federated_search` (`:745`, sealed corpus sources in one
   source-aware retrieval), `curator_memory_recall` (`:962`),
-  `curator_consult` (`:1083`), `curator_ping` (`:488`).
+  `curator_consult` (`:1083`), `curator_ping` (`:488`),
+  `curator_list_skill_use_issues` (the read half of the `skill_use_issue:`
+  incident log `curator_report_skill_use_issue` writes; newest first,
+  `skill` / `since` / `failure_origin` filters, `limit` default 50 max 200,
+  private rows excluded from public calls with the exclusion count
+  surfaced, decay clocks untouched).
   - Each of the three query tools makes one embedding call per request.
   - `curator_memory_recall` takes an `entity` **or** an `ontology_axis`
     with `ontology_value`, never both. It returns at most `limit` h_mems

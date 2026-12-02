@@ -89,7 +89,7 @@ impl CuratorServer {
                 "failure_type": req.failure_type,
                 "failure_origin": req.failure_origin.as_str(),
                 "semantic_recall": "embedded",
-                "guidance": "The issue has been recorded in the curator's memory store. Use curator_memory_recall with entity 'skill_use_issue:<skill_name>' or curator_semantic_search to retrieve accumulated reports."
+                "guidance": "The issue has been recorded in the curator's memory store. Use curator_list_skill_use_issues to list accumulated reports (filter by skill, failure_origin, since); curator_memory_recall with entity 'skill_use_issue:<skill_name>' or curator_semantic_search also work."
             }))
         })
         .await
