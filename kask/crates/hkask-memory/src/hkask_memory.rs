@@ -32,7 +32,6 @@ pub mod temporal_conflicts; // Pure-Rust temporal interval overlap & sweep-line 
 #[cfg(feature = "test-fixture")]
 pub mod test_support;
 pub mod text_chunking; // Pure chunking helpers (no store access)
-pub mod vector_math; // Pure vector-math helpers (no store access) — the shared f32-embedding distance
 
 pub use consolidation_service::MemoryConsolidator;
 pub use curator_store::{
@@ -49,6 +48,7 @@ pub use federated_recall::{
     default_federated_manifest_path, federated_manifest_path_under, interleave_ranked_batches,
 };
 
+pub use hkask_types::similarity::cosine_distance;
 pub use memory_store::{
     MemoryStore, MemoryStoreError, is_canonical_entity_key, semantic_passage_for_h_mem,
 };
@@ -56,7 +56,6 @@ pub use temporal_conflicts::{
     ConflictGroup, TimedFact, ValiditySpan, canonical_json_hash, detect_temporal_clashes,
 };
 pub use text_chunking::strip_gutenberg_headers;
-pub use vector_math::cosine_distance;
 
 pub use bayesian::combine_confidences;
 

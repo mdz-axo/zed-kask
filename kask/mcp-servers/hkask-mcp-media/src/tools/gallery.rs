@@ -734,7 +734,7 @@ impl MediaServer {
                 if emb.is_empty() {
                     return None;
                 }
-                let sim = cosine_similarity(&query_embedding, emb);
+                let sim = hkask_types::similarity::cosine_similarity(&query_embedding, emb) as f32;
                 if sim >= min_similarity {
                     Some((path.clone(), sim))
                 } else {

@@ -56,12 +56,13 @@ pub(crate) mod tools;
 pub(crate) use template::render_docproc_template;
 // Re-export helpers used by tool modules.
 pub(crate) use helpers::{
-    chunk_structure, chunk_word_bounds, cosine_similarity, read_jsonl, read_jsonl_lenient,
-    read_jsonl_stream, serialize_passages, tokens_to_words,
+    chunk_structure, chunk_word_bounds, read_jsonl, read_jsonl_lenient, read_jsonl_stream,
+    serialize_passages, tokens_to_words,
 };
-// The f32-embedding cosine distance is shared via `hkask_memory::vector_math`
-// (one implementation across the kask families — the two copies drifted on
-// degenerate inputs before the 2026-11-16 audit unified them).
+// The f32-embedding cosine similarity/distance pair is shared via
+// `hkask_types::similarity` (one implementation across the kask families;
+// the copies drifted on degenerate inputs before the 2026-11-16 audit, and
+// the similarity/distance pair was single-sourced again 2026-12-01 in S-05).
 pub(crate) use hkask_memory::cosine_distance;
 // Re-export OCR config and text-cleaning helpers from their semantic homes.
 pub(crate) use services::convert::sanitize_links;

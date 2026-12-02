@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::lexical;
-use crate::vector_math::cosine_distance;
+use hkask_types::similarity::cosine_distance;
 
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
 const RUN_IDENTITY_SCHEMA_VERSION: u32 = 3;

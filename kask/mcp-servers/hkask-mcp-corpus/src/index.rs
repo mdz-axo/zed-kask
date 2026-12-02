@@ -531,7 +531,17 @@ pub(crate) fn search_passages<'a>(
     min_score: f32,
 ) -> Vec<RetrievedPassage> {
     let mut scored: Vec<_> = passages
-        .map(|passage| (crate::cosine_similarity(query, &passage.embedding), passage))
+        .map(|passage| {
+            // Retrieval ranking treats anti-correlated passages as equally
+            // irrelevant rather than actively penalized: clamp to [0, 1] here
+            // (the shared similarity fn is deliberately unclamped; see
+            // hkask_types::similarity). NOTE: this clamp masks genuine
+            // negative correlations — flagged in the 2026-12-01 audit (S-05)
+            // for an operator ruling before changing.
+            let sim = hkask_types::similarity::cosine_similarity(query, &passage.embedding)
+                .clamp(0.0, 1.0) as f32;
+            (sim, passage)
+        })
         .filter(|(score, _)| min_score <= 0.0 || *score >= min_score)
         .collect();
     scored.sort_by(|left, right| right.0.total_cmp(&left.0));

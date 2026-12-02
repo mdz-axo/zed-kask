@@ -28,6 +28,7 @@ pub mod regulation;
 pub mod render_probe;
 pub mod secret;
 pub mod server_env;
+pub mod similarity;
 pub mod template;
 
 pub use model_names::strip_provider_prefix;

@@ -16,6 +16,20 @@
 
 use thiserror::Error;
 
+/// How long a pool waits for a connection before giving up. SQLCipher
+/// establishment is KDF-bound and can take seconds under CPU saturation;
+/// the r2d2 default (30 s) produced spurious pool-build failures, so both
+/// pools wait this long. Named 2026-12-01 (audit K-008).
+const POOL_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `busy_timeout` (milliseconds) for the read-only pool per-connection
+/// PRAGMA. NOTE (audit K-008): the writable pool gets its busy_timeout from
+/// `WAL_PRAGMA_BATCH` (5_000 ms) instead — deliberately asymmetric? A
+/// reader waiting out a long writer makes sense; a writer waiting 120 s
+/// does not. No operator ruling on record; values unchanged, flagged not
+/// unified.
+const READ_ONLY_BUSY_TIMEOUT_MS: u64 = 120_000;
+
 /// SQLite's connection is dropped before its lease. Keeping the lease on the
 /// pool manager alone is insufficient: r2d2 drops that manager before idle
 /// connections, and background pool workers can outlive the public pool handle.
@@ -522,15 +536,14 @@ impl Database {
             .with_init(move |connection| {
                 init_sqlite_vec_on(connection)?;
                 connection.execute_batch(&key_for_connections)?;
-                connection.execute_batch(
-                    "PRAGMA query_only = ON;
-                     PRAGMA busy_timeout = 120000;",
-                )
+                connection.execute_batch(&format!(
+                    "PRAGMA query_only = ON;\n                     PRAGMA busy_timeout = {READ_ONLY_BUSY_TIMEOUT_MS};"
+                ))
             });
         let pool = r2d2::Pool::builder()
             .max_size(Self::configured_pool_size())
             .min_idle(Some(0))
-            .connection_timeout(std::time::Duration::from_secs(120))
+            .connection_timeout(POOL_CONNECT_TIMEOUT)
             .build(manager)
             .map_err(|error| DatabaseError::ReadOnlyOpen {
                 path: self.path.clone(),
@@ -626,7 +639,7 @@ impl Database {
             // r2d2 default 30s timeout turned pool builds into spurious
             // "timed out waiting for connection" failures. A failed get() is
             // a broken feedback loop for a recoverable condition.
-            .connection_timeout(std::time::Duration::from_secs(120))
+            .connection_timeout(POOL_CONNECT_TIMEOUT)
             .build(manager)
             .map_err(|e| DatabaseError::SqlCipher(e.to_string()))?;
 

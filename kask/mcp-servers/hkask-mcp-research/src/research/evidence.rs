@@ -14,6 +14,8 @@
 //! fall back to domain counting, and the signal basis says so — never
 //! silently.
 
+use hkask_types::similarity::cosine_similarity;
+
 use crate::research::types::EvaluateArtifact;
 
 /// The components of the evidence score. Exhaustive by design: the weight
@@ -370,18 +372,6 @@ fn shingle_jaccard(
         return 0.0;
     }
     left.intersection(right).count() as f64 / union_size as f64
-}
-
-/// Cosine similarity of two embedding vectors. A zero-norm vector has no
-/// direction — an explicit 0.0 (the 0/0 NaN trap), never a silent NaN.
-fn cosine_similarity(left: &[f32], right: &[f32]) -> f64 {
-    let dot_product: f32 = left.iter().zip(right).map(|(a, b)| a * b).sum();
-    let left_norm: f32 = left.iter().map(|a| a * a).sum::<f32>().sqrt();
-    let right_norm: f32 = right.iter().map(|b| b * b).sum::<f32>().sqrt();
-    if left_norm == 0.0 || right_norm == 0.0 {
-        return 0.0;
-    }
-    (dot_product / (left_norm * right_norm)) as f64
 }
 
 /// Cluster the content-bearing artifacts by shingle similarity (Jaccard

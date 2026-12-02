@@ -1,5 +1,7 @@
 //! Authorized voice-profile enrollment and lifecycle tools.
 
+use hkask_types::similarity::cosine_similarity;
+
 use crate::tools::educt::map_store_error;
 use crate::transcript_layers::TranscriptLayer;
 use crate::voice_encoder::VoiceEncoderError;
@@ -79,23 +81,6 @@ fn comparable_profiles(
     profiles
         .into_iter()
         .partition(|profile| &profile.fingerprint == encoder)
-}
-
-/// The L2-normalized cosine similarity between two vectors. Both inputs
-/// should already be L2-normalized (the CAM++ model output is), so this
-/// is effectively a dot product, but we compute the full cosine to be
-/// robust to non-normalized inputs.
-fn cosine_similarity(a: &[f32], b: &[f32]) -> f64 {
-    if a.len() != b.len() || a.is_empty() {
-        return 0.0;
-    }
-    let dot: f64 = a.iter().zip(b).map(|(x, y)| (x * y) as f64).sum();
-    let norm_a: f64 = a.iter().map(|x| (x * x) as f64).sum::<f64>().sqrt();
-    let norm_b: f64 = b.iter().map(|x| (x * x) as f64).sum::<f64>().sqrt();
-    if norm_a == 0.0 || norm_b == 0.0 {
-        return 0.0;
-    }
-    dot / (norm_a * norm_b)
 }
 
 #[derive(Debug, serde::Serialize)]
