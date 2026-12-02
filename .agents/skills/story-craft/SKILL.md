@@ -81,6 +81,10 @@ embedded ontology ladder (`onto_anchor` verified 2026-11-18):
 
 ## When NOT to Use
 
+- General narrative or expository co-composition (structural planning,
+  post-draft state extraction, line preservation) — use `co-composition`.
+  This skill keeps fiction-specific verisimilitude research, voice
+  contrast and ellipsis critique.
 - Recomposition of technical documentation or single-voice centroid
   style transfer — use `writing-style`.
 - Autonomous one-shot story generation without a human author in the

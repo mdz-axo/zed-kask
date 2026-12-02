@@ -227,7 +227,7 @@ in code.
 The list cap is 5 — pass it to Form G as `cap`. This is the single source;
 Form G carries no threshold of its own.
 
-The ten rules (faithful to the source; references renamed):
+The ten rules (unanchored house rules — no published source is claimed; references renamed):
 
 1. **Lead with the next action.** The first line is something the reader can
    do. Not context. Not a plan. The action. If the answer is a command, path,

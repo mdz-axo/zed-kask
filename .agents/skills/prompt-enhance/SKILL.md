@@ -74,7 +74,10 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
 
 1. **Save revision & hash:** write `enhanced_prompt` to `{run_dir}/revisions/rev-0.txt` (under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`) and compute its 64-char lowercase SHA-256 digest with `sha256sum`. Initialize `{run_dir}/review-state.json` with `prompt_revisions: [<digest>]` and `critique_runs: []`.
 2. **Pre-dispatch `admit` (`PE-State`, 1 `lisp_eval` call — no `jq`):** evaluate the `PE-State` form below with `max_steps: 2000000` and `action: "admit"` + `request: {attempt_id, kind, level, reviewed_revision, reviewed_prompt_digest}`. Require `input_valid: true` AND `admit: true`. Then append the pending record (`status: "pending"`) to `review-state.json` before dispatch.
-3. **Dispatch decoupled critic (`spawn_agent`):** send the critic `enhanced_prompt`, `original_prompt`, `prompt_type`, `acceptance_criteria`, and the admitted `round` (using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline):
+3. **Dispatch decoupled critic (`spawn_agent`):** send the critic `enhanced_prompt`, `original_prompt`, `prompt_type`, `acceptance_criteria`, and the admitted `round` (using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline). Copyable `prompt-enhance/enhance-verify` context (every required field):
+   ```json
+   {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 1}
+   ```
    - **Round 1** (`medium`/`high`): `Recall` + `Mechanism`. **Round 2** (`high` only, requires `>=80% Solid` on non-pass): `+ Rationale`. **Round 3** (`high` only): `+ Edge Cases + Synthesis`.
    - **Verdict rule:** `pass` = zero `Gap` ratings AND zero `Prohibition` findings (`Partial` ratings with `Guardrail`/`Guideline` notes still **`pass`** and surface verbatim in the Change Log). `rewrite_needed` = one or more `Gap` ratings or `Prohibition` findings.
    - On transport failure or malformed critic output, mark that attempt `status: "failed"` in `review-state.json` (consumes budget; never deleted).
@@ -167,5 +170,16 @@ Deliver the enhanced prompt directly in Markdown—never spend a `render_templat
 | `enhance-classify.j2` | Optional explicit classify render (`high` tier or multi-stage triage). |
 | `enhance-rewrite.j2` | Optional explicit rewrite render (`high` tier or complex unfolding). |
 | `enhance-verify.j2` | Decoupled `spawn_agent` critic rubric (`medium`/`high`). |
+
+Copyable `render_template` contexts (required fields from each contract):
+
+- `prompt-enhance/enhance-rewrite`:
+  ```json
+  {"prompt": "<original input prompt>", "prompt_type": "coding", "effort_tier": "high", "risks": [], "checkability_map": [], "task": "<original user task>", "prior_enhanced_prompt": "", "critic_feedback": []}
+  ```
+- `prompt-enhance/enhance-verify`:
+  ```json
+  {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 1}
+  ```
 
 Regression scenarios and historical rulings live in `regression.md` (next to this file).

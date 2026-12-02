@@ -15,7 +15,7 @@ mechanical step.
 
 - **Initial condition:** the term as it will appear in the output, and whether the claim depends on a relation to another term.
 - **Target condition (per term):** the term carries a non-core anchor (rungs 1–5) cited in the output, or its core anchor plus a filed ruling request; a relational claim cites the returned directed edge path, or states `no_supported_path` within the bound.
-- **PDCA exemption:** a resolution is one deterministic tool call, so there is no in-session loop. The improvement loop is the operator ruling → `derived.rs` entry → crate test → rebuild, after which the term resolves at rung 2.
+- **One-shot closure:** a resolution is one deterministic tool call, so there is no in-session iteration. A passing Check is the returned non-core anchor; a coarse anchor's terminal action is the filed operator-ruling request. A failed Check (`no_supported_path`, `budget_exhausted`) reports the bound and stops — never as absence. The improvement loop is the operator ruling → `derived.rs` entry → crate test → rebuild, after which the term resolves at rung 2.
 
 ## Step types (D/P labelling)
 
@@ -116,7 +116,7 @@ ruling (recorded in the derived registry) improves it.
   inferred or transitive edges and contains no facts about particular
   instances.
 
-## Process
+## Instructions
 
 1. **Resolve before reasoning.** Call `onto_anchor` with the term before
    naming, categorizing, or computing with it.

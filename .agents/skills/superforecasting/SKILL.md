@@ -303,7 +303,7 @@ without it. Do not fabricate LEAP data.
 
 ## EQM Feedback Integration
 
-**Deferred (not yet wired):** `scenario_calibrate` withholds automatic historical correction (`hkask_mcp_scenarios.rs:1353`) and accepts no caller `overconfidence_bias` input. If the caller runs `eqm` (`market_score_rationale` → `eqm/eqm-aggregate`) on a prior rationale, pass any complete `overconfidence_bias` only as an explicit, justified departure at stage 6 step 2 — never claim the server applied it.
+**Deferred (not yet wired):** `scenario_calibrate` withholds automatic historical correction (`hkask_mcp_scenarios.rs:1353`) and accepts no caller `overconfidence_bias` input. If the caller runs `eqm` on a prior rationale, pass any complete `overconfidence_bias` only as an explicit, justified departure at stage 6 step 2 — never claim the server applied it.
 
 ## Regression case
 

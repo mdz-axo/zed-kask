@@ -119,42 +119,45 @@ failure. Inject boundaries through traits the code already takes
   bulk verify imagined behavior. Work in vertical slices: one test → one
   implementation → repeat, each a tracer bullet informed by the last.
 
-## Rules of the loop
+## Instructions
 
-- **Red before green.** Run the new test and see it fail for the expected
-  reason before writing code. Then write only enough code to pass it.
-- **One slice at a time.** One seam, one test, one minimal implementation.
-- **Refactoring is not in the loop.** It belongs to review (`code-review`).
-- **Close each cycle with evidence.** Call `lisp_eval` with the cycle record;
-  the next slice starts only on `closed`:
+1. **Red before green.** Run the new test and see it fail for the expected
+   reason before writing code. Then write only enough code to pass it.
+2. **One slice at a time.** One seam, one test, one minimal implementation.
+3. **Refactoring is not in the loop.** It belongs to review (`code-review`).
+4. **Close each cycle with evidence.** Call `lisp_eval` with the cycle record;
+   the next slice starts only on `closed`:
 
-  form: `(if (and (string= red "failed") (string= green "passed") (string= seam_confirmed "yes") (stringp oracle) (not (string= oracle "implementation")) (not (string= oracle ""))) (quote closed) (quote open))`
+   form: `(if (and (string= red "failed") (string= green "passed") (string= seam_confirmed "yes") (stringp oracle) (not (string= oracle "implementation")) (not (string= oracle ""))) (quote closed) (quote open))`
 
-  env: `{"red": "<observed result of the first run>", "green": "<observed result after the change>", "seam_confirmed": "yes|no", "oracle": "literal|worked-example|spec|implementation"}` — the oracle must be a present, non-empty string: the `stringp` and non-empty checks exist because a null or empty oracle would silently pass the old non-implementation check (a null is not the implementation, so the double negative approved it — the tautology guard bypassed exactly when the provenance is missing; an absent key refuses with the engine's unbound-symbol error, which is honest).
+   env: `{"red": "<observed result of the first run>", "green": "<observed result after the change>", "seam_confirmed": "yes|no", "oracle": "literal|worked-example|spec|implementation"}` — the oracle must be a present, non-empty string: the `stringp` and non-empty checks exist because a null or empty oracle would silently pass the old non-implementation check (a null is not the implementation, so the double negative approved it — the tautology guard bypassed exactly when the provenance is missing; an absent key refuses with the engine's unbound-symbol error, which is honest).
 
-  ```lisp-receipts
-  {"gate":"cycle","case":"closed","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"literal"},"expected":"closed"}
-  {"gate":"cycle","case":"tautology-implementation","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"implementation"},"expected":"open"}
-  {"gate":"cycle","case":"null-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":null},"expected":"open"}
-  {"gate":"cycle","case":"empty-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":""},"expected":"open"}
-  {"gate":"cycle","case":"unconfirmed-seam","env":{"red":"failed","green":"passed","seam_confirmed":"no","oracle":"literal"},"expected":"open"}
-  ```
+   ```lisp-receipts
+   {"gate":"cycle","case":"closed","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"literal"},"expected":"closed"}
+   {"gate":"cycle","case":"tautology-implementation","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":"implementation"},"expected":"open"}
+   {"gate":"cycle","case":"null-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":null},"expected":"open"}
+   {"gate":"cycle","case":"empty-oracle","env":{"red":"failed","green":"passed","seam_confirmed":"yes","oracle":""},"expected":"open"}
+   {"gate":"cycle","case":"unconfirmed-seam","env":{"red":"failed","green":"passed","seam_confirmed":"no","oracle":"literal"},"expected":"open"}
+   ```
 
-  An `open` cycle names what is missing: a test that never failed, a seam
-  never agreed, an expected value derived from the code, or a provenance
-  value that is absent, empty, or not a string.
-- **Close the slice with `TDD-2` (`lisp_eval`).** After all cycles for the slice close and `./script/clippy` plus the crate's tests run, verify:
-  - form: `(and (numberp open_cycles_count) (numberp closed_cycles_count) (numberp clippy_exit_code) (numberp test_exit_code) (= open_cycles_count 0) (> closed_cycles_count 0) (= clippy_exit_code 0) (= test_exit_code 0))`
-  - env: `{"open_cycles_count": 0, "closed_cycles_count": 1, "clippy_exit_code": 0, "test_exit_code": 0}`
-  - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
-    ```lisp-receipts
-    {"gate":"TDD-2","case":"pass","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":0},"expected":true}
-    {"gate":"TDD-2","case":"open-cycles-nonzero","env":{"open_cycles_count":1,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":0},"expected":false}
-    {"gate":"TDD-2","case":"zero-closed-cycles","env":{"open_cycles_count":0,"closed_cycles_count":0,"clippy_exit_code":0,"test_exit_code":0},"expected":false}
-    {"gate":"TDD-2","case":"clippy-failed","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":1,"test_exit_code":0},"expected":false}
-    {"gate":"TDD-2","case":"test-failed","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":101},"expected":false}
-    {"gate":"TDD-2","case":"non-numeric-exit-code","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":"0","test_exit_code":0},"expected":false}
-    ```
+   An `open` cycle names what is missing: a test that never failed, a seam
+   never agreed, an expected value derived from the code, or a provenance
+   value that is absent, empty, or not a string. Bound: at most 3 open cycles
+   per slice. Re-enter at red on each `open`; after the third consecutive
+   `open`, stop and surface the missing evidence to the user — no further
+   retry in this session.
+5. **Close the slice with `TDD-2` (`lisp_eval`).** After all cycles for the slice close and `./script/clippy` plus the crate's tests run, verify:
+   - form: `(and (numberp open_cycles_count) (numberp closed_cycles_count) (numberp clippy_exit_code) (numberp test_exit_code) (= open_cycles_count 0) (> closed_cycles_count 0) (= clippy_exit_code 0) (= test_exit_code 0))`
+   - env: `{"open_cycles_count": 0, "closed_cycles_count": 1, "clippy_exit_code": 0, "test_exit_code": 0}`
+   - receipts (beside the form; `check-skill-lisp-forms` evaluates each line's env over the form above and compares the expected result exactly):
+     ```lisp-receipts
+     {"gate":"TDD-2","case":"pass","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":0},"expected":true}
+     {"gate":"TDD-2","case":"open-cycles-nonzero","env":{"open_cycles_count":1,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":0},"expected":false}
+     {"gate":"TDD-2","case":"zero-closed-cycles","env":{"open_cycles_count":0,"closed_cycles_count":0,"clippy_exit_code":0,"test_exit_code":0},"expected":false}
+     {"gate":"TDD-2","case":"clippy-failed","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":1,"test_exit_code":0},"expected":false}
+     {"gate":"TDD-2","case":"test-failed","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":0,"test_exit_code":101},"expected":false}
+     {"gate":"TDD-2","case":"non-numeric-exit-code","env":{"open_cycles_count":0,"closed_cycles_count":1,"clippy_exit_code":"0","test_exit_code":0},"expected":false}
+     ```
 
 ## Registry Templates
 
