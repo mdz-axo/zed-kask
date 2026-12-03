@@ -54,6 +54,12 @@ Surfaces in scope: {{ surface_map.priority_surfaces | length }}
    - `check_script`: a `kask/scripts/check-*.sh` gate with its selftest
      fixture (the positive-violation pattern) — the load-bearing component
    - `test_pin`: the test that pins the fixed behavior
+   - `legitimate_work_check`: the concrete legitimate input or workload the
+     control must still allow, and a check that fails if the control
+     over-blocks it — validated by a mutation check (seed an over-broad
+     version of the control and confirm the benign check fails). When the
+     target has no definable benign workload, emit `null` with the one-line
+     scope limit; never invent a vacuous case.
    - `rules_trap`: only when the code-first test passes — genuine
      agent-side discipline no mechanical enforcement can see; when the
      check script already enforces the behavior, emit `null` with the
@@ -76,7 +82,7 @@ Produce `report` as JSON:
     "coverage_honesty": { "checked": ["..."], "not_checked": ["..."], "residual_risk": "..." },
     "defense_layer_coverage": "carried from adjudicated",
     "ratchet_proposals": [
-      { "finding_id": "...", "rules_trap": "... or null with the reason when the check script already enforces it", "check_script": "...", "test_pin": "..." }
+      { "finding_id": "...", "rules_trap": "... or null with the reason when the check script already enforces it", "check_script": "...", "test_pin": "...", "legitimate_work_check": "... or null with the one-line scope limit when no benign workload is definable" }
     ],
     "limitations": "..."
   }
