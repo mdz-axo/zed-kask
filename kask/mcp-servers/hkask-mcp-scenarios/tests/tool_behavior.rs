@@ -2045,6 +2045,60 @@ async fn scenario_frame_document_fills_defaults_for_empty_answers() {
     assert_eq!(parsed["subject"], "ACME");
     assert_eq!(parsed["framing_document"]["focal_question"], "");
     assert_eq!(parsed["framing_document"]["time_horizon"], "strategic");
+    assert_eq!(
+        parsed["framing_document"]["use_case"],
+        "landscape_exploration"
+    );
+    assert!(parsed["framing_document"]["action_deadline"].is_null());
+    assert_eq!(
+        parsed["framing_document"]["stakeholders"],
+        serde_json::json!([])
+    );
+}
+
+/// The object form of a stakeholder keeps the former parser's defaults:
+/// an absent role is "unknown" and the stakeholder is a persona by default.
+#[tokio::test]
+async fn scenario_frame_document_applies_stakeholder_object_defaults() {
+    let server = make_server();
+    let parsed = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: None,
+            answers: serde_json::from_value(serde_json::json!({
+                "stakeholders": [{}]
+            }))
+            .expect("valid framing answers"),
+        }
+    );
+    let stakeholder = &parsed["framing_document"]["stakeholders"][0];
+    assert_eq!(stakeholder["role"], "unknown");
+    assert_eq!(stakeholder["primary_concern"], "");
+    assert_eq!(stakeholder["likely_blind_spots"], serde_json::json!([]));
+    assert_eq!(stakeholder["include_as_persona"], true);
+}
+
+/// An empty action_deadline normalizes to None, and unknown answer keys
+/// are ignored as they were by the former JSON-blob parser.
+#[tokio::test]
+async fn scenario_frame_document_normalizes_empty_deadline_and_ignores_unknown_keys() {
+    let server = make_server();
+    let parsed = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: None,
+            answers: serde_json::from_value(serde_json::json!({
+                "action_deadline": "",
+                "unknown_key": "ignored"
+            }))
+            .expect("valid framing answers"),
+        }
+    );
+    assert!(parsed["framing_document"]["action_deadline"].is_null());
 }
 
 #[tokio::test]
