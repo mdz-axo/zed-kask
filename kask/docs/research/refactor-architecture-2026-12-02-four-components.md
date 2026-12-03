@@ -211,7 +211,8 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
 | `99a4083` | media: OMC/output provenance, educt count, clippy | 3 | 3 | 3 |
 | `81e44a9` | nostr: GitPublishContext, honest test names, D106 correction, re-anchored citations | 6 | 131 | 189 |
 | `712c4fc` | scenarios SC-05: typed `FramingAnswers`, panel sends an object, schema pin | 7 | 201 | 121 |
-| total | | 31 | 788 | 590 |
+| `977b398` | scenarios SC-05: default/tolerance boundary tests | 1 | 54 | 0 |
+| total | | 32 | 842 | 590 |
 
 ## Breaking changes and consumer updates
 
@@ -232,6 +233,9 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
   double-encodes; the manual JSON-blob parser is deleted. Defaults and the
   custom closed-vocabulary refusals are preserved, and a non-object answers
   value is refused at the typed boundary with the named JSON-object error.
+  Malformed field types (non-string scalars, non-array lists, non-object
+  stakeholders) are now refused structurally instead of silently defaulted;
+  unknown answer keys remain ignored.
 - `scenario_status` lock behavior and dependent-event `certainty_tier` values
   changed (correctness fixes); no request/response shape changed.
 - `scenarios_panel` internal dispatch consolidated into `dispatch_mutation`;
@@ -263,7 +267,7 @@ Post-slice (all affected crates plus supporting domain/widget crates):
   the only warning is the pre-existing `crates/agent/src/tools/spawn_agent_tool.rs`
   large-Err warning outside scope.
 - SC-05 follow-up: `cargo test -p hkask-mcp-scenarios -p scenarios_panel`
-  green (61 tool-behavior + 21 review-pin + 2 schema + 10 panel tests);
+  green (63 tool-behavior + 21 review-pin + 2 schema + 10 panel tests);
   isolated live probe accepted object answers with the documented defaults
   and refused string answers with the named JSON-object error; the
   tools/list schema now carries `$ref: #/$defs/FramingAnswers`.
