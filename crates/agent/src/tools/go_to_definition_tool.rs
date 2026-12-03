@@ -61,7 +61,7 @@ impl AgentTool for GoToDefinitionTool {
                 .symbol
                 .as_ref()
                 .map(|symbol| symbol.symbol_name.clone())
-                .or(input.symbol_name.clone())
+                .or(input.symbol_name)
                 .unwrap_or_else(|| "symbol".to_string());
             format!("Go to definition of `{symbol_name}`").into()
         } else {

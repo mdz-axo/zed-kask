@@ -14240,7 +14240,11 @@ async fn setup_lsp_tool_project(
     cx: &mut TestAppContext,
     source: &str,
     capabilities: Option<lsp::ServerCapabilities>,
-) -> (Entity<Project>, Option<lsp::FakeLanguageServer>) {
+) -> (
+    Entity<Project>,
+    Option<lsp::FakeLanguageServer>,
+    Option<project::lsp_store::OpenLspBufferHandle>,
+) {
     let fs = FakeFs::new(cx.executor());
     fs.insert_tree(path!("/test"), json!({"src": {"main.rs": source}}))
         .await;
@@ -14249,7 +14253,7 @@ async fn setup_lsp_tool_project(
         project.languages().add(language::rust_lang())
     });
 
-    let fake_server = if let Some(capabilities) = capabilities {
+    let (fake_server, lsp_handle) = if let Some(capabilities) = capabilities {
         let mut fake_servers = project.read_with(cx, |project, _| {
             project.languages().register_fake_lsp(
                 "Rust",
@@ -14264,18 +14268,20 @@ async fn setup_lsp_tool_project(
                 project.find_project_path("src/main.rs", cx)
             })
             .expect("src/main.rs should be in the project");
-        project
-            .update(cx, |project, cx| project.open_buffer(project_path, cx))
+        let (_buffer, lsp_handle) = project
+            .update(cx, |project, cx| {
+                project.open_buffer_with_lsp(project_path, cx)
+            })
             .await
             .expect("buffer should open");
         let fake_server = fake_servers.next().await.expect("fake server should start");
         cx.run_until_parked();
-        Some(fake_server)
+        (Some(fake_server), Some(lsp_handle))
     } else {
-        None
+        (None, None)
     };
 
-    (project, fake_server)
+    (project, fake_server, lsp_handle)
 }
 
 fn find_references_input(symbol_name: &str, line: u32) -> crate::FindReferencesToolInput {
@@ -14306,7 +14312,7 @@ fn go_to_definition_input(symbol_name: &str, line: u32) -> crate::GoToDefinition
 #[gpui::test]
 async fn test_find_references_true_empty_stays_clean(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\n",
         Some(lsp::ServerCapabilities {
@@ -14339,7 +14345,7 @@ async fn test_find_references_true_empty_stays_clean(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn test_find_references_unavailable_server_is_not_empty(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, _fake_server) = setup_lsp_tool_project(
+    let (project, _fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\n",
         Some(lsp::ServerCapabilities::default()),
@@ -14369,7 +14375,7 @@ async fn test_find_references_unavailable_server_is_not_empty(cx: &mut TestAppCo
 #[gpui::test]
 async fn test_go_to_definition_true_empty_stays_clean(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\n",
         Some(lsp::ServerCapabilities {
@@ -14401,7 +14407,7 @@ async fn test_go_to_definition_true_empty_stays_clean(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn test_go_to_definition_unavailable_server_is_not_empty(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, _fake_server) = setup_lsp_tool_project(
+    let (project, _fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\n",
         Some(lsp::ServerCapabilities::default()),
@@ -14454,7 +14460,7 @@ fn workspace_symbol(
 #[gpui::test]
 async fn test_find_references_name_only_resolves_symbol(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() { helper(); }\nfn helper() {}\n",
         Some(lsp::ServerCapabilities {
@@ -14514,7 +14520,7 @@ async fn test_find_references_name_only_resolves_symbol(cx: &mut TestAppContext)
 #[gpui::test]
 async fn test_find_references_name_only_ambiguous_returns_candidates(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\nfn helper() {}\nfn helper() {}\n",
         Some(lsp::ServerCapabilities {
@@ -14564,14 +14570,14 @@ async fn test_find_references_name_only_ambiguous_returns_candidates(cx: &mut Te
         result.contains("Multiple symbols match 'helper'"),
         "expected a candidate list, got: {result}"
     );
-    assert!(result.contains("src/main.rs:1"));
     assert!(result.contains("src/main.rs:2"));
+    assert!(result.contains("src/main.rs:3"));
 }
 
 #[gpui::test]
 async fn test_find_references_name_only_stale_range_is_rejected(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() {}\n",
         Some(lsp::ServerCapabilities {
@@ -14622,7 +14628,7 @@ async fn test_find_references_name_only_stale_range_is_rejected(cx: &mut TestApp
 #[gpui::test]
 async fn test_find_references_incoming_calls_mode(cx: &mut TestAppContext) {
     init_test(cx);
-    let (project, fake_server) = setup_lsp_tool_project(
+    let (project, fake_server, _lsp_handle) = setup_lsp_tool_project(
         cx,
         "fn main() { helper(); }\nfn helper() {}\n",
         Some(lsp::ServerCapabilities {
