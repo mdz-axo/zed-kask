@@ -133,11 +133,9 @@ async fn declare(server: &ScenariosServer, forecast_id: &str, events: Vec<Scenar
     set_clock(server, at_cutoff);
 }
 
-fn persistence_score_request(probability: f64, occurred: bool) -> ScoreRequest {
+fn persistence_score_request(occurred: bool) -> ScoreRequest {
     ScoreRequest {
-        resolver: "test-source".into(),
         forecast_id: "persistence-regression".to_string(),
-        events: vec![independent_event("event", "durable event", probability)],
         outcomes: vec![OutcomeEntry {
             event_id: "event".to_string(),
             occurred,
@@ -253,7 +251,7 @@ async fn snapshot_failure_preserves_journal_for_recovery() -> Result<(), Box<dyn
     // replacement, independently of the test runner's filesystem privileges.
     std::fs::create_dir(&snapshot_path)?;
     let result = server
-        .scenario_score(Parameters(persistence_score_request(0.9, false)))
+        .scenario_score(Parameters(persistence_score_request(false)))
         .await;
     assert!(result.is_err(), "persistence failure must reach the caller");
     // The retained journal must be the complete two-entry history for the
@@ -295,7 +293,7 @@ async fn snapshot_failure_preserves_journal_for_recovery() -> Result<(), Box<dyn
     // With the blockage cleared, the retry must succeed, publish a snapshot,
     // and only then clear the journal.
     recovered
-        .scenario_score(Parameters(persistence_score_request(0.9, false)))
+        .scenario_score(Parameters(persistence_score_request(false)))
         .await?;
     assert!(std::fs::read(&journal_path)?.is_empty());
     let snapshot: serde_json::Value = serde_json::from_slice(&std::fs::read(&snapshot_path)?)?;
@@ -340,7 +338,7 @@ async fn snapshot_with_uncleared_journal_recovers_exactly_once()
     std::fs::create_dir(&snapshot_path)?;
     assert!(
         server
-            .scenario_score(Parameters(persistence_score_request(0.9, false)))
+            .scenario_score(Parameters(persistence_score_request(false)))
             .await
             .is_err()
     );
@@ -360,7 +358,7 @@ async fn snapshot_with_uncleared_journal_recovers_exactly_once()
     )
     .await;
     publisher
-        .scenario_score(Parameters(persistence_score_request(0.3, true)))
+        .scenario_score(Parameters(persistence_score_request(true)))
         .await?;
     assert!(
         std::fs::read(&journal_path)?.is_empty(),
@@ -650,9 +648,7 @@ async fn scenario_assess_calibration_curve_is_subject_scoped() {
         declare(&server, &format!("scope-{subject}"), vec![event.clone()]).await;
         server
             .scenario_score(Parameters(ScoreRequest {
-                resolver: "test-source".into(),
                 forecast_id: format!("scope-{subject}"),
-                events: vec![event],
                 outcomes: vec![OutcomeEntry {
                     event_id: "evt".to_string(),
                     occurred,
@@ -805,9 +801,7 @@ async fn scenario_calibrate_withholds_unsupported_historical_correction() {
     server
         .scenario_score(Parameters(ScoreRequest {
             forecast_id: "history".into(),
-            events,
             outcomes,
-            resolver: "test-source".into(),
         }))
         .await
         .expect("resolved history");
@@ -1162,9 +1156,7 @@ async fn scenario_score_scores_the_tree_marginal_not_the_prior() {
         server,
         scenario_score,
         ScoreRequest {
-            resolver: "test-source".into(),
             forecast_id: "marginal-scoring".to_string(),
-            events: vec![root, dependent],
             outcomes: vec![OutcomeEntry {
                 event_id: "evt-dep".to_string(),
                 occurred: true,
@@ -1342,7 +1334,7 @@ async fn quantified_tree_survives_a_server_restart() {
 async fn scenario_resolution_requires_frozen_identity_and_unique_outcomes() {
     let server = make_server();
     let event = independent_event("event", "durable event", 0.8);
-    let mut req = persistence_score_request(0.8, true);
+    let mut req = persistence_score_request(true);
     assert!(
         server
             .scenario_score(Parameters(req))
@@ -1352,22 +1344,7 @@ async fn scenario_resolution_requires_frozen_identity_and_unique_outcomes() {
             .contains("not declared")
     );
     declare(&server, "persistence-regression", vec![event]).await;
-    req = persistence_score_request(0.2, true);
-    assert!(
-        server
-            .scenario_score(Parameters(req))
-            .await
-            .expect_err("p is frozen")
-            .to_string()
-            .contains("differs")
-    );
-    req = persistence_score_request(0.8, true);
-    req.resolver = "different-source".into();
-    assert!(server.scenario_score(Parameters(req)).await.is_err());
-    req = persistence_score_request(0.8, true);
-    req.events[0].question = "A different proposition".into();
-    assert!(server.scenario_score(Parameters(req)).await.is_err());
-    req = persistence_score_request(0.8, true);
+    req = persistence_score_request(true);
     req.outcomes.push(OutcomeEntry {
         event_id: "event".into(),
         occurred: true,
@@ -1380,17 +1357,17 @@ async fn scenario_resolution_requires_frozen_identity_and_unique_outcomes() {
             .to_string()
             .contains("duplicate")
     );
-    let first = invoke_tool!(server, scenario_score, persistence_score_request(0.8, true));
+    let first = invoke_tool!(server, scenario_score, persistence_score_request(true));
     assert!((first["aggregate"]["brier_score"].as_f64().expect("score") - 0.04).abs() < 1e-12);
     assert!(first.get("calibration_note").is_none());
     assert!(first["aggregate"].get("interpretation").is_none());
     server
-        .scenario_score(Parameters(persistence_score_request(0.8, true)))
+        .scenario_score(Parameters(persistence_score_request(true)))
         .await
         .expect("same replay");
     assert!(
         server
-            .scenario_score(Parameters(persistence_score_request(0.8, false)))
+            .scenario_score(Parameters(persistence_score_request(false)))
             .await
             .expect_err("conflict")
             .to_string()
@@ -1438,8 +1415,6 @@ async fn scenario_declaration_rejects_late_scaffolds_and_early_outcomes() {
         server
             .scenario_score(Parameters(ScoreRequest {
                 forecast_id: "future".into(),
-                events: vec![event],
-                resolver: "test-source".into(),
                 outcomes: vec![OutcomeEntry {
                     event_id: "evt".into(),
                     occurred: true
@@ -1462,7 +1437,7 @@ async fn unmatched_outcomes_are_explicit_and_empty_bins_are_insufficient() {
         vec![independent_event("event", "durable event", 0.8)],
     )
     .await;
-    let mut req = persistence_score_request(0.8, true);
+    let mut req = persistence_score_request(true);
     req.outcomes.push(OutcomeEntry {
         event_id: "unrelated".into(),
         occurred: false,
@@ -1549,9 +1524,7 @@ async fn signed_cancellation_is_descriptive_not_calibration_certification() {
     server
         .scenario_score(Parameters(ScoreRequest {
             forecast_id: "cancellation".into(),
-            events,
             outcomes,
-            resolver: "test-source".into(),
         }))
         .await
         .expect("resolve");
@@ -1632,16 +1605,16 @@ async fn exact_cutoff_admits_short_horizon_but_not_hindsight_or_early_resolution
         .expect("one nanosecond is a legitimate prospective horizon");
     assert!(
         server
-            .scenario_score(Parameters(persistence_score_request(0.8, true)))
+            .scenario_score(Parameters(persistence_score_request(true)))
             .await
             .is_err()
     );
     set_clock(&server, at_cutoff);
-    let body = invoke_tool!(server, scenario_score, persistence_score_request(0.8, true));
+    let body = invoke_tool!(server, scenario_score, persistence_score_request(true));
     assert!((body["aggregate"]["brier_score"].as_f64().expect("score") - 0.04).abs() < 1e-12);
     set_clock(&server, immediately_after_cutoff);
     server
-        .scenario_score(Parameters(persistence_score_request(0.8, true)))
+        .scenario_score(Parameters(persistence_score_request(true)))
         .await
         .expect("later replay");
     // A corrupt/hindsight history row cannot bypass the declaration-time check.
@@ -1655,7 +1628,7 @@ async fn exact_cutoff_admits_short_horizon_but_not_hindsight_or_early_resolution
     }
     assert!(
         server
-            .scenario_score(Parameters(persistence_score_request(0.8, true)))
+            .scenario_score(Parameters(persistence_score_request(true)))
             .await
             .expect_err("declared_at must be checked")
             .to_string()
@@ -1767,8 +1740,6 @@ async fn compaction_fault_restarts_and_retries_the_complete_101_event_declaratio
         &restarted
             .scenario_score(Parameters(ScoreRequest {
                 forecast_id: "complete".into(),
-                events: events.clone(),
-                resolver: "test-source".into(),
                 outcomes,
             }))
             .await
@@ -1826,8 +1797,6 @@ async fn complementary_probabilities_report_signed_error_not_overconfidence() {
     server
         .scenario_score(Parameters(ScoreRequest {
             forecast_id: "complements".into(),
-            events,
-            resolver: "test-source".into(),
             outcomes,
         }))
         .await
@@ -2191,8 +2160,6 @@ async fn scenario_calibration_reports_the_declared_forecast() {
         scenario_score,
         ScoreRequest {
             forecast_id: "calibrate-me".into(),
-            events: vec![event],
-            resolver: "test-source".into(),
             outcomes: vec![OutcomeEntry {
                 event_id: "evt-1".into(),
                 occurred: false,
@@ -2469,6 +2436,42 @@ async fn scenario_assess_scores_the_framed_project() {
     assert_eq!(parsed["project_id"], "ACME");
     assert!(parsed["phases"].as_object().is_some());
     assert!(parsed["unreported_metrics"].as_array().is_some());
+}
+
+/// SC-07: equity-forecast mutations advance the same change counter the
+/// panel polls, so a persisted price target is not invisible to it.
+#[tokio::test]
+async fn equity_forecast_mutations_advance_the_change_counter() {
+    let server = make_server();
+    let before = invoke_tool!(server, scenario_status, StatusRequest {});
+    let before_changes = before["changes"].as_u64().expect("changes counter");
+
+    let _ = invoke_tool!(
+        server,
+        forecast_persist,
+        EquityForecastPersistRequest {
+            symbol: "ACME".into(),
+            forecast_date: "2026-11-09".into(),
+            horizon: "1yr".into(),
+            forecast_price_change: Some(0.10),
+            forecast_multiple: Some(12.0),
+            forecast_price: None,
+            current_price: None,
+            forecast_probability: Some(0.8),
+            revision_of: None,
+            forecast_id: Some("change-counter".into()),
+            scenario_project_id: None,
+            scenario_tree: None,
+            impact_mappings_ref: None,
+            fused_volatility: None,
+        }
+    );
+
+    let after = invoke_tool!(server, scenario_status, StatusRequest {});
+    assert!(
+        after["changes"].as_u64().expect("changes counter") > before_changes,
+        "equity forecast mutation must advance changes: before={before}, after={after}"
+    );
 }
 
 #[tokio::test]

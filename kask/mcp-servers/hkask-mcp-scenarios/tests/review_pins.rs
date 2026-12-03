@@ -614,7 +614,7 @@ async fn an_unreadable_forecast_snapshot_is_never_overwritten() {
         wire!(
             server,
             scenario_score,
-            json!({"forecast_id": "f", "events": events, "resolver": "pins", "outcomes": []})
+            json!({"forecast_id": "f", "outcomes": []})
         ),
         FailedPrecondition,
         "forecasts.json",
@@ -734,7 +734,7 @@ async fn records_written_before_this_change_still_read_and_score() {
     let scored = wire!(
         server,
         scenario_score,
-        json!({"forecast_id": "old", "events": [event("evt", 0.8, json!([]))], "resolver": "pins",
+        json!({"forecast_id": "old",
                "outcomes": [{"event_id": "evt", "occurred": true}]})
     )
     .expect("an older declaration scores against the same event");

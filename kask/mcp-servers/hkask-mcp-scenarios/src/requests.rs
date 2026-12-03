@@ -349,12 +349,9 @@ pub struct DeclareRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScoreRequest {
-    /// Forecast record ID
+    /// Forecast record ID. The frozen declaration (events, resolver,
+    /// cutoffs) is read from the store; the caller does not resend it.
     pub forecast_id: String,
-    /// Exact declared events; changed propositions require a new forecast identity.
-    pub events: Vec<ScenarioEvent>,
-    /// Must match the source rule frozen by scenario_declare.
-    pub resolver: String,
     /// Outcomes: which events occurred.
     pub outcomes: Vec<OutcomeEntry>,
 }

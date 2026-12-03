@@ -155,7 +155,8 @@ hkask_mcp_server::mcp_server!(
 );
 
 impl ScenariosServer {
-    /// Combined monotonic change counter across project and forecast stores.
+    /// Combined monotonic change counter across project, scenario-forecast,
+    /// and equity-forecast stores.
     fn change_counter(&self) -> u64 {
         let project_changes = self
             .project_store
@@ -167,7 +168,14 @@ impl ScenariosServer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .changes();
-        project_changes.saturating_add(forecast_changes)
+        let equity_changes = self
+            .equity_forecast_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .changes();
+        project_changes
+            .saturating_add(forecast_changes)
+            .saturating_add(equity_changes)
     }
 
     /// Persist a tree into the project record (PR-07): upsert the project
@@ -267,6 +275,30 @@ fn tree_nodes_json(tree: &EventTree) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// One forecast row in the shared read-model shape used by
+/// `scenario_forecast_list` and `scenario_project_get`.
+fn forecast_entry_json(
+    r: &types::StoredForecastRecord,
+    now: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
+    let is_overdue = r.outcome.is_none() && now >= r.declaration.resolution_at;
+    serde_json::json!({
+        "forecast_id": r.forecast_id,
+        "event_id": r.event_id,
+        "event_name": r.event_name,
+        "subject": r.subject,
+        "probability": r.probability,
+        "deadline": r.declaration.event.deadline.to_string(),
+        "declared_at": r.declaration.declared_at,
+        "resolution_at": r.declaration.resolution_at.to_rfc3339(),
+        "resolver": r.declaration.resolver,
+        "outcome": r.outcome,
+        "resolved_at": r.resolved_at.map(|d| d.to_string()),
+        "is_prospective": r.declaration.is_prospective(),
+        "is_overdue": is_overdue,
+    })
+}
+
 #[tool_router(router = scenario_router, vis = "pub")]
 impl ScenariosServer {
     /// Return the current state snapshot for TUI display.
@@ -358,10 +390,19 @@ impl ScenariosServer {
                     projects.changes(),
                 )
             };
-            let changes = project_changes.saturating_add(forecast_changes);
+            let (equity_error, equity_changes) = {
+                let equity = self
+                    .equity_forecast_store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                (equity.load_error().map(str::to_owned), equity.changes())
+            };
+            let changes = project_changes
+                .saturating_add(forecast_changes)
+                .saturating_add(equity_changes);
             let store_errors: Vec<String> = [
                 forecast_error,
-                self.equity_forecast_store.lock().unwrap_or_else(|e| e.into_inner()).load_error().map(str::to_owned),
+                equity_error,
                 project_error,
             ]
             .into_iter()
@@ -539,24 +580,7 @@ impl ScenariosServer {
             });
             let forecasts_json: Vec<serde_json::Value> = forecasts
                 .into_iter()
-                .map(|r| {
-                    let is_overdue = r.outcome.is_none() && now >= r.declaration.resolution_at;
-                    serde_json::json!({
-                        "forecast_id": r.forecast_id,
-                        "event_id": r.event_id,
-                        "event_name": r.event_name,
-                        "subject": r.subject,
-                        "probability": r.probability,
-                        "deadline": r.declaration.event.deadline.to_string(),
-                        "declared_at": r.declaration.declared_at,
-                        "resolution_at": r.declaration.resolution_at.to_rfc3339(),
-                        "resolver": r.declaration.resolver,
-                        "outcome": r.outcome,
-                        "resolved_at": r.resolved_at.map(|d| d.to_string()),
-                        "is_prospective": r.declaration.is_prospective(),
-                        "is_overdue": is_overdue,
-                    })
-                })
+                .map(|r| forecast_entry_json(r, now))
                 .collect();
 
             let subject_store = forecasts_guard.filtered_by_subject(&project.subject);
@@ -687,24 +711,7 @@ impl ScenariosServer {
 
             let entries: Vec<serde_json::Value> = records
                 .into_iter()
-                .map(|r| {
-                    let is_overdue = r.outcome.is_none() && now >= r.declaration.resolution_at;
-                    serde_json::json!({
-                        "forecast_id": r.forecast_id,
-                        "event_id": r.event_id,
-                        "event_name": r.event_name,
-                        "subject": r.subject,
-                        "probability": r.probability,
-                        "deadline": r.declaration.event.deadline.to_string(),
-                        "declared_at": r.declaration.declared_at,
-                        "resolution_at": r.declaration.resolution_at.to_rfc3339(),
-                        "resolver": r.declaration.resolver,
-                        "outcome": r.outcome,
-                        "resolved_at": r.resolved_at.map(|d| d.to_string()),
-                        "is_prospective": r.declaration.is_prospective(),
-                        "is_overdue": is_overdue,
-                    })
-                })
+                .map(|r| forecast_entry_json(r, now))
                 .collect();
 
             drop(store);
@@ -1828,14 +1835,13 @@ impl ScenariosServer {
 
     /// Resolve only a previously declared identity; never create a forecast here.
     #[tool(
-        description = "Record outcomes for an existing scenario forecast. Requires exact frozen events and resolver; scores stored marginal probabilities, never resolution-time submissions. Duplicate outcomes and conflicting replays are invalid. Nonmatching outcomes are explicitly listed and ignored. Legacy records lacking declarations remain unscored history. Raw loss does not certify calibration."
+        description = "Record outcomes for an existing scenario forecast by forecast_id. The frozen declaration (events, resolver, cutoffs) is read from the store; scores stored marginal probabilities, never resolution-time submissions. Duplicate outcomes and conflicting replays are invalid. Nonmatching outcomes are explicitly listed and ignored. Legacy records lacking declarations remain unscored history. Raw loss does not certify calibration."
     )]
     pub async fn scenario_score(
         &self,
         Parameters(req): Parameters<ScoreRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "scenario_score", async {
-            superforecast::build_event_tree(&req.events).map_err(map_scenario_error)?;
             let mut seen = std::collections::HashSet::new();
             for outcome in &req.outcomes {
                 if !seen.insert(&outcome.event_id) {
@@ -1848,22 +1854,13 @@ impl ScenariosServer {
             if records.is_empty() {
                 return Err(McpToolError::not_found(format!("forecast '{}' was not declared", req.forecast_id)));
             }
-            if records.len() != req.events.len() {
-                return Err(McpToolError::invalid_argument("events must exactly match the frozen declaration"));
-            }
             let now = store.now();
             let today = now.date_naive();
             // Validate the complete request before any mutation, including replay conflicts.
+            // The stored declaration is authoritative: the caller no longer
+            // resends events or resolver, so there is nothing to compare.
             for record in &records {
-                let event = req.events.iter().find(|e| e.id == record.event_id)
-                    .ok_or_else(|| McpToolError::invalid_argument("event identity differs from declaration"))?;
                 let declaration = &record.declaration;
-                if serde_json::to_value(event).map_err(|e| McpToolError::internal(e.to_string()))?
-                    != serde_json::to_value(&declaration.event).map_err(|e| McpToolError::internal(e.to_string()))?
-                    || declaration.resolver != req.resolver
-                {
-                    return Err(McpToolError::invalid_argument("proposition, horizon, probability or resolver differs from declaration"));
-                }
                 if !declaration.is_prospective() {
                     return Err(McpToolError::invalid_argument("stored declared_at must precede resolution_at; hindsight declarations cannot be scored"));
                 }

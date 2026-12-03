@@ -1467,7 +1467,6 @@ impl ScenariosPanel {
         let Some(ActiveScenarioForm::ResolveOutcome {
             forecast_id,
             event_id,
-            resolver,
             occurred,
             ..
         }) = &self.active_form
@@ -1476,20 +1475,9 @@ impl ScenariosPanel {
         };
         let forecast_id = forecast_id.clone();
         let event_id = event_id.clone();
-        let resolver = resolver.clone();
         let occurred = *occurred;
-        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
-            return;
-        };
-        let events_json: Vec<serde_json::Value> = tree
-            .nodes
-            .iter()
-            .map(|n| n.to_scenario_event_json())
-            .collect();
         let args = serde_json::json!({
             "forecast_id": forecast_id,
-            "events": events_json,
-            "resolver": resolver,
             "outcomes": [{ "event_id": event_id, "occurred": occurred }],
         });
         self.dispatch_mutation(cx, SCORE_TOOL, args, "Score failed", |panel, cx| {
