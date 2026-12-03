@@ -77,7 +77,7 @@ async fn pair(authors: &[&Keys]) -> Pair {
         ListenerState::Down(reason) => panic!("the listener must be up: {reason}"),
     };
     let announcement = dir.path().join("listener.json");
-    let announcement_guard = announce_listener(&relay.listener, &announcement)
+    let announcement_guard = announce_listener(&relay.listener, "ws", &announcement)
         .expect("the relay announces its listener");
 
     let client = NostrClientServer::new(
@@ -236,6 +236,7 @@ async fn a_withdrawn_announcement_leaves_the_client_with_no_local_relay() {
     .expect("writes stale announcement");
     let _ = announce_listener(
         &ListenerState::Down("the port is taken".to_string()),
+        "ws",
         &announcement,
     )
     .expect("withdrawn");
