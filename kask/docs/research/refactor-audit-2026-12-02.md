@@ -513,3 +513,35 @@ Open Questions board:
   pathspec; they are not part of this work.
 - Rendered GPUI behavior was verified by compile + unit tests, not an
   interactive pass.
+
+## Post-rebuild verification (2026-12-03)
+
+- Source: clean tree at `8f64732`; all four-component commits are ancestors
+  of HEAD. The separate report file was folded into this appendix by the
+  2026-12-03 docs consolidation (`11ffb8b`).
+- Running processes execute the installed binaries: `sha256sum
+  /proc/<pid>/exe` matches `~/.local/bin/` for kata-kanban (pid 15764),
+  scenarios (15824), media (15853), and nostr-client (15933).
+- Fresh tests pass: scenarios 64 tool-behavior + 21 review-pin + 2 schema +
+  10 panel; kata-kanban server/domain/panel suites; media and nostr suites
+  were exercised by the concurrent refactor's own gates.
+- Deployed probes (isolated stdio against `~/.local/bin`): scenarios
+  `scenario_frame_document` returns the typed `$ref` schema and persists
+  object answers with the documented defaults; `scenario_score` requires
+  only `forecast_id`/`outcomes`; kata-kanban `kanban_board_import` replays
+  the same `board_id` with `replayed=true`; media `gallery_status` ok;
+  nostr `nostr_account` ok.
+- The media surface is now 81 tools (was 91 at review time): the concurrent
+  refactor retired `layers_search` and `layers_render_edl` among others.
+  `record_and_transcribe` and `gallery_lineage` remain present.
+- Citation oracles on the current tree: scenarios 47/47 and kata-kanban
+  38/38 still pass. Media (91/102) and nostr (45/48) citations are stale
+  because the concurrent refactors moved or removed the cited code; those
+  artifacts need a refresh, not silent re-anchoring.
+- Docs gates pass: `check-docs-citations.sh`,
+  `check-code-docs-citations.sh`, `check-rustfmt.sh`,
+  `check-mcp-registration.sh`.
+- Recommendation: close the four-component refactor thread. Re-scope the
+  media and nostr follow-up cards against the current tree, and narrow the
+  ImpactMapping/score-contract ruling card to ImpactMapping alone — the
+  score contract was resolved by SC-04 (`68cd008`).
