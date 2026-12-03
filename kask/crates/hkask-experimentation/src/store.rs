@@ -786,7 +786,6 @@ impl ExperimentationStore {
     /// referenced reports cover; the store sums recorded run counts against
     /// the experiment's declared `max_runs` ceiling and refuses the record
     /// with a typed `BudgetExhausted` error — never a silent overshoot.
-    #[allow(clippy::too_many_arguments)]
     pub fn record_fitness(
         &self,
         experiment_id: &str,
@@ -1174,7 +1173,6 @@ impl ExperimentationStore {
 
     // ── Selection ──────────────────────────────────────────────────────
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_selection_with_outcomes(
         &self,
         experiment_id: &str,

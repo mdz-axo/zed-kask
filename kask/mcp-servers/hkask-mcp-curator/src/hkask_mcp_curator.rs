@@ -1887,7 +1887,6 @@ async fn publish_semantic_write(
         .map_err(|error| map_memory_store_error(error, "Failed to publish memory and embedding"))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn publish_provenance_upgraded_revision(
     inference_port: &dyn hkask_types::InferencePort,
     source_memory: &Arc<hkask_memory::MemoryStore>,

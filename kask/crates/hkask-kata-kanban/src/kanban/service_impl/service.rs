@@ -1374,7 +1374,6 @@ impl KanbanService {
     // The double-Option fields are inherent to this patch API; grouping them
     // into a struct would obscure the None / Some(None) / Some(Some(x)) trichotomy
     // documented above, so we accept the argument count.
-    #[allow(clippy::too_many_arguments)]
     #[must_use = "result must be used"]
     pub fn task_update(
         &self,

@@ -1301,7 +1301,6 @@ pub fn sign_blossom_upload_auth(
 /// Sign a NIP-57 `kind: 9734` zap request event.
 ///
 /// Only admitted via `host/sign_nostr_zap` in the editor — never `autopublish`.
-#[allow(clippy::too_many_arguments)]
 pub fn sign_zap_request(
     key: &SecretKey,
     created_at: u64,

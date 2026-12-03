@@ -263,7 +263,6 @@ impl CorpusServer {
     /// summary. Concurrent batch processing prevents MCP context server timeouts
     /// on large corpora (33K+ chunks) — the previous sequential loop took
     /// minutes, exceeding the ~30s MCP timeout.
-    #[allow(clippy::too_many_arguments)]
     async fn embed_batch_from_jsonl(
         &self,
         chunks_path: &str,
