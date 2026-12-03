@@ -251,6 +251,7 @@ mod tests {
             shell: "bash".to_string(),
             harness_profile_id: Some(spec.id),
             harness_dialect_rules: spec.dialect_rules,
+            static_context: None,
         }
         .render(&templates)
         .expect("render qwen-code harness prompt");

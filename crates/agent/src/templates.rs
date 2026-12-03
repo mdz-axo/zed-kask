@@ -108,6 +108,9 @@ pub struct CompactSystemPromptTemplate<'a> {
     pub shell: String,
     pub harness_profile_id: Option<&'static str>,
     pub harness_dialect_rules: Option<&'static str>,
+    /// Agent overlay (Curator or Steer) rendered in `## Session Context`.
+    /// `None` for ordinary local-model threads.
+    pub static_context: Option<SharedString>,
 }
 
 impl Template for CompactSystemPromptTemplate<'_> {
@@ -207,6 +210,7 @@ mod tests {
             shell: "bash".to_string(),
             harness_profile_id: None,
             harness_dialect_rules: None,
+            static_context: None,
         }
         .render(&templates)
         .unwrap();
@@ -244,6 +248,7 @@ mod tests {
             shell: "bash".to_string(),
             harness_profile_id: None,
             harness_dialect_rules: None,
+            static_context: None,
         }
         .render(&templates)
         .unwrap();
@@ -251,6 +256,28 @@ mod tests {
             !without_tools.contains("## Tools"),
             "a model with no tools is not told about tools"
         );
+    }
+
+    #[test]
+    fn test_compact_system_prompt_renders_agent_overlay() {
+        let project = prompt_store::ProjectContext::default();
+        let templates = Templates::new();
+        let rendered = CompactSystemPromptTemplate {
+            project: &project,
+            available_tools: vec!["read_file".into()],
+            provider_id: "ollama".to_string(),
+            model_id: "qwen3:1.7b".to_string(),
+            private_inference: true,
+            date: "2026-01-01".to_string(),
+            shell: "bash".to_string(),
+            harness_profile_id: None,
+            harness_dialect_rules: None,
+            static_context: Some("CURATOR-COMPACT".into()),
+        }
+        .render(&templates)
+        .unwrap();
+        assert!(rendered.contains("## Session Context"));
+        assert!(rendered.contains("CURATOR-COMPACT"));
     }
 
     #[test]

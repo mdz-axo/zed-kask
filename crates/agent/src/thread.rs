@@ -7281,6 +7281,22 @@ impl Thread {
                 spec.profile,
                 crate::harness_profile::HarnessProfile::CompactLocal
             );
+            // zed-kask: D107 — the local harness template has no overlay slot
+            // by default, so a Curator (or Steer) thread on a local model was
+            // silently stripped of its identity while keeping Curator wiring.
+            // Carry the agent's static context: the full-tool local profiles
+            // get the full overlay; the compact 6-tool profile gets the honest
+            // compact Curator context (its tool limit stated, not hidden).
+            let static_context = self.kask.static_context().cloned();
+            let static_context = if is_compact_local {
+                static_context.map(|context| {
+                    SharedString::from(crate::curator_agent_server::compact_static_context(
+                        &context,
+                    ))
+                })
+            } else {
+                static_context
+            };
             return CompactSystemPromptTemplate {
                 project: self.project_context.read(cx),
                 available_tools,
@@ -7291,6 +7307,7 @@ impl Thread {
                 shell: crate::sandboxing::terminal_shell_name(self.project.read(cx), cx),
                 harness_profile_id: (!is_compact_local).then_some(spec.id),
                 harness_dialect_rules: spec.dialect_rules,
+                static_context,
             }
             .render(&self.templates)
             .context("failed to build local harness system prompt")
@@ -16715,6 +16732,51 @@ mod tests {
                 );
             });
         });
+    }
+
+    /// D107 root-cause pin: the local-harness early return used to drop the
+    /// agent's static context, so a Curator thread on a local model kept its
+    /// Curator wiring but rendered with no Curator identity. The compact
+    /// 6-tool profile now gets the honest compact Curator context; the
+    /// full-tool local profiles get the full overlay.
+    #[gpui::test]
+    async fn curator_static_context_survives_local_harness_profiles(cx: &mut TestAppContext) {
+        let (thread, _event_stream, _fake) = setup_thread_for_test(cx).await;
+        let local = crate::tests::register_local_fake_provider(cx);
+
+        let small = local.update_model("small", |model| {
+            model.max_token_count = 4_096;
+            model.max_input_tokens = 4_096;
+        });
+        let compact_prompt = cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_agent_id(crate::CURATOR_AGENT_ID.clone(), cx);
+                thread.set_static_context(crate::CURATOR_STATIC_CONTEXT.into(), cx);
+                thread.set_model(small, cx);
+                thread.render_system_prompt(Vec::new(), cx)
+            })
+        });
+        assert!(compact_prompt.contains("## Session Context"));
+        assert!(compact_prompt.contains("Curator Role (compact local profile)"));
+        assert!(compact_prompt.contains("Curator action tools and MCP tools are unavailable"));
+        assert!(
+            !compact_prompt.contains("### Reference models"),
+            "the compact profile cannot retrieve reference models"
+        );
+
+        let qwen = local.update_model("qwen3.5:9b", |model| {
+            model.max_token_count = 262_144;
+            model.max_input_tokens = 262_144;
+        });
+        let qwen_prompt = cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(qwen, cx);
+                thread.render_system_prompt(Vec::new(), cx)
+            })
+        });
+        assert!(qwen_prompt.contains("## Session Context"));
+        assert!(qwen_prompt.contains("### Reference models"));
+        assert!(qwen_prompt.contains("## Curator Role"));
     }
 
     /// The D100 roundtrip tests' shared restore leg: rebuild a Thread from

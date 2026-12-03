@@ -30,3 +30,13 @@ Project roots:
 {{#each worktrees}}
 - `{{abs_path}}`
 {{/each}}
+
+{{#if static_context}}
+## Session Context
+
+The following context was loaded for this session:
+
+``````
+{{{static_context}}}
+``````
+{{/if}}

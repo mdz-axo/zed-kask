@@ -68,11 +68,15 @@ rules, skills and tool schemas. `Thread::render_system_prompt` sends it
 `crates/agent/src/thread.rs`). This is a second, separate prompt, not an
 overlay. It carries the answer shape, the truthfulness rules, a short tool
 discipline and the system facts. It does not carry project rules, the personal
-`AGENTS.md`, the skills catalog, the goal lifecycle, ontology anchoring or the
-session context, so a Curator thread on such a model runs without its overlay.
-The same threads are offered only six file and search tools and no MCP server
-tools (see `kask/docs/diagrams/mcp-dispatch.md`). Pinned by
-`test_compact_system_prompt_is_small_and_self_contained` and
+`AGENTS.md`, the skills catalog, the goal lifecycle or ontology anchoring. It
+does carry the agent's static context: a Curator thread on a full-tool
+local-harness profile (`qwen-code`, `deepseek-tui`, `minimal`) renders the full
+Curator overlay, while the compact 6-tool profile renders
+`CURATOR_COMPACT_CONTEXT`, which keeps the identity and values and states the
+tool limit honestly. The same threads are offered only six file and search
+tools and no MCP server tools (see `kask/docs/diagrams/mcp-dispatch.md`). Pinned by
+`test_compact_system_prompt_is_small_and_self_contained`,
+`curator_static_context_survives_local_harness_profiles` and
 `small_local_model_gets_the_compact_prompt_and_tools`.
 
 ## 3. Rendering pipeline

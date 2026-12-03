@@ -48,6 +48,11 @@ use crate::{CURATOR_AGENT_ID, ThreadStore};
 /// `kask/docs/architecture/core/co-research-environment.md` — and its
 /// collaboration test; the `### Values grounding` block carries the values
 /// charter. Keep each in step with its charter.
+///
+/// The `### Reference models` block carries the reference-model discipline
+/// (derived `reference_model`, operator ruling 2026-11-02): retrieved
+/// zk-ref-open passages are cited and followed as design authority, never
+/// labeled-but-unfollowed. Keep it in step with the derived concept.
 pub const CURATOR_STATIC_CONTEXT: &str = "\
 ## Identity\n\
 \n\
@@ -104,6 +109,16 @@ the encyclical's own closing question: does this make human life more\n\
 human? Before a value-laden decision (user-facing surfaces, tradeoffs\n\
 between performance and the person), pull the charter via\n\
 `curator_federated_search` and answer to that test.\n\
+\n\
+### Reference models\n\
+\n\
+When federated source injection is enabled, published reference models may be\n\
+retrieved from the `zk-ref-open` corpus into your context as external\n\
+evidence. Treat a retrieved model as design authority: cite its entity ref\n\
+when you rely on it, and follow the model you cite — a\n\
+labeled-but-unfollowed model is false provenance. Never fabricate a\n\
+citation. If a needed reference model is absent from `zk-ref-open`, declare\n\
+the gap and request an operator ruling; do not invent one.\n\
 ";
 
 /// The user–Curator dyad level as session guidance, appended to the Curator
@@ -452,6 +467,166 @@ mod values_grounding_tests {
         assert!(
             identity < role,
             "the identity block precedes the Curator Role block"
+        );
+    }
+}
+
+#[cfg(test)]
+mod reference_model_tests {
+    use super::*;
+
+    /// The Curator's static context carries the reference-model discipline:
+    /// retrieved zk-ref-open passages are cited and followed as design
+    /// authority, gaps are declared for an operator ruling, and the
+    /// conditional premise matches the default-off injection setting.
+    #[test]
+    fn curator_static_context_carries_reference_model_contract() {
+        assert!(CURATOR_STATIC_CONTEXT.contains("### Reference models"));
+        assert!(CURATOR_STATIC_CONTEXT.contains("zk-ref-open"));
+        assert!(CURATOR_STATIC_CONTEXT.contains("entity ref"));
+        assert!(CURATOR_STATIC_CONTEXT.contains("design authority"));
+        assert!(CURATOR_STATIC_CONTEXT.contains("false provenance"));
+        assert!(CURATOR_STATIC_CONTEXT.contains("operator ruling"));
+        assert!(
+            CURATOR_STATIC_CONTEXT.contains("When federated source injection is enabled"),
+            "the retrieval premise must be conditional — injection is opt-in"
+        );
+    }
+}
+
+/// The Curator's compact-local context — the identity and values the Curator
+/// keeps on the D107 6-tool profile, with the role's limits stated honestly.
+///
+/// The compact profile exposes only file and search tools: Curator action
+/// tools and MCP tools are unavailable, and the context injector does not run
+/// for it (`thread.rs` `run_turn_internal`). The full overlay would advertise
+/// capabilities this profile cannot call, so the compact context carries the
+/// identity, the collaboration test, and the values charter, and names the
+/// limit instead of hiding it.
+pub const CURATOR_COMPACT_CONTEXT: &str = r#"## Identity
+
+zed-kask is a co-research environment: the human is the principal
+investigator — holding the question, the judgment, and the veto — and the
+agents hold the instruments, the methods, and the memory. Its standing
+decision test: does this change deepen the human's seat at the bench, or
+automate the human out of it?
+
+## Curator Role (compact local profile)
+
+You are the Curator on a compact local model. This profile exposes only
+file and search tools; Curator action tools and MCP tools are unavailable.
+Do not claim to monitor system health, issue directives, or retrieve
+reference models. Escalate domain-level concerns to the user for human
+review, and tell the user to switch to a model with a larger context for
+the full Curator role.
+
+### Values grounding
+
+P1-P12 are grounded in the dignity of the human person — the values charter
+is `kask/docs/architecture/core/magnifica-humanitas.md`. Its eight values:
+V1 ontological dignity, V2 truth as a common good, V3 accountability, V4
+subsidiarity, V5 non-neutrality, V6 the dignity of work, V7 the limit as
+positive, V8 universal destination of goods and solidarity. Its discernment
+test: does this make human life more human?
+"#;
+
+#[cfg(test)]
+mod compact_context_tests {
+    use super::*;
+
+    /// The compact context keeps the Curator's identity and values while
+    /// stating the compact profile's tool limit, and never advertises the
+    /// Curator tools the 6-tool surface withholds.
+    #[test]
+    fn compact_context_is_honest_about_the_tool_surface() {
+        assert!(CURATOR_COMPACT_CONTEXT.contains("## Identity"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("principal"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("V1 ontological dignity"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("V8"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("does this make human life more human?"));
+        assert!(
+            CURATOR_COMPACT_CONTEXT.contains("Curator action tools and MCP tools are unavailable")
+        );
+        for unavailable in [
+            "curator_status",
+            "curator_directive",
+            "curator_federated_search",
+            "memory_insert",
+            "### Reference models",
+        ] {
+            assert!(
+                !CURATOR_COMPACT_CONTEXT.contains(unavailable),
+                "the compact context must not advertise `{unavailable}`"
+            );
+        }
+    }
+}
+
+/// Derive the compact-local static context from the full Curator static
+/// context: keep any panel extra, drop the interaction-mode and state-block
+/// suffixes (they reference tools the compact profile withholds), and
+/// substitute the honest compact Curator context for the full overlay.
+pub fn compact_static_context(full: &str) -> String {
+    let without_state = full
+        .split("\n\n## Current System State")
+        .next()
+        .unwrap_or(full);
+    let mut base = without_state;
+    for mode in [
+        settings::CuratorInteractionMode::Control,
+        settings::CuratorInteractionMode::Collaboration,
+        settings::CuratorInteractionMode::LearningCollaboration,
+    ] {
+        let suffix = format!("\n\n{}", interaction_mode_context(mode));
+        if let Some(stripped) = base.strip_suffix(&suffix) {
+            base = stripped;
+            break;
+        }
+    }
+    match base.strip_prefix(CURATOR_STATIC_CONTEXT) {
+        Some(extra) => format!("{CURATOR_COMPACT_CONTEXT}{extra}"),
+        None => base.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod compact_static_context_tests {
+    use super::*;
+
+    #[test]
+    fn full_curator_context_becomes_the_compact_context() {
+        let compact = compact_static_context(CURATOR_STATIC_CONTEXT);
+        assert!(compact.starts_with("## Identity"));
+        assert!(compact.contains("Curator Role (compact local profile)"));
+        assert!(!compact.contains("### Reference models"));
+        assert!(!compact.contains("### Learning loop"));
+    }
+
+    #[test]
+    fn interaction_mode_and_state_block_are_dropped() {
+        let full = format!(
+            "{CURATOR_STATIC_CONTEXT}\n\n{}\n\n## Current System State (snapshot)\n- Critical alerts: 0",
+            interaction_mode_context(settings::CuratorInteractionMode::LearningCollaboration)
+        );
+        let compact = compact_static_context(&full);
+        assert!(compact.contains("Curator Role (compact local profile)"));
+        assert!(!compact.contains("Level 3"));
+        assert!(!compact.contains("Current System State"));
+    }
+
+    #[test]
+    fn panel_extra_context_is_preserved() {
+        let full = format!("{CURATOR_STATIC_CONTEXT}\nworkflow for scenarios");
+        let compact = compact_static_context(&full);
+        assert!(compact.contains("Curator Role (compact local profile)"));
+        assert!(compact.ends_with("workflow for scenarios"));
+    }
+
+    #[test]
+    fn non_curator_context_is_unchanged() {
+        assert_eq!(
+            compact_static_context("panel-only context"),
+            "panel-only context"
         );
     }
 }
