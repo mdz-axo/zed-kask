@@ -329,11 +329,10 @@ mod tests {
     fn media_role_model_controls_have_save_dispatch_arms() {
         let page = include_str!("models.rs");
         let dispatcher = include_str!("../kask_page.rs");
-        for field in ["sound_annotation_model"] {
-            assert!(page.contains(&format!("\"media\",\n        \"{field}\",")));
-            assert!(dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
-            assert!(dispatcher.contains(&format!("kask.media.get_or_insert_default().{field} =")));
-        }
+        let field = "sound_annotation_model";
+        assert!(page.contains(&format!("\"media\",\n        \"{field}\"")));
+        assert!(dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
+        assert!(dispatcher.contains(&format!("kask.media.get_or_insert_default().{field} =")));
     }
 
     /// Exercise the host's real settings file writer and reload path on FakeFs

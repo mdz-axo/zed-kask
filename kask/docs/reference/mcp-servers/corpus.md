@@ -74,9 +74,8 @@ the current `ocr_protocol` do not resume; no plain-text compatibility route exis
 ## Pipeline parameters
 
 Schema sources: `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:1034-1135`,
-`kask/mcp-servers/hkask-mcp-corpus/src/tools/tagging.rs:580-596`, `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:570-702`,
-`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs` (`ComposeRequest`, `RewriteRequest`, `CentroidRequest`), `kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:516-581`, and
-`kask/mcp-servers/hkask-mcp-corpus/src/tools/gather.rs:46-81`.
+`kask/mcp-servers/hkask-mcp-corpus/src/tools/tagging.rs:580-596`, `kask/mcp-servers/hkask-mcp-corpus/src/tools/corpus.rs:475-545`,
+`kask/mcp-servers/hkask-mcp-corpus/src/tools/compose_tools.rs` (`ComposeRequest`, `RewriteRequest`, `CentroidRequest`), and `kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:516-581`.
 
 | Tool | Inputs and defaults |
 |---|---|

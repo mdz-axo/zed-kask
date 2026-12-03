@@ -134,7 +134,7 @@ but semantically wrong judgments that structural validation cannot catch.
 
 The settings-chain default for `kask.models.rerank_model` is
 `DEFAULT_RERANK_MODEL` = `OpenRouter/qwen/qwen3-reranker-8b`
-(`kask/crates/hkask-inference/src/model_constants.rs:417@DEFAULT_RERANK_MODEL`, wired as the
+(`kask/crates/hkask-inference/src/model_constants.rs:401@DEFAULT_RERANK_MODEL`, wired as the
 settings default at `kask/crates/kask_bridge/src/settings.rs:607`) — the
 same Qwen3-Reranker-8B the 2026-09-11 operator ruling named, on the
 servable cloud path. The ruling's first literal

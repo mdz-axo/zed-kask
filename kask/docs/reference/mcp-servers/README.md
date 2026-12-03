@@ -33,7 +33,7 @@ mds_categories: [composition, domain]
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
 | [Corpus](corpus.md) | `kask/mcp-servers/hkask-mcp-corpus` | Corpus gathering, document processing, QA generation, style replicas | 20 |
-| [Curator](curator.md) | `kask/mcp-servers/hkask-mcp-curator` | Curator agent metacognition (memory, regulation query, algedonic signals, skill-use issue reporting) | 16 |
+| [Curator](curator.md) | `kask/mcp-servers/hkask-mcp-curator` | Curator agent metacognition (memory, regulation query, algedonic signals, skill-use issue reporting) | 18 |
 | [Experimentation](experimentation.md) | `kask/mcp-servers/hkask-mcp-experimentation` | Experiment registry for the sharded experimentation program: registered experiments with pre-registered predictions, variant lineages, fitness records (caller-asserted report references), selection fossils | 8 |
 | [Kata Kanban](kata-kanban.md) | `kask/mcp-servers/hkask-mcp-kata-kanban` | Toyota Kata task boards (including offline NIP-100 export/import behind a privacy/path leak gate and service-seam `ReadOnlyMirror` guard) and retained canonical goals with separate human closure | 28 |
 | [Media](media.md) | `kask/mcp-servers/hkask-mcp-media` | Research evidence ingestion, annotation, transcription, source-linked excerpts, content-addressed reading-image fetch, and time-keyed media layers | 81 |
@@ -245,7 +245,7 @@ prior), `scenario_calibrate` (Fermi/outside/inside-view estimate without automat
 ## Cross-links
 
 - [Corpus MCP Server Reference](corpus.md) — 20 `#[tool]` methods: corpus gathering, document processing, QA generation, style replicas
-- [Curator MCP Server Reference](curator.md) — 16 `#[tool]` methods: memory recall/write, federated search, regulation query, algedonic signals
+- [Curator MCP Server Reference](curator.md) — 18 `#[tool]` methods: memory recall/write, federated search, regulation query, algedonic signals
 - [Experimentation MCP Server Reference](experimentation.md) — 8 `#[tool]` methods: pre-registered experiments, variant lineages, seals, fitness and selection records
 - [Kata Kanban MCP Server Reference](kata-kanban.md) — 28 `#[tool]` methods: Toyota Kata boards, tasks, and canonical goals
 - [Media MCP Server Reference](media.md) — 81 `#[tool]` methods: gallery, transcription, educt timeline, media layers, voice, reading-image fetch

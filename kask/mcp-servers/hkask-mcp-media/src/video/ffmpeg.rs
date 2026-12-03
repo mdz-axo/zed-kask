@@ -22,9 +22,6 @@ pub(crate) struct ExtractedFrames {
     pub(crate) timestamps_sec: Vec<f64>,
 }
 
-/// A scene-detection run's result: the exact select filter applied (the
-/// provenance record) and the selected frames' source-PTS seconds in frame
-
 impl ExtractedFrames {
     pub(crate) fn is_empty(&self) -> bool {
         self.paths.is_empty()
