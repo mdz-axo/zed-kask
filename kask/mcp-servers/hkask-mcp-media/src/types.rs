@@ -5,6 +5,7 @@
 //! defined in this server's `transcript` module (`src/transcript.rs`) —
 //! `hkask_types` carries no transcript types (verified by grep 2026-08-30).
 
+use hkask_types::tool_schema::{optional_string_enum, optional_string_enum_list, string_enum};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,18 +38,6 @@ pub use hkask_media::wire::{LOCATE_BASES, TRANSCRIPT_ANNOTATION_KINDS};
 pub const SPEAKER_SOURCES: [&str; 2] = ["audio", "text"];
 pub const TRANSCRIPT_SEARCH_MODES: [&str; 1] = ["lexical"];
 
-fn string_enum(values: &[&str]) -> schemars::Schema {
-    schemars::json_schema!({"type": "string", "enum": values})
-}
-fn optional_string_enum(values: &[&str]) -> schemars::Schema {
-    schemars::json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
-}
-fn optional_string_enum_list(values: &[&str]) -> schemars::Schema {
-    schemars::json_schema!({"anyOf": [
-        {"type": "array", "items": {"type": "string", "enum": values}},
-        {"type": "null"}
-    ]})
-}
 fn optional_caption_style_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     optional_string_enum(&CAPTION_STYLES)
 }

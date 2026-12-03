@@ -18,6 +18,7 @@ use std::sync::Arc;
 use hkask_mcp_server::server::{McpToolError, execute_tool};
 use hkask_types::AnyJsonValue;
 use hkask_types::McpErrorKind;
+use hkask_types::tool_schema::optional_string_enum;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_handler, tool_router};
 use schemars::{JsonSchema, json_schema};
@@ -143,28 +144,24 @@ fn require_runs(runs: &[String], run_count: u64) -> Result<(), McpToolError> {
 // refuses one); the schema enumerates the same constants so a caller reads
 // the set before calling.
 
-fn optional_enum(values: &[&str]) -> schemars::Schema {
-    json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
-}
-
 fn layer_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     json_schema!({"type": "string", "enum": LAYERS})
 }
 
 fn optional_layer_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(LAYERS)
+    optional_string_enum(LAYERS)
 }
 
 fn optional_role_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(VARIANT_ROLES)
+    optional_string_enum(VARIANT_ROLES)
 }
 
 fn optional_verdict_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(VERDICTS)
+    optional_string_enum(VERDICTS)
 }
 
 fn optional_outcome_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(SCIENTIFIC_OUTCOMES)
+    optional_string_enum(SCIENTIFIC_OUTCOMES)
 }
 
 // ── Request types ───────────────────────────────────────────────────

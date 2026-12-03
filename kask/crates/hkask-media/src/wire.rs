@@ -6,6 +6,7 @@
 //! its build-generated `TOOL_NAMES` and live rmcp router so a rename, addition,
 //! or removal cannot silently drift.
 
+use hkask_types::tool_schema::{optional_string_enum, string_enum};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -131,14 +132,6 @@ pub const RESEARCH_OPS: [&str; 5] = [
     "video_clip",
     "video_concat",
 ];
-
-fn string_enum(values: &[&str]) -> schemars::Schema {
-    schemars::json_schema!({"type": "string", "enum": values})
-}
-
-fn optional_string_enum(values: &[&str]) -> schemars::Schema {
-    schemars::json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
-}
 
 fn optional_transcript_annotation_kind_schema(
     _: &mut schemars::SchemaGenerator,

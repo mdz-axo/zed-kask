@@ -1,4 +1,5 @@
 use hkask_types::AnyJsonValue;
+use hkask_types::tool_schema::optional_string_enum;
 use schemars::{JsonSchema, json_schema};
 use serde::Deserialize;
 
@@ -16,16 +17,12 @@ pub(crate) const SCENARIO_TYPES: &[&str] = &[
 ];
 pub(crate) const MATCH_CONFIDENCES: &[&str] = &["high", "medium", "low"];
 
-fn optional_enum(names: &[&str]) -> schemars::Schema {
-    json_schema!({"anyOf": [{"type": "string", "enum": names}, {"type": "null"}]})
-}
-
 fn time_horizon_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(TIME_HORIZONS)
+    optional_string_enum(TIME_HORIZONS)
 }
 
 fn scenario_type_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(SCENARIO_TYPES)
+    optional_string_enum(SCENARIO_TYPES)
 }
 
 fn match_confidences_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -36,7 +33,7 @@ fn match_confidences_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sche
 }
 
 fn use_case_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(&[
+    optional_string_enum(&[
         "strategic_decision",
         "investment_thesis",
         "monitoring_dashboard",

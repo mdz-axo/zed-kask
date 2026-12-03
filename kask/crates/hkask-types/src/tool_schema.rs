@@ -66,6 +66,24 @@ pub fn deserialize_json_text_object<'de, D: serde::Deserializer<'de>>(
     })
 }
 
+/// A closed string vocabulary for a tool input schema.
+pub fn string_enum(values: &[&str]) -> Schema {
+    schemars::json_schema!({"type": "string", "enum": values})
+}
+
+/// An optional closed string vocabulary (`string` or `null`).
+pub fn optional_string_enum(values: &[&str]) -> Schema {
+    schemars::json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
+}
+
+/// An optional array drawn from a closed string vocabulary.
+pub fn optional_string_enum_list(values: &[&str]) -> Schema {
+    schemars::json_schema!({"anyOf": [
+        {"type": "array", "items": {"type": "string", "enum": values}},
+        {"type": "null"}
+    ]})
+}
+
 /// The scalar schema shared by native maps and arbitrary MCP values.
 pub fn json_text_schema(_: &mut SchemaGenerator) -> Schema {
     schemars::json_schema!({

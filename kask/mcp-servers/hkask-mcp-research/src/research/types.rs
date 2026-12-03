@@ -8,6 +8,7 @@ mod validation;
 use hkask_mcp_server::server::McpToolError;
 use hkask_types::AnyJsonValue;
 use hkask_types::McpErrorKind;
+use hkask_types::tool_schema::optional_string_enum;
 use schemars::{JsonSchema, json_schema};
 use serde::{Deserialize, Serialize};
 
@@ -242,10 +243,6 @@ fn duplication_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     ]})
 }
 
-fn optional_enum(values: &[&str]) -> schemars::Schema {
-    json_schema!({"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]})
-}
-
 /// The canonical intent spellings, shared by the schema and the boundary parse.
 pub(crate) const INTENTS: &[&str] = &[
     "news",
@@ -258,15 +255,15 @@ pub(crate) const INTENTS: &[&str] = &[
 ];
 
 fn intent_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(INTENTS)
+    optional_string_enum(INTENTS)
 }
 
 fn freshness_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(&["day", "week", "month", "year"])
+    optional_string_enum(&["day", "week", "month", "year"])
 }
 
 fn extract_format_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_enum(&["markdown", "json"])
+    optional_string_enum(&["markdown", "json"])
 }
 
 fn finish_status_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {

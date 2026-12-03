@@ -66,7 +66,10 @@ pub use kanban_status::TaskStatus;
 pub use regulation::LedgerHealth;
 
 pub use template::LLMParameters;
-pub use tool_schema::{AnyJsonValue, find_boolean_schema_positions};
+pub use tool_schema::{
+    AnyJsonValue, find_boolean_schema_positions, optional_string_enum, optional_string_enum_list,
+    string_enum,
+};
 
 pub use hmem_ontology::HMemOntology;
 pub use visibility::{

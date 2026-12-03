@@ -27,7 +27,10 @@ pub use security::http_guard;
 // `hkask_types::tool_schema` at the crate root" so server crates need no
 // direct hkask-types dependency for the tool-schema contract). Do not
 // remove without updating those docs and the pin test.
-pub use hkask_types::{AnyJsonValue, find_boolean_schema_positions};
+pub use hkask_types::{
+    AnyJsonValue, find_boolean_schema_positions, optional_string_enum, optional_string_enum_list,
+    string_enum,
+};
 #[cfg(feature = "memory")]
 pub use server::map_memory_store_error;
 pub use server::{
