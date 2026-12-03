@@ -661,9 +661,6 @@ impl ScenariosPanel {
             cx.notify();
             return;
         }
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let mut answers = serde_json::json!({
             "focal_question": focal_question,
             "decision_at_stake": if decision.is_empty() { "Strategic decision under uncertainty".to_string() } else { decision },
@@ -676,15 +673,42 @@ impl ScenariosPanel {
             "subject": subject,
             "answers": answers.to_string(),
         });
+        let new_project_id = subject;
+        self.dispatch_mutation(
+            cx,
+            FRAME_DOCUMENT_TOOL,
+            args,
+            "Create project failed",
+            move |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice =
+                    Some(format!("Created scenario project '{new_project_id}'.").into());
+                panel.selected_project_id = Some(new_project_id);
+                panel.last_changes = None;
+                panel.fetch_projects(cx);
+            },
+        );
+    }
+
+    /// Run one panel mutation through the shared dispatch shape: invoker
+    /// lookup, submitting state, tool error parsing, and the spawn/update
+    /// envelope. The caller supplies only what success means.
+    fn dispatch_mutation(
+        &mut self,
+        cx: &mut Context<Self>,
+        tool: &'static str,
+        args: serde_json::Value,
+        error_prefix: &'static str,
+        on_success: impl FnOnce(&mut Self, &mut Context<Self>) + Send + 'static,
+    ) {
+        let Some(invoker) = shared_tool_invoker() else {
+            return;
+        };
         self.submitting = true;
         self.mutation_error = None;
         cx.notify();
-
-        let new_project_id = subject;
         cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, FRAME_DOCUMENT_TOOL, args)
-                .await;
+            let result = invoker.invoke_tool(SCENARIOS_SERVER, tool, args).await;
             let _ = this.update(cx, |panel, cx| {
                 panel.submitting = false;
                 match result {
@@ -692,17 +716,11 @@ impl ScenariosPanel {
                         if let Some(err) = parse_tool_error(&raw) {
                             panel.mutation_error = Some(err.message.into());
                         } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some(
-                                format!("Created scenario project '{new_project_id}'.").into(),
-                            );
-                            panel.selected_project_id = Some(new_project_id);
-                            panel.last_changes = None;
-                            panel.fetch_projects(cx);
+                            on_success(panel, cx);
                         }
                     }
                     Err(err) => {
-                        panel.mutation_error = Some(format!("Create project failed: {err}").into());
+                        panel.mutation_error = Some(format!("{error_prefix}: {err}").into());
                     }
                 }
                 cx.notify();
@@ -785,9 +803,6 @@ impl ScenariosPanel {
             cx.notify();
             return;
         }
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let mut answers = serde_json::json!({
             "focal_question": focal_question,
             "decision_at_stake": decision,
@@ -801,35 +816,18 @@ impl ScenariosPanel {
             "subject": subject,
             "answers": answers.to_string(),
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, FRAME_DOCUMENT_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some("Charter updated.".into());
-                            panel.last_changes = None;
-                            panel.fetch_projects(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Charter update failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(
+            cx,
+            FRAME_DOCUMENT_TOOL,
+            args,
+            "Charter update failed",
+            |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice = Some("Charter updated.".into());
+                panel.last_changes = None;
+                panel.fetch_projects(cx);
+            },
+        );
     }
 
     pub(crate) fn open_delete_project_confirm(
@@ -1406,10 +1404,6 @@ impl ScenariosPanel {
             cx.notify();
             return;
         };
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
-
         let events_json: Vec<serde_json::Value> = tree
             .nodes
             .iter()
@@ -1428,34 +1422,11 @@ impl ScenariosPanel {
             "resolution_at": resolution_at,
             "resolver": resolver,
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, DECLARE_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice =
-                                Some("Prospective forecast declared and frozen.".into());
-                            panel.fetch_project_detail(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Declare failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(cx, DECLARE_TOOL, args, "Declare failed", |panel, cx| {
+            panel.active_form = None;
+            panel.status_notice = Some("Prospective forecast declared and frozen.".into());
+            panel.fetch_project_detail(cx);
+        });
     }
 
     pub(crate) fn open_resolve_form_for_event(
@@ -1510,9 +1481,6 @@ impl ScenariosPanel {
         let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
             return;
         };
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let events_json: Vec<serde_json::Value> = tree
             .nodes
             .iter()
@@ -1524,33 +1492,11 @@ impl ScenariosPanel {
             "resolver": resolver,
             "outcomes": [{ "event_id": event_id, "occurred": occurred }],
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, SCORE_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some("Outcome recorded and scored.".into());
-                            panel.fetch_project_detail(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Score failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(cx, SCORE_TOOL, args, "Score failed", |panel, cx| {
+            panel.active_form = None;
+            panel.status_notice = Some("Outcome recorded and scored.".into());
+            panel.fetch_project_detail(cx);
+        });
     }
 
     pub(crate) fn open_add_signpost_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {

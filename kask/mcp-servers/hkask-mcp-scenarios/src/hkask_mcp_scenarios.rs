@@ -278,20 +278,34 @@ impl ScenariosServer {
         _parameters: Parameters<StatusRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "scenario_status", async {
-            let store = self.forecast_store.lock().unwrap_or_else(|e| e.into_inner());
-            let total = store.len();
-            let resolved: Vec<_> = store.resolved();
-            let resolved_count = resolved.len();
-            let pending_count = total - resolved_count;
+            // Snapshot the forecast store under its own lock, then release it
+            // before touching the project store. `scenario_project_list`
+            // takes the two locks in the opposite order, so holding both
+            // here would deadlock concurrent status/list calls.
+            let (
+                total,
+                resolved_count,
+                pending_count,
+                eligible_resolved_count,
+                overall_brier,
+                calibration,
+                recent,
+                forecast_changes,
+                forecast_error,
+            ) = {
+                let store = self.forecast_store.lock().unwrap_or_else(|e| e.into_inner());
+                let total = store.len();
+                let resolved_count = store.resolved().len();
+                let pending_count = total - resolved_count;
 
-            let curve = match superforecast::compute_calibration_curve(&store) {
-                Ok(curve) => Some(curve),
-                Err(ScenarioError::NoForecastData) => None,
-                Err(error) => return Err(map_scenario_error(error)),
-            };
-            let overall_brier = curve.as_ref().map(|c| c.overall_brier);
-            let eligible_resolved_count = store.eligible_resolved().len();
-            let calibration = curve.map(|c| serde_json::json!({
+                let curve = match superforecast::compute_calibration_curve(&store) {
+                    Ok(curve) => Some(curve),
+                    Err(ScenarioError::NoForecastData) => None,
+                    Err(error) => return Err(map_scenario_error(error)),
+                };
+                let overall_brier = curve.as_ref().map(|c| c.overall_brier);
+                let eligible_resolved_count = store.eligible_resolved().len();
+                let calibration = curve.map(|c| serde_json::json!({
                 "total_forecasts": c.total_forecasts,
                 "resolved_forecasts": c.resolved_forecasts,
                 "unscored_resolved_forecasts": c.unscored_resolved_forecasts,
@@ -303,16 +317,16 @@ impl ScenariosServer {
                 "evidence_status": if c.signed_probability_error.is_some() { "descriptive_only" } else { "insufficient" },
                 "score_convention": "binary_mean_squared_error",
                 "baseline": null,
-            }));
+                }));
 
-            // Newest declaration first; undeclared history sorts last.
-            let mut by_recency: Vec<_> = store.values().collect();
-            by_recency.sort_by(|a, b| {
-                (b.declaration.declared_at.as_str(), b.created_at)
-                    .cmp(&(a.declaration.declared_at.as_str(), a.created_at))
-                    .then_with(|| (&a.forecast_id, &a.event_id).cmp(&(&b.forecast_id, &b.event_id)))
-            });
-            let recent: Vec<_> = by_recency.into_iter().take(20).map(|r| serde_json::json!({
+                // Newest declaration first; undeclared history sorts last.
+                let mut by_recency: Vec<_> = store.values().collect();
+                by_recency.sort_by(|a, b| {
+                    (b.declaration.declared_at.as_str(), b.created_at)
+                        .cmp(&(a.declaration.declared_at.as_str(), a.created_at))
+                        .then_with(|| (&a.forecast_id, &a.event_id).cmp(&(&b.forecast_id, &b.event_id)))
+                });
+                let recent: Vec<_> = by_recency.into_iter().take(20).map(|r| serde_json::json!({
                 "forecast_id": r.forecast_id,
                 "event_id": r.event_id,
                 "event_name": r.event_name,
@@ -322,7 +336,19 @@ impl ScenariosServer {
                 "scoring_eligible": r.declaration.is_prospective(),
                 "eligibility_note": if r.declaration.is_prospective() { "precise prospective declaration" } else { "non-prospective declaration" },
                 "outcome": r.outcome,
-            })).collect();
+                })).collect();
+                (
+                    total,
+                    resolved_count,
+                    pending_count,
+                    eligible_resolved_count,
+                    overall_brier,
+                    calibration,
+                    recent,
+                    store.changes(),
+                    store.load_error().map(str::to_owned),
+                )
+            };
 
             let (last_tree, project_error, project_changes) = {
                 let projects = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
@@ -332,9 +358,9 @@ impl ScenariosServer {
                     projects.changes(),
                 )
             };
-            let changes = project_changes.saturating_add(store.changes());
+            let changes = project_changes.saturating_add(forecast_changes);
             let store_errors: Vec<String> = [
-                store.load_error().map(str::to_owned),
+                forecast_error,
                 self.equity_forecast_store.lock().unwrap_or_else(|e| e.into_inner()).load_error().map(str::to_owned),
                 project_error,
             ]
@@ -353,7 +379,7 @@ impl ScenariosServer {
                     "question": n.event.question,
                     "probability": n.event.probability,
                     "marginal_probability": n.marginal_probability,
-                    "certainty_tier": serde_json::to_value(n.event.certainty_tier()).unwrap_or_default(),
+                    "certainty_tier": serde_json::to_value(hkask_forecast::certainty_tier(n.marginal_probability)).unwrap_or_default(),
                     "basis": n.event.basis,
                     "parent_ids": n.event.depends_on.iter().flat_map(|d| d.parent_event_ids.clone()).collect::<Vec<_>>(),
                     "sub_question_count": n.event.sub_questions.len(),
@@ -577,7 +603,7 @@ impl ScenariosServer {
                         "probability": n.event.probability,
                         "marginal_probability": n.marginal_probability,
                         "certainty_distance": n.certainty_distance,
-                        "certainty_tier": serde_json::to_value(n.event.certainty_tier()).unwrap_or_default(),
+                        "certainty_tier": serde_json::to_value(hkask_forecast::certainty_tier(n.marginal_probability)).unwrap_or_default(),
                         "basis": n.event.basis,
                         "depends_on": n.event.depends_on,
                         "sub_questions": n.event.sub_questions,
@@ -1368,7 +1394,7 @@ impl ScenariosServer {
                     "deadline": n.event.deadline.to_string(),
                     "marginal_probability": n.marginal_probability,
                     "probability_pct": format!("{:.1}%", n.marginal_probability * 100.0),
-                    "certainty_tier": serde_json::to_value(n.event.certainty_tier()).unwrap_or_default(),
+                    "certainty_tier": serde_json::to_value(hkask_forecast::certainty_tier(n.marginal_probability)).unwrap_or_default(),
                     "certainty_distance": n.certainty_distance,
                     "depends_on": n.event.depends_on.iter().map(|d| serde_json::json!({
                         "parent_event_ids": d.parent_event_ids,

@@ -511,6 +511,50 @@ async fn scenario_quantify_resolves_single_independent_event() {
     );
 }
 
+/// A dependent event's certainty tier is read from its tree marginal, not
+/// its standalone prior: the read models must agree with the graph widget
+/// and `scenario_recompute_posteriors`, which all tier the marginal.
+#[tokio::test]
+async fn scenario_read_models_tier_dependent_events_by_marginal() {
+    let server = make_server();
+    let parent = independent_event("parent", "Parent occurs", 0.9);
+    let mut child = independent_event("child", "Child occurs", 0.1);
+    child.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["parent".to_string()],
+        // P(child | not parent) = 0.1, P(child | parent) = 0.9.
+        conditionals: vec![0.1, 0.9],
+    }];
+    let parsed = invoke_tool!(
+        server,
+        scenario_quantify,
+        QuantifyRequest {
+            events: vec![parent, child],
+        }
+    );
+    // Marginal = 0.9*0.9 + 0.1*0.1 = 0.82 → proximate, while the 0.1
+    // standalone prior would read as possible.
+    let node = parsed["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|n| n["id"] == "child"))
+        .unwrap_or_else(|| panic!("child node must be present, got: {parsed}"));
+    assert_eq!(
+        node["certainty_tier"].as_str(),
+        Some("proximate"),
+        "quantify must tier the marginal, got: {parsed}"
+    );
+
+    let status = invoke_tool!(server, scenario_status, StatusRequest {});
+    let status_node = status["event_tree"]["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|n| n["id"] == "child"))
+        .unwrap_or_else(|| panic!("status tree must carry the child, got: {status}"));
+    assert_eq!(
+        status_node["certainty_tier"].as_str(),
+        Some("proximate"),
+        "status must tier the marginal, got: {status}"
+    );
+}
+
 /// `scenario_triage` classifies a well-specified question (deadline, reference
 /// class, clear resolution, enough words) as well_specified and forecastable —
 /// the top of the Goldilocks triage band.
