@@ -9,6 +9,86 @@ pub fn missing_editor_socket_error() -> McpToolError {
     )
 }
 
+/// The shared NIP-34 publish context: visibility parsing, the matching
+/// relay session, and the `GitNostrConfig` the four git builders need.
+/// One resolution path, so the private/public relay policy cannot drift
+/// between announcement, state, issue, and status.
+struct GitPublishContext {
+    visibility: hkask_git_nostr::ConnectionVisibility,
+    visibility_label: String,
+    session: Session,
+    config: hkask_git_nostr::GitNostrConfig,
+}
+
+impl GitPublishContext {
+    async fn resolve(
+        server: &NostrClientServer,
+        raw_visibility: Option<&str>,
+    ) -> Result<Self, McpToolError> {
+        let visibility_label = raw_visibility
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("private")
+            .to_ascii_lowercase();
+        let visibility = match visibility_label.as_str() {
+            "private" => hkask_git_nostr::ConnectionVisibility::Private,
+            "public" => hkask_git_nostr::ConnectionVisibility::Public,
+            other => {
+                return Err(McpToolError::invalid_argument(format!(
+                    "visibility must be `private` or `public`, got `{other}`"
+                )));
+            }
+        };
+        let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+            server.open_git_private_session().await?
+        } else {
+            server.open_git_public_session().await?
+        };
+        let config = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
+            let mut known_public = server.config.git_public_relays.clone();
+            known_public.extend(server.config.seed_relays.iter().cloned());
+            hkask_git_nostr::GitNostrConfig {
+                local_relay_url: session.connected_local_address(),
+                public_relays: known_public,
+                private_relays: session.connected_non_local_addresses(),
+            }
+        } else {
+            hkask_git_nostr::GitNostrConfig {
+                local_relay_url: session.connected_local_address(),
+                public_relays: session.connected_non_local_addresses(),
+                private_relays: Vec::new(),
+            }
+        };
+        Ok(Self {
+            visibility,
+            visibility_label,
+            session,
+            config,
+        })
+    }
+
+    /// The relays a git event may target under this visibility: private
+    /// uses every connected target; public is restricted to `wss://`.
+    fn target_relays(&self) -> Result<Vec<String>, McpToolError> {
+        let relays: Vec<String> =
+            if self.visibility == hkask_git_nostr::ConnectionVisibility::Private {
+                self.session.connected_target_addresses()
+            } else {
+                self.session
+                    .connected_target_addresses()
+                    .into_iter()
+                    .filter(|relay| relay.starts_with("wss://"))
+                    .collect()
+            };
+        if relays.is_empty() {
+            return Err(McpToolError::failed_precondition(
+                "no usable relays connected for requested visibility",
+            ));
+        }
+        Ok(relays)
+    }
+}
+
 #[tool_router(router = publish_router, vis = "pub(super)")]
 impl NostrClientServer {
     #[tool(
@@ -1292,46 +1372,11 @@ impl NostrClientServer {
         Parameters(request): Parameters<PublishGitAnnouncementRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_git_announcement", async {
-            let visibility_str = request
-                .visibility
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("private")
-                .to_ascii_lowercase();
-            let visibility = match visibility_str.as_str() {
-                "private" => hkask_git_nostr::ConnectionVisibility::Private,
-                "public" => hkask_git_nostr::ConnectionVisibility::Public,
-                other => {
-                    return Err(McpToolError::invalid_argument(format!(
-                        "visibility must be `private` or `public`, got `{other}`"
-                    )));
-                }
-            };
-            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_git_private_session().await?
-            } else {
-                self.open_git_public_session().await?
-            };
-            let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                let mut known_public = self.config.git_public_relays.clone();
-                known_public.extend(self.config.seed_relays.iter().cloned());
-                hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: session.connected_local_address(),
-                    public_relays: known_public,
-                    private_relays: session.connected_non_local_addresses(),
-                }
-            } else {
-                hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: session.connected_local_address(),
-                    public_relays: session.connected_non_local_addresses(),
-                    private_relays: Vec::new(),
-                }
-            };
+            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
             let unsigned = hkask_git_nostr::build_repo_announcement(
                 hkask_git_nostr::RepoAnnouncementInput {
                     repo_id: request.repo_id,
-                    visibility,
+                    visibility: ctx.visibility,
                     name: request.name,
                     description: request.description,
                     clone_urls: request.clone_urls,
@@ -1342,13 +1387,13 @@ impl NostrClientServer {
                     upstream_fork: request.upstream_fork,
                     hashtags: request.hashtags,
                 },
-                &cfg,
+                &ctx.config,
             )
             .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
 
             let escalation = request.visibility_escalation;
             self.publish_signed_event_in_session(
-                session,
+                ctx.session,
                 "git announcement",
                 |ipc, now_secs, _| async move {
                     ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
@@ -1356,7 +1401,7 @@ impl NostrClientServer {
                         created_at: now_secs,
                         content: unsigned.content,
                         tags: unsigned.tags,
-                        visibility: visibility_str,
+                        visibility: ctx.visibility_label,
                         relays: unsigned.target_relays,
                         visibility_escalation: escalation,
                     })
@@ -1376,59 +1421,24 @@ impl NostrClientServer {
         Parameters(request): Parameters<PublishGitStateRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_git_state", async {
-            let visibility_str = request
-                .visibility
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("private")
-                .to_ascii_lowercase();
-            let visibility = match visibility_str.as_str() {
-                "private" => hkask_git_nostr::ConnectionVisibility::Private,
-                "public" => hkask_git_nostr::ConnectionVisibility::Public,
-                other => {
-                    return Err(McpToolError::invalid_argument(format!(
-                        "visibility must be `private` or `public`, got `{other}`"
-                    )));
-                }
-            };
-            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_git_private_session().await?
-            } else {
-                self.open_git_public_session().await?
-            };
-            let cfg = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                let mut known_public = self.config.git_public_relays.clone();
-                known_public.extend(self.config.seed_relays.iter().cloned());
-                hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: session.connected_local_address(),
-                    public_relays: known_public,
-                    private_relays: session.connected_non_local_addresses(),
-                }
-            } else {
-                hkask_git_nostr::GitNostrConfig {
-                    local_relay_url: session.connected_local_address(),
-                    public_relays: session.connected_non_local_addresses(),
-                    private_relays: Vec::new(),
-                }
-            };
+            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
             let refs: Vec<(String, String)> =
                 request.refs.into_iter().map(|[r, c]| (r, c)).collect();
             let unsigned = hkask_git_nostr::build_repo_state(
                 hkask_git_nostr::RepoStateInput {
                     repo_id: request.repo_id,
-                    visibility,
+                    visibility: ctx.visibility,
                     refs,
                     head_branch: request.head_branch,
                     relays_override: Vec::new(),
                 },
-                &cfg,
+                &ctx.config,
             )
             .map_err(|err| McpToolError::invalid_argument(err.to_string()))?;
 
             let escalation = request.visibility_escalation;
             self.publish_signed_event_in_session(
-                session,
+                ctx.session,
                 "git state",
                 |ipc, now_secs, _| async move {
                     ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
@@ -1436,7 +1446,7 @@ impl NostrClientServer {
                         created_at: now_secs,
                         content: unsigned.content,
                         tags: unsigned.tags,
-                        visibility: visibility_str,
+                        visibility: ctx.visibility_label,
                         relays: unsigned.target_relays,
                         visibility_escalation: escalation,
                     })
@@ -1469,42 +1479,8 @@ impl NostrClientServer {
                     "content must be non-empty and at most 32 KiB",
                 ));
             }
-            let visibility_str = request
-                .visibility
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("private")
-                .to_ascii_lowercase();
-            let visibility = match visibility_str.as_str() {
-                "private" => hkask_git_nostr::ConnectionVisibility::Private,
-                "public" => hkask_git_nostr::ConnectionVisibility::Public,
-                other => {
-                    return Err(McpToolError::invalid_argument(format!(
-                        "visibility must be `private` or `public`, got `{other}`"
-                    )));
-                }
-            };
-            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_git_private_session().await?
-            } else {
-                self.open_git_public_session().await?
-            };
-            let target_relays: Vec<String> =
-                if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                    session.connected_target_addresses()
-                } else {
-                    session
-                        .connected_target_addresses()
-                        .into_iter()
-                        .filter(|r| r.starts_with("wss://"))
-                        .collect()
-                };
-            if target_relays.is_empty() {
-                return Err(McpToolError::failed_precondition(
-                    "no usable relays connected for requested visibility",
-                ));
-            }
+            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
+            let target_relays = ctx.target_relays()?;
             let repo_owner = repo_address
                 .split(':')
                 .nth(1)
@@ -1529,7 +1505,7 @@ impl NostrClientServer {
                 }
             }
             self.publish_signed_event_in_session(
-                session,
+                ctx.session,
                 "git issue",
                 |ipc, now_secs, _| async move {
                     ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
@@ -1537,7 +1513,7 @@ impl NostrClientServer {
                         created_at: now_secs,
                         content,
                         tags,
-                        visibility: visibility_str,
+                        visibility: ctx.visibility_label,
                         relays: target_relays,
                         visibility_escalation: false,
                     })
@@ -1591,45 +1567,11 @@ impl NostrClientServer {
                 }
                 tags.push(vec!["a".to_string(), coord]);
             }
-            let visibility_str = request
-                .visibility
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("private")
-                .to_ascii_lowercase();
-            let visibility = match visibility_str.as_str() {
-                "private" => hkask_git_nostr::ConnectionVisibility::Private,
-                "public" => hkask_git_nostr::ConnectionVisibility::Public,
-                other => {
-                    return Err(McpToolError::invalid_argument(format!(
-                        "visibility must be `private` or `public`, got `{other}`"
-                    )));
-                }
-            };
-            let session = if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                self.open_git_private_session().await?
-            } else {
-                self.open_git_public_session().await?
-            };
-            let target_relays: Vec<String> =
-                if visibility == hkask_git_nostr::ConnectionVisibility::Private {
-                    session.connected_target_addresses()
-                } else {
-                    session
-                        .connected_target_addresses()
-                        .into_iter()
-                        .filter(|r| r.starts_with("wss://"))
-                        .collect()
-                };
-            if target_relays.is_empty() {
-                return Err(McpToolError::failed_precondition(
-                    "no usable relays connected for requested visibility",
-                ));
-            }
+            let ctx = GitPublishContext::resolve(self, request.visibility.as_deref()).await?;
+            let target_relays = ctx.target_relays()?;
             let note = request.note.unwrap_or_default().trim().to_string();
             self.publish_signed_event_in_session(
-                session,
+                ctx.session,
                 "git status",
                 |ipc, now_secs, _| async move {
                     ipc.sign_nostr_git_nip34(hkask_ipc_wire::nostr_wire::NostrGitNip34Wire {
@@ -1637,7 +1579,7 @@ impl NostrClientServer {
                         created_at: now_secs,
                         content: note,
                         tags,
-                        visibility: visibility_str,
+                        visibility: ctx.visibility_label,
                         relays: target_relays,
                         visibility_escalation: false,
                     })

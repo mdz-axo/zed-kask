@@ -378,10 +378,11 @@ mod tests {
     }
 
     /// Only the ruled writing tools (`nostr_publish_note`, `nostr_publish_reaction`,
-    /// `nostr_publish_reply`, `nostr_publish_nutzap`, `nostr_prepare_zap`) carry
-    /// writing verbs. All require editor-side signing approval.
+    /// `nostr_publish_reply`, `nostr_publish_nutzap`, `nostr_prepare_zap`, and
+    /// the later publish family) carry writing verbs. All require
+    /// editor-side signing approval.
     #[test]
-    fn the_only_advertised_publishing_tool_is_nostr_publish_note() {
+    fn only_ruled_writing_tools_are_advertised() {
         const RULED_WRITING_TOOLS: &[&str] = &[
             "nostr_publish_article",
             "nostr_publish_deletion",

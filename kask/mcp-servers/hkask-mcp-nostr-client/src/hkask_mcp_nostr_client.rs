@@ -102,17 +102,16 @@ mod tool_surface_tests {
         }
     }
 
-    /// The publish path is the one ruled writing verb, and it is the only
-    /// one. Rulings, verbatim: "when the curator publishes the editor
-    /// shows it and the user approves" (2026-11-13); "there should be an
-    /// autopublish setting in the nostr settings - and it should be
-    /// unselected by default" (2026-11-13); "please proceed" (2026-11-14,
-    /// building the publish path). No other tool may sign, publish, post,
-    /// send, draft, react, repost, reply, delete or follow: signing
-    /// belongs to the editor process, and the operator has not ruled any
-    /// other write.
+    /// Every registered writing tool is one the operator has ruled. Rulings,
+    /// verbatim: "when the curator publishes the editor shows it and the
+    /// user approves" (2026-11-13); "there should be an autopublish setting
+    /// in the nostr settings - and it should be unselected by default"
+    /// (2026-11-13); "please proceed" (2026-11-14, building the publish
+    /// path), with the later publish-family rulings recorded in D106. No
+    /// unruled tool may sign, publish, post, send, draft, react, repost,
+    /// reply, delete or follow: signing belongs to the editor process.
     #[test]
-    fn the_only_publishing_verb_is_nostr_publish_note() {
+    fn only_ruled_writing_tools_are_registered() {
         assert!(
             TOOL_NAMES.contains(&"nostr_publish_note"),
             "the ruled publish path is registered"
