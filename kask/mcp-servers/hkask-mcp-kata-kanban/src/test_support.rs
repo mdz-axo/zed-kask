@@ -37,10 +37,10 @@ impl WorktreeSpawnPort for UnavailableWorktreeSpawn {
 // in-memory driver, others onto the *same* driver as the board store, with
 // no marker distinguishing them.
 //
-// Topology A (production default): the board store and the idempotency
-// store live on separate drivers.
-// Topology B: both stores share one driver — required to simulate a second
-// process replaying against the same database.
+// Topology A (production shape): the board store and the idempotency
+// store share one driver — production clones one durable driver for both.
+// Topology B: separate drivers — for tests that need board state and
+// replay protection isolated from each other.
 
 use hkask_storage::HMemStore;
 use hkask_storage::database::sqlite::SqliteDriver;
@@ -69,7 +69,7 @@ fn server_over_driver_pair(
     )
 }
 
-/// Topology A over a caller-supplied board driver, with a fresh separate
+/// Topology B over a caller-supplied board driver, with a fresh separate
 /// in-memory idempotency driver.
 pub fn make_server_over_driver(
     driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
@@ -78,7 +78,8 @@ pub fn make_server_over_driver(
     server_over_driver_pair(driver, SqliteDriver::in_memory_driver(), caller)
 }
 
-/// Topology B: board store and idempotency store share the driver.
+/// Topology A: board store and idempotency store share the driver — the
+/// production shape.
 pub fn make_server_shared_idempotency(
     driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
     caller: WebID,
@@ -86,9 +87,10 @@ pub fn make_server_shared_idempotency(
     server_over_driver_pair(Arc::clone(&driver), driver, caller)
 }
 
-/// Topology A with fresh in-memory drivers and a fresh WebID.
+/// The production-shaped topology with fresh in-memory drivers and a
+/// fresh WebID.
 pub fn make_server() -> KanbanServer {
-    make_server_over_driver(SqliteDriver::in_memory_driver(), WebID::new())
+    make_server_with_shared_driver().0
 }
 
 /// Fresh topology-B server plus the shared driver handle, for tests that
