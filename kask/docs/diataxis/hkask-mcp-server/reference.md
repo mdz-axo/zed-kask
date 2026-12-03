@@ -72,7 +72,7 @@ Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-35`.
 | `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/security.rs` |
 | `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `read_capped` | `kask/crates/hkask-mcp-server/src/server/validation.rs:498-500`, `kask/crates/hkask-mcp-server/src/server/validation.rs:440-442`, `kask/crates/hkask-mcp-server/src/server/validation.rs:778-799` |
 | `map_infra_error`, `map_io_error`, `map_join_error`, `map_memory_store_error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:71-163` |
-| `AnyJsonValue`, `find_boolean_schema_positions` | `kask/crates/hkask-types/src/tool_schema.rs` (`AnyJsonValue`, `find_boolean_schema_positions`) |
+| `AnyJsonValue`, `find_boolean_schema_positions`, `string_enum`, `optional_string_enum`, `optional_string_enum_list` | `kask/crates/hkask-types/src/tool_schema.rs` (the arbitrary-JSON codec, the boolean-schema scan, and the closed-vocabulary enum helpers) |
 
 `McpToolError` and additional helpers remain available through the public `server` module (`kask/crates/hkask-mcp-server/src/server.rs:38-57`).
 

@@ -116,7 +116,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `template` | `LLMParameters` | `kask/crates/hkask-types/src/template.rs:14-85` |
 | `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-44` |
 | `tool_response` | tool envelopes, parsing, error classification, display hints | `kask/crates/hkask-types/src/tool_response.rs:30-196` |
-| `tool_schema` | `AnyJsonValue` JSON-text wire codec, native object-map codec and boolean-schema inspection | `kask/crates/hkask-types/src/tool_schema.rs` (`AnyJsonValue`, `json_text_schema`, `deserialize_json_text_object`) |
+| `tool_schema` | `AnyJsonValue` JSON-text wire codec, native object-map codec, boolean-schema inspection, and closed-vocabulary enum helpers | `kask/crates/hkask-types/src/tool_schema.rs` (`AnyJsonValue`, `json_text_schema`, `deserialize_json_text_object`, `string_enum`, `optional_string_enum`, `optional_string_enum_list`) |
 | `visibility` | visibility, access control, confidence, `InferenceProvenance`, and 5W1H dimension | `kask/crates/hkask-types/src/visibility.rs:34-269` |
 
 ## Shared invariant modules

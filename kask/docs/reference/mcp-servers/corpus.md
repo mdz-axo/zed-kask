@@ -205,6 +205,17 @@ with **285,588 fine passages across 466 sources** in a single-index `int8`
 run ids (`3f7533d6…`, `fcca9215…`, 282,947 passages) are the historical record
 of those repairs, not the live manifest.
 
+**Federated model-identity compatibility.** The admission gate compares a
+query's model with the source's requested and provider-confirmed actual model
+through a compatibility normalization: a known provider routing prefix
+(`OpenRouter/`, `DeepInfra/`, `RunPod/`, `ollama/`) is removed and the
+remaining model ID is compared case-insensitively. Thus
+`openrouter/qwen/qwen3-embedding-8b` may query a source sealed as
+`Qwen/Qwen3-Embedding-8B`. This does not make models interchangeable: the
+source's sealed dimension must still match the query vector, and the row-level
+model gate remains exact. Unknown provider prefixes and different model IDs
+stay incompatible.
+
 The repair goal (`9c946da3`) recorded intake prediction 0.8, resolved
 achieved — Brier 0.04. Its turn-end memory ingestion never ran (a severed
 turn): the kanban DB holds the full create/judge/score chain, but zero
