@@ -564,7 +564,11 @@ impl<'a> ConvertService<'a> {
             .map_err(PassageIndexError::Publication)?;
         let batch = match self
             .inference_router
-            .embed_with_dimensions(&model_name, &texts, Some(hkask_storage::embedding_dim() as u32))
+            .embed_with_dimensions(
+                &model_name,
+                &texts,
+                Some(hkask_storage::embedding_dim() as u32),
+            )
             .await
         {
             Ok(batch) => batch,

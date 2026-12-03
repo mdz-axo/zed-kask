@@ -1748,8 +1748,11 @@ mod tests {
         let mut vector = vec![0.0; hkask_storage::embedding_dim()];
         vector[0] = 1.0;
         {
-            let store =
-                hkask_memory::MemoryStore::open(&database, &passphrase, hkask_storage::embedding_dim())?;
+            let store = hkask_memory::MemoryStore::open(
+                &database,
+                &passphrase,
+                hkask_storage::embedding_dim(),
+            )?;
             store.store(hkask_storage::HMem::new(
                 entity,
                 "text",
@@ -1843,7 +1846,10 @@ mod tests {
             .get("content")
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("tool response missing its content envelope"))?;
-        assert_eq!(result["expected_dimensions"], hkask_storage::embedding_dim());
+        assert_eq!(
+            result["expected_dimensions"],
+            hkask_storage::embedding_dim()
+        );
         assert_eq!(result["expected_passage_count"], 1);
         assert_eq!(result["database_parts"], 1);
 

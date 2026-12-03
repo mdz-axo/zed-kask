@@ -481,7 +481,8 @@ impl PassageIndex {
 pub(crate) fn validate_vectors(vectors: &[Vec<f32>], expected: usize) -> Result<(), McpToolError> {
     if vectors.len() != expected
         || vectors.iter().any(|vector| {
-            vector.len() != hkask_storage::embedding_dim() || vector.iter().any(|value| !value.is_finite())
+            vector.len() != hkask_storage::embedding_dim()
+                || vector.iter().any(|value| !value.is_finite())
         })
     {
         return Err(McpToolError::unavailable(format!(
@@ -643,8 +644,11 @@ mod tests {
             write.store.get_by_id(&row.id)?.is_some(),
             "invalid vector cannot replace the passage row"
         );
-        let cold =
-            MemoryStore::open_existing(path, "semantic-fixture-key", hkask_storage::embedding_dim())?;
+        let cold = MemoryStore::open_existing(
+            path,
+            "semantic-fixture-key",
+            hkask_storage::embedding_dim(),
+        )?;
         let hits = cold.search_similar(&vector, 5, "test-model", None)?;
         assert_eq!(hits.results.len(), 1);
         assert_eq!(
