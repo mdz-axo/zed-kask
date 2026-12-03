@@ -119,6 +119,37 @@ fn refusal(code: &str, message: impl Into<String>) -> InferenceErrorPayload {
     }
 }
 
+/// The grant prologue shared by every `admit_*` operation: the caller must
+/// hold the parent-granted authority, and the refusal names the action and
+/// the authority exactly as the per-operation checks did. `authority_label`
+/// is the human-facing grant name in the message (`host/sign_nostr_note`
+/// or `host/sign_nostr_zap`), kept separate from the `authority` constant
+/// so the message text stays identical to the pre-extraction checks.
+fn require_sign_grant(
+    grant: Option<&str>,
+    authority: &str,
+    authority_label: &str,
+    action: &str,
+) -> Result<(), InferenceErrorPayload> {
+    if !crate::delegation_grants::grant_holds(grant, authority) {
+        return Err(refusal(
+            "Auth",
+            format!("Signing {action} requires the parent-granted {authority_label} authority"),
+        ));
+    }
+    Ok(())
+}
+
+/// The required-payload prologue shared by every `admit_*` operation.
+/// `message` is the operation's own field name (and, where present, its
+/// `SignNostr*` method suffix), preserved verbatim.
+fn require_payload<'a, T>(
+    payload: Option<&'a T>,
+    message: &str,
+) -> Result<&'a T, InferenceErrorPayload> {
+    payload.ok_or_else(|| refusal("InvalidArgument", message))
+}
+
 /// The checks the tokio dispatch runs before anything is enqueued: the
 /// grant and the shape of the note. Pure.
 pub(crate) fn admit(
@@ -357,18 +388,13 @@ pub(crate) fn admit_zap_request(
     grant: Option<&str>,
     payload: Option<&NostrZapRequestWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_ZAP_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr zap request requires the parent-granted host/sign_nostr_zap authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_zap_request payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_ZAP_SIGN,
+        "host/sign_nostr_zap",
+        "a Nostr zap request",
+    )?;
+    let payload = require_payload(payload, "nostr_zap_request payload is required")?;
     if payload.amount_msat == 0 {
         return Err(refusal(
             "InvalidArgument",
@@ -389,18 +415,13 @@ pub(crate) fn admit_nutzap(
     grant: Option<&str>,
     payload: Option<&NostrNutzapWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_ZAP_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr nutzap requires the parent-granted host/sign_nostr_zap authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_nutzap payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_ZAP_SIGN,
+        "host/sign_nostr_zap",
+        "a Nostr nutzap",
+    )?;
+    let payload = require_payload(payload, "nostr_nutzap payload is required")?;
     if payload.proofs_json.is_empty() {
         return Err(refusal(
             "InvalidArgument",
@@ -415,18 +436,13 @@ pub(crate) fn admit_reaction(
     grant: Option<&str>,
     payload: Option<&NostrReactionWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr reaction requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_reaction payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr reaction",
+    )?;
+    let payload = require_payload(payload, "nostr_reaction payload is required")?;
     if payload.content.trim().is_empty() || payload.content.trim().chars().count() > 32 {
         return Err(refusal(
             "InvalidArgument",
@@ -441,18 +457,13 @@ pub(crate) fn admit_reply(
     grant: Option<&str>,
     payload: Option<&NostrReplyWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr reply requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_reply payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr reply",
+    )?;
+    let payload = require_payload(payload, "nostr_reply payload is required")?;
     if payload.content.trim().is_empty() {
         return Err(refusal("InvalidArgument", "the reply has no text"));
     }
@@ -482,18 +493,13 @@ pub(crate) fn admit_deletion(
     grant: Option<&str>,
     payload: Option<&NostrDeletionWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr deletion request requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_deletion payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr deletion request",
+    )?;
+    let payload = require_payload(payload, "nostr_deletion payload is required")?;
     if payload.target_event_ids.is_empty()
         || payload.target_event_ids.len() > hkask_nostr_signer::MAX_DELETION_TARGETS
     {
@@ -519,18 +525,13 @@ pub(crate) fn admit_repost(
     grant: Option<&str>,
     payload: Option<&NostrRepostWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr repost requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_repost payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr repost",
+    )?;
+    let payload = require_payload(payload, "nostr_repost payload is required")?;
     Ok(NostrSignOperation::Repost(payload.clone()))
 }
 
@@ -540,18 +541,13 @@ pub(crate) fn admit_follows(
     grant: Option<&str>,
     payload: Option<&NostrFollowsWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr follow list requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_follows payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr follow list",
+    )?;
+    let payload = require_payload(payload, "nostr_follows payload is required")?;
     if payload.followed_pubkeys_hex.len() > hkask_nostr_signer::MAX_FOLLOWS {
         return Err(refusal(
             "InvalidArgument",
@@ -569,18 +565,16 @@ pub(crate) fn admit_highlight(
     grant: Option<&str>,
     payload: Option<&NostrHighlightWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr highlight requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_highlight payload is required for SignNostrHighlight",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr highlight",
+    )?;
+    let payload = require_payload(
+        payload,
+        "nostr_highlight payload is required for SignNostrHighlight",
+    )?;
     if payload.quoted_text.trim().is_empty() || payload.quoted_text.chars().count() > 4_000 {
         return Err(refusal(
             "InvalidArgument",
@@ -597,18 +591,13 @@ pub(crate) fn admit_nip34_git(
     payload: Option<&NostrGitNip34Wire>,
     public_relays: &[String],
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a NIP-34 Git event requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_git_nip34 payload is required",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a NIP-34 Git event",
+    )?;
+    let payload = require_payload(payload, "nostr_git_nip34 payload is required")?;
     validate_nip34_git_payload(payload, public_relays)?;
     Ok(NostrSignOperation::Nip34Git(payload.clone()))
 }
@@ -620,18 +609,16 @@ pub(crate) fn admit_nip100_kanban(
     grant: Option<&str>,
     payload: Option<&NostrKanbanNip100Wire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a NIP-100 Kanban event requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_kanban payload is required for SignNostrKanban",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a NIP-100 Kanban event",
+    )?;
+    let payload = require_payload(
+        payload,
+        "nostr_kanban payload is required for SignNostrKanban",
+    )?;
     if payload.content.len() > hkask_nostr_signer::MAX_KANBAN_CONTENT_BYTES {
         return Err(refusal(
             "InvalidArgument",
@@ -802,18 +789,16 @@ pub(crate) fn admit_profile(
     grant: Option<&str>,
     payload: Option<&NostrProfileWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr profile requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_profile payload is required for SignNostrProfile",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr profile",
+    )?;
+    let payload = require_payload(
+        payload,
+        "nostr_profile payload is required for SignNostrProfile",
+    )?;
     let has_any = [
         &payload.name,
         &payload.display_name,
@@ -839,18 +824,16 @@ pub(crate) fn admit_article(
     grant: Option<&str>,
     payload: Option<&NostrArticleWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr article requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_article payload is required for SignNostrArticle",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr article",
+    )?;
+    let payload = require_payload(
+        payload,
+        "nostr_article payload is required for SignNostrArticle",
+    )?;
     if payload.title.trim().is_empty() || payload.slug.trim().is_empty() {
         return Err(refusal(
             "InvalidArgument",
@@ -873,18 +856,13 @@ pub(crate) fn admit_list(
     grant: Option<&str>,
     payload: Option<&NostrListWire>,
 ) -> Result<NostrSignOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::NOSTR_SIGN) {
-        return Err(refusal(
-            "Auth",
-            "Signing a Nostr list requires the parent-granted host/sign_nostr_note authority",
-        ));
-    }
-    let Some(payload) = payload else {
-        return Err(refusal(
-            "InvalidArgument",
-            "nostr_list payload is required for SignNostrList",
-        ));
-    };
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a Nostr list",
+    )?;
+    let payload = require_payload(payload, "nostr_list payload is required for SignNostrList")?;
     if !matches!(
         payload.kind,
         hkask_nostr_signer::MUTE_LIST_KIND

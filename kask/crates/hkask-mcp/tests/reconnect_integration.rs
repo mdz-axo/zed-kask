@@ -1100,14 +1100,7 @@ async fn second_start_with_same_env_is_a_noop() {
                     id,
                     tools
                         .into_iter()
-                        .map(|tool| {
-                            (
-                                tool.name,
-                                tool.description,
-                                tool.input_schema,
-                                tool.server_id,
-                            )
-                        })
+                        .map(|tool| (tool.name, tool.description, tool.input_schema))
                         .collect::<Vec<_>>(),
                 )
             })

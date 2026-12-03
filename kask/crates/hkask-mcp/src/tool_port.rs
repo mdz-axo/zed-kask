@@ -1,8 +1,8 @@
 //! Tool dispatch port (dual-axis review Q6: folded from the retired
 //! `hkask-tool-port` crate — the deletion test found the crate's
 //! dyn-compat claim unexercised by any `Arc<dyn ToolPort>` consumer and
-//! `get_tool_info` was dead trait surface; the types live on here, in the
-//! sole implementor).
+//! `get_tool_info` was dead trait surface; the error type lives on here, in
+//! the sole implementor).
 //!
 //! # No per-call capability gate
 //!
@@ -83,13 +83,4 @@ impl From<NotFound> for ToolPortError {
     fn from(nf: NotFound) -> Self {
         ToolPortError::NotFound(nf)
     }
-}
-
-/// Canonical tool metadata for a tool the caller already located by server:
-/// the server identity is the caller's `server` argument, not a field here.
-#[derive(Debug, Clone)]
-pub struct ToolInfo {
-    pub name: String,
-    pub description: String,
-    pub input_schema: serde_json::Value,
 }

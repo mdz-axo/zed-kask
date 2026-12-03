@@ -37,7 +37,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:1653,1700-1760; kask/crates/hkask-regulation/src/energy.rs:26,30-40
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:1630,1665-1788; kask/crates/hkask-regulation/src/energy.rs:26,30-40
 status: VERIFIED
 -->
 
@@ -111,7 +111,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
 verified_date: 2026-12-01
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1653,1700-1760; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1630,1665-1788; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
 

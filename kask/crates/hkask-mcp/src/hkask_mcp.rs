@@ -14,4 +14,4 @@ pub mod runtime;
 pub mod tool_port;
 
 pub use runtime::{McpRuntime, McpTool, set_spawn_runtime};
-pub use tool_port::{ToolInfo, ToolPortError};
+pub use tool_port::ToolPortError;

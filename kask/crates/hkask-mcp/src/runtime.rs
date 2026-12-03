@@ -37,7 +37,6 @@
 //! (`connections.contains_key`) would short-circuit every recovery attempt and
 //! the only route back to a working connection was an operator settings change.
 
-use crate::tool_port::ToolInfo;
 use hkask_types::process_global::ProcessGlobal;
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::{Peer, RoleClient, ServiceExt};
@@ -286,8 +285,6 @@ pub struct McpTool {
     pub description: String,
     /// Input schema (JSON Schema)
     pub input_schema: Value,
-    /// MCP server that provides this tool
-    pub server_id: String,
 }
 
 /// Discovered server metadata retained for lookup and connection recovery.
@@ -1134,7 +1131,6 @@ impl McpRuntime {
                         name: t.name.to_string(),
                         description: t.description.map(|d| d.to_string()).unwrap_or_default(),
                         input_schema: Value::Object((*t.input_schema).clone()),
-                        server_id: server_id.to_string(),
                     })
                     .collect(),
             };
@@ -1405,7 +1401,10 @@ impl McpRuntime {
     /// server. When it reaches `max_consecutive_health_failures`, auto-healing
     /// is disabled for that server — the crash-loop protection (invariant I5
     /// of the MCP server lifecycle review, 2026-08-29). Read-only, so it
-    /// cannot perturb the supervisor.
+    /// cannot perturb the supervisor. Gated to the fixture feature like
+    /// `is_connected`: production callers do not need it, and the reconnect
+    /// integration test is its one consumer.
+    #[cfg(feature = "test-fixture")]
     #[doc(hidden)]
     pub async fn health_failure_count(&self, server_id: &str) -> u32 {
         self.entries
@@ -1597,28 +1596,6 @@ impl McpRuntime {
             self.tool_surface_tx.send_replace(());
         }
     }
-
-    /// Get a registered tool's metadata under a specific server.
-    ///
-    /// Server-scoped, mirroring `invoke`'s identity: the lookup answers "does
-    /// THIS server expose this tool," so two servers may register same-named
-    /// tools without shadowing each other. (The bare-name tool index this
-    /// replaced was last-writer-wins at registration, and `stop_server` could
-    /// delete a surviving server's entry by removing the shared name.)
-    #[must_use]
-    pub async fn get_tool_info(&self, server: &str, tool_name: &str) -> Option<ToolInfo> {
-        let entries = self.entries.read().await;
-        let server = entries.get(server)?.metadata.as_ref()?;
-        server
-            .tools
-            .iter()
-            .find(|t| t.name == tool_name)
-            .map(|t| ToolInfo {
-                name: t.name.clone(),
-                description: t.description.clone(),
-                input_schema: t.input_schema.clone(),
-            })
-    }
 }
 
 impl Default for McpRuntime {
@@ -1782,15 +1759,7 @@ impl McpRuntime {
             // if the ledger is unavailable the outcome is simply not
             // recorded, and the sensor stays silent (not 1.0 — the
             // `.rules` `unwrap_or(0)` trap on sense inputs).
-            let error_kind = result.as_ref().err().map(|e| {
-                // Extract the typed kind from the `[kind] `
-                // marker (dispatch formats failed-tool details this way
-                // from the server's `structured_content`) so the ledger's
-                // per-kind breakdown classifies config gaps (unavailable /
-                // permission_denied) instead of recording the full
-                // message text as a "kind".
-                hkask_types::tool_response::error_kind_from_display(&e.to_string())
-            });
+            let error_kind = result.as_ref().err().map(ledger_error_kind);
             let cyber_lock = cyber.read().await;
             cyber_lock
                 .record_outcome(server, result.is_ok(), error_kind.as_deref())
@@ -2022,6 +1991,25 @@ fn interrupted_effect_note(server: &str, tool: &str) -> String {
          applied its effects (remote jobs or filesystem writes may have started); \
          inspect the server's state before re-invoking"
     )
+}
+
+/// The RegulationLedger's per-kind classification for one failed call.
+///
+/// Dispatch already extracted the tool's typed kind from
+/// `structured_content` (SP-03), so a typed tool failure is classified
+/// directly — no re-parse of the `[kind] ` display marker. Every other
+/// error keeps the historical display classification: untyped tool
+/// failures still carry rmcp's deserialization text (classified
+/// `invalid_argument` by `error_kind_from_display`), and transport /
+/// not-found errors classify as their full display text. Using only the
+/// structured kind would silently change those ledger rows.
+fn ledger_error_kind(error: &crate::tool_port::ToolPortError) -> String {
+    match error {
+        crate::tool_port::ToolPortError::InvocationFailed {
+            kind: Some(kind), ..
+        } => kind.to_string(),
+        _ => hkask_types::tool_response::error_kind_from_display(&error.to_string()),
+    }
 }
 
 impl DispatchError {
@@ -2513,8 +2501,20 @@ mod tool_identity_tests {
             name: name.to_string(),
             description: format!("{server}/{name}"),
             input_schema: Value::Null,
-            server_id: server.to_string(),
         }
+    }
+
+    /// Resolve one server's tool from the public registered-surface snapshot.
+    /// The dead `get_tool_info` accessor this replaced was the only production
+    /// reader of the same metadata; the scoping invariant is asserted through
+    /// the surface callers actually consume.
+    async fn tool_on_server(runtime: &McpRuntime, server: &str, name: &str) -> Option<McpTool> {
+        runtime
+            .registered_servers()
+            .await
+            .into_iter()
+            .find(|(id, _)| id == server)
+            .and_then(|(_, tools)| tools.into_iter().find(|tool| tool.name == name))
     }
 
     /// Seed retained metadata for alpha and beta's same-named lookup tools.
@@ -2540,12 +2540,10 @@ mod tool_identity_tests {
         let runtime = McpRuntime::new();
         seed_lookup_metadata(&runtime).await;
 
-        let alpha = runtime
-            .get_tool_info("alpha", "lookup")
+        let alpha = tool_on_server(&runtime, "alpha", "lookup")
             .await
             .expect("alpha's lookup must resolve after beta registers the same name");
-        let beta = runtime
-            .get_tool_info("beta", "lookup")
+        let beta = tool_on_server(&runtime, "beta", "lookup")
             .await
             .expect("beta's lookup must resolve");
         assert_eq!(alpha.description, "alpha/lookup");
@@ -2563,11 +2561,10 @@ mod tool_identity_tests {
         runtime.stop_server("alpha").await;
 
         assert!(
-            runtime.get_tool_info("alpha", "lookup").await.is_none(),
+            tool_on_server(&runtime, "alpha", "lookup").await.is_none(),
             "the stopped server's tool must stop resolving"
         );
-        let beta = runtime
-            .get_tool_info("beta", "lookup")
+        let beta = tool_on_server(&runtime, "beta", "lookup")
             .await
             .expect("the surviving server's same-named tool must still resolve");
         assert_eq!(beta.description, "beta/lookup");
@@ -2576,7 +2573,7 @@ mod tool_identity_tests {
     /// The lookup is scoped to the named server: a tool name registered only
     /// on alpha must not resolve under beta or an unregistered server.
     #[tokio::test]
-    async fn get_tool_info_scopes_to_the_named_server() {
+    async fn registered_surface_scopes_to_the_named_server() {
         let runtime = McpRuntime::new();
         {
             let mut entries = runtime.entries.write().await;
@@ -2592,22 +2589,19 @@ mod tool_identity_tests {
         }
 
         assert!(
-            runtime
-                .get_tool_info("beta", "only_on_alpha")
+            tool_on_server(&runtime, "beta", "only_on_alpha")
                 .await
                 .is_none(),
             "a tool registered on alpha must not resolve under beta"
         );
         assert!(
-            runtime
-                .get_tool_info("no-such-server", "only_on_alpha")
+            tool_on_server(&runtime, "no-such-server", "only_on_alpha")
                 .await
                 .is_none(),
             "an unregistered server must not resolve anything"
         );
         assert!(
-            runtime
-                .get_tool_info("alpha", "only_on_alpha")
+            tool_on_server(&runtime, "alpha", "only_on_alpha")
                 .await
                 .is_some()
         );
@@ -2657,7 +2651,6 @@ mod metering_tests {
                 name: "ping".to_string(),
                 description: String::new(),
                 input_schema: Value::Null,
-                server_id: "fixture".to_string(),
             }],
         });
     }
@@ -2792,7 +2785,6 @@ mod metering_tests {
             name: name.to_string(),
             description: String::new(),
             input_schema: Value::Null,
-            server_id: "kata-kanban".to_string(),
         };
         runtime
             .entries
@@ -2971,6 +2963,33 @@ mod metering_tests {
             "Unavailable (retryable) and Interrupted (not retryable) must be \
              distinguishable via is_retryable()"
         );
+    }
+
+    /// A typed tool failure is classified from the kind dispatch already
+    /// extracted, not by re-parsing the display marker. The detail can even
+    /// carry a different marker — the structured kind wins.
+    #[test]
+    fn ledger_error_kind_prefers_the_structured_kind() {
+        let error = ToolPortError::InvocationFailed {
+            detail: "[unavailable] text that disagrees".to_string(),
+            kind: Some(hkask_types::McpErrorKind::PermissionDenied),
+        };
+        assert_eq!(ledger_error_kind(&error), "permission_denied");
+    }
+
+    /// Untyped failures keep the historical display classification: rmcp's
+    /// deserialization rejection is `invalid_argument`, and a transport
+    /// error classifies as its full display text.
+    #[test]
+    fn ledger_error_kind_preserves_untyped_classification() {
+        let untyped = ToolPortError::InvocationFailed {
+            detail: "failed to deserialize parameters: missing field `entity`".to_string(),
+            kind: None,
+        };
+        assert_eq!(ledger_error_kind(&untyped), "invalid_argument");
+
+        let unavailable = ToolPortError::Unavailable("not delivered: no live peer".to_string());
+        assert_eq!(ledger_error_kind(&unavailable), unavailable.to_string());
     }
 
     /// An unknown tool reports `NotFound`, not `Unavailable`. This is the

@@ -111,6 +111,30 @@ struct SemanticRecall {
     excluded_private: usize,
 }
 
+/// The semantic leg projected into the shape both recall-facing tools
+/// share: the bounded, serialized fragments plus every count a caller must
+/// surface so a partial or empty result reads as degraded or filtered,
+/// never as an empty store.
+struct SemanticRecallProjection {
+    fragments: Vec<serde_json::Value>,
+    count: usize,
+    note: Option<String>,
+    excluded_private: usize,
+    excluded_model_mismatch: usize,
+}
+
+/// One recall outcome for `curator_semantic_search` and `curator_consult`.
+///
+/// The two tools keep different response envelopes (a `results` list with
+/// `mode`, versus a `fragments` object with `h_mems`), but the work behind
+/// them is one path: semantic recall when the embedding leg is available,
+/// the exact-entity leg when it is not. Sharing the branch here keeps the
+/// degradation and fallback semantics from drifting between the two.
+enum RecallOutcome {
+    Semantic(SemanticRecallProjection),
+    EntityExact(serde_json::Value),
+}
+
 /// M5 (FR-4 read side): whether the current call's provenance admits
 /// the row — private-marked rows flow ONLY in private call contexts
 /// (the `_meta` mark the parent sets; absent reads public, fail-closed
@@ -962,6 +986,53 @@ impl CuratorServer {
         })
     }
 
+    /// Run the shared recall path for `curator_semantic_search` and
+    /// `curator_consult`: semantic recall, or the exact-entity fallback with
+    /// its reason named. Each caller keeps its own response envelope; the
+    /// branch and the degradation counts live here once.
+    async fn recall_outcome(
+        &self,
+        query: &str,
+        limit: usize,
+        memories: &[Arc<hkask_memory::MemoryStore>],
+    ) -> Result<RecallOutcome, McpToolError> {
+        match self.semantic_recall_fragments(query, limit).await {
+            Ok(recall) => {
+                let fragments: Vec<serde_json::Value> = recall
+                    .fragments
+                    .iter()
+                    .take(limit)
+                    .map(|(t, distance)| h_mem_with_distance(t, distance))
+                    .collect();
+                let count = fragments.len();
+                let note = degradation_note(
+                    recall.resolution_failures,
+                    recall.excluded_model_mismatch,
+                    count,
+                );
+                Ok(RecallOutcome::Semantic(SemanticRecallProjection {
+                    fragments,
+                    count,
+                    note,
+                    excluded_private: recall.excluded_private,
+                    excluded_model_mismatch: recall.excluded_model_mismatch,
+                }))
+            }
+            // Degradation, not a silent fallback: the caller must be able to
+            // tell "no similar memories" from "semantic recall unavailable"
+            // (the unwrap_or(0) trap).
+            Err(reason) => {
+                let leg = exact_recall_leg(
+                    memories,
+                    |memory| memory.query_deduped_untouched(query),
+                    limit,
+                    Some(&reason.to_string()),
+                )?;
+                Ok(RecallOutcome::EntityExact(leg))
+            }
+        }
+    }
+
     async fn semantic_recall_fragments(
         &self,
         query: &str,
@@ -1016,23 +1087,12 @@ impl CuratorServer {
             let limit = req.limit.unwrap_or(10).clamp(1, 50);
             let memories = read_memories_for_call(&self.db)?;
 
-            // Semantic leg: embed the query, KNN over stored embeddings,
-            // resolve each hit to its h_mem. This is the path a natural-
-            // language question actually matches — the exact-entity leg
-            // below only matches when the query IS an entity name.
-            match self.semantic_recall_fragments(&req.query, limit).await {
-                Ok(recall) => {
-                    let serialized: Vec<serde_json::Value> = recall
-                        .fragments
-                        .iter()
-                        .take(limit)
-                        .map(|(t, distance)| h_mem_with_distance(t, distance))
-                        .collect();
-                    let yielded = serialized.len();
+            match self.recall_outcome(&req.query, limit, &memories).await? {
+                RecallOutcome::Semantic(recall) => {
                     let mut result = json!({
-                        "count": yielded,
+                        "count": recall.count,
                         "mode": "semantic",
-                        "results": serialized,
+                        "results": recall.fragments,
                     });
                     if recall.excluded_private > 0 {
                         result["excluded_private_rows"] = json!(recall.excluded_private);
@@ -1040,28 +1100,12 @@ impl CuratorServer {
                     if recall.excluded_model_mismatch > 0 {
                         result["model_mismatch_excluded"] = json!(recall.excluded_model_mismatch);
                     }
-                    if let Some(note) = degradation_note(
-                        recall.resolution_failures,
-                        recall.excluded_model_mismatch,
-                        yielded,
-                    ) {
+                    if let Some(note) = recall.note {
                         result["note"] = json!(note);
                     }
                     Ok(result)
                 }
-                // Degradation, not a silent fallback: the operator must be
-                // able to tell "no similar memories" from "semantic recall
-                // unavailable" (the unwrap_or(0) trap).
-                Err(reason) => {
-                    // The fallback is the same exact-entity leg consult
-                    // uses: filtered, bounded, and only the returned rows
-                    // count as recalled.
-                    let leg = exact_recall_leg(
-                        &memories,
-                        |memory| memory.query_deduped_untouched(&req.query),
-                        limit,
-                        Some(&reason.to_string()),
-                    )?;
+                RecallOutcome::EntityExact(leg) => {
                     let mut result = json!({
                         "count": leg["count"],
                         "mode": "entity_exact",
@@ -1549,29 +1593,17 @@ impl CuratorServer {
                 "note": "Memory-grounded consultation — raw fragments, not a synthesized response. The calling agent synthesizes."
             });
 
-            // Semantic leg shared by both scopes: embed the query once, KNN
-            // over stored embeddings, resolve each hit to its h_mem. A
-            // natural-language question matches here — the previous
-            // implementation did exact-entity lookup on the raw question
-            // text, which never matched anything and made every consult
-            // return zero fragments.
-            let semantic = self.semantic_recall_fragments(&req.query, limit).await;
-            match &semantic {
-                Ok(recall) => {
+            // The semantic leg is shared with `curator_semantic_search` through
+            // `recall_outcome`; only the envelope below is consult's own.
+            match self.recall_outcome(&req.query, limit, &memories).await? {
+                RecallOutcome::Semantic(recall) => {
                     // CU-22: one list — every KNN-resolved h_mem. The
                     // perspective-scoped half filtered to h_mems the
                     // curator wrote, and no production writer sets a
                     // perspective, so it was always empty.
-                    let fragments: Vec<serde_json::Value> = recall
-                        .fragments
-                        .iter()
-                        .take(limit)
-                        .map(|(t, distance)| h_mem_with_distance(t, distance))
-                        .collect();
-                    let fragment_count = fragments.len();
                     let mut fragments_json = json!({
-                        "count": fragment_count,
-                        "h_mems": fragments,
+                        "count": recall.count,
+                        "h_mems": recall.fragments,
                     });
 
                     // Hits that failed h_mem resolution, rows the model gate
@@ -1580,11 +1612,7 @@ impl CuratorServer {
                     // recall reads as degraded or filtered, not as missing
                     // memories. One arm serves the empty case too, so an
                     // empty result carries the same counts.
-                    if let Some(note) = degradation_note(
-                        recall.resolution_failures,
-                        recall.excluded_model_mismatch,
-                        fragment_count,
-                    ) {
+                    if let Some(note) = recall.note {
                         fragments_json["note"] = json!(note);
                     }
                     result["fragments"] = fragments_json;
@@ -1596,21 +1624,11 @@ impl CuratorServer {
                             json!(recall.excluded_model_mismatch);
                     }
                 }
-                // Degradation, not a silent fallback — surface why semantic
-                // recall is unavailable, then fall back to the exact-entity
-                // lookup (which only matches when the query IS an entity).
-                // The note is preserved alongside the fallback results so the
-                // operator can distinguish "semantic recall broken" from
-                // "no matching memories" — same pattern as
-                // `curator_semantic_search`.
-                Err(reason) => {
-                    let reason = reason.to_string();
-                    result["fragments"] = exact_recall_leg(
-                        &memories,
-                        |memory| memory.query_deduped_untouched(&req.query),
-                        limit,
-                        Some(&reason),
-                    )?;
+                // Degradation, not a silent fallback — the shared path
+                // already named why semantic recall is unavailable; the
+                // exact-entity leg's note travels with its results.
+                RecallOutcome::EntityExact(leg) => {
+                    result["fragments"] = leg;
                 }
             }
 

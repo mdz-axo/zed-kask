@@ -772,7 +772,7 @@ write, so it is deleted on the next tick, not deferred by the gate.
 
 **Source:** `kask/mcp-servers/hkask-mcp-curator/src/distillation.rs`
 (spawn `:165`, core `distill_store` `:408`), started from the server
-factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1981-2010@run`).
+factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1999-2023@run`).
 
 The `curator_memory_extract` tool is on-demand ALWAYS-mode learning: an
 agent lists a thread's turns and inserts the lessons worth keeping. The
@@ -1208,7 +1208,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:993 (curator_semantic_search),1067 (curator_federated_search),1284 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:25 (curator_report_skill_use_issue),127 (memory_insert),318 (memory_update),409 (memory_resolve_contradiction),551 (curator_memory_prune),670 (curator_memory_dedup),752 (curator_memory_backfill_embeddings),804 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081 (curator_semantic_search),1128 (curator_federated_search),1345 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:25 (curator_report_skill_use_issue),127 (memory_insert),318 (memory_update),409 (memory_resolve_contradiction),551 (curator_memory_prune),670 (curator_memory_dedup),752 (curator_memory_backfill_embeddings),804 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
 verified_date: 2026-12-01
 status: VERIFIED
 -->
