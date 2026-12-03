@@ -101,9 +101,9 @@ a caller from retaining the mutex across an await. This type is not for set-once
 combines a validated `SpanNamespace` with a path; `SpanKind` supplies canonical
 frequently-used pairs; `SpanCategory` supplies a typed dispatch classification;
 `CyclePhase` identifies sense, compute, compare, or act
-(`kask/crates/hkask-types/src/event.rs:15-28,258-459`).
+(`kask/crates/hkask-types/src/event.rs:15-28,258-502`).
 `RegulationSink` is the persistence port at
-`kask/crates/hkask-types/src/event.rs:497-515`.
+`kask/crates/hkask-types/src/event.rs:537-546`.
 
 ```mermaid
 flowchart TD
@@ -117,7 +117,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-009
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-types/src/event.rs:15-28,60-65,258-330,359-515
+verified_against: kask/crates/hkask-types/src/event.rs:15-28,60-65,258-330,359-546
 status: VERIFIED
 -->
 

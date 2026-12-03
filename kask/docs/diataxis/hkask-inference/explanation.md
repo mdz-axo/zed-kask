@@ -16,7 +16,7 @@ mds_categories: [trust, curation]
 
 MCP children receive `HKASK_INFERENCE_SOCKET` and send newline-delimited JSON requests to the zed process. `InferenceIpcClient` opens a fresh Unix-socket connection for every request, correlates request and response IDs, and separates transport errors from typed inference outcomes (`kask/crates/hkask-inference/src/inference_ipc_client.rs:10-48`, `kask/crates/hkask-inference/src/inference_ipc_client.rs:299-313`, `kask/crates/hkask-inference/src/inference_ipc_client.rs:351-422`). The fresh-connection design permits concurrent requests instead of serializing them behind one stream lock (`kask/crates/hkask-inference/src/inference_ipc_client.rs:16-28`, `kask/crates/hkask-inference/src/inference_ipc_client.rs:351-382`).
 
-The bridge keeps model lookup in zed. An explicit model override is resolved through `LanguageModelRegistry`; if it cannot be resolved, the bridge warns and returns no model rather than substituting the default (`kask/crates/kask_bridge/src/inference_chat.rs:579-621`). The completion path converts that miss into `InferenceError::Model("model_override '…' not found; no default substitution")` (`kask/crates/kask_bridge/src/inference_chat.rs:700-715`). This typed failure matters most for vision: substituting a text default can discard image input and make a configuration mistake look like a provider outage.
+The bridge keeps model lookup in zed. An explicit model override is resolved through `LanguageModelRegistry`; if it cannot be resolved, the bridge warns and returns no model rather than substituting the default (`kask/crates/kask_bridge/src/inference_chat.rs:708-742`). The completion path converts that miss into `InferenceError::Model("model_override '…' not found; no default substitution")` (`kask/crates/kask_bridge/src/inference_chat.rs:926-944`). This typed failure matters most for vision: substituting a text default can discard image input and make a configuration mistake look like a provider outage.
 
 ```mermaid
 sequenceDiagram
@@ -45,7 +45,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-004
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:219-291; kask/crates/hkask-inference/src/inference_ipc_client.rs:351-450; kask/crates/kask_bridge/src/inference_chat.rs:579-621,700-715
+verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:219-291; kask/crates/hkask-inference/src/inference_ipc_client.rs:351-450; kask/crates/kask_bridge/src/inference_chat.rs:708-742,926-944
 status: VERIFIED
 -->
 
@@ -85,7 +85,7 @@ status: VERIFIED
 The implementation does not collapse every model problem into one fallback:
 
 1. If a direct chat call has neither an explicit model nor a non-empty `HKASK_DEFAULT_MODEL`, it returns `InferenceError::NotConfigured` naming `kask.models.default_model` and the environment binding (`kask/crates/hkask-inference/src/hkask_inference.rs:151-175`, `kask/crates/hkask-inference/src/hkask_inference.rs:682-694`).
-2. If an explicit bridge override is not present in zed's registry, the zed-side adapter returns `InferenceError::Model`; it does not run the default model (`kask/crates/kask_bridge/src/inference_chat.rs:579-621`, `kask/crates/kask_bridge/src/inference_chat.rs:700-715`).
+2. If an explicit bridge override is not present in zed's registry, the zed-side adapter returns `InferenceError::Model`; it does not run the default model (`kask/crates/kask_bridge/src/inference_chat.rs:708-742`, `kask/crates/kask_bridge/src/inference_chat.rs:926-944`).
 3. The dedicated QA model resolver similarly distinguishes absent configuration (`NotConfigured`) from malformed provider-qualified identifiers (`Model`) and never consults the chat or training model (`kask/crates/hkask-inference/src/model_constants.rs:25-75`).
 4. A missing or unrecognized direct provider path becomes a typed connection/configuration error naming the model or credential requirement (`kask/crates/hkask-inference/src/hkask_inference.rs:151-175`, `kask/crates/hkask-inference/src/hkask_inference.rs:305-321`).
 

@@ -207,7 +207,7 @@ Within boundaries, hKask is maximally generative. This is not a ban on constrain
 
 ### Settings Exposure
 
-Inference and tooling must expose all probabilistic/generative settings to users — temperature, top-k, top-p, repeat penalty, and any other parameters the underlying model or tool supports. No settings are hidden or admin-gated. After the in-process pivot, the user-facing inference settings surface is zed's `KaskSettings` (D9a), which configures the `LanguageModelInferencePort` in `kask_bridge` (`kask/crates/kask_bridge/src/inference_chat.rs:461`) over zed's `LanguageModelRegistry`. Whatever providers the user has configured in zed (Anthropic, OpenAI, Ollama, Copilot Chat, Google, Mistral, DeepSeek, etc.) are the providers hKask uses. The old `InferenceRouter` with 9 hard-coded providers is gone entirely — zero hits in `kask/crates/` and `kask/mcp-servers/` as of 2026-08-28.
+Inference and tooling must expose all probabilistic/generative settings to users — temperature, top-k, top-p, repeat penalty, and any other parameters the underlying model or tool supports. No settings are hidden or admin-gated. After the in-process pivot, the user-facing inference settings surface is zed's `KaskSettings` (D9a), which configures the `LanguageModelInferencePort` in `kask_bridge` (`kask/crates/kask_bridge/src/inference_chat.rs:542-554`) over zed's `LanguageModelRegistry`. Whatever providers the user has configured in zed (Anthropic, OpenAI, Ollama, Copilot Chat, Google, Mistral, DeepSeek, etc.) are the providers hKask uses. The old `InferenceRouter` with 9 hard-coded providers is gone entirely — zero hits in `kask/crates/` and `kask/mcp-servers/` as of 2026-08-28.
 
 ### No Privileged Engineer Access
 

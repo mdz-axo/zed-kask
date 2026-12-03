@@ -250,7 +250,7 @@ The connection surfaces use established patterns (ports-and-adapters, decorator,
 
 | Surface | Implementation | Boundary |
 |---|---|---|
-| Inference chat/vision/embed/list/rerank | `LanguageModelInferencePort` plus inference IPC | MCP child ↔ editor process; Zed `LanguageModelRegistry` stays editor-side (`kask/crates/kask_bridge/src/inference_chat.rs:604`) |
+| Inference chat/vision/embed/list/rerank | `LanguageModelInferencePort` plus inference IPC | MCP child ↔ editor process; Zed `LanguageModelRegistry` stays editor-side (`kask/crates/kask_bridge/src/inference_chat.rs:610-624`) |
 | Media generation | `LazyInferencePort::media_generate` → process-local `MediaRouter` | Child-local; no media IPC (`kask/crates/hkask-inference/src/hkask_inference.rs:444-463`) |
 | Provider batch QA | Corpus/provider batch implementation | Not an `InferencePort::generate_batch` method and not an IPC bridge surface |
 | Tool dispatch | `McpRuntime::invoke` (inherent; the single-implementor `ToolPort` trait was removed 2026-11-24) | Editor-owned runtime → MCP children over stdio (`kask/crates/hkask-mcp/src/runtime.rs`) |

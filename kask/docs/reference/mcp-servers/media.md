@@ -67,7 +67,7 @@ status: VERIFIED
 | `gallery_state: Arc<Mutex<Option<GalleryState>>>` | Currently-organized gallery; `None` until `gallery_organize` runs |
 | `gallery_store: Arc<GalleryStore>` | Durable SQLite-backed store (tags, faces, lineage, albums) |
 | `template_env: minijinja::Environment` | Jinja2 prompt templates for vision calls |
-| `ffmpeg: FfmpegRunner` | ffmpeg availability probe (`kask/mcp-servers/hkask-mcp-media/src/video/ffmpeg.rs:130`) |
+| `ffmpeg: FfmpegRunner` | ffmpeg availability probe (`kask/mcp-servers/hkask-mcp-media/src/video/ffmpeg.rs:452-485`) |
 | `ytdlp: YtDlpRunner` | yt-dlp availability probe (`kask/mcp-servers/hkask-mcp-media/src/video/ytdlp.rs:19`), used by `video_fetch` |
 | `job_store: jobs::JobStore` | Process-local research-job lifecycle (`kask/mcp-servers/hkask-mcp-media/src/jobs.rs`) |
 | `serpapi_key: Option<String>` | Credential for structured YouTube search metadata; never used to download media |

@@ -176,7 +176,7 @@ These are response metadata, not authenticated model identity or a spend cap.
 | Condition | Error | Evidence |
 |---|---|---|
 | No explicit chat model and empty `HKASK_DEFAULT_MODEL` | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/hkask_inference.rs:151-175`, `kask/crates/hkask-inference/src/hkask_inference.rs:682-694` |
-| Explicit zed model override cannot be resolved | `InferenceError::Model`; no default substitution | `kask/crates/kask_bridge/src/inference_chat.rs:579-621`, `kask/crates/kask_bridge/src/inference_chat.rs:700-715` |
+| Explicit zed model override cannot be resolved | `InferenceError::Model`; no default substitution | `kask/crates/kask_bridge/src/inference_chat.rs:708-742`, `kask/crates/kask_bridge/src/inference_chat.rs:926-944` |
 | QA model absent from explicit input and `HKASK_QA_GENERATION_MODEL` | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/model_constants.rs` |
 | QA model malformed or not provider-qualified | `InferenceError::Model` | `kask/crates/hkask-inference/src/model_constants.rs` |
 | Direct embedding model has no usable provider/credential | `EmbeddingGenerationError::Connection` | `kask/crates/hkask-inference/src/hkask_inference.rs:305-321` |
@@ -270,7 +270,7 @@ let result = inference
     .await?;
 ```
 
-If zed's `LanguageModelRegistry` cannot resolve that override, the bridge returns `InferenceError::Model("model_override '…' not found; no default substitution")` (`kask/crates/kask_bridge/src/inference_chat.rs:579-621`, `kask/crates/kask_bridge/src/inference_chat.rs:700-715`). Fix the provider/model configuration; do not retry without the override unless using the default model is the intended user-visible behavior.
+If zed's `LanguageModelRegistry` cannot resolve that override, the bridge returns `InferenceError::Model("model_override '…' not found; no default substitution")` (`kask/crates/kask_bridge/src/inference_chat.rs:708-742`, `kask/crates/kask_bridge/src/inference_chat.rs:926-944`). Fix the provider/model configuration; do not retry without the override unless using the default model is the intended user-visible behavior.
 
 ### Configure the dedicated QA generation model
 
@@ -322,7 +322,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:442-497; kask/crates/kask_bridge/src/inference_chat.rs:579-621
+verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:442-497; kask/crates/kask_bridge/src/inference_chat.rs:708-742,926-944
 status: VERIFIED
 -->
 
