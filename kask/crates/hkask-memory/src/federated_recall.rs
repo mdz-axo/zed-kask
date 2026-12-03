@@ -37,6 +37,34 @@ const CURRENT_EMBEDDING_COLUMNS: &[&str] = &[
     "created_at",
 ];
 
+/// Provider routing prefixes that may qualify a model ID without changing
+/// the underlying model identity. Keep in sync with
+/// `hkask_inference::openai_compat::INFERENCE_PROVIDERS`; this local list
+/// avoids making the memory crate depend on the inference/HTTP client.
+const EMBEDDING_PROVIDER_PREFIXES: &[&str] = &["openrouter", "deepinfra", "runpod", "ollama"];
+
+/// Canonical model identity for the federated compatibility gate.
+///
+/// This is deliberately a *compatibility* normalization, not a claim that
+/// two models are interchangeable: the source's sealed dimension and the
+/// exact row-level model gate still apply. It removes a recognized provider
+/// routing prefix and compares the remaining model ID case-insensitively, so
+/// `openrouter/qwen/qwen3-embedding-8b` and `Qwen/Qwen3-Embedding-8B` are one
+/// identity while an unknown prefix or a different model remains distinct.
+fn canonical_embedding_model_identity(model: &str) -> String {
+    let trimmed = model.trim();
+    let bare = trimmed
+        .split_once('/')
+        .and_then(|(prefix, rest)| {
+            EMBEDDING_PROVIDER_PREFIXES
+                .iter()
+                .any(|provider| prefix.eq_ignore_ascii_case(provider))
+                .then_some(rest)
+        })
+        .unwrap_or(trimmed);
+    bare.to_ascii_lowercase()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum FederatedRecallError {
     #[error("Cannot read {artifact} at {path}: {source}")]
@@ -831,8 +859,11 @@ impl ReadOnlyPassageSource {
         query_vector: &[f32],
         limit: usize,
     ) -> Result<ExternalPassageBatch, FederatedRecallError> {
-        if query_model != self.identity.requested_embedding_model
-            && query_model != self.identity.actual_embedding_model
+        let query_identity = canonical_embedding_model_identity(query_model);
+        if query_identity
+            != canonical_embedding_model_identity(&self.identity.requested_embedding_model)
+            && query_identity
+                != canonical_embedding_model_identity(&self.identity.actual_embedding_model)
         {
             return Err(FederatedRecallError::IncompatibleEmbedding {
                 source_id: self.identity.source_id.clone(),

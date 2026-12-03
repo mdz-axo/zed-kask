@@ -107,6 +107,63 @@ fn search_fixture(source: &ReadOnlyPassageSource) -> anyhow::Result<ExternalPass
     Ok(batch)
 }
 
+/// A provider routing prefix and model-ID casing are compatibility details,
+/// not different embedding spaces: the sealed bare identity still answers.
+#[test]
+fn provider_qualified_query_model_matches_bare_source_identity() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let manifest_path = hkask_memory::test_support::sealed_federated_fixture(
+        directory.path(),
+        SOURCE_ID,
+        "Fixture research library",
+        "fixture.txt",
+        "grounded fixture passage",
+        "OpenRouter/Qwen/Qwen3-Embedding-8B",
+        "Qwen/Qwen3-Embedding-8B",
+    )?;
+    let source = open_source(&manifest_path)?;
+    let batch = source.search(
+        "openrouter/qwen/qwen3-embedding-8b",
+        "fixture passage",
+        &fixture_vector(),
+        3,
+    )?;
+    assert_eq!(batch.hits.len(), 1);
+    assert_eq!(batch.hits[0].text, "grounded fixture passage");
+    Ok(())
+}
+
+/// Normalization stays narrow: an unregistered provider prefix or a
+/// different model ID must not be admitted as the sealed identity.
+#[test]
+fn unknown_provider_or_different_model_remains_incompatible() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let manifest_path = hkask_memory::test_support::sealed_federated_fixture(
+        directory.path(),
+        SOURCE_ID,
+        "Fixture research library",
+        "fixture.txt",
+        "grounded fixture passage",
+        "OpenRouter/Qwen/Qwen3-Embedding-8B",
+        "Qwen/Qwen3-Embedding-8B",
+    )?;
+    let source = open_source(&manifest_path)?;
+    for query_model in [
+        "unregistered/qwen/qwen3-embedding-8b",
+        "openrouter/different/model",
+    ] {
+        let error = source
+            .search(query_model, "fixture passage", &fixture_vector(), 3)
+            .err()
+            .expect("a different model identity must be refused");
+        assert!(
+            matches!(error, FederatedRecallError::IncompatibleEmbedding { .. }),
+            "{query_model}: {error}"
+        );
+    }
+    Ok(())
+}
+
 /// expect: "A configured external source is identity-bound and returns only passage text." [P8]
 #[test]
 fn bound_source_returns_provenance_without_method_signals() -> anyhow::Result<()> {
