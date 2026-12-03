@@ -74,7 +74,7 @@ status: VERIFIED
 
 ### Router composition
 
-`combined_router()` sums the research sub-routers, one per registered `tools/` module: `gallery_router` + `processing_router` + `audio_router` + `models_router` + `jobs_router` + `educt_router` + `layers_router` + `voice_router` + `youtube_router` + `fetch_image_router`. The handler attribute wires that sum as the runtime surface (`kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:576-591@MediaServer::combined_router`). Three pieces must move in lockstep whenever a tool is added or removed: (1) the `#[tool]` handler inside its sub-router module, (2) the `build.rs`-generated `TOOL_NAMES` list (`tool_names_match_live_router` + `tool_surface_pin!`), and (3) the MovieLabs OMC mapping (`omc_mapping_covers_all_registered_tools`).
+`combined_router()` sums the research sub-routers, one per registered `tools/` module: `gallery_router` + `processing_router` + `audio_router` + `models_router` + `jobs_router` + `educt_router` + `layers_router` + `voice_router` + `youtube_router` + `fetch_image_router`. The handler attribute wires that sum as the runtime surface (`kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:562-575@MediaServer::combined_router`). Three pieces must move in lockstep whenever a tool is added or removed: (1) the `#[tool]` handler inside its sub-router module, (2) the `build.rs`-generated `TOOL_NAMES` list (`tool_names_match_live_router` + `tool_surface_pin!`), and (3) the MovieLabs OMC mapping (`omc_mapping_covers_all_registered_tools`).
 
 ## Bootstrap and configuration
 
