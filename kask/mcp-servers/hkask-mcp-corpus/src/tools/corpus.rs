@@ -49,9 +49,9 @@ fn grounding_fields(
     Ok((row_key, answer_provenance))
 }
 
-// Re-export helpers used by the service layer (services/consolidation.rs,
-// services/prompt_builder.rs) so the services don't depend on the private
-// submodule paths.
+// The corpus router: prepared-prompt construction and grounded QA
+// ingestion. The former cache/dedup/consolidate stages were deleted with
+// their tools (2026-12-03); exact dedup lives in the ingest path below.
 
 #[tool_router(router = corpus_router, vis = "pub")]
 impl CorpusServer {

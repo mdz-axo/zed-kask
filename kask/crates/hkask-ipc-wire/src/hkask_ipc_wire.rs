@@ -7,6 +7,10 @@
 //! constants or IPC payloads no longer invalidate the 20+ core crates
 //! (`hkask-storage`, `hkask-memory`, `hkask-regulation`, `agent`, etc.) that
 //! depend on `hkask-types` without touching IPC/wire shapes.
+//!
+//! **Reference models:** the Model Context Protocol specification (held in
+//! `zk-ref-open` as `mcp-spec.html`) for JSON-RPC tool payloads; Nostr event
+//! kinds follow the NIPs held in `zk-ref-open` (`nostr-nip-*.md`).
 
 pub mod curator_wire;
 pub mod inference_ipc;

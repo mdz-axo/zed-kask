@@ -19,6 +19,11 @@
 //! memories in its own shape. Writers, backfill, and recall do share one
 //! semantic-passage identity function so an embedding always joins the same
 //! h_mem representation. See ADR-060 for the rendering decision and rationale.
+//!
+//! **Reference models:** temporal/bitemporal semantics (Jensen & Snodgrass,
+//! Allen, SQL:2011, Fowler, Tarjan) are held as operator-owned own-words
+//! commentary in `zk-ref-open` `temporal-bitemporal-and-tbox-reference-models.md`;
+//! the dual-axis ontology is PKO (process) + Dublin Core (state).
 
 pub(crate) mod bayesian; // Confidence combination via log-odds pooling
 pub mod consolidation_service; // Memory consolidator (confidence-floor cleanup)

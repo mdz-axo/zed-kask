@@ -6,14 +6,14 @@
 //! server's mapping onto those two axes:
 //!
 //! - **Process axis (PKO)** — the corpus pipeline is a procedure whose
-//!   steps execute: converting, chunking, embedding, tagging, deduping,
-//!   consolidating and QA-generating are pipeline steps executing;
-//!   querying, listing, inventorying, and centroid computation observe
-//!   the executions that produced the stored index — readings over
-//!   prior procedure executions.
-//! - **State axis (DC+BIBO)** — write and cache responses are datasets
-//!   (stored or modified measurements); query/inventory/status reads
-//!   are compiled readings over many stored records — reports.
+//!   steps execute: converting, chunking, embedding, tagging, and
+//!   QA-generating are pipeline steps executing; querying, composing,
+//!   rewriting, and centroid computation observe the executions that
+//!   produced the stored index — readings over prior procedure
+//!   executions.
+//! - **State axis (DC+BIBO)** — write responses are datasets (stored or
+//!   modified measurements); query/inventory/status reads are compiled
+//!   readings over many stored records — reports.
 //!
 //! The vocabulary itself lives in the shared `hkask-bridge-ontology`
 //! crate; this module holds only the corpus-specific tool→concept table.
@@ -76,13 +76,12 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
 
 /// The state-axis (DC+BIBO) concept a corpus tool's response occupies.
 ///
-/// Write and cache responses are datasets (a stored or modified
-/// measurement); query/inventory/status reads are compiled readings
-/// over many stored records — reports.
+/// Write responses are datasets (a stored or modified measurement);
+/// query/inventory/status reads are compiled readings over many stored
+/// records — reports.
 pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
     match tool_name {
-        // Tools that store, modify, cache, or durably produce rows:
-        // datasets.
+        // Tools that store, modify, or durably produce rows: datasets.
         "corpus_convert"
         | "corpus_chunk"
         | "corpus_clear_index"

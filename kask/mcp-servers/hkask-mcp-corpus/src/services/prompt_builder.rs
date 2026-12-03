@@ -8,8 +8,8 @@ use hkask_storage::{DatabaseDriver, SqliteDriver};
 use hkask_types::corpus::qa_prompt_id;
 
 use crate::normalize_in_place;
-use crate::services::cluster::read_tagged_chunks;
 use crate::services::qa_pipeline::{PREPARED_QA_PROTOCOL, PreparedQaPassage, PreparedQaPrompt};
+use crate::services::tagged_chunks::read_tagged_chunks;
 use crate::tools::corpus::{QaType, parse_type_distribution};
 
 pub(crate) struct BuildPromptsRequest {

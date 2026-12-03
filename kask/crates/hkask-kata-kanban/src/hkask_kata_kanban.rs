@@ -6,6 +6,9 @@
 //! and replay-protection idempotency store consumed by both
 //! `hkask-mcp-kata-kanban` (the MCP server surface) and `kask_bridge`
 //! (the native goal host).
+//!
+//! **Reference model:** Kanbanstr NIP-100 (MIT, held in `zk-ref-open` as
+//! `kanbanstr-nip-100.md`) for the `30301` board / `30302` card events.
 
 pub mod idempotency;
 pub mod kanban;

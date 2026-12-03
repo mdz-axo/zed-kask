@@ -22,11 +22,12 @@ and the next-steps list are committed separately.
   `hkask-mcp-test-support`; `dme-harness` and `kask_bridge` included by
   directory membership). Root `crates/hkask-*` integration crates were out
   of scope.
-- Reference-model inventory: 17 anchored (external model in `zk-ref-open`
-  and/or a published standard with a docbase locator), 7
-  internal-spec-only (`hkask-memory`, `hkask-lisp`, `hkask-inference`,
-  `hkask-ipc-wire`, `hkask-keystore`, `hkask-steer-core`, `dme-harness`),
-  0 unanchored. `onto_anchor` receipts: `refactoring` →
+- Reference-model inventory: 24 anchored, 0 internal-spec-only,
+  0 unanchored. The 7 formerly internal-spec-only crates now cite their
+  external models in their crate roots; the `anchor-crates-2026-12-03`
+  revision added NIP-34, Kanbanstr NIP-100, and the Weight-Space
+  Programming commentary to `zk-ref-open` (run `78e1e4ee…`, 291,460
+  passages). `onto_anchor` receipts: `refactoring` →
   `software_refactoring`; `deep module` → `deep_module` (both derived,
   Fowler 2018 / Ousterhout 2018).
 - `patterns` refused all three top candidates: static code structure is not
@@ -65,7 +66,7 @@ Docs whose cited lines moved were re-anchored in the same commit.
   `check-code-docs-citations` 142 resolved / 0 rotted.
 - RA-2 `overall_status`: `pass` for C1, C2, C3 and C4.
 
-## Tool-surface retirement (executed 2026-12-03, operator rulings 1 and 2a)
+## Tool-surface deletion (executed 2026-12-03, operator rulings 1 and 2a)
 
 A 30-day `reg.tool` census (6,684 records, 6,552 on the current surface
 after excluding retired servers) and a live `tools/list` capture of all 11
@@ -73,13 +74,13 @@ servers (252 advertised tools) preceded the ruling. 86 of 252 tools had
 zero calls in the window; the removal list was narrowed to what had no
 runtime or skill callers.
 
-- **Corpus:** retired `corpus_cache`, `corpus_cache_work`,
+- **Corpus:** deleted `corpus_cache`, `corpus_cache_work`,
   `corpus_dedup_chunks`, and `corpus_consolidate_chunks`; removed the
   gather module, the consolidation service, the clustering/dedup helpers,
   and their tests. The server is 20 tools.
-- **Media:** retired 10 of the 13 `layers_*` tools, keeping the three the
+- **Media:** deleted 10 of the 13 `layers_*` tools, keeping the three the
   media panel calls at runtime (`layers_store`, `layers_transcript`,
-  `layers_render_redactions`). The retired passes' templates, the
+  `layers_render_redactions`). The deleted passes' templates, the
   track-stitcher module, the scene-detection/keyframe-range helpers, and
   their tests were removed. The server is 81 tools.
 - **Settings:** `tagging_model` / `HKASK_MEDIA_TAGGING_MODEL` and
@@ -87,7 +88,7 @@ runtime or skill callers.
   pass, their only production consumer; the sound-annotation setting stays
   (the speaker pass's audio source still uses it).
 - Fleet total is 238 tools. C5 (corpus cache writer) and C6 (media EDL
-  plan normalization) are moot: their target tools were retired.
+  plan normalization) are moot: their target tools were deleted.
 
 `curator_consult` was kept: 13 calls in the window and designed callers in
 `create-skill` and `story-craft`; its internal recall path was already
@@ -101,11 +102,18 @@ double-serialization framing was wrong.
 
 ## Remaining queue (not executed)
 
-1. **Anchor ingestion (D10 gate):** decide whether to ingest external
-   models for the 7 internal-spec-only crates and whether the NIP-34 /
-   NIP-100 texts belong in `zk-ref-open`.
-2. **Adoption watch:** the retired tools stay retired; if a future corpus
-   pipeline needs cache/dedup/consolidate stages, reintroduce them as a
-   deliberate design, not a compatibility shim.
+1. **Anchor ingestion (executed 2026-12-03):** the 7 internal-spec-only
+   crates now cite external models held in `zk-ref-open`; NIP-34 (public
+   domain) and Kanbanstr NIP-100 (MIT, from `vivganes/kanbanstr` — not the
+   closed NIPs-repo PR #852) were ingested, plus operator-owned
+   Weight-Space Programming commentary. Release upload is deferred; the
+   bundle is installed locally and recall-verified.
+2. **Adoption watch:** the deleted tools stay deleted — their entry
+   points, exclusive pass machinery, and tests are removed from code, not
+   feature-flagged. A follow-up pass removed the residual layer-pass
+   execution core, the unified-search recording query, and the stale
+   `cluster` module name. If a future corpus pipeline needs
+   cache/dedup/consolidate stages, reintroduce them as a deliberate
+   design, not a compatibility shim.
 
 No further refactor round starts without a new operator instruction.

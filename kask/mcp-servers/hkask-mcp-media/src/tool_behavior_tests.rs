@@ -6,11 +6,10 @@
 //! panic, not raw text) — the degraded-state path operators hit first.
 use super::*;
 use crate::test_support::read_only_organize_request;
-use crate::transcript_pass::PassMode;
+
 use crate::types::{GalleryRefreshRequest, YoutubeSearchRequest};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 fn make_server() -> MediaServer {
     make_server_with_port(Arc::new(NoopInferencePort))
@@ -6614,7 +6613,7 @@ async fn layers_transcript_no_layers_note_names_the_filtered_kind()
     Ok(())
 }
 
-// ── Layer pass core contract tests (t3) ────────────────────────────
+// ── Model env test support (video_caption pass-chain tests) ─────────
 
 /// Serializes tests that set the model env vars (`ARTIFACTS_ENV_LOCK`'s
 /// discipline): every existing pass test passes an explicit model
@@ -6660,484 +6659,6 @@ impl Drop for ModelEnvGuard {
             None => unsafe { std::env::remove_var(crate::models::VISION_ENV) },
         }
     }
-}
-
-/// A mock layer-pass output — the core is generic over the typed
-/// output; t4/t5 pass outputs are pass-specific shapes of this same
-/// contract.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
-struct MockLayerPassOutput {
-    items: Vec<MockLayerPassItem>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
-struct MockLayerPassItem {
-    start_sec: f64,
-    end_sec: Option<f64>,
-    searchable_text: String,
-}
-
-/// The canned two-item layer output every mock layer pass returns.
-fn mock_layer_response() -> String {
-    serde_json::json!({
-        "items": [
-            {"start_sec": 0.0, "end_sec": 1.0, "searchable_text": "first moment"},
-            {"start_sec": 1.0, "end_sec": 2.0, "searchable_text": "second moment"},
-        ]
-    })
-    .to_string()
-}
-
-fn mock_layer_schema() -> String {
-    serde_json::to_string(&schemars::schema_for!(MockLayerPassOutput))
-        .expect("mock output schema serializes")
-}
-
-/// The mock inference port over the canned layer response — the
-/// capability-carrying constructor the pass tests use (`make_pass_server`
-/// hides its port; the core takes the port directly).
-fn mock_layer_inference(
-    response: String,
-    media_response: String,
-    media_response_is_json: bool,
-) -> Arc<dyn hkask_types::InferencePort> {
-    Arc::new(MockInferencePort {
-        response,
-        media_response,
-        media_response_is_json,
-        audio_urls: Arc::new(std::sync::Mutex::new(Vec::new())),
-    })
-}
-
-/// Drive the t1 store from the core's outputs — the composition AC1
-/// pins: the typed outputs flow through the layer store and are
-/// recallable.
-fn store_mock_pass_layer(
-    server: &MediaServer,
-    output: &MockLayerPassOutput,
-    model: &str,
-) -> crate::layer_store::MediaLayerSummary {
-    use crate::layer_store::{LayerProvenance, MediaLayerKind, NewMediaLayer};
-    let items = output
-        .items
-        .iter()
-        .map(|item| crate::layer_store::MediaLayerItem {
-            start_sec: item.start_sec,
-            end_sec: item.end_sec,
-            searchable_text: item.searchable_text.clone(),
-            payload: serde_json::json!({"source": "mock layer pass"}),
-            frame_asset_ids: None,
-        })
-        .collect();
-    let driver = &**server.gallery_store.driver();
-    crate::layer_store::store_layer(
-        driver,
-        &NewMediaLayer {
-            media_path: "/tmp/mock-layer-pass.mp4".to_string(),
-            gallery_asset_id: None,
-            kind: MediaLayerKind::Researcher,
-            label: Some("mock pass layer".to_string()),
-            provenance: LayerProvenance {
-                model: model.to_string(),
-                prompt_template: "mock_layer_pass".to_string(),
-                created_at: hkask_types::time::now_rfc3339(),
-                parameters: None,
-            },
-            duration_secs: 2.0,
-            items,
-        },
-    )
-    .expect("the core's outputs store as a layer")
-}
-
-/// t3 AC1a: the v1 prompt-schema mode drives a stored layer from a mock
-/// inference response — one inference call per chunk, typed outputs,
-/// the layer recallable through the store with the resolved model in
-/// its provenance.
-#[tokio::test]
-async fn layer_pass_prompt_mode_drives_a_stored_layer_from_a_mock_response() {
-    let inference = mock_layer_inference(mock_layer_response(), String::new(), false);
-    let schema = mock_layer_schema();
-    let prompts = vec!["analyze chunk 0".to_string()];
-    let (attempts, rejections) = (AtomicU64::new(0), AtomicU64::new(0));
-    let result = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::PromptSchema,
-        Some("test-pass-model"),
-        &prompts,
-        0,
-        10,
-        &attempts,
-        &rejections,
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect("the prompt-schema pass core succeeds");
-    assert_eq!(result.model, "test-pass-model");
-    assert_eq!(result.resume_from, None);
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
-    assert_eq!(rejections.load(Ordering::Relaxed), 0);
-    assert_eq!(result.outputs.len(), 1);
-    assert_eq!(result.outputs[0].items.len(), 2);
-
-    let server = make_server();
-    let summary = store_mock_pass_layer(&server, &result.outputs[0], &result.model);
-    assert_eq!(summary.items_count, 2);
-    let driver = &**server.gallery_store.driver();
-    let record = crate::layer_store::get_layer(driver, &summary.id)
-        .expect("get layer")
-        .expect("stored layer present");
-    assert_eq!(record.items.len(), 2);
-    assert_eq!(record.items[1].item.searchable_text, "second moment");
-    assert_eq!(record.provenance.model, "test-pass-model");
-}
-
-/// t3 AC1a (structured half): the v2 mode drives a stored layer through
-/// `chat_json` — the mock's media arm serves the response inside
-/// `{"text": …}` and the core reads exactly that member.
-#[tokio::test]
-async fn layer_pass_structured_mode_drives_a_stored_layer_via_chat_json() {
-    let inference = mock_layer_inference(String::new(), mock_layer_response(), false);
-    let schema = mock_layer_schema();
-    let prompts = vec!["analyze chunk 0".to_string()];
-    let (attempts, rejections) = (AtomicU64::new(0), AtomicU64::new(0));
-    let result = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::Structured,
-        Some("test-pass-model"),
-        &prompts,
-        0,
-        10,
-        &attempts,
-        &rejections,
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect("the structured pass core succeeds");
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
-    assert_eq!(rejections.load(Ordering::Relaxed), 0);
-    assert_eq!(result.outputs[0].items.len(), 2);
-
-    let server = make_server();
-    let summary = store_mock_pass_layer(&server, &result.outputs[0], &result.model);
-    assert_eq!(summary.items_count, 2);
-    let driver = &**server.gallery_store.driver();
-    let record = crate::layer_store::get_layer(driver, &summary.id)
-        .expect("get layer")
-        .expect("stored layer present");
-    assert_eq!(record.items[0].item.end_sec, Some(1.0));
-}
-
-/// t3 AC1b: a plan larger than `max_chunks` processes the bounded slice
-/// and returns the resume cursor naming the next chunk — resuming
-/// completes the plan with no re-processing.
-#[tokio::test]
-async fn layer_pass_returns_a_resume_cursor_when_input_exceeds_max_chunks() {
-    let inference = mock_layer_inference(mock_layer_response(), String::new(), false);
-    let schema = mock_layer_schema();
-    let prompts: Vec<String> = (0..3)
-        .map(|index| format!("analyze chunk {index}"))
-        .collect();
-    let (attempts, rejections) = (AtomicU64::new(0), AtomicU64::new(0));
-    let first = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::PromptSchema,
-        Some("test-pass-model"),
-        &prompts,
-        0,
-        2,
-        &attempts,
-        &rejections,
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect("the first bounded slice succeeds");
-    assert_eq!(first.outputs.len(), 2, "only the bounded slice runs");
-    assert_eq!(
-        first.resume_from,
-        Some(2),
-        "the cursor names the next chunk"
-    );
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
-
-    let (attempts, rejections) = (AtomicU64::new(0), AtomicU64::new(0));
-    let second = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::PromptSchema,
-        Some("test-pass-model"),
-        &prompts,
-        first.resume_from.expect("cursor"),
-        2,
-        &attempts,
-        &rejections,
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect("resuming from the cursor succeeds");
-    assert_eq!(second.outputs.len(), 1);
-    assert_eq!(second.resume_from, None, "the plan is complete");
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
-    assert_eq!(rejections.load(Ordering::Relaxed), 0);
-}
-
-/// t3 AC2: model resolution follows the per-call override, then
-/// `HKASK_MEDIA_PASS_MODEL`, then `HKASK_MEDIA_VISION_MODEL`; nothing
-/// configured surfaces the typed NotConfigured error naming the env
-/// vars — never a hidden constant.
-#[tokio::test]
-async fn layer_pass_model_resolution_chain_prefers_override_then_pass_env_then_vision_env() {
-    let _env_lock = MODEL_ENV_LOCK.lock().await;
-    let inference = mock_layer_inference(mock_layer_response(), String::new(), false);
-    let schema = mock_layer_schema();
-    let prompts = vec!["analyze chunk 0".to_string()];
-    let expected = "MockLayerPassOutput {\"items\": [...]}";
-
-    {
-        let _env = ModelEnvGuard::set(Some("pass-env-model"), Some("vision-env-model"));
-        let result = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-            &inference,
-            &schema,
-            PassMode::PromptSchema,
-            Some("per-call-override"),
-            &prompts,
-            0,
-            1,
-            &AtomicU64::new(0),
-            &AtomicU64::new(0),
-            expected,
-        )
-        .await
-        .expect("override resolves");
-        assert_eq!(result.model, "per-call-override", "the override wins");
-    }
-    {
-        let _env = ModelEnvGuard::set(Some("pass-env-model"), Some("vision-env-model"));
-        let result = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-            &inference,
-            &schema,
-            PassMode::PromptSchema,
-            None,
-            &prompts,
-            0,
-            1,
-            &AtomicU64::new(0),
-            &AtomicU64::new(0),
-            expected,
-        )
-        .await
-        .expect("pass env resolves");
-        assert_eq!(
-            result.model, "pass-env-model",
-            "HKASK_MEDIA_PASS_MODEL wins"
-        );
-    }
-    {
-        let _env = ModelEnvGuard::set(None, Some("vision-env-model"));
-        let result = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-            &inference,
-            &schema,
-            PassMode::PromptSchema,
-            None,
-            &prompts,
-            0,
-            1,
-            &AtomicU64::new(0),
-            &AtomicU64::new(0),
-            expected,
-        )
-        .await
-        .expect("vision fallback resolves");
-        assert_eq!(
-            result.model, "vision-env-model",
-            "the vision fallback serves"
-        );
-    }
-    {
-        let _env = ModelEnvGuard::set(None, None);
-        let error = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-            &inference,
-            &schema,
-            PassMode::PromptSchema,
-            None,
-            &prompts,
-            0,
-            1,
-            &AtomicU64::new(0),
-            &AtomicU64::new(0),
-            expected,
-        )
-        .await
-        .expect_err("nothing configured fails visibly");
-        let message = error.to_string();
-        assert!(
-            message.contains("HKASK_MEDIA_PASS_MODEL"),
-            "names the pass env var: {message}"
-        );
-        assert!(
-            message.contains("HKASK_MEDIA_VISION_MODEL"),
-            "names the vision fallback env var: {message}"
-        );
-    }
-}
-
-/// t3 AC3: unparseable model output surfaces as the typed
-/// UnparseableOutput error — naming the expected shape, carrying the
-/// truncated raw text, and ticking the rejection counter — never a
-/// silent empty result. The structured mode's text-less chat_json
-/// response is the same class.
-#[tokio::test]
-async fn layer_pass_unparseable_output_surfaces_as_a_typed_error_with_counters() {
-    let inference = mock_layer_inference("not-json {{{".to_string(), String::new(), false);
-    let schema = mock_layer_schema();
-    let prompts = vec!["analyze chunk 0".to_string()];
-    let (attempts, rejections) = (AtomicU64::new(0), AtomicU64::new(0));
-    let error = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::PromptSchema,
-        Some("test-pass-model"),
-        &prompts,
-        0,
-        1,
-        &attempts,
-        &rejections,
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect_err("unparseable output must surface");
-    let message = error.to_string();
-    assert!(
-        message.contains("failed to parse"),
-        "names the unparseable-output class: {message}"
-    );
-    assert!(
-        message.contains("MockLayerPassOutput"),
-        "names the expected shape: {message}"
-    );
-    assert!(
-        message.contains("not-json"),
-        "carries the raw model output: {message}"
-    );
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
-    assert_eq!(rejections.load(Ordering::Relaxed), 1);
-
-    // A chat_json response with no "text" member — the structured
-    // mode's unparseable class.
-    let broken = mock_layer_inference(
-        String::new(),
-        serde_json::json!({"unexpected": true}).to_string(),
-        true,
-    );
-    let error = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &broken,
-        &schema,
-        PassMode::Structured,
-        Some("test-pass-model"),
-        &prompts,
-        0,
-        1,
-        &AtomicU64::new(0),
-        &AtomicU64::new(0),
-        "MockLayerPassOutput {\"items\": [...]}",
-    )
-    .await
-    .expect_err("a text-less chat_json response must surface");
-    assert!(
-        error.to_string().contains("chat_json"),
-        "names the structured-mode contract: {error}"
-    );
-}
-
-/// The chunk-plan bounds are the caller's contract with the core —
-/// violations surface as the typed ChunkPlan error, never a panic.
-#[tokio::test]
-async fn layer_pass_rejects_invalid_chunk_plans() {
-    let inference = mock_layer_inference(mock_layer_response(), String::new(), false);
-    let schema = mock_layer_schema();
-    let prompts = vec!["analyze chunk 0".to_string()];
-    let expected = "MockLayerPassOutput {\"items\": [...]}";
-    for (resume_from, max_chunks, name) in [
-        (0usize, 0usize, "max_chunks zero"),
-        (2, 1, "resume past plan"),
-    ] {
-        let error = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-            &inference,
-            &schema,
-            PassMode::PromptSchema,
-            Some("test-pass-model"),
-            &prompts,
-            resume_from,
-            max_chunks,
-            &AtomicU64::new(0),
-            &AtomicU64::new(0),
-            expected,
-        )
-        .await
-        .expect_err(name);
-        assert!(
-            error.to_string().contains("invalid chunk plan"),
-            "{name} surfaces as ChunkPlan: {error}"
-        );
-    }
-    let empty: Vec<String> = Vec::new();
-    let error = crate::layer_pass::run_layer_pass::<MockLayerPassOutput>(
-        &inference,
-        &schema,
-        PassMode::PromptSchema,
-        Some("test-pass-model"),
-        &empty,
-        0,
-        1,
-        &AtomicU64::new(0),
-        &AtomicU64::new(0),
-        expected,
-    )
-    .await
-    .expect_err("empty plan rejected");
-    assert!(
-        error.to_string().contains("no chunks"),
-        "the empty plan names the caller's duty: {error}"
-    );
-}
-
-// ── Semantic vision pass contract tests (t4) ───────────────────────
-
-/// The vision-capable layer-pass mock: the vision arm serves the canned
-/// chunk output the bounded vision pass requires (its text arm is never
-/// reached and fails closed if it were).
-struct VisionLayerMockPort {
-    vision_response: String,
-}
-
-crate::test_support::media_inference_stub! {
-    VisionLayerMockPort,
-    generate(self, _prompt): {
-        Box::pin(async {
-            Err(hkask_types::InferenceError::Connection(
-                "text generate unused — the vision pass calls generate_vision".into(),
-            ))
-        })
-    },
-    generate_vision(self, _prompt, _images): {
-        let result = hkask_types::InferenceResult {
-            text: self.vision_response.clone(),
-            model: "mock-vision-model".to_string(),
-            usage: hkask_types::InferenceUsage {
-                prompt_tokens: 1,
-                completion_tokens: 1,
-                total_tokens: 2,
-                reported: true,
-            },
-            finish_reason: "stop".to_string(),
-            tool_calls: Vec::new(),
-            reasoning: None,
-        };
-        Box::pin(async move { Ok(result) })
-    },
 }
 
 // ── Redaction render contract tests (S3, design §6) ───────────────
@@ -7919,8 +7440,6 @@ async fn layers_render_redactions_end_to_end_h264_blur() -> Result<(), Box<dyn s
     Ok(())
 }
 
-// ── Audio pass contract tests (t5) ────────────────────────────────
-
 // ── Session-4 pins (mcp-tool-review 2026-11-13): layers and video ───
 
 /// Run ffmpeg to write a generated fixture; `args` are everything
@@ -8573,6 +8092,40 @@ async fn video_caption_parity_pins_the_response_envelope_and_prompt()
         prompts[0]
     );
     Ok(())
+}
+
+/// The vision-capable mock for the sampled-frame caption: the vision arm
+/// serves the canned caption (its text arm is never reached and fails
+/// closed if it were).
+struct VisionLayerMockPort {
+    vision_response: String,
+}
+
+crate::test_support::media_inference_stub! {
+    VisionLayerMockPort,
+    generate(self, _prompt): {
+        Box::pin(async {
+            Err(hkask_types::InferenceError::Connection(
+                "text generate unused — the vision pass calls generate_vision".into(),
+            ))
+        })
+    },
+    generate_vision(self, _prompt, _images): {
+        let result = hkask_types::InferenceResult {
+            text: self.vision_response.clone(),
+            model: "mock-vision-model".to_string(),
+            usage: hkask_types::InferenceUsage {
+                prompt_tokens: 1,
+                completion_tokens: 1,
+                total_tokens: 2,
+                reported: true,
+            },
+            finish_reason: "stop".to_string(),
+            tool_calls: Vec::new(),
+            reasoning: None,
+        };
+        Box::pin(async move { Ok(result) })
+    },
 }
 
 /// T7: the sampled-frame caption resolves its vision model through

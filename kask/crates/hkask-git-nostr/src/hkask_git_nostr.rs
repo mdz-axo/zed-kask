@@ -8,6 +8,9 @@
 //! reaches the editor signer (`kask_bridge::nostr_signing`).
 //!
 //! Holds no secret keys and depends on no Zed crates (§13.1).
+//!
+//! **Reference model:** NIP-34 (`git` stuff), public domain, held in
+//! `zk-ref-open` as `nostr-nip-34.md`.
 
 mod nip34;
 mod url_parse;

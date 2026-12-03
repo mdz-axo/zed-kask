@@ -34,7 +34,7 @@ use hkask_storage::database::value::{DbRow, DbValue};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use hkask_storage::database::helpers::{opt_param, opt_text, table_exists};
+use hkask_storage::database::helpers::{opt_param, opt_text};
 
 /// Schema DDL — idempotent (`IF NOT EXISTS`), run by every public function
 /// so the store is bootstrap-free against any driver (file or in-memory).
@@ -204,65 +204,6 @@ pub struct MediaLayerRecord {
     pub created_at: String,
     /// Ordered by `start_sec`, then id — a stable playback/search order.
     pub items: Vec<StoredMediaLayerItem>,
-}
-
-/// One recording in the unified lexical search's corpus (t6): the media
-/// path is the join key — a file with layers and/or a transcript. The
-/// latest artifact timestamp orders the page (newest first, then path —
-/// the same stable-order discipline as the transcript pages).
-pub struct UnifiedRecording {
-    pub media_path: String,
-}
-
-/// Page the unified recording corpus: the union of the transcripts
-/// table's (transcript_store's) and media_layers' media paths, newest
-/// artifact first, then path. `media_path` restricts the corpus to one
-/// recording. Reads the transcripts table read-only — the t6 join the
-/// schema-owner modules each keep DDL over; this is a query, not DDL.
-pub fn list_unified_recordings(
-    driver: &dyn DatabaseDriver,
-    media_path: Option<&str>,
-    limit: usize,
-    offset: usize,
-) -> Result<Vec<UnifiedRecording>, LayerStoreError> {
-    ensure_schema(driver)?;
-    // The transcripts table is the transcript store's and exists only once
-    // a transcript tool has run. On a database that has seen none, the
-    // search answered `internal ... no such table: transcripts`; such a
-    // database has no transcripts, so the corpus is its layers.
-    let (filter, mut params): (&str, Vec<DbValue>) = match media_path {
-        Some(path) => (
-            " WHERE media_path = ?1",
-            vec![DbValue::Text(path.to_string())],
-        ),
-        None => ("", Vec::new()),
-    };
-    let mut legs = Vec::with_capacity(2);
-    if table_exists(driver, "transcripts")? {
-        legs.push(format!(
-            "SELECT media_path, created_at AS latest_at FROM transcripts{filter}"
-        ));
-    }
-    legs.push(format!(
-        "SELECT media_path, created_at AS latest_at FROM media_layers{filter}"
-    ));
-    params.push(DbValue::Integer(limit as i64));
-    params.push(DbValue::Integer(offset as i64));
-    let sql = format!(
-        "SELECT media_path, MAX(latest_at) AS latest FROM ( {} ) \
-         GROUP BY media_path ORDER BY latest DESC, media_path ASC LIMIT ?{} OFFSET ?{}",
-        legs.join(" UNION ALL "),
-        params.len() - 1,
-        params.len(),
-    );
-    let rows = driver.query(&sql, &params)?;
-    let mut recordings = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
-        recordings.push(UnifiedRecording {
-            media_path: row.get_named("media_path")?.as_text()?.to_string(),
-        });
-    }
-    Ok(recordings)
 }
 
 /// Named layer-validation failures — every variant names the broken
@@ -562,10 +503,9 @@ pub fn get_layer(
 }
 
 /// Every stored layer for one recording, in store order (newest first):
-/// the shared read seam for the layer read tools (export, transcript,
-/// search) — the filter→list→get-per-summary loop lives here once, so
-/// every read surface iterates the same materialization (the S1 reading
-/// surface's substrate).
+/// the shared read seam for the layer transcript — the
+/// filter→list→get-per-summary loop lives here once, so the read surface
+/// iterates one materialization (the S1 reading surface's substrate).
 pub fn recording_layers(
     driver: &dyn DatabaseDriver,
     media_path: &str,
@@ -702,8 +642,13 @@ mod tests {
     fn layer_schema_ddl_runs_once_then_reads_skip_it() {
         let inner = driver();
         let counting = crate::test_support::SchemaBatchCounter::new(&*inner);
-        let _ = list_unified_recordings(&counting, None, 10, 0).expect("first read");
-        let _ = list_unified_recordings(&counting, None, 10, 0).expect("second read");
+        let filter = MediaLayerFilter {
+            media_path: None,
+            kind: None,
+            limit: 10,
+        };
+        let _ = list_layers(&counting, &filter).expect("first read");
+        let _ = list_layers(&counting, &filter).expect("second read");
         assert_eq!(
             counting.batches(),
             1,

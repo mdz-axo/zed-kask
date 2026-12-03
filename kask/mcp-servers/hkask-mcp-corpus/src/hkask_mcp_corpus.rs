@@ -303,7 +303,7 @@ mod tool_surface_tests {
         );
     }
 
-    // The corpus server registers exactly 24 tools. A `#[tool]` method in an
+    // The corpus server registers exactly 20 tools. A `#[tool]` method in an
     // impl block WITHOUT `#[tool_router]` silently registers nothing while
     // `cargo check` passes — the former `corpus_prepare_training_dataset`
     // shipped that way (attributed, implemented, unreachable) until this pin
@@ -885,8 +885,8 @@ mod smoke {
         assert!(!chunks.contains("References"));
     }
 
-    /// expect: chunk rows carry the originating search provider recorded at
-    /// cache time, so Brave-derived content is identifiable downstream and
+    /// expect: chunk rows carry the originating search provider recorded in
+    /// the origin sidecar, so Brave-derived content is identifiable downstream and
     /// excluded from QA export paths that could otherwise become model-training
     /// material outside this system (Brave API ToS clause xiii).
     /// pre: a source directory with one sidecar-stamped file and one unstamped

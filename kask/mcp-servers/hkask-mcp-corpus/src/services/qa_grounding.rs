@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::helpers::read_text_capped;
-use crate::services::cluster::read_tagged_chunks;
+use crate::services::tagged_chunks::read_tagged_chunks;
 use crate::tools::corpus::qa_parsing::ParsedQa;
 
 pub(crate) const QA_GROUNDING_PROTOCOL: &str = "corpus-qa-grounding-v1";

@@ -6,7 +6,10 @@
 //! (chat, vision, embed, tool dispatch, worktree spawn, model listing) routes
 //! through a Unix-socket IPC bridge back to the zed process, which resolves it
 //! via zed's `LanguageModelRegistry` (with zed's configured credentials). This
-//! crate provides the MCP-server side of that bridge:
+//! crate provides the MCP-server side of that bridge. **Reference model:**
+//! the Model Context Protocol specification (held in `zk-ref-open` as
+//! `mcp-spec.html`) for the tool/inference IPC surface; the Unix-socket
+//! transport and provider-prefixed naming are hKask-specific.
 //!
 //! - [`InferenceIpcClient`] — `InferencePort` /
 //!   `WorktreeSpawnPort` implementation over the Unix socket. Construct it via

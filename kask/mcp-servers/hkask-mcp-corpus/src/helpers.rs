@@ -11,9 +11,8 @@ pub(crate) use hkask_mcp_server::server::map_memory_store_error;
 use hkask_mcp_server::server::map_io_error;
 
 /// Shared reader for the `{stem}.origin.json` provenance sidecar, used by
-/// both the cache writer (label-collision guard) and the chunker
-/// (provenance stamping). Single enforcement point so the two paths cannot
-/// drift on what counts as a valid sidecar.
+/// the chunker (provenance stamping). Single enforcement point so the
+/// sidecar contract cannot drift.
 ///
 /// `None` = absent (NotFound). Everything else — symlink, unreadable file,
 /// non-UTF-8, malformed JSON, non-object root — fails closed as `Err`, so

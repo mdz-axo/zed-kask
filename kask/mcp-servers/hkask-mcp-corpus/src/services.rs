@@ -10,16 +10,16 @@
 //!
 //! - `convert`         — `ConvertService` (document conversion + directory chunking)
 //! - `assertions`         — `AssertionsService` (extract RDF h_mems from chunks)
-//! - `cluster`         — shared tagged-chunk reading for the QA services
+//! - `tagged_chunks`   — shared tagged-chunk reading for the QA services
 //! - `prompt_builder`  — `PromptBuilderService` (KNN + concept graph + knowledge graph + QA prompts)
 //! - `qa_pipeline`     — prepared QA validation, accounting, and result envelopes
 //!   for the single synchronous generation path
 
 pub(crate) mod assertions;
-pub(crate) mod cluster;
 pub(crate) mod convert;
 pub(crate) mod prompt_builder;
 pub(crate) mod qa_adjudication;
 pub(crate) mod qa_batch;
 pub(crate) mod qa_grounding;
 pub(crate) mod qa_pipeline;
+pub(crate) mod tagged_chunks;

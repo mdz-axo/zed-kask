@@ -2,7 +2,7 @@
 #![warn(clippy::let_underscore_future)]
 //! Sandboxed Lisp interpreter for deterministic manifest compute steps.
 //!
-//! Design goals (following the `rust_lisp` reference by brundonsmith):
+//! Design goals (following `rust_lisp` by brundonsmith, `zk-ref-open` `rust-lisp-carrier-repo-readme.md`):
 //! - Small footprint, no runtime dependencies beyond serde_json
 //! - No I/O, no filesystem, no network, no environment variable access
 //! - Bounded recursion depth (1024) and bounded evaluation steps (100000)

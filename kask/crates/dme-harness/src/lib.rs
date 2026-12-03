@@ -14,6 +14,11 @@
 //! contrast leg and the edit leg are pure math over files. Activation
 //! captures — the input of `contrast` and `convert` — are produced
 //! outside this crate.
+//!
+//! **Reference model:** Takehi, Teoh, Zhang & Khattab, *Sparks of
+//! Weight-Space Programming* (MIT CSAIL, 2026), held as operator-owned
+//! own-words commentary in `zk-ref-open`
+//! `weight-space-programming-commentary.md`.
 
 pub mod config;
 pub mod contrast;

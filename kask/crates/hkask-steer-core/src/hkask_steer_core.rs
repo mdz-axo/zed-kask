@@ -14,6 +14,11 @@
 //! that only `kask_bridge` may depend on zed crates. `hkask-steer` keeps
 //! the `ConversationView` lifecycle and re-exports everything here, so
 //! panel call sites (`hkask_steer::render_tool_names` etc.) are unchanged.
+//!
+//! **Reference models:** MCP tool discovery (held in `zk-ref-open` as
+//! `mcp-spec.html`) for the advertised tool surface; the OWASP LLM Top 10
+//! (held in `zk-ref-open` as `owasp-llm-top10.html`) for prompt-injection
+//! sanitization.
 
 /// Extract the backticked tool names carrying one of `prefixes` from a
 /// Steer prompt. Backtick spans are the prompt's tool-advertisement

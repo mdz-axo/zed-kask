@@ -14,6 +14,10 @@
 //! The DB passphrase is read by this crate via `resolve_db_passphrase_string`,
 //! which also hits `kask://credentials/*`. There is ONE passphrase for all
 //! SQLCipher databases.
+//!
+//! **Reference model:** SQLCipher (Zetetic), held in `zk-ref-open` as
+//! `sqlcipher-carrier-repo-readme.md`, for passphrase-based database
+//! encryption; OS keychain access is via `oo7`.
 
 pub mod keychain;
 pub mod keychain_keys;

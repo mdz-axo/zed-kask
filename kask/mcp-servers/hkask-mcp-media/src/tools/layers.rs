@@ -36,28 +36,13 @@ mod edl;
 mod store;
 
 /// Map the shared layer-pass error vocabulary for `tools::processing`,
-/// which runs the same bounded passes outside the retired layers tools.
+/// which resolves the same model chain for its bounded vision call.
 pub(crate) fn map_layer_pass_error(error: LayerPassError) -> McpToolError {
     match error {
-        LayerPassError::UnparseableOutput { expected, raw } => {
-            McpToolError::unavailable(format!("model output failed to parse as {expected}: {raw}"))
-        }
-        LayerPassError::Validation(validation) => {
-            McpToolError::invalid_argument(format!("layer rejected: {validation}"))
-        }
-        LayerPassError::Prompt(message) => {
-            McpToolError::internal(format!("prompt construction: {message}"))
-        }
-        LayerPassError::Inference(error) => {
-            classify_inference_error("media layer pass failed", error)
-        }
         LayerPassError::NotConfigured { kind, env } => McpToolError::permission_denied(format!(
             "no {kind} model configured — set {env} or pass an explicit model; \
              kask never falls back to a hidden code constant"
         )),
-        LayerPassError::ChunkPlan(message) => {
-            McpToolError::invalid_argument(format!("invalid chunk plan: {message}"))
-        }
     }
 }
 
