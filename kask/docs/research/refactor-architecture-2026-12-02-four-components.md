@@ -38,9 +38,12 @@ Tetlock superforecasting. The 12-primitive design model is
 
 Followed in code (evidence):
 
-- FramingDocument — `kask/mcp-servers/hkask-mcp-scenarios/src/superforecast/math.rs:340`
+- FramingDocument — `kask/mcp-servers/hkask-mcp-scenarios/src/superforecast/math.rs:342`
   (`structure_framing_document`), persisted at
   `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:1062`.
+  Its input is the typed `FramingAnswers` object
+  (`kask/mcp-servers/hkask-mcp-scenarios/src/requests.rs:109`), not JSON
+  text; the panel sends an object (`crates/scenarios_panel/src/scenarios_panel.rs:674`).
 - BinomialEvent — `kask/mcp-servers/hkask-mcp-scenarios/src/types.rs:220-259`
   (`ScenarioEvent`).
 - DependencyEdge — `kask/mcp-servers/hkask-mcp-scenarios/src/types.rs:779-790`
@@ -175,7 +178,7 @@ MTR-1 reconciliation, citation receipts) live under
 
 | Server | Tools | Deep-reviewed | Findings | Citation check |
 |---|---|---|---|---|
-| scenarios | 29 | 10 | 8 | 40/40 pass |
+| scenarios | 29 | 10 | 8 | 43/43 pass |
 | media | 91 | 10 | 8 | 102/102 pass |
 | kata-kanban | 28 | 6 | 7 | 37/37 pass |
 | nostr (3 servers) | 33 | 11 | 9 | 48/48 pass |
@@ -207,7 +210,8 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
 | `14c675b` | scenarios: lock-order fix, marginal tiers, panel dispatch helper | 4 | 156 | 140 |
 | `99a4083` | media: OMC/output provenance, educt count, clippy | 3 | 3 | 3 |
 | `81e44a9` | nostr: GitPublishContext, honest test names, D106 correction, re-anchored citations | 6 | 131 | 189 |
-| total | | 24 | 587 | 469 |
+| `712c4fc` | scenarios SC-05: typed `FramingAnswers`, panel sends an object, schema pin | 7 | 201 | 121 |
+| total | | 31 | 788 | 590 |
 
 ## Breaking changes and consumer updates
 
@@ -223,6 +227,11 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
   key.
 - `kanban_board_import` persists the effective Done-gate policy in the same
   batch; the adapter's private header inject/parse helpers were deleted.
+- `scenario_frame_document.answers` changed from `AnyJsonValue` JSON text to
+  the typed `FramingAnswers` object (SC-05). The panel no longer
+  double-encodes; the manual JSON-blob parser is deleted. Defaults and the
+  custom closed-vocabulary refusals are preserved, and a non-object answers
+  value is refused at the typed boundary with the named JSON-object error.
 - `scenario_status` lock behavior and dependent-event `certainty_tier` values
   changed (correctness fixes); no request/response shape changed.
 - `scenarios_panel` internal dispatch consolidated into `dispatch_mutation`;
@@ -253,6 +262,11 @@ Post-slice (all affected crates plus supporting domain/widget crates):
 - `cargo clippy --all-targets`: no errors and no warnings in touched crates;
   the only warning is the pre-existing `crates/agent/src/tools/spawn_agent_tool.rs`
   large-Err warning outside scope.
+- SC-05 follow-up: `cargo test -p hkask-mcp-scenarios -p scenarios_panel`
+  green (61 tool-behavior + 21 review-pin + 2 schema + 10 panel tests);
+  isolated live probe accepted object answers with the documented defaults
+  and refused string answers with the named JSON-object error; the
+  tools/list schema now carries `$ref: #/$defs/FramingAnswers`.
 - `diagnostics`: clean for every touched source file.
 - `check-docs-citations.sh`: 1583 resolved, 0 rotted.
 - `check-code-docs-citations.sh`: 142 resolved, 0 rotted.
@@ -283,7 +297,8 @@ Stale-call-site sweep (identifier-aware, repository-wide, excluding `target/`):
 
 Ongoing Work board:
 
-- `91a51248-8dcd-406b-84ca-0f29c548a0c8` — scenarios SC-04/05/07/08.
+- `91a51248-8dcd-406b-84ca-0f29c548a0c8` — scenarios SC-04/07/08
+  (SC-05 fixed in `712c4fc`).
 - `bfa83482-88f8-4c61-b6be-080a29b736d0` — media MF-03/04/06/07/08.
 - `1382fcb6-1588-4b3d-8ee4-b861c8e2b4bb` — kata-kanban KK-06 test topology.
 - `d3d3dde0-19dc-47ae-b429-377167d41915` — nostr NS-04/05/06/09.
