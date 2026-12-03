@@ -162,7 +162,9 @@ measurements or one intervention. `certain` does not exist here.
 
 ## Reference patterns (v1 — eight)
 
-Citations are external; nothing is ingested into `zk-ref-open` (D10 gate pending).
+Citations are admitted to `zk-ref-open` as operator-authorized own-words
+definitional commentary (`commentary/patterns-reference-models.md`, D10
+ruling 2026-12-03); origin works under publisher rights are not shipped.
 
 1. **`critical_transition`** — continuous phase transition; order parameter vanishes;
    diverging susceptibility and correlation length; universal exponents.
@@ -342,9 +344,12 @@ Env: `{ "pattern": "...", "rival": "..." }`. Returns boolean.
 - **Ontology honesty.** All twelve physics/analogy terms resolve on the derived rung by the
   2026-12-01 operator ruling (`hkask-bridge-ontology/src/derived.rs`); nothing else was
   promoted. Do not cite retired anchors.
-- **zk-ref-open stays sealed.** External citations only; D10 gate pending.
+- **zk-ref-open admission.** The reference-model citations below are
+  corpus-ingested as operator-authorized own-words definitional commentary
+  (`commentary/patterns-reference-models.md`, D10 ruling 2026-12-03); origin
+  works under publisher rights are not shipped.
 
-## Reference models (external citations — not corpus-ingested)
+## Reference models (corpus-ingested as operator-owned commentary)
 
 - Onsager, *Crystal Statistics. I. A Two-Dimensional Model with an Order-Disorder
   Transition*, Physical Review 65, 117 (1944), doi:10.1103/PhysRev.65.117

@@ -117,7 +117,7 @@ and the symmetry should hold.
 
 - `.agents/skills/patterns/SKILL.md` — same skeleton: convergent-insight header →
   When to Use / When NOT to Use → composition table → PDCA loop (≤3 gate-fix cycles) →
-  PD-1..PD-4 with receipts → constraints → reference models (external citations only, §7)
+  PD-1..PD-4 with receipts → constraints → reference models (corpus-ingested as operator-owned commentary, §9)
   → regression case → failure surfacing.
 - `kask/registry/templates/patterns/pattern-route.j2` (route: which pattern /
   refusal) and `pattern-claim.j2` (the claim envelope, one form for all eight patterns).
@@ -154,8 +154,10 @@ ontology URIs, and says so.
 
 ## 9. Corpus & licensing
 
-External citations only; **no ingestion into `zk-ref-open`** — same stance as `logic`, and
-the D10 licensing gate remains pending. Mandelbrot 1982 is cited, not quoted at length.
+Admitted to `zk-ref-open` as operator-authorized own-words definitional commentary
+(`commentary/patterns-reference-models.md`, D10 ruling 2026-12-03); the origin works
+are under publisher rights or non-open terms and are not shipped. Mandelbrot 1982 is
+cited, not quoted at length.
 
 ## 10. Verification & acceptance
 

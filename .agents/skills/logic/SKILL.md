@@ -484,10 +484,11 @@ Copyable `render_template` context blocks (field names and types verified agains
   mode; LOG-1 rejects it. The Mandelbrot/Toner–Tu/Wilson material lives in the
   `patterns` skill (built 2026-12-01; operator decisions 2026-11-30/2026-12-01),
   not to be approximated here.
-- **zk-ref-open: external citations only.** This skill cites verification
-  references externally; none are ingested into the corpus. Any ingestion
-  routes through `zk-ref-open-sync` and the operator's D10 licensing gate
-  — that gate is pending and must not be bypassed.
+- **zk-ref-open: corpus-ingested.** The reference-model citations below are
+  admitted as operator-authorized own-words definitional commentary
+  (`commentary/logic-reference-models.md`, D10 ruling 2026-12-03). Origin
+  works under publisher rights or non-open terms are not shipped; the
+  commentary stands in for them (`operator_owned`).
 - **Deductive certainty is relative to premises.** `certain` in LOG-1
   certifies the inference, never premise truth.
 - **Gates are run, not recalled.** If a step claims a gate result, it
@@ -501,7 +502,7 @@ Copyable `render_template` context blocks (field names and types verified agains
 - The gates verify structure (modes, acyclicity, composability). They say
   nothing about whether the content is wise; that is the operator's.
 
-## Reference models (external citations — not corpus-ingested)
+## Reference models (corpus-ingested as operator-owned commentary)
 
 - Nieuwenhuis, Oliveras & Tinelli, *Solving SAT and SAT Modulo Theories*, JACM 53(6), 2006, doi:10.1145/1217856.1217859
 - de Moura & Ullrich, *The Lean 4 Theorem Prover and Programming Language*, CADE-28, 2021, doi:10.1007/978-3-030-79876-5_37
