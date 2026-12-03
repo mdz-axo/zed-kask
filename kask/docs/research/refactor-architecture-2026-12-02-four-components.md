@@ -214,7 +214,8 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
 | `977b398` | scenarios SC-05: default/tolerance boundary tests | 1 | 54 | 0 |
 | `68cd008` | scenarios SC-04/07/08: score stored declaration, equity change counter, shared forecast projection | 5 | 105 | 120 |
 | `ca78c4d` | kata-kanban KK-06: production-shaped test topology | 1 | 10 | 8 |
-| total | | 38 | 957 | 718 |
+| `7975938` | scenarios SC-04: skill/template/reference consumers of the score contract | 4 | 8 | 8 |
+| total | | 42 | 965 | 726 |
 
 ## Breaking changes and consumer updates
 
@@ -240,8 +241,10 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
   unknown answer keys remain ignored.
 - `scenario_score` (SC-04) takes `forecast_id + outcomes`; `events` and
   `resolver` are removed from the request. The stored declaration is
-  authoritative, and the panel sends only the outcome. The change counter
-  now includes the equity forecast store (SC-07), and
+  authoritative, and the panel sends only the outcome. The
+  superforecasting and scenario-planning skills, the superforecasting
+  README, and the MCP server reference were updated in the same slice.
+  The change counter now includes the equity forecast store (SC-07), and
   `scenario_forecast_list` / `scenario_project_get` share one forecast
   projection (SC-08).
 - `test_support::make_server()` (KK-06) now uses the production-shaped
