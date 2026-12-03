@@ -163,6 +163,18 @@ struct RequestLifetime {
     deadline: Option<RequestDeadline>,
 }
 
+/// Per-server inference infrastructure shared by every admission task.
+///
+/// `run_admission_task` takes this as one value so per-request state
+/// (`RequestLifetime`) stays distinct from the server-wide machinery.
+struct AdmissionContext<'a> {
+    model: &'a Arc<LanguageModel>,
+    semaphore: &'a Arc<tokio::sync::Semaphore>,
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    recent_timeouts: &'a Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+    cx: &'a AsyncApp,
+}
+
 struct RequestDeadline {
     expires_at: std::time::Instant,
     executor: gpui::BackgroundExecutor,
@@ -618,18 +630,19 @@ impl LanguageModelInferencePort {
                         let recent_timeouts = recent_timeouts.clone();
                         cx.spawn(async move |cx| {
                             let InferenceRequest { request, model_override, reply, lifetime } = req;
-                            let RequestLifetime { _admission, circuit, deadline } = lifetime;
+                            let context = AdmissionContext {
+                                model: &model,
+                                semaphore: &semaphore,
+                                in_flight,
+                                recent_timeouts: &recent_timeouts,
+                                cx,
+                            };
                             Self::run_admission_task(
                                 request,
                                 model_override,
                                 reply,
-                                circuit,
-                                deadline,
-                                &model,
-                                &semaphore,
-                                in_flight,
-                                &recent_timeouts,
-                                cx,
+                                lifetime,
+                                context,
                                 StreamAccumulator::into_result,
                                 "inference caller cancelled",
                             )
@@ -643,18 +656,19 @@ impl LanguageModelInferencePort {
                         let recent_timeouts = recent_timeouts.clone();
                         cx.spawn(async move |cx| {
                             let StreamInferenceRequest { request, model_override, reply, lifetime } = req;
-                            let RequestLifetime { _admission, circuit, deadline } = lifetime;
+                            let context = AdmissionContext {
+                                model: &model,
+                                semaphore: &semaphore,
+                                in_flight,
+                                recent_timeouts: &recent_timeouts,
+                                cx,
+                            };
                             Self::run_admission_task(
                                 request,
                                 model_override,
                                 reply,
-                                circuit,
-                                deadline,
-                                &model,
-                                &semaphore,
-                                in_flight,
-                                &recent_timeouts,
-                                cx,
+                                lifetime,
+                                context,
                                 StreamAccumulator::into_final_chunk,
                                 "streaming caller cancelled",
                             )
@@ -866,26 +880,32 @@ impl LanguageModelInferencePort {
     /// the admission deadline, feed the outcome to the resilience circuit,
     /// and deliver the mapped result on `reply`. Returns early when the
     /// receiver drops mid-flight.
-    #[allow(clippy::too_many_arguments)]
     async fn run_admission_task<R: DispatchReply>(
         request: LanguageModelRequest,
         model_override: Option<String>,
         mut reply: R,
-        circuit: InferenceCircuitPermit,
-        deadline: Option<RequestDeadline>,
-        model_for_task: &Arc<LanguageModel>,
-        semaphore: &Arc<tokio::sync::Semaphore>,
-        in_flight: Arc<std::sync::atomic::AtomicUsize>,
-        recent_timeouts: &Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
-        cx: &AsyncApp,
+        lifetime: RequestLifetime,
+        context: AdmissionContext<'_>,
         finish: fn(StreamAccumulator) -> R::Item,
         cancelled_label: &'static str,
     ) {
+        let RequestLifetime {
+            _admission,
+            circuit,
+            deadline,
+        } = lifetime;
+        let AdmissionContext {
+            model,
+            semaphore,
+            in_flight,
+            recent_timeouts,
+            cx,
+        } = context;
         let progress = reply.progress().cloned();
         let work = Self::acquire_and_collect(
             request,
             model_override,
-            model_for_task,
+            model,
             cx,
             semaphore,
             in_flight,

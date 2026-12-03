@@ -468,38 +468,8 @@ impl FfmpegRunner {
             }
         };
 
-        // Per-runner subdirectory — concurrent runners (parallel tests,
-        // multiple live servers) must not share output paths: a shared dir
-        // made this cleanup and the Drop removal racy against live renders
-        // in other runners (a sibling's detect()/Drop could delete the
-        // output directory mid-render, failing ffmpeg with a missing
-        // parent directory).
-        let root = std::env::temp_dir().join("hkask-media");
-        let temp_dir = root.join(uuid::Uuid::new_v4().to_string());
-
-        // Clean up leftovers from crashed sessions only — sibling
-        // directories not modified in the last day. Never wipe the root:
-        // live runners keep their subdirectories there.
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            let stale_before = std::time::SystemTime::now()
-                .checked_sub(std::time::Duration::from_secs(86_400))
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            for entry in entries.flatten() {
-                if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
-                    if modified < stale_before
-                        && let Err(error) = std::fs::remove_dir_all(entry.path())
-                        && error.kind() != std::io::ErrorKind::NotFound
-                    {
-                        tracing::warn!(
-                            target: "hkask.mcp.media.ffmpeg",
-                            path = %entry.path().display(),
-                            %error,
-                            "Failed to remove stale FFmpeg temp directory"
-                        );
-                    }
-                }
-            }
-        }
+        let temp_dir = Self::fresh_temp_dir();
+        Self::cleanup_stale_temp_dirs();
 
         if available {
             tracing::info!(target: "hkask.mcp.media.ffmpeg", "ffmpeg detected");
@@ -511,6 +481,63 @@ impl FfmpegRunner {
             available,
             ffmpeg_path,
             temp_dir,
+        }
+    }
+
+    /// A runner with the same binary and availability as `self` but a fresh
+    /// per-instance scratch directory.
+    ///
+    /// Per-job workers need their own directory: cloning the server runner
+    /// would share a directory whose `Drop` cleanup can delete sibling work.
+    /// Re-running `detect()` would re-spawn `ffmpeg -version` on the async
+    /// runtime for every job, so the detected binary is reused instead.
+    pub(crate) fn with_fresh_temp_dir(&self) -> Self {
+        Self {
+            available: self.available,
+            ffmpeg_path: self.ffmpeg_path.clone(),
+            temp_dir: Self::fresh_temp_dir(),
+        }
+    }
+
+    /// Allocate a fresh per-runner scratch directory under the shared
+    /// `hkask-media` temp root.
+    ///
+    /// Concurrent runners (parallel tests, multiple live servers) must not
+    /// share output paths: a shared dir made the stale cleanup and the
+    /// `Drop` removal racy against live renders in other runners (a
+    /// sibling's cleanup could delete the output directory mid-render,
+    /// failing ffmpeg with a missing parent directory).
+    fn fresh_temp_dir() -> PathBuf {
+        std::env::temp_dir()
+            .join("hkask-media")
+            .join(uuid::Uuid::new_v4().to_string())
+    }
+
+    /// Remove scratch directories left by crashed sessions (older than a
+    /// day). Startup-only: never wipe the root, since live runners keep
+    /// their subdirectories there.
+    fn cleanup_stale_temp_dirs() {
+        let root = std::env::temp_dir().join("hkask-media");
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            return;
+        };
+        let stale_before = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(86_400))
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        for entry in entries.flatten() {
+            if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                if modified < stale_before
+                    && let Err(error) = std::fs::remove_dir_all(entry.path())
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(
+                        target: "hkask.mcp.media.ffmpeg",
+                        path = %entry.path().display(),
+                        %error,
+                        "Failed to remove stale FFmpeg temp directory"
+                    );
+                }
+            }
         }
     }
 

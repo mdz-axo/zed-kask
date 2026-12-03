@@ -510,16 +510,23 @@ impl CyclePhase {
             CyclePhase::Act => "act",
         }
     }
+}
+
+impl std::str::FromStr for CyclePhase {
+    type Err = String;
 
     /// Parse a phase string into a CyclePhase variant.
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(s: &str) -> Self {
+    ///
+    /// Unknown strings are an error, never a silent default: a corrupt
+    /// stored phase must be visible to the caller, which decides the
+    /// fallback (see `row_to_regulation_record`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "sense" | "Sense" => CyclePhase::Sense,
-            "compute" | "Compute" => CyclePhase::Compute,
-            "compare" | "Compare" => CyclePhase::Compare,
-            "act" | "Act" => CyclePhase::Act,
-            _ => CyclePhase::Sense,
+            "sense" | "Sense" => Ok(CyclePhase::Sense),
+            "compute" | "Compute" => Ok(CyclePhase::Compute),
+            "compare" | "Compare" => Ok(CyclePhase::Compare),
+            "act" | "Act" => Ok(CyclePhase::Act),
+            _ => Err(format!("unknown cycle phase: {s}")),
         }
     }
 }
@@ -570,6 +577,21 @@ mod tests {
                 .expect("RegulationSpan must convert to SpanNamespace");
             assert_eq!(ns.as_str(), reg_span.as_str());
         }
+    }
+
+    #[test]
+    fn cycle_phase_from_str_round_trips_and_rejects_unknown() {
+        for phase in [
+            CyclePhase::Sense,
+            CyclePhase::Compute,
+            CyclePhase::Compare,
+            CyclePhase::Act,
+        ] {
+            assert_eq!(phase.as_str().parse::<CyclePhase>(), Ok(phase));
+        }
+        assert_eq!("Sense".parse::<CyclePhase>(), Ok(CyclePhase::Sense));
+        assert!("sence".parse::<CyclePhase>().is_err());
+        assert!("".parse::<CyclePhase>().is_err());
     }
 
     #[test]

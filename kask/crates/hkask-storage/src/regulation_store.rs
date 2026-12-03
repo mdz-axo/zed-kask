@@ -603,7 +603,16 @@ fn row_to_regulation_record(
         span_path.as_str()
     };
     let span = Span::new(namespace, local_path);
-    let phase = CyclePhase::from_str(&phase_str);
+    let phase = phase_str.parse::<CyclePhase>().unwrap_or_else(|error| {
+        tracing::warn!(
+            target: "reg.storage",
+            phase = %phase_str,
+            %error,
+            "Failed to parse cycle phase from stored phase — \
+             defaulting to sense. The stored phase may be corrupt."
+        );
+        CyclePhase::Sense
+    });
     let observation: serde_json::Value =
         serde_json::from_str(&observation_str).map_err(|e| anyhow::anyhow!("{e}"))?;
     let regulation = regulation_str

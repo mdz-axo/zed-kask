@@ -288,11 +288,12 @@ impl MediaServer {
                     None
                 };
             // Each worker owns its scratch directory. Cloning the server runner
-            // would share a directory whose Drop cleanup can delete sibling work.
+            // would share a directory whose Drop cleanup can delete sibling work;
+            // re-detecting would re-spawn `ffmpeg -version` on the async runtime.
             let ffmpeg = if matches!(operation, ResearchJob::Transcribe(_)) {
                 None
             } else {
-                Some(FfmpegRunner::detect())
+                Some(self.ffmpeg.with_fresh_temp_dir())
             };
 
             tokio::spawn(async move {
