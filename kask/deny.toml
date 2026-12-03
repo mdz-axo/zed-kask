@@ -82,8 +82,10 @@ ignore = [
     # RUSTSEC-2026-0538 (quinn-udp). Re-check if a dependency path appears.
     # (No ignore entries — comments only.)
     { id = "RUSTSEC-2026-0420", reason = "wasmtime-wasi wasip3 UDP send address confusion; upstream wasm extension host. Not kask-introduced; pending upstream bump." },
-    { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two copies (8.6.0 via calamine/docx-rs, 2.4.2 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio — extract() is never called. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0436", reason = "calamine CFB/OLE2 parser panic or unbounded allocation on crafted .xls/.xlsx; kask-reachable via hkask-mcp-corpus's document-conversion chain, which reads the operator's own documents — DoS-only (bounds-checked panic / child-process OOM), no memory unsafety per the advisory; the corpus child is the blast radius. Not kask-introduced; pending upstream fix." },
+    { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two copies (8.6.0 via docx-rs, 2.4.2 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio — extract() is never called. Not kask-introduced." },
+    # calamine 0.39.0 (2026-12-03) patches both RUSTSEC-2026-0436 (CFB/OLE2)
+    # and RUSTSEC-2026-0628 (.xls/.xlsb/.ods record parsers); the former 0436
+    # ignore is retired with the bump. Corpus conversion tests pass on 0.39.0.
     { id = "RUSTSEC-2026-0441", reason = "pin-utils unmaintained with no safe upgrade; transitive via upstream graph. Not kask-introduced." },
     # 2026-11-20 upstream sync: newly published advisories triaged per repo
     # convention (pending upstream/dependency bumps, not accepted risk).
@@ -115,7 +117,7 @@ ignore = [
     # vulnerable extract() path) and advisories with no released upstream fix
     # plus one unmaintained crate. All tracked, NOT accepted risk — re-review
     # 2026-11-04.
-    { id = "RUSTSEC-2026-0367", reason = "zip preserves SUID/SGID bits during extraction; two copies (8.6.0 via calamine/docx-rs, 2.4.2 via pptx-to-md), kask-reachable through hkask-mcp-corpus's document-conversion chain, which reads zip containers and never calls the vulnerable extract(); major-only fix (>=9.0.0) pending upstream adoption by the doc-conversion crates." },
+    { id = "RUSTSEC-2026-0367", reason = "zip preserves SUID/SGID bits during extraction; two copies (8.6.0 via docx-rs, 2.4.2 via pptx-to-md), kask-reachable through hkask-mcp-corpus's document-conversion chain, which reads zip containers and never calls the vulnerable extract(); major-only fix (>=9.0.0) pending upstream adoption by the doc-conversion crates." },
     { id = "RUSTSEC-2026-0368", reason = "zip extract creates symlinks with attacker-controlled targets outside the destination; same two copies and same read-only corpus usage as 2026-0367; major-only fix pending upstream." },
     { id = "RUSTSEC-2026-0369", reason = "zip extract applies Unix permissions through unconfined symlink targets; same two copies and read-only corpus usage; major-only fix pending upstream." },
     { id = "RUSTSEC-2026-0370", reason = "zvariant advisory, no released fix upstream (cargo-deny: no safe upgrade available; 5.15.1 is the latest 5.x); zbus accessibility stack transitive via upstream gpui-linux. Tracked upstream — re-review when a patched release lands." },

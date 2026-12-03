@@ -1112,7 +1112,7 @@ rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"
 docx-rs = "0.4"
-calamine = "0.36"
+calamine = "0.39"
 pptx-to-md = "0.1"
 pdf-extract = "0.12"
 # hkask-bridge-ontology build.rs: reads the vendored RDF ontology sources.
