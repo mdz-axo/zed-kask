@@ -849,7 +849,7 @@ impl NostrClientServer {
     }
 
     #[tool(
-        description = "Publish an editor-signed NIP-61 kind 9321 nutzap carrying P2PK-locked Cashu proofs already created by wallet_send_ecash. Enforces 02-prefixed P2PK pubkey validation and refuses untrusted mints."
+        description = "Publish an editor-signed NIP-61 kind 9321 nutzap carrying P2PK-locked Cashu proofs already created by wallet_send_ecash. Enforces 02-prefixed P2PK pubkey validation and refuses any mint not on the operator's HKASK_WALLET_ALLOWED_MINTS allowlist; an unset allowlist refuses every mint."
     )]
     pub async fn nostr_publish_nutzap(
         &self,
@@ -873,11 +873,12 @@ impl NostrClientServer {
                 None => None,
             };
 
-            let authoritative_mints: &[String] = self
-                .config
-                .wallet_allowed_mints
-                .as_deref()
-                .unwrap_or(&request.allowed_mints);
+            // R5: the operator allowlist is the only authority. A missing
+            // HKASK_WALLET_ALLOWED_MINTS is an empty allowlist (refuse every
+            // mint); the caller's `allowed_mints` is wire-compatibility only
+            // and is never consulted.
+            let authoritative_mints: &[String] =
+                self.config.wallet_allowed_mints.as_deref().unwrap_or(&[]);
             let (p2pk, mint_url) = crate::zaps::validate_nutzap_publish_inputs(
                 &request.recipient_p2pk_pubkey,
                 &request.mint_url,

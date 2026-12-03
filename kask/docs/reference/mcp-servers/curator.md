@@ -160,12 +160,15 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
     2026-11-14): a report filed from a private thread lands private-marked,
     embeds through the private leg's LOCAL model and never recalls into a
     public context; a public call is unchanged.
-- **Maintenance** — `curator_memory_prune` (`:1733`, age-gated;
-  default scope is turn storage; `prefixes` or `all_layers` widen it),
-  `curator_memory_dedup` (`:1838`, scans the newest `limit` rows
+- **Maintenance** — `curator_memory_prune` (`:655`, age-gated;
+  default scope is turn storage; `prefixes` may narrow it to the
+  allowlisted episodic namespaces `curator:thread:` and `skill_use_issue:`;
+  `all_layers=true` is refused at the tool boundary so a model caller can
+  never delete knowledge-layer rows),
+  `curator_memory_dedup` (`:790`, scans the newest `limit` rows
   and says `limit_reached` when older rows may remain),
-  `curator_memory_backfill_embeddings` (`:1889`),
-  `curator_memory_extract` (`:1939`, lists one thread's turns by
+  `curator_memory_backfill_embeddings` (`:872`),
+  `curator_memory_extract` (`:924`, lists one thread's turns by
   its complete id; read-only),
   `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:992@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no

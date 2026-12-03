@@ -78,7 +78,7 @@ pub(crate) fn render_security_page(
     let pending = pending_display_cached();
     let mut content = v_flex().gap_3().min_w_0()
         .child(SettingsSectionHeader::new("Database Passphrase Maintenance"))
-        .child(Label::new("One shared passphrase encrypts every kask memory database. It starts as the default \"allostery\" and can be changed below; the change re-encrypts every database in the confirmed inventory the next time the editor restarts, so no database is ever rotated while it is open.").size(LabelSize::Small));
+        .child(Label::new("One shared passphrase encrypts every kask memory database. A random per-install passphrase is generated on first run and stored in the OS keychain; it can be changed below. The change re-encrypts every database in the confirmed inventory the next time the editor restarts, so no database is ever rotated while it is open.").size(LabelSize::Small));
     // ── Scheduled-change state or the change form ──
     match pending {
         PendingDisplayLoad::NotLoaded => {

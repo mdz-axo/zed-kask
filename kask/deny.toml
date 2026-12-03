@@ -60,6 +60,27 @@ ignore = [
     { id = "RUSTSEC-2026-0398", reason = "zstd seekable decompress offset-past-end Vec::set_len; upstream graph. Not kask-introduced." },
     { id = "RUSTSEC-2026-0403", reason = "zstd legacy-frame decompress failure commits unwritten output position; upstream graph. Not kask-introduced." },
     { id = "RUSTSEC-2026-0410", reason = "zstd-sys wasm32 allocator shim missing allocation-failure check; upstream graph. Not kask-introduced." },
+    # R6 (security-audit 2026-12-03): the zstd-safe 7.3.0 unsound cluster is
+    # patched in Cargo.lock (zstd-safe 7.4.0). These entries are the audit
+    # trail; the regression floor is check-zstd-safe-version.sh, not this
+    # ignore list (an ignore alone would mask a downgrade).
+    { id = "RUSTSEC-2026-0395", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0396", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0397", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0399", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0400", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0401", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0402", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0404", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0405", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    { id = "RUSTSEC-2026-0406", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    # Lockfile-only advisories (2026-12-03 triage): cargo audit reports these
+    # from Cargo.lock, but `cargo tree --target all -i <crate>` shows no path
+    # into the built workspace graph, so cargo-deny correctly does not match
+    # them and no ignore entry is added (it would be advisory-not-detected):
+    # RUSTSEC-2026-0105 (core2), RUSTSEC-2026-0523/0524 (quinn-proto),
+    # RUSTSEC-2026-0538 (quinn-udp). Re-check if a dependency path appears.
+    # (No ignore entries — comments only.)
     { id = "RUSTSEC-2026-0420", reason = "wasmtime-wasi wasip3 UDP send address confusion; upstream wasm extension host. Not kask-introduced; pending upstream bump." },
     { id = "RUSTSEC-2026-0429", reason = "zip ZipArchive::extract aborts on a symlink entry with a large declared size; same two copies (8.6.0 via calamine/docx-rs, 2.4.2 via pptx-to-md) and same read-only corpus document-conversion usage as the 0367–0369 zip trio — extract() is never called. Not kask-introduced." },
     { id = "RUSTSEC-2026-0436", reason = "calamine CFB/OLE2 parser panic or unbounded allocation on crafted .xls/.xlsx; kask-reachable via hkask-mcp-corpus's document-conversion chain, which reads the operator's own documents — DoS-only (bounds-checked panic / child-process OOM), no memory unsafety per the advisory; the corpus child is the blast radius. Not kask-introduced; pending upstream fix." },

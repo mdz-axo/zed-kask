@@ -973,7 +973,10 @@ pub struct PublishNutzapRequest {
     pub recipient_p2pk_pubkey: String,
     /// Cashu mint URL where the P2PK-locked proofs were issued.
     pub mint_url: String,
-    /// Operator-allowlisted mint URLs (`kask.wallet.allowed_mints`); `mint_url` must be present here.
+    /// Caller-supplied mint URLs. IGNORED — retained for wire compatibility
+    /// only. The authoritative allowlist is the operator's
+    /// `HKASK_WALLET_ALLOWED_MINTS` (config); when that env is unset, every
+    /// mint is refused.
     pub allowed_mints: Vec<String>,
     /// P2PK-locked Cashu proofs as JSON object strings (created by `wallet_send_ecash`).
     pub proofs_json: Vec<String>,

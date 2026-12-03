@@ -1133,8 +1133,11 @@ floor — live in the curator server, pinned by
 - **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:655@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
   hard-delete curator h_mems older than `max_age_days`, optionally sparing
   those recalled within a recent window. The default scope is turn storage
-  (`curator:thread:`); `prefixes` or `all_layers` widen it, and an unknown
-  argument is refused rather than silently widening or narrowing the scope.
+  (`curator:thread:`); `prefixes` may narrow it to the allowlisted episodic
+  namespaces `curator:thread:` and `skill_use_issue:`. `all_layers=true` is
+  refused at the tool boundary (security remediation R3), so a model caller
+  cannot widen the valve to knowledge-layer rows; an unknown argument is
+  refused rather than silently widening or narrowing the scope.
 - **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:790@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: among
   the newest `limit` rows (default 10000), group by (entity, attribute,
   normalized string value), keep the highest-confidence h_mem, and delete the
@@ -1317,12 +1320,11 @@ knowledge or consent.
 All managed SQLCipher DBs (curator, kata-kanban, research)
 share one passphrase architecture:
 
-- **Default:** `"allostery"` on first run
-  (`kask/crates/hkask-keystore/src/passphrase.rs:17`) — fixed by design so
-  first-run provisioning always produces a DB the user can open; the
-  keychain is the security boundary, not the default.
+- **First run:** a random 32-byte passphrase is generated from the OS CSPRNG
+  and stored in the keychain (`kask/crates/hkask-keystore/src/passphrase.rs`)
+  — no source-shipped default exists; the keychain is the security boundary.
 - **Provisioning:** `provision_agent` resolves env override → existing
-  keychain entry → default-and-store via the one canonical keystore chain
+  keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
   `kask/crates/hkask-keystore/src/keychain.rs:491@provision_db_passphrase_string`). The username-independent
@@ -1392,7 +1394,7 @@ already exposes this field; no UI omission is intended.
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / `"allostery"`              | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:454-463@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:454-463@resolve_db_passphrase`) |
 
 ### Settings UI
 

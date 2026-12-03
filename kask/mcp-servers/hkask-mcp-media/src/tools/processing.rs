@@ -1116,7 +1116,7 @@ impl MediaServer {
     /// streaming widget (W1): stream for immediate viewing, fetch for
     /// persistence.
     #[tool(
-        description = "Download a video from a URL (YouTube, Vimeo, direct file) through yt-dlp (required for platform URLs) to local storage, index it in the gallery, and return a media block for viewing. Each downloaded stream is refused above 4 GiB and the whole fetch is stopped at 600 s; both bounds are named in the refusal."
+        description = "Download a video from a URL (YouTube, Vimeo, direct file) through yt-dlp (required for platform URLs) to local storage, index it in the gallery, and return a media block for viewing. Each downloaded stream is refused above 4 GiB and the whole fetch is stopped at 600 s; both bounds are named in the refusal. URL validation is pre-flight; the yt-dlp child resolves independently, so a DNS-rebinding window remains."
     )]
     pub async fn video_fetch(
         &self,
@@ -1128,6 +1128,11 @@ impl MediaServer {
                 return Err(McpToolError::invalid_argument("url must not be empty"));
             }
 
+            // Pre-flight only: this resolves and screens the URL in-process,
+            // but yt-dlp performs its own DNS resolution and follows redirects
+            // in a child process, so a DNS-rebinding window remains between
+            // this check and the fetch. `--proto https` constrains the scheme,
+            // not the host; downloads are operator-directed local tools.
             validate_tool_url_with_dns(&url).await?;
             let ytdlp = self.require_yt_dlp()?;
             let scratch = tempfile::Builder::new()

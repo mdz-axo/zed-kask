@@ -6,7 +6,7 @@ OS keychain access for hKask credentials and the shared SQLCipher database passp
 
 - **OS keychain** — stores secrets in the OS-native keystore (Linux: D-Bus Secret Service), using Zed's `url` and `username` item attributes.
 - **Async URL access** — editor callers await async-std-backed `oo7` operations without blocking GPUI workers; synchronous key operations remain available for pre-app rotation and standalone callers.
-- **Default passphrase** — uses `"allostery"` only on first run; a scheduled change is applied at startup before the main keychain slot is updated.
+- **Per-install passphrase** — first-run provisioning generates a random 32-byte passphrase from the OS CSPRNG and stores it in the keychain; a scheduled change is applied at startup before the main keychain slot is updated.
 
 ## Configuration
 

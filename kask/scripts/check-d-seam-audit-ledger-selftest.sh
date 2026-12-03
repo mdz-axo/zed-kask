@@ -122,8 +122,23 @@ else
     echo "OK (case 5 — identity gap): gate failed on the ledger identity gap"
 fi
 
+# Case 6: the register's real convention — a comma-separated removal list
+# with an embedded range — reconciles by expanding the set.
+write_fixtures
+sed -i 's/2 active seams/3 active seams/; s/plus the three removal records D90–D92/plus the five removal records D90, D92, D94–D96/' "$fixture/register.md"
+sed -i '/^| D92 |/a | D94 | record four | f | w |\n| D95 | record five | f | w |\n| D96 | record six | f | w |' "$fixture/register.md"
+sed -i '/^| D92 |/a | D94 | pending | record | - |\n| D95 | pending | record | - |\n| D96 | pending | record | - |' "$fixture/ledger.md"
+run_gate
+if [ "$rc" -ne 0 ] || ! printf '%s\n' "$out" | grep -q "counts reconciled (3 active + 5 removal records = 8 rows; 5 retired numbers)"; then
+    echo "FAIL (case 6 — non-contiguous removal list): rc=$rc"
+    printf '%s\n' "$out" | tail -4
+    failures=$((failures + 1))
+else
+    echo "OK (case 6 — non-contiguous removal list): ranges and bare ids expand"
+fi
+
 if [ "$failures" -eq 0 ]; then
-    echo "SELFTEST OK: d-seam ledger gate is alive (happy/active-lie/retired-drift/parse-failure/identity-gap all pinned)"
+    echo "SELFTEST OK: d-seam ledger gate is alive (happy/active-lie/retired-drift/parse-failure/identity-gap/non-contiguous-list all pinned)"
     exit 0
 fi
 echo "SELFTEST FAIL: $failures case(s) did not behave as expected"

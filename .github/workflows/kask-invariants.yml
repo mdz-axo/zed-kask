@@ -38,7 +38,7 @@ jobs:
     # completion, so a red verdict is never erased by a superseding push
     # (EUREKA-3 non-erasure invariant).
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Install static-gate CLI deps (jq, ripgrep)
@@ -89,6 +89,11 @@ jobs:
           run_gate "Fork layout — no mod.rs" bash kask/scripts/check-no-mod-rs.sh
           run_gate "GPUI-side timers — no smol::Timer" bash kask/scripts/check-no-smol-timer.sh
           run_gate "Duplication scan-base pin — current with upstream base" bash kask/scripts/check-duplication-pin.sh
+          run_gate "Agent image URL policy — https/public-literal + byte cap" bash kask/scripts/check-agent-image-url-policy.sh
+          run_gate "No source-shipped DB passphrase" bash kask/scripts/check-no-default-passphrase.sh
+          run_gate "Curator prune scope — no full-store MCP prune" bash kask/scripts/check-curator-prune-scope.sh
+          run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh
+          run_gate "zstd-safe floor — RUSTSEC-2026-0395..0406 stay patched (R6)" bash kask/scripts/check-zstd-safe-version.sh
 
           pin="$(head -n1 kask/scripts/duplication-scan-base.txt | tr -d '[:space:]')"
           if [ -n "$pin" ] && ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
@@ -120,7 +125,7 @@ jobs:
     # Seconds/minutes-tier: NO concurrency group — selftest regressions must
     # never be silently cancelled by a follow-up push.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Install selftest CLI & linker deps (mold, ripgrep, jq)
@@ -155,9 +160,9 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-lean-spec-pins
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Lean toolchain cache — elan + pinned lean4
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.elan
           key: elan-${{ runner.os }}-${{ hashFiles('kask/lean/lean-toolchain', 'kask/scripts/build/install-common.sh') }}
@@ -171,11 +176,11 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-kask-tests
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: kask-tests-portable
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # nextest
       - name: Install native build & runtime deps (mold, ALSA, nasm, jq, ffmpeg, poppler-utils, protobuf-compiler)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mold libasound2-dev nasm jq ffmpeg poppler-utils protobuf-compiler
       - name: Portable C codegen — strip -march=native so cached vendored FFmpeg runs on any runner CPU
@@ -230,11 +235,11 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-zed-check
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: zed-check-portable
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # nextest
       - name: Install zed Linux build deps (script/linux) + mold linker
         run: |
           script/linux

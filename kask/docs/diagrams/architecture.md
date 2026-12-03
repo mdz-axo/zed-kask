@@ -291,7 +291,7 @@ returns `McpToolError::permission_denied` naming the env var and keychain URL
 when both tiers are empty — a missing credential is an authorization failure,
 not a transient unavailability. `provision_db_passphrase`
 (`kask/crates/kask_bridge/src/identity.rs:132`) is idempotent (env override →
-existing keychain entry → default `"allostery"`) and runs at governed MCP
+existing keychain entry → generated per-install passphrase) and runs at governed MCP
 server launch (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93@build_mcp_server_env_with_sweep`); a failed
 provision logs a `tracing::warn!` naming the env var and the server fails
 with `permission_denied` at tool time.

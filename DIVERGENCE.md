@@ -25,7 +25,7 @@
 ## Status at a glance
 
 - **Release 0.42.0** — the workspace version, inherited by the `zed` package (D7; pinned by `kask/scripts/check-version-sync.sh`). Current upstream base: upstream main `008f850512` (the 2026-11-30 merge; the dated merge record lives in git history).
-- **Divergence surface: D1–D127** — active numbered seams in the table below (including deliberate removal records D90, D92, D114, D116–D121, D123); 30 retired (see Retired seams — numbers are never reused). These seams, the supporting files, and the root `Cargo.toml` workspace arrays are the only edits outside `kask/`.
+- **Divergence surface: D1–D127** — 87 active seams in the table below (plus 10 removal records D90, D92, D114, D116–D121, D123); 30 retired (see Retired seams — numbers are never reused). These seams, the supporting files, and the root `Cargo.toml` workspace arrays are the only edits outside `kask/`.
 - **`kask/` is additive** — `git merge upstream/main` never conflicts with it, and hKask crates never depend on zed-kask crates (see Governing invariant).
 - **Reading order:** the seam table is the operative register; the Retired seams list sits directly under it; the Upstream-sync runbook is the merge procedure; dated sync/merge records live in git history.
 

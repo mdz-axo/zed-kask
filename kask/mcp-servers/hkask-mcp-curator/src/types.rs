@@ -497,17 +497,17 @@ pub struct MemoryPruneRequest {
     /// h_mem that was recalled recently stays even if it is old — the decay
     /// clock was reset, so it is still active in the recall path.
     pub spare_recalled_within_days: Option<i64>,
-    /// Prune ALL layers including knowledge-layer rows (operator rulings,
-    /// verified status, reified lessons). Opt-in: the default scope is turn
-    /// storage only — the episodic forgetting valve without the power to
-    /// destroy durable knowledge.
+    /// Retired full-store opt-in. `true` is refused at the tool boundary:
+    /// a model caller must never be able to delete knowledge-layer rows
+    /// (operator rulings, verified status, reified lessons). The field stays
+    /// on the wire so older callers fail with the named refusal instead of
+    /// an unknown-field error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_layers: Option<bool>,
     /// If set, prune ONLY h_mems whose entity starts with one of these
-    /// prefixes (e.g. ["skill_use_issue:"] for the incident log). Opt-in
-    /// scoped valve: the default scope stays turn storage only, and
-    /// all_layers=true stays the explicit full-store opt-in. An empty list
-    /// is rejected — a silent no-op prune is a broken feedback loop.
+    /// allowlisted episodic prefixes (`curator:thread:`, `skill_use_issue:`).
+    /// Non-allowlisted prefixes and empty lists are rejected — a silent
+    /// no-op or a silently-widened scope is a broken feedback loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefixes: Option<Vec<String>>,
 }

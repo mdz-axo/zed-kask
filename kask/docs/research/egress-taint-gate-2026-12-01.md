@@ -1,3 +1,13 @@
+---
+title: "Egress / information-flow spike — design for a nostr-publish taint gate"
+audience: [architects, developers, operators]
+last_updated: 2026-12-03
+version: "0.1.0"
+status: "Draft"
+domain: "Security"
+mds_categories: [trust, lifecycle]
+---
+
 # Egress / information-flow spike — design for a nostr-publish taint gate
 
 Status: **draft for operator review — not approved for implementation.**

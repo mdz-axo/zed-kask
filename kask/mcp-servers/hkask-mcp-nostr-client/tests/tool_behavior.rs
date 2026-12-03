@@ -561,6 +561,44 @@ async fn zap_and_nutzap_tools_validate_inputs_before_network_or_signing() {
     );
 }
 
+/// expect: a caller-supplied `allowed_mints` cannot authorize a mint when the
+/// operator allowlist is unset (R5).
+/// pre: `Config::from_values` leaves `wallet_allowed_mints` as `None`; the
+/// request carries a syntactically valid P2PK, mint URL and proof, and its
+/// `allowed_mints` names that same mint.
+/// post: the validation path refuses with `invalid_argument`
+/// (UntrustedMint), before any IPC or network.
+#[tokio::test]
+async fn nutzap_publish_refuses_caller_allowlist_when_operator_allowlist_is_unset() {
+    let config = Config::from_values(None, None);
+    assert!(
+        config.wallet_allowed_mints.is_none(),
+        "pre: the operator allowlist must be unset"
+    );
+    let srv = NostrClientServer::new(WebID::new(), Arc::new(config));
+    let pk_hex = lower_hex(&throwaway_key());
+
+    let error = srv
+        .nostr_publish_nutzap(Parameters(PublishNutzapRequest {
+            recipient: pk_hex.clone(),
+            recipient_p2pk_pubkey: format!("02{pk_hex}"),
+            mint_url: "https://attacker.example".to_string(),
+            allowed_mints: vec!["https://attacker.example".to_string()],
+            proofs_json: vec![r#"{"amount":1}"#.to_string()],
+            event_id: None,
+            comment: None,
+        }))
+        .await
+        .expect_err("a caller allowlist must not be honored when the operator allowlist is unset");
+    assert_eq!(error.kind, McpErrorKind::InvalidArgument, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("not in the operator-allowlisted mints"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn deletion_kanban_git_and_list_publish_tools_enforce_policy_and_bounds() {
     let srv = server(None, None);

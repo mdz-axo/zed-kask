@@ -68,17 +68,28 @@ preamble_claim() {
 }
 active_claimed=$(preamble_claim '[0-9]+ active seams')
 retired_claimed=$(preamble_claim '[0-9]+ retired')
-records_text=$(grep -oE 'removal records D[0-9]+.D[0-9]+' <<<"$status_text" || true)
+records_text=$(grep -oE 'removal records D[0-9]+' <<<"$status_text" || true)
 if [[ -z "$records_text" ]]; then
-    echo "cannot parse the register preamble counts: no 'removal records D<first>–D<last>' convention found" >&2
+    echo "cannot parse the register preamble counts: no 'removal records D…' convention found" >&2
     exit 1
 fi
-mapfile -t records_bounds < <(grep -oE '[0-9]+' <<<"$records_text")
-if (( ${#records_bounds[@]} != 2 )); then
-    echo "cannot parse the removal-records range in the register preamble (expected two bounds, found ${#records_bounds[@]})" >&2
-    exit 1
-fi
-records_claimed=$(( records_bounds[1] - records_bounds[0] + 1 ))
+# The register lists removal records as a comma-separated set that may also
+# contain ranges (D90, D92, D114, D116–D121, D123). Count the expanded set:
+# ranges contribute every number between their bounds, bare D<n> tokens
+# contribute one each. A bare contiguous range (the selftest convention)
+# still expands correctly.
+records_body=${status_text#*removal records }
+records_body=${records_body%%)*}
+records_body=$(sed 's/–/-/g' <<<"$records_body")
+records_claimed=0
+while read -r range; do
+    [[ -z "$range" ]] && continue
+    first=$(grep -oE '[0-9]+' <<<"$range" | head -1)
+    last=$(grep -oE '[0-9]+' <<<"$range" | tail -1)
+    records_claimed=$(( records_claimed + last - first + 1 ))
+done < <(grep -oE 'D[0-9]+-D?[0-9]+' <<<"$records_body" || true)
+singles=$(sed -E 's/D[0-9]+-D?[0-9]+//g' <<<"$records_body" | grep -oE 'D[0-9]+' | wc -l || true)
+records_claimed=$(( records_claimed + singles ))
 rows=$(wc -l < "$tmp/live")
 retired_numbers=$(awk '
     /^### Retired seams/ { inside=1; next }
