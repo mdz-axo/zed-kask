@@ -53,12 +53,12 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 | [`reference/testing-protocol.md`](reference/testing-protocol.md) | User expectation contracts, test-layer assignment, bounded proofs, and test-evidence validation. |
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | The five verification rungs (presence, liveness, truth, grounding, binding), their zed-kask homes and clocks, the provenance lattice, and the open rung gaps. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
-| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 250 registered tools fleet-wide (reconciled 2026-12-01 against the `tool_surface_pin!` tests), and the fleet tool surface. |
-| [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — gather → process → output pipeline (24 tools). |
+| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 238 registered tools fleet-wide (reconciled 2026-12-01 against the `tool_surface_pin!` tests), and the fleet tool surface. |
+| [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
 | [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, and the algedonic log (16 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — experiment registry for the sharded experimentation program (8 tools). |
 | [`reference/mcp-servers/kata-kanban.md`](reference/mcp-servers/kata-kanban.md) | Kata-kanban server — Toyota Kata task boards, NIP-100 export/import, and persistent-until-resolved functional goals (28 tools). |
-| [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research-evidence ingestion, gallery, transcription, educt, media layers, voice, and reading-image fetch (91 tools). |
+| [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research-evidence ingestion, gallery, transcription, educt, media layers, voice, and reading-image fetch (81 tools). |
 | [`reference/mcp-servers/nostr-blossom.md`](reference/mcp-servers/nostr-blossom.md) | Nostr Blossom server — local content-addressed Blossom media sidecar with reference-counted deletes (3 tools). |
 | [`reference/mcp-servers/nostr-client.md`](reference/mcp-servers/nostr-client.md) | Nostr Client server — Nostr reads, editor-signed publish (including NIP-34 Git and NIP-100 Kanban), and Blossom archive/mirror (26 tools). |
 | [`reference/mcp-servers/nostr-relay.md`](reference/mcp-servers/nostr-relay.md) | Nostr Relay server — loopback LMDB event archive for allowlisted authors, NIP-34 admitted (4 tools). |

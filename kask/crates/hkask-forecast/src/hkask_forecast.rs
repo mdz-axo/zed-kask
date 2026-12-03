@@ -215,39 +215,11 @@ pub fn certainty_tier(probability: f64) -> &'static str {
 // ── Brier scoring ──────────────────────────────────────────────────────────
 
 /// Brier loss for a single binary forecast: (prediction - outcome)².
-/// The caller must supply finite p in [0,1]; `brier_score_multi` validates it.
-/// Raw loss alone does not establish calibration, skill or usefulness.
+/// The caller must supply finite p in [0,1]. Raw loss alone does not
+/// establish calibration, skill or usefulness.
 #[must_use = "score should be used or recorded"]
 pub fn brier_score(probability: f64, outcome_occurred: bool) -> f64 {
     (probability - if outcome_occurred { 1.0 } else { 0.0 }).powi(2)
-}
-
-/// Average Brier score across multiple binary forecasts.
-#[must_use = "score should be used or recorded"]
-pub fn brier_score_multi(probabilities: &[f64], outcomes: &[bool]) -> Result<f64, ForecastError> {
-    if probabilities.is_empty() {
-        return Err(ForecastError::BrierNoData);
-    }
-    if probabilities.len() != outcomes.len() {
-        return Err(ForecastError::BrierLengthMismatch(
-            probabilities.len(),
-            outcomes.len(),
-        ));
-    }
-    for (index, probability) in probabilities.iter().copied().enumerate() {
-        if !(0.0..=1.0).contains(&probability) {
-            return Err(ForecastError::InvalidProbability(
-                probability,
-                format!("forecast {index}"),
-            ));
-        }
-    }
-    Ok(probabilities
-        .iter()
-        .zip(outcomes.iter())
-        .map(|(p, o)| brier_score(*p, *o))
-        .sum::<f64>()
-        / probabilities.len() as f64)
 }
 
 // ── Hit-rate intervals ──────────────────────────────────────────────────────
@@ -289,114 +261,6 @@ pub fn wilson_bounds(hits: usize, trials: usize) -> Option<(f64, f64)> {
 pub fn log_odds(probability: f64) -> f64 {
     let p = probability.clamp(1e-6, 1.0 - 1e-6);
     (p / (1.0 - p)).ln()
-}
-
-/// Inverse of `log_odds` (logistic sigmoid).
-#[must_use]
-pub fn from_log_odds(logit: f64) -> f64 {
-    1.0 / (1.0 + (-logit).exp())
-}
-
-/// Isotonic (pool-adjacent-violators) recalibration fit over resolved
-/// (probability, outcome) pairs, following 2604.20421 §6.1's isotonic
-/// baseline. Returns a monotone non-decreasing step function as sorted
-/// (threshold, calibrated) knots; `None` when fewer than 2 pairs (a
-/// recalibration from one point is fiction).
-///
-/// Apply with `isotonic_apply`. PAVA pools adjacent violations of
-/// monotonicity until the sequence is isotone — standard, deterministic.
-pub fn isotonic_fit(pairs: &[(f64, bool)]) -> Option<Vec<(f64, f64)>> {
-    if pairs.len() < 2 {
-        return None;
-    }
-    let mut sorted: Vec<(f64, f64)> = pairs
-        .iter()
-        .map(|(p, o)| (p.clamp(0.0, 1.0), if *o { 1.0 } else { 0.0 }))
-        .collect();
-    sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
-    // PAVA: blocks of (weight-sum, count, start-probability).
-    let mut blocks: Vec<(f64, usize, f64)> = sorted.iter().map(|(p, o)| (*o, 1usize, *p)).collect();
-    let mut i = 0;
-    while i + 1 < blocks.len() {
-        let mean_a = blocks[i].0 / blocks[i].1 as f64;
-        let mean_b = blocks[i + 1].0 / blocks[i + 1].1 as f64;
-        if mean_a > mean_b {
-            // The merged block keeps the earlier knot's start probability —
-            // thresholds are the left edges of piecewise-constant regions.
-            let merged = (
-                blocks[i].0 + blocks[i + 1].0,
-                blocks[i].1 + blocks[i + 1].1,
-                blocks[i].2,
-            );
-            blocks.splice(i..=i + 1, [merged]);
-            if i > 0 {
-                i -= 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-    Some(
-        blocks
-            .iter()
-            .map(|(sum, count, start)| (*start, *sum / *count as f64))
-            .collect(),
-    )
-}
-
-/// Apply an isotonic fit: piecewise-constant calibrated probability for a
-/// raw probability. Below the first knot → first value; above the last →
-/// last value. Empty fit ⇒ returns the input unchanged (identity).
-#[must_use]
-pub fn isotonic_apply(fit: &[(f64, f64)], probability: f64) -> f64 {
-    // Below the first knot the step function extends leftward at the first
-    // region's value (documented contract) — not the raw input, which would
-    // leave sub-threshold probabilities uncalibrated.
-    let Some(&(_, first_value)) = fit.first() else {
-        return probability;
-    };
-    let mut calibrated = first_value;
-    for (threshold, value) in fit {
-        if probability >= *threshold {
-            calibrated = *value;
-        } else {
-            break;
-        }
-    }
-    calibrated
-}
-
-/// Volatility regime classification over a price series (2607.08199):
-/// economics-style contracts move smoothly (deadline-resolution dynamics);
-/// sports-style contracts are jump-like (event-concentrated). Classifier:
-/// the share of total absolute movement contributed by the largest single
-/// move — jump-like when one move dominates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VolatilityRegime {
-    Smooth,
-    JumpLike,
-    /// Fewer than 2 price moves — no basis to classify.
-    InsufficientData,
-}
-
-#[must_use]
-pub fn volatility_regime(prices: &[f64]) -> VolatilityRegime {
-    let moves: Vec<f64> = prices
-        .windows(2)
-        .map(|w| (w[1] - w[0]).abs())
-        .filter(|d| *d > 1e-9)
-        .collect();
-    if moves.len() < 2 {
-        return VolatilityRegime::InsufficientData;
-    }
-    let total: f64 = moves.iter().sum();
-    let max_move = moves.iter().cloned().fold(0.0, f64::max);
-    if max_move / total > 0.5 {
-        VolatilityRegime::JumpLike
-    } else {
-        VolatilityRegime::Smooth
-    }
 }
 
 // ── Scenario risk core ────────────────────────────────────────────────
@@ -545,16 +409,6 @@ mod tests {
     // ── Brier scoring ───────────────────────────────────────────────
 
     #[test]
-    fn brier_multi_rejects_nonfinite_and_out_of_range_probabilities() {
-        for probability in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
-            assert!(
-                brier_score_multi(&[probability], &[true]).is_err(),
-                "invalid p: {probability}"
-            );
-        }
-    }
-
-    #[test]
     fn brier_perfect_and_worst() {
         assert_eq!(brier_score(1.0, true), 0.0);
         assert_eq!(brier_score(0.0, false), 0.0);
@@ -569,26 +423,6 @@ mod tests {
         // 0.5 is the no-skill anchor regardless of outcome.
         assert!(close(brier_score(0.5, true), 0.25));
         assert!(close(brier_score(0.5, false), 0.25));
-    }
-
-    #[test]
-    fn brier_multi_mean_is_exact() {
-        // (0.8,true) → (0.2)² = 0.04; (0.4,false) → (0.4)² = 0.16.
-        // Mean = (0.04 + 0.16) / 2 = 0.10.
-        let score = brier_score_multi(&[0.8, 0.4], &[true, false]).unwrap();
-        assert!(close(score, 0.10));
-    }
-
-    #[test]
-    fn brier_multi_rejects_empty_and_mismatched() {
-        assert!(matches!(
-            brier_score_multi(&[], &[]),
-            Err(ForecastError::BrierNoData)
-        ));
-        assert!(matches!(
-            brier_score_multi(&[0.5], &[]),
-            Err(ForecastError::BrierLengthMismatch(1, 0))
-        ));
     }
 
     // ── Bayesian update ─────────────────────────────────────────────
@@ -716,46 +550,6 @@ mod tests {
         assert_eq!(certainty_tier(0.66), "probable");
         assert_eq!(certainty_tier(0.33), "probable");
         assert_eq!(certainty_tier(0.32), "possible");
-    }
-
-    // ── Isotonic recalibration (PAVA) ─────────────────────────────
-
-    #[test]
-    fn isotonic_fit_rejects_fewer_than_two_pairs() {
-        assert!(isotonic_fit(&[]).is_none());
-        assert!(isotonic_fit(&[(0.7, true)]).is_none());
-    }
-
-    #[test]
-    fn isotonic_fit_pools_adjacent_violations() {
-        // A non-monotone sequence: higher raw probability with lower outcome
-        // rate must be pooled so the fit is non-decreasing.
-        let pairs = [(0.2, true), (0.4, false), (0.6, true), (0.8, true)];
-        let fit = isotonic_fit(&pairs).expect("two pairs yield a fit");
-        for window in fit.windows(2) {
-            assert!(
-                window[0].1 <= window[1].1 + 1e-9,
-                "fit must be non-decreasing: {fit:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn isotonic_apply_is_piecewise_constant_with_endpoints() {
-        let fit = [(0.3, 0.25), (0.7, 0.75)];
-        // Below the first knot → first value.
-        assert!(close(isotonic_apply(&fit, 0.1), 0.25));
-        // Inside a region → that region's value.
-        assert!(close(isotonic_apply(&fit, 0.5), 0.25));
-        // At a knot threshold → the knot's value (>= comparison).
-        assert!(close(isotonic_apply(&fit, 0.7), 0.75));
-        // Above the last knot → last value.
-        assert!(close(isotonic_apply(&fit, 0.95), 0.75));
-    }
-
-    #[test]
-    fn isotonic_apply_empty_fit_is_identity() {
-        assert!(close(isotonic_apply(&[], 0.42), 0.42));
     }
 
     // ── Scenario risk measure ─────────────────────────────

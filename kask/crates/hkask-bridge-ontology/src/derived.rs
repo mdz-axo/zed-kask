@@ -1361,7 +1361,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "cosine_distance",
         aliases: &["cosine similarity", "angular distance"],
         identity: "1 - (u . v) / (||u|| ||v||), measuring directional divergence between two non-zero vectors in an inner-product embedding space independent of vector magnitude",
-        definition: "Gerard Salton, A. Wong & C. S. Yang, 'A Vector Space Model for Automatic Indexing', Communications of the ACM 18(11):613-620 (1975): the complement of the cosine of the angle between two embedding vectors, ranging from 0.0 (collinear) to 2.0 (opposite). In zed-kask it grounds hkask-mcp-corpus's centroid_distance_max validation gate in corpus_compose and corpus_rewrite and corpus_dedup_chunks / corpus_consolidate_chunks.",
+        definition: "Gerard Salton, A. Wong & C. S. Yang, 'A Vector Space Model for Automatic Indexing', Communications of the ACM 18(11):613-620 (1975): the complement of the cosine of the angle between two embedding vectors, ranging from 0.0 (collinear) to 2.0 (opposite). In zed-kask it grounds hkask-mcp-corpus's centroid_distance_max validation gate in corpus_compose and corpus_rewrite.",
         constituents: &["inner product", "embedding vector", "centroid"],
         authority: "operator ruling 2026-10-14 (Cohort 4 skill-corpus audit); Salton, Wong & Yang, Communications of the ACM 18(11):613-620 (1975)",
     },

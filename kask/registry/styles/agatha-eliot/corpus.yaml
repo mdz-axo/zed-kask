@@ -13,7 +13,7 @@
 # inner life, the web of interdependent consciousness). They do not "blend"
 # sentence by sentence — they operate at different narrative layers.
 #
-# Processed by: kask embed-corpus
+# Processed by: the build-corpus-pipeline skill over this file's sources.
 # Storage: hKask sqlite-vec via EmbeddingStore
 # Pipeline: web_extract → chunk → embed_sentences → centroid → validate
 # All works are public domain (Christie pre-1931, Eliot pre-1881).

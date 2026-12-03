@@ -1665,95 +1665,6 @@ async fn retrieval_rag_keeps_context_when_text_hidden() {
     }
 }
 
-/// expect: Synthesized passages are searchable immediately and after restart with identical text.
-/// [P8] Motivating: persistent grounding; pre: two overlapping sources; post: synthesis and sources survive.
-#[tokio::test]
-async fn retrieval_consolidation_survives_restart() {
-    crate::helpers::seed_registry_template_root();
-    ensure_offline_generation_model_env();
-    let directory = fixture();
-    let port = Arc::new(RecordingPort::default());
-    let server = server(Arc::clone(&port));
-    let mut request = embed_request(directory.path(), "memory.db", ORIGINAL);
-    let chunks = ["corpus:test:1", "corpus:test:2"].map(|entity_ref| json!({"entity_ref":entity_ref, "classification":{"status":"classified", "ontology_protocol":hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL}, "source":"river.txt", "text":ORIGINAL, "word_count":10, "candidate_terms":["quantity"], "ontology_tags":{"sumo":[hkask_bridge_ontology::sumo::QUANTITY]}, "concepts":[hkask_bridge_ontology::sumo::QUANTITY], "salience":0.5}));
-    let path = directory.path().join("tagged.jsonl");
-    std::fs::write(
-        &path,
-        chunks
-            .iter()
-            .map(Value::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
-    .expect("tagged");
-    request.chunks_jsonl = path.to_string_lossy().into();
-    content(server.corpus_embed(Parameters(request)).await);
-    let request = || crate::tools::corpus::ConsolidateChunksRequest {
-        tagged_jsonl: path.to_string_lossy().into(),
-        output: directory
-            .path()
-            .join("consolidated.jsonl")
-            .to_string_lossy()
-            .into(),
-        db_path: directory.path().join("memory.db").to_string_lossy().into(),
-        prefix: "corpus:test:".into(),
-        threshold: 0.75,
-        concurrency: 2,
-        max_chunks_per_cluster: 10,
-        dry_run: false,
-    };
-    for _ in 0..2 {
-        let summary = content(
-            server
-                .corpus_consolidate_chunks(Parameters(request()))
-                .await,
-        );
-        assert_eq!(summary["reembedded"], 1, "{summary}");
-        let consolidated = std::fs::read_to_string(directory.path().join("consolidated.jsonl"))
-            .expect("consolidated output");
-        for row in consolidated.lines() {
-            let chunk: hkask_types::corpus::TaggedChunk = serde_json::from_str(row).expect("chunk");
-            assert_eq!(
-                chunk.classification,
-                hkask_types::corpus::ClassificationOutcome::Unverified
-            );
-            assert_eq!(
-                chunk
-                    .ontology
-                    .expect("ontology")
-                    .method_signals
-                    .expect("recomputed signals"),
-                hkask_memory::salience::compute_method_signals(&chunk.text)
-            );
-        }
-    }
-    assert!(port.inputs.lock().expect("inputs").iter().any(|input| {
-        input
-            == &format!(
-                "[sumo: {}] {SYNTHESIZED}",
-                hkask_bridge_ontology::sumo::QUANTITY
-            )
-    }));
-    let fresh = self::server(port);
-    for current in [&server, &fresh] {
-        let result = content(
-            current
-                .corpus_query(Parameters(query(
-                    Some(&directory.path().join("memory.db")),
-                    false,
-                    true,
-                )))
-                .await,
-        );
-        let results = result["results"].as_array().expect("results");
-        assert_eq!(results.len(), 3, "source entities retained: {result}");
-        assert!(
-            results.iter().any(|entry| entry["text"] == SYNTHESIZED),
-            "{result}"
-        );
-    }
-}
-
 /// expect: Ontology instructions influence vectors, never the stored/returned source text.
 /// [P8] Motivating: source fidelity; pre: same ref embedded twice; post: one latest passage, warm and cold.
 #[tokio::test]
@@ -2163,174 +2074,6 @@ async fn retrieval_inflight_db_path_query_reads_durable_state() {
     }
 }
 
-async fn consolidation_fixture(
-    server: &CorpusServer,
-    directory: &std::path::Path,
-) -> crate::tools::corpus::ConsolidateChunksRequest {
-    // The synthesis template is required (CO2-31: a missing template refuses
-    // the run); this test renders the registry's real consolidate-chunks.j2.
-    crate::helpers::seed_registry_template_root();
-    let mut request = embed_request(directory, "memory.db", ORIGINAL);
-    let tagged = directory.join("tagged.jsonl");
-    let rows = ["corpus:test:1", "corpus:test:2"].map(|entity_ref| {
-        json!({"entity_ref":entity_ref,"classification":{"status":"classified","ontology_protocol":hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL},"source":"river.txt","text":ORIGINAL,"word_count":10,"candidate_terms":["quantity"],"ontology_tags":{"sumo":[hkask_bridge_ontology::sumo::QUANTITY]},"concepts":[hkask_bridge_ontology::sumo::QUANTITY],"salience":0.5}).to_string()
-    });
-    std::fs::write(&tagged, rows.join("\n")).expect("tagged chunks");
-    request.chunks_jsonl = tagged.to_string_lossy().into();
-    content(server.corpus_embed(Parameters(request)).await);
-    crate::tools::corpus::ConsolidateChunksRequest {
-        tagged_jsonl: tagged.to_string_lossy().into(),
-        output: directory
-            .join("consolidated.jsonl")
-            .to_string_lossy()
-            .into(),
-        db_path: directory.join("memory.db").to_string_lossy().into(),
-        prefix: "corpus:test:".into(),
-        threshold: 0.75,
-        concurrency: 2,
-        max_chunks_per_cluster: 10,
-        dry_run: false,
-    }
-}
-
-/// expect: a missing consolidate-chunks template refuses the run before any
-/// model call — no inline prompt fallback (CO2-31, operator ruling
-/// 2026-11-14: align to the OCR template policy). The template root is
-/// process-global once seeded, so the pin re-executes the test binary with a
-/// root that lacks the template; the child's pre-existing env root is
-/// respected, never overridden, by the seeder.
-#[tokio::test]
-async fn a_missing_consolidation_template_refuses_before_any_model_call() {
-    if std::env::var_os("KASK_CON_TEMPLATE_FIXTURE").is_none() {
-        let empty_root = tempfile::tempdir().expect("empty template root");
-        let output = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
-            .args([
-                "--exact",
-                "retrieval_tests::a_missing_consolidation_template_refuses_before_any_model_call",
-                "--nocapture",
-            ])
-            .env("KASK_CON_TEMPLATE_FIXTURE", "1")
-            .env("HKASK_TEMPLATE_ROOT", empty_root.path())
-            .output()
-            .await
-            .expect("re-exec");
-        assert!(
-            output.status.success(),
-            "fixture child failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return;
-    }
-    let directory = fixture();
-    let port = Arc::new(RecordingPort::default());
-    let server = server(Arc::clone(&port));
-    let request = consolidation_fixture(&server, directory.path()).await;
-    let error = server
-        .corpus_consolidate_chunks(Parameters(request))
-        .await
-        .expect_err("a missing template must refuse, not fall back inline");
-    let message = error.to_string();
-    assert!(
-        message.contains("consolidate-chunks")
-            && message.contains("HKASK_TEMPLATE_ROOT")
-            && message.contains("inline"),
-        "the refusal names the template, the env var and the policy: {message}"
-    );
-}
-
-/// expect: "When every synthesis call fails, the consolidated output is the
-/// first member's text under a consolidated ref and the summary says so;
-/// nothing reads as synthesized."
-/// pre: two near-identical embedded chunks; a port whose generation refuses
-/// (no configured model) and whose embedding works.
-/// post: one consolidated row whose text equals the original, classification
-/// Unverified, `synthesis_failures: 1` in the summary.
-#[tokio::test]
-async fn consolidation_without_a_model_falls_back_visibly() {
-    let directory = fixture();
-    let port = Arc::new(RecordingPort {
-        generation_error: Some(InferenceError::NotConfigured(
-            "no generation model configured".into(),
-        )),
-        ..Default::default()
-    });
-    let server = server(Arc::clone(&port));
-    let request = consolidation_fixture(&server, directory.path()).await;
-    let summary = content(server.corpus_consolidate_chunks(Parameters(request)).await);
-    assert_eq!(summary["original"], 2, "{summary}");
-    assert_eq!(summary["consolidated"], 1, "{summary}");
-    assert_eq!(summary["multi_chunk_clusters"], 1, "{summary}");
-    assert_eq!(summary["synthesis_failures"], 1, "{summary}");
-    assert_eq!(summary["reembedded"], 1, "{summary}");
-    let rows = std::fs::read_to_string(directory.path().join("consolidated.jsonl"))
-        .expect("consolidated output");
-    let row: hkask_types::corpus::TaggedChunk =
-        serde_json::from_str(rows.lines().next().expect("one row")).expect("chunk");
-    assert_eq!(row.text, ORIGINAL);
-    assert_eq!(
-        row.classification,
-        hkask_types::corpus::ClassificationOutcome::Unverified
-    );
-    assert_eq!(port.prompts.lock().expect("prompts").len(), 1);
-}
-
-/// expect: Purge/clear cancels consolidation even between its DB snapshot and inference.
-/// [P8] Motivating: a deleted source snapshot cannot be republished as synthesis.
-#[tokio::test]
-async fn retrieval_consolidation_snapshot_is_protected() {
-    for clear in [false, true] {
-        let directory = fixture();
-        let port = Arc::new(RecordingPort::default());
-        let server = server(Arc::clone(&port));
-        let request = consolidation_fixture(&server, directory.path()).await;
-        let database = directory.path().join("memory.db");
-        let pause = Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
-        let mut service = crate::services::consolidation::ConsolidationService::new(
-            Arc::clone(&server.inference_router),
-            Arc::clone(&server.index),
-            server.webid,
-        );
-        service.after_snapshot = Some(Arc::clone(&pause));
-        let (result, ()) = tokio::join!(
-            service.consolidate(crate::services::consolidation::ChunkConsolidationRequest {
-                tagged_jsonl: request.tagged_jsonl,
-                output: request.output,
-                db_path: request.db_path,
-                passphrase: PASSPHRASE.into(),
-                prefix: request.prefix,
-                threshold: request.threshold,
-                concurrency: request.concurrency,
-                max_chunks_per_cluster: request.max_chunks_per_cluster,
-                dry_run: false,
-            }),
-            async {
-                pause.0.notified().await;
-                if clear {
-                    server.index.clear().expect("clear");
-                } else {
-                    purge(&server, &database).await;
-                }
-                pause.1.notify_one();
-            }
-        );
-        let error = result.expect_err("snapshot invalidated before inference");
-        assert!(error.message.contains("cancelled"), "{error:?}");
-        assert!(port.prompts.lock().expect("prompts").is_empty());
-        let fresh = self::server(Arc::new(RecordingPort::default()));
-        for current in [&server, &fresh] {
-            let output = content(
-                current
-                    .corpus_query(Parameters(query(Some(&database), false, true)))
-                    .await,
-            );
-            assert!(!output.to_string().contains(SYNTHESIZED), "{output}");
-            if !clear {
-                assert_eq!(output["results"], json!([]));
-            }
-        }
-    }
-}
-
 #[tokio::test]
 async fn assertions_remain_chunk_metadata_without_replacing_source_passage() {
     if std::env::var_os("KASK_ASSERTION_ROLE_FIXTURE").is_none() {
@@ -2454,76 +2197,59 @@ async fn compose_without_a_generation_model_refuses_naming_the_setting() {
 /// [P8] Motivating: a caller can distinguish failed publication from a successful replacement.
 #[tokio::test]
 async fn retrieval_replacement_error_survives_tool_boundary() {
-    for consolidate in [false, true] {
-        let directory = fixture();
-        let server = server(Arc::new(RecordingPort::default()));
-        let request = consolidation_fixture(&server, directory.path()).await;
-        let database = directory.path().join("memory.db");
-        if consolidate {
-            content(
-                server
-                    .corpus_consolidate_chunks(Parameters(
-                        crate::tools::corpus::ConsolidateChunksRequest {
-                            tagged_jsonl: request.tagged_jsonl.clone(),
-                            output: request.output.clone(),
-                            db_path: request.db_path.clone(),
-                            prefix: request.prefix.clone(),
-                            threshold: request.threshold,
-                            concurrency: request.concurrency,
-                            max_chunks_per_cluster: request.max_chunks_per_cluster,
-                            dry_run: false,
-                        },
-                    ))
-                    .await,
-            );
-        }
-        let memory = hkask_memory::MemoryStore::open_existing(
-            &database.to_string_lossy(),
-            PASSPHRASE,
-            crate::embedding_dim(),
-        )
-        .expect("memory before failed replacement");
-        let rows_before = memory.h_mems_by_entity_prefix("").expect("prior rows");
-        let mut embeddings_before = memory.all_embeddings_with_text().expect("prior vectors");
-        embeddings_before
-            .sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.2.cmp(&right.2)));
-        let handle = hkask_storage::Database::open(&database.to_string_lossy(), PASSPHRASE)
-            .expect("database");
-        let pool = handle.sqlite_pool().expect("pool");
-        pool.get().expect("connection").execute_batch("CREATE TRIGGER reject_embedding_insert BEFORE INSERT ON embeddings BEGIN SELECT RAISE(FAIL, 'injected embedding storage failure'); END;").expect("trigger");
-        let result = if consolidate {
-            server.corpus_consolidate_chunks(Parameters(request)).await
-        } else {
-            server
-                .corpus_embed(Parameters(embed_request(
-                    directory.path(),
-                    "memory.db",
-                    "replacement",
-                )))
-                .await
-        };
-        let error = result.expect_err("storage publication failure must reach caller");
-        assert!(
-            error.message.contains("injected embedding storage failure"),
-            "{error:?}"
-        );
-        assert_eq!(error.kind, hkask_types::McpErrorKind::Internal);
-        let mut embeddings_after = memory.all_embeddings_with_text().expect("retained vectors");
-        embeddings_after
-            .sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.2.cmp(&right.2)));
-        assert_eq!(embeddings_after, embeddings_before);
-        assert_eq!(
-            memory.h_mem_count().expect("retained row count"),
-            rows_before.len()
-        );
-        for previous in rows_before {
-            let retained = memory
-                .get_by_id(&previous.id)
-                .expect("row lookup")
-                .expect("prior row retained");
-            assert_eq!(retained.value, previous.value);
-            assert_eq!(retained.confidence, previous.confidence);
-        }
+    let directory = fixture();
+    let server = server(Arc::new(RecordingPort::default()));
+    let database = directory.path().join("memory.db");
+    content(
+        server
+            .corpus_embed(Parameters(embed_request(
+                directory.path(),
+                "memory.db",
+                ORIGINAL,
+            )))
+            .await,
+    );
+    let memory = hkask_memory::MemoryStore::open_existing(
+        &database.to_string_lossy(),
+        PASSPHRASE,
+        crate::embedding_dim(),
+    )
+    .expect("memory before failed replacement");
+    let rows_before = memory.h_mems_by_entity_prefix("").expect("prior rows");
+    let mut embeddings_before = memory.all_embeddings_with_text().expect("prior vectors");
+    embeddings_before
+        .sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.2.cmp(&right.2)));
+    let handle =
+        hkask_storage::Database::open(&database.to_string_lossy(), PASSPHRASE).expect("database");
+    let pool = handle.sqlite_pool().expect("pool");
+    pool.get().expect("connection").execute_batch("CREATE TRIGGER reject_embedding_insert BEFORE INSERT ON embeddings BEGIN SELECT RAISE(FAIL, 'injected embedding storage failure'); END;").expect("trigger");
+    let error = server
+        .corpus_embed(Parameters(embed_request(
+            directory.path(),
+            "memory.db",
+            "replacement",
+        )))
+        .await
+        .expect_err("storage publication failure must reach caller");
+    assert!(
+        error.message.contains("injected embedding storage failure"),
+        "{error:?}"
+    );
+    assert_eq!(error.kind, hkask_types::McpErrorKind::Internal);
+    let mut embeddings_after = memory.all_embeddings_with_text().expect("retained vectors");
+    embeddings_after.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.2.cmp(&right.2)));
+    assert_eq!(embeddings_after, embeddings_before);
+    assert_eq!(
+        memory.h_mem_count().expect("retained row count"),
+        rows_before.len()
+    );
+    for previous in rows_before {
+        let retained = memory
+            .get_by_id(&previous.id)
+            .expect("row lookup")
+            .expect("prior row retained");
+        assert_eq!(retained.value, previous.value);
+        assert_eq!(retained.confidence, previous.confidence);
     }
 }
 

@@ -384,9 +384,6 @@ pub(crate) fn kask_string_input(
                 ("media", "sound_annotation_model") => {
                     kask.media.get_or_insert_default().sound_annotation_model = Some(parsed);
                 }
-                ("media", "tagging_model") => {
-                    kask.media.get_or_insert_default().tagging_model = Some(parsed);
-                }
 
                 ("models", "default_model") => {
                     kask.models.get_or_insert_default().default_model = Some(parsed);

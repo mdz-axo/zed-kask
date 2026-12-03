@@ -740,31 +740,6 @@ pub fn sign_note_with_imeta_quote_and_pow(
     sign_verified_parts(key, NOTE_KIND, created_at, tags, content)
 }
 
-/// Sign one kind 1 note with zero or more validated NIP-92 `imeta` media tags
-/// and an optional NIP-10 quote target (`q` + `p` tags).
-pub fn sign_note_with_imeta_and_quote(
-    key: &SecretKey,
-    created_at: u64,
-    content: &str,
-    attachments: &[ImetaAttachment],
-    quote: Option<&QuoteTarget>,
-) -> Result<Event, SignError> {
-    sign_note_with_imeta_quote_and_pow(key, created_at, content, attachments, quote, None)
-}
-
-/// Sign one kind 1 note with zero or more validated NIP-92 `imeta` media tags.
-///
-/// Only `imeta` tags can be emitted here; replies, mentions, and arbitrary tag
-/// names remain impossible.
-pub fn sign_note_with_imeta(
-    key: &SecretKey,
-    created_at: u64,
-    content: &str,
-    attachments: &[ImetaAttachment],
-) -> Result<Event, SignError> {
-    sign_note_with_imeta_and_quote(key, created_at, content, attachments, None)
-}
-
 /// Sign a NIP-25 `kind: 7` reaction (<https://nostr-nips.com/nip-25>) targeting
 /// a specific event and its author.
 pub fn sign_reaction(
@@ -805,20 +780,6 @@ pub struct ReplyTarget {
     pub reply_to_event_id_hex: Option<String>,
     pub target_pubkey_hex: String,
     pub root_kind: u16,
-}
-
-/// Sign a reply/comment:
-/// - When `target.root_kind == 1`, emits a NIP-10 marked `kind: 1` reply
-///   (<https://nostr-nips.com/nip-10>).
-/// - For non-`kind: 1` roots (e.g. `kind: 30023` articles), emits a NIP-22
-///   `kind: 1111` comment (<https://nostr-nips.com/nip-22>).
-pub fn sign_reply(
-    key: &SecretKey,
-    created_at: u64,
-    content: &str,
-    target: &ReplyTarget,
-) -> Result<Event, SignError> {
-    sign_reply_with_pow(key, created_at, content, target, None)
 }
 
 /// Sign a NIP-10 (`kind: 1`) or NIP-22 (`kind: 1111`) reply with optional
@@ -994,18 +955,6 @@ pub fn sign_article(
         }
     }
     sign_verified_parts(key, ARTICLE_KIND, created_at, tags, content_markdown)
-}
-
-/// Sign a NIP-51 replaceable list: `kind: 10000` (Mute list) or `kind: 10003`
-/// (Bookmark list) (<https://nostr-nips.com/nip-51>).
-pub fn sign_list(
-    key: &SecretKey,
-    created_at: u64,
-    kind: u16,
-    event_ids_hex: &[String],
-    pubkeys_hex: &[String],
-) -> Result<Event, SignError> {
-    sign_list_with_preserved(key, created_at, kind, event_ids_hex, pubkeys_hex, &[], "")
 }
 
 /// Sign a NIP-51 replaceable list (`kind: 10000` or `kind: 10003`) while
@@ -1646,7 +1595,7 @@ mod tests {
         let parent = "2".repeat(64);
         let author = "3".repeat(64);
 
-        let nip10 = sign_reply(
+        let nip10 = sign_reply_with_pow(
             &key,
             1_700_000_001,
             "great point",
@@ -1656,6 +1605,7 @@ mod tests {
                 target_pubkey_hex: author.clone(),
                 root_kind: 1,
             },
+            None,
         )
         .expect("NIP-10 reply signs");
         assert_eq!(nip10.kind(), NOTE_KIND);
@@ -1668,7 +1618,7 @@ mod tests {
             ]
         );
 
-        let nip22 = sign_reply(
+        let nip22 = sign_reply_with_pow(
             &key,
             1_700_000_002,
             "nice article",
@@ -1678,6 +1628,7 @@ mod tests {
                 target_pubkey_hex: author.clone(),
                 root_kind: 30023,
             },
+            None,
         )
         .expect("NIP-22 comment signs");
         assert_eq!(nip22.kind(), COMMENT_KIND);
@@ -1783,8 +1734,15 @@ mod tests {
             dimensions: Some((1920, 1080)),
             fallback_urls: vec![format!("https://mirror.example.com/{sha}.mp4")],
         };
-        let event = sign_note_with_imeta(&key, 1_700_000_000, "clip", std::slice::from_ref(&valid))
-            .expect("valid imeta signs");
+        let event = sign_note_with_imeta_quote_and_pow(
+            &key,
+            1_700_000_000,
+            "clip",
+            std::slice::from_ref(&valid),
+            None,
+            None,
+        )
+        .expect("valid imeta signs");
         assert_eq!(event.kind(), 1);
         assert_eq!(
             event.tags(),
@@ -1803,7 +1761,14 @@ mod tests {
         let mut bad_hash = valid;
         bad_hash.sha256 = "NOT_HEX".to_string();
         assert!(matches!(
-            sign_note_with_imeta(&key, 1_700_000_000, "clip", &[bad_hash]),
+            sign_note_with_imeta_quote_and_pow(
+                &key,
+                1_700_000_000,
+                "clip",
+                &[bad_hash],
+                None,
+                None,
+            ),
             Err(SignError::InvalidAttachment { .. })
         ));
     }
@@ -1816,12 +1781,13 @@ mod tests {
             author_pubkey_hex: "22".repeat(32),
             relay_hint: Some("wss://nos.lol".to_string()),
         };
-        let event = sign_note_with_imeta_and_quote(
+        let event = sign_note_with_imeta_quote_and_pow(
             &key,
             1_700_000_000,
             "Great point! nostr:note1...",
             &[],
             Some(&quote),
+            None,
         )
         .expect("valid quote signs");
         assert_eq!(event.kind(), NOTE_KIND);
@@ -1845,8 +1811,15 @@ mod tests {
             relay_hint: None,
         };
         assert!(
-            sign_note_with_imeta_and_quote(&key, 1_700_000_000, "hi", &[], Some(&bad_quote))
-                .is_err()
+            sign_note_with_imeta_quote_and_pow(
+                &key,
+                1_700_000_000,
+                "hi",
+                &[],
+                Some(&bad_quote),
+                None,
+            )
+            .is_err()
         );
     }
 
@@ -1891,25 +1864,35 @@ mod tests {
     #[test]
     fn sign_list_allows_only_nip51_mute_and_bookmark_kinds() {
         let key = SecretKey::from_bytes(&[10u8; 32]).expect("valid test key");
-        let ev = sign_list(
+        let ev = sign_list_with_preserved(
             &key,
             1_700_000_000,
             BOOKMARK_LIST_KIND,
             &["aa".repeat(32), "aa".repeat(32)],
             &[],
+            &[],
+            "",
         )
         .expect("bookmark list signs");
         assert_eq!(ev.kind(), BOOKMARK_LIST_KIND);
         assert_eq!(ev.tags(), &[vec!["e".to_string(), "aa".repeat(32)]]);
         Event::from_json(&ev.to_json()).expect("round-trip verifies");
 
-        let mute = sign_list(&key, 1_700_000_000, MUTE_LIST_KIND, &[], &["bb".repeat(32)])
-            .expect("mute list signs");
+        let mute = sign_list_with_preserved(
+            &key,
+            1_700_000_000,
+            MUTE_LIST_KIND,
+            &[],
+            &["bb".repeat(32)],
+            &[],
+            "",
+        )
+        .expect("mute list signs");
         assert_eq!(mute.kind(), MUTE_LIST_KIND);
         assert_eq!(mute.tags(), &[vec!["p".to_string(), "bb".repeat(32)]]);
 
         assert!(matches!(
-            sign_list(&key, 1_700_000_000, 10_001, &[], &[]),
+            sign_list_with_preserved(&key, 1_700_000_000, 10_001, &[], &[], &[], ""),
             Err(SignError::InvalidList { .. })
         ));
     }

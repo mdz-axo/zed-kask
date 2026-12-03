@@ -37,23 +37,17 @@ use hkask_bridge_ontology::pko::PkoConcept;
 pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
     match tool_name {
         // Document conversion and chunking are pipeline steps executing:
-        // converting a document to text, chunking it, caching it, and
-        // clearing the index each execute one step of the ingestion
-        // procedure.
-        "corpus_convert" | "corpus_chunk" | "corpus_cache" | "corpus_cache_work"
-        | "corpus_clear_index" => Some(STEP_EXECUTION),
+        // converting a document to text, chunking it, and clearing the
+        // index each execute one step of the ingestion procedure.
+        "corpus_convert" | "corpus_chunk" | "corpus_clear_index" => Some(STEP_EXECUTION),
         // OCR and complexity triage are steps too: forcing the OCR path
         // executes the recognition step; is_complex verifies whether the
         // triage step is needed.
         "corpus_ocr" | "corpus_is_complex" => Some(STEP_EXECUTION),
-        // Embedding, tagging, dedup, consolidation, and centroid
-        // computation modify or derive from stored chunks — each is one
-        // step of the corpus-building procedure executing.
-        "corpus_embed"
-        | "corpus_tag_chunks"
-        | "corpus_dedup_chunks"
-        | "corpus_consolidate_chunks"
-        | "corpus_centroid" => Some(STEP_EXECUTION),
+        // Embedding, tagging, and centroid computation modify or derive from
+        // stored chunks — each is one step of the corpus-building
+        // procedure executing.
+        "corpus_embed" | "corpus_tag_chunks" | "corpus_centroid" => Some(STEP_EXECUTION),
         // QA generation is a multi-step composition: building prompts,
         // generating, grounding, and ingesting are each one step of the
         // dataset-generation procedure.
@@ -91,14 +85,10 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         // datasets.
         "corpus_convert"
         | "corpus_chunk"
-        | "corpus_cache"
-        | "corpus_cache_work"
         | "corpus_clear_index"
         | "corpus_ocr"
         | "corpus_embed"
         | "corpus_tag_chunks"
-        | "corpus_dedup_chunks"
-        | "corpus_consolidate_chunks"
         | "corpus_centroid"
         | "corpus_build_prompts"
         | "corpus_generate_qa_batch"

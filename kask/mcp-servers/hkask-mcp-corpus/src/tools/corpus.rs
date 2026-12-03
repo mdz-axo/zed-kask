@@ -1,25 +1,14 @@
-//! Corpus pipeline tools — semantic chunk dedup and consolidation.
-//!
-//! These tools operate on tagged chunks JSONL (from the salience phase) and
-//! the SQLCipher memory DB (containing chunk embeddings). They are the
-//! "Phase 2c" and "Phase 2d" quality gates in the corpus pipeline.
-//!
-//! - `corpus_dedup_chunks`: Removes near-identical chunks (cosine > 0.85)
-//!   using stored embeddings. Keeps highest-salience survivor per cluster.
-//! - `corpus_consolidate_chunks`: Clusters semantically related chunks
-//!   (cosine > 0.75), uses the inference router to LLM-synthesize each
-//!   multi-chunk cluster into a single comprehensive passage, re-embeds
-//!   the consolidated text, and stores the new embedding in the DB.
+//! Corpus pipeline tools — prepared QA prompts, grounded QA ingest, and
+//! QA generation over classified tagged chunks.
 
 use crate::helpers::read_text_capped;
-use crate::services::consolidation::{ChunkConsolidationRequest, ConsolidationService};
 use crate::services::prompt_builder::{
     BuildPromptsRequest as ServiceBuildPromptsRequest, PromptBuilderService,
 };
 use crate::services::qa_grounding::{GroundQaRequest, QA_GROUNDING_PROTOCOL};
 use crate::{
-    Arc, CorpusServer, McpToolError, Parameters, default_owner, execute_tool, json, owner_webid,
-    tool, tool_router,
+    CorpusServer, McpToolError, Parameters, default_owner, execute_tool, json, owner_webid, tool,
+    tool_router,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -64,117 +53,8 @@ fn grounding_fields(
 // services/prompt_builder.rs) so the services don't depend on the private
 // submodule paths.
 
-fn dedup_chunks_sync(req: DedupChunksRequest) -> Result<serde_json::Value, McpToolError> {
-    cosine_threshold(req.threshold)?;
-    crate::helpers::check_output(&req.output)?;
-    let passphrase = crate::helpers::resolve_corpus_passphrase()?;
-    let db_path = crate::helpers::existing_db(&req.db_path)?;
-    let input = crate::services::cluster::load_clusters(
-        &req.tagged_jsonl,
-        &db_path,
-        &passphrase,
-        &req.prefix,
-    )?;
-    if input.dropped_malformed > 0 {
-        tracing::warn!(
-            dropped = input.dropped_malformed,
-            "tagged_jsonl contained malformed lines; deduplicating the parseable subset"
-        );
-    }
-    let threshold = req.threshold as f32;
-    let all_clusters = input.cluster_by_source(threshold, usize::MAX);
-    let chunks = input.chunks;
-
-    let mut keep_indices: Vec<usize> = all_clusters
-        .iter()
-        .map(|cluster| cluster[0]) // highest-salience survivor
-        .collect();
-    keep_indices.sort_unstable();
-    keep_indices.dedup();
-
-    let sources = chunks
-        .iter()
-        .map(|c| c.source.as_str())
-        .collect::<std::collections::HashSet<&str>>()
-        .len();
-
-    let result = json!({
-        "original": chunks.len(),
-        "deduped": keep_indices.len(),
-        "removed": chunks.len() - keep_indices.len(),
-        "clusters": all_clusters.len(),
-        "sources": sources,
-        "dropped_malformed_lines": input.dropped_malformed,
-        "reduction_pct": (1.0 - keep_indices.len() as f64 / chunks.len().max(1) as f64) * 100.0,
-    });
-
-    if req.dry_run {
-        return Ok(result);
-    }
-
-    let mut out = String::new();
-    for &idx in &keep_indices {
-        out.push_str(
-            &serde_json::to_string(&chunks[idx])
-                .map_err(|e| McpToolError::internal(format!("Serialize: {e}")))?,
-        );
-        out.push('\n');
-    }
-    crate::helpers::write_contained(&req.output, &out)?;
-
-    Ok(result)
-}
-
 #[tool_router(router = corpus_router, vis = "pub")]
 impl CorpusServer {
-    #[tool(
-        description = "Deduplicate chunks by semantic embedding similarity. Queries chunk embeddings from the memory DB, clusters within each source file by cosine similarity > threshold (default 0.85), and keeps the highest-salience chunk per cluster. Writes deduplicated tagged chunks JSONL."
-    )]
-    pub async fn corpus_dedup_chunks(
-        &self,
-        Parameters(req): Parameters<DedupChunksRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "corpus_dedup_chunks", async move {
-            tokio::task::spawn_blocking(move || dedup_chunks_sync(req))
-                .await
-                .map_err(|e| hkask_mcp_server::map_join_error(e, "corpus_dedup_chunks"))?
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Consolidate semantically related chunks via LLM synthesis. Clusters chunks within each source file by cosine similarity > threshold (default 0.75), then uses the inference router to synthesize each multi-chunk cluster into a single comprehensive passage. Re-embeds annotated synthesis while storing original synthesized passage_text and publishing it to warm retrieval; durable storage retains that text across restarts. Repeated DB/ref writes replace prior embeddings; original source entities remain. Clear/purge cancels overlapping in-flight publication with an error. Synthesis uses the configured default generation model (kask.models.default_model); a cluster whose synthesis call fails keeps its highest-salience member's text and is counted in synthesis_failures. Writes consolidated tagged chunks JSONL with provenance."
-    )]
-    pub async fn corpus_consolidate_chunks(
-        &self,
-        Parameters(req): Parameters<ConsolidateChunksRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "corpus_consolidate_chunks", async {
-            cosine_threshold(req.threshold)?;
-            crate::helpers::check_output(&req.output)?;
-            let passphrase = crate::helpers::resolve_corpus_passphrase()?;
-            let db_path = crate::helpers::existing_db(&req.db_path)?;
-            ConsolidationService::new(
-                Arc::clone(&self.inference_router),
-                Arc::clone(&self.index),
-                self.webid,
-            )
-            .consolidate(ChunkConsolidationRequest {
-                tagged_jsonl: req.tagged_jsonl,
-                output: req.output,
-                db_path,
-                passphrase,
-                prefix: req.prefix,
-                threshold: req.threshold,
-                concurrency: req.concurrency,
-                max_chunks_per_cluster: req.max_chunks_per_cluster,
-                dry_run: req.dry_run,
-            })
-            .await
-        })
-        .await
-    }
-
     // ── Build Prompts ──────────────────────────────────────────────────────
 
     #[tool(
@@ -589,86 +469,6 @@ impl CorpusServer {
 }
 
 // ── Build Prompts helpers ─────────────────────────────────────────────────
-
-// ── Corpus pipeline request structs ───────────────────────────────────────
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DedupChunksRequest {
-    /// Path to tagged chunks JSONL (from salience phase).
-    pub tagged_jsonl: String,
-    /// Output path for deduplicated tagged chunks JSONL.
-    pub output: String,
-    /// Path to the SQLCipher memory DB containing chunk embeddings.
-    pub db_path: String,
-    /// Entity-ref prefix for chunk embeddings in the DB (e.g. "corpus:researcher:").
-    #[serde(default = "default_corpus_prefix")]
-    pub prefix: String,
-    /// Cosine similarity threshold — chunks above this are near-duplicates.
-    #[serde(default = "default_dedup_threshold")]
-    pub threshold: f64,
-    /// If true, only report clustering stats without writing output.
-    #[serde(default)]
-    pub dry_run: bool,
-}
-
-fn default_corpus_prefix() -> String {
-    "corpus:researcher:".to_string()
-}
-
-/// A cosine-similarity threshold is a number in [0, 1]: below 0 every pair
-/// clusters, above 1 nothing does, and NaN makes every comparison false —
-/// each a silent no-op dressed as a result.
-fn cosine_threshold(threshold: f64) -> Result<(), McpToolError> {
-    if !(0.0..=1.0).contains(&threshold) {
-        return Err(McpToolError::invalid_argument(format!(
-            "threshold must be a cosine similarity in [0, 1]; got {threshold}"
-        )));
-    }
-    Ok(())
-}
-
-fn default_dedup_threshold() -> f64 {
-    0.85
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConsolidateChunksRequest {
-    /// Path to tagged chunks JSONL (from dedup or salience phase).
-    pub tagged_jsonl: String,
-    /// Output path for consolidated tagged chunks JSONL.
-    pub output: String,
-    /// Path to the SQLCipher memory DB.
-    pub db_path: String,
-    /// Entity-ref prefix for chunk embeddings.
-    #[serde(default = "default_corpus_prefix")]
-    pub prefix: String,
-    /// Cosine similarity threshold for clustering (0.75 = semantic overlap).
-    #[serde(default = "default_consolidate_threshold")]
-    pub threshold: f64,
-    /// Max concurrent LLM consolidation calls.
-    #[serde(default = "default_consolidate_concurrency")]
-    pub concurrency: usize,
-    /// Max chunks per consolidation cluster (limits LLM context).
-    #[serde(default = "default_max_chunks_per_cluster")]
-    pub max_chunks_per_cluster: usize,
-    /// If true, only report clustering stats without LLM calls.
-    #[serde(default)]
-    pub dry_run: bool,
-}
-
-fn default_consolidate_threshold() -> f64 {
-    0.75
-}
-
-fn default_consolidate_concurrency() -> usize {
-    crate::max_concurrency()
-}
-
-fn default_max_chunks_per_cluster() -> usize {
-    5
-}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

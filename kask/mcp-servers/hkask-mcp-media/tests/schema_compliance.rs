@@ -38,12 +38,11 @@ use hkask_mcp_media::types::{
     GalleryMoveToAlbumRequest, GalleryNameFaceRequest, GalleryOrganizeRequest,
     GalleryRefreshRequest, GalleryRemoveFromAlbumRequest, GallerySearchRequest,
     GalleryTimelineRequest, JobCancelRequest, JobListRequest, JobStatusRequest, JobSubmitRequest,
-    LayersGetRequest, LayersListRequest, LayersSemanticPassRequest, LayersShotPassRequest,
-    LayersStitchTracksRequest, LayersStoreRequest, ModelInfoRequest, ModelListRequest,
-    RecordAndTranscribeRequest, TranscribeAndStoreRequest, TranscribeBundleRequest,
-    VideoAddCaptionRequest, VideoClipRequest, VideoConcatRequest, VideoExtractFramesRequest,
-    VideoFetchRequest, VideoInfoRequest, VideoToGifRequest, VoiceEnrollRequest, VoiceListRequest,
-    VoicePruneRequest, VoiceRemoveRequest, YoutubeSearchRequest,
+    LayersStoreRequest, ModelInfoRequest, ModelListRequest, RecordAndTranscribeRequest,
+    TranscribeAndStoreRequest, TranscribeBundleRequest, VideoAddCaptionRequest, VideoClipRequest,
+    VideoConcatRequest, VideoExtractFramesRequest, VideoFetchRequest, VideoInfoRequest,
+    VideoToGifRequest, VoiceEnrollRequest, VoiceListRequest, VoicePruneRequest, VoiceRemoveRequest,
+    YoutubeSearchRequest,
 };
 use hkask_types::find_boolean_schema_positions;
 use schemars::schema_for;
@@ -55,8 +54,8 @@ fn live_router_schema_inventory_is_complete_and_clean() {
     let tools = hkask_mcp_media::MediaServer::combined_router().list_all();
     assert_eq!(
         tools.len(),
-        91,
-        "approved surface: 92 - 20 Reduct cloud tools + 5 media-layer tools + 1 section re-transcribe + 4 voice-profile tools + 1 voice identification + 1 audio pass + 1 layers search + 1 layers transcript + 1 layers edl compose + 1 layers export + 1 layers render edl + 1 track stitcher + 1 layers render redactions + 1 media image fetch"
+        81,
+        "approved surface after retiring 10 layers tools (2a): 91 - 10"
     );
     let actual = tools
         .iter()
@@ -311,17 +310,6 @@ schema_clean_test!(
 schema_clean_test!(educt_export_request_schema, EductExportRequest);
 schema_clean_test!(educt_locate_request_schema, EductLocateRequest);
 schema_clean_test!(layers_store_request_schema, LayersStoreRequest);
-schema_clean_test!(layers_list_request_schema, LayersListRequest);
-schema_clean_test!(layers_get_request_schema, LayersGetRequest);
-schema_clean_test!(layers_shot_pass_request_schema, LayersShotPassRequest);
-schema_clean_test!(
-    layers_semantic_pass_request_schema,
-    LayersSemanticPassRequest
-);
-schema_clean_test!(
-    layers_stitch_tracks_request_schema,
-    LayersStitchTracksRequest
-);
 schema_clean_test!(voice_enroll_request_schema, VoiceEnrollRequest);
 schema_clean_test!(voice_list_request_schema, VoiceListRequest);
 schema_clean_test!(voice_remove_request_schema, VoiceRemoveRequest);
@@ -607,16 +595,6 @@ deser_totality_test!(
 );
 deser_totality_test!(educt_locate_request_deser_totality, EductLocateRequest);
 deser_totality_test!(layers_store_request_deser_totality, LayersStoreRequest);
-deser_totality_test!(layers_list_request_deser_totality, LayersListRequest);
-deser_totality_test!(layers_get_request_deser_totality, LayersGetRequest);
-deser_totality_test!(
-    layers_shot_pass_request_deser_totality,
-    LayersShotPassRequest
-);
-deser_totality_test!(
-    layers_semantic_pass_request_deser_totality,
-    LayersSemanticPassRequest
-);
 deser_totality_test!(voice_enroll_request_deser_totality, VoiceEnrollRequest);
 deser_totality_test!(voice_list_request_deser_totality, VoiceListRequest);
 deser_totality_test!(voice_remove_request_deser_totality, VoiceRemoveRequest);

@@ -6,9 +6,6 @@ publish.workspace = true
 license.workspace = true
 description = "Production-shaped GPUI benchmarks for hKask media playback"
 
-[lib]
-path = "src/hkask_media_benchmarks.rs"
-doctest = false
 
 [lints]
 workspace = true

@@ -16,7 +16,7 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 
 
-**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5424-5490@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 25 surviving kask crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) and 11 MCP servers (250 tools) are listed in the architecture plan §2.2/§2.3.
+**Architecture anchor:** [`zed-host-architecture-plan.md`](../zed-host-architecture-plan.md) §2 (essentialist split). hKask is compiled in-process inside zed-kask. The standalone `hkask-api`, `hkask-cli`, `hkask-repl`, `hkask-identity`, `hkask-communication`, `hkask-acp`, and the `hkask-services-*` subcrates (`chat`, `onboarding`, `skill`, `wallet`) are **removed**. Their jobs move to zed-kask surfaces: zed's agent panel (chat), zed's first-launch (onboarding), upstream-Zed body injection via the project-aware `SkillTool` resolver → `render_skill_envelope` (skill execution — see `crates/agent/src/tools/skill_tool.rs:150,194-240`; resolver at `crates/agent/src/agent.rs:5424-5490@skill_body_resolver_for_project`, registered at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`), and the former gas-budget `hkask-services-wallet` was deleted (2026-08-30) — governed tool-call bounding lives in `hkask-regulation::CallCapManager` (while the separate D110 Cashu + Lightning NWC payment wallet lives in `hkask-wallet-core` + `hkask-mcp-wallet`). The 25 surviving kask crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) and 11 MCP servers (238 tools) are listed in the architecture plan §2.2/§2.3.
 
 **Related:** [`PRINCIPLES.md`](PRINCIPLES.md), [`magna-carta.md`](magna-carta.md), [`magnifica-humanitas.md`](magnifica-humanitas.md)
 
@@ -150,7 +150,7 @@ The corpus server provides tools for style corpus management, prose generation, 
 
 | Server | Tools | Domain | Status |
 |--------|-------|--------|--------|
-| `hkask-mcp-corpus` | Gather: `corpus_cache_work`; process: `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions`, `corpus_dedup_chunks`, `corpus_consolidate_chunks`; QA: `corpus_build_prompts`, `corpus_generate_qa_batch`, `corpus_ground_generated_qa`, `corpus_ingest_qa`, `corpus_purge_qa`; compose: `corpus_compose`, `corpus_rewrite`, `corpus_centroid`; manage: `corpus_cache`, `corpus_query`, `corpus_clear_index` | Corpus caching + processing + QA generation + style exemplar composition | ✅ Implemented: 24 tools, pinned by `tool_surface_is_exactly_24_registered_tools` at `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:334-339@tool_surface_tests` |
+| `hkask-mcp-corpus` | Process: `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions`; QA: `corpus_build_prompts`, `corpus_generate_qa_batch`, `corpus_ground_generated_qa`, `corpus_ingest_qa`, `corpus_purge_qa`; compose: `corpus_compose`, `corpus_rewrite`, `corpus_centroid`; manage: `corpus_query`, `corpus_clear_index` | Corpus processing + QA generation + style exemplar composition | ✅ Implemented: 20 tools, pinned by `tool_surface_is_exactly_20_registered_tools` at `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:334-339@tool_surface_tests` |
 
 ### 4.3 Style Exemplar Architecture
 
@@ -162,7 +162,7 @@ The style exemplar system models a **human exemplar** — a named individual who
 |--------------|--------|----------------|--------|
 | Public domain author | Static YAML (`works:` list pointing to Gutenberg URLs) | Named public-domain works | ✅ Implemented |
 | Mashup exemplar | Two-author centroid interpolation over source corpora | Registry-defined mashups | ✅ Implemented |
-| Academic / research author | Agent-gathered works cached via `corpus_cache_work` (`{slug}.origin.json` provenance sidecar) | OpenAlex, arXiv, Semantic Scholar, and extracted local works | ✅ Implemented (`kask/mcp-servers/hkask-mcp-corpus/src/tools/gather.rs:51-90`) |
+| Academic / research author | Agent-gathered works ingested via `corpus_convert` / `corpus_chunk` (origin sidecars) | OpenAlex, arXiv, Semantic Scholar, and extracted local works | ✅ Implemented |
 
 
 ---
@@ -441,7 +441,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 
 ---
 
-*MDS v0.45.0 — five categories. Re-anchored to the 25 surviving kask crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) loaded into the editor process and 11 governed MCP child binaries (250 tools). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
+*MDS v0.45.0 — five categories. Re-anchored to the 25 surviving kask crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) loaded into the editor process and 11 governed MCP child binaries (238 tools). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
 
 ---
 
@@ -480,7 +480,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-lisp` | Composition | Sandboxed Lisp interpreter (`hkask_lisp::eval_sandboxed_with_cancellation`) for deterministic compute steps invoked by skills via `lisp_eval` — bounded recursion, JSON-native, no I/O, no `eval`, no network. |
 | `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, metering, and dispatch (`McpRuntime::invoke`; the single-implementor `ToolPort` trait was removed 2026-11-24, `e25a006`). Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). |
-| 11 MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (250 registered tools). |
+| 11 MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (238 registered tools). |
 
 > **Deleted crates:** see git history.
 

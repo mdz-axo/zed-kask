@@ -39,20 +39,6 @@ pub enum ZapParseError {
     Bolt11DescriptionHashMismatch,
 }
 
-/// Parsed NIP-57 zap receipt (`kind: 9735`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ParsedZapReceipt {
-    pub receipt_event_id: String,
-    pub zap_provider_pubkey: String,
-    pub recipient_pubkey: String,
-    pub zapped_event_id: Option<String>,
-    pub bolt11: String,
-    pub preimage: Option<String>,
-    pub zap_request_sender: String,
-    pub zap_request_id: String,
-    pub zap_request_content: String,
-}
-
 /// Parsed NIP-61 nutzap (`kind: 9321`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParsedNutzap {
@@ -98,44 +84,6 @@ pub fn validate_nip61_p2pk_pubkey(raw: &str) -> Result<String, ZapParseError> {
         return Err(ZapParseError::InvalidNip61P2pkPubkey);
     }
     Ok(trimmed)
-}
-
-/// Parse and verify a NIP-57 `kind: 9735` zap receipt (verifying the embedded
-/// `kind: 9734` zap request's BIP-340 signature).
-pub fn parse_zap_receipt(event: &Event) -> Result<ParsedZapReceipt, ZapParseError> {
-    if event.kind() != ZAP_RECEIPT_KIND {
-        return Err(ZapParseError::WrongKind {
-            expected: ZAP_RECEIPT_KIND,
-            actual: event.kind(),
-        });
-    }
-    let bolt11 = first_tag_value(event, "bolt11")
-        .ok_or(ZapParseError::MissingTag("bolt11"))?
-        .to_string();
-    let description =
-        first_tag_value(event, "description").ok_or(ZapParseError::MissingTag("description"))?;
-    let recipient_pubkey = first_tag_value(event, "p")
-        .ok_or(ZapParseError::MissingTag("p"))?
-        .to_string();
-    let zapped_event_id = first_tag_value(event, "e").map(str::to_string);
-    let preimage = first_tag_value(event, "preimage").map(str::to_string);
-
-    let zap_req = Event::from_json(description).map_err(|_| ZapParseError::InvalidZapRequest)?;
-    if zap_req.kind() != ZAP_REQUEST_KIND {
-        return Err(ZapParseError::InvalidZapRequest);
-    }
-
-    Ok(ParsedZapReceipt {
-        receipt_event_id: hex::encode(event.id()),
-        zap_provider_pubkey: hex::encode(event.pubkey()),
-        recipient_pubkey,
-        zapped_event_id,
-        bolt11,
-        preimage,
-        zap_request_sender: hex::encode(zap_req.pubkey()),
-        zap_request_id: hex::encode(zap_req.id()),
-        zap_request_content: zap_req.content().to_string(),
-    })
 }
 
 /// Parse a NIP-61 `kind: 9321` nutzap event.
@@ -218,14 +166,6 @@ pub fn parse_nutzap_info_tags(
         mints,
         relays,
     })
-}
-
-/// Parse a NIP-61 `kind: 10019` nutzap preference list.
-///
-/// Surfaces mint URLs as untrusted data; callers MUST intersect with the
-/// operator's `kask.wallet.allowed_mints` before trusting any mint.
-pub fn parse_nutzap_info(event: &Event) -> Result<ParsedNutzapInfo, ZapParseError> {
-    parse_nutzap_info_tags(&hex::encode(event.pubkey()), event.kind(), event.tags())
 }
 
 /// Parse BOLT11 HRP amount in millisatoshis without `secp256k1`.

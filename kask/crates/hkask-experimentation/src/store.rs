@@ -1174,31 +1174,6 @@ impl ExperimentationStore {
 
     // ── Selection ──────────────────────────────────────────────────────
 
-    /// Record the selection verdict and resolve the experiment. Selected
-    /// verdicts name their winning variant; rejected verdicts record at
-    /// least one reason — both persist as fossils (§P8.7-Q4). The first
-    /// selection resolves the experiment; a further selection is an
-    /// `ExperimentResolved` conflict.
-    pub fn record_selection(
-        &self,
-        experiment_id: &str,
-        verdict: &str,
-        selected_variant_id: Option<&str>,
-        reject_reasons: &[String],
-        algedonic_reference: Option<&str>,
-        scientific_outcome: Option<&str>,
-    ) -> Result<(SelectionRecord, ExperimentRecord), ExperimentationError> {
-        self.record_selection_with_outcomes(
-            experiment_id,
-            verdict,
-            selected_variant_id,
-            reject_reasons,
-            algedonic_reference,
-            scientific_outcome,
-            &[],
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn record_selection_with_outcomes(
         &self,
@@ -1731,13 +1706,14 @@ mod tests {
         assert_eq!(fitness.runs, vec!["eval_harness run 42".to_string()]);
 
         let (selection, updated) = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_SELECTED,
                 Some(&challenger.id),
                 &[],
                 Some("algedonic 2026-09-30#1"),
                 None,
+                &[],
             )
             .expect("selection");
         assert_eq!(selection.verdict, VERDICT_SELECTED);
@@ -1759,13 +1735,14 @@ mod tests {
             .expect_err("resolved refuses variants");
         assert!(matches!(error, ExperimentationError::ExperimentResolved(_)));
         let error = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_REJECTED,
                 None,
                 &["late".into()],
                 None,
                 None,
+                &[],
             )
             .expect_err("resolved refuses re-selection");
         assert!(matches!(error, ExperimentationError::ExperimentResolved(_)));
@@ -1892,39 +1869,57 @@ mod tests {
         let experiment = propose(&store, "skill", None);
         variant(&store, &experiment.id, "challenger", None, None);
         let error = store
-            .record_selection(&experiment.id, VERDICT_SELECTED, None, &[], None, None)
+            .record_selection_with_outcomes(
+                &experiment.id,
+                VERDICT_SELECTED,
+                None,
+                &[],
+                None,
+                None,
+                &[],
+            )
             .expect_err("selected without a variant");
         assert!(matches!(
             error,
             ExperimentationError::SelectedWithoutVariant
         ));
         let error = store
-            .record_selection(&experiment.id, VERDICT_REJECTED, None, &[], None, None)
+            .record_selection_with_outcomes(
+                &experiment.id,
+                VERDICT_REJECTED,
+                None,
+                &[],
+                None,
+                None,
+                &[],
+            )
             .expect_err("rejected without reasons");
         assert!(matches!(
             error,
             ExperimentationError::RejectedWithoutReasons
         ));
         let error = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 "maybe",
                 None,
                 &["reason".into()],
                 None,
                 None,
+                &[],
             )
             .expect_err("unknown verdict");
         assert!(matches!(error, ExperimentationError::UnknownVerdict(_)));
         // A valid rejected selection still resolves the experiment.
         let (record, updated) = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_REJECTED,
                 None,
                 &["no variant beat the noise band".to_string()],
                 None,
                 None,
+                &[],
             )
             .expect("rejected selection");
         assert_eq!(record.verdict, VERDICT_REJECTED);
@@ -2226,13 +2221,14 @@ mod tests {
         );
 
         store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_SELECTED,
                 Some(&baseline.id),
                 &[],
                 Some("card 1"),
                 None,
+                &[],
             )
             .expect("selection");
         let snapshot = store.health_snapshot().expect("snapshot");
@@ -2532,13 +2528,14 @@ mod tests {
                 let experiment_id = experiment.id.clone();
                 let variant_id = variant.id.clone();
                 handles.push(scope.spawn(move || {
-                    store.record_selection(
+                    store.record_selection_with_outcomes(
                         &experiment_id,
                         VERDICT_SELECTED,
                         Some(&variant_id),
                         &[],
                         None,
                         None,
+                        &[],
                     )
                 }));
             }
@@ -3325,7 +3322,15 @@ mod tests {
                 Vec::new()
             };
             let (selection, resolved) = store
-                .record_selection(&experiment.id, outcome, None, &reasons, None, Some(outcome))
+                .record_selection_with_outcomes(
+                    &experiment.id,
+                    outcome,
+                    None,
+                    &reasons,
+                    None,
+                    Some(outcome),
+                    &[],
+                )
                 .expect("selection");
             assert_eq!(selection.scientific_outcome.as_deref(), Some(*outcome));
             assert_eq!(selection.verdict, *outcome);
@@ -3342,7 +3347,15 @@ mod tests {
         let experiment = propose_design(&store, &design_spec("fixed"));
         baseline_with_fitness(&store, &experiment.id, 0.6);
         let error = store
-            .record_selection(&experiment.id, "proved", None, &[], None, Some("proved"))
+            .record_selection_with_outcomes(
+                &experiment.id,
+                "proved",
+                None,
+                &[],
+                None,
+                Some("proved"),
+                &[],
+            )
             .expect_err("unknown outcome refused");
         assert!(matches!(
             error,
@@ -3350,13 +3363,14 @@ mod tests {
         ));
         // A legacy verdict token paired with a scientific outcome is refused.
         let error = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_REJECTED,
                 None,
                 &[],
                 None,
                 Some(SCIENTIFIC_OUTCOME_INCONCLUSIVE),
+                &[],
             )
             .expect_err("resolution conflict refused");
         assert!(matches!(
@@ -3378,13 +3392,14 @@ mod tests {
             .expect("legacy seal");
         assert_eq!(seal.baseline_pass_rate, Some(0.5));
         let (selection, updated) = store
-            .record_selection(
+            .record_selection_with_outcomes(
                 &experiment.id,
                 VERDICT_SELECTED,
                 Some(&baseline.id),
                 &[],
                 None,
                 None,
+                &[],
             )
             .expect("legacy selection");
         assert_eq!(selection.verdict, VERDICT_SELECTED);
@@ -3663,13 +3678,14 @@ mod tests {
                 .expect("final eval");
 
             let (selection, _) = store
-                .record_selection(
+                .record_selection_with_outcomes(
                     &experiment.id,
                     VERDICT_SELECTED,
                     Some(&challenger.id),
                     &[],
                     Some("algedonic-card-42"),
                     None,
+                    &[],
                 )
                 .expect("selection");
 

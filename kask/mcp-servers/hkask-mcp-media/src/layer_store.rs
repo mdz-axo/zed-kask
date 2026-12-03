@@ -180,8 +180,7 @@ pub struct MediaLayerSummary {
 }
 
 /// One stored item — the storage row form of `MediaLayerItem`, keyed to its
-/// layer and carrying its own stable id (the id `layers_export` passages and
-/// `layers_get` resolve).
+/// layer and carrying its own stable id.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoredMediaLayerItem {
     pub id: String,

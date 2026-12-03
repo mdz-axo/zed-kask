@@ -22,24 +22,6 @@ pub enum EvidenceKind {
     Soft(f64),
 }
 
-impl EvidenceKind {
-    /// Apply the evidence to a prior marginal, returning the posterior.
-    /// Hard evidence clamps; soft evidence applies the Bayesian update.
-    pub fn apply(self, prior: f64) -> f64 {
-        match self {
-            EvidenceKind::Hard(value) => value.clamp(0.0, 1.0),
-            EvidenceKind::Soft(likelihood_ratio) => {
-                let p = prior.clamp(0.0, 1.0);
-                if p <= 0.0 || p >= 1.0 {
-                    return p;
-                }
-                let lr = likelihood_ratio.max(0.0);
-                (p * lr / (p * lr + (1.0 - p))).clamp(0.0, 1.0)
-            }
-        }
-    }
-}
-
 /// The discriminator-tagged body of a ```` ```graph ```` block.
 ///
 /// `viz` selects the renderer; `"event_tree"` renders the MAIA event-tree DAG.

@@ -1,10 +1,10 @@
 //! The store family: store and recall media layers — the write path
 //! (layers_store validates before persisting; a failing layer is
 //! rejected with the named invariant and nothing is written) and the
-//! read paths (layers_list, layers_get, and layers_transcript — the
-//! visual transcript with read-time cross-stream corroboration).
-//! decode_item, sense_for_kind and transcript_stream are private to
-//! this family; the root keeps the shared map_layer_store_error.
+//! visual-transcript read path (layers_transcript with read-time
+//! cross-stream corroboration). decode_item, sense_for_kind and
+//! transcript_stream are private to this family; the root keeps the
+//! shared map_layer_store_error.
 
 use super::*;
 
@@ -45,8 +45,8 @@ type EventRow = (f64, f64, String, String, serde_json::Value);
 /// A malformed window is a caller error, never a nonsensical read: the
 /// overlap filter below would answer a reversed range with events
 /// straddling both boundaries instead of rejecting it — the same
-/// admission the bounded passes enforce (layers_semantic_pass,
-/// layers_audio_pass), ahead of any store read. A zero-width window
+/// admission the store enforces, ahead of any store read. A zero-width
+/// window
 /// (start == end) stays a legitimate instant read — point-in-time items
 /// intersect it. The stated limit bounds are enforced, not clamped: a
 /// limit of 0 returned one event and 4,000,000,000 returned 5000, each
@@ -89,14 +89,11 @@ fn no_layers_note(kind: Option<&crate::layer_store::MediaLayerKind>) -> String {
     match kind {
         Some(kind) => format!(
             "no layers of kind '{}' for this recording — try without a \
-             kind filter or run the appropriate pass (layers_shot_pass, \
-             layers_semantic_pass, layers_audio_pass) or author one \
-             (layers_store)",
+             kind filter or author one (layers_store)",
             kind.as_str()
         ),
-        None => "no stored layers for this recording — run a layer pass \
-                (layers_shot_pass, layers_semantic_pass, layers_audio_pass) \
-                or author one (layers_store)"
+        None => "no stored layers for this recording — author one \
+                (layers_store)"
             .to_string(),
     }
 }
@@ -356,61 +353,7 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "List stored media layers, newest first, optionally filtered by media_path and/or kind. Returns summaries with provenance and item counts; load full items with layers_get. limit defaults to 50, must be at least 1 and is capped at 500."
-    )]
-    pub async fn layers_list(
-        &self,
-        Parameters(request): Parameters<LayersListRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "layers_list", async {
-            if request.limit == Some(0) {
-                return Err(McpToolError::invalid_argument(
-                    "limit must be at least 1; a limit of 0 lists nothing",
-                ));
-            }
-            let driver = &**self.gallery_store.driver();
-            let filter = MediaLayerFilter {
-                media_path: request.media_path,
-                kind: request.kind,
-                limit: request.limit.unwrap_or(50).min(500) as usize,
-            };
-            let layers =
-                layer_store::list_layers(driver, &filter).map_err(map_layer_store_error)?;
-            Ok(serde_json::json!({
-                "layers": layers,
-                "count": layers.len(),
-            }))
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Load one stored media layer with its full items: stable item ids, source-PTS time ranges, searchable text, payload, and frame asset ids. Unknown layer ids fail as not_found naming the id."
-    )]
-    pub async fn layers_get(
-        &self,
-        Parameters(request): Parameters<LayersGetRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "layers_get", async {
-            let driver = &**self.gallery_store.driver();
-            let Some(record) =
-                layer_store::get_layer(driver, &request.layer_id).map_err(map_layer_store_error)?
-            else {
-                return Err(McpToolError::not_found(format!(
-                    "layer {} not found",
-                    request.layer_id
-                )));
-            };
-            Ok(serde_json::json!({
-                "layer": record,
-                "time_basis": "source_pts_seconds",
-            }))
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Read a recording's visual transcript: every stored layer item merged into one time-ordered event list across layer kinds — the media sibling of reading a word transcript. Events carry stable item ids (resolvable via layers_get), source-PTS second ranges, kind, layer label, searchable text, payload, frame asset ids and provenance (researcher layers record model \"user\" — the human/machine distinction), plus read-time cross-stream corroboration `evidence` — the sensory badges of every overlapping event in the returned page plus its own (the S1 refinement: a door slam \"heard\" via audio_event AND \"seen\" via object/semantic at overlapping PTS ranges shows both badges; single-stream hits show one). The corroboration derives only at read time — nothing is stored, and a human-confirmed corroboration can be authored as a researcher item if wanted. No stored layers is the named no_layers state naming the passes that create layers; nothing is silent. Optional kind filter, source-PTS window (events overlapping the window are returned), limit (default 200, 1..=1000) and resume cursor; a longer transcript returns next_from. Source media bytes are never modified."
+        description = "Read a recording's visual transcript: every stored layer item merged into one time-ordered event list across layer kinds — the media sibling of reading a word transcript. Events carry stable item ids, source-PTS second ranges, kind, layer label, searchable text, payload, frame asset ids and provenance (researcher layers record model \"user\" — the human/machine distinction), plus read-time cross-stream corroboration `evidence` — the sensory badges of every overlapping event in the returned page plus its own. The corroboration derives only at read time — nothing is stored, and a human-confirmed corroboration can be authored as a researcher item if wanted. No stored layers is the named no_layers state naming layers_store as the authoring path; nothing is silent. Optional kind filter, source-PTS window (events overlapping the window are returned), limit (default 200, 1..=1000) and resume cursor; a longer transcript returns next_from. Source media bytes are never modified."
     )]
     pub async fn layers_transcript(
         &self,

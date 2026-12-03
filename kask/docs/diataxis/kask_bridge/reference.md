@@ -173,7 +173,7 @@ env-var names — quoted strings and const references — inside each
 | `nostr-blossom` | 0 | 5 |
 | `wallet` | 0 | 9 |
 
-The media server's live router is pinned at 91 tools
+The media server's live router is pinned at 81 tools
 (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`).
 
 ## Child environment lifecycle

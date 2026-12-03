@@ -1062,9 +1062,9 @@ impl<'a> ConvertService<'a> {
                 .file_name()
                 .and_then(std::ffi::OsStr::to_str)
                 .ok_or_else(|| McpToolError::invalid_argument("Invalid source filename"))?;
-            // Origin provenance (task c1d65229): the source's sidecar (written
-            // by corpus_cache/corpus_cache_work when the caller declares an
-            // originating search provider) stamps every chunk row below.
+            // Origin provenance (task c1d65229): the source's sidecar (written at
+            // ingestion when the caller declares an originating search
+            // provider) stamps every chunk row below.
             // Fail closed when a sidecar is present and corrupted/unreadable.
             let origin_provider = read_origin_sidecar(source)?;
             let source_prefix = format!("{}:{}", entity_ref_prefix, source_component(file_name));
@@ -1243,9 +1243,8 @@ pub(crate) fn inspect_origin_sidecar(
     })
 }
 
-/// Read a chunk source's `{stem}.origin.json` provenance sidecar (written by
-/// `corpus_cache`/`corpus_cache_work` when the caller declares an originating
-/// search provider). A missing sidecar reads as `Ok(None)` — provenance
+/// Read a chunk source's `{stem}.origin.json` provenance sidecar (written
+/// at ingestion when the caller declares an originating search provider). A missing sidecar reads as `Ok(None)` — provenance
 /// unrecorded, never guessed. A malformed or unreadable sidecar fails closed
 /// as `Err` so Brave clause-xiii provenance can never silently degrade to `None`.
 pub(crate) fn read_origin_sidecar(

@@ -33,7 +33,6 @@ pub(crate) struct IndexedPassage {
 
 pub(crate) enum PublicationScope {
     Entities(Vec<String>),
-    Prefixes(Vec<String>),
 }
 
 impl PublicationScope {
@@ -42,9 +41,6 @@ impl PublicationScope {
             Self::Entities(references) => references
                 .iter()
                 .any(|reference| reference.starts_with(prefix)),
-            Self::Prefixes(prefixes) => prefixes
-                .iter()
-                .any(|watched| watched.starts_with(prefix) || prefix.starts_with(watched)),
         }
     }
 }
@@ -70,10 +66,6 @@ pub(crate) struct DurableWrite {
 impl DurableWrite {
     pub fn is_cancelled(&self) -> bool {
         self.publication.is_cancelled()
-    }
-
-    pub fn ensure_active(&self) -> Result<(), McpToolError> {
-        PassageIndex::check_publication(&self.publication)
     }
 
     pub fn embedding_models_for_refs(

@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 //! GPUI kanban widget for rendering ```` ```kanban ```` fenced blocks inline
 //! in agent markdown. Renders a horizontal column layout (Backlog, Ready, In
-//! Progress, Review, Done) from JSON data already in the chat stream — a
-//! passive renderer, no `ToolInvoker` fetches.
+//! Progress, Review, Done) from JSON data already in the chat stream. The
+//! rendering path is passive; the explicit move affordance dispatches through
+//! the governed `ToolInvoker`.
 //!
 //! Wired behind the D18 seam via [`hkask_viz_core::block_renderer`], which
 //! composes this renderer with the media and graph renderers. The agent (curator)
@@ -19,7 +20,7 @@
 #![warn(clippy::let_underscore_future)]
 
 pub mod block;
-pub mod move_controller;
+mod move_controller;
 pub mod view;
 
 pub use view::KanbanWidget;

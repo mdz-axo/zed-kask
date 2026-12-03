@@ -6,9 +6,6 @@ publish.workspace = true
 license.workspace = true
 description = "Production-shaped GPUI benchmarks for Scenarios panel CRUD and GraphWidget responsiveness"
 
-[lib]
-path = "src/hkask_scenarios_benchmarks.rs"
-doctest = false
 
 [lints]
 workspace = true

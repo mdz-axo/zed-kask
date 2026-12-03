@@ -40,7 +40,7 @@ mds_categories: [composition, trust, lifecycle]
 
 ---
 
-> **Current state (2026-12-01):** `kask/crates/` contains 25 crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) and `kask/mcp-servers/` contains 11 server packages (250 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
+> **Current state (2026-12-01):** `kask/crates/` contains 25 crates (`23 hkask-*` + `dme-harness` + `kask_bridge`) and `kask/mcp-servers/` contains 11 server packages (238 registered tools). The editor-side integration includes the Kanban, Media, Nostr, and Scenarios Steer panels plus inline viz widgets. [`DIVERGENCE.md`](../../../DIVERGENCE.md) is the authoritative Zed-side seam table; retired numbers are not active seams.
 
 ---
 
@@ -75,7 +75,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 
 ### 2.2 hKask keeps (unique: curator + sovereignty + tools) — compiled into zed-kask
 
-> **Status (re-verified 2026-12-01):** **25 kask crates** under `kask/crates/` (`23 hkask-*` + `dme-harness` + `kask_bridge`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **11 MCP server crates** under `kask/mcp-servers/` (250 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Eleven MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
+> **Status (re-verified 2026-12-01):** **25 kask crates** under `kask/crates/` (`23 hkask-*` + `dme-harness` + `kask_bridge`; the corpus settings reader resides in `kask/mcp-servers/hkask-mcp-corpus/src/settings.rs`) plus **11 MCP server crates** under `kask/mcp-servers/` (238 tools) and zed-side crates (`kanban_panel`, `media_panel`, `nostr_panel`, `scenarios_panel`, `hkask-steer`, `hkask-viz-core`, `hkask-*-widget`, `hkask-tool-invoker`, `hkask-panel-ui`). Eleven MCP servers remain on disk (`curator` may be unloaded via `kask.mcp.overrides`).
 
 | Crate | Why irreducible |
 | --- | --- |
@@ -95,11 +95,11 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-mcp` | Child-process lifecycle, MCP dispatch (`McpRuntime::invoke`), and metering (`kask/crates/hkask-mcp/src/runtime.rs`). |
 | `hkask-condenser` | In-process thread condensation via `kask_bridge::BridgeThreadCondenser`. |
 | `kask_bridge` | Single bidirectional adapter seam between Zed host crates and hKask port traits (D8). |
-| 11 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (250 tools). |
+| 11 MCP servers (on-disk set) | **The tools** — child processes over stdio (D3), governed by the in-process `McpRuntime` (238 tools). |
 
 ### 2.3 MCP load set (11 on disk)
 
-**11 servers on disk** (250 registered tools): `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:447@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
+**11 servers on disk** (238 registered tools): `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet`. The `BUILT_IN_MCP_SERVERS` constant in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` is authoritative; `builtin_mcp_server_ids()` (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:447@builtin_mcp_server_ids`) derives the ID list.[^anthropic-mcp]
 
 | On disk (11) |
 | --- |
@@ -323,7 +323,7 @@ zed-kask/
 ├── extensions/        # upstream
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 25 crates (23 hkask-* + dme-harness + kask_bridge)
-    ├── mcp-servers/   # the 11 on-disk servers (250 tools; curator may be unloaded via override)
+    ├── mcp-servers/   # the 11 on-disk servers (238 tools; curator may be unloaded via override)
     ├── registry/      # 57 prompt-template directories (228 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)

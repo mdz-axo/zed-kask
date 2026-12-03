@@ -298,9 +298,9 @@ pub(crate) fn read_text_capped(path: &str, label: &str) -> Result<String, McpToo
 
 /// Open a `MemoryStore` at the caller-supplied `db_path` with the corpus
 /// embedding dimension. Single enforcement point for the `MemoryStore::open`
-/// + `map_database_error` pattern duplicated across `corpus_dedup_chunks`,
-/// `corpus_ingest_qa`, `corpus_purge_qa`, `embed_batch_from_jsonl`, and the
-/// consolidation/prompt-builder/assertions services. Fail-closed before any
+/// + `map_database_error` pattern shared by `corpus_ingest_qa`,
+/// `corpus_purge_qa`, `embed_batch_from_jsonl`, and the
+/// prompt-builder/assertions services. Fail-closed before any
 /// SQLCipher open: an empty passphrase is `permission_denied` (it would
 /// silently create an unencrypted DB), never an open attempt. A passphrase
 /// mismatch surfaces as `permission_denied`; a corrupted DB is
@@ -331,8 +331,7 @@ pub(crate) fn open_existing_memory_store(
 
 /// Write `content` to a caller-supplied `output` path under containment.
 /// Single enforcement point for the corpus output writes of
-/// `corpus_dedup_chunks`, `corpus_ingest_qa`,
-/// `corpus_tag_chunks`, `ConsolidationService::consolidate`, and
+/// `corpus_ingest_qa`, `corpus_tag_chunks`, and
 /// `PromptBuilderService::build_prompts`. Delegates to the shared
 /// `hkask_mcp_server::server::write_contained` primitive: containment plus
 /// the `O_NOFOLLOW` final-component open, so a symlink planted between

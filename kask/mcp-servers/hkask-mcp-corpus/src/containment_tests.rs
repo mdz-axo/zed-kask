@@ -235,14 +235,6 @@ async fn an_escaping_path_argument_is_refused_and_leaves_nothing_outside() {
         ("corpus_purge_qa", json!({"db_path":beyond("new.db")})),
         ("corpus_purge_qa", json!({"db_path":beyond("existing.db")})),
         (
-            "corpus_dedup_chunks",
-            json!({"db_path":beyond("existing.db"),"tagged_jsonl":chunks,"output":within("d.jsonl")}),
-        ),
-        (
-            "corpus_consolidate_chunks",
-            json!({"db_path":beyond("existing.db"),"tagged_jsonl":chunks,"output":within("c.jsonl")}),
-        ),
-        (
             "corpus_embed",
             json!({"db_path":beyond("new.db"),"chunks_jsonl":chunks,"model":"offline"}),
         ),
@@ -319,14 +311,6 @@ async fn an_escaping_path_argument_is_refused_and_leaves_nothing_outside() {
         (
             "corpus_tag_chunks",
             json!({"chunks_jsonl":chunks,"output":beyond("tags.jsonl")}),
-        ),
-        (
-            "corpus_dedup_chunks",
-            json!({"db_path":within("x.db"),"tagged_jsonl":chunks,"output":beyond("d.jsonl")}),
-        ),
-        (
-            "corpus_consolidate_chunks",
-            json!({"db_path":within("x.db"),"tagged_jsonl":chunks,"output":beyond("c.jsonl")}),
         ),
         (
             "corpus_build_prompts",

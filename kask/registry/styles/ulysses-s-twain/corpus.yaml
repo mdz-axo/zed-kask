@@ -13,7 +13,7 @@
 # Twain contributes vernacular cadence and deadpan humor. The blended voice
 # reports large events with dry American wit.
 #
-# Processed by: kask embed-corpus
+# Processed by: the build-corpus-pipeline skill over this file's sources.
 # Storage: hKask sqlite-vec via EmbeddingStore
 # Pipeline: web_extract → chunk → embed_sentences → centroid → validate
 # All works are public domain (pre-1929).

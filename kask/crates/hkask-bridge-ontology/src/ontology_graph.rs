@@ -232,6 +232,7 @@ pub fn graph() -> &'static OntologyGraph {
 /// localization (`kask/docs/research/temporal-bitemporal-and-tbox-reference-models.md`
 /// §§5–6). This audit inspects only stated edges in [`OntologyGraph`]; it never
 /// adds inferred edges or alters traversal behavior.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GraphDefect {
@@ -253,6 +254,7 @@ pub enum GraphDefect {
 /// Run a deterministic static TBox self-consistency audit over stated edges in
 /// `graph`: checks `Relation::HasParent` acyclicity via iterative Tarjan SCC
 /// and `Relation::InverseOf` non-reflexivity and mutuality.
+#[cfg(test)]
 pub fn audit_graph_consistency(graph: &OntologyGraph) -> Vec<GraphDefect> {
     let mut defects = Vec::new();
 
@@ -337,6 +339,7 @@ pub fn audit_graph_consistency(graph: &OntologyGraph) -> Vec<GraphDefect> {
 
 /// Iterative Tarjan SCC over a sorted adjacency map (avoids call-stack overflow
 /// on deep taxonomies).
+#[cfg(test)]
 fn tarjan_sccs<'a>(adj: &BTreeMap<&'a str, Vec<&'a str>>) -> Vec<Vec<&'a str>> {
     let mut index_map: HashMap<&'a str, usize> = HashMap::new();
     let mut lowlink: HashMap<&'a str, usize> = HashMap::new();
@@ -401,6 +404,7 @@ fn tarjan_sccs<'a>(adj: &BTreeMap<&'a str, Vec<&'a str>>) -> Vec<Vec<&'a str>> {
 }
 
 /// Shortest directed cycle from `start` back to `start` restricted to `scc`.
+#[cfg(test)]
 fn shortest_cycle_in_scc<'a>(
     start: &'a str,
     scc: &HashSet<&'a str>,

@@ -75,7 +75,7 @@ pub(crate) const SHINGLE_JACCARD_THRESHOLD: f64 = 0.5;
 const SHINGLE_SIZE: usize = 4;
 
 /// Cosine-similarity threshold for the embedding tier (Commit 6):
-/// `corpus_dedup_chunks`'s threshold (cosine 0.85), pinned under unit test.
+/// the corpus dedup threshold (cosine 0.85), pinned under unit test.
 /// Parameter-gated — the deterministic shingle floor is always available.
 pub(crate) const SEMANTIC_COSINE_THRESHOLD: f64 = 0.85;
 
@@ -1147,7 +1147,7 @@ mod semantic_tier_tests {
 
     #[test]
     fn semantic_cosine_threshold_is_pinned() {
-        // corpus_dedup_chunks' threshold, pinned: parallel vectors cluster,
+        // the corpus dedup threshold, pinned: parallel vectors cluster,
         // orthogonal do not, and a zero-norm vector is an explicit 0.0 —
         // never a NaN from 0/0.
         assert!((SEMANTIC_COSINE_THRESHOLD - 0.85).abs() < 1e-9);

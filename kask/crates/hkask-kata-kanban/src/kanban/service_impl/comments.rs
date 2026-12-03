@@ -9,6 +9,7 @@ impl KanbanService {
     ) -> Result<Comment, KanbanError> {
         // Test-seam fault (see `fail_next_comments`): armed only by the
         // replay-protection integration suite.
+        #[cfg(feature = "test-fixture")]
         if self
             .comment_faults
             .load(std::sync::atomic::Ordering::SeqCst)

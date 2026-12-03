@@ -172,7 +172,7 @@ predicate is invented (P5.5: a new instance of an existing pattern consolidates 
 |---|---|---|---|
 | Curator h_mems (`hkask-memory`, ingest via `kask_bridge` `RealMemoryPort::ingest_turn` + curator tools) | `Visibility::Private` + provenance attribute recording private-inference origin; `owner_webid` (the existing field — V1 single-user, PI ruling) | Curator recall paths (`curator_federated_search`, `curator_semantic_search`, `curator_memory_recall`, the bridge's curator-scoped injector) exclude private-inference-marked rows from non-private recall contexts | No curator export path emits private-inference rows into a public path |
 | Corpus chunks + embeddings (`hkask-mcp-corpus`) | Intake-bound corpus privacy policy marks chunk/entity rows and their embeddings | `corpus_query` filters private-marked corpora out of non-private query contexts | `corpus_export_bundle` refuses private-marked corpora into public export paths |
-| Transcripts (`hkask-mcp-media`, educt) | Transcript record attribute set when the recording's thread was private | `educt_search_transcripts` / `layers_search` exclude private transcripts from non-private search contexts | `educt_export` (`corpus_text`) refuses private transcripts |
+| Transcripts (`hkask-mcp-media`, educt) | Transcript record attribute set when the recording's thread was private | `educt_search_transcripts` excludes private transcripts from non-private search contexts | `educt_export` (`corpus_text`) refuses private transcripts |
 | Goal records (`hkask-mcp-kata-kanban`) | Goal attribute carried on the service record | The `curator:goal:<id>` recall row and goal index exclude private goals from non-private recall | Goal history exports refuse private goals |
 | QA and export paths (`hkask-mcp-corpus`) | Dataset/export mark inherited from source corpus policy | QA retrieval filters private corpora | `corpus_ingest_qa` output and grounding bundles refuse private-marked corpora |
 
@@ -453,7 +453,7 @@ explicit ruling, not a silent assumption:
    thread-routing axis — no mark, no filter, recorded as a stated
    limit; a corpus-level privacy field (an intake-time mark on
    documents/bundles) is the future mechanism if you want it.
-2. **Media** (`educt_search_transcripts`, `layers_search`,
+2. **Media** (`educt_search_transcripts`,
    `educt_export`): transcripts derive from recordings — no routing
    axis exists at all. **Proposed v1 ruling:** same stated-limit
    record; an intake-time privacy field on recordings is the future

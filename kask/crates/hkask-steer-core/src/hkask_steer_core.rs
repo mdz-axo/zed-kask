@@ -153,14 +153,14 @@ mod tests {
         let prompt = "Use `kanban_task_move` and `kanban_task_list`. \
                       The `kata-kanban` server id is not a tool (no prefix match on \
                       the suffix rule applies to `kanban_` alone). \
-                      Also `media_layers_get` and plain text.";
+                      Also `media_layers_store` and plain text.";
         let names = advertised_tool_names(prompt, &["kanban_", "media_"]);
         assert_eq!(
             names,
             vec![
                 "kanban_task_move".to_string(),
                 "kanban_task_list".to_string(),
-                "media_layers_get".to_string(),
+                "media_layers_store".to_string(),
             ]
         );
     }

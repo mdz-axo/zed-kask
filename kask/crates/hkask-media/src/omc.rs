@@ -167,18 +167,8 @@ pub fn tool_to_omc(tool: &str) -> Option<OmcConcept> {
         | "educt_annotation_update"
         | "educt_annotation_delete"
         | "layers_store"
-        | "layers_list"
-        | "layers_get"
-        | "layers_shot_pass"
-        | "layers_semantic_pass"
-        | "layers_audio_pass"
-        | "layers_stitch_tracks"
-        | "layers_search"
         | "layers_transcript"
-        | "layers_edl_compose"
-        | "layers_render_edl"
-        | "layers_render_redactions"
-        | "layers_export" => Some(VERSION_INFO),
+        | "layers_render_redactions" => Some(VERSION_INFO),
         _ => None,
     }
 }

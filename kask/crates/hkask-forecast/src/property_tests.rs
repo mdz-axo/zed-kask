@@ -20,23 +20,6 @@ proptest! {
         prop_assert!((0.0..=1.0).contains(&score));
     }
 
-    /// Hypothesis: the multi-forecast score is the exact mean of the
-    /// per-forecast Brier scores, over matched nonempty generated vectors.
-    #[test]
-    fn brier_multi_mean_is_exact_over_generated_vectors(
-        cases in proptest::collection::vec((0.0..=1.0, any::<bool>()), 1..24),
-    ) {
-        let (probabilities, outcomes): (Vec<f64>, Vec<bool>) = cases.into_iter().unzip();
-        let multi =
-            brier_score_multi(&probabilities, &outcomes).expect("matched nonempty vectors score");
-        let expected = probabilities
-            .iter()
-            .zip(&outcomes)
-            .map(|(&p, &o)| brier_score(p, o))
-            .sum::<f64>()
-            / probabilities.len() as f64;
-        prop_assert!((multi - expected).abs() < 1e-12);
-    }
 
     /// Hypothesis: the Wilson interval always brackets the observed rate and
     /// stays inside [0,1]. Domain: 1 ≤ trials, hits ≤ trials (a hit count
@@ -113,67 +96,5 @@ proptest! {
         prop_assert!((aggregate - 0.5).abs() < 1e-12);
     }
 
-    /// Hypothesis: the isotonic fit is non-decreasing and its application is
-    /// monotone and bounded — calibrated probabilities never decrease as the
-    /// raw probability rises, over any generated calibration set.
-    #[test]
-    fn isotonic_apply_is_monotone_and_bounded(
-        pairs in proptest::collection::vec((0.0..=1.0, any::<bool>()), 2..16),
-        raw_x in 0.0..=1.0,
-        raw_y in 0.0..=1.0,
-    ) {
-        let fit = isotonic_fit(&pairs).expect("two or more pairs always fit");
-        for window in fit.windows(2) {
-            prop_assert!(
-                window[0].1 <= window[1].1 + 1e-12,
-                "fit values must be non-decreasing: {fit:?}"
-            );
-        }
-        let (x, y) = if raw_x <= raw_y {
-            (raw_x, raw_y)
-        } else {
-            (raw_y, raw_x)
-        };
-        let calibrated_x = isotonic_apply(&fit, x);
-        let calibrated_y = isotonic_apply(&fit, y);
-        prop_assert!(
-            calibrated_x <= calibrated_y + 1e-12,
-            "apply must be monotone: f({x}) = {calibrated_x} > f({y}) = {calibrated_y}"
-        );
-        prop_assert!((0.0..=1.0).contains(&calibrated_x));
-        prop_assert!((0.0..=1.0).contains(&calibrated_y));
-    }
 
-    /// Hypothesis: an empty fit is the identity — uncalibrated input passes
-    /// through unchanged for every generated probability.
-    #[test]
-    fn isotonic_apply_empty_fit_is_identity(p in 0.0..=1.0) {
-        prop_assert!((isotonic_apply(&[], p) - p).abs() < 1e-15);
-    }
-
-    /// Hypothesis: the calibration is constant within each knot interval —
-    /// two generated points in the same inter-knot region map to the same
-    /// calibrated value (the ledger's piecewise-constancy follow-up).
-    #[test]
-    fn isotonic_apply_is_constant_within_knot_intervals(
-        pairs in proptest::collection::vec((0.0f64..=1.0, any::<bool>()), 2..16),
-        a in 0.0f64..=1.0,
-    ) {
-        let fit = isotonic_fit(&pairs).expect("two or more pairs always fit");
-        let upper = fit
-            .iter()
-            .map(|(threshold, _)| *threshold)
-            .find(|threshold| a < *threshold)
-            .unwrap_or(1.0);
-        let b = (a + upper) / 2.0;
-        if b > a {
-            prop_assert_eq!(
-                isotonic_apply(&fit, a),
-                isotonic_apply(&fit, b),
-                "points {} and {} share a knot interval and must calibrate equal",
-                a,
-                b
-            );
-        }
-    }
 }

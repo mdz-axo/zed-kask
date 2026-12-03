@@ -168,14 +168,6 @@ pub struct UnsignedNip34Event {
     pub target_relays: Vec<String>,
 }
 
-/// Minimal raw Nostr event shape accepted by `parse_nip34_event`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Nip34RawEvent {
-    pub kind: u16,
-    pub content: String,
-    pub tags: Vec<Vec<String>>,
-}
-
 /// Parsed NIP-34 status value (`1630`–`1633`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nip34StatusKind {
@@ -183,57 +175,6 @@ pub enum Nip34StatusKind {
     Applied,
     Closed,
     Draft,
-}
-
-/// Parsed NIP-34 record returned by `parse_nip34_event`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Nip34Record {
-    RepoAnnouncement {
-        repo_id: String,
-        name: Option<String>,
-        description: Option<String>,
-        clone_urls: Vec<String>,
-        web_urls: Vec<String>,
-        relays: Vec<String>,
-        earliest_unique_commit: Option<String>,
-        maintainers: Vec<String>,
-    },
-    RepoState {
-        repo_id: String,
-        refs: Vec<(String, String)>,
-        head: Option<String>,
-    },
-    Patch {
-        repo_address: Option<String>,
-        commit_id: Option<String>,
-        content: String,
-    },
-    PullRequest {
-        repo_address: Option<String>,
-        subject: Option<String>,
-        tip_commit: Option<String>,
-        clone_urls: Vec<String>,
-        body: String,
-    },
-    PullRequestUpdate {
-        repo_address: Option<String>,
-        pr_event_id: Option<String>,
-        tip_commit: Option<String>,
-        clone_urls: Vec<String>,
-    },
-    Issue {
-        repo_address: Option<String>,
-        subject: Option<String>,
-        body: String,
-    },
-    Status {
-        status: Nip34StatusKind,
-        target_event_id: Option<String>,
-        note: String,
-    },
-    GraspList {
-        servers: Vec<String>,
-    },
 }
 
 /// 1. Parse a NIP-34 `nostr://` clone URL (`naddr`, `owner/id`, or `owner/relay-hint/id`).
@@ -270,11 +211,6 @@ pub fn build_contribution(
     cfg: &GitNostrConfig,
 ) -> Result<UnsignedNip34Event, GitNostrError> {
     nip34::build_contribution(spec, cfg)
-}
-
-/// 5. Parse a raw NIP-34 event into a typed domain record.
-pub fn parse_nip34_event(raw: &Nip34RawEvent) -> Result<Nip34Record, GitNostrError> {
-    nip34::parse_event(raw)
 }
 
 #[cfg(test)]
@@ -455,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn repo_state_and_contribution_round_trip_through_parser() {
+    fn repo_state_and_contribution_build_expected_events() {
         let cfg = sample_cfg();
         let state = build_repo_state(
             RepoStateInput {
@@ -468,20 +404,20 @@ mod tests {
             &cfg,
         )
         .expect("repo state builds");
-        let parsed = parse_nip34_event(&Nip34RawEvent {
-            kind: state.kind,
-            content: state.content,
-            tags: state.tags,
-        })
-        .expect("repo state parses");
-        assert_eq!(
-            parsed,
-            Nip34Record::RepoState {
-                repo_id: "zed-kask".to_string(),
-                refs: vec![("refs/heads/main".to_string(), SAMPLE_COMMIT.to_string())],
-                head: Some("ref: refs/heads/main".to_string()),
-            }
+        assert_eq!(state.kind, KIND_REPO_STATE);
+        assert!(
+            state
+                .tags
+                .contains(&vec!["d".to_string(), "zed-kask".to_string()])
         );
+        assert!(state.tags.contains(&vec![
+            "refs/heads/main".to_string(),
+            SAMPLE_COMMIT.to_string()
+        ]));
+        assert!(state.tags.contains(&vec![
+            "HEAD".to_string(),
+            "ref: refs/heads/main".to_string()
+        ]));
 
         let oversized_patch = build_contribution(
             ContributionInput {

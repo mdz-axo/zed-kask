@@ -65,7 +65,8 @@ pub struct KanbanService {
     /// suite: the next N `task_comment` calls fail instead of writing
     /// (`#[doc(hidden)]` arm below). Arc-shared across clones so a test can
     /// arm the fault on the service it keeps while the server holds a
-    /// clone. Zero in production — nothing reads it except `task_comment`.
+    /// clone. Compiled only with the `test-fixture` feature.
+    #[cfg(feature = "test-fixture")]
     pub comment_faults: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// One-shot scheduling boundary for deterministic mutation interleavings.
     #[cfg(test)]
@@ -98,6 +99,7 @@ impl KanbanService {
         Self {
             store,
             goal_clock: std::sync::Arc::new(chrono::Utc::now),
+            #[cfg(feature = "test-fixture")]
             comment_faults: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             before_task_write: Default::default(),
@@ -124,6 +126,7 @@ impl KanbanService {
     /// typed error instead of reaching the store. `#[doc(hidden)]` because
     /// this exists for `tests/idempotent_creates.rs`, not for downstream
     /// consumers — production callers never touch it.
+    #[cfg(feature = "test-fixture")]
     #[doc(hidden)]
     pub fn fail_next_comments(&self, fail_next: usize) {
         self.comment_faults

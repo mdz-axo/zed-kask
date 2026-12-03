@@ -570,9 +570,6 @@ pub struct KaskMediaSettings {
     /// `HKASK_MEDIA_SOUND_ANNOTATION_MODEL`) — audio-only; resolved per-call
     /// or from this setting, never via the shared pass-model env.
     pub sound_annotation_model: String,
-    /// Grounded-tagging model for the vision pass's grounded mode (env
-    /// `HKASK_MEDIA_TAGGING_MODEL`).
-    pub tagging_model: String,
     /// Additional operator-authorized local directories that `hkask-mcp-media`
     /// may read/organize in place (env `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS`,
     /// JSON array of path strings). Empty by default (fail-closed).
@@ -591,8 +588,6 @@ impl Default for KaskMediaSettings {
             vision_model: hkask_inference::model_constants::DEFAULT_MEDIA_VISION_MODEL.to_string(),
             sound_annotation_model:
                 hkask_inference::model_constants::DEFAULT_MEDIA_SOUND_ANNOTATION_MODEL.to_string(),
-            tagging_model: hkask_inference::model_constants::DEFAULT_MEDIA_TAGGING_MODEL
-                .to_string(),
             allowed_gallery_roots: Vec::new(),
         }
     }
@@ -1315,7 +1310,6 @@ impl From<KaskMediaSettingsContent> for KaskMediaSettings {
             sound_annotation_model: c
                 .sound_annotation_model
                 .unwrap_or(default.sound_annotation_model),
-            tagging_model: c.tagging_model.unwrap_or(default.tagging_model),
             allowed_gallery_roots: c
                 .allowed_gallery_roots
                 .unwrap_or(default.allowed_gallery_roots),
@@ -1453,11 +1447,6 @@ mod tests {
             "default sound_annotation_model must carry the settings-layer constant"
         );
         assert_eq!(
-            default.tagging_model,
-            hkask_inference::model_constants::DEFAULT_MEDIA_TAGGING_MODEL,
-            "default tagging_model must carry the settings-layer constant"
-        );
-        assert_eq!(
             default.cross_check_stt_models,
             hkask_inference::model_constants::DEFAULT_MEDIA_CROSS_CHECK_STT_MODELS
                 .iter()
@@ -1467,12 +1456,11 @@ mod tests {
         );
         let serialized = serde_json::to_value(default).expect("serialize research media settings");
         let fields = serialized.as_object().expect("media settings object");
-        assert_eq!(fields.len(), 6);
+        assert_eq!(fields.len(), 5);
         assert!(fields.contains_key("stt_model"));
         assert!(fields.contains_key("cross_check_stt_models"));
         assert!(fields.contains_key("vision_model"));
         assert!(fields.contains_key("sound_annotation_model"));
-        assert!(fields.contains_key("tagging_model"));
         assert!(fields.contains_key("allowed_gallery_roots"));
     }
 

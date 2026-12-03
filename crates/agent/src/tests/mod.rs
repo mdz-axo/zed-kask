@@ -14235,3 +14235,483 @@ mod elicitation_hold_barrier {
         );
     }
 }
+
+async fn setup_lsp_tool_project(
+    cx: &mut TestAppContext,
+    source: &str,
+    capabilities: Option<lsp::ServerCapabilities>,
+) -> (Entity<Project>, Option<lsp::FakeLanguageServer>) {
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(path!("/test"), json!({"src": {"main.rs": source}}))
+        .await;
+    let project = Project::test(fs, [path!("/test").as_ref()], cx).await;
+    project.read_with(cx, |project, _| {
+        project.languages().add(language::rust_lang())
+    });
+
+    let fake_server = if let Some(capabilities) = capabilities {
+        let mut fake_servers = project.read_with(cx, |project, _| {
+            project.languages().register_fake_lsp(
+                "Rust",
+                language::FakeLspAdapter {
+                    capabilities,
+                    ..Default::default()
+                },
+            )
+        });
+        let project_path = project
+            .read_with(cx, |project, cx| {
+                project.find_project_path("src/main.rs", cx)
+            })
+            .expect("src/main.rs should be in the project");
+        project
+            .update(cx, |project, cx| project.open_buffer(project_path, cx))
+            .await
+            .expect("buffer should open");
+        let fake_server = fake_servers.next().await.expect("fake server should start");
+        cx.run_until_parked();
+        Some(fake_server)
+    } else {
+        None
+    };
+
+    (project, fake_server)
+}
+
+fn find_references_input(symbol_name: &str, line: u32) -> crate::FindReferencesToolInput {
+    crate::FindReferencesToolInput {
+        symbol: Some(crate::SymbolLocator {
+            file_path: "src/main.rs".to_string(),
+            line,
+            symbol_name: symbol_name.to_string(),
+        }),
+        symbol_name: None,
+        file_path: None,
+        direction: crate::ReferencesDirection::References,
+    }
+}
+
+fn go_to_definition_input(symbol_name: &str, line: u32) -> crate::GoToDefinitionToolInput {
+    crate::GoToDefinitionToolInput {
+        symbol: Some(crate::SymbolLocator {
+            file_path: "src/main.rs".to_string(),
+            line,
+            symbol_name: symbol_name.to_string(),
+        }),
+        symbol_name: None,
+        file_path: None,
+    }
+}
+
+#[gpui::test]
+async fn test_find_references_true_empty_stays_clean(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    fake_server.set_request_handler::<lsp::request::References, _, _>(|_, _| async move {
+        Ok(Some(Vec::new()))
+    });
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(find_references_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(result, "No references found for 'main'.");
+}
+
+#[gpui::test]
+async fn test_find_references_unavailable_server_is_not_empty(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, _fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities::default()),
+    )
+    .await;
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(find_references_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("No language server"),
+        "expected an unavailable-server message, got: {result}"
+    );
+    assert_ne!(result, "No references found for 'main'.");
+}
+
+#[gpui::test]
+async fn test_go_to_definition_true_empty_stays_clean(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities {
+            definition_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    fake_server
+        .set_request_handler::<lsp::request::GotoDefinition, _, _>(|_, _| async move { Ok(None) });
+
+    let tool = Arc::new(crate::GoToDefinitionTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(go_to_definition_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(result, "No definition found for 'main'.");
+}
+
+#[gpui::test]
+async fn test_go_to_definition_unavailable_server_is_not_empty(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, _fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities::default()),
+    )
+    .await;
+
+    let tool = Arc::new(crate::GoToDefinitionTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(go_to_definition_input("main", 1)),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("No language server"),
+        "expected an unavailable-server message, got: {result}"
+    );
+    assert_ne!(result, "No definition found for 'main'.");
+}
+
+fn workspace_symbol(
+    name: &str,
+    uri: lsp::Uri,
+    line: u32,
+    character: u32,
+) -> lsp::SymbolInformation {
+    #[allow(deprecated)]
+    lsp::SymbolInformation {
+        name: name.to_string(),
+        kind: lsp::SymbolKind::FUNCTION,
+        tags: None,
+        deprecated: None,
+        location: lsp::Location {
+            uri,
+            range: lsp::Range::new(
+                lsp::Position::new(line, character),
+                lsp::Position::new(line, character + 4),
+            ),
+        },
+        container_name: None,
+    }
+}
+
+#[gpui::test]
+async fn test_find_references_name_only_resolves_symbol(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() { helper(); }\nfn helper() {}\n",
+        Some(lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            workspace_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    let uri = lsp::Uri::from_file_path(path!("/test/src/main.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::WorkspaceSymbolRequest, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(lsp::WorkspaceSymbolResponse::Flat(vec![
+                    workspace_symbol("helper", uri, 1, 4),
+                ])))
+            }
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::References, _, _>(move |_, _| {
+        let uri = uri.clone();
+        async move {
+            Ok(Some(vec![lsp::Location {
+                uri,
+                range: lsp::Range::new(lsp::Position::new(0, 12), lsp::Position::new(0, 18)),
+            }]))
+        }
+    });
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(crate::FindReferencesToolInput {
+                    symbol: None,
+                    symbol_name: Some("helper".to_string()),
+                    file_path: None,
+                    direction: crate::ReferencesDirection::References,
+                }),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("Found 1 references to `helper`"),
+        "expected name-only resolution to reach references, got: {result}"
+    );
+}
+
+#[gpui::test]
+async fn test_find_references_name_only_ambiguous_returns_candidates(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\nfn helper() {}\nfn helper() {}\n",
+        Some(lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            workspace_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    let uri = lsp::Uri::from_file_path(path!("/test/src/main.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::WorkspaceSymbolRequest, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(lsp::WorkspaceSymbolResponse::Flat(vec![
+                    workspace_symbol("helper", uri.clone(), 1, 4),
+                    workspace_symbol("helper", uri, 2, 4),
+                ])))
+            }
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::References, _, _>(|_, _| async move {
+        panic!("references must not be requested for an ambiguous name")
+    });
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(crate::FindReferencesToolInput {
+                    symbol: None,
+                    symbol_name: Some("helper".to_string()),
+                    file_path: None,
+                    direction: crate::ReferencesDirection::References,
+                }),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("Multiple symbols match 'helper'"),
+        "expected a candidate list, got: {result}"
+    );
+    assert!(result.contains("src/main.rs:1"));
+    assert!(result.contains("src/main.rs:2"));
+}
+
+#[gpui::test]
+async fn test_find_references_name_only_stale_range_is_rejected(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() {}\n",
+        Some(lsp::ServerCapabilities {
+            references_provider: Some(lsp::OneOf::Left(true)),
+            workspace_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    let uri = lsp::Uri::from_file_path(path!("/test/src/main.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::WorkspaceSymbolRequest, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(lsp::WorkspaceSymbolResponse::Flat(vec![
+                    workspace_symbol("ghost", uri, 9, 0),
+                ])))
+            }
+        }
+    });
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(crate::FindReferencesToolInput {
+                    symbol: None,
+                    symbol_name: Some("ghost".to_string()),
+                    file_path: None,
+                    direction: crate::ReferencesDirection::References,
+                }),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("no longer at"),
+        "expected stale-range rejection, got: {result}"
+    );
+}
+
+#[gpui::test]
+async fn test_find_references_incoming_calls_mode(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (project, fake_server) = setup_lsp_tool_project(
+        cx,
+        "fn main() { helper(); }\nfn helper() {}\n",
+        Some(lsp::ServerCapabilities {
+            call_hierarchy_provider: Some(lsp::CallHierarchyServerCapability::Simple(true)),
+            workspace_symbol_provider: Some(lsp::OneOf::Left(true)),
+            ..Default::default()
+        }),
+    )
+    .await;
+    let fake_server = fake_server.unwrap();
+    let uri = lsp::Uri::from_file_path(path!("/test/src/main.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::WorkspaceSymbolRequest, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(lsp::WorkspaceSymbolResponse::Flat(vec![
+                    workspace_symbol("main", uri, 0, 3),
+                ])))
+            }
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::CallHierarchyPrepare, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(vec![lsp::CallHierarchyItem {
+                    name: "main".to_string(),
+                    kind: lsp::SymbolKind::FUNCTION,
+                    tags: None,
+                    detail: Some("fn main()".to_string()),
+                    uri,
+                    range: lsp::Range::new(lsp::Position::new(0, 0), lsp::Position::new(0, 10)),
+                    selection_range: lsp::Range::new(
+                        lsp::Position::new(0, 3),
+                        lsp::Position::new(0, 7),
+                    ),
+                    data: None,
+                }]))
+            }
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::CallHierarchyIncomingCalls, _, _>({
+        let uri = uri.clone();
+        move |_, _| {
+            let uri = uri.clone();
+            async move {
+                Ok(Some(vec![lsp::CallHierarchyIncomingCall {
+                    from: lsp::CallHierarchyItem {
+                        name: "caller".to_string(),
+                        kind: lsp::SymbolKind::FUNCTION,
+                        tags: None,
+                        detail: Some("fn caller()".to_string()),
+                        uri,
+                        range: lsp::Range::new(lsp::Position::new(2, 0), lsp::Position::new(2, 10)),
+                        selection_range: lsp::Range::new(
+                            lsp::Position::new(2, 3),
+                            lsp::Position::new(2, 9),
+                        ),
+                        data: None,
+                    },
+                    from_ranges: Vec::new(),
+                }]))
+            }
+        }
+    });
+
+    let tool = Arc::new(crate::FindReferencesTool::new(project));
+    let (event_stream, _rx) = ToolCallEventStream::test();
+    let result = cx
+        .update(|cx| {
+            tool.run(
+                ToolInput::resolved(crate::FindReferencesToolInput {
+                    symbol: None,
+                    symbol_name: Some("main".to_string()),
+                    file_path: None,
+                    direction: crate::ReferencesDirection::IncomingCalls,
+                }),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        result.contains("Found 1 callers of `main`"),
+        "expected incoming call-hierarchy results, got: {result}"
+    );
+    assert!(result.contains("caller"));
+}

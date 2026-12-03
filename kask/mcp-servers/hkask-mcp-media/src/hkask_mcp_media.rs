@@ -96,7 +96,6 @@ pub mod models {
     pub const VISION_ENV: &str = "HKASK_MEDIA_VISION_MODEL";
     pub const PASS_ENV: &str = "HKASK_MEDIA_PASS_MODEL";
     pub const SOUND_ANNOTATION_ENV: &str = "HKASK_MEDIA_SOUND_ANNOTATION_MODEL";
-    pub const TAGGING_ENV: &str = "HKASK_MEDIA_TAGGING_MODEL";
 
     /// Resolve a configured media model from its env var — `None` when
     /// unset (the operator's no-hidden-models spec: no constant fallback;
@@ -130,16 +129,10 @@ pub mod models {
         configured(PASS_ENV)
     }
     /// The audio passes' role model (settings > kask > models) — audio-only;
-    /// `layers_audio_pass` resolves per-call → this setting → NotConfigured,
-    /// never via the shared pass-model env.
+    /// the speaker audio pass resolves per-call → this setting →
+    /// NotConfigured, never via the shared pass-model env.
     pub fn sound_annotation_model() -> Option<String> {
         configured(SOUND_ANNOTATION_ENV)
-    }
-    /// The grounded-tagging role model (settings > kask > models) — the
-    /// grounded vision pass resolves per-call → this setting → the vision
-    /// default.
-    pub fn tagging_model() -> Option<String> {
-        configured(TAGGING_ENV)
     }
 }
 
@@ -330,7 +323,6 @@ hkask_mcp_server::mcp_server!(
 pub mod layer_pass;
 pub mod layer_store;
 pub mod redaction;
-pub mod track_stitcher;
 pub mod transcript_export;
 pub mod transcript_pass;
 pub mod transcript_review;
@@ -566,9 +558,6 @@ impl MediaServer {
             + Self::models_router()
             + Self::jobs_router()
             + Self::educt_router()
-            + Self::layers_passes_router()
-            + Self::layers_search_router()
-            + Self::layers_export_router()
             + Self::layers_store_router()
             + Self::layers_edl_router()
             + Self::voice_router()

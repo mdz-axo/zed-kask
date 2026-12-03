@@ -35,7 +35,6 @@ pub(crate) fn render_models_page(
         .map(Into::into)
         .unwrap_or_default();
     let sound_annotation_model = media.sound_annotation_model;
-    let tagging_model = media.tagging_model;
     let media_code_defaults = kask_bridge::KaskMediaSettings::default();
     // The code defaults (what applies when a field is left empty) — rendered
     // from the `Default` impls so the help text can never drift from the
@@ -108,14 +107,6 @@ pub(crate) fn render_models_page(
         sound_annotation_model,
         "media",
         "sound_annotation_model",
-    );
-    let tagging_input = kask_string_input(
-        "kask-models-tagging",
-        "Tagging Model",
-        "Provider/model-id (clear to disable grounded tagging)",
-        tagging_model,
-        "media",
-        "tagging_model",
     );
 
     v_flex()
@@ -268,35 +259,16 @@ pub(crate) fn render_models_page(
                 .child(Label::new("Sound Annotation Model"))
                 .child(
                     Label::new(format!(
-                        "Provider-prefixed audio model for the audio-event pass \
-                         (layers_audio_pass) and the speaker pass's audio source. Leave \
-                         empty to use the kask default ({}); clearing it disables audio \
-                         passes with a visible configuration error.",
+                        "Provider-prefixed audio model for bounded audio-event analysis \
+                         and the speaker pass's audio source. Leave empty to use the \
+                         kask default ({}); clearing it disables audio passes with a \
+                         visible configuration error.",
                         media_code_defaults.sound_annotation_model
                     ))
                     .size(LabelSize::Small)
                     .color(Color::Muted),
                 )
                 .child(sound_annotation_input),
-        )
-        .child(Divider::horizontal())
-        .child(
-            v_flex()
-                .gap_1()
-                .child(Label::new("Tagging Model"))
-                .child(
-                    Label::new(format!(
-                        "Provider-prefixed vision model for the grounded tagging pass \
-                         (the grounded mode of layers_semantic_pass). Leave empty to \
-                         use the kask default ({}); an explicit per-call override wins. \
-                         Clearing it disables grounded tagging with a visible \
-                         configuration error.",
-                        media_code_defaults.tagging_model
-                    ))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-                )
-                .child(tagging_input),
         )
         .into_any_element()
 }
@@ -357,7 +329,7 @@ mod tests {
     fn media_role_model_controls_have_save_dispatch_arms() {
         let page = include_str!("models.rs");
         let dispatcher = include_str!("../kask_page.rs");
-        for field in ["sound_annotation_model", "tagging_model"] {
+        for field in ["sound_annotation_model"] {
             assert!(page.contains(&format!("\"media\",\n        \"{field}\",")));
             assert!(dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
             assert!(dispatcher.contains(&format!("kask.media.get_or_insert_default().{field} =")));

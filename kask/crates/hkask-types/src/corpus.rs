@@ -15,8 +15,8 @@ pub fn is_corpus_passage_ref(entity_ref: &str) -> bool {
 }
 
 /// The originating search provider for search-derived content, recorded at
-/// ingestion (`corpus_cache`/`corpus_cache_work` sidecars) and carried on
-/// chunk rows, tagged chunks, and QA h_mem values through the pipeline.
+/// ingestion (origin sidecars) and carried on chunk rows, tagged chunks,
+/// and QA h_mem values through the pipeline.
 /// Brave Search results carry `"brave"` — its API ToS clause xiii bans using
 /// Search Results to train AI models, so Brave-derived content is excluded
 /// from every QA/training-bound path (prompt building, ingestion, dataset
@@ -85,17 +85,6 @@ impl ExpertiseLevel {
             Self::Practitioner => "practitioner",
             Self::Analyst => "analyst",
             Self::Researcher => "researcher",
-        }
-    }
-
-    /// Numeric rank for consolidation: researcher > analyst > practitioner.
-    /// Used by `corpus_consolidate_chunks` to take the highest expertise level
-    /// across cluster members.
-    pub fn rank(&self) -> u8 {
-        match self {
-            Self::Practitioner => 1,
-            Self::Analyst => 2,
-            Self::Researcher => 3,
         }
     }
 

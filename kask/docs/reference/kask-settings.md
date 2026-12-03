@@ -408,16 +408,14 @@ in `Default` impls only, sourced from shared inference constants
 | `cross_check_stt_models` | `Vec<String>` | `["DeepInfra/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B", "DeepInfra/Qwen/Qwen3-ASR-1.7B"]` | `HKASK_MEDIA_CROSS_CHECK_STT_MODELS` (comma-joined) |
 | `vision_model` | `String` | `"OpenRouter/openai/gpt-4o-mini"` | `HKASK_MEDIA_VISION_MODEL` |
 | `sound_annotation_model` | `String` | `"OpenRouter/qwen/qwen3.8-omni-flash"` | `HKASK_MEDIA_SOUND_ANNOTATION_MODEL` |
-| `tagging_model` | `String` | `"openrouter/Qwen3 VL 8B Instruct"` | `HKASK_MEDIA_TAGGING_MODEL` |
 
 An explicitly empty value clears a default (the env var is not injected and
 the pipeline fails visibly). The former creative model settings (`tts_model`,
 `image_gen_model`, `video_model`) were removed with the creative ops — there
 are no settings fields and no hidden fallbacks for them. The sound-annotation
-model serves the audio passes only (per-call override → the setting →
-NotConfigured — audio-only models never route via the shared
-`HKASK_MEDIA_PASS_MODEL`); the tagging model serves the grounded tagging pass
-(per-call override → the setting → the vision default). The
+model serves the speaker pass's audio source only (per-call override → the
+setting → NotConfigured — audio-only models never route via the shared
+`HKASK_MEDIA_PASS_MODEL`). The
 `cross_check_stt_models` fleet (the bounded transcription cross-check's
 second-model leg, transcript-reel Phase 1b) is addressed per call via the
 `transcribe_bundle`/`transcribe_and_store` `model` override; the `stt_model`

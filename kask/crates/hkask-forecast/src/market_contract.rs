@@ -144,23 +144,6 @@ pub struct MarketRecord {
     pub ontology: OntologyBlock,
 }
 
-/// Normalize category/tag labels onto canonical calibration buckets.
-#[must_use]
-pub fn canonical_bucket(category: &str) -> String {
-    let normalized = category.trim().to_lowercase();
-    match normalized.as_str() {
-        "politics" | "elections" | "election" => "politics".to_string(),
-        "economics" | "economy" | "macro" | "finance" | "financials" => "economics".to_string(),
-        "sports" | "sport" => "sports".to_string(),
-        "crypto" | "cryptocurrency" => "crypto".to_string(),
-        "climate" | "weather" => "climate".to_string(),
-        "tech" | "technology" => "technology".to_string(),
-        "entertainment" | "culture" => "culture".to_string(),
-        "world" | "geopolitics" => "world".to_string(),
-        other => other.to_string(),
-    }
-}
-
 /// Liquidity/spread reliability tier (`arXiv:2607.08199`).
 #[must_use]
 pub fn reliability_tier(volume: f64, spread: Option<f64>) -> ReliabilityTier {
@@ -185,16 +168,6 @@ pub fn structural_flag(probability: f64, days_to_deadline: Option<f64>) -> Struc
         (true, false) => StructuralFlag::NearDeadline,
         (false, true) => StructuralFlag::NearCoinflip,
         (false, false) => StructuralFlag::None,
-    }
-}
-
-/// Qualitative instability label corresponding to a [`StructuralFlag`].
-#[must_use]
-pub fn interpretation_for(flag: StructuralFlag) -> Cow<'static, str> {
-    match flag {
-        StructuralFlag::None => Cow::Borrowed("low"),
-        StructuralFlag::NearCoinflip | StructuralFlag::NearDeadline => Cow::Borrowed("medium"),
-        StructuralFlag::NearDeadlineAndCoinflip => Cow::Borrowed("high"),
     }
 }
 

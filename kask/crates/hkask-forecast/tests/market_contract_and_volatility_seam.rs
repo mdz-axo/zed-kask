@@ -6,8 +6,8 @@ use std::borrow::Cow;
 
 use hkask_forecast::market_contract::{
     Calibration, MarketRecord, MarketStatus, OntologyBlock, ProbabilityMethod, ProcessAxis,
-    ReliabilityTier, Source, StateAxis, StructuralFlag, Volatility, VolumeGrain, canonical_bucket,
-    realized_variance, reliability_tier, structural_flag, token_overlap,
+    ReliabilityTier, Source, StateAxis, StructuralFlag, Volatility, VolumeGrain, realized_variance,
+    reliability_tier, structural_flag, token_overlap,
 };
 use hkask_forecast::volatility::{
     ActivityProxy, DrasConfig, VolatilityInputs, forecast as dras_forecast,
@@ -38,7 +38,7 @@ fn market_record_serde_wire_compatibility_and_reliability_covariates() {
         market_id: "KXFED-27DEC-H0".to_string(),
         question: "Will the Federal Reserve hold rates in December 2027?".to_string(),
         description: "FOMC target rate decision.".to_string(),
-        category: canonical_bucket("Economics"),
+        category: "economics".to_string(),
         series: "KXFEDDECISION".to_string(),
         deadline: "2027-12-15T19:00:00Z".to_string(),
         time_to_maturity: Some(0.25),

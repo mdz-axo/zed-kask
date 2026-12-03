@@ -415,8 +415,8 @@ fn prediction_markets_server_is_not_registered() {
 fn media_config_env_allowlist_matches_actual_reads() {
     let s = server_by_id("media");
     // Read sites: the media server's `models` module resolves STT_ENV,
-    // CROSS_CHECK_STT_ENV, VISION_ENV, SOUND_ANNOTATION_ENV, TAGGING_ENV
-    // and PASS_ENV (hkask-mcp-media/src/hkask_mcp_media.rs); HKASK_MEDIA_DB
+    // CROSS_CHECK_STT_ENV, VISION_ENV, SOUND_ANNOTATION_ENV and PASS_ENV
+    // (hkask-mcp-media/src/hkask_mcp_media.rs); HKASK_MEDIA_DB
     // resolves the gallery DB; HKASK_INFERENCE_SOCKET, HKASK_DATA_DIR,
     // HKASK_ARTIFACTS_DIR and HKASK_EMBEDDING_MODEL are read transitively
     // (IPC bridge, path resolution, embed_text).
@@ -431,7 +431,6 @@ fn media_config_env_allowlist_matches_actual_reads() {
             "HKASK_MEDIA_CROSS_CHECK_STT_MODELS",
             "HKASK_MEDIA_VISION_MODEL",
             "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
-            "HKASK_MEDIA_TAGGING_MODEL",
             "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
             "HKASK_MEDIA_PASS_MODEL",
             "HKASK_EMBEDDING_MODEL",
@@ -466,8 +465,7 @@ fn media_models_are_research_only_and_round_trip_to_child() {
         serde_json::from_value(serde_json::json!({
             "stt_model":"OpenRouter/research-stt",
             "vision_model":"OpenRouter/research-vision",
-            "sound_annotation_model":"OpenRouter/research-sound",
-            "tagging_model":"ollama/research-tagging"
+            "sound_annotation_model":"OpenRouter/research-sound"
         }))
         .expect("research media content");
     let mut settings = crate::KaskSettings::default();
@@ -479,7 +477,6 @@ fn media_models_are_research_only_and_round_trip_to_child() {
         "HKASK_MEDIA_CROSS_CHECK_STT_MODELS",
         "HKASK_MEDIA_VISION_MODEL",
         "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
-        "HKASK_MEDIA_TAGGING_MODEL",
     ] {
         assert_eq!(media_env.get(key), env.get(key));
         assert!(media_env.contains_key(key));
@@ -495,8 +492,7 @@ fn media_models_are_research_only_and_round_trip_to_child() {
             "stt_model": "",
             "cross_check_stt_models": [],
             "vision_model": "",
-            "sound_annotation_model": "",
-            "tagging_model": ""
+            "sound_annotation_model": ""
         }))
         .expect("explicitly cleared models");
     settings.media = cleared.into();
@@ -506,7 +502,6 @@ fn media_models_are_research_only_and_round_trip_to_child() {
         "HKASK_MEDIA_CROSS_CHECK_STT_MODELS",
         "HKASK_MEDIA_VISION_MODEL",
         "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
-        "HKASK_MEDIA_TAGGING_MODEL",
     ] {
         assert!(!cleared_env.contains_key(key));
     }
@@ -1437,7 +1432,6 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
                     "configured(SOUND_ANNOTATION_ENV)",
                     "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
                 ),
-                ("configured(TAGGING_ENV)", "HKASK_MEDIA_TAGGING_MODEL"),
             ] {
                 if prod_content.contains(const_ref) {
                     read_vars.insert(env_name.to_string());

@@ -1,10 +1,10 @@
-//! Storage and query tools — cache, passage query, similarity.
+//! Storage and query tools — passage query, similarity, and QA index management.
 use crate::index::{IndexedPassage, Retrieval, RetrievedPassage};
 use crate::{
     CorpusServer, LLMParameters, McpToolError, Parameters, execute_tool, json,
     render_docproc_template, tool, tool_router,
 };
-use hkask_mcp_server::server::{map_io_error, write_contained};
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -12,119 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[tool_router(router = storage_tools_router, vis = "pub")]
 impl CorpusServer {
-    #[tool(
-        description = "Cache processed document text for reference. Stores content keyed by label in the corpus cache directory (corpus-mcp/cache/ under the visible artifacts dir, ~/Documents/zk-data/). The label is sanitized to filename-safe characters; two labels whose sanitized forms collide are refused naming the file's recorded label, never silently overwritten."
-    )]
-    pub async fn corpus_cache(
-        &self,
-        Parameters(CacheRequest {
-            content,
-            label,
-            origin_provider,
-        }): Parameters<CacheRequest>,
-    ) -> Result<String, McpToolError> {
-        execute_tool(self, "corpus_cache", async {
-            if content.is_empty() {
-                return Err(McpToolError::invalid_argument("content must not be empty"));
-            }
-
-            if label.is_empty() {
-                return Err(McpToolError::invalid_argument("label must not be empty"));
-            }
-
-            // Canonical storage route. Cache directory lives at
-            // `{artifacts_dir}/corpus-mcp/cache/` (visible under
-            // ~/Documents/zk-data/).
-            let cache_dir = hkask_types::agent_paths::resolve_under_artifacts_dir(
-                &hkask_types::agent_paths::mcp_artifacts_subdir("corpus", "cache"),
-            );
-
-            if let Err(e) = std::fs::create_dir_all(&cache_dir) {
-                return Err(map_io_error(
-                    e,
-                    &format!("Failed to create cache directory '{}'", cache_dir.display()),
-                ));
-            }
-
-            // Sanitize label for filesystem
-            const MAX_SAFE_LABEL_BYTES: usize = 128;
-            let safe_label: String = label
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '-' || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            if safe_label.len() > MAX_SAFE_LABEL_BYTES {
-                return Err(McpToolError::invalid_argument(format!(
-                    "label '{label}' exceeds maximum sanitized filename length ({MAX_SAFE_LABEL_BYTES} bytes)"
-                )));
-            }
-            let cache_target = cache_dir.join(format!("{}.md", safe_label));
-            label_collision(&cache_dir, &safe_label, &label)?;
-            let cache_target_str = cache_target
-                .to_str()
-                .ok_or_else(|| McpToolError::invalid_argument("cache path is not valid UTF-8"))?;
-            crate::path_safety::contain_for_write(cache_target_str)?;
-            if let Ok(meta) = std::fs::symlink_metadata(&cache_target)
-                && meta.file_type().is_symlink()
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "Refusing symlink at cache destination '{}'",
-                    cache_target.display()
-                )));
-            }
-
-            // Provenance sidecar (task c1d65229, S041-F03): write and persist
-            // the sidecar BEFORE writing {safe_label}.md so a sidecar write
-            // failure can never leave unstamped Brave-derived content on disk.
-            let provider = origin_provider
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty());
-            let sidecar_path = cache_dir.join(format!("{safe_label}.origin.json"));
-            let prior_sidecar = std::fs::read(&sidecar_path).ok();
-            write_origin_sidecar(&cache_dir, &safe_label, &label, provider)?;
-            let cache_path = match write_contained(cache_target_str, content.as_bytes()) {
-                Ok(path) => path,
-                Err(err) => {
-                    match prior_sidecar {
-                        Some(prev) => {
-                            if let Some(sidecar_str) = sidecar_path.to_str() {
-                                let _ = write_contained(sidecar_str, &prev);
-                            }
-                        }
-                        None => {
-                            let _ = std::fs::remove_file(&sidecar_path);
-                        }
-                    }
-                    return Err(err);
-                }
-            };
-            let mut result = json!({
-                "label": label,
-                "path": cache_path.display().to_string(),
-                "size_bytes": content.len(),
-            });
-            if let Some(provider) = provider {
-                result[hkask_types::corpus::ORIGIN_PROVIDER_FIELD] = json!(provider);
-            }
-            // The sidecar ALWAYS exists now (dual-axis review T5) — the
-            // response says where it is, provider or not.
-            result["origin_sidecar"] = json!(
-                cache_dir
-                    .join(format!("{}.origin.json", safe_label))
-                    .display()
-                    .to_string()
-            );
-            Ok(result)
-        })
-        .await
-    }
-
     pub fn storage_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         // Replace the generated direct-call route, retaining its exact metadata
         // and direct method API. No second tool or transport layer is installed.
@@ -552,22 +439,6 @@ fn durable_retrieval(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CacheRequest {
-    /// Text content to cache.
-    pub content: String,
-    /// Label/key for the cached entry.
-    pub label: String,
-    /// Originating search provider for search-derived content (e.g. "brave").
-    /// Recorded in a `{stem}.origin.json` sidecar next to the cached file so
-    /// chunking can stamp it on chunk rows; Brave-derived content is excluded
-    /// from QA export paths that could otherwise become model-training material
-    /// outside this system (Brave API ToS clause xiii).
-    #[serde(default)]
-    pub origin_provider: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct QueryRequest {
     /// Natural language question to search for, OR a Lisp S-expression
     /// specifying query options.
@@ -797,121 +668,10 @@ impl RetrievedPassage {
     }
 }
 
-/// Write the provenance sidecar (task c1d65229, always-write per
-/// dual-axis review T5): the originating search provider travels with the
-/// cached file so `chunk_directory` can stamp it on chunk rows;
-/// Brave-derived content is then excluded from QA export paths that
-/// could otherwise become model-training material outside this system
-/// (Brave API ToS clause xiii). Fail closed — a lost sidecar breaks the
-/// downstream license exclusion. ALWAYS written, including with no
-/// provider: a re-cache with `origin_provider: None` overwrites any
-/// stale sidecar from a prior Brave-cached label instead of letting the
-/// old provider keep stamping the new content (provenance must be true —
-/// null is an explicit non-Brave provenance, not an inherited one).
-fn write_origin_sidecar(
-    cache_dir: &std::path::Path,
-    safe_label: &str,
-    label: &str,
-    provider: Option<&str>,
-) -> Result<(), McpToolError> {
-    let sidecar = cache_dir.join(format!("{safe_label}.origin.json"));
-    let sidecar_str = sidecar
-        .to_str()
-        .ok_or_else(|| McpToolError::invalid_argument("sidecar path is not valid UTF-8"))?;
-    let body = serde_json::to_vec(&json!({
-        "label": label,
-        "origin_provider": provider,
-    }))
-    .map_err(|e| McpToolError::internal(format!("Serialize origin sidecar: {e}")))?;
-    write_contained(sidecar_str, &body)?;
-    Ok(())
-}
-
-/// Two distinct labels must not share one sanitized cache file: the origin
-/// sidecar records the label that created the file, so a sanitization
-/// collision ("a b" and "a/b" both sanitize to "a_b") is detected and
-/// refused — never a silent overwrite of another label's content. A file
-/// with no readable sidecar (legacy, or written by another tool) never
-/// refuses; re-caching the SAME label stays an idempotent refresh.
-fn label_collision(
-    cache_dir: &std::path::Path,
-    safe_label: &str,
-    label: &str,
-) -> Result<(), McpToolError> {
-    let sidecar = cache_dir.join(format!("{safe_label}.origin.json"));
-    let Some(obj) = crate::helpers::read_origin_sidecar_object(&sidecar)? else {
-        return Ok(());
-    };
-    match obj.get("label") {
-        None | Some(serde_json::Value::Null) => Ok(()),
-        Some(serde_json::Value::String(recorded)) if recorded != label => {
-            Err(McpToolError::invalid_argument(format!(
-                "label '{label}' sanitizes to '{safe_label}', which already holds the different cached label '{recorded}'; choose a label whose sanitized form is new"
-            )))
-        }
-        Some(serde_json::Value::String(_)) => Ok(()),
-        Some(other) => Err(McpToolError::invalid_argument(format!(
-            "Malformed origin sidecar '{}': 'label' must be a string or null, got {other}",
-            sidecar.display()
-        ))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::index::IndexedPassage;
-
-    /// The sidecar write is ALWAYS performed, provider or not (dual-axis
-    /// review T5): a re-cache with no provider OVERWRITES a stale Brave
-    /// sidecar instead of letting the old provider keep stamping the new
-    /// content — provenance must be true.
-    #[test]
-    fn re_cache_without_a_provider_overwrites_a_stale_brave_sidecar() {
-        // write_contained validates against the allowed roots — the test
-        // fixture lives under the crate's target dir (an allowed root,
-        // gitignored).
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/t5-sidecar-probe");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        write_origin_sidecar(&dir, "label", "label", Some("brave")).expect("first write");
-        let first = std::fs::read_to_string(dir.join("label.origin.json")).expect("read");
-        assert!(first.contains("brave"));
-        write_origin_sidecar(&dir, "label", "label", None).expect("rewrite");
-        let second = std::fs::read_to_string(dir.join("label.origin.json")).expect("reread");
-        assert!(
-            second.contains("\"origin_provider\":null"),
-            "the stale Brave provenance is overwritten, not inherited: {second}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A sanitization collision is refused, never a silent overwrite: the
-    /// sidecar records the creating label, so a second label sharing the
-    /// sanitized form fails naming the file's true owner; re-caching the
-    /// same label stays an idempotent refresh.
-    #[test]
-    fn sanitization_collisions_are_refused_not_overwritten() {
-        let dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/label-collision-probe");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        write_origin_sidecar(&dir, "a_b", "a b", None).expect("sidecar for 'a b'");
-        let error =
-            label_collision(&dir, "a_b", "a_b").expect_err("the colliding label is refused");
-        assert!(
-            error.to_string().contains("'a b'"),
-            "names the recorded label: {error}"
-        );
-        label_collision(&dir, "a_b", "a b")
-            .expect("re-caching the same label is an idempotent refresh");
-        std::fs::write(dir.join("a_b.origin.json"), b"{corrupted").expect("corrupt sidecar");
-        assert!(
-            label_collision(&dir, "a_b", "a/b").is_err(),
-            "S041-F03: corrupted origin sidecar must fail closed, never silently overwrite"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     fn make_passage(text: &str, embedding: Vec<f32>) -> IndexedPassage {
         IndexedPassage {

@@ -1,7 +1,7 @@
 # hkask-mcp-corpus
 
 Corpus processing, retrieval, evidence-carrying QA and style composition over
-MCP. The server has **24 registered tools**; parameters extend existing tools,
+MCP. The server has **20 registered tools**; parameters extend existing tools,
 not the tool count. The live router and exact-surface pin are in
 `src/hkask_mcp_corpus.rs:333-339@tool_surface_tests`.
 
@@ -53,15 +53,14 @@ These are explicit record roles, not failed semantic writes. Making these record
 individually searchable would change the retrieval contract and requires a
 separate requirement; it is not an implicit effect of sharing `MemoryStore`.
 
-## Tools (24)
+## Tools (20)
 
 | Group | Registered tools |
 |---|---|
-| Gather (1) | `corpus_cache_work` |
-| Process (12) | `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions`, `corpus_dedup_chunks`, `corpus_consolidate_chunks` |
+| Process (10) | `corpus_convert`, `corpus_ocr`, `corpus_is_complex`, `corpus_chunk`, `corpus_build_chunk_representations`, `corpus_embedding_inventory`, `corpus_export_bundle`, `corpus_tag_chunks`, `corpus_embed`, `corpus_extract_assertions` |
 | QA output (4) | `corpus_build_prompts`, `corpus_generate_qa_batch`, `corpus_ground_generated_qa`, `corpus_ingest_qa` |
 | Compose (3) | `corpus_compose`, `corpus_rewrite`, `corpus_centroid` |
-| Manage (4) | `corpus_cache`, `corpus_query`, `corpus_clear_index`, `corpus_purge_qa` |
+| Manage (3) | `corpus_query`, `corpus_clear_index`, `corpus_purge_qa` |
 
 ## Template deployment
 
@@ -177,8 +176,8 @@ Every on-disk `TaggedChunk` requires a `classification: ClassificationOutcome`:
 
 The other outcomes are `{"status":"failed","reason":"actual failure"}` and
 `{"status":"unverified"}`. Missing classification or protocol is a schema error;
-pre-canonical classifier records are not upgraded. Synthesized consolidation text
-is unverified until classified itself (`hkask-types/src/corpus.rs`).
+pre-canonical classifier records are not upgraded. Synthesized text is
+unverified until classified itself (`hkask-types/src/corpus.rs`).
 
 `corpus_tag_chunks` defaults to **10 chunks per inference call**. Canonical
 `entity_ref` values remain server-owned and are not sent to the model. Each
@@ -208,8 +207,7 @@ readers reject mismatched derived fields or the wrong protocol. Graph salience
 and QA concept context use preserved descriptive candidates, because exact
 published resolution may honestly collapse many terms to the common core; they
 do not treat candidates as namespace/URI authority. Tagging includes `how`
-and stores measured signals in `ontology.method_signals`; consolidation recomputes
-signals from synthesized text but remains unverified.
+and stores measured signals in `ontology.method_signals`.
 
 ## Complete-source prompt context
 
@@ -403,7 +401,7 @@ A dedicated non-thinking QA generator is mandatory: explicit `model` overrides
 Settings → Kask → Models → QA Generation Model (`kask.models.qa_generation_model`,
 injected as `HKASK_QA_GENERATION_MODEL`). The setting defaults empty. Missing or
 malformed configuration fails before output creation/inference; unresolved
-models fail at the bridge/provider. No chat, classifier, consolidation-model or
+models fail at the bridge/provider. No chat, classifier, or
 training-base substitution. QA generation disables reasoning and has one
 synchronous transport. The QA model is not approval of a training base.
 
@@ -642,7 +640,7 @@ literal and case-sensitive: `%`, `_` and backslash do not widen the selection.
 | `HKASK_MAX_CONCURRENCY` | Shared default concurrency ceiling (96); tools accept narrower bounds |
 | `HKASK_DB_PASSPHRASE` | Authorized shared SQLCipher credential; no doc-supplied password |
 | `HKASK_TEMPLATE_ROOT` | Root for docproc templates |
-| `HKASK_QA_MODEL` | Retired: read by no tool; consolidation reads `HKASK_DEFAULT_MODEL`, and it was never a QA-generation alias |
+| `HKASK_QA_MODEL` | Retired: read by no tool; it was never a QA-generation alias |
 | `HKASK_DEFAULT_MODEL` | General generation, including composition; not QA fallback |
 
 

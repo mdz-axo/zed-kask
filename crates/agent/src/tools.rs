@@ -115,6 +115,29 @@ where
     })
 }
 
+/// Message for an LSP lookup that could not run because no eligible language
+/// server was available. A running server that lacks the capability is
+/// distinguished from no running server at all; the latter may still be
+/// starting. This is deliberately not the same text as a genuine empty
+/// result, so the model does not read a missing backend as absence.
+pub(crate) fn lsp_unavailable_message(
+    symbol_name: &str,
+    capability: &str,
+    any_server_running: bool,
+) -> String {
+    if any_server_running {
+        format!(
+            "No language server for '{symbol_name}' supports {capability}. \
+             Use grep or read_file to locate it."
+        )
+    } else {
+        format!(
+            "No language server is running for '{symbol_name}' (it may still be starting). \
+             Use grep or read_file to locate it."
+        )
+    }
+}
+
 /// Convert a pre-JSON-text native map on a saved-input copy only. Current
 /// strings, omitted fields and invalid shapes still use the strict decoder;
 /// nested JSON-looking strings must not be interpreted a second time.

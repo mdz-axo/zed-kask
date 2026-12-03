@@ -310,10 +310,8 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // Media role models (settings > kask > models) — the audio pass
             // resolves per-call → HKASK_MEDIA_SOUND_ANNOTATION_MODEL →
             // NotConfigured (audio-only models never route via the shared
-            // pass-model env); the grounded tagging pass resolves per-call →
-            // HKASK_MEDIA_TAGGING_MODEL → the vision default.
+            // pass-model env).
             "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
-            "HKASK_MEDIA_TAGGING_MODEL",
             // Additional operator-authorized read-only gallery/media roots
             // (kask.media.allowed_gallery_roots, JSON array of paths; empty by
             // default — SEC-01 Option B).

@@ -30,5 +30,9 @@ anyhow.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 tempfile.workspace = true
 
+[features]
+# Test-only fault injection for the MCP server's replay-protection suite.
+test-fixture = []
+
 [lints]
 workspace = true

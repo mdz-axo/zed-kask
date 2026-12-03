@@ -2028,7 +2028,6 @@ pub struct KaskMediaSettingsContent {
     pub cross_check_stt_models: Option<Vec<String>>,
     pub vision_model: Option<String>,
     pub sound_annotation_model: Option<String>,
-    pub tagging_model: Option<String>,
     /// Additional operator-authorized local directories that `hkask-mcp-media`
     /// may read/organize in place (read-only; destructive deletes remain
     /// confined to the project root and `~/Documents/zk-data/media-mcp/`).

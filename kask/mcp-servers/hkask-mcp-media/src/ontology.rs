@@ -34,8 +34,6 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "educt_export"
         | "educt_annotation_list"
         | "educt_search_transcripts"
-        | "layers_list"
-        | "layers_get"
         | "voice_list" => Some(REPORT),
         "image_create_collage"
         | "video_clip"
@@ -90,16 +88,8 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "video_fetch"
         | "media_fetch_image"
         | "layers_store"
-        | "layers_shot_pass"
-        | "layers_semantic_pass"
-        | "layers_audio_pass"
-        | "layers_stitch_tracks"
-        | "layers_search"
         | "layers_transcript"
-        | "layers_edl_compose"
-        | "layers_render_edl"
-        | "layers_render_redactions"
-        | "layers_export" => Some(DATASET),
+        | "layers_render_redactions" => Some(DATASET),
         _ => None,
     }
 }

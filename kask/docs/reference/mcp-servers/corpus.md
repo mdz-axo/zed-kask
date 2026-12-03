@@ -32,8 +32,7 @@ operator data has been rebuilt, ingested or used for training.
 
 | Group | Tool | Purpose |
 |---|---|---|
-| Gather (1) | `corpus_cache_work` | Cache extracted work text by slug for reuse |
-| Process (12) | `corpus_convert` | Extract document/directory text; quality-gated directory resume and explicit OCR staging |
+| Process (10) | `corpus_convert` | Extract document/directory text; quality-gated directory resume and explicit OCR staging |
 | | `corpus_ocr` | Process PDF/image pages with the configured image-capable OCR model and verification report |
 | | `corpus_is_complex` | Cheap PDF triage; optional compact summary |
 | | `corpus_chunk` | Shared bounded word windows with real overlap; directory single-tier or file/text multi-tier |
@@ -43,8 +42,6 @@ operator data has been rebuilt, ingested or used for training.
 | | `corpus_tag_chunks` | Identity-correlated ontology classification with explicit terminal outcomes |
 | | `corpus_embed` | Persist all selected embeddings, original passage text and source metadata |
 | | `corpus_extract_assertions` | Extract assertions from chunk text; optional tags guide predicates; rows with an empty `entity_ref` or `text` are skipped and counted in `skipped_invalid_rows` |
-| | `corpus_dedup_chunks` | Source-local similarity clustering; retain highest-salience representatives |
-| | `corpus_consolidate_chunks` | Synthesize source-local clusters, re-embed text, preserve derivation; the registry template consolidate-chunks is required — a missing template refuses the run naming HKASK_TEMPLATE_ROOT (no inline prompt fallback); synthesized tags are unverified; merged rows carry the license-conservative origin (any Brave member ⇒ brave) |
 | QA output (4) | `corpus_build_prompts` | Classified primary rows plus complete-source DB context → prepared QA records |
 | | `corpus_generate_qa_batch` | Execute prepared messages unchanged with owned output and reconciled outcomes |
 | | `corpus_ground_generated_qa` | Deterministic zero-inference `corpus-qa-grounding-v1` bundle: byte-span claim records over canonical chunks plus server-recomputed ontology resolutions; records facts only, authorizes nothing |
@@ -52,8 +49,7 @@ operator data has been rebuilt, ingested or used for training.
 | Compose (3) | `corpus_compose` | Retrieve exemplars, generate prose, optionally measure centroid distance |
 | | `corpus_rewrite` | Rewrite using a quality dimension and that dimension's centroid |
 | | `corpus_centroid` | Average eligible existing embeddings selected by prefix or explicit refs |
-| Manage (4) | `corpus_cache` | Cache text in `corpus-mcp/cache/` under the visible artifacts directory |
-| | `corpus_query` | Retrieve passages; optional answer generation from the registry rag-answer template — a missing template refuses the answer leg naming it (no inline prompt fallback) |
+| Manage (3) | `corpus_query` | Retrieve passages; optional answer generation from the registry rag-answer template — a missing template refuses the answer leg naming it (no inline prompt fallback) |
 | | `corpus_clear_index` | Clear warm passages and cancel pending publications; no DB deletion |
 | | `corpus_purge_qa` | Explicitly purge a verified DB/entity prefix and invalidate overlapping warm data; an empty prefix is refused — it would match every entity (clear everything by deleting the DB file) |
 
@@ -101,8 +97,7 @@ Schema sources: `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:1034-11
 | `corpus_centroid` | `author`, `db_path`; optional contained `refs_file`, quality `dimension` |
 | `corpus_compose` | `prompt`, `author`, `db_path`, optional `config_path`, `no_validate=false` |
 | `corpus_rewrite` | `content`, `author`, `db_path`, `dimension=composite`, optional `config_path` |
-| `corpus_cache` | `content`, `label`; optional `origin_provider` — the originating search provider for search-derived content (e.g. "brave"), agent-declared at cache time and recorded in a `{stem}.origin.json` sidecar next to the cached file (a sidecar write failure fails the cache — fail-closed). Unrecorded means no provenance, not Brave. Labels are sanitized to filename-safe characters; two labels whose sanitized forms collide are refused naming the recorded label, never silently overwritten |
-| `corpus_cache_work` | `slug`, `content`, `cache_dir`; optional `origin_provider` — same sidecar contract as `corpus_cache` (`{slug}.origin.json`) |
+
 
 ### Retrieval-calibration execution
 

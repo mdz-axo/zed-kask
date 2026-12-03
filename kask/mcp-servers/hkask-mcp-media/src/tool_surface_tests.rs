@@ -16,8 +16,8 @@ use super::*;
 hkask_mcp_server::tool_surface_pin!(
     MediaServer::combined_router(),
     "combined_router",
-    91,
-    tool_surface_is_exactly_91_registered_tools,
+    81,
+    tool_surface_is_exactly_81_registered_tools,
 );
 
 /// The nostr panel and media panel name this server and its wire tools from

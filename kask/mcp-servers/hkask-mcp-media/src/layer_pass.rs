@@ -75,33 +75,11 @@ fn resolve_layer_model(model_override: Option<&str>) -> Result<String, LayerPass
         })
 }
 
-/// Resolve the grounded-tagging model — the tagging-role chain (settings
-/// card 9fc54490): an explicit per-call override, then the tagging setting
-/// (`HKASK_MEDIA_TAGGING_MODEL`), then the configured analysis model —
-/// a vision-capable workload, so the vision default is a legitimate
-/// fallback; `None` when nothing is configured (the caller fails visibly
-/// naming the envs).
-fn resolve_tagging_model(model_override: Option<&str>) -> Result<String, LayerPassError> {
-    model_override
-        .map(str::to_string)
-        .or_else(crate::models::tagging_model)
-        .or_else(crate::models::vision_model)
-        .filter(|model| !model.trim().is_empty())
-        .ok_or(LayerPassError::NotConfigured {
-            kind: "grounded tagging pass",
-            env: "HKASK_MEDIA_TAGGING_MODEL or HKASK_MEDIA_VISION_MODEL (the tagging model setting or the configured analysis model)",
-        })
-}
-
 /// Which model chain a layer pass resolves through. The shared chain is
-/// per-call → `HKASK_MEDIA_PASS_MODEL` → the configured analysis model;
-/// the tagging chain (the grounded vision mode, settings card 9fc54490)
-/// is per-call → `HKASK_MEDIA_TAGGING_MODEL` → the configured analysis
-/// model.
+/// per-call → `HKASK_MEDIA_PASS_MODEL` → the configured analysis model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerPassModelChain {
     Shared,
-    Tagging,
 }
 
 impl LayerPassModelChain {
@@ -112,7 +90,6 @@ impl LayerPassModelChain {
     pub(crate) fn resolve(self, model_override: Option<&str>) -> Result<String, LayerPassError> {
         match self {
             Self::Shared => resolve_layer_model(model_override),
-            Self::Tagging => resolve_tagging_model(model_override),
         }
     }
 }

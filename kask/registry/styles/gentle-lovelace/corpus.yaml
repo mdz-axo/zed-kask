@@ -18,7 +18,7 @@
 # (section_type, mds_category, document_type, dimension) enabling rich
 # multi-axis queries against the embedding space.
 #
-# Processed by: kask embed-corpus
+# Processed by: the build-corpus-pipeline skill over this file's sources.
 # Storage: hKask sqlite-vec via EmbeddingStore
 # Pipeline: markitdown → chunk → tag → embed → centroid → validate
 # Lovelace (Gutenberg) and Schriver (ERIC) are public domain.
@@ -122,7 +122,6 @@ works:
   - title: "Notes on the Analytical Engine"
     slug: lovelace-notes
     url: "https://www.fourmilab.ch/babbage/sketch.html"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/lovelace-notes.txt"
     format: text
     type: specification
     dimensions: [Lovelace]
@@ -133,7 +132,6 @@ works:
   - title: "A Manual of Operation for the Automatic Sequence Controlled Calculator"
     slug: hopper-mark1-manual
     url: "https://archive.org/details/manual-of-operation-automatic-sequence-controlled-calculator"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/hopper-mark1-manual.txt"
     format: text
     type: guide
     dimensions: [Hopper]
@@ -144,7 +142,6 @@ works:
   - title: "Plain Language for Expert or Lay Audiences — Protocol-Aided Revision"
     slug: schriver-protocol-revision
     url: "https://www.karenschriverassociates.com/wp-content/uploads/2020/03/12-Schriver-Plain-language-for-experts-or-lay-audiences-Designing-w-Protocol-aided-Revision.pdf"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/schriver-protocol-revision.txt"
     format: text
     type: research-paper
     dimensions: [Schriver]
@@ -154,7 +151,6 @@ works:
   - title: "Document Design from 1980 to 1990: Challenges that Remain"
     slug: schriver-document-design-1990
     url: "https://files.eric.ed.gov/fulltext/ED320143.pdf"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/schriver-document-design-1990.txt"
     format: text
     type: research-paper
     dimensions: [Schriver]
@@ -164,7 +160,6 @@ works:
   - title: "What Do Technical Communicators Need to Know about Information Design?"
     slug: schriver-info-design-2013
     url: "https://redish.net/wp-content/uploads/Schriver_2013_TechCom_Need_to_Know_InfoDesign.pdf"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/schriver-info-design-2013.txt"
     format: text
     type: book-chapter
     dimensions: [Schriver]
@@ -228,7 +223,6 @@ works:
   - title: "Write the Docs — Software Documentation Guide"
     slug: writethedocs-guide
     url: "https://www.writethedocs.org/guide/"
-    local_path: "registry/styles/gentle-lovelace/corpus-sources/writethedocs-guide.txt"
     format: web
     type: guide
     dimensions: [Schriver]

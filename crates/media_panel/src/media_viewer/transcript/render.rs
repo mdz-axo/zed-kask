@@ -468,10 +468,8 @@ impl MediaViewer {
                         _ => match self.visual_events.as_ref() {
                             Some(events) if events.status == "no_layers" => Label::new(
                                 SharedString::from(events.note.clone().unwrap_or_else(|| {
-                                    "No stored layers for this recording — run a layer pass \
-                                     (layers_shot_pass, layers_semantic_pass, layers_audio_pass) \
-                                     or author one (layers_store)."
-                                        .to_string()
+                                    "No stored layers for this recording — author one (layers_store)."
+                                    .to_string()
                                 })),
                             )
                             .size(LabelSize::XSmall)

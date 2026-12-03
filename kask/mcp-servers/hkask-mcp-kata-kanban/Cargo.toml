@@ -55,9 +55,9 @@ tempfile.workspace = true
 hkask-mcp-kata-kanban = { path = ".", features = ["test-fixture"] }
 
 [features]
-# Test-only fixtures (test_support.rs) are gated to this feature so a
-# production build of the server crate does not ship them.
-test-fixture = []
+# Test-only fixtures (test_support.rs and the domain crate's fault-injection
+# seam) are gated to this feature so production builds do not ship them.
+test-fixture = ["hkask-kata-kanban/test-fixture"]
 
 [lints]
 workspace = true

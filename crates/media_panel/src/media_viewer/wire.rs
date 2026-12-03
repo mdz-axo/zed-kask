@@ -1075,7 +1075,7 @@ pub(super) struct RedactionRenderOutcome {
 /// The exact `layers_store` request for a select-to-authored researcher
 /// tag (S5 criterion 2): kind `researcher`, provenance model `"user"` — a
 /// human act, never machine-authored (design §3) — one item over the
-/// selected span whose searchable text keys the label for `layers_search`.
+/// selected span whose searchable text keys the label for lexical recall.
 pub(super) fn researcher_tag_params(
     media_path: &str,
     gallery_asset_id: Option<&str>,

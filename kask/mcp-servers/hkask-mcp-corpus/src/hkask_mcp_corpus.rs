@@ -13,15 +13,14 @@
 //!
 //!   gather → process (chunk/tag/embed/assertions) → output (QA export | compose)
 //!
-//! Tools (25):
-//! - Gather:     corpus_discover, corpus_cache_work
+//! Tools (20):
 //! - Process:    corpus_convert, corpus_ocr, corpus_is_complex, corpus_chunk,
-//!   corpus_build_chunk_representations, corpus_embedding_inventory, corpus_export_bundle, corpus_tag_chunks, corpus_embed, corpus_extract_assertions,
-//!   corpus_dedup_chunks, corpus_consolidate_chunks
+//!   corpus_build_chunk_representations, corpus_embedding_inventory, corpus_export_bundle,
+//!   corpus_tag_chunks, corpus_embed, corpus_extract_assertions
 //! - QA output:  corpus_build_prompts, corpus_generate_qa_batch, corpus_ground_generated_qa,
 //!   corpus_ingest_qa, corpus_purge_qa
 //! - Compose:    corpus_compose, corpus_rewrite, corpus_centroid
-//! - Manage:     corpus_cache, corpus_query, corpus_clear_index
+//! - Manage:     corpus_query, corpus_clear_index
 //!
 //! Server struct in lib.rs, tool methods in tools/ module.
 //! Helpers in helpers.rs (math/text); LLM JSON parsing comes from
@@ -278,7 +277,6 @@ impl CorpusServer {
             + Self::corpus_router()
             + Self::tagging_router()
             + Self::compose_router()
-            + Self::gather_router()
     }
 }
 
@@ -335,8 +333,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         CorpusServer::combined_router(),
         "combined_router",
-        24,
-        tool_surface_is_exactly_24_registered_tools,
+        20,
+        tool_surface_is_exactly_20_registered_tools,
     );
 
     /// expect: every registered tool publishes a closed input schema

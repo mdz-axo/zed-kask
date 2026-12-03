@@ -5214,7 +5214,7 @@ fn visual_events_response() -> serde_json::Value {
                 "label": "Grounded pass", "searchable_text": "object: person",
                 "payload": {"label": "person", "confidence": 0.9, "box": {"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}, "frame_index": 2},
                 "frame_asset_ids": ["frame-1"],
-                "provenance": {"model": "qwen3-vl", "prompt_template": "layers_semantic_pass_grounded", "created_at": "2026-10-30T00:00:00Z"},
+                "provenance": {"model": "qwen3-vl", "prompt_template": "fixture_pass", "created_at": "2026-10-30T00:00:00Z"},
                 "evidence": ["heard", "seen"]
             }
         ],

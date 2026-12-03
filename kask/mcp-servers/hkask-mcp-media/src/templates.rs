@@ -31,12 +31,6 @@ pub fn create_env() -> Result<Environment<'static>, crate::MediaError> {
         ),
         ("educt_correction_pass", EDUCT_CORRECTION_PASS),
         ("educt_highlight_pass", EDUCT_HIGHLIGHT_PASS),
-        ("layers_semantic_pass", LAYERS_SEMANTIC_PASS),
-        (
-            "layers_semantic_pass_grounded",
-            LAYERS_SEMANTIC_PASS_GROUNDED,
-        ),
-        ("layers_audio_pass", LAYERS_AUDIO_PASS),
     ];
     for (name, source) in templates {
         env.add_template(name, source).map_err(|e| {
@@ -58,96 +52,6 @@ pub fn render(
     tmpl.render(vars)
         .map_err(|e| crate::MediaError::Template(format!("Render error for '{}': {}", name, e)))
 }
-
-/// Media layers semantic vision pass — one chunk's prompt. The chunk's
-/// sampled frames arrive as images (the schema rides here: vision inputs
-/// have no provider-enforced schema path); the model returns per-kind
-/// items keyed by frame_index, never timestamps.
-/// The audio pass's chunk prompt (t5): one bounded audio span per call,
-/// chunk-relative event times, the JSON Schema embedded (v1 — audio
-/// inputs have no provider-enforced strict-schema path).
-const LAYERS_AUDIO_PASS: &str = r#"You are analyzing one bounded chunk of a recording's audio.
-
-The chunk covers [{{ start_sec }}, {{ end_sec }}) seconds on the source
-timeline; the attached audio is exactly this chunk. Times in your output
-are chunk-relative seconds: 0.0 is the chunk's first sample, and the
-chunk's duration is {{ end_sec }} minus {{ start_sec }}.
-
-Label every distinct audible NON-SPEECH event (a beep, chime, clap, door,
-tone, machine sound — not silence, not spoken words): its label, its
-chunk-relative start and end seconds, and a confidence in 0..1.
-
-Return ONLY a JSON object matching this JSON Schema:
-{{ schema }}
-
-Rules:
-- Events are non-speech sounds; do not transcribe speech.
-- 0 <= start_sec <= end_sec <= chunk duration.
-- No audible events? Return {"events": []}.
-"#;
-
-const LAYERS_SEMANTIC_PASS: &str = r#"You are analyzing one sampled chunk of a video recording.
-
-The chunk covers [{{ start_sec }}, {{ end_sec }}) seconds on the source
-timeline. The attached images are the chunk's sampled frames, in order;
-their source-PTS seconds are: {{ frame_pts }}. Frame indices in your
-output refer to this attached order, 0-based.
-
-Return ONLY a JSON object matching this JSON Schema:
-{{ schema }}
-
-Rules:
-- "caption": one or two sentences describing what the frames show,
-  with your confidence in the reading.
-- "events": discrete observed events (a door opening, a hand wave) with
-  a label and confidence — empty if none.
-- "objects": visible objects with a normalized box {x, y, w, h} where x,y
-  is the top-left corner in 0..1 relative to the frame image and w,h its
-  extent — every value in 0..1, x+w <= 1, y+h <= 1 (the box lies inside
-  the frame) — plus a confidence in 0..1 and the frame_index it was seen
-  in. Empty if none.
-- "ocr": visible on-screen text with its box, confidence, and
-  frame_index — empty if none.
-- Report only what the frames show; do not invent events, objects, or
-  text. Reflect uncertainty in the confidence values.
-- Output the JSON object only — no prose, no code fences."#;
-
-/// The grounded variant of the vision pass's chunk prompt (S2, design
-/// §4 delta 2): the identical output schema, raised box density and label
-/// specificity — every visible object is boxed in every frame it appears
-/// in, with specific labels. The template name rides provenance, so the
-/// modes stay distinguishable at the data layer.
-const LAYERS_SEMANTIC_PASS_GROUNDED: &str = r#"You are analyzing one sampled chunk of a video recording, grounding every observation to a frame and a box.
-
-The chunk covers [{{ start_sec }}, {{ end_sec }}) seconds on the source
-timeline. The attached images are the chunk's sampled frames, in order;
-their source-PTS seconds are: {{ frame_pts }}. Frame indices in your
-output refer to this attached order, 0-based.
-
-Return ONLY a JSON object matching this JSON Schema:
-{{ schema }}
-
-Rules:
-- "caption": one or two sentences describing what the frames show,
-  with your confidence in the reading.
-- "events": discrete observed events (a door opening, a hand wave) with
-  a label and confidence — empty if none.
-- "objects": ground EVERY visible object in EVERY frame it appears in
-  — one detection per object per frame, each with a normalized box
-  {x, y, w, h} where x,y is the top-left corner in 0..1 relative to the
-  frame image and w,h its extent (every value in 0..1, x+w <= 1,
-  y+h <= 1 — the box lies inside the frame), a confidence in 0..1, and
-  the frame_index it was seen in. The same physical object seen across
-  multiple frames yields one detection per frame with that frame's box.
-- Label objects SPECIFICALLY: the type plus its distinctive attributes
-  (e.g. "red ceramic mug", "black sedan car", "wooden chair") — never a
-  bare generic noun when the frames carry more detail. Include partially
-  visible and small objects; reflect partial visibility in the confidence.
-- "ocr": visible on-screen text with its box, confidence, and
-  frame_index — empty if none.
-- Report only what the frames show; do not invent events, objects, or
-  text. Reflect uncertainty in the confidence values.
-- Output the JSON object only — no prose, no code fences."#;
 
 /// Educt paragraph pass — the model sees indexed words and the schema of
 /// the expected output; it returns word indices only (never timestamps).

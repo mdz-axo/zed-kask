@@ -7,8 +7,8 @@ use crate::{
     ConnectionVisibility, ContributionInput, ContributionKind, GitNostrConfig, GitNostrError,
     KIND_GRASP_LIST, KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE,
     KIND_REPO_ANNOUNCEMENT, KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED,
-    KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES, Nip34RawEvent, Nip34Record,
-    Nip34StatusKind, RepoAnnouncementInput, RepoStateInput, UnsignedNip34Event,
+    KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES, Nip34StatusKind, RepoAnnouncementInput,
+    RepoStateInput, UnsignedNip34Event,
 };
 
 pub(crate) fn build_announcement(
@@ -269,96 +269,6 @@ pub(crate) fn build_contribution(
     }
 }
 
-pub(crate) fn parse_event(raw: &Nip34RawEvent) -> Result<Nip34Record, GitNostrError> {
-    match raw.kind {
-        KIND_REPO_ANNOUNCEMENT => {
-            let repo_id = first_tag_value(&raw.tags, "d")
-                .ok_or(GitNostrError::MissingField("d"))?
-                .to_string();
-            Ok(Nip34Record::RepoAnnouncement {
-                repo_id,
-                name: first_tag_value(&raw.tags, "name").map(str::to_string),
-                description: first_tag_value(&raw.tags, "description").map(str::to_string),
-                clone_urls: all_tag_values(&raw.tags, "clone"),
-                web_urls: all_tag_values(&raw.tags, "web"),
-                relays: all_tag_values(&raw.tags, "relays"),
-                earliest_unique_commit: raw.tags.iter().find_map(|tag| {
-                    (tag.len() >= 3 && tag[0] == "r" && tag[2] == "euc").then(|| tag[1].clone())
-                }),
-                maintainers: all_tag_values(&raw.tags, "maintainers"),
-            })
-        }
-        KIND_REPO_STATE => {
-            let repo_id = first_tag_value(&raw.tags, "d")
-                .ok_or(GitNostrError::MissingField("d"))?
-                .to_string();
-            let refs = raw
-                .tags
-                .iter()
-                .filter_map(|tag| {
-                    if tag.len() >= 2
-                        && (tag[0].starts_with("refs/heads/") || tag[0].starts_with("refs/tags/"))
-                    {
-                        Some((tag[0].clone(), tag[1].clone()))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let head = first_tag_value(&raw.tags, "HEAD").map(str::to_string);
-            Ok(Nip34Record::RepoState {
-                repo_id,
-                refs,
-                head,
-            })
-        }
-        KIND_PATCH => Ok(Nip34Record::Patch {
-            repo_address: first_tag_value(&raw.tags, "a").map(str::to_string),
-            commit_id: first_tag_value(&raw.tags, "commit").map(str::to_string),
-            content: raw.content.clone(),
-        }),
-        KIND_PULL_REQUEST => Ok(Nip34Record::PullRequest {
-            repo_address: first_tag_value(&raw.tags, "a").map(str::to_string),
-            subject: first_tag_value(&raw.tags, "subject").map(str::to_string),
-            tip_commit: first_tag_value(&raw.tags, "c").map(str::to_string),
-            clone_urls: all_tag_values(&raw.tags, "clone"),
-            body: raw.content.clone(),
-        }),
-        KIND_PULL_REQUEST_UPDATE => Ok(Nip34Record::PullRequestUpdate {
-            repo_address: first_tag_value(&raw.tags, "a").map(str::to_string),
-            pr_event_id: first_tag_value(&raw.tags, "E").map(str::to_string),
-            tip_commit: first_tag_value(&raw.tags, "c").map(str::to_string),
-            clone_urls: all_tag_values(&raw.tags, "clone"),
-        }),
-        KIND_ISSUE => Ok(Nip34Record::Issue {
-            repo_address: first_tag_value(&raw.tags, "a").map(str::to_string),
-            subject: first_tag_value(&raw.tags, "subject").map(str::to_string),
-            body: raw.content.clone(),
-        }),
-        KIND_STATUS_OPEN | KIND_STATUS_APPLIED | KIND_STATUS_CLOSED | KIND_STATUS_DRAFT => {
-            let status = match raw.kind {
-                KIND_STATUS_OPEN => Nip34StatusKind::Open,
-                KIND_STATUS_APPLIED => Nip34StatusKind::Applied,
-                KIND_STATUS_CLOSED => Nip34StatusKind::Closed,
-                _ => Nip34StatusKind::Draft,
-            };
-            let target_event_id = raw
-                .tags
-                .iter()
-                .find_map(|tag| (tag.len() >= 2 && tag[0] == "e").then(|| tag[1].clone()));
-            Ok(Nip34Record::Status {
-                status,
-                target_event_id,
-                note: raw.content.clone(),
-            })
-        }
-        KIND_GRASP_LIST => Ok(Nip34Record::GraspList {
-            servers: all_tag_values(&raw.tags, "g"),
-        }),
-        other => Err(GitNostrError::UnsupportedKind(other)),
-    }
-}
-
 /// Private-vs-Public relay routing and leak prevention.
 fn resolve_target_relays(
     visibility: ConnectionVisibility,
@@ -588,18 +498,6 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-}
-
-fn first_tag_value<'a>(tags: &'a [Vec<String>], key: &str) -> Option<&'a str> {
-    tags.iter()
-        .find_map(|tag| (tag.len() >= 2 && tag[0] == key).then_some(tag[1].as_str()))
-}
-
-fn all_tag_values(tags: &[Vec<String>], key: &str) -> Vec<String> {
-    tags.iter()
-        .filter(|tag| tag.len() >= 2 && tag[0] == key)
-        .flat_map(|tag| tag[1..].iter().cloned())
-        .collect()
 }
 
 fn normalize_url_eq(a: &str, b: &str) -> bool {

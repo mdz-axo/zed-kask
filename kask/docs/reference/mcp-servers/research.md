@@ -518,7 +518,7 @@ artifacts, or all-equal scores) — never a fabricated `stable`.
 
 **Semantic duplication tier (parameter-gated).** `duplication: "semantic"`
 opts into the embedding tier: content-bearing artifacts are clustered by
-cosine ≥ 0.85 (the `corpus_dedup_chunks` threshold) via one batch
+cosine ≥ 0.85 (the corpus dedup threshold) via one batch
 `InferencePort::embed` call through the inference bridge. The vectors are
 compared within the batch only — never stored — so the call requests the
 model's native width (no `dimensions` parameter; the injected default is

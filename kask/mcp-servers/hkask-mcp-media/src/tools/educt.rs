@@ -308,9 +308,8 @@ pub(crate) fn lexical_citations(
 }
 
 /// Literal ASCII case-insensitive substring match starts in
-/// [local_lo, local_hi) of `text` — the one matcher shared by
-/// `educt_search_transcripts` and `layers_search` (their S1 pin requires
-/// identical matching semantics; this is the single implementation).
+/// [local_lo, local_hi) of `text` — the matcher behind
+/// `educt_search_transcripts` (the single implementation).
 /// The same fold-and-find core as `lexical_citations` and the same
 /// <=query-len lookahead past the window end; a phrase crossing the
 /// SEGMENT end is not eligible — segments match in isolation.
@@ -441,14 +440,6 @@ pub(crate) struct WorkingTranscript {
     /// present (the re-anchored path, MF-2).
     realignment_layer_id: Option<String>,
     alignment_error: Option<String>,
-}
-
-impl WorkingTranscript {
-    /// The working text — the unified lexical search's transcript scan
-    /// segment (t6); matching itself stays in `lexical_citations`.
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
 }
 
 impl WorkingTranscript {
