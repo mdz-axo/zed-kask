@@ -217,6 +217,8 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
 | `7975938` | scenarios SC-04: skill/template/reference consumers of the score contract | 4 | 8 | 8 |
 | total | | 42 | 965 | 726 |
 
+Report-only commits are excluded from the slice totals.
+
 ## Breaking changes and consumer updates
 
 - `KanbanService.store`: `pub` → `pub(super)`. The two MCP adapter
@@ -289,7 +291,10 @@ Post-slice (all affected crates plus supporting domain/widget crates):
   -p scenarios_panel` green (64 tool-behavior + 21 review-pin + 2 schema +
   10 panel tests); the score tests now construct `forecast_id + outcomes`
   only, and a new test pins that an equity-forecast mutation advances the
-  polled change counter.
+  polled change counter. Isolated live probe: the tools/list schema
+  requires only `forecast_id`/`outcomes`, and a score call in that shape
+  reached the cutoff check (early outcome refused), proving the
+  stored-declaration path.
 - KK-06 follow-up: `cargo test -p hkask-mcp-kata-kanban -p hkask-kata-kanban
   -p kanban_panel` green with `make_server()` on the shared-driver
   topology.
