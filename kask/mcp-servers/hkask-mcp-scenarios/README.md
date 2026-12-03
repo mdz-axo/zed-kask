@@ -39,7 +39,7 @@ Twenty-nine registered tools (pinned against the live `combined_router()` by
 | Tool | Description |
 |---|---|
 | `scenario_declare` | Freeze the complete event set, marginal probabilities, exact `resolution_at` timestamp per event ID, and named caller-reported resolver. Identical retries retain the original declaration; changed membership or terms conflict. |
-| `scenario_score` | Resolve an existing declaration, scoring its frozen marginals. Reject duplicate outcomes, changed targets/resolvers, early resolution, and conflicting replays. |
+| `scenario_score` | Resolve an existing declaration by `forecast_id`, scoring its stored frozen marginals. Reject duplicate outcomes, early resolution, and conflicting replays; the stored declaration is authoritative. |
 | `scenario_calibration` | Calculate a calibration curve from stored forecasts. |
 | `scenario_triage` | Classify a question as well_specified, goldilocks, or needs_refinement. |
 | `scenario_cross_validate` | Compare independent probability estimates. |

@@ -178,9 +178,9 @@ MTR-1 reconciliation, citation receipts) live under
 
 | Server | Tools | Deep-reviewed | Findings | Citation check |
 |---|---|---|---|---|
-| scenarios | 29 | 10 | 8 | 43/43 pass |
+| scenarios | 29 | 10 | 8 | 47/47 pass |
 | media | 91 | 10 | 8 | 102/102 pass |
-| kata-kanban | 28 | 6 | 7 | 37/37 pass |
+| kata-kanban | 28 | 6 | 7 | 38/38 pass |
 | nostr (3 servers) | 33 | 11 | 9 | 48/48 pass |
 
 This was a **declared cross-cutting axis-first pass** over every registered
@@ -212,7 +212,9 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
 | `81e44a9` | nostr: GitPublishContext, honest test names, D106 correction, re-anchored citations | 6 | 131 | 189 |
 | `712c4fc` | scenarios SC-05: typed `FramingAnswers`, panel sends an object, schema pin | 7 | 201 | 121 |
 | `977b398` | scenarios SC-05: default/tolerance boundary tests | 1 | 54 | 0 |
-| total | | 32 | 842 | 590 |
+| `68cd008` | scenarios SC-04/07/08: score stored declaration, equity change counter, shared forecast projection | 5 | 105 | 120 |
+| `ca78c4d` | kata-kanban KK-06: production-shaped test topology | 1 | 10 | 8 |
+| total | | 38 | 957 | 718 |
 
 ## Breaking changes and consumer updates
 
@@ -236,6 +238,15 @@ bytes; media 95,289; kata-kanban 24,645; nostr-client 34,815; nostr-relay
   Malformed field types (non-string scalars, non-array lists, non-object
   stakeholders) are now refused structurally instead of silently defaulted;
   unknown answer keys remain ignored.
+- `scenario_score` (SC-04) takes `forecast_id + outcomes`; `events` and
+  `resolver` are removed from the request. The stored declaration is
+  authoritative, and the panel sends only the outcome. The change counter
+  now includes the equity forecast store (SC-07), and
+  `scenario_forecast_list` / `scenario_project_get` share one forecast
+  projection (SC-08).
+- `test_support::make_server()` (KK-06) now uses the production-shaped
+  shared-driver topology; the separate-driver constructor remains for
+  isolation tests.
 - `scenario_status` lock behavior and dependent-event `certainty_tier` values
   changed (correctness fixes); no request/response shape changed.
 - `scenarios_panel` internal dispatch consolidated into `dispatch_mutation`;
@@ -271,6 +282,14 @@ Post-slice (all affected crates plus supporting domain/widget crates):
   isolated live probe accepted object answers with the documented defaults
   and refused string answers with the named JSON-object error; the
   tools/list schema now carries `$ref: #/$defs/FramingAnswers`.
+- SC-04/07/08 follow-up: `cargo test -p hkask-mcp-scenarios
+  -p scenarios_panel` green (64 tool-behavior + 21 review-pin + 2 schema +
+  10 panel tests); the score tests now construct `forecast_id + outcomes`
+  only, and a new test pins that an equity-forecast mutation advances the
+  polled change counter.
+- KK-06 follow-up: `cargo test -p hkask-mcp-kata-kanban -p hkask-kata-kanban
+  -p kanban_panel` green with `make_server()` on the shared-driver
+  topology.
 - `diagnostics`: clean for every touched source file.
 - `check-docs-citations.sh`: 1583 resolved, 0 rotted.
 - `check-code-docs-citations.sh`: 142 resolved, 0 rotted.
@@ -301,10 +320,11 @@ Stale-call-site sweep (identifier-aware, repository-wide, excluding `target/`):
 
 Ongoing Work board:
 
-- `91a51248-8dcd-406b-84ca-0f29c548a0c8` — scenarios SC-04/07/08
-  (SC-05 fixed in `712c4fc`).
+- `91a51248-8dcd-406b-84ca-0f29c548a0c8` — scenarios SC-04/07/08,
+  fixed in `68cd008` (SC-05 fixed in `712c4fc`); card closed.
 - `bfa83482-88f8-4c61-b6be-080a29b736d0` — media MF-03/04/06/07/08.
-- `1382fcb6-1588-4b3d-8ee4-b861c8e2b4bb` — kata-kanban KK-06 test topology.
+- `1382fcb6-1588-4b3d-8ee4-b861c8e2b4bb` — kata-kanban KK-06 test
+  topology, fixed in `ca78c4d`; card closed.
 - `d3d3dde0-19dc-47ae-b429-377167d41915` — nostr NS-04/05/06/09.
 
 Open Questions board:

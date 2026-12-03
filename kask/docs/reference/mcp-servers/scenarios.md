@@ -168,7 +168,7 @@ full derivation is in git history — see the Redesign record):
 | Tool | Description | Key params |
 |------|-------------|------------|
 | `scenario_declare` | Freeze full events/marginals, exact event-ID → RFC 3339 UTC cutoff map and caller-reported resolver. Keys exactly match events; cutoff UTC dates match descriptive deadlines; declared_at is strictly before cutoff. Whole manifest journals atomically; identical same-ID retries are idempotent even after cutoff, changed declarations conflict. Withheld-market scaffolds are ineligible. | `forecast_id`, `events`, `resolution_at`, `resolver` |
-| `scenario_score` | Resolve only a timestamped prospective declaration at/after the frozen cutoff, with exact events/resolver; score stored marginals. Duplicate/conflicting outcomes fail; unmatched outcomes are listed and ignored. Old date-only/undeclared history is unscored. Raw loss has no quality bands. | `forecast_id`, `events`, `resolver`, `outcomes` |
+| `scenario_score` | Resolve a stored timestamped prospective declaration at/after its frozen cutoff by `forecast_id`; the declaration (events, resolver, cutoffs) is read from the store, not resent. Score stored marginals. Duplicate/conflicting outcomes fail; unmatched outcomes are listed and ignored. Old date-only/undeclared history is unscored. Raw loss has no quality bands. | `forecast_id`, `outcomes` |
 | `scenario_calibration` | Calibration curve from stored forecasts (10 probability bins, actual hit rate vs mean forecast), optionally filtered by subject. | `subject` |
 
 ### Assessment (2)
@@ -218,8 +218,9 @@ manifest as ONE synced journal batch before publishing any member. Identical
 same-ID retries preserve original timestamps/probabilities even after cutoff;
 changed event membership/proposition/probability/cutoff/resolver conflicts. Snapshot
 failure leaves the complete journal recoverable by identical retry, never a partly
-admitted manifest. `scenario_score` only resolves exact frozen events/resolver;
-it never creates a forecast at resolution or scores submitted probabilities.
+admitted manifest. `scenario_score` resolves only the stored frozen
+declaration by `forecast_id`; it never creates a forecast at resolution or
+scores submitted probabilities.
 A record is scored only when its stored declaration carries a cutoff later than
 its `declared_at`; no version marker decides it. Older date-only/undeclared records stay
 provenance-limited unscored history; no retrospective admission. Replays do not
