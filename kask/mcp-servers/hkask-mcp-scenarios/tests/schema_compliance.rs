@@ -53,9 +53,41 @@ fn arbitrary_json_inputs_render_as_json_text_strings() {
         .get("scenario_frame_document")
         .expect("scenario_frame_document registered")
         .clone();
+    let answers_ref = frame_document["properties"]["answers"]["$ref"]
+        .as_str()
+        .unwrap_or_else(|| panic!("answers must be a typed $ref, not JSON text: {frame_document}"));
+    assert_eq!(answers_ref, "#/$defs/FramingAnswers", "{frame_document}");
+    let answers = &frame_document["$defs"]["FramingAnswers"];
+    assert_eq!(
+        answers["type"], "object",
+        "answers must be a typed object, not JSON text or an open schema: {frame_document}"
+    );
+    for field in [
+        "focal_question",
+        "decision_at_stake",
+        "time_horizon",
+        "action_deadline",
+        "in_scope",
+        "out_of_scope",
+        "stakeholders",
+        "use_case",
+        "success_criteria",
+        "constraints",
+        "surfaced_assumptions",
+        "exploration_prompts",
+    ] {
+        assert!(
+            answers["properties"][field].is_object(),
+            "answers.{field} must be in the schema: {frame_document}"
+        );
+    }
     assert!(
-        is_json_text(&frame_document["properties"]["answers"]),
-        "answers must be JSON text, not an open schema: {frame_document}"
+        answers["properties"]["time_horizon"]["anyOf"].is_array(),
+        "time_horizon must advertise its closed vocabulary: {frame_document}"
+    );
+    assert!(
+        answers["properties"]["use_case"]["anyOf"].is_array(),
+        "use_case must advertise its closed vocabulary: {frame_document}"
     );
 
     let markets = by_name

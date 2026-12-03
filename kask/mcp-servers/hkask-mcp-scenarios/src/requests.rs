@@ -35,6 +35,94 @@ fn match_confidences_schema(_: &mut schemars::SchemaGenerator) -> schemars::Sche
     ]})
 }
 
+fn use_case_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    optional_enum(&[
+        "strategic_decision",
+        "investment_thesis",
+        "monitoring_dashboard",
+        "landscape_exploration",
+        "contingency_planning",
+    ])
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_unknown_role() -> String {
+    "unknown".to_string()
+}
+
+/// One stakeholder answer: a bare role string, or the full object the
+/// framing conversation may produce.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum StakeholderAnswer {
+    Role(String),
+    Detailed(StakeholderDetail),
+}
+
+/// The object form of a stakeholder answer. Missing fields take the same
+/// defaults the former JSON-blob parser applied.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct StakeholderDetail {
+    #[serde(default = "default_unknown_role")]
+    pub role: String,
+    pub primary_concern: String,
+    pub likely_blind_spots: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_as_persona: bool,
+}
+
+impl Default for StakeholderDetail {
+    fn default() -> Self {
+        Self {
+            role: default_unknown_role(),
+            primary_concern: String::new(),
+            likely_blind_spots: Vec::new(),
+            include_as_persona: true,
+        }
+    }
+}
+
+/// Deserialize the answers object, refusing a non-object with the same
+/// named error the former JSON-blob parser used.
+fn deserialize_framing_answers<'de, D>(deserializer: D) -> Result<FramingAnswers, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if !value.is_object() {
+        return Err(serde::de::Error::custom(
+            "answers must be a JSON object keyed by the framing fields",
+        ));
+    }
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
+/// Typed answers from the 7-turn framing conversation. Every field is
+/// optional: an absent key takes the same default the former JSON-blob
+/// parser applied, and unknown keys are ignored as before.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct FramingAnswers {
+    pub focal_question: String,
+    pub decision_at_stake: String,
+    #[schemars(schema_with = "time_horizon_schema")]
+    pub time_horizon: Option<String>,
+    pub action_deadline: Option<String>,
+    pub in_scope: Vec<String>,
+    pub out_of_scope: Vec<String>,
+    pub stakeholders: Vec<StakeholderAnswer>,
+    #[schemars(schema_with = "use_case_schema")]
+    pub use_case: Option<String>,
+    pub success_criteria: Vec<String>,
+    pub constraints: Vec<String>,
+    pub surfaced_assumptions: Vec<String>,
+    pub exploration_prompts: Vec<String>,
+}
+
 fn max_events_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     json_schema!({"anyOf": [
         {"type": "integer", "format": "uint", "minimum": 1},
@@ -101,14 +189,11 @@ pub struct FrameDocumentRequest {
     /// Project id for the persisted project record. Defaults to the
     /// subject — a re-run updates the same project in place.
     pub project_id: Option<String>,
-    /// JSON object with answers from the 7-turn framing conversation.
-    /// Expected keys: focal_question, decision_at_stake, time_horizon,
-    /// action_deadline, in_scope, out_of_scope, stakeholders, use_case,
-    /// success_criteria, constraints, surfaced_assumptions, exploration_prompts.
-    ///
-    /// Supply the answer object as complete JSON text; the shared argument
-    /// decoder preserves the object's nested values before processing.
-    pub answers: AnyJsonValue,
+    /// Answers from the 7-turn framing conversation. Every field is
+    /// optional; time_horizon and use_case are closed sets and any other
+    /// value is refused.
+    #[serde(deserialize_with = "deserialize_framing_answers")]
+    pub answers: FramingAnswers,
 }
 
 /// One dependency edge for `scenario_from_markets_set`.

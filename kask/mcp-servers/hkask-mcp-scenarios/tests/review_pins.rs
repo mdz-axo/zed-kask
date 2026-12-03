@@ -190,7 +190,7 @@ async fn framing_answers_outside_their_closed_sets_are_refused() {
     let framed = wire!(
         server,
         scenario_frame_document,
-        json!({"subject": "pins", "answers": r#"{"time_horizon":"long_term","use_case":"investment_thesis","stakeholders":["board",{"role":"staff"}]}"#})
+        json!({"subject": "pins", "answers": {"time_horizon":"long_term","use_case":"investment_thesis","stakeholders":["board",{"role":"staff"}]}})
     )
     .expect("the spellings scenario_frame's template names");
     assert_eq!(framed["framing_document"]["time_horizon"], "long_term");
@@ -209,7 +209,7 @@ async fn framing_answers_outside_their_closed_sets_are_refused() {
         wire!(
             server,
             scenario_frame_document,
-            json!({"subject": "pins", "answers": r#"{"time_horizon":"bogus"}"#})
+            json!({"subject": "pins", "answers": {"time_horizon":"bogus"}})
         ),
         InvalidArgument,
         "tactical, strategic, long_term",
@@ -218,20 +218,22 @@ async fn framing_answers_outside_their_closed_sets_are_refused() {
         wire!(
             server,
             scenario_frame_document,
-            json!({"subject": "pins", "answers": r#"{"use_case":"nonsense"}"#})
+            json!({"subject": "pins", "answers": {"use_case":"nonsense"}})
         ),
         InvalidArgument,
         "landscape_exploration",
     );
-    refused(
-        wire!(
-            server,
-            scenario_frame_document,
-            json!({"subject": "pins", "answers": "[1,2]"})
-        ),
-        InvalidArgument,
-        "JSON object",
-    );
+    // A non-object answers value is refused at the typed boundary: the
+    // request does not deserialize, so the harness records no handler
+    // error kind — the named message is the contract.
+    let (kind, message) = wire!(
+        server,
+        scenario_frame_document,
+        json!({"subject": "pins", "answers": "[1,2]"})
+    )
+    .expect_err("a non-object answers value must be refused");
+    assert_eq!(kind, None, "{message}");
+    assert!(message.contains("JSON object"), "{message}");
 }
 
 // ── SC-10: scenario_update is Bayes' theorem ───────────────────────────
@@ -335,7 +337,7 @@ async fn numbers_that_are_not_probabilities_are_refused() {
     wire!(
         server,
         scenario_frame_document,
-        json!({"subject": "pins", "answers": "{}"})
+        json!({"subject": "pins", "answers": {}})
     )
     .expect("project");
     refused(
@@ -567,7 +569,7 @@ async fn an_unreadable_project_file_is_never_overwritten() {
         wire!(
             server,
             scenario_frame_document,
-            json!({"subject": "new", "answers": "{}"})
+            json!({"subject": "new", "answers": {}})
         ),
         FailedPrecondition,
         "Repair the file or move it aside",
@@ -748,7 +750,7 @@ async fn scenario_assess_leaves_the_project_file_unchanged() {
     wire!(
         server,
         scenario_frame_document,
-        json!({"subject": "pins", "answers": "{}"})
+        json!({"subject": "pins", "answers": {}})
     )
     .expect("project");
     let path = dir.path().join("projects.json");

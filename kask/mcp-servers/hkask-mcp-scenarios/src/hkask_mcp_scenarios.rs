@@ -1052,9 +1052,7 @@ impl ScenariosServer {
         Parameters(req): Parameters<FrameDocumentRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "scenario_frame_document", async {
-            let answers: serde_json::Value = req.answers.into();
-
-            let document = superforecast::structure_framing_document(&req.subject, &answers)
+            let document = superforecast::structure_framing_document(&req.subject, &req.answers)
                 .map_err(map_scenario_error)?;
 
             // Persist the framing document under the project record
@@ -2410,7 +2408,8 @@ mod tests {
                 .scenario_frame_document(Parameters(FrameDocumentRequest {
                     subject: "ACME".into(),
                     project_id: Some(project_id.into()),
-                    answers: answers.clone().into(),
+                    answers: serde_json::from_value(answers.clone())
+                        .expect("valid framing answers"),
                 }))
                 .await
                 .expect("supplied framing answers");
@@ -2450,7 +2449,7 @@ mod tests {
             .scenario_frame_document(Parameters(FrameDocumentRequest {
                 subject: " ".into(),
                 project_id: Some("invalid".into()),
-                answers: answers.clone().into(),
+                answers: serde_json::from_value(answers.clone()).expect("valid framing answers"),
             }))
             .await
             .expect_err("invalid subject must still fail");

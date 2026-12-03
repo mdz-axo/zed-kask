@@ -637,10 +637,10 @@ async fn scenario_assess_calibration_curve_is_subject_scoped() {
             .scenario_frame_document(Parameters(FrameDocumentRequest {
                 subject: subject.to_string(),
                 project_id: None,
-                answers: serde_json::json!({
+                answers: serde_json::from_value(serde_json::json!({
                     "focal_question": format!("What is next for {subject}?")
-                })
-                .into(),
+                }))
+                .expect("valid framing answers"),
             }))
             .await
             .expect("frame_document ok");
@@ -860,10 +860,10 @@ async fn scenario_assess_unreported_metrics_withhold_dependent_phases() {
         .scenario_frame_document(Parameters(FrameDocumentRequest {
             subject: "ACME".to_string(),
             project_id: None,
-            answers: serde_json::json!({
+            answers: serde_json::from_value(serde_json::json!({
                 "focal_question": "What should we watch at ACME over the next year?"
-            })
-            .into(),
+            }))
+            .expect("valid framing answers"),
         }))
         .await
         .expect("frame_document ok");
@@ -1255,7 +1255,7 @@ async fn scenario_assess_derives_counts_and_preparation_from_the_project() {
         .scenario_frame_document(Parameters(FrameDocumentRequest {
             subject: "ACME".to_string(),
             project_id: None,
-            answers: serde_json::json!({
+            answers: serde_json::from_value(serde_json::json!({
                 "focal_question": "What should we watch at ACME over the next year?",
                 "in_scope": ["product launches", "margin trajectory"],
                 "out_of_scope": ["macro policy"],
@@ -1264,8 +1264,8 @@ async fn scenario_assess_derives_counts_and_preparation_from_the_project() {
                     {"role": "analyst", "primary_concern": "thesis drift"}
                 ],
                 "action_deadline": "2027-01-31"
-            })
-            .into(),
+            }))
+            .expect("valid framing answers"),
         }))
         .await
         .expect("frame_document ok");
@@ -2013,7 +2013,7 @@ async fn scenario_frame_document_persists_the_project_record() {
         FrameDocumentRequest {
             subject: "ACME".into(),
             project_id: None,
-            answers: hkask_types::AnyJsonValue::from(answers),
+            answers: serde_json::from_value(answers).expect("valid framing answers"),
         }
     );
     assert_eq!(parsed["subject"], "ACME");
@@ -2038,7 +2038,7 @@ async fn scenario_frame_document_fills_defaults_for_empty_answers() {
         FrameDocumentRequest {
             subject: "ACME".into(),
             project_id: None,
-            answers: hkask_types::AnyJsonValue::from(serde_json::json!({})),
+            answers: Default::default(),
         }
     );
     // The subject is required; the answers default rather than failing.
@@ -2054,7 +2054,7 @@ async fn scenario_frame_document_rejects_an_empty_subject() {
         .scenario_frame_document(Parameters(FrameDocumentRequest {
             subject: "  ".into(),
             project_id: None,
-            answers: hkask_types::AnyJsonValue::from(serde_json::json!({})),
+            answers: Default::default(),
         }))
         .await;
     assert!(output.is_err(), "an empty subject must be rejected");
@@ -2406,7 +2406,7 @@ async fn scenario_assess_scores_the_framed_project() {
         .scenario_frame_document(Parameters(FrameDocumentRequest {
             subject: "ACME".into(),
             project_id: None,
-            answers: hkask_types::AnyJsonValue::from(answers),
+            answers: serde_json::from_value(answers).expect("valid framing answers"),
         }))
         .await
         .expect("frame the project first");
@@ -2540,13 +2540,13 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
         FrameDocumentRequest {
             subject: "ACME".into(),
             project_id: None,
-            answers: serde_json::json!({
+            answers: serde_json::from_value(serde_json::json!({
                 "focal_question": "Will ACME ship v2 by Q4?",
                 "decision_at_stake": "Expand manufacturing capacity",
                 "time_horizon": "tactical",
                 "action_deadline": "2027-06-01"
-            })
-            .into(),
+            }))
+            .expect("valid framing answers"),
         }
     );
 

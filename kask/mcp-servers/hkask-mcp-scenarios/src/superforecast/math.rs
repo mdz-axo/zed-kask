@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use hkask_forecast as forecast;
 
+use crate::requests::{FramingAnswers, StakeholderAnswer};
 use crate::types::{
     EventTree, EventTreeNode, FramingDocument, ScenarioError, ScenarioEvent, ScenarioType,
     StakeholderConfig, SubQuestion, TimeHorizon, UseCase,
@@ -335,45 +336,22 @@ pub(crate) fn sensitivity_ranking(tree: &EventTree) -> Vec<(String, f64)> {
 // Brainstorming and framing templates moved to `templates` module.
 
 /// Structure a completed framing conversation into a FramingDocument.
-/// Takes the subject and a JSON blob of conversation answers, validates them,
-/// and produces a typed FramingDocument suitable for feeding into scenario_brainstorm.
+/// Takes the subject and the typed conversation answers, validates the two
+/// closed vocabularies, and produces a FramingDocument suitable for feeding
+/// into scenario_brainstorm.
 pub(crate) fn structure_framing_document(
     subject: &str,
-    answers: &serde_json::Value,
+    answers: &FramingAnswers,
 ) -> Result<FramingDocument, ScenarioError> {
     if subject.trim().is_empty() {
         return Err(ScenarioError::InvalidInput(
             "subject must be non-empty".into(),
         ));
     }
-    let get_str = |key: &str| -> String {
-        answers
-            .get(key)
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string()
-    };
-    let get_list = |key: &str| -> Vec<String> {
-        answers
-            .get(key)
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-
-    if !answers.is_object() {
-        return Err(ScenarioError::InvalidInput(
-            "answers must be a JSON object keyed by the framing fields".into(),
-        ));
-    }
     // The two closed vocabularies are the ones scenario_frame's own template
     // names. An absent key takes the default; a value outside the set is
     // refused, never silently replaced by the default.
-    let time_horizon = match answers.get("time_horizon").and_then(|v| v.as_str()) {
+    let time_horizon = match answers.time_horizon.as_deref() {
         None => TimeHorizon::Strategic,
         Some(value) => TimeHorizon::parse(value).ok_or_else(|| {
             ScenarioError::InvalidInput(format!(
@@ -382,7 +360,7 @@ pub(crate) fn structure_framing_document(
             ))
         })?,
     };
-    let use_case = match answers.get("use_case").and_then(|v| v.as_str()) {
+    let use_case = match answers.use_case.as_deref() {
         None => UseCase::LandscapeExploration,
         Some(value) => serde_json::from_value::<UseCase>(serde_json::Value::String(
             value.to_owned(),
@@ -395,56 +373,40 @@ pub(crate) fn structure_framing_document(
     };
 
     let stakeholders: Vec<StakeholderConfig> = answers
-        .get("stakeholders")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|s| StakeholderConfig {
-                    // A bare string is the stakeholder's role.
-                    role: s
-                        .as_str()
-                        .or_else(|| s.get("role").and_then(|v| v.as_str()))
-                        .unwrap_or("unknown")
-                        .to_string(),
-                    primary_concern: s
-                        .get("primary_concern")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    likely_blind_spots: s
-                        .get("likely_blind_spots")
-                        .and_then(|v| v.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|v| v.as_str().map(String::from))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    include_as_persona: s
-                        .get("include_as_persona")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true),
-                })
-                .collect()
+        .stakeholders
+        .iter()
+        .map(|answer| match answer {
+            StakeholderAnswer::Role(role) => StakeholderConfig {
+                role: role.clone(),
+                primary_concern: String::new(),
+                likely_blind_spots: Vec::new(),
+                include_as_persona: true,
+            },
+            StakeholderAnswer::Detailed(detail) => StakeholderConfig {
+                role: detail.role.clone(),
+                primary_concern: detail.primary_concern.clone(),
+                likely_blind_spots: detail.likely_blind_spots.clone(),
+                include_as_persona: detail.include_as_persona,
+            },
         })
-        .unwrap_or_default();
+        .collect();
 
     Ok(FramingDocument {
-        focal_question: get_str("focal_question"),
-        decision_at_stake: get_str("decision_at_stake"),
+        focal_question: answers.focal_question.clone(),
+        decision_at_stake: answers.decision_at_stake.clone(),
         time_horizon,
-        action_deadline: {
-            let d = get_str("action_deadline");
-            if d.is_empty() { None } else { Some(d) }
-        },
-        in_scope: get_list("in_scope"),
-        out_of_scope: get_list("out_of_scope"),
+        action_deadline: answers
+            .action_deadline
+            .clone()
+            .filter(|deadline| !deadline.is_empty()),
+        in_scope: answers.in_scope.clone(),
+        out_of_scope: answers.out_of_scope.clone(),
         stakeholders,
         use_case,
-        success_criteria: get_list("success_criteria"),
-        constraints: get_list("constraints"),
-        surfaced_assumptions: get_list("surfaced_assumptions"),
-        exploration_prompts: get_list("exploration_prompts"),
+        success_criteria: answers.success_criteria.clone(),
+        constraints: answers.constraints.clone(),
+        surfaced_assumptions: answers.surfaced_assumptions.clone(),
+        exploration_prompts: answers.exploration_prompts.clone(),
     })
 }
 

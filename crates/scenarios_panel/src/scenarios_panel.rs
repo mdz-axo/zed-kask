@@ -671,7 +671,7 @@ impl ScenariosPanel {
         }
         let args = serde_json::json!({
             "subject": subject,
-            "answers": answers.to_string(),
+            "answers": answers,
         });
         let new_project_id = subject;
         self.dispatch_mutation(
@@ -814,7 +814,7 @@ impl ScenariosPanel {
         let args = serde_json::json!({
             "project_id": project_id,
             "subject": subject,
-            "answers": answers.to_string(),
+            "answers": answers,
         });
         self.dispatch_mutation(
             cx,
