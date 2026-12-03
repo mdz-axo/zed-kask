@@ -215,7 +215,7 @@ else error("forecast/tree mismatch, invalid narrative or declaration receipt") e
 
 Receipt matching verifies supplied fields, not authenticity: only the caller's real tool result may supply it. Admission time belongs to the store; no model timestamp is recorded.
 
-> **Declare before resolution.** A template record is not durable admission. Call `scenario_declare` with a new `forecast_id`, complete `events`, exact event-ID → UTC timestamp `resolution_at` map and named `resolver` before outcome visibility; it freezes tree marginals, propositions and deadlines. At resolution `scenario_score` requires the same ID, exact frozen events and resolver plus observed outcomes. A revised forecast needs a new identity. For equity questions, `forecast_persist` freezes the return-accuracy target; missing `forecast_probability` remains unscored, never a synthetic prior.
+> **Declare before resolution.** A template record is not durable admission. Call `scenario_declare` with a new `forecast_id`, complete `events`, exact event-ID → UTC timestamp `resolution_at` map and named `resolver` before outcome visibility; it freezes tree marginals, propositions and deadlines. At resolution `scenario_score` takes the same ID and the observed outcomes; the frozen events and resolver are read from the stored declaration. A revised forecast needs a new identity. For equity questions, `forecast_persist` freezes the return-accuracy target; missing `forecast_probability` remains unscored, never a synthetic prior.
 
 Scenario admission must precede each exact `resolution_at` cutoff; map keys must
 match event IDs exactly, and the UTC cutoff date must match descriptive deadline.

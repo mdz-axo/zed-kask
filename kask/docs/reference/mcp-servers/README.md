@@ -190,7 +190,7 @@ asserts:[^fagan-inspection]
    declaration strictly precedes them. Whole manifest journals as one synced
    event; identical same-ID retries remain idempotent after cutoff, changed
    declarations conflict. A template ID is not admission.
-2. **Resolve:** `scenario_score` requires exact frozen events/resolver and scores
+2. **Resolve:** `scenario_score` takes `forecast_id` + outcomes and scores the stored frozen declaration
    stored probabilities at/after each cutoff. Date-only/undeclared legacy records
    are unscored history. The
    caller-reported resolver name is not authenticated evidence.
