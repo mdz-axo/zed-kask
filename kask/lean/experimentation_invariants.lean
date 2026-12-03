@@ -3,8 +3,9 @@ zed-kask spec pin (PRF-02 — `hkask-experimentation` preregistration lifecycle,
 held-out run disjointness, and checked budget-ceiling preservation).
 
 The Rust side: `kask/crates/hkask-experimentation/src/store.rs`
-(`insert_record`, `seal`, `record_selection`). Slice S3 (`EFF-05`) replaced
-unchecked `recorded + write.run_count > write.ceiling` with `checked_add`.
+(`insert_record`, `seal`, `record_selection_with_outcomes`). Slice S3
+(`EFF-05`) replaced unchecked `recorded + write.run_count > write.ceiling`
+with `checked_add`.
 
 This file proves:
 1. `resolved_is_absorbing`: once `status = .resolved`, no mutating transition

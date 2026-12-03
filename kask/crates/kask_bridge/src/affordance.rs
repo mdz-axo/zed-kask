@@ -204,7 +204,7 @@ impl AffordanceInjector {
                 let Some(vector) = cache.get(&(name.clone(), description.clone())) else {
                     continue;
                 };
-                let score = cosine(&prompt_vector, vector);
+                let score = hkask_types::similarity::cosine_similarity(&prompt_vector, vector);
                 match best_by_name.get(name.as_str()) {
                     Some((best, _)) if *best >= score => {}
                     _ => {
@@ -270,23 +270,6 @@ impl agent::AffordanceInjector for AffordanceInjector {
     {
         Box::pin(async move { self.compute_block(catalog, user_prompt).await })
     }
-}
-
-fn cosine(a: &[f32], b: &[f32]) -> f64 {
-    // Mismatched widths are incomparable, not similar — 0.0, never a panic.
-    if a.len() != b.len() || a.is_empty() {
-        return 0.0;
-    }
-    let (mut dot, mut norm_a, mut norm_b) = (0.0_f64, 0.0_f64, 0.0_f64);
-    for (x, y) in a.iter().zip(b.iter()) {
-        dot += f64::from(*x) * f64::from(*y);
-        norm_a += f64::from(*x) * f64::from(*x);
-        norm_b += f64::from(*y) * f64::from(*y);
-    }
-    if norm_a == 0.0 || norm_b == 0.0 {
-        return 0.0;
-    }
-    dot / (norm_a * norm_b).sqrt()
 }
 
 fn system_message(text: String) -> LanguageModelRequestMessage {

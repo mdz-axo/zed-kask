@@ -64,7 +64,7 @@ fn seed(directory: &Path, chunks: &[TaggedChunk]) -> anyhow::Result<()> {
                 &chunk.source,
             )),
         )?;
-        let mut vector = vec![0.0; crate::embedding_dim()];
+        let mut vector = vec![0.0; hkask_storage::embedding_dim()];
         *vector
             .first_mut()
             .ok_or_else(|| anyhow::anyhow!("empty dimension"))? = 1.0;

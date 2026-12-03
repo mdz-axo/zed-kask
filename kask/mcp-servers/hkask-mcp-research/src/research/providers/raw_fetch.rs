@@ -2,13 +2,10 @@ use super::{WebError, WebExtractProvider};
 use crate::research::page_text::{PARSE_BUDGET, page_text};
 use crate::research::types::*;
 use async_trait::async_trait;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hkask_mcp_server::server::{
-    McpToolError, validate_resolved_addresses, validate_tool_url_literal,
-};
+use hkask_mcp_server::server::{McpToolError, validate_tool_url_literal};
 
 /// Redirect hops raw fetch will follow before surfacing an error. Matches the
 /// reqwest default (`redirect::Policy::limited(10)`); a custom policy must
@@ -46,7 +43,9 @@ pub(crate) fn validated_fetch_client() -> Result<reqwest::Client, WebError> {
         .user_agent(format!("hkask-mcp-web/{SERVER_VERSION}"))
         .timeout(Duration::from_secs(DEFAULT_REQUEST_TIMEOUT_SECS))
         .redirect_policy(reqwest::redirect::Policy::custom(redirect_policy))
-        .dns_resolver(Arc::new(ValidatingResolver))
+        .dns_resolver(Arc::new(
+            hkask_mcp_server::http_guard::ValidatingDnsResolver::strict(),
+        ))
         .no_proxy()
         .build()
         .map_err(|e| WebError::ProviderError(format!("failed to build HTTP client: {e}")))
@@ -81,7 +80,7 @@ fn warn_if_proxy_configured() {
 /// Per-redirect-hop policy: bound the chain, refuse cycles, and re-run the
 /// strict literal checks on the next destination before any request to it.
 /// DNS-named redirect targets are re-validated at connect time by
-/// `ValidatingResolver`.
+/// `ValidatingDnsResolver`.
 fn redirect_policy(attempt: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
     match check_redirect_target(attempt.url(), attempt.previous()) {
         Ok(()) => attempt.follow(),
@@ -121,33 +120,6 @@ enum RedirectPolicyError {
     Rejected(reqwest::Url, #[source] McpToolError),
 }
 
-/// DNS resolver that gates every connect-time resolution: no hostname may
-/// re-bind to a forbidden destination between the upstream URL validation and
-/// the actual connection. Resolutions happen here, inside reqwest's connect
-/// path, so the validated addresses ARE the connected addresses.
-struct ValidatingResolver;
-
-impl reqwest::dns::Resolve for ValidatingResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        Box::pin(async move {
-            let host = name.as_str().to_string();
-            let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await
-                .map_err(|error| {
-                    Box::new(std::io::Error::other(format!(
-                        "DNS resolution failed for {host}: {error}"
-                    ))) as Box<dyn std::error::Error + Send + Sync>
-                })?
-                .collect();
-            validate_resolved_addresses(&host, &addresses).map_err(|error| {
-                Box::new(std::io::Error::other(error.message))
-                    as Box<dyn std::error::Error + Send + Sync>
-            })?;
-            Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)
-        })
-    }
-}
-
 impl RawFetchProvider {
     pub fn new() -> Result<Self, WebError> {
         Ok(Self {
@@ -163,27 +135,22 @@ impl RawFetchProvider {
 /// timeout, for any URL a caller names. A declared length over the cap is
 /// refused before reading; an undeclared or understated one is refused as
 /// soon as the bytes received pass the cap.
-async fn read_body_capped(mut response: reqwest::Response, cap: u64) -> Result<Vec<u8>, WebError> {
+async fn read_body_capped(response: reqwest::Response, cap: u64) -> Result<Vec<u8>, WebError> {
     let too_large = || {
         WebError::ProviderError(format!(
             "RawFetch refused the response: its body is larger than the {cap}-byte read cap"
         ))
     };
-    if response.content_length().is_some_and(|length| length > cap) {
-        return Err(too_large());
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
+    let max_bytes = usize::try_from(cap).unwrap_or(usize::MAX);
+    hkask_mcp_server::http_guard::read_response_bytes_bounded(response, max_bytes)
         .await
-        .map_err(|e| WebError::ProviderError(format!("RawFetch read error: {e}")))?
-    {
-        if (body.len() + chunk.len()) as u64 > cap {
-            return Err(too_large());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+        .map_err(|error| match error {
+            hkask_mcp_server::http_guard::BoundedReadError::ContentLengthExceeded { .. }
+            | hkask_mcp_server::http_guard::BoundedReadError::BodyExceeded { .. } => too_large(),
+            hkask_mcp_server::http_guard::BoundedReadError::ReadFailed(error) => {
+                WebError::ProviderError(format!("RawFetch read error: {error}"))
+            }
+        })
 }
 
 /// Decode a body to text: by the `charset` of its Content-Type when that
@@ -413,8 +380,6 @@ pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
-
-    use reqwest::dns::Resolve;
 
     use crate::test_support::http_fixture;
 
@@ -918,7 +883,8 @@ mod tests {
     #[tokio::test]
     async fn validating_resolver_rejects_loopback_resolution() {
         let name = "localhost".parse::<reqwest::dns::Name>().expect("name");
-        let error = match ValidatingResolver.resolve(name).await {
+        let resolver = hkask_mcp_server::http_guard::ValidatingDnsResolver::strict();
+        let error = match reqwest::dns::Resolve::resolve(&resolver, name).await {
             Err(error) => error,
             Ok(_) => panic!("localhost resolves to loopback and must be refused"),
         };

@@ -122,6 +122,17 @@ async fn propose_with_variant(
 }
 
 /// The full §P8.3 protocol through the tool seam: Declare → Vary → Test →
+/// The central `execute_tool` hook stamps the ontology axes; handlers must
+/// not need to remember to do it themselves.
+#[tokio::test]
+async fn tool_responses_carry_the_central_dual_axis_annotation() {
+    let server = make_server();
+    let proposed = propose(&server, "skill").await;
+    let ontology = &proposed["ontology"];
+    assert!(ontology["pko_procedure"].is_string());
+    assert!(ontology["dc_type"].is_string());
+}
+
 /// Select → Retain, then lineage and population read back the whole record.
 #[tokio::test]
 async fn full_protocol_runs_through_the_tool_seam() {

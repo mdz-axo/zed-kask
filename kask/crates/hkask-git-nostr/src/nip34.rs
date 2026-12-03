@@ -1,14 +1,12 @@
-//! NIP-34 event builders, parsers, and Private-vs-Public leak prevention.
+//! NIP-34 event builders and Private-vs-Public leak prevention.
 
 use hkask_types::net_guard::is_public_host;
 use url::Url;
 
 use crate::{
     ConnectionVisibility, ContributionInput, ContributionKind, GitNostrConfig, GitNostrError,
-    KIND_GRASP_LIST, KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE,
-    KIND_REPO_ANNOUNCEMENT, KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED,
-    KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES, Nip34StatusKind, RepoAnnouncementInput,
-    RepoStateInput, UnsignedNip34Event,
+    KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE, KIND_REPO_ANNOUNCEMENT,
+    KIND_REPO_STATE, MAX_PATCH_BYTES, RepoAnnouncementInput, RepoStateInput, UnsignedNip34Event,
 };
 
 pub(crate) fn build_announcement(

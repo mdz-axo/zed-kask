@@ -34,10 +34,10 @@ pub struct ScenariosBlockBody {
     pub calibration: Option<CalibrationSummary>,
     #[serde(default)]
     pub event_tree: Option<EventTreeSummary>,
-    /// Server-authoritative provenance for re-issuing the originating MCP tool
-    /// with modified args (T3/T4). `#[serde(default)]` so bodies emitted before
-    /// provenance landed parse with an empty (non-dispatchable) provenance and
-    /// the widget falls back to its hardcoded dispatch.
+    /// Server-authoritative provenance for render telemetry (`tool` and
+    /// `span_id`). `#[serde(default)]` so bodies emitted before provenance
+    /// landed parse with empty provenance; the widget is read-only and never
+    /// re-issues the originating tool.
     #[serde(default)]
     pub provenance: BlockProvenance,
 }
@@ -232,24 +232,17 @@ mod tests {
     #[test]
     fn provenance_defaults_empty_when_absent() {
         // A body emitted before provenance lands has no `provenance` key.
-        // Adding the field is non-breaking: provenance defaults empty and is
-        // not dispatchable.
         let body = parse_scenarios_body(r#"{"viz":"scenarios"}"#).expect("valid body");
-        assert!(!body.provenance.is_dispatchable());
         assert!(body.provenance.tool.is_none());
-        assert!(body.provenance.server.is_none());
+        assert!(body.provenance.span_id.is_none());
     }
 
     #[test]
-    fn provenance_parses_when_present() {
-        let json = r#"{"viz":"scenarios","provenance":{"tool":"scenario_quantify","server":"hkask-mcp-scenarios","args":{"event_id":"e1"}}}"#;
+    fn provenance_parses_telemetry_identity_when_present() {
+        let json =
+            r#"{"viz":"scenarios","provenance":{"tool":"scenario_quantify","span_id":"span-1"}}"#;
         let body = parse_scenarios_body(json).expect("valid body");
-        assert!(body.provenance.is_dispatchable());
         assert_eq!(body.provenance.tool.as_deref(), Some("scenario_quantify"));
-        assert_eq!(
-            body.provenance.server.as_deref(),
-            Some("hkask-mcp-scenarios")
-        );
-        assert_eq!(body.provenance.args["event_id"], "e1");
+        assert_eq!(body.provenance.span_id.as_deref(), Some("span-1"));
     }
 }

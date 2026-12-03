@@ -5,9 +5,15 @@
 //! byte-identical copies (audit S-04). Announcement semantics live in
 //! `loopback_announcement`; this module is only the socket mechanics.
 
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
 
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+
+use crate::loopback_announcement::{AnnouncementGuard, announce_loopback_listener};
 
 /// Cap on concurrent connections each sidecar holds open. One loopback
 /// sidecar per operator session; a burst beyond this sheds connections
@@ -22,6 +28,35 @@ pub async fn bind_loopback(port: u16) -> std::io::Result<(TcpListener, SocketAdd
     Ok((listener, address))
 }
 
+/// How a sidecar's loopback listener ended up at startup.
+#[derive(Debug, Clone)]
+pub enum ListenerState {
+    /// Accepting connections at this address.
+    Listening(SocketAddr),
+    /// Not accepting connections; the reason is the bind error.
+    Down(String),
+}
+
+impl ListenerState {
+    #[must_use]
+    pub fn address(&self) -> Option<SocketAddr> {
+        match self {
+            Self::Listening(address) => Some(*address),
+            Self::Down(_) => None,
+        }
+    }
+}
+
+/// Publish a sidecar's listener address, or withdraw it when the listener is
+/// down. The scheme is the only per-sidecar difference (`ws` vs `http`).
+pub fn announce_listener(
+    listener: &ListenerState,
+    scheme: &str,
+    path: &Path,
+) -> std::io::Result<AnnouncementGuard> {
+    announce_loopback_listener(listener.address(), scheme, path)
+}
+
 /// Whether an accept error is transient and the accept loop should back off
 /// and retry (resource-exhaustion included); anything else is fatal to the
 /// listener.
@@ -34,4 +69,41 @@ pub fn is_transient_accept_error(error: &std::io::Error) -> bool {
             | std::io::ErrorKind::ConnectionReset
             | std::io::ErrorKind::TimedOut
     ) || matches!(error.raw_os_error(), Some(23 | 24))
+}
+
+/// Accept loopback connections until the listener fails, handing each
+/// accepted socket to `handler` under the shared concurrency bound.
+///
+/// The sidecar-specific protocol work lives entirely in `handler`; this
+/// function owns the common transient-error backoff, semaphore, and task
+/// lifecycle.
+pub async fn serve_loopback<H, Fut>(listener: TcpListener, label: &'static str, handler: Arc<H>)
+where
+    H: Fn(TcpStream, SocketAddr) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let pending_sem = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
+    loop {
+        let (socket, remote) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(error) if is_transient_accept_error(&error) => {
+                tracing::warn!(%error, "{label} transient accept error; backing off");
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                continue;
+            }
+            Err(error) => {
+                tracing::error!(%error, "{label} listener stopped accepting connections");
+                return;
+            }
+        };
+        let Ok(permit) = Arc::clone(&pending_sem).try_acquire_owned() else {
+            drop(socket);
+            continue;
+        };
+        let handler = Arc::clone(&handler);
+        tokio::spawn(async move {
+            let _permit = permit;
+            handler(socket, remote).await;
+        });
+    }
 }

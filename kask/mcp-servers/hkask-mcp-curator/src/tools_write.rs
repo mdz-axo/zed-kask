@@ -1,5 +1,12 @@
 use super::*;
 
+/// Entity prefixes the MCP `curator_memory_prune` tool may hard-delete from
+/// (security remediation R3). Episodic only: shared turn storage and the
+/// skill-use incident log. A model caller must never reach the knowledge
+/// layer through this tool — full-store pruning is refused, and any prefix
+/// outside this allowlist is rejected.
+const PRUNABLE_PREFIX_ALLOWLIST: &[&str] = &[thread_turns::SHARED_TURN_PREFIX, "skill_use_issue:"];
+
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl CuratorServer {
     // ── Skill-use issue reporting (Co-evolution Phase 2) ────────────────
@@ -643,7 +650,7 @@ impl CuratorServer {
     /// confidence decay (lowers weight, never deletes) and confidence-based
     /// consolidation (deletes low-confidence).
     #[tool(
-        description = "Hard-delete curator h_mems older than max_age_days: by default turn storage only (curator:thread:), leaving knowledge-layer rows untouched. Set all_layers=true for the full store, or prefixes=[\"...\"] to prune only entities under those prefixes (e.g. the skill_use_issue: incident log); spare_recalled_within_days spares rows recalled within that many days. Deterministic, non-LLM. Distinct from confidence-based consolidation."
+        description = "Hard-delete curator h_mems older than max_age_days: by default turn storage only (curator:thread:), leaving knowledge-layer rows untouched. prefixes=[\"...\"] prunes only allowlisted episodic prefixes (curator:thread:, skill_use_issue:); any other prefix is refused. all_layers=true is refused — full-store pruning is not available through this MCP tool, so a model caller cannot delete knowledge-layer memories; name an allowlisted episodic prefix instead. spare_recalled_within_days spares rows recalled within that many days. Deterministic, non-LLM. Distinct from confidence-based consolidation."
     )]
     pub async fn curator_memory_prune(
         &self,
@@ -673,18 +680,26 @@ impl CuratorServer {
             let call_provenance = hkask_mcp_server::current_call_provenance();
 
             let all_layers = req.all_layers.unwrap_or(false);
-            // Fail-closed scope: the default valve touches turn storage
-            // only — knowledge-layer rows (rulings, verified status,
-            // lessons) are destroyed only by explicit opt-in. A caller-
-            // supplied `prefixes` list narrows the valve to those entity
-            // prefixes (e.g. the skill_use_issue: incident log); empty
-            // and all_layers-conflicting scope requests are rejected
-            // visibly — a silent no-op or a silently-picked scope is a
-            // broken feedback loop.
+            // R3 fail-closed scope: a model caller may only prune the
+            // allowlisted episodic prefixes — turn storage and the
+            // skill-use incident log. Full-store pruning is refused
+            // outright, so no caller-controlled argument can reach
+            // knowledge-layer rows (rulings, verified status, lessons).
+            // Empty, conflicting, and non-allowlisted scope requests are
+            // rejected visibly — a silent no-op or a silently-picked scope
+            // is a broken feedback loop.
             if all_layers && req.prefixes.is_some() {
                 return Err(McpToolError::invalid_argument(
                     "conflicting scopes: all_layers=true and prefixes are both set — name one scope",
                 ));
+            }
+            if all_layers {
+                return Err(McpToolError::invalid_argument(format!(
+                    "all_layers=true is not available through curator_memory_prune: full-store \
+                     pruning is refused so a model caller cannot delete knowledge-layer memories. \
+                     Name an allowlisted episodic prefix instead: {}",
+                    PRUNABLE_PREFIX_ALLOWLIST.join(", ")
+                )));
             }
             if let Some(prefixes) = req.prefixes.as_deref() {
                 if prefixes.is_empty() {
@@ -692,13 +707,21 @@ impl CuratorServer {
                         "prefixes must name at least one entity prefix — an empty list would silently prune nothing",
                     ));
                 }
+                for prefix in prefixes {
+                    if !PRUNABLE_PREFIX_ALLOWLIST.contains(&prefix.as_str()) {
+                        return Err(McpToolError::invalid_argument(format!(
+                            "prefix '{prefix}' is not allowlisted for curator_memory_prune: \
+                             allowed episodic prefixes are [{}]. Knowledge-layer and unknown \
+                             prefixes are refused so a model caller cannot delete durable memory.",
+                            PRUNABLE_PREFIX_ALLOWLIST.join(", ")
+                        )));
+                    }
+                }
             }
-            let explicit_scope: Option<Vec<&str>> = if all_layers {
-                None
-            } else if let Some(prefixes) = req.prefixes.as_deref() {
-                Some(prefixes.iter().map(String::as_str).collect())
+            let explicit_scope: Vec<&str> = if let Some(prefixes) = req.prefixes.as_deref() {
+                prefixes.iter().map(String::as_str).collect()
             } else {
-                Some(vec![thread_turns::SHARED_TURN_PREFIX])
+                vec![thread_turns::SHARED_TURN_PREFIX]
             };
 
             let mut outcome = hkask_memory::memory_store::PruneOutcome {
@@ -711,7 +734,7 @@ impl CuratorServer {
             for memory in &memories {
                 let (part, excluded) = prune_admitted_by_age(
                     memory,
-                    explicit_scope.as_deref(),
+                    Some(explicit_scope.as_slice()),
                     req.max_age_days,
                     req.spare_recalled_within_days,
                 )?;
@@ -964,7 +987,7 @@ impl CuratorServer {
     /// reported as `divergence_md_present: false` and skips seam checks
     /// visibly rather than faking them.
     #[tool(
-        description = "Read-only citation staleness sweep (rows_deleted == 0) over knowledge-layer h_mems: flags missing files, out-of-bounds file:line, and D<N> seams retired from DIVERGENCE.md. Never deletes rows; flagged rows are therapy candidates for operator-approved re-anchoring or pruning. repo_root is the workspace root to check citations against (the directory containing DIVERGENCE.md); a missing DIVERGENCE.md is reported as divergence_md_present=false. Deterministic, non-LLM."
+        description = "Read-only citation staleness sweep (rows_deleted == 0) over knowledge-layer h_mems: flags missing files, out-of-bounds file:line, and D<N> seams retired from DIVERGENCE.md. Never deletes rows; flagged rows are therapy candidates for operator-approved re-anchoring or pruning. repo_root is the workspace root to check citations against (the directory containing DIVERGENCE.md); it must resolve inside the server's allowed read roots (CWD/data/artifacts) — an arbitrary filesystem root is refused. A missing DIVERGENCE.md is reported as divergence_md_present=false. Deterministic, non-LLM."
     )]
     pub async fn curator_citation_staleness_sweep(
         &self,
@@ -972,12 +995,10 @@ impl CuratorServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "curator_citation_staleness_sweep", async {
             require_text("repo_root", &req.repo_root)?;
-            let repo_root = std::path::PathBuf::from(req.repo_root.trim());
-            if !repo_root.is_dir() {
-                return Err(McpToolError::invalid_argument(
-                    "repo_root must be an existing directory — the workspace root containing DIVERGENCE.md",
-                ));
-            }
+            // F7: confine the sweep to the server's allowed read roots
+            // (CWD/data/artifacts). A caller-supplied arbitrary filesystem
+            // root is refused by containment, not read.
+            let repo_root = hkask_mcp_server::contain_for_read(req.repo_root.trim())?;
             let memories = read_memories_for_call(&self.db)?;
 
             let mut rows_scanned = 0usize;

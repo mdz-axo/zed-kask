@@ -9,7 +9,7 @@
 //! There is exactly one copy of each secret, in `kask://credentials/*`.
 
 use crate::keychain_keys::KEY_DB_PASSPHRASE;
-use crate::passphrase::DEFAULT_PASSPHRASE;
+use crate::passphrase::generate_passphrase;
 use hkask_types::NotFound;
 use hkask_types::secret::SecretRef;
 use thiserror::Error;
@@ -479,26 +479,29 @@ pub fn resolve_db_passphrase_string() -> Result<Zeroizing<String>, KeychainError
 }
 
 /// Provision the DB passphrase — the one canonical chain (env → keychain
-/// → first-run default), so no consumer re-implements resolution tiers.
+/// → first-run generation), so no consumer re-implements resolution tiers.
 ///
 /// `resolve_db_passphrase_string` covers env → keychain; this adds the
-/// first-run tier: when no entry exists, store the fixed default
-/// (`DEFAULT_PASSPHRASE`) and return it. The bridge's agent provisioning
-/// and the MCP launch path both route through here — one chain keeps the
-/// rotation-ordering invariant (rotate every DB before the keychain
-/// write) anchored to a single resolution path.
+/// first-run tier: when no entry exists, generate a random per-install
+/// passphrase, store it in the keychain, and return it. A missing entry is
+/// never replaced by a source-shipped constant (security remediation R2).
+/// The bridge's agent provisioning and the MCP launch path both route
+/// through here — one chain keeps the rotation-ordering invariant (rotate
+/// every DB before the keychain write) anchored to a single resolution path.
 pub fn provision_db_passphrase_string() -> Result<Zeroizing<String>, KeychainError> {
     match resolve_db_passphrase_string() {
         Ok(passphrase) => Ok(passphrase),
         Err(KeychainError::NotFound(_)) => {
-            let word = DEFAULT_PASSPHRASE.to_string();
-            Keychain.store_by_key(KEY_DB_PASSPHRASE, word.as_bytes())?;
+            let passphrase = generate_passphrase().map_err(|error| {
+                KeychainError::Platform(format!("failed to generate DB passphrase: {error}"))
+            })?;
+            Keychain.store_by_key(KEY_DB_PASSPHRASE, passphrase.as_bytes())?;
             info!(
-                "Provisioned the DB passphrase with the first-run default and stored it \
-                 in the keychain. Change it via the settings UI (Security page) or the \
+                "Provisioned a random per-install DB passphrase and stored it in the \
+                 keychain. Change it via the settings UI (Security page) or the \
                  HKASK_DB_PASSPHRASE env var."
             );
-            Ok(Zeroizing::new(word))
+            Ok(passphrase)
         }
         Err(e) => Err(e),
     }
@@ -717,20 +720,33 @@ mod integration_tests {
 
     /// expect: "First-run provisioning is stable without touching another user's key" [P1]
     #[test]
-    fn provision_stores_default_when_absent_and_is_stable_after() {
+    fn provision_generates_random_when_absent_and_is_stable_after() {
         let first = provision_db_passphrase_string();
         let second = provision_db_passphrase_string();
 
-        let first = first.expect("provision with no entry must store the default and return it");
-        assert_eq!(
+        let first = first.expect("provision with no entry must generate and store a passphrase");
+        assert!(
+            first.len() >= 32,
+            "first-run passphrase must be high-entropy hex (>= 32 chars), got {}",
+            first.len()
+        );
+        assert!(
+            first.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "first-run passphrase must be hex-encoded"
+        );
+        // The retired source-shipped default, assembled at runtime so the
+        // literal never appears in kask Rust source
+        // (check-no-default-passphrase.sh).
+        let removed_default = ["all", "ostery"].concat();
+        assert_ne!(
             first.as_str(),
-            DEFAULT_PASSPHRASE,
-            "first-run provisioning must use the fixed default"
+            removed_default.as_str(),
+            "first-run provisioning must not use the retired source-shipped default"
         );
         let second = second.expect("second provision must resolve the stored entry");
         assert_eq!(
             second.as_str(),
-            DEFAULT_PASSPHRASE,
+            first.as_str(),
             "provisioning must be idempotent — the stored entry wins on the second call"
         );
     }

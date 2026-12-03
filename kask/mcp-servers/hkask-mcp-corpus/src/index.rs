@@ -481,12 +481,12 @@ impl PassageIndex {
 pub(crate) fn validate_vectors(vectors: &[Vec<f32>], expected: usize) -> Result<(), McpToolError> {
     if vectors.len() != expected
         || vectors.iter().any(|vector| {
-            vector.len() != crate::embedding_dim() || vector.iter().any(|value| !value.is_finite())
+            vector.len() != hkask_storage::embedding_dim() || vector.iter().any(|value| !value.is_finite())
         })
     {
         return Err(McpToolError::unavailable(format!(
             "Embedding response must contain {expected} finite vectors of dimension {}; got {} vectors",
-            crate::embedding_dim(),
+            hkask_storage::embedding_dim(),
             vectors.len()
         )));
     }
@@ -592,7 +592,7 @@ mod tests {
             PublicationScope::Entities(vec![entity.into()]),
             hkask_types::WebID::new(),
         )?;
-        let vector = vec![1.0; crate::embedding_dim()];
+        let vector = vec![1.0; hkask_storage::embedding_dim()];
         let publish_one = |text: &str, emb: &[f32]| {
             index.publish_durable_batch(
                 &write,
@@ -644,7 +644,7 @@ mod tests {
             "invalid vector cannot replace the passage row"
         );
         let cold =
-            MemoryStore::open_existing(path, "semantic-fixture-key", crate::embedding_dim())?;
+            MemoryStore::open_existing(path, "semantic-fixture-key", hkask_storage::embedding_dim())?;
         let hits = cold.search_similar(&vector, 5, "test-model", None)?;
         assert_eq!(hits.results.len(), 1);
         assert_eq!(

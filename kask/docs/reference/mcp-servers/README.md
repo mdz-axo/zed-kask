@@ -174,8 +174,9 @@ it:[^ousterhout-deletion]
 The contract lives in `registry/templates/superforecasting/README.md` as the "Deterministic
 Primitives" table. It maps each skill stage to the `hkask-forecast` function that implements
 its deterministic core, or marks the stage "natural-language only". The contract is
-mechanically verified by `scripts/check-forecast-conformance.sh` (run in CI), which
-asserts:[^fagan-inspection]
+mechanically checkable by `scripts/check-forecast-conformance.sh`, which asserts
+(the script's selftest runs in CI; the conformance gate itself is advisory and
+unwired):[^fagan-inspection]
 
 1. Every `hkask-forecast` public function is referenced in the contract table (no orphan
    primitives).

@@ -28,8 +28,7 @@ use hyper::{HeaderMap, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use nostr_sdk::prelude::LocalRelay;
 use sha1::{Digest, Sha1};
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::net::{TcpListener, TcpStream};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -175,42 +174,23 @@ impl Service<Request<Incoming>> for Front {
 
 /// Serve connections until the listener fails. Each connection is one task.
 pub async fn serve(listener: TcpListener, relay: LocalRelay, port: u16, relay_info: String) {
-    let pending_sem = Arc::new(Semaphore::new(
-        hkask_mcp_server::loopback::MAX_PENDING_CONNECTIONS,
-    ));
-    loop {
-        let (socket, remote) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(error) if hkask_mcp_server::loopback::is_transient_accept_error(&error) => {
-                tracing::warn!(%error, "transient accept error on relay listener; backing off");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            }
-            Err(error) => {
-                tracing::error!(%error, "relay listener stopped accepting connections");
-                return;
-            }
-        };
-        let Ok(permit) = Arc::clone(&pending_sem).try_acquire_owned() else {
-            drop(socket);
-            continue;
-        };
+    let handler = Arc::new(move |socket: TcpStream, remote: SocketAddr| {
         let front = Front {
             relay: relay.clone(),
             remote,
             port,
             relay_info: relay_info.clone(),
         };
-        tokio::spawn(async move {
-            let _permit = permit;
+        async move {
             let handshake = http1::Builder::new()
                 .serve_connection(TokioIo::new(socket), front)
                 .with_upgrades();
             if let Ok(Err(error)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
                 tracing::debug!(%remote, %error, "relay HTTP connection ended with an error");
             }
-        });
-    }
+        }
+    });
+    hkask_mcp_server::loopback::serve_loopback(listener, "relay", handler).await;
 }
 
 #[cfg(test)]

@@ -135,7 +135,7 @@ classDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
 verified_date: 2026-12-01
-verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind::apply, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
+verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
 status: VERIFIED
 -->
 

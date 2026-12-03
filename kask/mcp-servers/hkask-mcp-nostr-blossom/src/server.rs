@@ -3,8 +3,7 @@
 //! `nostr_blossom_list`, `nostr_blossom_log`).
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -31,12 +30,6 @@ pub const ACCESS_LIMITS: [&str; 4] = [
     "DELETE removes only the signing pubkey's ownership reference; the blob file is unlinked only when zero owners remain.",
     "No MCP tool modifies the allowlist, quota, port, or public_base_url, and this server holds no secret key.",
 ];
-
-#[derive(Debug, Clone)]
-pub enum ListenerState {
-    Listening(SocketAddr),
-    Down(String),
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BlossomDecision {
@@ -139,23 +132,13 @@ impl BlossomState {
     }
 }
 
+pub use hkask_mcp_server::loopback::{ListenerState, announce_listener};
 pub use hkask_mcp_server::loopback_announcement::AnnouncementGuard;
 
 pub fn default_announcement_path() -> PathBuf {
     hkask_types::agent_paths::resolve_under_data_dir(
         &hkask_ipc_wire::nostr_wire::local_blossom_announcement_path(),
     )
-}
-
-pub fn announce_listener(
-    listener: &ListenerState,
-    path: &Path,
-) -> std::io::Result<AnnouncementGuard> {
-    let address = match listener {
-        ListenerState::Listening(address) => Some(*address),
-        ListenerState::Down(_) => None,
-    };
-    hkask_mcp_server::loopback_announcement::announce_loopback_listener(address, "http", path)
 }
 
 hkask_mcp_server::mcp_server!(

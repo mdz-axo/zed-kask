@@ -5,6 +5,7 @@
 //! `kind: 24242` auth for `PUT /upload`, `HEAD /upload`, and `DELETE /<sha256>`.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -27,7 +28,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWriteExt, ReadBuf};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
 use crate::auth::{AuthAction, is_valid_sha256_hex, verify_blossom_auth};
@@ -1062,40 +1063,21 @@ impl Service<Request<Incoming>> for BlossomFront {
 }
 
 pub async fn serve(listener: TcpListener, state: Arc<BlossomState>, port: u16) {
-    let conn_sem = Arc::new(Semaphore::new(
-        hkask_mcp_server::loopback::MAX_PENDING_CONNECTIONS,
-    ));
     let upload_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS));
-    loop {
-        let (socket, remote) = match listener.accept().await {
-            Ok(accepted) => accepted,
-            Err(error) if hkask_mcp_server::loopback::is_transient_accept_error(&error) => {
-                tracing::warn!(%error, "transient accept error on blossom listener; backing off");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
-            }
-            Err(error) => {
-                tracing::error!(%error, "blossom listener stopped accepting connections");
-                return;
-            }
-        };
-        let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() else {
-            drop(socket);
-            continue;
-        };
+    let handler = Arc::new(move |socket: TcpStream, remote: SocketAddr| {
         let front = BlossomFront {
             state: Arc::clone(&state),
             port,
             upload_sem: Arc::clone(&upload_sem),
         };
-        tokio::spawn(async move {
-            let _permit = permit;
+        async move {
             let conn = http1::Builder::new()
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(socket), front);
             if let Ok(Err(error)) = tokio::time::timeout(HTTP_CONNECTION_TIMEOUT, conn).await {
                 tracing::debug!(%remote, %error, "blossom HTTP connection ended with an error");
             }
-        });
-    }
+        }
+    });
+    hkask_mcp_server::loopback::serve_loopback(listener, "blossom", handler).await;
 }

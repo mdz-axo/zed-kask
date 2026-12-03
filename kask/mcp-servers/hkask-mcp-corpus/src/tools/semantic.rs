@@ -507,7 +507,7 @@ impl CorpusServer {
                         router.embed_with_dimensions(
                             &model_name,
                             &batch_texts,
-                            Some(crate::embedding_dim() as u32),
+                            Some(hkask_storage::embedding_dim() as u32),
                         )
                     },
                 )

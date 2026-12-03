@@ -62,6 +62,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use settings::{LanguageModelSelection, Settings as _, SettingsStore, SidebarSide};
 use std::any::TypeId;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use util::{
     paths::SanitizedPath,
@@ -97,10 +98,8 @@ pub(crate) fn resolve_agent_image(
     dest_url: &str,
     worktree_roots: &[PathBuf],
 ) -> Option<ImageSource> {
-    if dest_url.starts_with("http://") || dest_url.starts_with("https://") {
-        return Some(ImageSource::Resource(Resource::Uri(SharedUri::from(
-            dest_url.to_string(),
-        ))));
+    if let Some(source) = resolve_remote_agent_image(dest_url) {
+        return Some(source);
     }
 
     let path = Path::new(dest_url);
@@ -118,6 +117,60 @@ pub(crate) fn resolve_agent_image(
     }
 
     None
+}
+
+/// Resolve a remote agent-markdown image, admitting only public HTTPS URLs.
+///
+/// Returns `None` for non-URL strings (so the caller keeps its local path
+/// handling) and for URLs rejected by the synchronous public-URL policy:
+/// non-`https` schemes, embedded credentials, non-public literal IPs, and
+/// local/internal domain names.
+fn resolve_remote_agent_image(dest_url: &str) -> Option<ImageSource> {
+    let url = url::Url::parse(dest_url).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    match url.host()? {
+        url::Host::Ipv4(ip) => {
+            if is_non_public_image_ip(IpAddr::V4(ip)) {
+                return None;
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if is_non_public_image_ip(IpAddr::V6(ip)) {
+                return None;
+            }
+        }
+        url::Host::Domain(domain) => {
+            if is_local_image_domain(domain) {
+                return None;
+            }
+        }
+    }
+    Some(ImageSource::Resource(Resource::Uri(SharedUri::from(
+        dest_url.to_string(),
+    ))))
+}
+
+fn is_non_public_image_ip(ip: IpAddr) -> bool {
+    use hkask_types::net_guard;
+
+    net_guard::is_private_or_reserved_ip(ip)
+        || net_guard::is_loopback_ip(ip)
+        || net_guard::is_unspecified_ip(ip)
+}
+
+fn is_local_image_domain(domain: &str) -> bool {
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    domain == "localhost"
+        || domain.ends_with(".localhost")
+        || domain == "local"
+        || domain.ends_with(".local")
+        || domain == "internal"
+        || domain.ends_with(".internal")
 }
 
 pub(crate) fn project_path_for_file_link(
@@ -1502,5 +1555,57 @@ mod tests {
         assert_eq!(action.agent, Agent::NativeAgent.id());
 
         assert!(serde_json::from_str::<NewExternalAgentThread>(r#"{}"#).is_err());
+    }
+
+    #[test]
+    fn test_resolve_agent_image_admits_public_https() {
+        let roots = [];
+        match resolve_agent_image("https://example.com/x.png", &roots) {
+            Some(ImageSource::Resource(Resource::Uri(uri))) => {
+                assert_eq!(uri.to_string(), "https://example.com/x.png");
+            }
+            _ => panic!("expected a public https URI image source"),
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_http() {
+        assert!(resolve_agent_image("http://example.com/x.png", &[]).is_none());
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_non_public_ip_literals() {
+        for url in [
+            "https://127.0.0.1/x.png",
+            "https://[::1]/x.png",
+            "https://10.0.0.1/x.png",
+            "https://169.254.169.254/x.png",
+            "https://0.0.0.0/x.png",
+        ] {
+            assert!(
+                resolve_agent_image(url, &[]).is_none(),
+                "{url} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_local_domains() {
+        for url in [
+            "https://localhost/x.png",
+            "https://api.localhost/x.png",
+            "https://printer.local/x.png",
+            "https://metadata.internal/x.png",
+        ] {
+            assert!(
+                resolve_agent_image(url, &[]).is_none(),
+                "{url} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_embedded_credentials() {
+        assert!(resolve_agent_image("https://user:pass@example.com/x.png", &[]).is_none());
     }
 }

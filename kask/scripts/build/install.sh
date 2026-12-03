@@ -583,22 +583,10 @@ setup_environment() {
     # Add zed-kask to PATH (delegates to install-common.sh).
     add_to_path
 
-    # Also export for this script's process.
+    # Also export for this script's process. Runtime config/data directories
+    # are created by the application under the `zed-kask` app id (D28); the
+    # installer does not pre-create the stale `hkask` paths.
     export PATH="$BIN_DIR:$PATH"
-
-    # Create config directory
-    local config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hkask"
-    if [ ! -d "$config_dir" ]; then
-        mkdir -p "$config_dir"
-        log "Created config directory: $config_dir"
-    fi
-
-    # Create data directory
-    local data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/hkask"
-    if [ ! -d "$data_dir" ]; then
-        mkdir -p "$data_dir"
-        log "Created data directory: $data_dir"
-    fi
 
     log_success "Environment configured"
 }

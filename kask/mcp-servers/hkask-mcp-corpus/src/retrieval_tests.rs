@@ -45,7 +45,7 @@ impl InferencePort for IdentityPort {
         let count = texts.len();
         Box::pin(async move {
             Ok(hkask_types::EmbeddingBatch {
-                vectors: vec![vec![1.0; crate::embedding_dim()]; count],
+                vectors: vec![vec![1.0; hkask_storage::embedding_dim()]; count],
                 requested_model,
                 actual_model,
                 usage: hkask_types::InferenceUsage::default(),
@@ -63,7 +63,7 @@ impl InferencePort for IdentityPort {
         // the store's width, and this stub embeds at the same resolver — a
         // request mismatch is a test bug, asserted here.
         if let Some(d) = dimensions {
-            debug_assert_eq!(d as usize, crate::embedding_dim());
+            debug_assert_eq!(d as usize, hkask_storage::embedding_dim());
         }
         self.embed_with_identity(model, texts)
     }
@@ -201,9 +201,9 @@ impl InferencePort for RecordingPort {
                         vec![
                             1.0;
                             if self.wrong_dimension {
-                                crate::embedding_dim() + 1
+                                hkask_storage::embedding_dim() + 1
                             } else {
-                                crate::embedding_dim()
+                                hkask_storage::embedding_dim()
                             }
                         ]
                     })
@@ -230,7 +230,7 @@ impl InferencePort for RecordingPort {
         // same resolver (its wrong_dimension knob perturbs the response, not
         // the request) — a request mismatch is a test bug, asserted here.
         if let Some(d) = dimensions {
-            debug_assert_eq!(d as usize, crate::embedding_dim());
+            debug_assert_eq!(d as usize, hkask_storage::embedding_dim());
         }
         self.embed_with_identity(model, texts)
     }
@@ -603,7 +603,7 @@ async fn composition_routes_models_through_injected_port_and_surfaces_generation
             *port.embedding_requests.lock().expect("embedding requests"),
             vec![(
                 "offline/selected-embedding".into(),
-                Some(crate::embedding_dim() as u32)
+                Some(hkask_storage::embedding_dim() as u32)
             )]
         );
         assert_eq!(
@@ -633,7 +633,7 @@ async fn style_tools_classify_provider_failures_without_losing_detail() {
         .expect("style database");
     let config_path = directory.path().join("cognition.yaml");
     let mut config = json!({
-        "author":"test", "embedding":{"model":"offline", "dim":crate::embedding_dim(),
+        "author":"test", "embedding":{"model":"offline", "dim":hkask_storage::embedding_dim(),
         "centroid_entity_ref":"style:test:centroid"},
         "validation":{"centroid_distance_max":1.0}
     });
@@ -908,7 +908,7 @@ async fn centroid_tool_stores_style_centroid_and_unblocks_compose_validation() {
     // RecordingPort embeds everything as [1.0; dim], so the generated
     // prose sits at cosine distance 0.0 from the all-ones centroid.
     let config = serde_json::from_value(json!({
-        "author":"jb-test", "embedding":{"model":"offline", "dim":crate::embedding_dim(),
+        "author":"jb-test", "embedding":{"model":"offline", "dim":hkask_storage::embedding_dim(),
         "centroid_entity_ref":"style:jb-test:centroid", "retrieval":{"k_max":10}},
         "validation":{"centroid_distance_max":1.0}
     }))
@@ -956,7 +956,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
         store
             .store_embedding(
                 entity_ref,
-                &vec![value; crate::embedding_dim()],
+                &vec![value; hkask_storage::embedding_dim()],
                 "offline",
                 None,
             )
@@ -990,7 +990,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
     let config_path = directory.path().join("cognition.yaml");
     // Deliberately points at the opposite author centroid: rewrite must override it.
     let config = json!({
-        "author":"step6", "embedding":{"model":"offline", "dim":crate::embedding_dim(),
+        "author":"step6", "embedding":{"model":"offline", "dim":hkask_storage::embedding_dim(),
         "centroid_entity_ref":"style:step6:centroid", "retrieval":{"k_max":10}},
         "validation":{"centroid_distance_max":0.25}
     });
@@ -1029,7 +1029,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
     store
         .store_embedding(
             "style:step6:hopper:centroid",
-            &vec![-1.0; crate::embedding_dim()],
+            &vec![-1.0; hkask_storage::embedding_dim()],
             "offline",
             None,
         )
@@ -1074,7 +1074,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
         .expect("stored target");
     assert_eq!(
         stored.first().expect("target").1,
-        vec![-1.0; crate::embedding_dim()],
+        vec![-1.0; hkask_storage::embedding_dim()],
         "no partial overwrite"
     );
     assert_eq!(store.embedding_count().expect("count"), 7);
@@ -1091,13 +1091,13 @@ async fn rewrite_centroid_lookup_failure_is_not_missing() {
     store
         .store_embedding(
             "style:test:hopper:centroid",
-            &vec![1.0; crate::embedding_dim()],
+            &vec![1.0; hkask_storage::embedding_dim()],
             "offline",
             None,
         )
         .expect("seed centroid");
     let config = json!({
-        "author":"test", "embedding":{"model":"offline", "dim":crate::embedding_dim(),
+        "author":"test", "embedding":{"model":"offline", "dim":hkask_storage::embedding_dim(),
         "centroid_entity_ref":"style:test:hopper:centroid"},
         "validation":{"centroid_distance_max":0.25}
     });
@@ -1176,7 +1176,7 @@ fn composition_request(
     method: Value,
 ) -> crate::compose::ComposeRequest {
     let config = serde_json::from_value(json!({
-        "author":"test", "embedding":{"model":"offline", "dim":crate::embedding_dim(),
+        "author":"test", "embedding":{"model":"offline", "dim":hkask_storage::embedding_dim(),
         "centroid_entity_ref":"style:test:centroid", "retrieval":{"k_max":10,"declared_method":method}},
         "validation":{"centroid_distance_max":1.0}
     })).expect("cognition config");
@@ -1847,7 +1847,7 @@ async fn retrieval_missing_text_is_visible_without_generation() {
     store
         .store_embedding(
             "legacy:1",
-            &vec![1.0; crate::embedding_dim()],
+            &vec![1.0; hkask_storage::embedding_dim()],
             "offline",
             None,
         )
@@ -2125,7 +2125,7 @@ async fn assertions_remain_chunk_metadata_without_replacing_source_passage() {
     let store = hkask_memory::MemoryStore::open_existing(
         &database.to_string_lossy(),
         PASSPHRASE,
-        crate::embedding_dim(),
+        hkask_storage::embedding_dim(),
     )
     .expect("stored metadata");
     let rows = store
@@ -2212,7 +2212,7 @@ async fn retrieval_replacement_error_survives_tool_boundary() {
     let memory = hkask_memory::MemoryStore::open_existing(
         &database.to_string_lossy(),
         PASSPHRASE,
-        crate::embedding_dim(),
+        hkask_storage::embedding_dim(),
     )
     .expect("memory before failed replacement");
     let rows_before = memory.h_mems_by_entity_prefix("").expect("prior rows");
@@ -2340,7 +2340,7 @@ async fn h8_query_options_and_fixed_budgets() {
         .publish_ephemeral(
             &permit,
             &passages,
-            vec![vec![1.0; crate::embedding_dim()]; 6],
+            vec![vec![1.0; hkask_storage::embedding_dim()]; 6],
             &crate::default_embedding_model().expect("model"),
         )
         .expect("publish");
@@ -2705,7 +2705,7 @@ async fn h8_rmcp_post_lisp_cancellation_preserves_inference() {
             .publish_ephemeral(
                 &permit,
                 &[("h8:original".into(), ORIGINAL.into())],
-                vec![vec![1.0; crate::embedding_dim()]],
+                vec![vec![1.0; hkask_storage::embedding_dim()]],
                 &crate::default_embedding_model().expect("model"),
             )
             .expect("original passage");

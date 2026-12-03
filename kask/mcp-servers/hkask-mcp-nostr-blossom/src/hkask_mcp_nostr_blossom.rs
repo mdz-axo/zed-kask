@@ -49,7 +49,7 @@ pub async fn start_with(
     };
 
     let state = Arc::new(BlossomState::new(store, config, store_dir, listener_state));
-    let announcement = announce_listener(&state.listener, &announcement_path)
+    let announcement = announce_listener(&state.listener, "http", &announcement_path)
         .unwrap_or_else(|_| AnnouncementGuard::empty());
 
     let task = bound.map(|(listener, addr)| {

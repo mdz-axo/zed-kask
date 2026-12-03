@@ -2972,7 +2972,7 @@ impl Element for MarkdownElement {
                                 let is_viz_block = matches!(
                                     kind,
                                     CodeBlockKind::FencedLang(lang)
-                                        if lang == "media" || lang == "graph" || lang == "kanban" || lang == "scenarios" || lang == "media"
+                                        if lang == "media" || lang == "graph" || lang == "kanban" || lang == "scenarios"
                                 );
                                 if is_viz_block {
                                     let block_source = &parsed_markdown.source[range.clone()];

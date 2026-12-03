@@ -3,7 +3,7 @@ name = "hkask-mcp-nostr-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Nostr client MCP server — reads the Nostr identity configured in settings and events from the local relay and the seed relays. Seven tools read. The publish path (nostr_publish_note, ruled 2026-11-13/2026-11-14) asks the editor to sign over the inference IPC wire. The server receives no credential, holds no key and cannot sign: it depends on hkask-nostr-core (public operations) and never on hkask-nostr-signer"
+description = "Nostr client MCP server — 26 tools over the Nostr identity configured in settings and events from the local relay and the seed relays. Reads are unauthenticated; the ruled publish family asks the editor to sign over the inference IPC wire. The server receives no credential, holds no key and cannot sign: it depends on hkask-nostr-core (public operations) and never on hkask-nostr-signer"
 
 [lib]
 name = "hkask_mcp_nostr_client"

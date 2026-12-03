@@ -19,7 +19,8 @@
 # (Fermi averaging, shrinkage, Bayes, Brier) and excludes struct constructors
 # like `FermiQuestion::new`, which are not methodology stages.
 #
-# Runs in CI (kask-invariants.yml, "Skills" step).
+# Its selftest runs in CI (kask-invariants.yml gate-selftests glob); the
+# conformance gate itself is advisory and is not wired.
 # Run locally: scripts/check-forecast-conformance.sh
 
 set -euo pipefail

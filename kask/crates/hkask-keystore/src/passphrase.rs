@@ -1,30 +1,57 @@
-//! Default DB passphrase for first-run provisioning.
+//! First-run DB passphrase provisioning.
 //!
 //! Every SQLCipher database the managed servers open (curator, corpus,
-//! experimentation, kata-kanban, research) defaults to
-//! `"allostery"` on first run — ONE passphrase for every DB. The user can
-//! change it later via the settings UI (which triggers atomic DB re-encryption)
-//! or the `HKASK_DB_PASSPHRASE` env var. There is no random generation — a
-//! fixed default eliminates the passphrase/DB desync class of bugs where the
-//! keychain loses a generated word and the DB becomes unrecoverable.
+//! experimentation, kata-kanban, research) shares one passphrase. On first
+//! run — when neither the `HKASK_DB_PASSPHRASE` env var nor the keychain
+//! entry exists — provisioning generates a random per-install passphrase
+//! (32 bytes from the OS CSPRNG, hex-encoded) and stores it in the OS
+//! keychain. A missing keychain entry is never replaced by a source-shipped
+//! constant: the retired fixed default was a known credential for every
+//! install (security remediation R2).
+//!
+//! The user can change the passphrase later via the settings UI (which
+//! triggers atomic DB re-encryption) or the `HKASK_DB_PASSPHRASE` env var.
 
-/// The default passphrase for all SQLCipher databases.
+use rand::TryRngCore as _;
+use zeroize::Zeroizing;
+
+/// Generate a fresh high-entropy DB passphrase.
 ///
-/// Chosen as a memorable, 9-letter English word that satisfies the >=8 char
-/// minimum enforced by the storage layer. Not a security boundary — the
-/// keychain is the security boundary. This default exists so first-run
-/// provisioning always produces a DB the user can open, change, and recover.
-pub const DEFAULT_PASSPHRASE: &str = "allostery";
+/// 32 bytes from the OS CSPRNG, hex-encoded to 64 ASCII characters, wrapped
+/// in `Zeroizing`. Fails closed: an OS RNG error is returned to the caller,
+/// never replaced by a fallback constant.
+pub fn generate_passphrase() -> Result<Zeroizing<String>, String> {
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng
+        .try_fill_bytes(bytes.as_mut())
+        .map_err(|error| format!("OS random number generator unavailable: {error}"))?;
+    Ok(Zeroizing::new(hex::encode(&bytes[..])))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn default_passphrase_is_at_least_eight_letters() {
+    fn generated_passphrase_is_64_lowercase_hex_chars() {
+        let passphrase = generate_passphrase().expect("OS CSPRNG must be available");
+        assert_eq!(passphrase.len(), 64, "32 bytes hex-encoded is 64 chars");
         assert!(
-            DEFAULT_PASSPHRASE.len() >= 8,
-            "default passphrase must be >= 8 chars for SQLCipher"
+            passphrase
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+            "hex::encode emits lowercase hex"
+        );
+    }
+
+    #[test]
+    fn generated_passphrases_are_per_install_random() {
+        let first = generate_passphrase().expect("OS CSPRNG must be available");
+        let second = generate_passphrase().expect("OS CSPRNG must be available");
+        assert_ne!(
+            first.as_str(),
+            second.as_str(),
+            "two CSPRNG draws must not collide"
         );
     }
 }

@@ -6,8 +6,11 @@
 //! an instance-fact graph or an OWL reasoner: no transitive or inferred edge is
 //! ever added. A path proves only the stated relations between concept IDs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
+
+#[cfg(test)]
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 

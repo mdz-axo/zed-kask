@@ -239,7 +239,7 @@ impl ComposeService {
             .embed_with_dimensions(
                 &request.cognition.embedding.model,
                 std::slice::from_ref(&request.prompt),
-                Some(crate::embedding_dim() as u32),
+                Some(hkask_storage::embedding_dim() as u32),
             )
             .await
             .map_err(map_embedding_error)?;
@@ -462,7 +462,7 @@ impl ComposeService {
                         .embed_with_dimensions(
                             &request.cognition.embedding.model,
                             std::slice::from_ref(&generated_prose),
-                            Some(crate::embedding_dim() as u32),
+                            Some(hkask_storage::embedding_dim() as u32),
                         )
                         .await
                         .map_err(map_embedding_error)?

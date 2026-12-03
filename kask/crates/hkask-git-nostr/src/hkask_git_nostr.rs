@@ -168,15 +168,6 @@ pub struct UnsignedNip34Event {
     pub target_relays: Vec<String>,
 }
 
-/// Parsed NIP-34 status value (`1630`–`1633`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Nip34StatusKind {
-    Open,
-    Applied,
-    Closed,
-    Draft,
-}
-
 /// 1. Parse a NIP-34 `nostr://` clone URL (`naddr`, `owner/id`, or `owner/relay-hint/id`).
 pub fn parse_nostr_remote(url: &str) -> Result<NostrRemoteRef, GitNostrError> {
     url_parse::parse_nostr_remote_url(url)

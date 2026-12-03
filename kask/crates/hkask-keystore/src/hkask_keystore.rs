@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), forbid(unsafe_code))]
 #![warn(clippy::let_underscore_future)]
-//! hKask Keystore — OS keychain access and passphrase defaults.
+//! hKask Keystore — OS keychain access and passphrase provisioning.
 //!
 //! All keychain reads/writes go through `oo7::Keyring` directly.
 //! URL operations offer sync wrappers and async-std-spawned async methods;
@@ -23,4 +23,4 @@ pub use keychain::{
     Keychain, KeychainError, KeychainError as KeystoreError, provision_db_passphrase_string,
     resolve, resolve_db_passphrase_string,
 };
-pub use passphrase::DEFAULT_PASSPHRASE;
+pub use passphrase::generate_passphrase;

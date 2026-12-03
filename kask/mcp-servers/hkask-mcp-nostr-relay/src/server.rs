@@ -4,8 +4,10 @@
 //! and run a sync. They carry no Nostr protocol traffic, and none of them
 //! changes the operator's policy (allowlist, port, sync relays).
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hkask_mcp_server::server::{McpToolError, execute_tool};
@@ -56,15 +58,6 @@ pub const ACCESS_LIMITS: [&str; 5] = [
 /// issues an AUTH challenge and no key confers access; a NIP-70 protected
 /// event is refused as unauthenticated, not published.
 pub const SUPPORTED_NIPS: [u16; 6] = [1, 9, 11, 34, 40, 62];
-
-/// How the relay's listener ended up at startup.
-#[derive(Debug, Clone)]
-pub enum ListenerState {
-    /// Accepting connections at this address.
-    Listening(SocketAddr),
-    /// Not accepting connections; the reason is the bind error.
-    Down(String),
-}
 
 /// Everything the tools read. Built once at startup.
 #[derive(Debug)]
@@ -132,27 +125,8 @@ pub fn default_announcement_path() -> PathBuf {
     )
 }
 
+pub use hkask_mcp_server::loopback::{ListenerState, announce_listener};
 pub use hkask_mcp_server::loopback_announcement::AnnouncementGuard;
-
-/// Tell the client server where the relay listens, or that it does not.
-///
-/// The port is picked by the operating system at each start unless the
-/// operator fixes one, so the address can only be published by the process
-/// that bound it. If `listener.json` already names another loopback listener
-/// that is actively accepting connections, that live announcement is left in
-/// place rather than clobbered. With the listener down, a stale announcement
-/// from a dead run is removed, while a live announcement owned by another
-/// process is preserved.
-pub fn announce_listener(
-    listener: &ListenerState,
-    path: &Path,
-) -> std::io::Result<AnnouncementGuard> {
-    let address = match listener {
-        ListenerState::Listening(address) => Some(*address),
-        ListenerState::Down(_) => None,
-    };
-    hkask_mcp_server::loopback_announcement::announce_loopback_listener(address, "ws", path)
-}
 
 fn parse_author(raw: &str) -> Result<PublicKey, McpToolError> {
     if is_secret_key_like(raw) {
@@ -542,7 +516,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // tools, so it is kept and logged once logging is up. Hold the guard across
     // `run_server` so clean shutdown withdraws this process's announcement.
     let (_announcement_guard, announcement_error) =
-        match announce_listener(&state.listener, &default_announcement_path()) {
+        match announce_listener(&state.listener, "ws", &default_announcement_path()) {
             Ok(guard) => (Some(guard), None),
             Err(error) => (None, Some(error.to_string())),
         };
@@ -594,7 +568,7 @@ mod tests {
         let address: SocketAddr = "127.0.0.1:43455".parse().expect("an address");
 
         let _guard =
-            announce_listener(&ListenerState::Listening(address), &path).expect("announced");
+            announce_listener(&ListenerState::Listening(address), "ws", &path).expect("announced");
         let announcement: hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("file written"))
                 .expect("the shared shape");
@@ -605,9 +579,9 @@ mod tests {
         );
 
         let down = ListenerState::Down("port taken".to_string());
-        let _ = announce_listener(&down, &path).expect("withdrawn");
+        let _ = announce_listener(&down, "ws", &path).expect("withdrawn");
         assert!(!path.exists());
-        let _ = announce_listener(&down, &path).expect("nothing to withdraw is not an error");
+        let _ = announce_listener(&down, "ws", &path).expect("nothing to withdraw is not an error");
     }
 
     /// expect: a live primary relay's `listener.json` is never overwritten or
@@ -621,8 +595,8 @@ mod tests {
 
         let primary_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("primary port");
         let primary_addr = primary_listener.local_addr().expect("primary addr");
-        let primary_guard =
-            announce_listener(&ListenerState::Listening(primary_addr), &path).expect("announced");
+        let primary_guard = announce_listener(&ListenerState::Listening(primary_addr), "ws", &path)
+            .expect("announced");
         let expected_primary = format!("ws://{primary_addr}");
 
         // Second instance starts on another port while primary is still listening:
@@ -632,7 +606,7 @@ mod tests {
         let secondary_addr = secondary_listener.local_addr().expect("secondary addr");
         {
             let _secondary_guard =
-                announce_listener(&ListenerState::Listening(secondary_addr), &path)
+                announce_listener(&ListenerState::Listening(secondary_addr), "ws", &path)
                     .expect("secondary check succeeds");
             let current: hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement =
                 serde_json::from_str(&std::fs::read_to_string(&path).expect("still present"))
@@ -648,7 +622,7 @@ mod tests {
         );
 
         // Second instance failing to bind (`Down`) while primary is live must NOT delete it either.
-        let _ = announce_listener(&ListenerState::Down("addr in use".to_string()), &path)
+        let _ = announce_listener(&ListenerState::Down("addr in use".to_string()), "ws", &path)
             .expect("down check succeeds");
         assert!(
             path.exists(),
@@ -666,8 +640,9 @@ mod tests {
         drop(primary_listener);
         std::fs::write(&path, format!(r#"{{"address":"{expected_primary}"}}"#))
             .expect("writes stale announcement");
-        let _recovered_guard = announce_listener(&ListenerState::Listening(secondary_addr), &path)
-            .expect("replaces dead announcement");
+        let _recovered_guard =
+            announce_listener(&ListenerState::Listening(secondary_addr), "ws", &path)
+                .expect("replaces dead announcement");
         let recovered: hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("present"))
                 .expect("parses");

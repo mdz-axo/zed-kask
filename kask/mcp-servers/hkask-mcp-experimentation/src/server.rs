@@ -34,7 +34,7 @@ use hkask_experimentation::types::{
 hkask_mcp_server::mcp_server!(
     pub struct ExperimentationServer {
         pub store: Arc<ExperimentationStore>,
-    }
+    } = crate::ontology::annotate;
 );
 
 /// Classify [`ExperimentationError`] for MCP dispatch under the canonical
@@ -417,10 +417,7 @@ impl ExperimentationServer {
                     design_spec: design_spec_value.as_ref(),
                 })
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "experiment_propose",
-                serde_json::json!({ "status": "proposed", "experiment": record }),
-            ))
+            Ok(serde_json::json!({ "status": "proposed", "experiment": record }))
         })
         .await
     }
@@ -453,10 +450,7 @@ impl ExperimentationServer {
                     variant_key.as_deref(),
                 )
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "variant_register",
-                serde_json::json!({ "status": "registered", "variant": record }),
-            ))
+            Ok(serde_json::json!({ "status": "registered", "variant": record }))
         })
         .await
     }
@@ -485,10 +479,7 @@ impl ExperimentationServer {
                     scientific_headroom.as_ref(),
                 )
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "experiment_seal",
-                serde_json::json!({ "status": "sealed", "seal": record }),
-            ))
+            Ok(serde_json::json!({ "status": "sealed", "seal": record }))
         })
         .await
     }
@@ -525,10 +516,7 @@ impl ExperimentationServer {
                     &declared_assumptions,
                 )
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "fitness_record",
-                serde_json::json!({ "status": "recorded", "fitness": record }),
-            ))
+            Ok(serde_json::json!({ "status": "recorded", "fitness": record }))
         })
         .await
     }
@@ -554,10 +542,7 @@ impl ExperimentationServer {
                 .store
                 .record_final_evaluation(&experiment_id, &variant_id, &runs, run_count, &scores)
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "final_evaluation_record",
-                serde_json::json!({ "status": "recorded", "final_evaluation": record }),
-            ))
+            Ok(serde_json::json!({ "status": "recorded", "final_evaluation": record }))
         })
         .await
     }
@@ -693,14 +678,11 @@ impl ExperimentationServer {
                     &rubric_outcomes,
                 )
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "selection_record",
-                serde_json::json!({
-                    "status": "resolved",
-                    "selection": record,
-                    "experiment": experiment,
-                }),
-            ))
+            Ok(serde_json::json!({
+                "status": "resolved",
+                "selection": record,
+                "experiment": experiment,
+            }))
         })
         .await
     }
@@ -760,7 +742,7 @@ impl ExperimentationServer {
                 "variants"
             };
             body[members_key] = serde_json::json!(members);
-            Ok(crate::ontology::annotate("lineage_read", body))
+            Ok(body)
         })
         .await
     }
@@ -807,13 +789,10 @@ impl ExperimentationServer {
                     limit,
                 )
                 .map_err(map_experimentation_error)?;
-            Ok(crate::ontology::annotate(
-                "population_query",
-                serde_json::json!({
-                    "count": experiments.len(),
-                    "experiments": experiments,
-                }),
-            ))
+            Ok(serde_json::json!({
+                "count": experiments.len(),
+                "experiments": experiments,
+            }))
         })
         .await
     }

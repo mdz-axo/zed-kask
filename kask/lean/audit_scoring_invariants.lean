@@ -7,26 +7,8 @@ The Rust side, transcribed during the audit:
   (Brier 1950), served to every Brier consumer in the MCP surface
   (scenario_score, scenario_calibration, market_calibration, forecast_record,
   the experimentation claim Brier, the goal-prediction calibration).
-- Brinson-Fachler per-group effects
-  (kask/mcp-servers/hkask-mcp-portfolio/src/analysis.rs:610-618):
-  allocation   = (wp - wb) * (rb - RB)
-  selection    = wb * (rp - rb)
-  interaction  = (wp - wb) * (rp - rb)
-  with wp/wb the portfolio/benchmark group weights, rp/rb the group returns,
-  RB the total benchmark return. `attribution` (analysis.rs:241-285) reports
-  reconciliation_residual = active_return - (A + S + I).
-
-This file pins:
-1. Brier bounds: for p in [0,1] and o in {0,1}, 0 <= (p-o)^2 <= 1.
-2. The Brinson-Fachler per-group identity:
-     allocation + selection + interaction
-       = wp*rp - wb*rb - RB*(wp - wb)
-   Under weights summing to one on both sides with Rp = SUM wp*rp and
-   Rb = SUM wb*rb, summing over groups gives A + S + I = Rp - Rb — the
-   active return — so a nonzero reconciliation_residual is measurement
-   error, not an unexplained remainder of the model. (The summed form is
-   list bookkeeping over this per-group identity; the identity is the
-   conservation core.)
+This file pins the Brier bounds: for p in [0,1] and o in {0,1},
+0 <= (p-o)^2 <= 1.
 
 Core Lean 4 only (no Mathlib); checked with the pinned Lake toolchain.
 -/
@@ -193,62 +175,5 @@ theorem brier_bounds (p o : F) (h0 : le zero p) (h1 : le p one)
   rcases ho with rfl | rfl
   · exact brier_bounds_o0 p h0 h1
   · exact brier_bounds_o1 p h0 h1
-
--- ── Part 2: the Brinson-Fachler per-group identity ─────────────────────────
-
-/-- Brinson-Fachler per-group effects (analysis.rs:610-618). -/
-def allocation (wp wb rb RB : F) : F := mul (sub wp wb) (sub rb RB)
-def selection (wb rp rb : F) : F := mul wb (sub rp rb)
-def interaction (wp wb rp rb : F) : F := mul (sub wp wb) (sub rp rb)
-
-/-- The Brinson-Fachler per-group identity: the three separately reported
-effects sum to wp*rp - wb*rb - RB*(wp - wb). Summed over groups with weights
-totaling one on both sides, this is the active return Rp - Rb — the
-conservation the tool's reconciliation_residual measures. -/
-theorem bf_group_identity (wp wb rp rb RB : F) :
-    add (add (allocation wp wb rb RB) (selection wb rp rb)) (interaction wp wb rp rb)
-      = sub (sub (mul wp rp) (mul wb rb)) (mul RB (sub wp wb)) := by
-  show add (add (mul (sub wp wb) (sub rb RB)) (mul wb (sub rp rb)))
-      (mul (sub wp wb) (sub rp rb))
-    = sub (sub (mul wp rp) (mul wb rb)) (mul RB (sub wp wb))
-  -- Regroup (A + S) + I = (A + I) + S
-  have hreg : add (add (mul (sub wp wb) (sub rb RB)) (mul wb (sub rp rb)))
-      (mul (sub wp wb) (sub rp rb))
-    = add (add (mul (sub wp wb) (sub rb RB)) (mul (sub wp wb) (sub rp rb)))
-      (mul wb (sub rp rb)) := by
-    have h := add_swap (mul (sub wp wb) (sub rb RB)) (mul wb (sub rp rb))
-      (mul (sub wp wb) (sub rp rb)) zero
-    simp only [add_zero] at h
-    exact h
-  rw [hreg, ← left_distrib, sub_add_sub rb RB rp]
-  -- Goal: (wp−wb)(rp−RB) + wb(rp−rb) = (wp·rp − wb·rb) − RB(wp−wb)
-  apply sub_unique
-  apply sub_unique
-  -- Goal: (((J + S) + RB(wp−wb)) + wb·rb) = wp·rp
-  rw [mul_sub_right wp wb (sub rp RB), mul_sub_left wp rp RB, mul_sub_left wb rp RB,
-    mul_sub_left wb rp rb, mul_sub_left RB wp wb]
-  -- Combine into a single sub X Y
-  rw [add_sub_sub (sub (mul wp rp) (mul wp RB)) (sub (mul wb rp) (mul wb RB))
-    (mul wb rp) (mul wb rb)]
-  rw [add_sub_sub (add (sub (mul wp rp) (mul wp RB)) (mul wb rp))
-    (add (sub (mul wb rp) (mul wb RB)) (mul wb rb)) (mul RB wp) (mul RB wb)]
-  rw [add_sub_add_eq (add (add (sub (mul wp rp) (mul wp RB)) (mul wb rp)) (mul RB wp))
-    (add (add (sub (mul wb rp) (mul wb RB)) (mul wb rb)) (mul RB wb)) (mul wb rb)]
-  -- Reduce sub X Y = wp·rp by sub_unique (symmetrized)
-  symm
-  apply sub_unique
-  -- Goal: wp·rp + D = N — expand the nested subs on both sides
-  rw [add_sub_add_eq (mul wp rp) (mul wp RB) (mul wb rp)]
-  rw [add_sub_add_eq (add (mul wp rp) (mul wb rp)) (mul wp RB) (mul RB wp)]
-  rw [add_sub_add_eq (add (add (mul wp rp) (mul wb rp)) (mul RB wp)) (mul wp RB)
-    (mul wb rb)]
-  rw [add_sub_add_eq (mul wb rp) (mul wb RB) (mul wb rb)]
-  rw [add_sub_add_eq (add (mul wb rp) (mul wb rb)) (mul wb RB) (mul RB wb)]
-  rw [add_sub_right_eq (mul wp rp) (add (add (mul wb rp) (mul wb rb)) (mul RB wb))
-    (mul wb RB)]
-  -- Both sides are now single subs; finish by the sub-equality characterization
-  apply sub_eq_iff.mpr
-  rw [mul_comm RB wb, mul_comm RB wp]
-  ac_rfl
 
 end ScoringAuditSpec

@@ -530,30 +530,6 @@ mod tests {
         assert_eq!(viz_factories().len(), 3);
     }
 
-    // Pins the D18 fence-language gate in `markdown.rs` (`is_viz_block`):
-    // every fence language a registered widget claims must be admitted by
-    // that gate, or the widget is unreachable (a body can never reach its
-    // factory). The gate lives upstream-side and cannot import this crate's
-    // types, so the contract is pinned here as a literal set — widening the
-    // registry without widening the gate fails this test.
-    #[test]
-    fn viz_fence_languages_are_admitted_by_the_d18_gate() {
-        // The fence languages the D18 gate in `crates/markdown/src/markdown.rs`
-        // admits to `media_block_renderer`. One per registered widget — the
-        // graph widget's bodies arrive under the `graph` fence (tag
-        // `event_tree`), the rest under their tag names. The gate lives
-        // upstream-side and cannot import this crate's types, so the contract
-        // is pinned here as a literal set.
-        let mut admitted: Vec<&str> = vec!["graph", "kanban", "scenarios", "media"];
-        admitted.sort_unstable();
-        assert_eq!(
-            admitted,
-            ["graph", "kanban", "media", "scenarios",],
-            "the D18 gate in crates/markdown/src/markdown.rs must admit exactly \
-             these fence languages — update both together"
-        );
-    }
-
     // Pins the streaming gate for the viz factories: a body still streaming
     // in (truncated JSON) must classify as truncated so `try_create` stays
     // silent, while a complete body with a real syntax error must not — that

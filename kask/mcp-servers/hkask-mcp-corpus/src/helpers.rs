@@ -312,7 +312,7 @@ pub(crate) fn open_memory_store(
     if passphrase.is_empty() {
         return Err(passphrase_unavailable());
     }
-    let dim = crate::embedding_dim();
+    let dim = hkask_storage::embedding_dim();
     hkask_memory::MemoryStore::open(db_path, passphrase, dim)
         .map_err(|e| hkask_mcp_server::server::map_database_error(e, "Cannot open memory DB"))
 }
@@ -324,7 +324,7 @@ pub(crate) fn open_existing_memory_store(
     if passphrase.is_empty() {
         return Err(passphrase_unavailable());
     }
-    let dim = crate::embedding_dim();
+    let dim = hkask_storage::embedding_dim();
     hkask_memory::MemoryStore::open_existing(db_path, passphrase, dim)
         .map_err(|e| hkask_mcp_server::server::map_database_error(e, "Cannot open memory DB"))
 }

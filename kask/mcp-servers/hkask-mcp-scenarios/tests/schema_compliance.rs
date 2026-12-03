@@ -7,7 +7,7 @@
 //! (`400 cannot unmarshal bool into api.ToolProperty`). One bare boolean in
 //! any enabled tool's schema fails the whole chat-completion request.
 //!
-//! The scan runs over the live combined router (all 22 registered tools),
+//! The scan runs over the live combined router (all 29 registered tools),
 //! not a stale hand-maintained type list, so a tool added without its
 //! strictness check cannot degrade silently.
 

@@ -45,7 +45,9 @@ consume them explicitly via `hkask_forecast::*`.
 This table is the conformance contract: each skill stage is mapped to the
 `hkask-forecast` function that implements its deterministic core, or marked
 "natural-language only" when no pure-math core exists. The contract is
-mechanically verified by `scripts/check-forecast-conformance.sh` in CI.
+mechanically checkable by `scripts/check-forecast-conformance.sh`. The
+script's selftest runs in CI; the conformance gate itself is advisory and is
+not wired into push/CI enforcement.
 
 | Stage                                     | `hkask-forecast` function                                  | Notes                                                                                                                                                                                                                                                                            |
 | ----------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

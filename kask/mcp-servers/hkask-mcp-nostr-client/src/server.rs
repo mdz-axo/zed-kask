@@ -1,6 +1,8 @@
 //! The client MCP server: its state, its tools, and startup.
 //!
-//! Every tool reads. None signs, publishes, or changes a setting.
+//! Reads are unauthenticated. Every write goes through the ruled publish
+//! family, which asks the editor to sign over the inference IPC wire; this
+//! process holds no key and cannot sign.
 
 mod publish;
 pub use publish::missing_editor_socket_error;

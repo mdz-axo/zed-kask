@@ -209,8 +209,8 @@ pub async fn build_mcp_server_env_with_sweep(
                 }
             }
         }
-        // Startup-default passphrases: provision the required "allostery"
-        // default before falling through to the missing-credential warning.
+        // Startup-default passphrases: provision the first-run passphrase
+        // before falling through to the missing-credential warning.
         // See `DEFAULT_PASSPHRASE_ENV_VARS` for why this tier exists at all.
         if let Some(passphrase) = provision_default_passphrase(&env_var, cx).await {
             // Mirror into zed's keychain so the primary ctx.credentials tier
@@ -303,14 +303,14 @@ pub async fn build_mcp_server_env(
 
 /// Env vars with a required startup-default passphrase.
 ///
-/// The default ("allostery") is a stated first-run requirement: DB-backed
-/// MCP servers must open their SQLCipher databases without login or manual
-/// keychain configuration. The default used to be provisioned only in zed's
+/// A first-run passphrase is a stated requirement: DB-backed MCP servers
+/// must open their SQLCipher databases without login or manual keychain
+/// configuration. The passphrase used to be provisioned only in zed's
 /// deferred task (`provision_agent` + keychain mirrors in
 /// `main.rs`), but servers resolve their launch env before the deferred task runs —
-/// on a machine that never signs in, the default never landed and every
+/// on a machine that never signs in, the passphrase never landed and every
 /// DB-backed server failed with `permission_denied`. Provisioning at the
-/// canonical env path guarantees the default regardless of launch ordering.
+/// canonical env path guarantees the passphrase regardless of launch ordering.
 ///
 /// All other credentials have NO default — a miss keeps warning so "not
 /// configured" stays visible to the operator.
@@ -588,9 +588,10 @@ pub(super) fn trim_credential_for_injection(
 
 /// Provision the startup-default passphrase for `env_var`, if it has one.
 ///
-/// Runs the keystore chain (env override → existing keychain entry → default
-/// "allostery" stored on first run) on the background executor — keyring I/O
-/// is synchronous D-Bus and must not block the foreground thread. Returns the
+/// Runs the keystore chain (env override → existing keychain entry → random
+/// per-install passphrase generated and stored on first run) on the
+/// background executor — keyring I/O is synchronous D-Bus and must not
+/// block the foreground thread. Returns the
 /// resolved passphrase, or `None` when `env_var` has no startup default or
 /// provisioning failed (the caller then falls through to the
 /// missing-credential warning, which names the env var).

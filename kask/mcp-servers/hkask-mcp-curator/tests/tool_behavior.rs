@@ -2864,9 +2864,10 @@ async fn backfill_rejects_unknown_mode() {
 }
 
 /// `curator_memory_prune` must default to turn-storage scope: aged turn
-/// rows are hard-deleted while aged knowledge-layer rows survive.
-/// `all_layers=true` is the explicit full-store opt-in. (therapy
-/// 2026-09-04, P3 — the valve must fail closed on knowledge rows.)
+/// rows are hard-deleted while aged knowledge-layer rows survive. R3
+/// removed the caller-controlled `all_layers=true` full-store opt-in: it
+/// is refused and the knowledge row survives. (therapy 2026-09-04, P3 —
+/// the valve must fail closed on knowledge rows.)
 #[tokio::test]
 async fn curator_memory_prune_defaults_to_turn_storage_scope() {
     let (server, memory) = make_server_with_embeddings();
@@ -2909,25 +2910,32 @@ async fn curator_memory_prune_defaults_to_turn_storage_scope() {
         "knowledge row must survive the default scope — got: {scoped}",
     );
 
-    // Explicit opt-in: full store — the ruling is now deleted.
-    let full = invoke_tool!(
-        server,
-        curator_memory_prune,
-        MemoryPruneRequest {
+    // R3: the full-store opt-in is refused — a model caller cannot reach
+    // knowledge-layer rows, and the refusal deletes nothing.
+    let full = server
+        .curator_memory_prune(Parameters(MemoryPruneRequest {
             max_age_days: 50,
             spare_recalled_within_days: None,
             all_layers: Some(true),
             prefixes: None,
-        }
-    );
-    assert_eq!(full["all_layers"].as_bool(), Some(true));
-    assert_eq!(full["deleted_count"].as_u64(), Some(1));
+        }))
+        .await
+        .expect_err("all_layers=true must be refused by the MCP tool");
     assert!(
+        matches!(full.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "all_layers=true is invalid_argument — got: {full:?}"
+    );
+    assert!(
+        full.message.contains("full-store") && full.message.contains("allowlisted"),
+        "the refusal explains the allowlist contract — got: {full:?}"
+    );
+    assert_eq!(
         memory
             .h_mems_by_entity_prefix("zed-kask-prune-scope-test-ruling")
             .expect("query ruling")
-            .is_empty(),
-        "all_layers=true must reach knowledge rows — got: {full}",
+            .len(),
+        1,
+        "the knowledge row must survive the refused full-store prune",
     );
 }
 
@@ -3016,6 +3024,41 @@ async fn curator_memory_prune_scoped_prefixes_prune_only_matching_rows() {
         }))
         .await;
     assert!(empty.is_err(), "an empty prefixes list must be rejected");
+
+    // Non-allowlisted prefix: refused, and nothing is deleted.
+    let refused = server
+        .curator_memory_prune(Parameters(MemoryPruneRequest {
+            max_age_days: 50,
+            spare_recalled_within_days: None,
+            all_layers: None,
+            prefixes: Some(vec!["curator:goal:".to_string()]),
+        }))
+        .await
+        .expect_err("a knowledge-layer prefix must be refused");
+    assert!(
+        matches!(refused.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "non-allowlisted prefix is invalid_argument — got: {refused:?}"
+    );
+    assert!(
+        refused.message.contains("skill_use_issue:") && refused.message.contains("curator:thread:"),
+        "the refusal names the allowed prefixes — got: {refused:?}"
+    );
+    assert_eq!(
+        memory
+            .h_mems_by_entity_prefix("curator:thread:prune-prefix-test")
+            .expect("query turn")
+            .len(),
+        1,
+        "a refused prefix scope must delete nothing — got: {refused:?}",
+    );
+    assert_eq!(
+        memory
+            .h_mems_by_entity_prefix("zed-kask-prune-prefix-test-ruling")
+            .expect("query ruling")
+            .len(),
+        1,
+        "a refused prefix scope must delete nothing — got: {refused:?}",
+    );
 
     // Conflicting scopes: rejected visibly rather than silently picking one.
     let conflicting = server
@@ -5497,9 +5540,11 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
         Arc::new(ConstantEmbedPort),
     );
 
-    // (1) Aged PrivateInference knowledge row — public `all_layers: true` prune must NOT delete it.
+    // (1) Aged PrivateInference row under an allowlisted episodic prefix —
+    // a public prefix-scoped prune must NOT delete it. (R3 removed the
+    // all_layers full-store path this test originally exercised.)
     let mut aged_private = hkask_storage::HMem::new(
-        "private:aged-lesson",
+        "skill_use_issue:private-aged-lesson",
         "secret",
         serde_json::Value::String("do not delete from public".to_string()),
         WebID::new(),
@@ -5515,8 +5560,8 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
         MemoryPruneRequest {
             max_age_days: 1,
             spare_recalled_within_days: None,
-            all_layers: Some(true),
-            prefixes: None,
+            all_layers: None,
+            prefixes: Some(vec!["skill_use_issue:".to_string()]),
         }
     );
     assert_eq!(prune_res["deleted_count"].as_u64(), Some(0), "{prune_res}");
@@ -5653,7 +5698,9 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
 #[tokio::test]
 async fn citation_staleness_sweep_flags_candidates_without_deleting_rows() {
     let (server, memory) = make_server_with_embeddings();
-    let workspace = tempfile::tempdir().expect("temp workspace");
+    // F7: the sweep is confined to the server's allowed read roots, so the
+    // fixture workspace lives under the crate dir (inside the CWD tree).
+    let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("temp workspace");
     let root = workspace.path();
     std::fs::create_dir_all(root.join("crates/agent/src")).expect("live tree");
     std::fs::write(root.join("crates/agent/src/live.rs"), "1\n2\n3\n4\n5\n").expect("live file");
@@ -5800,10 +5847,49 @@ async fn citation_staleness_sweep_refuses_a_missing_or_blank_repo_root() {
         "nonexistent repo_root is invalid_argument — got: {missing:?}"
     );
     assert!(
-        missing
-            .message
-            .contains("repo_root must be an existing directory"),
-        "the refusal names the contract — got: {missing:?}"
+        missing.message.contains("outside the allowed root")
+            || missing.message.contains("escapes all allowed roots"),
+        "the refusal names the containment contract — got: {missing:?}"
+    );
+}
+
+/// F7: a `repo_root` outside the server's allowed read roots (a plain
+/// `/tmp` tempdir) is refused by containment, and the sweep deletes nothing.
+#[tokio::test]
+async fn citation_staleness_sweep_refuses_a_repo_root_outside_allowed_roots() {
+    let (server, memory) = make_server_with_embeddings();
+    let outside = tempfile::tempdir_in("/tmp").expect("outside temp workspace");
+
+    seed_aged_h_mem(
+        &memory,
+        "code:outside-root",
+        "lesson",
+        "See crates/agent/src/deleted.rs:42".to_string(),
+        1,
+    );
+
+    let refused = server
+        .curator_citation_staleness_sweep(Parameters(wire(serde_json::json!({
+            "repo_root": outside.path().to_str().expect("utf-8 workspace path")
+        }))))
+        .await
+        .expect_err("a repo_root outside the allowed read roots must be refused");
+    assert!(
+        matches!(refused.kind, hkask_types::McpErrorKind::InvalidArgument),
+        "outside repo_root is invalid_argument — got: {refused:?}"
+    );
+    assert!(
+        refused.message.contains("outside the allowed root")
+            || refused.message.contains("escapes all allowed roots"),
+        "the refusal names the containment contract — got: {refused:?}"
+    );
+    assert_eq!(
+        memory
+            .h_mems_by_entity_prefix("code:outside-root")
+            .expect("query seeded row")
+            .len(),
+        1,
+        "a refused sweep must delete nothing"
     );
 }
 
@@ -5814,7 +5900,8 @@ async fn citation_staleness_sweep_refuses_a_missing_or_blank_repo_root() {
 async fn citation_staleness_sweep_reports_a_missing_divergence_md_visibly() {
     let (server, memory) = make_server_with_embeddings();
     // A directory with no DIVERGENCE.md — file checks work, seam checks skip.
-    let workspace = tempfile::tempdir().expect("temp workspace");
+    // F7: keep it under the crate dir so containment admits the root.
+    let workspace = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("temp workspace");
     let root = workspace.path();
 
     seed_aged_h_mem(

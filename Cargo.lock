@@ -543,6 +543,7 @@ dependencies = [
  "gpui",
  "gpui_tokio",
  "heapless 0.9.2",
+ "hkask-types",
  "hkask-viz-core",
  "html_to_markdown",
  "http_client",
@@ -7731,7 +7732,6 @@ name = "hkask-inference"
 version = "0.42.0"
 dependencies = [
  "base64 0.22.1",
- "bytes 1.12.2",
  "futures-util",
  "hkask-ipc-wire",
  "hkask-types",
@@ -7812,8 +7812,10 @@ name = "hkask-keystore"
 version = "0.42.0"
 dependencies = [
  "async-std",
+ "hex",
  "hkask-types",
  "oo7 0.6.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "rand 0.9.4",
  "thiserror 2.0.21",
  "tracing",
  "zeroize",
@@ -8380,7 +8382,6 @@ version = "0.42.0"
 dependencies = [
  "anyhow",
  "gpui",
- "gpui_util",
  "hkask-types",
  "serde",
  "serde_json",
@@ -9671,7 +9672,6 @@ dependencies = [
 name = "kanban_panel"
 version = "0.42.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "editor",
  "fs",
@@ -16327,14 +16327,12 @@ dependencies = [
 name = "scenarios_panel"
 version = "0.42.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "chrono",
  "editor",
  "fs",
  "fuzzy",
  "gpui",
- "gpui_util",
  "hkask-graph-widget",
  "hkask-ipc-wire",
  "hkask-kata-kanban",
@@ -16346,7 +16344,6 @@ dependencies = [
  "project",
  "serde",
  "serde_json",
- "theme",
  "ui",
  "uuid",
  "workspace",

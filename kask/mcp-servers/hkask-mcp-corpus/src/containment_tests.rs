@@ -52,7 +52,7 @@ impl InferencePort for CountingPort {
                 ));
             }
             Ok(EmbeddingBatch {
-                vectors: vec![vec![1.0; crate::embedding_dim()]; count],
+                vectors: vec![vec![1.0; hkask_storage::embedding_dim()]; count],
                 requested_model,
                 actual_model: None,
                 usage: hkask_types::InferenceUsage::default(),

@@ -1745,11 +1745,11 @@ mod tests {
         let passphrase = crate::helpers::resolve_corpus_passphrase()?;
         let database = run_dir.join("fine.db").display().to_string();
         let entity = "calibration:fixture:sealed-v1:fine:utf8-666978747572652e747874:0";
-        let mut vector = vec![0.0; crate::embedding_dim()];
+        let mut vector = vec![0.0; hkask_storage::embedding_dim()];
         vector[0] = 1.0;
         {
             let store =
-                hkask_memory::MemoryStore::open(&database, &passphrase, crate::embedding_dim())?;
+                hkask_memory::MemoryStore::open(&database, &passphrase, hkask_storage::embedding_dim())?;
             store.store(hkask_storage::HMem::new(
                 entity,
                 "text",
@@ -1843,7 +1843,7 @@ mod tests {
             .get("content")
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("tool response missing its content envelope"))?;
-        assert_eq!(result["expected_dimensions"], crate::embedding_dim());
+        assert_eq!(result["expected_dimensions"], hkask_storage::embedding_dim());
         assert_eq!(result["expected_passage_count"], 1);
         assert_eq!(result["database_parts"], 1);
 
@@ -1866,7 +1866,7 @@ mod tests {
         let (model, dimensions, count) =
             read_bundle_pins(&reassembled.display().to_string(), "test-bundle-key-1234")?;
         assert_eq!(model, "test-model");
-        assert_eq!(dimensions, crate::embedding_dim());
+        assert_eq!(dimensions, hkask_storage::embedding_dim());
         assert_eq!(count, 1);
 
         // The sealed run is untouched and no work residue remains.

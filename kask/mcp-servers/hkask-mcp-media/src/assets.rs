@@ -721,7 +721,7 @@ pub(crate) async fn download_asset_with_limit(
         allow_loopback_fixture,
     )
     .map_err(|e| MediaError::AssetPersistence(format!("build download client: {e}")))?;
-    let mut resp = client
+    let resp = client
         .get(url)
         .send()
         .await
@@ -749,26 +749,24 @@ pub(crate) async fn download_asset_with_limit(
                 .trim()
                 .to_ascii_lowercase()
         });
-    if let Some(content_length) = resp.content_length()
-        && content_length > max_bytes as u64
-    {
-        return Err(MediaError::DownloadTooLarge(format!(
-            "download {url}: content-length {content_length} exceeds {max_bytes}-byte limit"
-        )));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
+    let bytes = hkask_mcp_server::http_guard::read_response_bytes_bounded(resp, max_bytes)
         .await
-        .map_err(|e| MediaError::AssetPersistence(format!("read bytes from {url}: {e}")))?
-    {
-        if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
-            return Err(MediaError::DownloadTooLarge(format!(
-                "download {url}: response exceeds {max_bytes}-byte limit"
-            )));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
+        .map_err(|error| match error {
+            hkask_mcp_server::http_guard::BoundedReadError::ContentLengthExceeded {
+                content_length,
+                ..
+            } => MediaError::DownloadTooLarge(format!(
+                "download {url}: content-length {content_length} exceeds {max_bytes}-byte limit"
+            )),
+            hkask_mcp_server::http_guard::BoundedReadError::BodyExceeded { .. } => {
+                MediaError::DownloadTooLarge(format!(
+                    "download {url}: response exceeds {max_bytes}-byte limit"
+                ))
+            }
+            hkask_mcp_server::http_guard::BoundedReadError::ReadFailed(error) => {
+                MediaError::AssetPersistence(format!("read bytes from {url}: {error}"))
+            }
+        })?;
     Ok(DownloadedAsset {
         bytes,
         content_type,

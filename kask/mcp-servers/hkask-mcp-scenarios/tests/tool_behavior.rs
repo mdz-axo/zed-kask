@@ -1883,7 +1883,7 @@ async fn exact_cutoff_map_must_match_membership_and_retries_cannot_change_it() {
 }
 
 // ── F4: behavior coverage for the previously unexercised tools ────────────────
-// The server registers 22 tools; before this section only scenario_declare,
+// The server registers 29 tools; before this section only scenario_declare,
 // scenario_score and scenario_status were exercised through their
 // Parameters<T> seam. Each test below drives one unexercised tool through
 // that seam (happy path, plus invalid input where the tool has a named

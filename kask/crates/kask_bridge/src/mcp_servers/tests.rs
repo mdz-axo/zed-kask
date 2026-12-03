@@ -369,7 +369,7 @@ fn server_by_id(id: &str) -> &'static BuiltinMcpServer {
 
 /// The startup-default gate: both passphrase env vars are in
 /// `DEFAULT_PASSPHRASE_ENV_VARS`, so `provide_default_passphrase`
-/// resolves it (env → keychain → first-run "allostery") at MCP
+/// resolves it (env → keychain → first-run generation) at MCP
 /// launch time. This is what makes "stores never start down" true at
 /// startup — remove it from the list and the gate regresses.
 #[test]
@@ -1654,11 +1654,11 @@ async fn credential_sweep_reads_each_url_once_per_sweep() {
 
 // ── startup-default passphrase tests ───────────────────────────────
 //
-// The "allostery" default is a stated first-run requirement: DB-backed
-// servers must open their SQLCipher databases without login or manual
-// keychain configuration. These tests pin the wiring that guarantees it
-// at the canonical env path — the vars that have a default, and that
-// non-default credentials never silently gain one.
+// A first-run passphrase is a stated requirement: DB-backed servers must
+// open their SQLCipher databases without login or manual keychain
+// configuration. These tests pin the wiring that guarantees it at the
+// canonical env path — the vars that have a default, and that non-default
+// credentials never silently gain one.
 
 /// Pin the requirement surface: exactly the two passphrase vars carry a
 /// startup default, and both are reachable through the credential loop
@@ -1671,7 +1671,7 @@ fn default_passphrase_env_vars_pin_the_requirement() {
         DEFAULT_PASSPHRASE_ENV_VARS,
         ["HKASK_DB_PASSPHRASE"],
         "the startup-default passphrase set is a stated requirement — \
-         the ONE DB passphrase defaults to 'allostery' on first run and \
+         the ONE DB passphrase is generated per install on first run and \
          every SQLCipher DB (curator, kanban, research, \
          experimentation) opens with it; changing this set is a requirements \
          change, not a refactor"

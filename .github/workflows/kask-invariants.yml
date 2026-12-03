@@ -96,6 +96,15 @@ jobs:
           fi
           run_gate "Duplication ratchet — no net-new clone clusters beyond baseline" bash kask/scripts/check-duplication-ratchet.sh
           run_gate "Installer best practices — shellcheck, corpus stage, registry" bash kask/scripts/build/check-install-best-practices.sh
+          run_gate "Corpus regression — chunk retrieval calibration" bash kask/scripts/test-calibrate-chunk-retrieval.sh
+          run_gate "Corpus regression — host tool-call timeout/reap" bash kask/scripts/test-call-corpus-tool-via-host.sh
+          run_gate "Corpus regression — chunk retrieval evaluation" bash kask/scripts/test-evaluate-chunk-retrieval.sh
+          run_gate "Corpus regression — calibration-run inspection" bash kask/scripts/test-inspect-chunk-calibration-run.sh
+          run_gate "Corpus regression — classification queue lifecycle" bash kask/scripts/test-run-corpus-classification-queue.sh
+          run_gate "Corpus regression — conversion queue lifecycle" bash kask/scripts/test-run-corpus-conversion-queue.sh
+          run_gate "Corpus regression — position-diverse selection" bash kask/scripts/audit/test-select-position-diverse-chunks.sh
+          run_gate "Corpus regression — zk-ref license gate" bash kask/scripts/audit/test-zk-ref-license-gate.sh
+          run_gate "Skill corpus regression — cross-namespace callsite audit" bash kask/scripts/audit/skill-corpus-callsite-audit-selftest.sh
 
           if [ "${#failed_gates[@]}" -gt 0 ]; then
             echo "----"

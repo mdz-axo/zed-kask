@@ -80,7 +80,7 @@ fn inline_cognition_config_with(
         jinja2_template: None,
         embedding: crate::compose::EmbeddingSection {
             model: embed_model,
-            dim: crate::embedding_dim(),
+            dim: hkask_storage::embedding_dim(),
             centroid_entity_ref: crate::compose::style_centroid_ref(author, None),
             retrieval: Default::default(),
         },
@@ -267,7 +267,7 @@ impl crate::CorpusServer {
                     dimension,
                     entity_refs,
                     model: embed_model,
-                    dim: crate::embedding_dim(),
+                    dim: hkask_storage::embedding_dim(),
                 },
             )
             .map_err(|error| {

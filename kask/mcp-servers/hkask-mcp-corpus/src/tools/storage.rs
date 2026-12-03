@@ -158,7 +158,7 @@ impl CorpusServer {
                 .embed_with_dimensions(
                     &model_name,
                     std::slice::from_ref(&formatted_query),
-                    Some(crate::embedding_dim() as u32),
+                    Some(hkask_storage::embedding_dim() as u32),
                 )
                 .await
             {
@@ -368,7 +368,7 @@ fn durable_retrieval(
         std::sync::Arc::new(hkask_storage::SqliteDriver::new_labeled(pool, db_path));
     let store = hkask_storage::EmbeddingStore::from_driver(
         std::sync::Arc::clone(&driver),
-        crate::embedding_dim(),
+        hkask_storage::embedding_dim(),
     )
     .map_err(|error| McpToolError::internal(format!("Embedding store failed: {error}")))?;
     let total_indexed = store
