@@ -316,7 +316,7 @@ impl KanbanPanel {
         };
 
         let args = json!({ "task_id": task_id, "since_index": 0 });
-        let task = invoker.invoke_tool(KANBAN_SERVER, "kanban_task_comments_since", args);
+        let task = invoker.invoke_tool(KANBAN_SERVER, super::TASK_COMMENTS_SINCE_TOOL, args);
         cx.spawn(async move |this, cx| match task.await {
             Ok(output) => {
                 let parsed = parse_tool_response(&output)

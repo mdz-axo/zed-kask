@@ -100,6 +100,8 @@ const TASK_SPAWN_TOOL: &str = "kanban_task_spawn";
 const TASK_ASSIGN_TOOL: &str = "kanban_task_assign";
 /// The tool name for unassigning a task.
 const TASK_UNASSIGN_TOOL: &str = "kanban_task_unassign";
+/// The tool name for reading a task's comments.
+const TASK_COMMENTS_SINCE_TOOL: &str = "kanban_task_comments_since";
 
 /// Auto-refresh interval for the task list.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
@@ -2513,6 +2515,7 @@ mod tests {
             super::TASK_SPAWN_TOOL,
             super::TASK_ASSIGN_TOOL,
             super::TASK_UNASSIGN_TOOL,
+            super::TASK_COMMENTS_SINCE_TOOL,
         ];
         for tool in KATA_KANBAN_TOOLS {
             assert!(

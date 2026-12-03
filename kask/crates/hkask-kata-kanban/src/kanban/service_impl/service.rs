@@ -37,7 +37,9 @@ use hkask_types::WebID;
 use hkask_types::id::{BoardId, TaskId};
 use serde_json::Value;
 
-use super::types::{BoardFault, BoardListReport, KanbanError, TaskIndexFault, TaskListReport};
+use super::types::{
+    BoardFault, BoardListReport, ImportedCard, KanbanError, TaskIndexFault, TaskListReport,
+};
 
 use crate::kanban::mermaid::{ParsedBoard, columns_from_parsed};
 use crate::kanban::{
@@ -54,7 +56,10 @@ use crate::kanban::{
 /// and clones it per-command to avoid holding a borrow across the REPL loop.
 #[derive(Clone)]
 pub struct KanbanService {
-    pub store: HMemStore,
+    /// The aggregate's persistence. Crate-visible only: adapters call
+    /// domain operations, never raw rows — the import aggregates below
+    /// exist so no caller needs to reach through the service.
+    pub(super) store: HMemStore,
     pub(super) goal_clock: std::sync::Arc<dyn Fn() -> chrono::DateTime<chrono::Utc> + Send + Sync>,
     /// One-shot fault injection for the replay-protection integration
     /// suite: the next N `task_comment` calls fail instead of writing
@@ -411,7 +416,7 @@ impl KanbanService {
                 Self::validate_task_title(title)?;
             }
         }
-        let board = Self::build_board(owner, name, &columns, None)?;
+        let board = Self::build_board(owner, name, &columns, parsed.done_requires_verification)?;
         let mut records = vec![Self::board_h_mem(&board)?];
         let mut task_count = 0usize;
         for (column, definition) in parsed.columns.iter().zip(&columns) {
@@ -435,6 +440,58 @@ impl KanbanService {
         );
         self.bump_changes(owner);
         Ok((board, task_count))
+    }
+
+    /// Publish a foreign-format board (NIP-100) and its cards as one
+    /// aggregate: the board row, every task row, and the board indexes
+    /// commit together or not at all. The adapter decodes and verifies;
+    /// the domain owns the write.
+    ///
+    /// pre: columns is non-empty; every card title carries text
+    /// post: board and card rows commit atomically; cards keep their mapped
+    ///       status, labels, deliverables, and kata state
+    pub fn board_import_cards(
+        &self,
+        owner: WebID,
+        name: &str,
+        columns: &[ColumnDef],
+        cards: &[ImportedCard],
+        done_requires_verification: Option<bool>,
+        mode: BoardMode,
+        nostr_link: Option<NostrBoardLink>,
+    ) -> Result<(Board, usize), KanbanError> {
+        for card in cards {
+            Self::validate_task_title(&card.title)?;
+        }
+        let mut board = Self::build_board(owner, name, columns, done_requires_verification)?;
+        board.mode = mode;
+        board.nostr_publication = nostr_link;
+        let mut records = vec![Self::board_h_mem(&board)?];
+        for card in cards {
+            let mut spec = TaskSpec::new(card.title.clone());
+            if let Some(ref description) = card.description {
+                spec = spec.with_description(description.clone());
+            }
+            let mut task = Task::new(board.id, spec, owner);
+            task.status = card.status;
+            task.labels = card.labels.clone();
+            task.deliverables = card.deliverables.clone();
+            task.kata_state = card.kata_state.clone();
+            records.extend(Self::task_h_mems(&task)?);
+        }
+        self.store.insert_batch_atomic(&records).map_err(|error| {
+            KanbanError::Internal(format!("atomic card import failed: {error}"))
+        })?;
+        tracing::info!(
+            target: "hkask.kanban",
+            operation = "board_cards_imported",
+            board_id = %board.id,
+            task_count = cards.len(),
+            owner = %owner,
+            "REG"
+        );
+        self.bump_changes(owner);
+        Ok((board, cards.len()))
     }
 
     /// The standard 5-column kanban board layout:

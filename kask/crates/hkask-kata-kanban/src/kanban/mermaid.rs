@@ -56,6 +56,10 @@ pub enum MermaidParseError {
     InvalidColumnStatus { status: String },
     #[error("invalid kanban column WIP limit {wip:?}: expected a non-negative integer")]
     InvalidColumnWip { wip: String },
+    #[error(
+        "invalid kanban board done_requires_verification {value:?}: expected 'true' or 'false'"
+    )]
+    InvalidDoneGate { value: String },
 }
 
 /// A parsed column from mermaid kanban markdown: a name and the task titles
@@ -72,10 +76,16 @@ pub struct ParsedColumn {
 }
 
 /// A parsed board from mermaid kanban markdown: an optional board name (from
-/// the `%% kanban board: <name>` comment) and the columns in order.
+/// the `%% kanban board: <name>` comment), the structural Done-gate policy
+/// (from the `%% kanban board done_requires_verification: <bool>` comment),
+/// and the columns in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBoard {
     pub name: Option<String>,
+    /// The board's structural Done-gate policy as declared by the document.
+    /// `None` when the header is absent — the caller's own policy (request
+    /// override or reserved-name convention) decides.
+    pub done_requires_verification: Option<bool>,
     pub columns: Vec<ParsedColumn>,
 }
 
@@ -128,6 +138,9 @@ fn unescape_title(title: &str) -> String {
 pub fn export_board_to_mermaid(board: &Board, tasks: &[Task]) -> String {
     let mut out = String::from("```mermaid\nkanban\n");
     out.push_str(&format!("%% kanban board: {}\n", board.name));
+    if board.done_requires_verification {
+        out.push_str("%% kanban board done_requires_verification: true\n");
+    }
     for column in &board.columns {
         out.push_str(&format!(
             "%% kanban column status: {}\n",
@@ -163,6 +176,7 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
     let body = strip_code_fence(markdown);
 
     let mut name: Option<String> = None;
+    let mut done_requires_verification: Option<bool> = None;
     let mut columns: Vec<ParsedColumn> = Vec::new();
     let mut current_column: Option<usize> = None;
     let mut pending_status: Option<TaskStatus> = None;
@@ -184,6 +198,18 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
                 if !board_name.is_empty() {
                     name = Some(board_name.to_string());
                 }
+            } else if let Some(raw) = rest.strip_prefix("kanban board done_requires_verification:")
+            {
+                let raw = raw.trim();
+                done_requires_verification = Some(match raw {
+                    "true" => true,
+                    "false" => false,
+                    other => {
+                        return Err(MermaidParseError::InvalidDoneGate {
+                            value: other.to_string(),
+                        });
+                    }
+                });
             } else if let Some(status) = rest.strip_prefix("kanban column status:") {
                 let status = status.trim();
                 pending_status = Some(TaskStatus::parse_str(status).ok_or_else(|| {
@@ -256,7 +282,11 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
         return Err(MermaidParseError::MissingKanbanDirective);
     }
 
-    Ok(ParsedBoard { name, columns })
+    Ok(ParsedBoard {
+        name,
+        done_requires_verification,
+        columns,
+    })
 }
 
 /// Strip a ```mermaid ... ``` code fence from `markdown`, returning the inner
@@ -321,7 +351,38 @@ pub fn columns_from_parsed(parsed: &ParsedBoard) -> Result<Vec<ColumnDef>, Merma
 
 #[cfg(test)]
 mod tests {
-    use super::{TaskStatus, columns_from_parsed, parse_mermaid_kanban};
+    use super::{
+        MermaidParseError, TaskStatus, columns_from_parsed, export_board_to_mermaid,
+        parse_mermaid_kanban,
+    };
+    use crate::kanban::{Board, KanbanService};
+    use hkask_types::WebID;
+
+    /// The structural Done-gate policy round-trips through the mermaid
+    /// header, and a non-boolean value is refused visibly.
+    #[test]
+    fn done_gate_header_round_trips_and_rejects_non_boolean() {
+        let mut board = Board::new(
+            "Gated Board".to_string(),
+            WebID::new(),
+            KanbanService::standard_columns(),
+        );
+        board.done_requires_verification = true;
+        let markdown = export_board_to_mermaid(&board, &[]);
+        assert!(
+            markdown.contains("%% kanban board done_requires_verification: true"),
+            "export must carry the policy header: {markdown}"
+        );
+        let parsed = parse_mermaid_kanban(&markdown).expect("exported board parses");
+        assert_eq!(parsed.done_requires_verification, Some(true));
+
+        let refused =
+            parse_mermaid_kanban("kanban\n%% kanban board done_requires_verification: yes\n");
+        assert!(
+            matches!(refused, Err(MermaidParseError::InvalidDoneGate { .. })),
+            "a non-boolean policy must be refused, got {refused:?}"
+        );
+    }
 
     /// expect: "Current Mermaid import requires explicit status metadata for every section."
     /// [P3] Motivating: Generative Space — import never guesses workflow identity.

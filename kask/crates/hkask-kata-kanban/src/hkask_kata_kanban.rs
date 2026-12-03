@@ -15,6 +15,6 @@ pub use kanban::KanbanError;
 pub use kanban::KanbanService;
 pub use kanban::types::goal::*;
 pub use kanban::{
-    Board, ColumnDef, Comment, KataExperimentRecord, KataStateUpdate, Priority, Task,
+    Board, ColumnDef, Comment, ImportedCard, KataExperimentRecord, KataStateUpdate, Priority, Task,
     TaskKataState, TaskSpec, TaskStatus, Verification, VerificationCriterion,
 };

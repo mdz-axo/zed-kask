@@ -713,7 +713,7 @@ impl KanbanServer {
                 None => goals,
             };
             // Newest first, matching the task listing's order.
-            filtered.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            filtered.sort_by_key(|task| std::cmp::Reverse(task.created_at));
 
             let total = filtered.len();
             let open = filtered.iter().filter(|g| g.closure.is_none()).count();
@@ -1579,10 +1579,7 @@ impl KanbanServer {
             let task_count = report.tasks.len();
             let undecodable_count = report.undecodable.len();
             let column_count = board.columns.len();
-            let mut markdown = kanban::mermaid::export_board_to_mermaid(&board, &report.tasks);
-            if board.done_requires_verification {
-                markdown = inject_mermaid_done_gate_header(&markdown);
-            }
+            let markdown = kanban::mermaid::export_board_to_mermaid(&board, &report.tasks);
             serde_json::to_value(BoardExportResponse {
                 markdown,
                 board_id: bid.to_string(),
@@ -1631,9 +1628,9 @@ impl KanbanServer {
                     "done_requires_verification": done_requires_verification,
                 }),
                 async {
-                    let parsed_done_gate = parse_mermaid_done_gate_header(&markdown)?;
                     let mut parsed = kanban::mermaid::parse_mermaid_kanban(&markdown)
                         .map_err(|e| McpToolError::invalid_argument(e.to_string()))?;
+                    let parsed_done_gate = parsed.done_requires_verification;
                     if parsed.columns.is_empty() {
                         return Err(McpToolError::invalid_argument(
                             "mermaid kanban markdown has no sections — nothing to import",
@@ -1669,28 +1666,14 @@ impl KanbanServer {
                              in Review or earlier and complete them via kanban_task_verify",
                         ));
                     }
-                    let (mut board, task_count) = self
+                    // The document's declared policy is the effective policy: the
+                    // domain builds the board with it in the same atomic
+                    // batch as its tasks, so no post-import patch exists.
+                    parsed.done_requires_verification = Some(effective_done_gate);
+                    let (board, task_count) = self
                         .service
                         .board_import(self.webid, &name, &parsed)
                         .map_err(map_kanban_error)?;
-                    if board.done_requires_verification != effective_done_gate {
-                        board.done_requires_verification = effective_done_gate;
-                        let updated_value = serde_json::to_value(&board).map_err(|e| {
-                            McpToolError::internal(format!("board serialization failed: {e}"))
-                        })?;
-                        self.service
-                            .store
-                            .update_value_atomic::<(), hkask_storage::HMemError>(
-                                &hkask_storage::EntityRef::from("kanban:board"),
-                                &board.id.to_string(),
-                                |_| Ok((Some(updated_value.clone()), ())),
-                            )
-                            .map_err(|e| {
-                                McpToolError::internal(format!(
-                                    "failed to persist done_requires_verification on imported board: {e}"
-                                ))
-                            })?;
-                    }
                     let column_count = board.columns.len();
 
                     serde_json::to_value(BoardImportResponse {
@@ -1805,7 +1788,22 @@ impl KanbanServer {
         &self,
         Parameters(request): Parameters<BoardImportNip100Request>,
     ) -> Result<String, McpToolError> {
-        execute_tool(self, "kanban_board_import_nip100", async {
+        let replay_request = serde_json::json!({
+            "board_event_json": &request.board_event_json,
+            "card_events_json": &request.card_events_json,
+            "foreign_column_policy": &request.foreign_column_policy,
+            "relays": &request.relays,
+        });
+        execute_tool(
+            self,
+            "kanban_board_import_nip100",
+            with_idempotency(
+                &self.idempotency,
+                "kanban_board_import_nip100",
+                request.idempotency_key.as_deref(),
+                &self.webid,
+                replay_request,
+                async {
             let foreign_policy = match request.foreign_column_policy.as_deref() {
                 None | Some("strict") => hkask_kanban_nostr::ForeignColumnPolicy::Strict,
                 Some("fold_overflow") => hkask_kanban_nostr::ForeignColumnPolicy::FoldOverflow,
@@ -1893,51 +1891,25 @@ impl KanbanServer {
                 columns = kanban::KanbanService::standard_columns();
             }
 
-            let board = self
+            let cards: Vec<kanban::ImportedCard> = decoded_cards
+                .iter()
+                .map(|card| kanban::ImportedCard {
+                    title: card.title.clone(),
+                    description: card.description.clone(),
+                    status: card.mapped_status,
+                    labels: card.labels.clone(),
+                    deliverables: card.deliverable_urls.clone(),
+                    kata_state: card.kata_state.clone(),
+                })
+                .collect();
+            let (mirrored, task_count) = self
                 .service
-                .board_create_with_policy(
+                .board_import_cards(
                     self.webid,
                     &decoded_board.title,
                     &columns,
+                    &cards,
                     Some(false),
-                )
-                .map_err(map_kanban_error)?;
-
-            let mut task_count = 0usize;
-            for card in &decoded_cards {
-                let mut spec = kanban::TaskSpec::new(card.title.clone());
-                if let Some(ref desc) = card.description {
-                    spec = spec.with_description(desc.clone());
-                }
-                let created = self
-                    .service
-                    .task_create(board.id, spec, self.webid)
-                    .map_err(map_kanban_error)?;
-                if card.mapped_status != kanban::TaskStatus::Backlog {
-                    let mut updated = created;
-                    updated.status = card.mapped_status;
-                    updated.labels = card.labels.clone();
-                    updated.deliverables = card.deliverable_urls.clone();
-                    updated.kata_state = card.kata_state.clone();
-                    let val = serde_json::to_value(&updated)
-                        .map_err(|e| McpToolError::internal(e.to_string()))?;
-                    let _ = self
-                        .service
-                        .store
-                        .update_value_atomic::<(), hkask_storage::HMemError>(
-                            &hkask_storage::EntityRef::from("kanban:task"),
-                            &updated.id.to_string(),
-                            |_| Ok((Some(val.clone()), ())),
-                        )
-                        .map_err(|e| McpToolError::internal(e.to_string()))?;
-                }
-                task_count += 1;
-            }
-
-            let mirrored = self
-                .service
-                .board_set_nostr_link(
-                    board.id,
                     kanban::BoardMode::ReadOnlyMirror,
                     Some(kanban::NostrBoardLink {
                         d_tag: decoded_board.d_tag,
@@ -1957,60 +1929,11 @@ impl KanbanServer {
                 "task_count": task_count,
                 "warnings": warnings,
             }))
-        })
+                },
+            ),
+        )
         .await
     }
-}
-
-/// Inject `%% kanban board done_requires_verification: true` right after the
-/// `%% kanban board: <name>` header emitted by `export_board_to_mermaid`.
-fn inject_mermaid_done_gate_header(markdown: &str) -> String {
-    let mut out = String::with_capacity(markdown.len() + 52);
-    let mut injected = false;
-    for (idx, line) in markdown.split('\n').enumerate() {
-        if idx > 0 {
-            out.push('\n');
-        }
-        out.push_str(line);
-        if !injected && line.trim_start().starts_with("%% kanban board:") {
-            out.push_str("\n%% kanban board done_requires_verification: true");
-            injected = true;
-        }
-    }
-    if !injected {
-        // Fallback if no board name comment was emitted: insert right after `kanban`.
-        return markdown.replacen(
-            "kanban\n",
-            "kanban\n%% kanban board done_requires_verification: true\n",
-            1,
-        );
-    }
-    out
-}
-
-/// Parse an optional `%% kanban board done_requires_verification: <bool>` line
-/// from Mermaid kanban markdown, rejecting non-boolean values visibly.
-fn parse_mermaid_done_gate_header(markdown: &str) -> Result<Option<bool>, McpToolError> {
-    let mut found = None;
-    for raw_line in markdown.lines() {
-        let trimmed = raw_line.trim();
-        if let Some(rest) = trimmed.strip_prefix("%%") {
-            let rest = rest.trim();
-            if let Some(raw_val) = rest.strip_prefix("kanban board done_requires_verification:") {
-                let val = raw_val.trim();
-                match val {
-                    "true" => found = Some(true),
-                    "false" => found = Some(false),
-                    other => {
-                        return Err(McpToolError::invalid_argument(format!(
-                            "invalid kanban board done_requires_verification {other:?}: expected 'true' or 'false'"
-                        )));
-                    }
-                }
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// Parse a task id string or return an `invalid_argument` MCP error.
@@ -2477,7 +2400,7 @@ fn fixture_goal(goal_text: &str) -> hkask_kata_kanban::Goal {
         "revision": 0,
         "indexed_revision": 0,
         "owner": "00000000-0000-0000-0000-000000000002",
-        "created_at": now.clone(),
+        "created_at": now,
         "updated_at": now,
     }))
     .expect("fixture goal decodes")

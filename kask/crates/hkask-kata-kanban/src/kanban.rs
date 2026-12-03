@@ -21,6 +21,7 @@ pub use types::{
 };
 
 // Re-export the service and errors from service_impl
+pub use service_impl::ImportedCard;
 pub use service_impl::KanbanError;
 pub use service_impl::KanbanService;
 pub use service_impl::kata::KataStateUpdate;

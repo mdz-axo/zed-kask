@@ -4,7 +4,21 @@ use hkask_types::NotFound;
 use hkask_types::id::TaskId;
 
 use crate::Task;
+use crate::TaskKataState;
 use crate::TaskStatus;
+
+/// One card admitted into a board import aggregate: the parsed fields a
+/// foreign format (NIP-100) carries for a task. The domain builds the task
+/// rows; the adapter never writes them directly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedCard {
+    pub title: String,
+    pub description: Option<String>,
+    pub status: TaskStatus,
+    pub labels: Vec<String>,
+    pub deliverables: Vec<String>,
+    pub kata_state: Option<TaskKataState>,
+}
 
 /// Errors specific to kanban operations.
 #[derive(Debug, Clone, thiserror::Error)]

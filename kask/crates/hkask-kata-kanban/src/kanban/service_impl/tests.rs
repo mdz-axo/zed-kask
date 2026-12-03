@@ -2,8 +2,8 @@ use super::service::KanbanService;
 use crate::VerificationCriterion;
 use crate::kanban::mermaid::{export_board_to_mermaid, parse_mermaid_kanban};
 use crate::kanban::{
-    Board, BoardMode, ColumnDef, CriterionCitation, KataExperimentRecord, NostrBoardLink, Task,
-    TaskSpec, TaskStatus,
+    Board, BoardMode, ColumnDef, CriterionCitation, ImportedCard, KataExperimentRecord,
+    NostrBoardLink, Task, TaskSpec, TaskStatus,
 };
 use hkask_ipc_wire::kanban_wire::{ALGEDONIC_BOARD_NAME, KANBAN_BOARD_NAME_MAX_CHARS};
 use hkask_storage::HMemStore;
@@ -818,6 +818,100 @@ fn task_update_sets_and_clears_reserved() -> anyhow::Result<()> {
         !untouched.reserved,
         "omitting reserved keeps the current value"
     );
+    Ok(())
+}
+
+/// A foreign-format board imports as one aggregate: board row, card rows,
+/// indexes, mode, and mirror link commit together.
+#[test]
+fn board_import_cards_commits_the_whole_aggregate() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let cards = vec![
+        ImportedCard {
+            title: "Ready card".into(),
+            description: Some("from a mirror".into()),
+            status: TaskStatus::Ready,
+            labels: vec!["imported".into()],
+            deliverables: vec!["https://example.com/a".into()],
+            kata_state: None,
+        },
+        ImportedCard {
+            title: "Done card".into(),
+            description: None,
+            status: TaskStatus::Done,
+            labels: vec![],
+            deliverables: vec![],
+            kata_state: None,
+        },
+    ];
+    let link = NostrBoardLink {
+        d_tag: "board-1".into(),
+        creator_pubkey_hex: Some("ab".repeat(32)),
+        relays: vec![],
+        dirty: false,
+        last_synced_at: None,
+    };
+    let (board, count) = svc.board_import_cards(
+        owner,
+        "Mirror",
+        &KanbanService::standard_columns(),
+        &cards,
+        Some(false),
+        BoardMode::ReadOnlyMirror,
+        Some(link),
+    )?;
+    assert_eq!(count, 2);
+    assert_eq!(board.mode, BoardMode::ReadOnlyMirror);
+    assert!(board.nostr_publication.is_some());
+
+    let report = svc.task_list(board.id, None)?;
+    assert_eq!(report.tasks.len(), 2);
+    let done = report
+        .tasks
+        .iter()
+        .find(|task| task.title == "Done card")
+        .expect("done card imported");
+    assert_eq!(done.status, TaskStatus::Done);
+    let ready = report
+        .tasks
+        .iter()
+        .find(|task| task.title == "Ready card")
+        .expect("ready card imported");
+    assert_eq!(ready.labels, vec!["imported".to_string()]);
+    assert_eq!(
+        ready.deliverables,
+        vec!["https://example.com/a".to_string()]
+    );
+    Ok(())
+}
+
+/// A refused card import leaves no board behind: validation runs before
+/// the atomic batch is built.
+#[test]
+fn board_import_cards_refusal_creates_nothing() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let before = svc.board_list(&owner)?.boards.len();
+    let cards = vec![ImportedCard {
+        title: "   ".into(),
+        description: None,
+        status: TaskStatus::Backlog,
+        labels: vec![],
+        deliverables: vec![],
+        kata_state: None,
+    }];
+    let refused = svc.board_import_cards(
+        owner,
+        "Refused Mirror",
+        &KanbanService::standard_columns(),
+        &cards,
+        Some(false),
+        BoardMode::ReadOnlyMirror,
+        None,
+    );
+    assert!(matches!(refused, Err(KanbanError::InvalidInput(_))));
+    assert_eq!(svc.board_list(&owner)?.boards.len(), before);
     Ok(())
 }
 

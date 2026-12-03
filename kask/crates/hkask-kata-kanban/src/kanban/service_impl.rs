@@ -35,4 +35,5 @@ mod types;
 mod tests;
 
 pub use service::KanbanService;
+pub use types::ImportedCard;
 pub use types::KanbanError;

@@ -193,6 +193,7 @@ async fn nip100_import_rejects_bad_policy_and_unverified_events() {
             card_events_json: vec![],
             foreign_column_policy: Some("drop_silently".to_string()),
             relays: vec![],
+            idempotency_key: None,
         }))
         .await
         .expect_err("invalid foreign_column_policy must fail");
@@ -209,6 +210,7 @@ async fn nip100_import_rejects_bad_policy_and_unverified_events() {
             card_events_json: vec![],
             foreign_column_policy: Some("strict".to_string()),
             relays: vec![],
+            idempotency_key: None,
         }))
         .await
         .expect_err("unsigned/forged board event must fail verification");

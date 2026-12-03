@@ -890,4 +890,8 @@ pub struct BoardImportNip100Request {
     /// Optional relay URLs recorded on the imported mirror link.
     #[serde(default)]
     pub relays: Vec<String>,
+    /// Replay protection for the import: a retry with the same key returns
+    /// the first board instead of creating a second mirror.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
