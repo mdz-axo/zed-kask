@@ -193,7 +193,7 @@ callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:284@build_mcp_server_en
    (`kask/crates/kask_bridge/src/mcp_servers/env.rs:252-273@build_mcp_server_env_with_sweep`).
 
 Unknown IDs receive neither credentials nor configuration
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,633@filter_config_env_for_server`).
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,634@filter_config_env_for_server`).
 
 ## Nonblocking composition
 
@@ -254,7 +254,7 @@ Add an allowlist-alignment test beside the existing per-server tests, such as
 Set `config_env` to `&[]` or an exact list of non-secret variables emitted
 by `KaskSettings::mcp_env` (`kask/crates/kask_bridge/src/settings.rs:944@KaskSettings::mcp_env`). The
 config filter also fails closed for unknown IDs
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:633@filter_config_env_for_server`). Do not place database
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:634@filter_config_env_for_server`). Do not place database
 passphrases or API keys in this list.
 
 The current `media` descriptor is the worked example: four credentials

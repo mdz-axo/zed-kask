@@ -15,16 +15,25 @@
 use rand::TryRngCore as _;
 use zeroize::Zeroizing;
 
+/// Failure to generate a fresh DB passphrase.
+#[derive(Debug, thiserror::Error)]
+pub enum PassphraseError {
+    /// The OS CSPRNG could not be read. Callers must fail closed: never
+    /// substitute a fallback constant for a per-install passphrase.
+    #[error("OS random number generator unavailable: {0}")]
+    OsRng(String),
+}
+
 /// Generate a fresh high-entropy DB passphrase.
 ///
 /// 32 bytes from the OS CSPRNG, hex-encoded to 64 ASCII characters, wrapped
 /// in `Zeroizing`. Fails closed: an OS RNG error is returned to the caller,
 /// never replaced by a fallback constant.
-pub fn generate_passphrase() -> Result<Zeroizing<String>, String> {
+pub fn generate_passphrase() -> Result<Zeroizing<String>, PassphraseError> {
     let mut bytes = Zeroizing::new([0u8; 32]);
     rand::rngs::OsRng
         .try_fill_bytes(bytes.as_mut())
-        .map_err(|error| format!("OS random number generator unavailable: {error}"))?;
+        .map_err(|error| PassphraseError::OsRng(error.to_string()))?;
     Ok(Zeroizing::new(hex::encode(&bytes[..])))
 }
 

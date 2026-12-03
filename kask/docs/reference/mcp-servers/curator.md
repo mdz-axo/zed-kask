@@ -167,7 +167,7 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
   `curator_memory_backfill_embeddings` (`:1889`),
   `curator_memory_extract` (`:1939`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:969@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:992@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from

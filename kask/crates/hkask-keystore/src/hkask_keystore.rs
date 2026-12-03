@@ -23,4 +23,4 @@ pub use keychain::{
     Keychain, KeychainError, KeychainError as KeystoreError, provision_db_passphrase_string,
     resolve, resolve_db_passphrase_string,
 };
-pub use passphrase::generate_passphrase;
+pub use passphrase::{PassphraseError, generate_passphrase};
