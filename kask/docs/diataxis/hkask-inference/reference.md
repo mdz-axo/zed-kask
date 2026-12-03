@@ -37,8 +37,8 @@ The crate root declares ten public modules and re-exports three public types (`k
 | `InferenceConfig`, `ProviderId` | `kask/crates/hkask-inference/src/config.rs:38-71` |
 | `InferenceIpcClient` | `kask/crates/hkask-inference/src/inference_ipc_client.rs:299-313` |
 | `resolve_inference_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:101-103` |
-| `resolve_tool_dispatch_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:958-965` |
-| `resolve_worktree_spawn_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:1006-1013` |
+| `resolve_tool_dispatch_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:1001-1008` |
+| `resolve_worktree_spawn_port()` | `kask/crates/hkask-inference/src/hkask_inference.rs:1057-1064` |
 
 ## Type relationships
 
@@ -105,7 +105,7 @@ classDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,155-375,411-490; kask/crates/hkask-inference/src/media_router.rs:9-72
+verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,179-417,463-533; kask/crates/hkask-inference/src/media_router.rs:9-72
 status: VERIFIED
 -->
 
@@ -119,7 +119,7 @@ Defined at `kask/crates/hkask-inference/src/config.rs:38-49`.
 | `OpenRouter` | `OR` | `OpenRouter` |
 | `Ollama` | `OM` | `ollama` |
 
-`as_str(&self) -> &'static str` is the enum's only inherent public method (`kask/crates/hkask-inference/src/config.rs:58-64`). Direct chat/embedding provider selection is performed by `DIRECT_EMBEDDING_PROVIDERS`, not by `ProviderId` (`kask/crates/hkask-inference/src/hkask_inference.rs:439-461`).
+`as_str(&self) -> &'static str` is the enum's only inherent public method (`kask/crates/hkask-inference/src/config.rs:58-64`). Direct chat/embedding provider selection is performed by `DIRECT_EMBEDDING_PROVIDERS`, not by `ProviderId` (`kask/crates/hkask-inference/src/hkask_inference.rs:484-504`).
 
 ## `InferenceConfig`
 
@@ -141,16 +141,16 @@ Provider keys are read from the process environment only (`kask/crates/hkask-inf
 
 | Method | IPC available | IPC unavailable | Evidence |
 |---|---|---|---|
-| `generate`, `generate_with_model`, `generate_with_messages` | IPC generation | Direct OpenAI-compatible chat | `kask/crates/hkask-inference/src/hkask_inference.rs:156-163`, `kask/crates/hkask-inference/src/hkask_inference.rs:196-258` |
-| `generate_vision` | IPC vision | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:165-194` |
-| `embed` | IPC embedding | Direct OpenAI-compatible embedding | `kask/crates/hkask-inference/src/hkask_inference.rs:260-264` |
-| `embed_with_identity` | IPC embedding with provider identity | Direct OpenAI-compatible embedding with identity | `kask/crates/hkask-inference/src/hkask_inference.rs:266-288` |
-| `embed_with_dimensions` | IPC embedding with an explicit output width — the OpenAI-compatible `dimensions` field, MRL truncation (e.g. Qwen3-Embedding-8B at 1024) | Direct embedding with the width requested; the insert-side dimension check fails visibly when a provider ignores it | `kask/crates/hkask-inference/src/hkask_inference.rs:290-312` |
-| `list_models` | IPC model list | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:314-324` |
-| `rerank` | IPC rerank | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:326-349` |
-| `media_generate` | Child-local `MediaRouter` | Same child-local path | `kask/crates/hkask-inference/src/hkask_inference.rs:351-369` |
+| `generate`, `generate_with_model`, `generate_with_messages` | IPC generation | Direct OpenAI-compatible chat | `kask/crates/hkask-inference/src/hkask_inference.rs:179-186`, `kask/crates/hkask-inference/src/hkask_inference.rs:219-291` |
+| `generate_vision` | IPC vision | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:188-217` |
+| `embed` | IPC embedding | Direct OpenAI-compatible embedding | `kask/crates/hkask-inference/src/hkask_inference.rs:291-305` |
+| `embed_with_identity` | IPC embedding with provider identity | Direct OpenAI-compatible embedding with identity | `kask/crates/hkask-inference/src/hkask_inference.rs:305-321` |
+| `embed_with_dimensions` | IPC embedding with an explicit output width — the OpenAI-compatible `dimensions` field, MRL truncation (e.g. Qwen3-Embedding-8B at 1024) | Direct embedding with the width requested; the insert-side dimension check fails visibly when a provider ignores it | `kask/crates/hkask-inference/src/hkask_inference.rs:336-356` |
+| `list_models` | IPC model list | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:358-365` |
+| `rerank` | IPC rerank | `InferenceError::Connection` naming socket | `kask/crates/hkask-inference/src/hkask_inference.rs:365-396` |
+| `media_generate` | Child-local `MediaRouter` | Same child-local path | `kask/crates/hkask-inference/src/hkask_inference.rs:398-417` |
 
-The direct provider descriptors are DeepInfra, OpenRouter, and Ollama (`kask/crates/hkask-inference/src/hkask_inference.rs:420-436`). `DirectEmbeddingPort::try_new` requires a recognized prefix and any required provider key (`kask/crates/hkask-inference/src/hkask_inference.rs:467-490`).
+The direct provider descriptors are DeepInfra, OpenRouter, and Ollama (`kask/crates/hkask-inference/src/hkask_inference.rs:467-481`). `DirectEmbeddingPort::try_new` requires a recognized prefix and any required provider key (`kask/crates/hkask-inference/src/hkask_inference.rs:510-533`).
 
 ### Direct chat response evidence
 
@@ -162,11 +162,11 @@ nonnegative value), matching the existing D20 compatible-provider precedence.
 Cost and token reporting are independent; cost alone does not imply a measured
 token total, and missing cost is not zero.
 
-Implementation: `ChatUsage` at `kask/crates/hkask-inference/src/hkask_inference.rs:587-594`,
-`usage_from_wire` at `kask/crates/hkask-inference/src/hkask_inference.rs:605-616`, and the
-cost selection at `kask/crates/hkask-inference/src/hkask_inference.rs:744-748`.
+Implementation: `ChatUsage` at `kask/crates/hkask-inference/src/hkask_inference.rs:630-637`,
+`usage_from_wire` at `kask/crates/hkask-inference/src/hkask_inference.rs:648-659`, and the
+cost selection at `kask/crates/hkask-inference/src/hkask_inference.rs:787-791`.
 `direct_chat_preserves_model_and_provider_cost`
-(`kask/crates/hkask-inference/src/hkask_inference.rs:1059`) exercises the actual HTTP
+(`kask/crates/hkask-inference/src/hkask_inference.rs:1110`) exercises the actual HTTP
 decoder on a loopback-only fixture with no credentials. Reference precedence:
 `crates/language_model_core/src/chat_completion.rs:191-216`.
 These are response metadata, not authenticated model identity or a spend cap.
@@ -175,11 +175,11 @@ These are response metadata, not authenticated model identity or a spend cap.
 
 | Condition | Error | Evidence |
 |---|---|---|
-| No explicit chat model and empty `HKASK_DEFAULT_MODEL` | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/hkask_inference.rs:128-152`, `kask/crates/hkask-inference/src/hkask_inference.rs:639-651` |
+| No explicit chat model and empty `HKASK_DEFAULT_MODEL` | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/hkask_inference.rs:151-175`, `kask/crates/hkask-inference/src/hkask_inference.rs:682-694` |
 | Explicit zed model override cannot be resolved | `InferenceError::Model`; no default substitution | `kask/crates/kask_bridge/src/inference_chat.rs:579-621`, `kask/crates/kask_bridge/src/inference_chat.rs:700-715` |
 | QA model absent from explicit input and `HKASK_QA_GENERATION_MODEL` | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/model_constants.rs` |
 | QA model malformed or not provider-qualified | `InferenceError::Model` | `kask/crates/hkask-inference/src/model_constants.rs` |
-| Direct embedding model has no usable provider/credential | `EmbeddingGenerationError::Connection` | `kask/crates/hkask-inference/src/hkask_inference.rs:266-288` |
+| Direct embedding model has no usable provider/credential | `EmbeddingGenerationError::Connection` | `kask/crates/hkask-inference/src/hkask_inference.rs:305-321` |
 | Selectable media operation has no configured model | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/provider.rs:231-239` |
 | Media model/provider identifier is invalid | `InferenceError::Model` | `kask/crates/hkask-inference/src/provider.rs:241-255` |
 
@@ -216,7 +216,7 @@ The client is cloneable and stores an `Arc<PathBuf>` socket path plus an `Arc<At
 
 ## Procedures
 
-Use these recipes to wire an MCP server to the inference bridge, choose a model without hidden substitution, and configure strict media routing. The crate exposes port resolvers rather than provider-specific chat clients (`kask/crates/hkask-inference/src/hkask_inference.rs:41-43`, `kask/crates/hkask-inference/src/hkask_inference.rs:88-105`, `kask/crates/hkask-inference/src/hkask_inference.rs:875-1000`).[^hexagonal]
+Use these recipes to wire an MCP server to the inference bridge, choose a model without hidden substitution, and configure strict media routing. The crate exposes port resolvers rather than provider-specific chat clients (`kask/crates/hkask-inference/src/hkask_inference.rs:41-43`, `kask/crates/hkask-inference/src/hkask_inference.rs:88-105`, `kask/crates/hkask-inference/src/hkask_inference.rs:918-1051`).[^hexagonal]
 
 ### Route an MCP server through the lazy inference port
 
@@ -228,7 +228,7 @@ use hkask_inference::resolve_inference_port;
 let inference = resolve_inference_port().await;
 ```
 
-The result is `Arc<dyn hkask_types::InferencePort>`. It does not connect immediately. Calls retry `InferenceIpcClient::from_env()` and use method-specific fallback behavior (`kask/crates/hkask-inference/src/hkask_inference.rs:101-110`, `kask/crates/hkask-inference/src/hkask_inference.rs:156-369`).
+The result is `Arc<dyn hkask_types::InferencePort>`. It does not connect immediately. Calls retry `InferenceIpcClient::from_env()` and use method-specific fallback behavior (`kask/crates/hkask-inference/src/hkask_inference.rs:101-110`, `kask/crates/hkask-inference/src/hkask_inference.rs:179-417`).
 
 ```mermaid
 flowchart TD
@@ -246,7 +246,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-WIRE
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:101-110,156-369,392-454
+verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:101-110,179-417,442-497
 status: VERIFIED
 -->
 
@@ -260,7 +260,7 @@ For chat generation without an explicit override, configure the visible default:
 export HKASK_DEFAULT_MODEL='OpenRouter/vendor/model'
 ```
 
-In zed-kask this value normally comes from `kask.models.default_model` and is injected into the child process. `InferenceConfig::from_env()` leaves `default_model` empty when the variable is absent (`kask/crates/hkask-inference/src/config.rs:122-137`). The direct generation path then returns `InferenceError::NotConfigured` with instructions to set the setting or pass an explicit model; it does not select a code constant (`kask/crates/hkask-inference/src/hkask_inference.rs:128-152`, `kask/crates/hkask-inference/src/hkask_inference.rs:639-651`).
+In zed-kask this value normally comes from `kask.models.default_model` and is injected into the child process. `InferenceConfig::from_env()` leaves `default_model` empty when the variable is absent (`kask/crates/hkask-inference/src/config.rs:122-137`). The direct generation path then returns `InferenceError::NotConfigured` with instructions to set the setting or pass an explicit model; it does not select a code constant (`kask/crates/hkask-inference/src/hkask_inference.rs:151-175`, `kask/crates/hkask-inference/src/hkask_inference.rs:682-694`).
 
 When you do pass an explicit model, pass the complete registry name:
 
@@ -304,10 +304,10 @@ as a required `prepared-qa-adjudication-v2` manifest.
 
 Bridge-routed model support belongs in zed's model registry. To add standalone direct fallback for another OpenAI-compatible provider:
 
-1. Add a `DirectEmbeddingProvider { id, api_url, env_var }` entry to `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:420-436`).
-2. Keep the provider descriptor aligned with zed's registry integration; the table comment identifies the table as the embedding-capable SUBSET of `kask_bridge::inference_providers` — not a full mirror: RunPod (endpoint discovery, no embeddings endpoint at a static URL) is deliberately absent (`kask/crates/hkask-inference/src/hkask_inference.rs:427-437`).
+1. Add a `DirectEmbeddingProvider { id, api_url, env_var }` entry to `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:467-481`).
+2. Keep the provider descriptor aligned with zed's registry integration; the table comment identifies the table as the embedding-capable SUBSET of `kask_bridge::inference_providers` — not a full mirror: RunPod (endpoint discovery, no embeddings endpoint at a static URL) is deliberately absent (`kask/crates/hkask-inference/src/hkask_inference.rs:472-482`).
 3. If configuration fields are required by other crate features, add them to `InferenceConfig::default` and `InferenceConfig::from_env` together (`kask/crates/hkask-inference/src/config.rs:73-137`).
-4. Test an explicit provider-qualified model, a missing credential, and an unknown prefix. `DirectEmbeddingPort::try_new` accepts only a recognized prefix and required credentials (`kask/crates/hkask-inference/src/hkask_inference.rs:525-571`).
+4. Test an explicit provider-qualified model, a missing credential, and an unknown prefix. `DirectEmbeddingPort::try_new` accepts only a recognized prefix and required credentials (`kask/crates/hkask-inference/src/hkask_inference.rs:568-614`).
 
 `ProviderId` needs a new variant only if the shared configuration must represent that provider. Its public behavior is the `as_str()` match (`kask/crates/hkask-inference/src/config.rs:34-64`); dispatch parsing remains in the direct-provider table or media registry.
 
@@ -322,7 +322,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:392-454; kask/crates/kask_bridge/src/inference_chat.rs:579-621
+verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:442-497; kask/crates/kask_bridge/src/inference_chat.rs:579-621
 status: VERIFIED
 -->
 
@@ -361,7 +361,7 @@ let tools = hkask_inference::resolve_tool_dispatch_port().await;
 let worktrees = hkask_inference::resolve_worktree_spawn_port().await;
 ```
 
-These resolvers connect during resolution. If the bridge is absent, their stubs return `InferenceError::Connection` naming the missing socket; there is no direct HTTP fallback (`kask/crates/hkask-inference/src/hkask_inference.rs:958-1013`).
+These resolvers connect during resolution. If the bridge is absent, their stubs return `InferenceError::Connection` naming the missing socket; there is no direct HTTP fallback (`kask/crates/hkask-inference/src/hkask_inference.rs:1001-1064`).
 
 ## See also
 

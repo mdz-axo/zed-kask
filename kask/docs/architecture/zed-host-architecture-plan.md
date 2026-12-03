@@ -86,7 +86,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | `hkask-regulation` | Cybernetic nervous system (`reg.*`, variety, algedonic, set-points). Per-agent governed tool calls are bounded by `CallCapManager` (1 call charged per `McpRuntime::invoke`, resets per tick). |
 | `hkask-keystore` | **Sovereignty crypto only:** DB passphrase and internal-secret derivation. Uses `oo7` (async Secret Service API) directly for all keychain access (`kask/crates/hkask-keystore/Cargo.toml:14`, `kask/crates/hkask-keystore/src/keychain.rs:33-34`). |
 | `hkask-steer-core` | Zed-free half of the Steer prompt surface: rendering and verification of the tool-advertisement contract against each server's `build.rs`-generated `TOOL_NAMES`. |
-| `hkask-inference` | MCP children use its process-local `MediaRouter` for media and its `InferenceIpcClient` for chat, vision, embedding, model-list, rerank, decision, and Nostr signing calls into the editor (`kask/crates/hkask-inference/src/hkask_inference.rs:157-452`). |
+| `hkask-inference` | MCP children use its process-local `MediaRouter` for media and its `InferenceIpcClient` for chat, vision, embedding, model-list, rerank, decision, and Nostr signing calls into the editor (`kask/crates/hkask-inference/src/hkask_inference.rs:180-495`). |
 | `hkask-mcp-server` | MCP server framework with one response boundary: `execute_tool` returns `content`, `duration_ms`, `usage`, and optional ontology annotation while preserving typed errors (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`). |
 | `hkask-mcp-test-support` | Shared dev-only `Parameters<T>` test harness and envelope assertions across MCP server integration tests. |
 | `hkask-forecast`, `hkask-bridge-ontology`, `hkask-lisp` | Forecasting math + market contracts + DR-AS volatility, pinned-source ontology ladder, and sandboxed deterministic Lisp evaluator. |
@@ -124,7 +124,7 @@ Two shared-code mappings are especially easy to misstate:
   test come from upstream. The fork's `length_with_pending_tool_calls_remains_truncated`
   test protects D36's pending-tool drain, not a fork-local D25 mapper.
 - **D35** keeps media generation child-local. `LazyInferencePort::media_generate`
-  calls the process-local `MediaRouter` (`kask/crates/hkask-inference/src/hkask_inference.rs:396-416`).
+  calls the process-local `MediaRouter` (`kask/crates/hkask-inference/src/hkask_inference.rs:444-463`).
   The inference IPC bridge has no media method, and `InferencePort` has no
   `generate_batch` method.
 
@@ -251,7 +251,7 @@ The connection surfaces use established patterns (ports-and-adapters, decorator,
 | Surface | Implementation | Boundary |
 |---|---|---|
 | Inference chat/vision/embed/list/rerank | `LanguageModelInferencePort` plus inference IPC | MCP child ↔ editor process; Zed `LanguageModelRegistry` stays editor-side (`kask/crates/kask_bridge/src/inference_chat.rs:604`) |
-| Media generation | `LazyInferencePort::media_generate` → process-local `MediaRouter` | Child-local; no media IPC (`kask/crates/hkask-inference/src/hkask_inference.rs:396-416`) |
+| Media generation | `LazyInferencePort::media_generate` → process-local `MediaRouter` | Child-local; no media IPC (`kask/crates/hkask-inference/src/hkask_inference.rs:444-463`) |
 | Provider batch QA | Corpus/provider batch implementation | Not an `InferencePort::generate_batch` method and not an IPC bridge surface |
 | Tool dispatch | `McpRuntime::invoke` (inherent; the single-implementor `ToolPort` trait was removed 2026-11-24) | Editor-owned runtime → MCP children over stdio (`kask/crates/hkask-mcp/src/runtime.rs`) |
 | Memory ingestion | Re-settable agent hook → `BridgeMemoryPort` | Editor thread → curator storage (`curator.db` / `curator-private.db`); chunk embeddings include `passage_text` (`kask/crates/kask_bridge/src/memory/ingest.rs:211-555@write_turn`) |

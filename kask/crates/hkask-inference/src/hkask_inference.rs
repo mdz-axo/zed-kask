@@ -122,6 +122,29 @@ async fn bridge_client_or_warn() -> Option<InferenceIpcClient> {
 const IPC_BRIDGE_UNAVAILABLE: &str =
     "HKASK_INFERENCE_SOCKET not set or IPC bridge unreachable — the zed process is required";
 
+/// The two legs of a per-call inference route.
+enum Route<C> {
+    Bridge(C),
+    Direct,
+}
+
+/// Pure routing decision: a connected bridge wins; its absence selects the
+/// direct leg. Kept pure so the policy is testable without a socket.
+fn route_from<C>(client: Option<C>) -> Route<C> {
+    match client {
+        Some(client) => Route::Bridge(client),
+        None => Route::Direct,
+    }
+}
+
+/// The shared bridge-only failure: name the operation and the socket so the
+/// caller can distinguish "not configured" from "configured but broken".
+fn bridge_unavailable(operation: &str) -> hkask_types::InferenceError {
+    hkask_types::InferenceError::Connection(format!(
+        "{operation} unavailable: {IPC_BRIDGE_UNAVAILABLE}"
+    ))
+}
+
 /// One IPC-bridge connection attempt, with the result logged once. The match
 /// and logging live here so the three `resolve_*_port` entry points do not
 /// triplicate them.
@@ -203,6 +226,19 @@ impl LazyInferencePort {
         Self {}
     }
 
+    /// Resolve this call's route: the IPC bridge when it answers, else the
+    /// direct leg. The bridge is re-attempted per call (no resolve-once
+    /// startup latch), which is the policy every method shares.
+    async fn route() -> Route<InferenceIpcClient> {
+        route_from(bridge_client_or_warn().await)
+    }
+
+    fn resolve_direct_embedding(
+        model: &str,
+    ) -> Result<DirectEmbeddingPort, hkask_types::EmbeddingGenerationError> {
+        DirectEmbeddingPort::try_new(model).map_err(|error| direct_embed_error(model, error))
+    }
+
     fn resolve_direct_generation(
         model_override: Option<&str>,
     ) -> Result<(DirectEmbeddingPort, String), hkask_types::InferenceError> {
@@ -252,22 +288,21 @@ impl hkask_types::InferencePort for LazyInferencePort {
         let params = parameters.clone();
         let model_override = model_override.map(|s| s.to_string());
         Box::pin(async move {
-            // Try the IPC bridge first — re-attempt on each call. Vision
-            // inference (face detection, object detection, scene captioning,
-            // etc.) routes through zed's LanguageModelRegistry via the bridge,
-            // same as every other inference method on this port.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client
-                    .generate_vision(&prompt, &images, &params, model_override.as_deref())
-                    .await;
+            // Vision inference (face detection, object detection, scene
+            // captioning, etc.) routes through zed's LanguageModelRegistry via
+            // the bridge, same as every other inference method on this port.
+            match Self::route().await {
+                Route::Bridge(client) => {
+                    client
+                        .generate_vision(&prompt, &images, &params, model_override.as_deref())
+                        .await
+                }
+                // No direct fallback — vision requires a multimodal model that
+                // `DirectEmbeddingPort` cannot provide. The error names the
+                // missing socket so callers can distinguish "not configured"
+                // from "configured but broken."
+                Route::Direct => Err(bridge_unavailable("vision inference")),
             }
-            // No direct fallback — vision requires a multimodal model that
-            // `DirectEmbeddingPort` cannot provide. The error names the
-            // missing socket so callers can distinguish "not configured"
-            // from "configured but broken."
-            Err(hkask_types::InferenceError::Connection(format!(
-                "vision inference unavailable: {IPC_BRIDGE_UNAVAILABLE}"
-            )))
         })
     }
 
@@ -283,20 +318,29 @@ impl hkask_types::InferencePort for LazyInferencePort {
         let model_override = model_override.map(|s| s.to_string());
         let tools = tools.map(|t| t.to_vec());
         Box::pin(async move {
-            // Try the IPC bridge first — re-attempt on each call.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client
-                    .generate_with_model(
+            match Self::route().await {
+                Route::Bridge(client) => {
+                    client
+                        .generate_with_model(
+                            &prompt,
+                            &params,
+                            model_override.as_deref(),
+                            tools.as_deref(),
+                        )
+                        .await
+                }
+                Route::Direct => {
+                    let (port, model_str) =
+                        Self::resolve_direct_generation(model_override.as_deref())?;
+                    port.generate_with_model(
                         &prompt,
                         &params,
-                        model_override.as_deref(),
+                        Some(model_str.as_str()),
                         tools.as_deref(),
                     )
-                    .await;
+                    .await
+                }
             }
-            let (port, model_str) = Self::resolve_direct_generation(model_override.as_deref())?;
-            port.generate_with_model(&prompt, &params, Some(model_str.as_str()), tools.as_deref())
-                .await
         })
     }
 
@@ -312,26 +356,29 @@ impl hkask_types::InferencePort for LazyInferencePort {
         let model_override = model_override.map(|s| s.to_string());
         let tools = tools.map(|t| t.to_vec());
         Box::pin(async move {
-            // Try the IPC bridge first — re-attempt on each call. The IPC
-            // client passes the message array directly to the provider
+            // The IPC client passes the message array directly to the provider
             // (role-tagged), preserving multi-turn conversation structure.
             // Without this override, the trait default flattens messages to
             // a single string and calls generate_with_model — the provider
             // sees "system: ...\n\nuser: ..." instead of proper role-tagged
             // messages, causing the "you responding to yourself" defect.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client
-                    .generate_with_messages(
-                        &messages,
-                        &params,
-                        model_override.as_deref(),
-                        tools.as_deref(),
-                    )
-                    .await;
+            match Self::route().await {
+                Route::Bridge(client) => {
+                    client
+                        .generate_with_messages(
+                            &messages,
+                            &params,
+                            model_override.as_deref(),
+                            tools.as_deref(),
+                        )
+                        .await
+                }
+                Route::Direct => {
+                    let (port, model) = Self::resolve_direct_generation(model_override.as_deref())?;
+                    port.generate_with_messages(&messages, &params, Some(&model), tools.as_deref())
+                        .await
+                }
             }
-            let (port, model) = Self::resolve_direct_generation(model_override.as_deref())?;
-            port.generate_with_messages(&messages, &params, Some(&model), tools.as_deref())
-                .await
         })
     }
 
@@ -349,19 +396,20 @@ impl hkask_types::InferencePort for LazyInferencePort {
         let model = model.to_string();
         let texts = texts.to_vec();
         Box::pin(async move {
-            // Try the IPC bridge first.
-            if let Some(client) = bridge_client_or_warn().await {
-                return hkask_types::InferencePort::embed_with_identity(&client, &model, &texts)
-                    .await;
+            match Self::route().await {
+                Route::Bridge(client) => {
+                    hkask_types::InferencePort::embed_with_identity(&client, &model, &texts).await
+                }
+                // Fall back to direct HTTP: construct the port FROM the per-call
+                // model so the provider endpoint always matches the model
+                // actually embedded (the prior code built it from a separate
+                // stored embedding model — a hidden default that could also
+                // mismatch the endpoint).
+                Route::Direct => {
+                    let port = Self::resolve_direct_embedding(&model)?;
+                    port.embed_with_identity(&model, &texts).await
+                }
             }
-            // Fall back to direct HTTP: construct the port FROM the per-call
-            // model so the provider endpoint always matches the model
-            // actually embedded (the prior code built it from a separate
-            // stored embedding model — a hidden default that could also
-            // mismatch the endpoint).
-            let port = DirectEmbeddingPort::try_new(&model)
-                .map_err(|error| direct_embed_error(&model, error))?;
-            port.embed_with_identity(&model, &texts).await
         })
     }
 
@@ -374,30 +422,29 @@ impl hkask_types::InferencePort for LazyInferencePort {
         let model = model.to_string();
         let texts = texts.to_vec();
         Box::pin(async move {
-            // Same routing as `embed_with_identity`: IPC bridge first, then
-            // the direct-HTTP fallback — with the requested width threaded
-            // to both so MRL models emit the store's width either way.
-            if let Some(client) = bridge_client_or_warn().await {
-                return hkask_types::InferencePort::embed_with_dimensions(
-                    &client, &model, &texts, dimensions,
-                )
-                .await;
+            // Same routing as `embed_with_identity`, with the requested width
+            // threaded to both legs so MRL models emit the store's width either way.
+            match Self::route().await {
+                Route::Bridge(client) => {
+                    hkask_types::InferencePort::embed_with_dimensions(
+                        &client, &model, &texts, dimensions,
+                    )
+                    .await
+                }
+                Route::Direct => {
+                    let port = Self::resolve_direct_embedding(&model)?;
+                    port.embed_with_dimensions(&model, &texts, dimensions).await
+                }
             }
-            let port = DirectEmbeddingPort::try_new(&model)
-                .map_err(|error| direct_embed_error(&model, error))?;
-            port.embed_with_dimensions(&model, &texts, dimensions).await
         })
     }
 
     fn list_models<'a>(&'a self) -> hkask_types::PortFuture<'a, Vec<hkask_types::ModelEntry>> {
         Box::pin(async {
-            // Try the IPC bridge first.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client.list_models().await;
+            match Self::route().await {
+                Route::Bridge(client) => client.list_models().await,
+                Route::Direct => Err(bridge_unavailable("list_models")),
             }
-            Err(hkask_types::InferenceError::Connection(format!(
-                "list_models unavailable: {IPC_BRIDGE_UNAVAILABLE}"
-            )))
         })
     }
 
@@ -417,12 +464,10 @@ impl hkask_types::InferencePort for LazyInferencePort {
             // from here. Without this override the trait default returns
             // NotConfigured("rerank not supported") and the research
             // server's deep-strategy rerank can never reach the bridge.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client.rerank_documents(&model, &query, &documents).await;
+            match Self::route().await {
+                Route::Bridge(client) => client.rerank_documents(&model, &query, &documents).await,
+                Route::Direct => Err(bridge_unavailable("rerank")),
             }
-            Err(hkask_types::InferenceError::Connection(format!(
-                "rerank unavailable: {IPC_BRIDGE_UNAVAILABLE}"
-            )))
         })
     }
 
@@ -442,12 +487,10 @@ impl hkask_types::InferencePort for LazyInferencePort {
             // from here. Without this override the trait default returns
             // NotConfigured("decision not supported") and the
             // scenarios EQM/MCDA decision-model scoring can never reach the bridge.
-            if let Some(client) = bridge_client_or_warn().await {
-                return client.decide_questions(&model, &state, &questions).await;
+            match Self::route().await {
+                Route::Bridge(client) => client.decide_questions(&model, &state, &questions).await,
+                Route::Direct => Err(bridge_unavailable("decision")),
             }
-            Err(hkask_types::InferenceError::Connection(format!(
-                "decision unavailable: {IPC_BRIDGE_UNAVAILABLE}"
-            )))
         })
     }
 
@@ -972,23 +1015,31 @@ mod tests {
     use super::*;
     use hkask_ipc_wire::inference_ipc::INFERENCE_SOCKET_ENV;
 
-    /// Source pin (the D31 register style): the per-call bridge attempts
-    /// route through `bridge_client_or_warn` — a raw `Some(Ok(..))`
-    /// attempt drops the configured-but-broken arm with no log, and the
-    /// eventual direct-path error misattributes (dual-axis review I2).
+    /// The routing policy is a pure decision: a connected bridge wins, and
+    /// its absence selects the direct leg. Pinning the decision (rather than
+    /// the source text) keeps the policy testable without a socket.
     #[test]
-    fn per_call_bridge_attempts_warn_on_outage() {
-        let source = include_str!("hkask_inference.rs");
-        let production = source.split("mod tests {").next().unwrap_or(source);
-        assert_eq!(
-            production.matches("if let Some(Ok(client))").count(),
-            0,
-            "raw bridge attempts swallow the configured-but-broken arm"
-        );
-        assert!(
-            production.contains("bridge_client_or_warn"),
-            "the per-call paths route through the warn-once helper"
-        );
+    fn route_prefers_bridge_and_falls_back_to_direct() {
+        assert!(matches!(
+            route_from(Some("bridge")),
+            Route::Bridge("bridge")
+        ));
+        assert!(matches!(route_from(None::<&str>), Route::Direct));
+    }
+
+    /// Every bridge-only operation keeps its exact legacy error string, so
+    /// the refactor cannot silently change what callers observe.
+    #[test]
+    fn bridge_only_errors_name_operation_and_socket() {
+        for operation in ["vision inference", "list_models", "rerank", "decision"] {
+            let legacy = hkask_types::InferenceError::Connection(format!(
+                "{operation} unavailable: {IPC_BRIDGE_UNAVAILABLE}"
+            ));
+            assert_eq!(
+                bridge_unavailable(operation).to_string(),
+                legacy.to_string()
+            );
+        }
     }
 
     /// Source pin (the D31 register style): the provider HTTP deadline lives
