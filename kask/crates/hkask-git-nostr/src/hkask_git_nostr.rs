@@ -15,30 +15,13 @@ mod url_parse;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// NIP-34 addressable Repository Announcement.
-pub const KIND_REPO_ANNOUNCEMENT: u16 = 30617;
-/// NIP-34 addressable Repository State (branch/tag tips and `HEAD`).
-pub const KIND_REPO_STATE: u16 = 30618;
-/// NIP-34 Patch event (`git format-patch` body, recommended `< 60 KiB`).
-pub const KIND_PATCH: u16 = 1617;
-/// NIP-34 Pull Request event.
-pub const KIND_PULL_REQUEST: u16 = 1618;
-/// NIP-34 Pull Request Update event.
-pub const KIND_PULL_REQUEST_UPDATE: u16 = 1619;
-/// NIP-34 Issue event.
-pub const KIND_ISSUE: u16 = 1621;
-/// NIP-34 Status: Open.
-pub const KIND_STATUS_OPEN: u16 = 1630;
-/// NIP-34 Status: Applied / Merged / Resolved.
-pub const KIND_STATUS_APPLIED: u16 = 1631;
-/// NIP-34 Status: Closed.
-pub const KIND_STATUS_CLOSED: u16 = 1632;
-/// NIP-34 Status: Draft.
-pub const KIND_STATUS_DRAFT: u16 = 1633;
-/// NIP-34 User Grasp Server list.
-pub const KIND_GRASP_LIST: u16 = 10317;
-/// NIP-34 recommended upper bound for inline patch events (60 KiB).
-pub const MAX_PATCH_BYTES: usize = 60 * 1024;
+// NIP-34 kinds and limits are single-sourced in `hkask-nostr-core`;
+// re-exported here so existing callers keep their local names.
+pub use hkask_nostr_core::{
+    KIND_GRASP_LIST, KIND_ISSUE, KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE,
+    KIND_REPO_ANNOUNCEMENT, KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED,
+    KIND_STATUS_DRAFT, KIND_STATUS_OPEN, MAX_PATCH_BYTES,
+};
 
 /// Visibility mode for a Git-on-Nostr connection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

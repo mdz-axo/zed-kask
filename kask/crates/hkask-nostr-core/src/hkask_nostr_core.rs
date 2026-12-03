@@ -11,11 +11,18 @@
 //! too. Nothing in this crate constructs one.
 
 mod event;
+pub mod kinds;
 mod nip19;
 pub mod zaps;
 
 pub use event::{
     Event, EventError, MAX_NIP13_POW_BITS, event_id, leading_zero_bits, mine_nip13_nonce,
+};
+pub use kinds::{
+    KIND_GRASP_LIST, KIND_ISSUE, KIND_KANBAN_BOARD, KIND_KANBAN_CARD, KIND_KANBAN_COMMENT,
+    KIND_PATCH, KIND_PULL_REQUEST, KIND_PULL_REQUEST_UPDATE, KIND_REPO_ANNOUNCEMENT,
+    KIND_REPO_STATE, KIND_STATUS_APPLIED, KIND_STATUS_CLOSED, KIND_STATUS_DRAFT, KIND_STATUS_OPEN,
+    MAX_KANBAN_CONTENT_BYTES, MAX_PATCH_BYTES,
 };
 pub use nip19::{IdentifierError, decode_note, decode_npub, encode_note, encode_npub};
 pub use zaps::{

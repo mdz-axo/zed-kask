@@ -18,12 +18,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
 
-/// Kanbanstr NIP-100 addressable Kanban Board kind (`30301`).
-pub const KIND_KANBAN_BOARD: u16 = 30_301;
-/// Kanbanstr NIP-100 addressable Kanban Card kind (`30302`).
-pub const KIND_KANBAN_CARD: u16 = 30_302;
-/// NIP-22 threaded comment kind (`1111`) used for card discussions.
-pub const KIND_KANBAN_COMMENT: u16 = 1_111;
+// NIP-100/NIP-22 kinds are single-sourced in `hkask-nostr-core`;
+// re-exported here so existing callers keep their local names.
+pub use hkask_nostr_core::{KIND_KANBAN_BOARD, KIND_KANBAN_CARD, KIND_KANBAN_COMMENT};
 // The R1 board-name cap and the reserved Algedonic board name are defined
 // once in the shared wire crate; re-exported here so existing call sites
 // keep their local names.

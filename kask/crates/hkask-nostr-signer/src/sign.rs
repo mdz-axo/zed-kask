@@ -75,37 +75,23 @@ pub const ZAP_REQUEST_KIND: u16 = hkask_nostr_core::ZAP_REQUEST_KIND;
 /// NIP-61 Cashu nutzap kind.
 pub const NUTZAP_KIND: u16 = hkask_nostr_core::NUTZAP_KIND;
 
-/// NIP-34 Repository Announcement kind (`30617`).
-pub const GIT_REPO_ANNOUNCEMENT_KIND: u16 = 30_617;
-/// NIP-34 Repository State kind (`30618`).
-pub const GIT_REPO_STATE_KIND: u16 = 30_618;
-/// NIP-34 Patch kind (`1617`).
-pub const GIT_PATCH_KIND: u16 = 1_617;
-/// NIP-34 Pull Request kind (`1618`).
-pub const GIT_PULL_REQUEST_KIND: u16 = 1_618;
-/// NIP-34 Pull Request Update kind (`1619`).
-pub const GIT_PULL_REQUEST_UPDATE_KIND: u16 = 1_619;
-/// NIP-34 Issue kind (`1621`).
-pub const GIT_ISSUE_KIND: u16 = 1_621;
-/// NIP-34 Status: Open kind (`1630`).
-pub const GIT_STATUS_OPEN_KIND: u16 = 1_630;
-/// NIP-34 Status: Applied / Merged / Resolved kind (`1631`).
-pub const GIT_STATUS_APPLIED_KIND: u16 = 1_631;
-/// NIP-34 Status: Closed kind (`1632`).
-pub const GIT_STATUS_CLOSED_KIND: u16 = 1_632;
-/// NIP-34 Status: Draft kind (`1633`).
-pub const GIT_STATUS_DRAFT_KIND: u16 = 1_633;
-/// NIP-34 User Grasp Server List kind (`10317`).
-pub const GIT_GRASP_LIST_KIND: u16 = 10_317;
-/// NIP-34 recommended upper bound for inline patch content (60 KiB).
-pub const MAX_GIT_PATCH_BYTES: usize = 60 * 1024;
-
-/// Kanbanstr NIP-100 addressable Kanban Board kind (`30301`).
-pub const KANBAN_BOARD_KIND: u16 = 30_301;
-/// Kanbanstr NIP-100 addressable Kanban Card kind (`30302`).
-pub const KANBAN_CARD_KIND: u16 = 30_302;
-/// Maximum Markdown content bytes for one NIP-100 board or card event (32 KiB).
-pub const MAX_KANBAN_CONTENT_BYTES: usize = 32 * 1024;
+// NIP-34/NIP-100 kinds and limits are single-sourced in `hkask-nostr-core`;
+// the aliases preserve this crate's public names.
+pub use hkask_nostr_core::KIND_GRASP_LIST as GIT_GRASP_LIST_KIND;
+pub use hkask_nostr_core::KIND_ISSUE as GIT_ISSUE_KIND;
+pub use hkask_nostr_core::KIND_KANBAN_BOARD as KANBAN_BOARD_KIND;
+pub use hkask_nostr_core::KIND_KANBAN_CARD as KANBAN_CARD_KIND;
+pub use hkask_nostr_core::KIND_PATCH as GIT_PATCH_KIND;
+pub use hkask_nostr_core::KIND_PULL_REQUEST as GIT_PULL_REQUEST_KIND;
+pub use hkask_nostr_core::KIND_PULL_REQUEST_UPDATE as GIT_PULL_REQUEST_UPDATE_KIND;
+pub use hkask_nostr_core::KIND_REPO_ANNOUNCEMENT as GIT_REPO_ANNOUNCEMENT_KIND;
+pub use hkask_nostr_core::KIND_REPO_STATE as GIT_REPO_STATE_KIND;
+pub use hkask_nostr_core::KIND_STATUS_APPLIED as GIT_STATUS_APPLIED_KIND;
+pub use hkask_nostr_core::KIND_STATUS_CLOSED as GIT_STATUS_CLOSED_KIND;
+pub use hkask_nostr_core::KIND_STATUS_DRAFT as GIT_STATUS_DRAFT_KIND;
+pub use hkask_nostr_core::KIND_STATUS_OPEN as GIT_STATUS_OPEN_KIND;
+pub use hkask_nostr_core::MAX_KANBAN_CONTENT_BYTES;
+pub use hkask_nostr_core::MAX_PATCH_BYTES as MAX_GIT_PATCH_BYTES;
 
 /// Maximum `imeta` attachments signed onto one kind 1 note.
 pub const MAX_IMETA_ATTACHMENTS: usize = 4;
