@@ -710,7 +710,7 @@ mod tests {
                 let raw = json!({"form": form, "env": env});
                 for payload in [
                     ToolInputPayload::Partial(raw.clone()),
-                    ToolInputPayload::Full(raw.clone()),
+                    ToolInputPayload::Full(raw),
                 ] {
                     let (ToolInputPayload::Partial(raw) | ToolInputPayload::Full(raw)) = payload
                     else {

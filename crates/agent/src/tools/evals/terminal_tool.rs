@@ -238,6 +238,8 @@ impl TerminalToolTest {
                     cfg!(windows),
                 )
                 .to_string(),
+                anchor_full: true,
+                selective_onto_anchor: false,
             };
             template.render(&Templates::new())?
         };

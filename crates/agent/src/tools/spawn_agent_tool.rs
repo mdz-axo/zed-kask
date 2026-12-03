@@ -219,40 +219,46 @@ impl AgentTool for SpawnAgentTool {
                 prompt_variant,
                 isolate_memory,
             } = input;
-            let (subagent, mut session_info) = cx.update(|cx| {
-                let subagent = match (session_id, model) {
-                    (Some(_), Some(_)) => Err(anyhow::anyhow!(
-                        "model cannot be changed when resuming a subagent session"
-                    )),
-                    (Some(session_id), None) => self.environment.resume_subagent(session_id, cx),
-                    (None, model) => self.environment.create_subagent(
-                        label,
-                        model.map(AgentModelId::from),
-                        prompt_variant,
-                        isolate_memory,
-                        cx,
-                    ),
-                };
-                let subagent = subagent.map_err(|err| SpawnAgentToolOutput::Error {
-                    session_id: None,
-                    error: err.to_string(),
-                    session_info: None,
-                })?;
-                let session_info = SubagentSessionInfo {
-                    session_id: subagent.id(),
-                    message_start_index: subagent.num_entries(cx),
-                    message_end_index: None,
-                };
+            let (subagent, mut session_info) = cx
+                .update(|cx| {
+                    let subagent = match (session_id, model) {
+                        (Some(_), Some(_)) => Err(anyhow::anyhow!(
+                            "model cannot be changed when resuming a subagent session"
+                        )),
+                        (Some(session_id), None) => {
+                            self.environment.resume_subagent(session_id, cx)
+                        }
+                        (None, model) => self.environment.create_subagent(
+                            label,
+                            model.map(AgentModelId::from),
+                            prompt_variant,
+                            isolate_memory,
+                            cx,
+                        ),
+                    };
+                    let subagent = subagent.map_err(|err| {
+                        Box::new(SpawnAgentToolOutput::Error {
+                            session_id: None,
+                            error: err.to_string(),
+                            session_info: None,
+                        })
+                    })?;
+                    let session_info = SubagentSessionInfo {
+                        session_id: subagent.id(),
+                        message_start_index: subagent.num_entries(cx),
+                        message_end_index: None,
+                    };
 
-                event_stream.update_fields(|update| {
-                    update.meta(acp_v2::Meta::from_iter([(
-                        SUBAGENT_SESSION_INFO_META_KEY.into(),
-                        serde_json::json!(&session_info),
-                    )]))
-                });
+                    event_stream.update_fields(|update| {
+                        update.meta(acp_v2::Meta::from_iter([(
+                            SUBAGENT_SESSION_INFO_META_KEY.into(),
+                            serde_json::json!(&session_info),
+                        )]))
+                    });
 
-                Ok((subagent, session_info))
-            })?;
+                    Ok::<_, Box<SpawnAgentToolOutput>>((subagent, session_info))
+                })
+                .map_err(|error| *error)?;
 
             let send_start = std::time::Instant::now();
             let send_result = subagent.send(message, cx).await;

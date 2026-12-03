@@ -210,6 +210,8 @@ impl WriteToolTest {
                     cfg!(windows),
                 )
                 .to_string(),
+                anchor_full: true,
+                selective_onto_anchor: false,
             };
             let templates = Templates::new();
             template.render(&templates)?

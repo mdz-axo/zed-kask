@@ -4267,11 +4267,8 @@ mod tests {
             let base_text = gen_text(rng, base_line_count);
             let diff_time_text = gen_row_edits(rng, &base_text);
 
-            let mut buffer = Buffer::new(
-                ReplicaId::LOCAL,
-                BufferId::new(1).unwrap(),
-                diff_time_text.clone(),
-            );
+            let mut buffer =
+                Buffer::new(ReplicaId::LOCAL, BufferId::new(1).unwrap(), diff_time_text);
             let diff = BufferDiffSnapshot::new_sync(&buffer, base_text.clone(), cx);
 
             let edit_count = rng.random_range(1..=3);

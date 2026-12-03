@@ -471,7 +471,6 @@ async fn real_router_adapters_capture_models_payloads_and_no_cross_provider_requ
                 audio_url: Some(audio.to_string_lossy().into_owned()),
                 schema: Some(r#"{"type":"object"}"#.into()),
                 language: Some("en".into()),
-                ..Default::default()
             };
             tokio::time::timeout(
                 Duration::from_secs(3),
