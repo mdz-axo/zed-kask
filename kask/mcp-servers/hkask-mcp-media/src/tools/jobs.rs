@@ -1062,7 +1062,7 @@ mod tests {
             // the staging boundary. Explicit rollback removes row and file.
             let job_id = uuid::Uuid::new_v4().to_string();
             let mut lease = server.job_store.admit(JobRecord {
-                id: job_id.clone(),
+                id: job_id,
                 op: op.into(),
                 status: "cancelling".into(),
                 created_at: hkask_types::time::now_rfc3339(),

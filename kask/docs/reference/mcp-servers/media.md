@@ -385,7 +385,7 @@ when image identity, hash, or presence no longer matches
 
 ## Transcript-as-timeline model
 
-The 16 `educt_*` tools implement the interaction model published by Reduct.video:
+The 22 `educt_*` tools implement the interaction model published by Reduct.video:
 word-timed transcript selections become media ranges; labeled highlights compose
 into ordered Reel Keep operations; Cut operations implement strikethrough editing;
 and render/export are non-destructive projections. These tools remain local
@@ -651,7 +651,7 @@ Non-tool modules hold the shared implementation: `assets.rs` provides rollback-a
 
 ## OMC ontology anchoring
 
-Every tool maps to exactly one MovieLabs OMC concept via `omc::tool_to_omc` (`kask/crates/hkask-media/src/omc.rs:100-189@tool_to_omc`); the concept vocabulary lives in the shared `hkask-bridge-ontology` crate and is re-exported in `kask/crates/hkask-media/src/omc.rs:13-22`. The concept is baked into the tool output JSON's `"ontology"` field by `media_block::enrich_with_omc_and_provenance` (`kask/crates/hkask-media/src/media_block.rs:91-110@enrich_with_omc_and_provenance`), which the media widget consumes for type-aware feedback routing. Regulation spans are emitted by the ordinary `execute_tool` path; ontology remains structured output data.
+Every tool maps to exactly one MovieLabs OMC concept via `omc::tool_to_omc` (`kask/crates/hkask-media/src/omc.rs:100-189@tool_to_omc`); the concept vocabulary lives in the shared `hkask-bridge-ontology` crate and is re-exported in `kask/crates/hkask-media/src/omc.rs:13-22`. The mapping is total over the registered surface, pinned by `omc_mapping_covers_all_registered_tools` (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:73-84`). The concept reaches tool output only where a media asset is published: `media_block::enrich_with_omc_and_provenance` (`kask/crates/hkask-media/src/media_block.rs:91-110@enrich_with_omc_and_provenance`) attaches a `display_hint` carrying the OMC tag when the result has a media `src`, and the media widget consumes it for type-aware feedback routing. Query, status, and transcript-text tools carry the registry mapping but no `display_hint` — the mapping is not a claim that every response embeds an ontology field. Regulation spans are emitted by the ordinary `execute_tool` path; ontology remains structured output data.
 
 | Concept | Tools |
 |---------|-------|
