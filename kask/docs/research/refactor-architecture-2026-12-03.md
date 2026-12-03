@@ -65,30 +65,47 @@ Docs whose cited lines moved were re-anchored in the same commit.
   `check-code-docs-citations` 142 resolved / 0 rotted.
 - RA-2 `overall_status`: `pass` for C1, C2, C3 and C4.
 
-## Proposed next steps (not executed)
+## Tool-surface retirement (executed 2026-12-03, operator rulings 1 and 2a)
 
-1. **C5 — corpus cache writer.** Extract one contained sidecar+content
-   writer for `corpus_cache` and `corpus_cache_work`
-   (`kask/mcp-servers/hkask-mcp-corpus/src/tools/storage.rs:18-120`,
-   `tools/gather.rs:51-130`), preserving each tool's payload (`label` vs
-   `slug` sidecar keys) and the sidecar-first rollback ordering.
-2. **C6 — media EDL plan normalization.** Share the remaining range-merge
-   logic between `educt_render_edl` and `layers_render_edl`
-   (`tools/educt.rs:2091`, `tools/layers/edl.rs:324`); both already call
-   `crate::assets::render_time_plan`.
-3. **Tool-surface rulings (observable to MCP clients, so not pure
-   refactors):** merge/retire `curator_consult`; unify the two corpus cache
-   tools; reconcile `educt_*` vs `layers_*`; rename `forecast_list` /
-   `scenario_forecast_list`; decide whether `job_submit`'s duplicated
-   direct-operation surface is acceptable. For `curator_consult`, gather
-   external-client usage telemetry first — the falsifiability run left the
-   placeholder hypothesis untested.
-4. **Anchor ingestion (D10 gate):** decide whether to ingest external
+A 30-day `reg.tool` census (6,684 records, 6,552 on the current surface
+after excluding retired servers) and a live `tools/list` capture of all 11
+servers (252 advertised tools) preceded the ruling. 86 of 252 tools had
+zero calls in the window; the removal list was narrowed to what had no
+runtime or skill callers.
+
+- **Corpus:** retired `corpus_cache`, `corpus_cache_work`,
+  `corpus_dedup_chunks`, and `corpus_consolidate_chunks`; removed the
+  gather module, the consolidation service, the clustering/dedup helpers,
+  and their tests. The server is 20 tools.
+- **Media:** retired 10 of the 13 `layers_*` tools, keeping the three the
+  media panel calls at runtime (`layers_store`, `layers_transcript`,
+  `layers_render_redactions`). The retired passes' templates, the
+  track-stitcher module, the scene-detection/keyframe-range helpers, and
+  their tests were removed. The server is 81 tools.
+- **Settings:** `tagging_model` / `HKASK_MEDIA_TAGGING_MODEL` and
+  `DEFAULT_MEDIA_TAGGING_MODEL` were removed with the grounded tagging
+  pass, their only production consumer; the sound-annotation setting stays
+  (the speaker pass's audio source still uses it).
+- Fleet total is 238 tools. C5 (corpus cache writer) and C6 (media EDL
+  plan normalization) are moot: their target tools were retired.
+
+`curator_consult` was kept: 13 calls in the window and designed callers in
+`create-skill` and `story-craft`; its internal recall path was already
+shared in C3. `forecast_list` / `scenario_forecast_list` and `job_submit`
+remain distinct surfaces.
+
+The success-envelope cost was measured: the body is nested once, and the
+`duration_ms` + `usage` wrapper adds a constant 41 bytes (15-byte, 698-byte
+and 550,016-byte bodies). No envelope refactor is warranted; the earlier
+double-serialization framing was wrong.
+
+## Remaining queue (not executed)
+
+1. **Anchor ingestion (D10 gate):** decide whether to ingest external
    models for the 7 internal-spec-only crates and whether the NIP-34 /
    NIP-100 texts belong in `zk-ref-open`.
-5. **Measure before changing the envelope:** the success-path JSON
-   serialize/parse round-trip (`hkask-mcp-server` `execute_tool` →
-   `hkask-mcp` `parse_call_result`) has no measured token/latency cost
-   yet; measure before adding `structured_content` to success responses.
+2. **Adoption watch:** the retired tools stay retired; if a future corpus
+   pipeline needs cache/dedup/consolidate stages, reintroduce them as a
+   deliberate design, not a compatibility shim.
 
 No further refactor round starts without a new operator instruction.

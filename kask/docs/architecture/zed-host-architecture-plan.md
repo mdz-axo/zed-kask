@@ -105,7 +105,7 @@ Inference routing (`crates/language_model`, `language_model_core`, `language_mod
 | --- |
 | `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` |
 
-> The Curator MCP server is distinct from the native Curator agent and may be disabled by settings. The media server is pinned at exactly 91 registered tools by `tool_surface_is_exactly_91_registered_tools` (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`); its OMC mapping is checked across the same registered set at `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:54` (`omc_mapping_covers_all_registered_tools`).
+> The Curator MCP server is distinct from the native Curator agent and may be disabled by settings. The media server is pinned at exactly 81 registered tools by `tool_surface_is_exactly_81_registered_tools` (`kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21`); its OMC mapping is checked across the same registered set at `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:54` (`omc_mapping_covers_all_registered_tools`).
 
 ---
 

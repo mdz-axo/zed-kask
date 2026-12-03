@@ -70,7 +70,6 @@ impl YtDlpRunner {
         for candidate in candidate_paths() {
             // Startup detection only — blocking spawn is acceptable here,
             // mirroring the ffmpeg runner's detect step.
-            #[allow(clippy::disallowed_methods)]
             let mut cmd = std::process::Command::new(&candidate);
             cmd.env_clear();
             for key in [

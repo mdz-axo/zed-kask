@@ -472,7 +472,6 @@ async fn shutdown_child(
 
 /// Error type for MCP server startup.
 #[derive(Debug, Error)]
-#[allow(clippy::enum_variant_names)]
 pub enum ServerStartError {
     #[error("Failed to spawn MCP server process: {0}")]
     SpawnFailed(String),

@@ -52,6 +52,14 @@ assumptions and axioms; it is never a claim about instances.
 - Determining whether a proposition is decidable
 - Auditing the Prop/Type boundary in a Lean development
 
+## Worked exemplar
+
+`kask/lean/dyck_decidable.lean` is the maintained positive exemplar for a
+Bool-valued decidable predicate over a formal language (balanced parentheses).
+It demonstrates prefix-sensitive rejection, not just total-count checking, and
+uses core Lean 4 without Mathlib. It is a teaching/reference file, not a
+negative control; check it with the project's pinned toolchain via
+`lean_check` or `kask/scripts/check-lean-spec-pins.sh`.
 
 ## Relationship to falsifiability
 

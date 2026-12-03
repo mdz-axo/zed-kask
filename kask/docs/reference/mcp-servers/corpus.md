@@ -12,8 +12,8 @@ mds_categories: [domain, composition, trust, lifecycle]
 
 The editor-managed MCP server processes documents into retrievable passages,
 classified chunks, evidence-carrying QA and style centroids. There is one current
-schema contract and **24 registered tools** (`corpus_discover` was removed 2026-11-15, CO2-14: it returned a fixed plan and wrote nothing), pinned by
-`tool_surface_is_exactly_24_registered_tools` at
+schema contract and **20 registered tools** (`corpus_discover` was removed 2026-11-15, CO2-14: it returned a fixed plan and wrote nothing), pinned by
+`tool_surface_is_exactly_20_registered_tools` at
 `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:333-339@tool_surface_tests` (the
 `corpus_prepare_training_dataset` tool was removed 2026-10-17 with the training
 capability).

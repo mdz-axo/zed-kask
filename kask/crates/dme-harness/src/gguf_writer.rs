@@ -389,7 +389,6 @@ fn edit_weighted_columns(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn edit_q8_weighted(
     raw: &[u8],
     n_elem: usize,
@@ -473,7 +472,6 @@ fn edit_q8_weighted(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn edit_half_weighted(
     raw: &[u8],
     ty: u32,

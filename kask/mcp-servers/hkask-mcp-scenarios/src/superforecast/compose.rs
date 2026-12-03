@@ -117,12 +117,7 @@ pub(crate) fn compose_market_tree(
             .collect();
         for parent_id in &parent_ids {
             if !seen_ids.contains(parent_id) {
-                #[allow(clippy::redundant_clone)]
-                // child_id is used after the loop; the clone is only redundant on this exit path
-                return Err(ScenarioError::UnknownParent(
-                    child_id.clone(),
-                    parent_id.clone(),
-                ));
+                return Err(ScenarioError::UnknownParent(child_id, parent_id.clone()));
             }
         }
         let child = events
