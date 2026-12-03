@@ -42,7 +42,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-030
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:41-54; kask/crates/hkask-mcp-server/src/server/transport.rs (run_stdio_server); kask/crates/hkask-mcp-server/src/server/context.rs (ServerContext)
+verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57; kask/crates/hkask-mcp-server/src/server/transport.rs (run_stdio_server); kask/crates/hkask-mcp-server/src/server/context.rs (ServerContext)
 status: VERIFIED
 -->
 
@@ -51,7 +51,7 @@ The boundary is not a claim that no framework code reads environment variables. 
 
 ## Why `mcp_server!` is a macro
 
-Every server needs a WebID field, a constructor, and a `ToolContext` implementation. `mcp_server!` emits those pieces together, including the optional response-annotation override, so there is no second public macro whose only purpose is to generate one trait impl (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:350-468`). A `macro_rules!` expansion avoids a proc-macro crate and makes the generated shape uniform.
+Every server needs a WebID field, a constructor, and a `ToolContext` implementation. `mcp_server!` emits those pieces together, including the optional response-annotation override, so there is no second public macro whose only purpose is to generate one trait impl (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:353-471`). A `macro_rules!` expansion avoids a proc-macro crate and makes the generated shape uniform.
 
 The macro does not register tools or a server globally. Tool discovery remains rmcp's responsibility, and the canonical built-in server registry remains in `kask_bridge` (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:13-17`).
 
@@ -91,7 +91,7 @@ These controls address path traversal, arbitrary file access, resource exhaustio
 
 ## Why arbitrary JSON has a dedicated type
 
-The root re-exports `AnyJsonValue` and `find_boolean_schema_positions` from `hkask_types::tool_schema` (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-32`). Arbitrary values cross the model boundary as JSON text in a declared string, then decode to structured JSON before handler validation and execution. An unconstrained or open-object schema depends on provider decoding behavior; JSON text removes that dependency without adding provider-specific routing exceptions. Literal strings are encoded as quoted JSON text too, so they cannot be confused with JSON-looking object documents. Native context/environment maps share the codec and retain their object-only requirement. Keeping the codec in `hkask-types` gives native and MCP tools one implementation without depending on the server framework.
+The root re-exports `AnyJsonValue` and `find_boolean_schema_positions` from `hkask_types::tool_schema` (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-35`). Arbitrary values cross the model boundary as JSON text in a declared string, then decode to structured JSON before handler validation and execution. An unconstrained or open-object schema depends on provider decoding behavior; JSON text removes that dependency without adding provider-specific routing exceptions. Literal strings are encoded as quoted JSON text too, so they cannot be confused with JSON-looking object documents. Native context/environment maps share the codec and retain their object-only requirement. Keeping the codec in `hkask-types` gives native and MCP tools one implementation without depending on the server framework.
 
 ## See also
 

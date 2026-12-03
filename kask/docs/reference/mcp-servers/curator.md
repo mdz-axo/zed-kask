@@ -48,7 +48,7 @@ resolution finds the same root the editor uses (`resolve_curator_db_path`,
   carries `#[serde(default)]` (`kask/mcp-servers/hkask-mcp-curator/src/types.rs`,
   pinned for every server by the `tool_surface_pin!`-emitted
   `no_nullable_property_is_listed_as_required`,
-  `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:126`; the per-server
+  `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:129`; the per-server
   pin moved there 2026-11-16 — the 3fac9cfa (b) landing). No
   request path in this editor sends tool schemas under a strict flag that
   would want the opposite shape (`crates/open_ai/src/completion.rs:340` sets
@@ -263,7 +263,7 @@ complete and carries the tool's load-bearing fact
 `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2210@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
-`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:126`, shared by every
+`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:129`, shared by every
 server since the 2026-11-16 3fac9cfa (b) landing). The review's artifact and probe scripts are under
 `~/Documents/zk-data/skills/mcp-tool-review/2026-11-12-curator/`. The store-level
 contracts (recall round-trips per writer variant, orphaned-embedding

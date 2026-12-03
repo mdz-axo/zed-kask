@@ -53,13 +53,13 @@ classDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-020
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:1-28,364-464; kask/crates/hkask-mcp-server/src/server.rs:22-50; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-149; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
+verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:1-28,367-467; kask/crates/hkask-mcp-server/src/server.rs:22-50; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-149; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
 status: VERIFIED
 -->
 
 ### Root re-exports
 
-Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-32`.
+Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-35`.
 
 | Export | Implementation |
 |---|---|
@@ -102,11 +102,11 @@ pub async fn run_server<S, F>(
 ) -> Result<(), McpError>
 ```
 
-Delegates to `run_stdio_server`; generic bounds require an rmcp server service and a one-shot `ServerContext` factory (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:41-54`).
+Delegates to `run_stdio_server`; generic bounds require an rmcp server service and a one-shot `ServerContext` factory (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57`).
 
 ### `mcp_server!`
 
-Generates a WebID-bearing server struct, constructor, and `ToolContext` implementation. With an annotate path, the generated implementation overrides `annotate_response`; without one, it uses the identity default. There is no separate context-implementation macro or compatibility layer (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:364-464`).
+Generates a WebID-bearing server struct, constructor, and `ToolContext` implementation. With an annotate path, the generated implementation overrides `annotate_response`; without one, it uses the identity default. There is no separate context-implementation macro or compatibility layer (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:367-467`).
 
 ## Server construction types
 
@@ -252,7 +252,7 @@ The strict policy rejects non-HTTP(S) schemes, embedded credentials, loopback, p
 
 ## Tool-schema helpers
 
-`AnyJsonValue` and `find_boolean_schema_positions` are re-exported from `hkask_types::tool_schema` at the crate root (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-32`), and `tool_surface_pin!` automatically asserts `no_boolean_schema_positions_in_live_router` across every server's live router. Use `AnyJsonValue` for tool inputs that intentionally accept arbitrary JSON. Its model-facing schema is a string containing complete JSON text; serde decodes it to the inner `serde_json::Value` before the handler runs. This replaces the open-object wire format across providers, without provider-specific parsers.
+`AnyJsonValue` and `find_boolean_schema_positions` are re-exported from `hkask_types::tool_schema` at the crate root (`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-35`), and `tool_surface_pin!` automatically asserts `no_boolean_schema_positions_in_live_router` across every server's live router. Use `AnyJsonValue` for tool inputs that intentionally accept arbitrary JSON. Its model-facing schema is a string containing complete JSON text; serde decodes it to the inner `serde_json::Value` before the handler runs. This replaces the open-object wire format across providers, without provider-specific parsers.
 
 For an object, send `"value": "{\"text\":\"lesson\",\"count\":7}"`; for a literal string, send `"value": "\"plain text\""`; for an array, send `"value": "[1,true]"`. JSON text `"null"` is a null value, distinct from omitting an optional argument. Bare unencoded objects and malformed JSON text are rejected. Native `render_template.context`, `lisp_eval.env`, and their delegated host forms use the same JSON-text contract but require an object document. Skill/template context examples describe semantic values: encode the outer argument once, not each nested value separately.
 

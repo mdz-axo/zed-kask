@@ -906,7 +906,7 @@ hkask_mcp_server::run_server(
 ```
 
 The framework signature is at
-`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:41-54`; the corpus server
+`kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57`; the corpus server
 shows async inference-port resolution followed by factory construction at
 `kask/mcp-servers/hkask-mcp-corpus/src/hkask_mcp_corpus.rs:479-488@run`. The binary
 entry point is intentionally thin:
