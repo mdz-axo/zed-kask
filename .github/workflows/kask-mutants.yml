@@ -2,12 +2,13 @@
 #
 # Runs cargo-mutants on the allocation-free net_guard IP-classification core
 # (kask/crates/hkask-types/src/net_guard.rs), the same surface the Kani
-# harnesses cover. This is deliberately a single-file pilot: the full
-# hkask-types surface lists 752 mutants and hkask-lisp 714, so a repo-wide
-# gate is not viable. The job is not a required check; dispatch it from the
-# Actions tab after the Kani/cargo-deny changes land. Promote to a schedule
-# only after a measured run shows acceptable runtime and actionable
-# survivors.
+# harnesses cover. The `proofs::` module is excluded: cargo test cannot
+# execute `#[cfg(kani)]` harnesses, so mutating them only manufactures
+# survivors; check-bounded-proofs.sh is their gate. This is deliberately a
+# single-file pilot: the full hkask-types surface lists 752 mutants and
+# hkask-lisp 714, so a repo-wide gate is not viable. The job is not a
+# required check. Promote to a schedule only after the production-code
+# survivors are triaged and a measured run shows acceptable runtime.
 name: Kask mutation pilot
 
 on:
@@ -35,7 +36,7 @@ jobs:
         with:
           prefix-key: kask-mutants
       - name: Mutation-test net_guard (single-file pilot)
-        run: cargo mutants -p hkask-types -f 'kask/crates/hkask-types/src/net_guard.rs' --test-tool nextest --timeout 120 --build-timeout 300 --jobs 2
+        run: cargo mutants -p hkask-types -f 'kask/crates/hkask-types/src/net_guard.rs' --exclude-re 'proofs::' --test-tool nextest --timeout 120 --build-timeout 300 --jobs 2
       - name: Upload mutants.out
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
