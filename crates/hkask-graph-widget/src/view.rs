@@ -35,6 +35,14 @@ const NODE_RADIUS: f32 = 12.0;
 /// Hit radius (in graph-space px) is a bit larger than the drawn node so small
 /// nodes are still grabbable when zoomed out.
 const HIT_RADIUS: f32 = NODE_RADIUS * 1.6;
+/// Maximum conditional-table rows rendered per dependency.
+const CONDITIONAL_TABLE_MAX_ROWS: usize = 16;
+/// Scroll-delta to zoom-factor coefficient.
+const ZOOM_SCROLL_FACTOR: f32 = 0.01;
+/// Minimum zoom scale.
+const ZOOM_MIN: f32 = 0.1;
+/// Maximum zoom scale.
+const ZOOM_MAX: f32 = 4.0;
 
 fn probability_label(value: Option<f64>) -> String {
     value.map_or_else(
@@ -112,8 +120,12 @@ pub(crate) fn format_conditional_rules(body: &GraphBlockBody, node_idx: usize) -
         if parent_count == 0 || dep.conditionals.len() != expected_len {
             continue;
         }
-        let max_rows = 16usize;
-        for (mask, prob) in dep.conditionals.iter().enumerate().take(max_rows) {
+        for (mask, prob) in dep
+            .conditionals
+            .iter()
+            .enumerate()
+            .take(CONDITIONAL_TABLE_MAX_ROWS)
+        {
             let clauses: Vec<String> = dep
                 .parent_event_ids
                 .iter()
@@ -133,10 +145,10 @@ pub(crate) fn format_conditional_rules(body: &GraphBlockBody, node_idx: usize) -
             let pct = (prob.clamp(0.0, 1.0) * 100.0).round() as u32;
             lines.push(format!("If {} → {pct}%", clauses.join(" AND ")));
         }
-        if dep.conditionals.len() > max_rows {
+        if dep.conditionals.len() > CONDITIONAL_TABLE_MAX_ROWS {
             lines.push(format!(
                 "(+{} more combinations)",
-                dep.conditionals.len() - max_rows
+                dep.conditionals.len() - CONDITIONAL_TABLE_MAX_ROWS
             ));
         }
     }
@@ -497,8 +509,8 @@ impl GraphWidget {
         let gh = self.layout.height.as_f32();
         // Zoom factor from vertical scroll delta.
         let delta_y = event.delta.pixel_delta(window.line_height()).y.as_f32();
-        let factor = 1.0 - delta_y * 0.01;
-        let new_zoom = (self.zoom * factor).clamp(0.1, 4.0);
+        let factor = 1.0 - delta_y * ZOOM_SCROLL_FACTOR;
+        let new_zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
         if (new_zoom - self.zoom).abs() < 1e-4 {
             return;
         }

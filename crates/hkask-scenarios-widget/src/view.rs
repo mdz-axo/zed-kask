@@ -12,6 +12,11 @@ use gpui::{
 use theme::ActiveTheme;
 use ui::{Color, Label, LabelCommon, LabelSize, prelude::*};
 
+/// Uncertainty above this colors the node as a warning.
+const UNCERTAINTY_WARNING_THRESHOLD: f64 = 0.3;
+/// Probability above this colors the node as created/positive.
+const PROBABILITY_POSITIVE_THRESHOLD: f64 = 0.5;
+
 use crate::block::{
     ANCHOR_BRIER_SCORE, ANCHOR_FORECAST_ID, ANCHOR_SCENARIO_PROBABILITY, CalibrationSummary,
     EventNode, ScenariosBlockBody,
@@ -267,9 +272,9 @@ impl ScenariosWidget {
             .map(|node| {
                 let prob = node.marginal_probability.or(node.probability);
                 let uncertainty = prob.map(|p| (p - 0.5).abs());
-                let color = if uncertainty.is_some_and(|u| u > 0.3) {
+                let color = if uncertainty.is_some_and(|u| u > UNCERTAINTY_WARNING_THRESHOLD) {
                     Color::Warning
-                } else if prob.is_some_and(|p| p > 0.5) {
+                } else if prob.is_some_and(|p| p > PROBABILITY_POSITIVE_THRESHOLD) {
                     Color::Created
                 } else {
                     Color::Muted

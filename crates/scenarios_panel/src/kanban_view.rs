@@ -5,6 +5,10 @@ use gpui::{AnyElement, Context};
 use ui::{Button, ButtonStyle, prelude::*};
 
 use crate::ScenariosPanel;
+/// Minimum absolute declared-vs-live probability difference before the card
+/// shows both values instead of the declared one.
+const DECLARED_LIVE_DISPLAY_EPSILON: f64 = 0.005;
+
 use crate::model::{
     DriftKind, ProjectDetail, ScenarioKanbanCard, ScenarioKanbanColumn, ScenarioViewKind,
     build_kanban_cards,
@@ -231,11 +235,13 @@ fn render_kanban_card(
     let surface = cx.theme().colors().elevated_surface_background;
 
     let prob_line = match card.declared_probability {
-        Some(decl) if (decl - card.live_probability).abs() >= 0.005 => format!(
-            "Declared: {:.0}% · Live: {:.0}%",
-            decl * 100.0,
-            card.live_probability * 100.0
-        ),
+        Some(decl) if (decl - card.live_probability).abs() >= DECLARED_LIVE_DISPLAY_EPSILON => {
+            format!(
+                "Declared: {:.0}% · Live: {:.0}%",
+                decl * 100.0,
+                card.live_probability * 100.0
+            )
+        }
         Some(decl) => format!("Declared: {:.0}%", decl * 100.0),
         None => format!("Live: {:.0}%", card.live_probability * 100.0),
     };

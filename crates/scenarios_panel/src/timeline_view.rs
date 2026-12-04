@@ -14,6 +14,9 @@ const HORIZON_LANES: &[(&str, &str)] = &[
     ("long_term", "Long-Term Horizon (7–10 years)"),
 ];
 
+/// Maximum update-history entries shown in the timeline detail.
+const UPDATE_HISTORY_PAGE_SIZE: usize = 25;
+
 pub(crate) fn render_timeline_view(
     detail: &ProjectDetail,
     selected_event_id: Option<&str>,
@@ -282,7 +285,7 @@ pub(crate) fn render_timeline_view(
             .update_history
             .iter()
             .rev()
-            .take(25)
+            .take(UPDATE_HISTORY_PAGE_SIZE)
             .map(|entry| {
                 let delta_pct = ((entry.posterior - entry.prior) * 100.0).round() as i32;
                 let line = format!(

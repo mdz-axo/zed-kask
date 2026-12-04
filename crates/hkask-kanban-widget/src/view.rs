@@ -28,6 +28,11 @@ use ui::prelude::*;
 
 use crate::block::{KanbanBlockBody, TaskBody};
 
+/// Description length above which the card shows an expand/collapse toggle.
+const DESCRIPTION_COLLAPSE_CHARS: usize = 180;
+/// Lines shown when a long description is collapsed.
+const DESCRIPTION_COLLAPSED_LINES: usize = 3;
+
 /// Display label for each standard `TaskStatus`. The wire keys come from
 /// `TaskStatus::as_str()` (the shared source of truth in `hkask-types`); the
 /// display labels are widget-local since the server has no display concern.
@@ -510,14 +515,16 @@ impl KanbanWidget {
         // Heuristic: a description longer than ~180 chars likely exceeds 3
         // lines at the card width, so show the toggle. The clamp itself is
         // enforced by `Label::line_clamp` when collapsed.
-        let likely_long = description.chars().count() > 180;
+        let likely_long = description.chars().count() > DESCRIPTION_COLLAPSE_CHARS;
         v_flex()
             .gap_1()
             .child(
                 Label::new(description)
                     .size(LabelSize::XSmall)
                     .color(Color::Muted)
-                    .when(!expanded && likely_long, |label| label.line_clamp(3)),
+                    .when(!expanded && likely_long, |label| {
+                        label.line_clamp(DESCRIPTION_COLLAPSED_LINES)
+                    }),
             )
             .when(likely_long, |this| {
                 this.child(

@@ -1,5 +1,8 @@
 use super::*;
 
+/// Maximum characters of a transcript excerpt shown in compact surfaces.
+const TRANSCRIPT_EXCERPT_CHARS: usize = 72;
+
 pub(super) fn resource_status(
     label: &str,
     state: &ResourceState,
@@ -302,7 +305,7 @@ pub(super) fn transcript_range_excerpt(
         .collect::<Vec<_>>()
         .join(" ");
     let mut chars = text.chars();
-    let excerpt: String = chars.by_ref().take(72).collect();
+    let excerpt: String = chars.by_ref().take(TRANSCRIPT_EXCERPT_CHARS).collect();
     if chars.next().is_some() {
         format!("{excerpt}…")
     } else {

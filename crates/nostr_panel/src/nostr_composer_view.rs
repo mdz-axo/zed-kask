@@ -16,6 +16,9 @@ use settings::Settings as _;
 use ui::{Label, LabelSize, prelude::*};
 use util::ResultExt as _;
 
+/// Characters before the article limit at which the counter warns.
+const ARTICLE_CHAR_WARNING_RESERVE: usize = 2_000;
+
 use crate::nostr_composer::{
     CHAR_WARNING_THRESHOLD, ComposerState, HighlightContext, MAX_ARTICLE_CHARS,
     PUBLISH_ARTICLE_TOOL, PUBLISH_HIGHLIGHT_TOOL, PUBLISH_REPLY_TOOL, PUBLISH_TOOL, PublishOutcome,
@@ -729,7 +732,7 @@ impl NostrComposerView {
             MAX_CONTENT_CHARS
         };
         let warn_threshold = if is_article {
-            MAX_ARTICLE_CHARS.saturating_sub(2_000)
+            MAX_ARTICLE_CHARS.saturating_sub(ARTICLE_CHAR_WARNING_RESERVE)
         } else {
             CHAR_WARNING_THRESHOLD
         };

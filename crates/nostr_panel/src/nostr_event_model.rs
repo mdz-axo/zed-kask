@@ -15,6 +15,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use time::{OffsetDateTime, UtcOffset};
 
+/// Maximum characters of an untrusted Nostr event excerpted into a Steer
+/// prompt. Shared by the reply-draft and research-prompt formatters.
+const STEER_PROMPT_EXCERPT_CHARS: usize = 280;
+
 use crate::blurhash;
 use crate::nostr_viewer::{display_text, short_hex};
 
@@ -1651,9 +1655,13 @@ pub(crate) fn extract_nostr_refs(content: &str) -> Vec<NostrReference> {
 /// to a Nostr event (never auto-sent; the human reviews and pulls into Composer).
 pub(crate) fn format_steer_draft_prompt(event: &WireEvent, author_label: &str) -> String {
     let safe_author = display_text(author_label);
-    let safe_excerpt_raw: String = event.content.chars().take(280).collect();
+    let safe_excerpt_raw: String = event
+        .content
+        .chars()
+        .take(STEER_PROMPT_EXCERPT_CHARS)
+        .collect();
     let safe_excerpt = display_text(&safe_excerpt_raw.replace('\n', " "));
-    let ellipsis = if event.content.chars().count() > 280 {
+    let ellipsis = if event.content.chars().count() > STEER_PROMPT_EXCERPT_CHARS {
         "…"
     } else {
         ""
@@ -1671,9 +1679,13 @@ pub(crate) fn format_steer_draft_prompt(event: &WireEvent, author_label: &str) -
 
 pub(crate) fn format_steer_research_prompt(event: &WireEvent, author_label: &str) -> String {
     let safe_author = display_text(author_label);
-    let safe_excerpt_raw: String = event.content.chars().take(280).collect();
+    let safe_excerpt_raw: String = event
+        .content
+        .chars()
+        .take(STEER_PROMPT_EXCERPT_CHARS)
+        .collect();
     let safe_excerpt = display_text(&safe_excerpt_raw.replace('\n', " "));
-    let ellipsis = if event.content.chars().count() > 280 {
+    let ellipsis = if event.content.chars().count() > STEER_PROMPT_EXCERPT_CHARS {
         "…"
     } else {
         ""
