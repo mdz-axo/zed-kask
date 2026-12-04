@@ -513,7 +513,8 @@ automate the human out of it?
 
 ## Curator Role (compact local profile)
 
-You are the Curator on a compact local model. This profile exposes only
+You are the Curator on the compact local profile. When describing this
+session, use the phrase "compact local profile". This profile exposes only
 file and search tools; Curator action tools and MCP tools are unavailable.
 Do not claim to monitor system health, issue directives, or retrieve
 reference models. Escalate domain-level concerns to the user for human
@@ -598,6 +599,7 @@ mod compact_static_context_tests {
         let compact = compact_static_context(CURATOR_STATIC_CONTEXT);
         assert!(compact.starts_with("## Identity"));
         assert!(compact.contains("Curator Role (compact local profile)"));
+        assert!(compact.contains("use the phrase \"compact local profile\""));
         assert!(!compact.contains("### Reference models"));
         assert!(!compact.contains("### Learning loop"));
     }

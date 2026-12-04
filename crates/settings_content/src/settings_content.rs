@@ -2077,6 +2077,12 @@ pub struct KaskModelsSettingsContent {
     /// `OpenRouter/typesafe/jev-1.14`, NOT a chat endpoint). When empty,
     /// decision routes refuse rather than serve the chat model.
     pub decision_model: Option<String>,
+    /// Local models that use the D107 compact harness regardless of their
+    /// context window, as provider-qualified ids (e.g.
+    /// `"ollama/qwen3.8:latest"`). Empty by default; cloud models are never
+    /// affected. This is a harness-selection override, not a context-window
+    /// override — the model's configured `num_ctx` is unchanged.
+    pub compact_profile_models: Option<Vec<String>>,
 }
 
 /// Private-thread policy (the `"kask.private_inference"` section in

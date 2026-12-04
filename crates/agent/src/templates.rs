@@ -111,6 +111,10 @@ pub struct CompactSystemPromptTemplate<'a> {
     /// Agent overlay (Curator or Steer) rendered in `## Session Context`.
     /// `None` for ordinary local-model threads.
     pub static_context: Option<SharedString>,
+    /// Whether this is the Curator agent. The opening identity must agree
+    /// with the Curator overlay; a generic Z-K opening makes local models
+    /// report the wrong role.
+    pub is_curator: bool,
 }
 
 impl Template for CompactSystemPromptTemplate<'_> {
@@ -211,10 +215,12 @@ mod tests {
             harness_profile_id: None,
             harness_dialect_rules: None,
             static_context: None,
+            is_curator: false,
         }
         .render(&templates)
         .unwrap();
 
+        assert!(with_tools.starts_with("You are the Z-K agent"));
         assert!(with_tools.contains("## How to answer"));
         assert!(with_tools.contains("## Truth"));
         assert!(with_tools.contains("## Tools"));
@@ -249,6 +255,7 @@ mod tests {
             harness_profile_id: None,
             harness_dialect_rules: None,
             static_context: None,
+            is_curator: false,
         }
         .render(&templates)
         .unwrap();
@@ -273,9 +280,11 @@ mod tests {
             harness_profile_id: None,
             harness_dialect_rules: None,
             static_context: Some("CURATOR-COMPACT".into()),
+            is_curator: true,
         }
         .render(&templates)
         .unwrap();
+        assert!(rendered.starts_with("You are the Curator in the Zed-Kask editor"));
         assert!(rendered.contains("## Session Context"));
         assert!(rendered.contains("CURATOR-COMPACT"));
     }

@@ -673,6 +673,12 @@ pub struct KaskModelsSettings {
     /// `hkask_inference::model_constants::resolve_decision_model`), never
     /// the chat model.
     pub decision_model: String,
+
+    /// Local models that use the D107 compact harness regardless of their
+    /// context window, as provider-qualified ids (e.g.
+    /// `"ollama/qwen3.8:latest"`). Empty by default; cloud models are never
+    /// affected. Editor-side only: no MCP environment variable is emitted.
+    pub compact_profile_models: Vec<String>,
 }
 
 // Code defaults (operator ruling 2026-09-04, superseding the
@@ -714,6 +720,7 @@ impl Default for KaskModelsSettings {
             // catalog model instead of failing unconfigured.
             rerank_model: hkask_inference::model_constants::DEFAULT_RERANK_MODEL.to_string(),
             decision_model: hkask_inference::model_constants::DEFAULT_DECISION_MODEL.to_string(),
+            compact_profile_models: Vec::new(),
         }
     }
 }
@@ -1339,6 +1346,9 @@ impl From<KaskModelsSettingsContent> for KaskModelsSettings {
             ocr_model: c.ocr_model.unwrap_or(default.ocr_model),
             rerank_model: c.rerank_model.unwrap_or(default.rerank_model),
             decision_model: c.decision_model.unwrap_or(default.decision_model),
+            compact_profile_models: c
+                .compact_profile_models
+                .unwrap_or(default.compact_profile_models),
         }
     }
 }
@@ -1491,6 +1501,24 @@ mod tests {
             hkask_inference::model_constants::DEFAULT_OCR_MODEL
         );
         assert_eq!(resolved.ocr_model, "RunPod/kask-ocr");
+    }
+
+    #[test]
+    fn compact_profile_models_default_empty_and_survive_conversion() {
+        let defaults = KaskModelsSettings::from(KaskModelsSettingsContent::default());
+        assert!(defaults.compact_profile_models.is_empty());
+
+        let settings = KaskSettings::from(KaskSettingsContent {
+            models: Some(KaskModelsSettingsContent {
+                compact_profile_models: Some(vec!["ollama/qwen3.8:latest".to_string()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            settings.models.compact_profile_models,
+            vec!["ollama/qwen3.8:latest".to_string()]
+        );
     }
 
     #[test]

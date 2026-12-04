@@ -174,10 +174,25 @@ pub fn resolve_harness_profile(
     max_token_count: u64,
     is_local_model: bool,
 ) -> HarnessProfileSpec {
+    resolve_harness_profile_with_compact_override(model_id, max_token_count, is_local_model, false)
+}
+
+/// Resolve the harness profile with an explicit compact-profile override.
+///
+/// The override is the operator's `kask.models.compact_profile_models` escape
+/// hatch for exercising the D107 compact surface on a named local model whose
+/// context window is at or above [`COMPACT_PROFILE_MAX_CONTEXT`]. It never
+/// applies to a non-local model: cloud/frontier routing stays `full`.
+pub fn resolve_harness_profile_with_compact_override(
+    model_id: &str,
+    max_token_count: u64,
+    is_local_model: bool,
+    compact_profile_override: bool,
+) -> HarnessProfileSpec {
     if !is_local_model {
         return HarnessProfileSpec::full();
     }
-    if max_token_count < COMPACT_PROFILE_MAX_CONTEXT {
+    if compact_profile_override || max_token_count < COMPACT_PROFILE_MAX_CONTEXT {
         return HarnessProfileSpec::compact_local();
     }
 
@@ -213,6 +228,28 @@ mod tests {
         assert!(spec.uses_local_harness_template());
         assert!(spec.uses_compact_tool_surface);
         assert!(spec.dialect_rules.is_none());
+    }
+
+    #[test]
+    fn compact_profile_override_is_local_only_and_preserves_default_routing() {
+        let forced =
+            resolve_harness_profile_with_compact_override("qwen3.8:latest", 32_768, true, true);
+        assert_eq!(forced.profile, HarnessProfile::CompactLocal);
+        assert_eq!(forced.id, "compact-local");
+        assert!(forced.uses_compact_tool_surface);
+
+        let unlisted =
+            resolve_harness_profile_with_compact_override("qwen3.8:latest", 32_768, true, false);
+        assert_eq!(unlisted.profile, HarnessProfile::QwenCode);
+
+        let cloud = resolve_harness_profile_with_compact_override(
+            "qwen/qwen3.5-coder",
+            262_144,
+            false,
+            true,
+        );
+        assert_eq!(cloud.profile, HarnessProfile::Full);
+        assert!(!cloud.uses_compact_tool_surface);
     }
 
     #[test]
@@ -252,6 +289,7 @@ mod tests {
             harness_profile_id: Some(spec.id),
             harness_dialect_rules: spec.dialect_rules,
             static_context: None,
+            is_curator: false,
         }
         .render(&templates)
         .expect("render qwen-code harness prompt");

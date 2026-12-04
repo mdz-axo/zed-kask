@@ -348,16 +348,40 @@ const COMPACT_PROFILE_TOOLS: &[&str] = &[
 /// has the same budget on an unmarked thread.
 pub(crate) fn harness_profile_for_model(
     model: &LanguageModel,
+    cx: &App,
 ) -> crate::harness_profile::HarnessProfileSpec {
-    crate::harness_profile::resolve_harness_profile(
+    crate::harness_profile::resolve_harness_profile_with_compact_override(
         &model.id.0,
         model.max_token_count(),
         is_private_leg_model(model),
+        compact_profile_override_for_model(model, cx),
     )
 }
 
-pub(crate) fn uses_compact_profile(model: &LanguageModel) -> bool {
-    harness_profile_for_model(model).uses_compact_tool_surface
+/// Whether `kask.models.compact_profile_models` names this exact
+/// provider-qualified local model. The override is editor-side only and
+/// never changes the model's context window.
+fn compact_profile_override_for_model(model: &LanguageModel, cx: &App) -> bool {
+    let qualified_id = format!("{}/{}", model.provider_id.0, model.id.0);
+    cx.global::<settings::SettingsStore>()
+        .merged_settings()
+        .kask
+        .as_ref()
+        .and_then(|kask| kask.models.as_ref())
+        .is_some_and(|models| {
+            models
+                .compact_profile_models
+                .as_deref()
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.trim() == qualified_id.as_str())
+                })
+        })
+}
+
+pub(crate) fn uses_compact_profile(model: &LanguageModel, cx: &App) -> bool {
+    harness_profile_for_model(model, cx).uses_compact_tool_surface
 }
 
 /// D100 (operator ruling 2026-11-05) — the PI-owned private-thread
@@ -4369,6 +4393,10 @@ impl Thread {
             })?;
             event_stream.send_provenance(&provenance);
 
+            let compact_profile = this
+                .read_with(cx, |_, cx| uses_compact_profile(&model, cx))
+                .unwrap_or(false);
+
             if let Some(status_note) = explicit_memory_system_note.as_ref() {
                 let insert_at = usize::from(!request.messages.is_empty());
                 request.messages.insert(
@@ -4391,7 +4419,7 @@ impl Thread {
             if matches!(
                 intent,
                 CompletionIntent::UserPrompt | CompletionIntent::Subagent
-            ) && (!uses_compact_profile(&model) || private_context)
+            ) && (!compact_profile || private_context)
                 && !memory_isolated
             {
                 // zed-kask: D6 — context injection dispatches by agent_id
@@ -4416,7 +4444,7 @@ impl Thread {
                     let mut injected = injector
                         .inject_context(&thread_id_for_turn, &user_prompt, private_context)
                         .await;
-                    if uses_compact_profile(&model) {
+                    if compact_profile {
                         injected.retain(|msg| {
                             !msg.string_contents()
                                 .starts_with("No relevant memory found for this query.")
@@ -4433,7 +4461,7 @@ impl Thread {
                 // injection. Strictly skipped on `private_context` and compact
                 // profiles because the affordance injector embeds through the
                 // configured cloud embedding port.
-                if !uses_compact_profile(&model) && !private_context && !memory_isolated {
+                if !compact_profile && !private_context && !memory_isolated {
                     let affordance_input = this
                         .read_with(cx, |_, cx| {
                             let enabled = cx
@@ -7024,7 +7052,7 @@ impl Thread {
         // zed-kask: D107 — the compact profile: a small local model is
         // offered only the file and search tools, and no MCP server tools.
         // Pinned by `small_local_model_gets_the_compact_prompt_and_tools`.
-        if uses_compact_profile(model) {
+        if uses_compact_profile(model, cx) {
             tools.retain(|tool_name, _| COMPACT_PROFILE_TOOLS.contains(&tool_name.as_ref()));
             return tools;
         }
@@ -7271,7 +7299,7 @@ impl Thread {
         // `minimal`) rather than the ~18 KB frontier system prompt.
         if let Some((model, spec)) = self
             .model()
-            .map(|m| (m, harness_profile_for_model(m)))
+            .map(|m| (m, harness_profile_for_model(m, cx)))
             .filter(|(_, spec)| spec.uses_local_harness_template())
         {
             let provider_id = model.provider_id.0.to_string();
@@ -7308,6 +7336,7 @@ impl Thread {
                 harness_profile_id: (!is_compact_local).then_some(spec.id),
                 harness_dialect_rules: spec.dialect_rules,
                 static_context,
+                is_curator: self.agent_id() == &*crate::CURATOR_AGENT_ID,
             }
             .render(&self.templates)
             .context("failed to build local harness system prompt")
@@ -10820,7 +10849,7 @@ mod tests {
     use crate::tests::set_auto_compact_settings;
     use crate::tests::test_tools::EchoTool;
     use agent_client_protocol::schema::MaybeUndefined;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, UpdateGlobal};
     use language_model::fake_provider::FakeLanguageModelProvider;
     use language_model::{LanguageModelProviderName, LanguageModelToolUseId};
     use serde_json::json;
@@ -16756,6 +16785,7 @@ mod tests {
                 thread.render_system_prompt(Vec::new(), cx)
             })
         });
+        assert!(compact_prompt.starts_with("You are the Curator in the Zed-Kask editor"));
         assert!(compact_prompt.contains("## Session Context"));
         assert!(compact_prompt.contains("Curator Role (compact local profile)"));
         assert!(compact_prompt.contains("Curator action tools and MCP tools are unavailable"));
@@ -16777,6 +16807,36 @@ mod tests {
         assert!(qwen_prompt.contains("## Session Context"));
         assert!(qwen_prompt.contains("### Reference models"));
         assert!(qwen_prompt.contains("## Curator Role"));
+
+        let qwen38 = local.update_model("qwen3.8:latest", |model| {
+            model.max_token_count = 32_768;
+            model.max_input_tokens = 32_768;
+        });
+        cx.update(|cx| {
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |content| {
+                    content
+                        .kask
+                        .get_or_insert_default()
+                        .models
+                        .get_or_insert_default()
+                        .compact_profile_models = Some(vec!["ollama/qwen3.8:latest".to_string()]);
+                });
+            });
+        });
+        let qwen38_prompt = cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(qwen38, cx);
+                thread.render_system_prompt(Vec::new(), cx)
+            })
+        });
+        assert!(qwen38_prompt.starts_with("You are the Curator in the Zed-Kask editor"));
+        assert!(qwen38_prompt.contains("## Session Context"));
+        assert!(qwen38_prompt.contains("Curator Role (compact local profile)"));
+        assert!(
+            !qwen38_prompt.contains("### Reference models"),
+            "the overridden 32K model gets the compact Curator context"
+        );
     }
 
     /// The D100 roundtrip tests' shared restore leg: rebuild a Thread from

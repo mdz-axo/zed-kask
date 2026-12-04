@@ -5729,13 +5729,13 @@ async fn small_local_model_gets_the_compact_prompt_and_tools(cx: &mut TestAppCon
         model.max_token_count = 4_096;
         model.max_input_tokens = 4_096;
     });
-    assert!(crate::thread::uses_compact_profile(&small_local));
+    assert!(cx.update(|cx| crate::thread::uses_compact_profile(&small_local, cx)));
     assert!(
-        !crate::thread::uses_compact_profile(&boundary_local),
+        !cx.update(|cx| crate::thread::uses_compact_profile(&boundary_local, cx)),
         "the profile applies strictly below the threshold"
     );
     assert!(
-        !crate::thread::uses_compact_profile(&small_public),
+        !cx.update(|cx| crate::thread::uses_compact_profile(&small_public, cx)),
         "only Zed's local providers get the profile"
     );
     let llama_cpp = FakeLanguageModelProvider::new(
@@ -5744,12 +5744,12 @@ async fn small_local_model_gets_the_compact_prompt_and_tools(cx: &mut TestAppCon
     );
     let small_llama_cpp = llama_cpp.update_model("small", |model| model.max_token_count = 4_096);
     assert!(
-        crate::thread::uses_compact_profile(&small_llama_cpp),
+        cx.update(|cx| crate::thread::uses_compact_profile(&small_llama_cpp, cx)),
         "a small llama.cpp model gets the profile too"
     );
     let small_cloud = local.update_model("glm-5.3:cloud", |model| model.max_token_count = 4_096);
     assert!(
-        !crate::thread::uses_compact_profile(&small_cloud),
+        !cx.update(|cx| crate::thread::uses_compact_profile(&small_cloud, cx)),
         "an Ollama cloud-proxied model does not run on this machine"
     );
 
@@ -5947,6 +5947,81 @@ async fn small_local_model_gets_the_compact_prompt_and_tools(cx: &mut TestAppCon
     );
     assert!(system_prompt(&completion).contains("## Fixing Diagnostics"));
     public.end_last(&small_public);
+}
+
+/// zed-kask: D107 — the operator's per-model compact-profile override makes
+/// the compact surface reachable on a named 32K local model without changing
+/// its context window or any other model's routing. Cloud models stay full
+/// even when named.
+#[gpui::test]
+async fn compact_profile_model_override_is_local_only(cx: &mut TestAppContext) {
+    let public = init_test(cx);
+    let local = register_local_fake_provider(cx);
+
+    let qwen = local.update_model("qwen3.8:latest", |model| {
+        model.max_token_count = 32_768;
+        model.max_input_tokens = 32_768;
+    });
+    let gemma = local.update_model("gemma4:12b", |model| {
+        model.max_token_count = 32_768;
+        model.max_input_tokens = 32_768;
+    });
+    let cloud = local.update_model("glm-5.3:cloud", |model| {
+        model.max_token_count = 32_768;
+        model.max_input_tokens = 32_768;
+    });
+    let public_qwen = public.update_model("qwen3.8:latest", |model| {
+        model.max_token_count = 32_768;
+        model.max_input_tokens = 32_768;
+    });
+
+    assert!(!cx.update(|cx| crate::thread::uses_compact_profile(&qwen, cx)));
+    assert!(!cx.update(|cx| crate::thread::uses_compact_profile(&gemma, cx)));
+
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |content| {
+                content
+                    .kask
+                    .get_or_insert_default()
+                    .models
+                    .get_or_insert_default()
+                    .compact_profile_models = Some(vec![
+                    "ollama/qwen3.8:latest".to_string(),
+                    "ollama/glm-5.3:cloud".to_string(),
+                ]);
+            });
+        });
+    });
+
+    assert!(cx.update(|cx| crate::thread::uses_compact_profile(&qwen, cx)));
+    assert_eq!(
+        cx.update(|cx| crate::thread::harness_profile_for_model(&qwen, cx))
+            .id,
+        "compact-local"
+    );
+    assert_eq!(
+        qwen.max_token_count(),
+        32_768,
+        "the harness override never changes the model's context window"
+    );
+    assert!(
+        !cx.update(|cx| crate::thread::uses_compact_profile(&gemma, cx)),
+        "an unlisted local model keeps its normal profile"
+    );
+    assert_eq!(
+        cx.update(|cx| crate::thread::harness_profile_for_model(&gemma, cx))
+            .id,
+        "full"
+    );
+    assert!(
+        !cx.update(|cx| crate::thread::uses_compact_profile(&cloud, cx)),
+        "a cloud-proxied model is never compact, even when listed"
+    );
+    assert!(
+        !cx.update(|cx| crate::thread::uses_compact_profile(&public_qwen, cx)),
+        "a non-local provider is never compact, even with the same model id"
+    );
 }
 
 #[gpui::test]
