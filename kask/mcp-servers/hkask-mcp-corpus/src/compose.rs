@@ -12,6 +12,10 @@ use tracing::debug;
 use crate::McpToolError;
 use crate::helpers::{map_embedding_error, map_inference_error};
 
+/// Default centroid-distance ceiling for inline cognition configs when no
+/// YAML validation section is supplied.
+pub(crate) const DEFAULT_CENTROID_DISTANCE_MAX: f64 = 0.25;
+
 // ── Cognition configuration ──────────────────────────────────────────────
 
 /// Cognition configuration for the style composition pipeline.

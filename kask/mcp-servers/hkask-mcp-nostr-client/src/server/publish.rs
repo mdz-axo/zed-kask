@@ -1,5 +1,12 @@
 use super::*;
 
+/// BUD-11 authorization `created_at` backdate so the token is strictly in the
+/// past when the server checks it.
+const BUD11_AUTH_BACKDATE_SECS: u64 = 5;
+/// BUD-11 authorization lifetime: long enough for native review plus large
+/// media transfers, short enough to bound replay.
+const BUD11_AUTH_EXPIRATION_SECS: u64 = 3600;
+
 /// Typed refusal returned when the publish path cannot locate the editor's
 /// inference IPC socket.
 pub fn missing_editor_socket_error() -> McpToolError {
@@ -175,8 +182,8 @@ impl NostrClientServer {
                     // BUD-11 requires `created_at` strictly in the past and `expiration` in the future.
                     // Allow a 1-hour window so human review of the native Upload prompt plus large
                     // video transfers do not expire the token mid-flight.
-                    let auth_created_at = now_secs.saturating_sub(5);
-                    let auth_expiration = now_secs.saturating_add(3600);
+                    let auth_created_at = now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS);
+                    let auth_expiration = now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS);
                     let auth_targets = plan.all_auth_targets();
                     let min_base_chars = auth_targets
                         .iter()
@@ -478,8 +485,8 @@ impl NostrClientServer {
                 let summaries: Vec<_> = prepared.iter().map(PreparedMedia::summary).collect();
                 let signed_auth = ipc
                     .sign_blossom_upload(
-                        now_secs.saturating_sub(5),
-                        now_secs.saturating_add(3600),
+                        now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS),
+                        now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS),
                         std::slice::from_ref(&local_target.server_domain),
                         std::slice::from_ref(&local_target.base_url),
                         &summaries,
@@ -676,8 +683,8 @@ impl NostrClientServer {
                 let summaries: Vec<_> = prepared.iter().map(PreparedMedia::summary).collect();
                 let signed_auth = ipc
                     .sign_blossom_upload(
-                        now_secs.saturating_sub(5),
-                        now_secs.saturating_add(3600),
+                        now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS),
+                        now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS),
                         &server_domains,
                         &server_urls,
                         &summaries,

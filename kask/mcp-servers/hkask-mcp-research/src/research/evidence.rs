@@ -72,6 +72,9 @@ const RECENCY_HEAVY_PROFILE: [(EvidenceComponent, f64); 4] = [
 /// 4-word-sequence granularity is the corpus QA-grounding precedent; the
 /// threshold is pinned under unit test.
 pub(crate) const SHINGLE_JACCARD_THRESHOLD: f64 = 0.5;
+
+/// Published age (days) within which an artifact receives full recency weight.
+pub(crate) const RECENCY_FULL_WEIGHT_MAX_DAYS: i64 = 365;
 const SHINGLE_SIZE: usize = 4;
 
 /// Cosine-similarity threshold for the embedding tier (Commit 6):
@@ -184,7 +187,7 @@ fn recency_parts(published: Option<&str>) -> (f64, Option<i64>, String) {
         return (0.0, None, "no published field".to_string());
     };
     match parse_age_days(published) {
-        Some(age) if age <= 365 => (
+        Some(age) if age <= RECENCY_FULL_WEIGHT_MAX_DAYS => (
             1.0,
             Some(age),
             format!("published {age} days ago (within 365 days)"),

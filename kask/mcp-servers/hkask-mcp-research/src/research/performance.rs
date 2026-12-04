@@ -25,6 +25,15 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+/// Success rate below which a provider takes the full low-success penalty.
+const PROVIDER_SUCCESS_RATE_LOW: f64 = 0.5;
+/// Success rate below which a provider takes a partial degraded penalty.
+const PROVIDER_SUCCESS_RATE_DEGRADED: f64 = 0.8;
+/// p50 latency (ms) above which a provider takes the slow penalty.
+const PROVIDER_P50_SLOW_MS: u64 = 3000;
+/// p50 latency (ms) above which a provider takes the medium penalty.
+const PROVIDER_P50_MEDIUM_MS: u64 = 1500;
+
 /// Maximum samples retained per provider. A rolling window — once full,
 /// the oldest sample is dropped when a new one arrives. 64 is enough for
 /// a stable p50 without unbounded memory growth.
@@ -159,18 +168,18 @@ pub(crate) fn live_performance_penalty(
     let mut penalty = 0.0;
     let mut rationale: Vec<&'static str> = Vec::new();
 
-    if stats.success_rate < 0.5 {
+    if stats.success_rate < PROVIDER_SUCCESS_RATE_LOW {
         penalty += 2.0;
         rationale.push("low success rate");
-    } else if stats.success_rate < 0.8 {
+    } else if stats.success_rate < PROVIDER_SUCCESS_RATE_DEGRADED {
         penalty += (1.0 - stats.success_rate) * 1.0;
         rationale.push("degraded success rate");
     }
 
-    if stats.p50_latency_ms > 3000 {
+    if stats.p50_latency_ms > PROVIDER_P50_SLOW_MS {
         penalty += 0.5;
         rationale.push("slow p50 latency");
-    } else if stats.p50_latency_ms > 1500 {
+    } else if stats.p50_latency_ms > PROVIDER_P50_MEDIUM_MS {
         penalty += 0.2;
         rationale.push("medium p50 latency");
     }

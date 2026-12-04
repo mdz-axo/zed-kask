@@ -12,6 +12,8 @@ use crate::voice_profiles::{
 use crate::*;
 
 const MAX_ENROLLMENT_SPAN_MS: u64 = 60_000;
+/// Minimum enrollment span; shorter ranges do not carry a stable voiceprint.
+const MIN_ENROLLMENT_SPAN_MS: u64 = 1_000;
 const MAX_PRUNE_AGE_DAYS: u32 = 365_000;
 
 /// The most audio `voice_identify` embeds from one speaker span: the
@@ -260,7 +262,7 @@ impl MediaServer {
                     "enrollment audio span must have positive duration",
                 ));
             }
-            if end_ms - start_ms < 1_000 {
+            if end_ms - start_ms < MIN_ENROLLMENT_SPAN_MS {
                 return Err(McpToolError::failed_precondition(
                     "enrollment audio span is under 1000 ms; select a longer single-speaker range",
                 ));

@@ -70,6 +70,13 @@ pub use superforecast::ProjectStore;
 
 use types::*;
 
+/// Update-magnitude bands: |posterior − prior| below these is small/moderate.
+const UPDATE_MAGNITUDE_SMALL_MAX: f64 = 0.05;
+const UPDATE_MAGNITUDE_MODERATE_MAX: f64 = 0.15;
+/// Confidence-interpretation bands for calibrated estimates.
+const CONFIDENCE_INTERPRETATION_HIGH: f64 = 0.7;
+const CONFIDENCE_INTERPRETATION_MODERATE: f64 = 0.5;
+
 // ── Error classification ───────────────────────────────────────────────────
 
 /// Classify a `ScenarioError` into the appropriate `McpToolError` kind.
@@ -1740,7 +1747,13 @@ impl ScenariosServer {
                 "delta": delta,
                 "delta_pct": format!("{:+.1}%", delta * 100.0),
                 "direction": direction,
-                "magnitude": if delta.abs() < 0.05 { "small" } else if delta.abs() < 0.15 { "moderate" } else { "large" },
+                "magnitude": if delta.abs() < UPDATE_MAGNITUDE_SMALL_MAX {
+                    "small"
+                } else if delta.abs() < UPDATE_MAGNITUDE_MODERATE_MAX {
+                    "moderate"
+                } else {
+                    "large"
+                },
                 "evidence_description": req.evidence_description,
                 "formula": "P(H|E) = P(E|H) × P(H) / P(E)",
                 "reference": "Tetlock & Gardner, Superforecasting (2015), Ch. 5"
@@ -1953,9 +1966,9 @@ impl ScenariosServer {
                     "estimate": sq.estimate,
                     "confidence": sq.confidence,
                 })).collect::<Vec<_>>(),
-                "interpretation": if confidence >= 0.7 {
+                "interpretation": if confidence >= CONFIDENCE_INTERPRETATION_HIGH {
                     "High-confidence estimate — strong reference class and/or consistent sub-questions."
-                } else if confidence >= 0.5 {
+                } else if confidence >= CONFIDENCE_INTERPRETATION_MODERATE {
                     "Moderate confidence — consider adding more Fermi sub-questions or finding a better reference class."
                 } else {
                     "Low confidence — the estimate is close to a coin flip. Seek additional data."

@@ -26,6 +26,15 @@ use crate::*;
 
 pub use hkask_media::wire::{EductAnnotationCreateRequest, EductAnnotationUpdateRequest};
 
+/// Default lexical-search page size.
+const TRANSCRIPT_SEARCH_DEFAULT_LIMIT: usize = 20;
+/// Default number of recordings examined per lexical-search page.
+const TRANSCRIPT_SEARCH_DEFAULT_RECORDING_LIMIT: usize = 100;
+/// Default transcript-list page size.
+const TRANSCRIPT_LIST_DEFAULT_LIMIT: u32 = 50;
+/// Maximum transcript-list page size.
+const TRANSCRIPT_LIST_MAX_LIMIT: u32 = 500;
+
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EductAnnotationListRequest {
@@ -205,8 +214,8 @@ pub(crate) fn validate_lexical_search(
     recording_limit: Option<usize>,
     recording_offset: Option<usize>,
 ) -> Result<(usize, usize, usize), McpToolError> {
-    let limit = limit.unwrap_or(20);
-    let recording_limit = recording_limit.unwrap_or(100);
+    let limit = limit.unwrap_or(TRANSCRIPT_SEARCH_DEFAULT_LIMIT);
+    let recording_limit = recording_limit.unwrap_or(TRANSCRIPT_SEARCH_DEFAULT_RECORDING_LIMIT);
     let recording_offset = recording_offset.unwrap_or(0);
     crate::tools::gallery::require_one_of("mode", mode, &crate::types::TRANSCRIPT_SEARCH_MODES)?;
     if query.trim().is_empty() || query.len() > 256 {
@@ -1077,7 +1086,9 @@ impl MediaServer {
             let filter = TranscriptFilter {
                 media_path,
                 gallery_asset_id,
-                limit: limit.unwrap_or(50).min(500) as usize,
+                limit: limit
+                    .unwrap_or(TRANSCRIPT_LIST_DEFAULT_LIMIT)
+                    .min(TRANSCRIPT_LIST_MAX_LIMIT) as usize,
             };
             let summaries =
                 transcript_store::list_transcripts(driver, &filter).map_err(map_store_error)?;

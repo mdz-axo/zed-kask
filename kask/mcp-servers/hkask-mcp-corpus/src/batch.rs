@@ -19,6 +19,11 @@ pub(crate) const DEGRADED_FAILURE_THRESHOLD: usize = 10;
 /// pattern used across all batch tool methods.
 pub(crate) const MAX_RETRIES: u32 = 3;
 
+/// Ceiling on the exponential retry backoff.
+const RETRY_BACKOFF_CAP_SECS: u64 = 30;
+/// Ceiling on a server-provided retry-after horizon (one hour).
+const RETRY_AFTER_MAX_SECS: f64 = 3600.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BatchStatus {
     Success,
@@ -179,7 +184,9 @@ where
                 }
                 let exp_secs = 2u64.pow(attempts);
                 let hint_secs = parse_retry_after_hint(&e.to_string()).unwrap_or(0);
-                let backoff = std::time::Duration::from_secs(exp_secs.max(hint_secs).min(30));
+                let backoff = std::time::Duration::from_secs(
+                    exp_secs.max(hint_secs).min(RETRY_BACKOFF_CAP_SECS),
+                );
                 tracing::warn!(
                     target = target,
                     context = %context,
@@ -291,7 +298,9 @@ fn parse_retry_after(message: &str) -> Option<std::time::Duration> {
     if parsed_any && total.is_finite() && total >= 0.0 {
         // A hostile/garbage horizon must not overflow `from_secs_f64`; an
         // hour is the maximum sane breaker cooldown.
-        Some(std::time::Duration::from_secs_f64(total.min(3600.0)))
+        Some(std::time::Duration::from_secs_f64(
+            total.min(RETRY_AFTER_MAX_SECS),
+        ))
     } else {
         None
     }

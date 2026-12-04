@@ -85,7 +85,7 @@ fn inline_cognition_config_with(
             retrieval: Default::default(),
         },
         validation: crate::compose::ValidationSection {
-            centroid_distance_max: 0.25,
+            centroid_distance_max: crate::compose::DEFAULT_CENTROID_DISTANCE_MAX,
         },
     }
 }

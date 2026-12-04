@@ -15,6 +15,12 @@ pub const TAG_TYPES: [&str; 7] = [
 ];
 /// Search result bounds shared by both search modes.
 const MAX_SEARCH_RESULTS: usize = 100;
+/// Default result count for tag search.
+const TAG_SEARCH_DEFAULT_LIMIT: usize = 10;
+/// Default result count for semantic search.
+const SEMANTIC_SEARCH_DEFAULT_LIMIT: usize = 5;
+/// Default minimum cosine similarity for semantic search.
+const DEFAULT_MIN_SIMILARITY: f64 = 0.3;
 // Face detection/identification is never implied by generic analysis or auto-analysis.
 const DEFAULT_ANALYSIS_PIPELINES: [&str; 4] = ["objects", "colors", "composition", "scene"];
 
@@ -553,8 +559,8 @@ impl MediaServer {
             .get_all_tags(&ga.gallery_id)
             .map_err(map_gallery_store_error)?;
 
-        let limit = limit.unwrap_or(10);
-        let min_sim = min_similarity.unwrap_or(0.3);
+        let limit = limit.unwrap_or(TAG_SEARCH_DEFAULT_LIMIT);
+        let min_sim = min_similarity.unwrap_or(DEFAULT_MIN_SIMILARITY);
         let type_filter: Option<Vec<String>> =
             tag_types.map(|t| t.into_iter().map(|s| s.to_lowercase()).collect());
 
@@ -628,8 +634,8 @@ impl MediaServer {
         limit: Option<usize>,
         min_similarity: Option<f64>,
     ) -> Result<serde_json::Value, McpToolError> {
-        let limit = limit.unwrap_or(5);
-        let min_similarity = min_similarity.unwrap_or(0.3) as f32;
+        let limit = limit.unwrap_or(SEMANTIC_SEARCH_DEFAULT_LIMIT);
+        let min_similarity = min_similarity.unwrap_or(DEFAULT_MIN_SIMILARITY) as f32;
         let query_label = if query.trim().is_empty() {
             format!("image_index={}", image_index.unwrap_or(0))
         } else {

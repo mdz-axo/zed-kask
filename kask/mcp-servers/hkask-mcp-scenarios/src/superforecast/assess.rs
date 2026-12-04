@@ -45,6 +45,10 @@ mod assess_tiers {
     pub const OVERALL_ADEQUATE: f64 = 0.5;
     pub const OVERALL_FOUNDATIONAL: f64 = 0.3;
     pub const RECOMMENDATION_THRESHOLD: f64 = 0.6;
+    pub const DISSENT_SUMMARY_MIN: f64 = 0.3;
+    pub const CONSENSUS_HIGH_MAX: f64 = 0.1;
+    pub const CONSENSUS_MODERATE_MAX: f64 = 0.3;
+    pub const CONSENSUS_SIGNIFICANT_MAX: f64 = 0.5;
 }
 
 /// Names of the seven quantitative metrics the caller did not report, in
@@ -513,7 +517,7 @@ pub(crate) fn synthesize_perspectives(
         .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap_or((0, 0.0));
 
-    let dissent_summary = if disagreement > 0.3 {
+    let dissent_summary = if disagreement > assess_tiers::DISSENT_SUMMARY_MIN {
         perspectives.get(dissent_idx).and_then(|p| {
             p.rationale.as_ref().map(|r| {
                 format!(
@@ -528,11 +532,11 @@ pub(crate) fn synthesize_perspectives(
         None
     };
 
-    let quality = if disagreement < 0.1 {
+    let quality = if disagreement < assess_tiers::CONSENSUS_HIGH_MAX {
         "high_consensus"
-    } else if disagreement < 0.3 {
+    } else if disagreement < assess_tiers::CONSENSUS_MODERATE_MAX {
         "moderate_consensus"
-    } else if disagreement < 0.5 {
+    } else if disagreement < assess_tiers::CONSENSUS_SIGNIFICANT_MAX {
         "significant_disagreement"
     } else {
         "polarized"
