@@ -95,6 +95,9 @@ The 2026-12-04 audit produced these waves, each committed separately:
   busy-timeout alignment.
 - **Wave 2** — embedding provider-route table, shared auto-zap/wallet cap
   defaults and ceilings, and the `kask.media.stream_max_height` setting.
+- **Wave 3** — local naming across core (`e6ac366`), panels (`bf07c81`),
+  MCP servers (`c7fa009`), and bridge (`5b686bf`): policy literals became
+  named constants with units and rationale, with no behavior change.
 - **Wave 5** — this term ruling and the derived-registry entries.
 
 Each wave's definition of done follows P5.5: the superseded literals, tests,
