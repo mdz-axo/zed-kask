@@ -109,8 +109,14 @@ pub(crate) const DEFAULT_TRIPLE_COUNT_MAX: usize = 4_000;
 pub(crate) const DEFAULT_LOW_CONFIDENCE_MAX: usize = 100;
 /// Default confidence threshold for `LowConfidenceCount`.
 pub(crate) const DEFAULT_LOW_CONFIDENCE_THRESHOLD: f64 = 0.3;
-/// Default confidence floor for `ConsolidationCandidates`.
-pub(crate) const DEFAULT_CONSOLIDATION_FLOOR: f64 = 0.1;
+/// Default confidence floor for the `ConsolidationCandidates` sensor.
+///
+/// This is the near-deletion *candidate* threshold, deliberately distinct
+/// from the editor's memory-retention `confidence_floor` (0.3): the sensor
+/// counts rows approaching deletion, while the editor's consolidation pass
+/// deletes at or below its own floor. The former shared name invited
+/// conflation (magic-number audit X-01).
+pub(crate) const DEFAULT_CONSOLIDATION_CANDIDATE_FLOOR: f64 = 0.1;
 /// Default max consolidation candidates before `ConsolidationCandidates` fires.
 pub(crate) const DEFAULT_CONSOLIDATION_CANDIDATES_MAX: usize = 50;
 /// Default minimum memory life in days.
@@ -181,10 +187,11 @@ pub struct SetPoints {
     /// Confidence threshold for `LowConfidenceCount`. H_mems at or below this
     /// value are counted. Default: 0.3.
     pub low_confidence_threshold: f64,
-    /// Confidence floor for `ConsolidationCandidates`. H_mems at or below this
-    /// value are deletion candidates. Default: 0.1 (lower than
+    /// Confidence floor for the `ConsolidationCandidates` sensor. H_mems at or
+    /// below this value are deletion candidates. Default: 0.1 (lower than
     /// `low_confidence_threshold` — candidates are near-deletion, not just
-    /// low-confidence).
+    /// low-confidence). This is a sensor threshold, not the editor's
+    /// memory-retention `confidence_floor` (0.3).
     pub consolidation_floor: f64,
     /// Maximum consolidation candidates before `ConsolidationCandidates` fires.
     /// Default: 50.
@@ -254,7 +261,7 @@ impl Default for SetPoints {
             triple_count_max: DEFAULT_TRIPLE_COUNT_MAX,
             low_confidence_max: DEFAULT_LOW_CONFIDENCE_MAX,
             low_confidence_threshold: DEFAULT_LOW_CONFIDENCE_THRESHOLD,
-            consolidation_floor: DEFAULT_CONSOLIDATION_FLOOR,
+            consolidation_floor: DEFAULT_CONSOLIDATION_CANDIDATE_FLOOR,
             consolidation_candidates_max: DEFAULT_CONSOLIDATION_CANDIDATES_MAX,
             memory_life_min_days: DEFAULT_MEMORY_LIFE_MIN_DAYS,
         }

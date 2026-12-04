@@ -71,6 +71,24 @@ fn algedonic_events_max_round_trips_from_config() {
     );
 }
 
+/// The regulation candidate-sensor floor is a distinct concept from the
+/// editor's memory-retention `confidence_floor` (0.3). The former shared
+/// constant name invited conflation (magic-number audit X-01); this pins the
+/// candidate threshold's value and its separation from the low-confidence
+/// sensor threshold.
+#[test]
+fn consolidation_candidate_floor_is_distinct_from_low_confidence_threshold() {
+    assert_eq!(DEFAULT_CONSOLIDATION_CANDIDATE_FLOOR, 0.1);
+    assert_ne!(
+        DEFAULT_CONSOLIDATION_CANDIDATE_FLOOR,
+        DEFAULT_LOW_CONFIDENCE_THRESHOLD
+    );
+    assert_eq!(
+        SetPoints::default().consolidation_floor,
+        DEFAULT_CONSOLIDATION_CANDIDATE_FLOOR
+    );
+}
+
 /// Pins the bounds check for `algedonic_events_max`: a value at or above
 /// `max_alerts` configures a vacuous sensor — the actionable count can
 /// never exceed the log cap, so the sensor could never fire and the

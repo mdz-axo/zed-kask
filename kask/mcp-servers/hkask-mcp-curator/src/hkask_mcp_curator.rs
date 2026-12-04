@@ -535,8 +535,10 @@ fn comparable_payload(value: &serde_json::Value) -> serde_json::Value {
 /// `kask.memory.confidence_floor`, allowlisted in `mcp_servers.rs`); unset
 /// or malformed, the documented default applies — the editor's own default.
 /// CU-31 (b): the write tools say so in the response when a write lands at
-/// or below it.
-const DEFAULT_CONSOLIDATION_FLOOR: f64 = 0.3;
+/// or below it. Named for what it is — memory retention — so it cannot be
+/// conflated with the regulation `ConsolidationCandidates` sensor threshold
+/// (0.1), which only counts near-deletion candidates.
+const DEFAULT_MEMORY_RETENTION_FLOOR: f64 = 0.3;
 
 fn consolidation_floor() -> f64 {
     match std::env::var("HKASK_MEMORY_CONFIDENCE_FLOOR") {
@@ -549,10 +551,10 @@ fn consolidation_floor() -> f64 {
                     value = %raw,
                     "Malformed consolidation floor — must be a number in 0.0-1.0; using the default 0.3"
                 );
-                DEFAULT_CONSOLIDATION_FLOOR
+                DEFAULT_MEMORY_RETENTION_FLOOR
             }
         },
-        Err(_) => DEFAULT_CONSOLIDATION_FLOOR,
+        Err(_) => DEFAULT_MEMORY_RETENTION_FLOOR,
     }
 }
 

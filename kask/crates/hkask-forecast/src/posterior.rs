@@ -17,6 +17,15 @@
 
 use std::collections::HashMap;
 
+/// Maximum parents in one dependency group for exact marginalization.
+///
+/// Exact marginalization is O(2^n) in the parent count. Above this bound the
+/// engine falls back to the node's base marginal (with a warning) instead of
+/// materializing the conditional table. `hkask-graph-widget` consumes the
+/// same constant for its pre-render validation, so the editor and engine
+/// cannot drift (magic-number audit X-03).
+pub const MAX_EXACT_MARGINALIZATION_PARENTS: usize = 20;
+
 /// Evidence attached to one node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Evidence {
@@ -76,9 +85,10 @@ pub struct PosteriorNode {
 ///
 /// Roots return their base probability. Dependents marginalize over each
 /// dependency group and combine by the noisy-OR rule
-/// ([`crate::combine_independent_channels`]). High-fan-in nodes (>20
-/// parents in one group) fall back to the base marginal with a warn —
-/// exact marginalization is O(2^n) and intractable there.
+/// ([`crate::combine_independent_channels`]). Nodes with more than
+/// [`MAX_EXACT_MARGINALIZATION_PARENTS`] parents in one group fall back to
+/// the base marginal with a warn — exact marginalization is O(2^n) and
+/// intractable there.
 fn forward_marginal_for_node(nodes: &[PosteriorNode], idx: usize, marginals: &[f64]) -> f64 {
     let node = &nodes[idx];
     if node.parents.is_empty() || node.dependencies.is_empty() {
@@ -87,12 +97,13 @@ fn forward_marginal_for_node(nodes: &[PosteriorNode], idx: usize, marginals: &[f
     let mut group_marginals: Vec<f64> = Vec::with_capacity(node.dependencies.len());
     for dep in &node.dependencies {
         let n_parents = dep.parent_ids.len();
-        if n_parents > 20 {
+        if n_parents > MAX_EXACT_MARGINALIZATION_PARENTS {
             tracing::warn!(
                 target: "hkask.forecast",
                 node_id = %node.id,
                 n_parents,
-                "node fan-in exceeds 20; falling back to base marginal (exact marginalization is O(2^n) and intractable here)"
+                max_parents = MAX_EXACT_MARGINALIZATION_PARENTS,
+                "node fan-in exceeds the exact-marginalization cap; falling back to base marginal (O(2^n) is intractable here)"
             );
             return node.base_probability;
         }
@@ -277,16 +288,16 @@ impl<'a> Polytree<'a> {
             for dep in &node.dependencies {
                 let count = dep.parent_ids.len();
                 if count == 0
-                    || count > 20
+                    || count > MAX_EXACT_MARGINALIZATION_PARENTS
                     || dep.conditionals.len() != 1usize << count
                     || dep
                         .conditionals
                         .iter()
                         .any(|p| !p.is_finite() || !(0.0..=1.0).contains(p))
                 {
-                    return Err(invalid(
-                        "dependency groups need 1..20 distinct parents and a complete finite probability table",
-                    ));
+                    return Err(invalid(&format!(
+                        "dependency groups need 1..={MAX_EXACT_MARGINALIZATION_PARENTS} distinct parents and a complete finite probability table"
+                    )));
                 }
                 let mut group = Vec::new();
                 for id in &dep.parent_ids {
@@ -669,13 +680,16 @@ mod tests {
 
     #[test]
     fn high_fan_in_falls_back_to_base_marginal() {
-        // A node with 21 parents in one group exceeds the O(2^n) guard; the
-        // engine falls back to the base marginal (warned, never silent).
-        let mut nodes: Vec<PosteriorNode> = (0..21).map(|i| node(&format!("p{i}"), 0.5)).collect();
+        // One parent above the exact-marginalization cap exceeds the O(2^n)
+        // guard; the engine falls back to the base marginal (warned, never
+        // silent). The test tracks the shared constant, not a copied 21.
+        let over_cap = MAX_EXACT_MARGINALIZATION_PARENTS + 1;
+        let mut nodes: Vec<PosteriorNode> =
+            (0..over_cap).map(|i| node(&format!("p{i}"), 0.5)).collect();
         let mut child = node("child", 0.3);
-        child.parents = (0..21).map(|i| format!("p{i}")).collect();
+        child.parents = (0..over_cap).map(|i| format!("p{i}")).collect();
         child.dependencies = vec![PosteriorDependency {
-            parent_ids: (0..21).map(|i| format!("p{i}")).collect(),
+            parent_ids: (0..over_cap).map(|i| format!("p{i}")).collect(),
             conditionals: Vec::new(),
         }];
         nodes.push(child);

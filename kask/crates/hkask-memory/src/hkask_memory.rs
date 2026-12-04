@@ -57,6 +57,15 @@ pub use hkask_types::similarity::cosine_distance;
 pub use memory_store::{
     MemoryStore, MemoryStoreError, is_canonical_entity_key, semantic_passage_for_h_mem,
 };
+
+/// Minimum poll cadence for memory maintenance loops.
+///
+/// Consolidation and distillation are time-based, distillation-gated passes;
+/// a cadence configured below one minute would poll faster than the passes
+/// can do useful work. Both the editor bridge and the curator server clamp to
+/// this floor so the two schedulers cannot drift (magic-number audit X-08).
+pub const MIN_MAINTENANCE_CADENCE_SECS: u64 = 60;
+
 pub use temporal_conflicts::{
     ConflictGroup, TimedFact, ValiditySpan, canonical_json_hash, detect_temporal_clashes,
 };
@@ -82,3 +91,20 @@ pub(crate) static MEMORY_ENCODE_SPAN: LazyLock<hkask_types::event::SpanNamespace
         )
         .expect("reg.memory.encode is in CANONICAL_NAMESPACES")
     });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The maintenance-cadence floor is shared by the editor consolidation
+    /// timer and the curator distillation timer; a configured cadence below
+    /// one minute clamps to it, and a longer cadence is preserved.
+    #[test]
+    fn maintenance_cadence_floor_clamps_fast_cadences_only() {
+        assert_eq!(MIN_MAINTENANCE_CADENCE_SECS, 60);
+        for (configured, expected) in [(0, 60), (5, 60), (120, 120)] {
+            let cadence = configured;
+            assert_eq!(cadence.max(MIN_MAINTENANCE_CADENCE_SECS), expected);
+        }
+    }
+}

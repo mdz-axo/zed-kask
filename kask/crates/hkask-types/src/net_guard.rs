@@ -97,7 +97,8 @@ pub fn is_nat64_ipv6(ip: Ipv6Addr) -> bool {
 
 /// Whether `ip` falls in any non-publicly-routable IPv6 range:
 /// loopback (`::1`), unspecified (`::`), multicast (`ff00::/8`), ULA (`fc00::/7`),
-/// link-local (`fe80::/10`), documentation (`2001:db8::/32`), 6to4 (`2002::/16`),
+/// link-local (`fe80::/10`), deprecated site-local (`fec0::/10`),
+/// documentation (`2001:db8::/32`), 6to4 (`2002::/16`),
 /// or any IPv4-mapped/compatible/NAT64 embedding a non-public IPv4.
 #[must_use]
 pub fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
@@ -107,6 +108,10 @@ pub fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
     let segs = ip.segments();
     let is_ula = (segs[0] & 0xfe00) == 0xfc00;
     let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+    // Deprecated site-local (RFC 3879). The media widget carried this range
+    // in its own private copy; the canonical guard owns it now so both the
+    // URL/host gates and the widget reject it.
+    let is_site_local = (segs[0] & 0xffc0) == 0xfec0;
     let is_documentation = segs[0] == 0x2001 && segs[1] == 0x0db8;
     let is_6to4 = segs[0] == 0x2002;
 
@@ -115,6 +120,7 @@ pub fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
         || ip.is_multicast()
         || is_ula
         || is_link_local
+        || is_site_local
         || is_documentation
         || is_6to4
         || embedded_ipv4(ip).is_some_and(is_non_public_ipv4)
@@ -267,6 +273,7 @@ mod tests {
             "fc00::1",
             "fd12:3456::1",
             "fe80::1",
+            "fec0::1",
             "2001:db8::1",
             "2002:7f00:0001::1",
             "64:ff9b::127.0.0.1",

@@ -6,6 +6,7 @@
 //! Fields are optional / defaulted so the parser is tolerant of partial
 //! bodies and never fails on media-shaped JSON (which has no `viz` field).
 
+use hkask_forecast::MAX_EXACT_MARGINALIZATION_PARENTS;
 use serde::Deserialize;
 
 /// Evidence kind for interactive what-if overrides. Hard evidence clamps a
@@ -122,15 +123,17 @@ pub struct ConditionalWarning {
 /// This is the S4 (intelligence) layer the widget was missing: it runs at both
 /// the parse boundary (`layout::compute_layout`) and the math boundary
 /// (`propagate::recompute_marginals`) so a malformed block is signalled at the
-/// point of consumption, not just at layout time. High-fan-in nodes (>20
-/// parents) are skipped here — the bitmap would overflow `usize` and the
-/// propagate engine falls back to the base marginal with its own warn.
+/// point of consumption, not just at layout time. High-fan-in nodes (above
+/// `MAX_EXACT_MARGINALIZATION_PARENTS`) are skipped here — the bitmap would
+/// overflow `usize` and the propagate engine falls back to the base marginal
+/// with its own warn. The cap is the engine's shared constant, so the widget
+/// and the engine cannot drift.
 pub fn validate_conditionals(body: &GraphBlockBody) -> Vec<ConditionalWarning> {
     let mut warnings = Vec::new();
     for node in &body.nodes {
         for (dep_idx, dep) in node.depends_on.iter().enumerate() {
             let n_parents = dep.parent_event_ids.len();
-            if n_parents > 20 {
+            if n_parents > MAX_EXACT_MARGINALIZATION_PARENTS {
                 continue;
             }
             let expected = 1usize << n_parents;

@@ -253,11 +253,13 @@ pub(crate) fn spawn_distillation_timer(
         );
     }
     handle.spawn(async move {
-        // Poll at the configured cadence (minimum 60s). The cursor, not
-        // the poll interval, bounds what a pass sees, so a long cadence
-        // must not be silently shortened — the same one-hour-cap defect
-        // the consolidation repair removed.
-        let poll_interval = std::time::Duration::from_secs(cadence.max(60));
+        // Poll at the configured cadence, clamped to the shared maintenance
+        // floor (`hkask_memory::MIN_MAINTENANCE_CADENCE_SECS`). The cursor,
+        // not the poll interval, bounds what a pass sees, so a long cadence
+        // must not be silently shortened — the same one-hour-cap defect the
+        // consolidation repair removed.
+        let poll_interval =
+            std::time::Duration::from_secs(cadence.max(hkask_memory::MIN_MAINTENANCE_CADENCE_SECS));
         let mut interval = tokio::time::interval(poll_interval);
         interval.tick().await; // skip first tick
         let mut cursor = DistillationCursor::new();

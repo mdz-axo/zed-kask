@@ -90,7 +90,7 @@ fn open_rusqlite_connection(
     path: Option<&str>,
     passphrase: Option<&str>,
 ) -> Result<Connection, SqliteError> {
-    let conn = match path {
+    let mut conn = match path {
         Some(p) => {
             let path_buf = PathBuf::from(p);
             if let Some(parent) = path_buf.parent() {
@@ -163,16 +163,18 @@ fn open_rusqlite_connection(
         conn.pragma_update(None, "key", pass)?;
     }
 
+    // Shared WAL policy: busy_timeout = 5000 ms (the CDK pool's own
+    // `default_timeout` is also 5 s) and journal_mode = WAL, in the canonical
+    // order from hkask-storage. The wallet's durability-specific PRAGMAs
+    // follow; the former local 10 s busy_timeout was an unintended divergence
+    // (magic-number audit X-05).
+    hkask_storage::init_wal_pragmas(&mut conn)?;
     conn.execute_batch(
         r#"
-        PRAGMA busy_timeout = 10000;
-        PRAGMA journal_mode = WAL;
         PRAGMA synchronous = FULL;
         PRAGMA temp_store = memory;
-        PRAGMA foreign_keys = ON;
         "#,
     )?;
-    conn.busy_timeout(Duration::from_secs(10))?;
     Ok(conn)
 }
 
@@ -652,6 +654,18 @@ fn row_to_ledger(row: &rusqlite::Row<'_>) -> Result<LedgerRow, SqliteError> {
 mod tests {
     use super::*;
     use cdk_common::database::WalletDatabase as _;
+
+    /// The wallet's connection policy is the shared hkask-storage WAL policy:
+    /// busy_timeout = 5000 ms, matching the CDK pool's 5 s default. The former
+    /// local 10 s value was an unintended divergence (magic-number audit X-05).
+    #[test]
+    fn wallet_connection_uses_the_shared_busy_timeout() {
+        let conn = open_rusqlite_connection(None, None).expect("open in-memory wallet connection");
+        let busy_timeout_ms: u64 = conn
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .expect("read busy_timeout");
+        assert_eq!(busy_timeout_ms, 5_000);
+    }
 
     #[tokio::test]
     async fn sqlcipher_wallet_db_encrypts_at_rest_and_round_trips() {

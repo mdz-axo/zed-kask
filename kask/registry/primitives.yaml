@@ -321,3 +321,90 @@ primitives:
     note: >-
       Recorded here so the absence is a decision with an owner, not an
       oversight. Reopening requires a layer design, not a lint.
+
+  - id: arch-consolidation-candidate-floor-distinct
+    tier: architectural
+    name: Consolidation candidate sensor floor is not the editor deletion floor
+    assertion: >-
+      The regulation `ConsolidationCandidates` sensor threshold (0.1) is a
+      distinct concept from the editor's memory-retention confidence_floor
+      (0.3); the former shared constant name is removed so the two cannot be
+      conflated.
+    status: test_pinned
+    scope: hkask-regulation set-points; the curator/editor floor is separate
+    owner: hkask-regulation maintainer
+    enforced_at: kask/crates/hkask-regulation/src/set_points.rs
+    check:
+      path: kask/crates/hkask-regulation/src/set_points/tests.rs
+      symbol: consolidation_candidate_floor_is_distinct_from_low_confidence_threshold
+      command: cargo test -p hkask-regulation consolidation_candidate_floor
+    note: Added 2026-12-04 from the magic-number audit (X-01) Wave 1.
+
+  - id: arch-exact-marginalization-parent-cap
+    tier: architectural
+    name: Exact-marginalization parent cap is shared by engine and widget
+    assertion: >-
+      One constant (MAX_EXACT_MARGINALIZATION_PARENTS = 20) bounds exact
+      O(2^n) marginalization in hkask-forecast and the graph widget's
+      pre-render validation; neither side carries a private copy.
+    status: test_pinned
+    scope: hkask-forecast posterior engine, hkask-graph-widget validation
+    owner: hkask-forecast maintainer
+    enforced_at: kask/crates/hkask-forecast/src/posterior.rs
+    check:
+      path: kask/crates/hkask-forecast/src/posterior.rs
+      symbol: high_fan_in_falls_back_to_base_marginal
+      command: cargo test -p hkask-forecast high_fan_in && cargo test -p hkask-graph-widget validate_conditionals_skips_high_fan_in
+    note: Added 2026-12-04 from the magic-number audit (X-03) Wave 1.
+
+  - id: arch-maintenance-cadence-floor
+    tier: architectural
+    name: Memory maintenance timers share one cadence floor
+    assertion: >-
+      The editor consolidation timer and the curator distillation timer both
+      clamp their poll cadence to hkask_memory's MIN_MAINTENANCE_CADENCE_SECS
+      (60), so the two schedulers cannot drift.
+    status: test_pinned
+    scope: kask_bridge consolidation timer, hkask-mcp-curator distillation timer
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/hkask_memory.rs
+    check:
+      path: kask/crates/hkask-memory/src/hkask_memory.rs
+      symbol: maintenance_cadence_floor_clamps_fast_cadences_only
+      command: cargo test -p hkask-memory maintenance_cadence_floor
+    note: Added 2026-12-04 from the magic-number audit (X-08) Wave 1.
+
+  - id: arch-public-ip-single-source
+    tier: architectural
+    name: Public-IP classification has one canonical implementation
+    assertion: >-
+      hkask_types::net_guard is the single SSRF address policy. The media
+      widget delegates to it; its former private copy (which missed 6to4 and
+      NAT64 and carried site-local) is deleted, and the canonical guard now
+      also rejects deprecated site-local fec0::/10.
+    status: test_pinned
+    scope: hkask-types net_guard, hkask-media-widget remote URL validation
+    owner: hkask-types maintainer
+    enforced_at: kask/crates/hkask-types/src/net_guard.rs
+    check:
+      path: kask/crates/hkask-types/src/net_guard.rs
+      symbol: ipv4_blocks_all_non_public_ranges
+      command: cargo test -p hkask-types net_guard && cargo test -p hkask-media-widget public_remote_urls_are_admitted_and_private_literals_are_rejected
+    note: Added 2026-12-04 from the magic-number audit (X-10) Wave 1.
+
+  - id: arch-wallet-busy-timeout-aligned
+    tier: architectural
+    name: Wallet SQLite busy timeout follows the shared WAL policy
+    assertion: >-
+      The wallet opens connections through hkask_storage::init_wal_pragmas
+      (busy_timeout = 5000 ms), matching the CDK pool's 5 s default; the
+      former local 10 s value was an unintended divergence.
+    status: test_pinned
+    scope: hkask-mcp-wallet SQLCipher connection setup
+    owner: hkask-mcp-wallet maintainer
+    enforced_at: kask/mcp-servers/hkask-mcp-wallet/src/storage.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-wallet/src/storage.rs
+      symbol: wallet_connection_uses_the_shared_busy_timeout
+      command: cargo test -p hkask-mcp-wallet wallet_connection_uses_the_shared_busy_timeout
+    note: Added 2026-12-04 from the magic-number audit (X-05) operator ruling.

@@ -6,7 +6,7 @@ use hkask_types::BlockProvenance;
 use serde::Deserialize;
 use std::{
     collections::HashSet,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::IpAddr,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -300,53 +300,26 @@ pub(crate) fn validate_remote_url_with_addresses(
         return Err(MediaUrlError::EmbeddedCredentials);
     }
     let host = url.host().ok_or(MediaUrlError::MissingHost)?;
+    // One canonical SSRF address policy (`hkask_types::net_guard`), shared
+    // with every network-reaching MCP server and the wallet. The former
+    // widget-local copy drifted: it missed 6to4/NAT64 and carried a private
+    // site-local range; the canonical guard is now a strict superset.
     match host {
-        Host::Ipv4(address) if !ipv4_is_public(address) => {
+        Host::Ipv4(address) if !hkask_types::net_guard::is_public_ipv4(address) => {
             return Err(MediaUrlError::NonPublicIpv4);
         }
-        Host::Ipv6(address) if !ipv6_is_public(address) => {
+        Host::Ipv6(address) if !hkask_types::net_guard::is_public_ipv6(address) => {
             return Err(MediaUrlError::NonPublicIpv6);
         }
         _ => {}
     }
-    if resolved_addresses.iter().any(|address| match address {
-        IpAddr::V4(address) => !ipv4_is_public(*address),
-        IpAddr::V6(address) => !ipv6_is_public(*address),
-    }) {
+    if resolved_addresses
+        .iter()
+        .any(|address| !hkask_types::net_guard::is_public_ip(*address))
+    {
         return Err(MediaUrlError::NonPublicResolvedAddress);
     }
     Ok(url)
-}
-
-fn ipv4_is_public(address: Ipv4Addr) -> bool {
-    let [first, second, third, _] = address.octets();
-    !(address.is_private()
-        || address.is_loopback()
-        || address.is_link_local()
-        || address.is_unspecified()
-        || address.is_multicast()
-        || first == 0
-        || first >= 240
-        || (first == 100 && (64..=127).contains(&second))
-        || (first == 192 && second == 0 && third == 0)
-        || (first == 192 && second == 0 && third == 2)
-        || (first == 198 && (second == 18 || second == 19))
-        || (first == 198 && second == 51 && third == 100)
-        || (first == 203 && second == 0 && third == 113))
-}
-
-fn ipv6_is_public(address: Ipv6Addr) -> bool {
-    if let Some(mapped) = address.to_ipv4_mapped() {
-        return ipv4_is_public(mapped);
-    }
-    let segments = address.segments();
-    !(address.is_loopback()
-        || address.is_unspecified()
-        || address.is_multicast()
-        || (segments[0] & 0xfe00) == 0xfc00
-        || (segments[0] & 0xffc0) == 0xfe80
-        || (segments[0] & 0xffc0) == 0xfec0
-        || (segments[0] == 0x2001 && segments[1] == 0x0db8))
 }
 
 /// The parsed body of a ```` ```media ```` block. Carries the untrusted media

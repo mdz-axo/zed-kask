@@ -21,8 +21,8 @@ pub mod market_contract;
 pub mod posterior;
 pub mod volatility;
 pub use posterior::{
-    Evidence, PosteriorDependency, PosteriorNode, forward_marginals, is_polytree,
-    recompute_posteriors,
+    Evidence, MAX_EXACT_MARGINALIZATION_PARENTS, PosteriorDependency, PosteriorNode,
+    forward_marginals, is_polytree, recompute_posteriors,
 };
 
 // ── Error type ──────────────────────────────────────────────────────────────

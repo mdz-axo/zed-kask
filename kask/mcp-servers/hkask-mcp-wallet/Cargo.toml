@@ -22,6 +22,7 @@ hex.workspace = true
 hkask-bridge-ontology.workspace = true
 hkask-inference.workspace = true
 hkask-mcp-server.workspace = true
+hkask-storage.workspace = true
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 hkask-wallet-core.workspace = true

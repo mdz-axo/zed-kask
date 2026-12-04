@@ -329,7 +329,11 @@ impl RealMemoryPort {
         let confidence_floor = self.confidence_floor;
         let forgetting_days = self.forgetting_days;
         let cadence_secs = self.consolidation_cadence_secs;
-        let poll_interval = Duration::from_secs(cadence_secs.max(60));
+        // The floor is shared with the curator's distillation timer
+        // (`hkask_memory::MIN_MAINTENANCE_CADENCE_SECS`) so the two
+        // maintenance schedulers cannot drift.
+        let poll_interval =
+            Duration::from_secs(cadence_secs.max(hkask_memory::MIN_MAINTENANCE_CADENCE_SECS));
 
         let handle = self.tokio_handle.spawn(async move {
             let mut interval = tokio::time::interval(poll_interval);
