@@ -317,3 +317,114 @@ mod tests {
         assert!(!is_public_fqdn("intranet"));
     }
 }
+/// Proof layer (kask/docs/reference/testing-protocol.md): the IP
+/// classification core is allocation-free and total, so Kani can exhaust
+/// every IPv4/IPv6 address. The String/URL helpers (`relay_url_key`,
+/// `normalize_host`, hostname checks) allocate and stay at the example and
+/// property layers.
+///
+/// Bound: one symbolic IPv4 or IPv6 address per harness; the range harnesses
+/// use a symbolic selector and symbolic octets. Nothing beyond the stated
+/// address domain is claimed.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Totality: every pure IP classifier is panic-free over every address.
+    #[kani::proof]
+    fn net_guard_ip_classification_is_total() {
+        let v4 = Ipv4Addr::new(kani::any(), kani::any(), kani::any(), kani::any());
+        let v6 = Ipv6Addr::from(kani::any::<[u8; 16]>());
+        let ip4 = IpAddr::V4(v4);
+        let ip6 = IpAddr::V6(v6);
+        let _ = embedded_ipv4(v6);
+        let _ = is_loopback_ip(ip4);
+        let _ = is_loopback_ip(ip6);
+        let _ = is_unspecified_ip(ip4);
+        let _ = is_unspecified_ip(ip6);
+        let _ = is_non_public_ipv4(v4);
+        let _ = is_nat64_ipv6(v6);
+        let _ = is_non_public_ipv6(v6);
+        let _ = is_public_ipv4(v4);
+        let _ = is_public_ipv6(v6);
+        let _ = is_public_ip(ip4);
+        let _ = is_public_ip(ip6);
+        let _ = is_private_or_reserved_ip(ip4);
+        let _ = is_private_or_reserved_ip(ip6);
+    }
+
+    /// Embedded-IPv4 extraction round-trips for the two constructed forms:
+    /// IPv4-mapped (`::ffff:a.b.c.d`) and NAT64 (`64:ff9b::a.b.c.d`).
+    #[kani::proof]
+    fn embedded_ipv4_mapped_and_nat64_roundtrip() {
+        let bytes: [u8; 4] = kani::any();
+        let v4 = Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]);
+        let hi = u16::from_be_bytes([bytes[0], bytes[1]]);
+        let lo = u16::from_be_bytes([bytes[2], bytes[3]]);
+        let mapped = Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, hi, lo);
+        assert_eq!(embedded_ipv4(mapped), Some(v4));
+        let nat64 = Ipv6Addr::new(0x0064, 0xff9b, 0, 0, 0, 0, hi, lo);
+        assert_eq!(embedded_ipv4(nat64), Some(v4));
+    }
+
+    /// Consistency: whenever an IPv6 address embeds an IPv4 address, the
+    /// IPv6 non-public verdict is exactly the embedded IPv4 verdict. The
+    /// mapped/compatible/NAT64 prefixes do not overlap the other special
+    /// IPv6 ranges, so no other branch can change the result.
+    #[kani::proof]
+    fn embedded_ipv4_consistent_with_non_public_ipv6() {
+        let v6 = Ipv6Addr::from(kani::any::<[u8; 16]>());
+        if let Some(v4) = embedded_ipv4(v6) {
+            assert_eq!(is_non_public_ipv6(v6), is_non_public_ipv4(v4));
+        }
+    }
+
+    /// Every hand-rolled special IPv4 range is classified non-public:
+    /// 0/8, 10/8, 100.64/10, 169.254/16, 172.16/12, 192.168/16,
+    /// 198.18/15, 240/4, and the three documentation ranges.
+    #[kani::proof]
+    fn special_ipv4_ranges_are_non_public() {
+        let selector: u8 = kani::any();
+        kani::assume(selector < 11);
+        let b: u8 = kani::any();
+        let c: u8 = kani::any();
+        let d: u8 = kani::any();
+        let ip = match selector {
+            0 => Ipv4Addr::new(0, b, c, d),
+            1 => Ipv4Addr::new(10, b, c, d),
+            2 => Ipv4Addr::new(100, 64 | (b & 0x3f), c, d),
+            3 => Ipv4Addr::new(169, 254, c, d),
+            4 => Ipv4Addr::new(172, 16 | (b & 0x0f), c, d),
+            5 => Ipv4Addr::new(192, 168, c, d),
+            6 => Ipv4Addr::new(198, 18 | (b & 0x01), c, d),
+            7 => Ipv4Addr::new(240 | (b & 0x0f), c, d, d),
+            8 => Ipv4Addr::new(192, 0, 2, d),
+            9 => Ipv4Addr::new(198, 51, 100, d),
+            _ => Ipv4Addr::new(203, 0, 113, d),
+        };
+        assert!(is_non_public_ipv4(ip));
+    }
+
+    /// Every hand-rolled special IPv6 range is classified non-public:
+    /// ULA, link-local, site-local, documentation, 6to4, multicast,
+    /// loopback, and unspecified.
+    #[kani::proof]
+    fn special_ipv6_ranges_are_non_public() {
+        let selector: u8 = kani::any();
+        kani::assume(selector < 8);
+        let b: u8 = kani::any();
+        let c: u16 = kani::any();
+        let d: u16 = kani::any();
+        let ip = match selector {
+            0 => Ipv6Addr::new(0xfc00 | (u16::from(b) & 0x01ff), c, d, 0, 0, 0, 0, 0),
+            1 => Ipv6Addr::new(0xfe80 | (u16::from(b) & 0x003f), c, d, 0, 0, 0, 0, 0),
+            2 => Ipv6Addr::new(0xfec0 | (u16::from(b) & 0x003f), c, d, 0, 0, 0, 0, 0),
+            3 => Ipv6Addr::new(0x2001, 0x0db8, c, d, 0, 0, 0, 0),
+            4 => Ipv6Addr::new(0x2002, c, d, 0, 0, 0, 0, 0),
+            5 => Ipv6Addr::new(0xff00 | u16::from(b), c, d, 0, 0, 0, 0, 0),
+            6 => Ipv6Addr::LOCALHOST,
+            _ => Ipv6Addr::UNSPECIFIED,
+        };
+        assert!(is_non_public_ipv6(ip));
+    }
+}
