@@ -196,7 +196,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `SignalMetric` | `kask/crates/hkask-regulation/src/loops/signals.rs:14-112` |
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:189-288` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:117-350@RegulationPolicy::default` |
-| `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:125-395@SetPoints` |
+| `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:131-402@SetPoints` |
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:143-160` |
 
@@ -216,7 +216,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
 verified_date: 2026-12-01
-verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:27-80; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:14-112,189-288; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:143-160; kask/crates/hkask-regulation/src/set_points.rs:125-395
+verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:27-80; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:14-112,189-288; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:143-160; kask/crates/hkask-regulation/src/set_points.rs:131-402
 status: VERIFIED
 -->
 

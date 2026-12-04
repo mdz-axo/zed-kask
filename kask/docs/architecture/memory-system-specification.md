@@ -504,7 +504,7 @@ changes memory confidence. Human judgment requires no scoring administration.
 
 A `tokio::sync::Semaphore` (default 1 permit, configurable via
 `HKASK_MEMORY_INGEST_CONCURRENCY`, malformed values warn and fall back —
-`kask/crates/kask_bridge/src/memory.rs:303@RealMemoryPort::new`, `kask/crates/kask_bridge/src/memory.rs:388-420@parse_ingest_concurrency`) serializes concurrent ingestions so they don't contend
+`kask/crates/kask_bridge/src/memory.rs:303@RealMemoryPort::new`, `kask/crates/kask_bridge/src/memory.rs:392-424@parse_ingest_concurrency`) serializes concurrent ingestions so they don't contend
 with the recall path for the SQLite pool. Pinned by
 `ingestion_semaphore_serializes_concurrent_ingestions`
 (`kask/crates/kask_bridge/src/memory/tests.rs:2508@ingestion_semaphore_serializes_concurrent_ingestions`).
@@ -772,7 +772,7 @@ write, so it is deleted on the next tick, not deferred by the gate.
 
 **Source:** `kask/mcp-servers/hkask-mcp-curator/src/distillation.rs`
 (spawn `:165`, core `distill_store` `:408`), started from the server
-factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1999-2023@run`).
+factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2001-2025@run`).
 
 The `curator_memory_extract` tool is on-demand ALWAYS-mode learning: an
 agent lists a thread's turns and inserts the lessons worth keeping. The
@@ -1388,7 +1388,7 @@ already exposes this field; no UI omission is intended.
 
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
-| `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:388-420@parse_ingest_concurrency`) |
+| `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:392-424@parse_ingest_concurrency`) |
 | `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:879@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
 | `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:767-819@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
