@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hkask_lisp::{LispValue, eval_sandboxed, parse};
+use hkask_lisp::{
+    LispValue, MAX_DEPTH, MAX_STEPS, eval_sandboxed, eval_sandboxed_with_budget, parse,
+};
 
 /// The agent loader refuses any SKILL.md over 100 KB: `MAX_SKILL_FILE_SIZE`
 /// in `crates/agent_skills/agent_skills.rs` rejects the file at index time
@@ -52,11 +54,33 @@ fn main() -> ExitCode {
             usage();
             return ExitCode::from(2);
         };
+        let max_steps = match args.next() {
+            Some(value) => match parse_budget_arg(value, "MAX_STEPS", MAX_STEPS) {
+                Ok(value) => value,
+                Err(message) => {
+                    eprintln!("{message}");
+                    usage();
+                    return ExitCode::from(2);
+                }
+            },
+            None => 100_000,
+        };
+        let max_depth = match args.next() {
+            Some(value) => match parse_budget_arg(value, "MAX_DEPTH", MAX_DEPTH) {
+                Ok(value) => value,
+                Err(message) => {
+                    eprintln!("{message}");
+                    usage();
+                    return ExitCode::from(2);
+                }
+            },
+            None => 1024,
+        };
         if args.next().is_some() {
             usage();
             return ExitCode::from(2);
         }
-        return eval_main(&PathBuf::from(form_file), &env_json);
+        return eval_main(&PathBuf::from(form_file), &env_json, max_steps, max_depth);
     }
 
     let Some(templates_dir) = args.next() else {
@@ -105,12 +129,28 @@ fn main() -> ExitCode {
 
 fn usage() {
     eprintln!("usage: check-skill-lisp-forms SKILLS_DIR TEMPLATES_DIR");
-    eprintln!("       check-skill-lisp-forms --eval FORM_FILE ENV_JSON");
+    eprintln!("       check-skill-lisp-forms --eval FORM_FILE ENV_JSON [MAX_STEPS [MAX_DEPTH]]");
 }
 
-/// The `--eval FORM_FILE ENV_JSON` outcome. `EnvParse` is the malformed-env
-/// class the CLI prints as `ENV_PARSE_ERROR`; `Failed` carries the engine's
-/// message for form-read, parse and runtime errors.
+/// Parse an optional `--eval` budget argument. The defaults match
+/// `eval_sandboxed`; the ceilings match the engine's public limits.
+fn parse_budget_arg(value: std::ffi::OsString, name: &str, ceiling: u64) -> Result<u64, String> {
+    let text = value
+        .into_string()
+        .map_err(|_| format!("{name} must be valid UTF-8"))?;
+    let parsed = text
+        .parse::<u64>()
+        .map_err(|_| format!("{name} must be a positive integer, got {text:?}"))?;
+    if parsed == 0 || parsed > ceiling {
+        return Err(format!("{name} must be in 1..={ceiling}, got {parsed}"));
+    }
+    Ok(parsed)
+}
+
+/// The `--eval FORM_FILE ENV_JSON [MAX_STEPS [MAX_DEPTH]]` outcome.
+/// `EnvParse` is the malformed-env class the CLI prints as
+/// `ENV_PARSE_ERROR`; `Failed` carries the engine's message for form-read,
+/// parse, budget and runtime errors.
 #[derive(Debug, PartialEq)]
 enum EvalOutcome {
     Ok(serde_json::Value),
@@ -118,8 +158,8 @@ enum EvalOutcome {
     Failed(String),
 }
 
-fn eval_main(form_path: &Path, env_json: &OsStr) -> ExitCode {
-    match eval_form_file(form_path, env_json) {
+fn eval_main(form_path: &Path, env_json: &OsStr, max_steps: u64, max_depth: u64) -> ExitCode {
+    match eval_form_file_with_budget(form_path, env_json, max_steps, max_depth) {
         EvalOutcome::Ok(value) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -135,13 +175,24 @@ fn eval_main(form_path: &Path, env_json: &OsStr) -> ExitCode {
     }
 }
 
+/// Default-budget entry used by the unit tests. `--eval` callers that need
+/// the skill-gate budget use `eval_form_file_with_budget` directly.
+#[cfg(test)]
+fn eval_form_file(form_path: &Path, env_json: &OsStr) -> EvalOutcome {
+    eval_form_file_with_budget(form_path, env_json, 100_000, 1024)
+}
+
 /// Read the form file, parse ENV_JSON as a JSON object and evaluate the form
-/// through `eval_sandboxed` — the same path and budget the corpus scan's
-/// gate tests evaluate authored forms with. A non-object env is rejected up
+/// through `eval_sandboxed_with_budget`. A non-object env is rejected up
 /// front: the engine would bind nothing and surface the gap as unbound
 /// symbols, the way the `lisp_eval` tool refuses a non-object document
 /// before evaluation.
-fn eval_form_file(form_path: &Path, env_json: &OsStr) -> EvalOutcome {
+fn eval_form_file_with_budget(
+    form_path: &Path,
+    env_json: &OsStr,
+    max_steps: u64,
+    max_depth: u64,
+) -> EvalOutcome {
     let form = match fs::read_to_string(form_path) {
         Ok(form) => form,
         Err(error) => {
@@ -161,7 +212,7 @@ fn eval_form_file(form_path: &Path, env_json: &OsStr) -> EvalOutcome {
     if !env.is_object() {
         return EvalOutcome::EnvParse(format!("ENV_JSON must be a JSON object, got: {env}"));
     }
-    match eval_sandboxed(form.trim(), &env) {
+    match eval_sandboxed_with_budget(form.trim(), &env, max_steps, max_depth) {
         Ok(value) => EvalOutcome::Ok(value),
         Err(error) => EvalOutcome::Failed(error.to_string()),
     }

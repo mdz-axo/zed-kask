@@ -547,6 +547,61 @@ fn eval_form_file_carries_engine_errors_for_parse_and_runtime_failures() {
 }
 
 #[test]
+fn eval_form_file_with_budget_applies_the_requested_step_ceiling() {
+    let form = temp_form(
+        "budget",
+        r#"(begin
+  (define dbl (lambda (xs) (append xs xs)))
+  (define x1 (dbl (quote (1))))
+  (define x2 (dbl x1))
+  (define x3 (dbl x2))
+  (define x4 (dbl x3))
+  (define x5 (dbl x4))
+  (define x6 (dbl x5))
+  (define x7 (dbl x6))
+  (define x8 (dbl x7))
+  (define x9 (dbl x8))
+  (define x10 (dbl x9))
+  (define x11 (dbl x10))
+  (define x12 (dbl x11))
+  (define x13 (dbl x12))
+  (define x14 (dbl x13))
+  (define x15 (dbl x14))
+  (define x16 (dbl x15))
+  (length x16))"#,
+    );
+    assert!(
+        matches!(
+            eval_form_file(&form, OsStr::new("{}")),
+            EvalOutcome::Failed(message) if message.contains("max_steps (100000)")
+        ),
+        "the default ceiling must refuse the fixture"
+    );
+    assert_eq!(
+        eval_form_file_with_budget(&form, OsStr::new("{}"), 2_000_000, 1024),
+        EvalOutcome::Ok(json!(65536)),
+        "the requested ceiling must be applied"
+    );
+}
+
+#[test]
+fn eval_budget_args_reject_zero_and_values_above_the_engine_ceiling() {
+    assert!(parse_budget_arg(std::ffi::OsString::from("0"), "MAX_STEPS", MAX_STEPS).is_err());
+    assert!(
+        parse_budget_arg(
+            std::ffi::OsString::from((MAX_STEPS + 1).to_string()),
+            "MAX_STEPS",
+            MAX_STEPS
+        )
+        .is_err()
+    );
+    assert_eq!(
+        parse_budget_arg(std::ffi::OsString::from("2000000"), "MAX_STEPS", MAX_STEPS),
+        Ok(2_000_000)
+    );
+}
+
+#[test]
 fn eval_form_file_names_a_missing_form_file() {
     let missing = std::env::temp_dir().join("check-skill-lisp-forms-eval-missing.lisp");
     match eval_form_file(&missing, OsStr::new("{}")) {

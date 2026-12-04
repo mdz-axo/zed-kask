@@ -49,7 +49,7 @@ Classifies a prompt against a 7-type taxonomy (Liu et al., *Frontiers of Compute
 | 1 Classify & Rewrite | P | decoupled critic in Step 2 (`medium`/`high`); generator Lens-0 check at `low` (`skipped`) |
 | 1.5 Anchor (`onto_anchor` + `zk-ref-open`) | D+P | `onto_anchor` (D) + `curator_federated_search` filtered to `zk-ref-open` (D retrieval, P binding); skipped at `low` or `rewrite_only` |
 | 2.5 DAG validation (`unfold_plan`) | D | `unfold_plan` validates acyclicity, unique IDs, and ≤7 cap (skipped when `unfolded_plan` is empty) |
-| 2 Verify (`spawn_agent` critic + `PE-State`) | P + D | critic ratings/findings are P; `PE-State` (`lisp_eval`) validates attempt budget, transition rules, digest match, and pass eligibility (D) |
+| 2 Verify (`spawn_agent` critic + `PE-State`) | P + D | critic ratings/findings are P; `PE-State` (file-backed `check-skill-lisp-forms --eval`) validates attempt budget, transition rules, digest match, and pass eligibility (D) |
 | 3 Direct Delivery & optional `write_file` | D | `PE-State` SHA-256 digest binding + `write_file` receipt |
 
 ## Instructions
@@ -73,7 +73,7 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
 ### Step 2 — Verify (`medium`/`high` only, decoupled `spawn_agent` critic + `PE-State`)
 
 1. **Save revision & hash:** write `enhanced_prompt` to `{run_dir}/revisions/rev-0.txt` (under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`) and compute its 64-char lowercase SHA-256 digest with `sha256sum`. Initialize `{run_dir}/review-state.json` with `prompt_revisions: [<digest>]` and `critique_runs: []`.
-2. **Pre-dispatch `admit` (`PE-State`, 1 `lisp_eval` call — no `jq`):** evaluate the `PE-State` form below with `max_steps: 2000000` and `action: "admit"` + `request: {attempt_id, kind, level, reviewed_revision, reviewed_prompt_digest}`. Require `input_valid: true` AND `admit: true`. Then append the pending record (`status: "pending"`) to `review-state.json` before dispatch.
+2. **Pre-dispatch `admit` (`PE-State`, 1 file-backed repo-engine eval — no `jq`):** extract the `PE-State` form verbatim from this file to `{run_dir}/pe-state.lisp` using the command below, then evaluate it with `MAX_STEPS=2000000`, `MAX_DEPTH=1024`, `action: "admit"` + `request: {attempt_id, kind, level, reviewed_revision, reviewed_prompt_digest}`. Require `input_valid: true` AND `admit: true`. Then append the pending record (`status: "pending"`) to `review-state.json` before dispatch.
 3. **Dispatch decoupled critic (`spawn_agent`):** send the critic `enhanced_prompt`, `original_prompt`, `prompt_type`, `acceptance_criteria`, and the admitted `round` (using `kask/registry/templates/prompt-enhance/enhance-verify.j2` or its rubric inline). Copyable `prompt-enhance/enhance-verify` context (every required field):
    ```json
    {"enhanced_prompt": "<rewritten prompt>", "original_prompt": "<original prompt>", "prompt_type": "coding", "effort_tier": "medium", "acceptance_criteria": [], "checkability_map": [], "attempt_id": 1, "reviewed_revision": 0, "round": 1}
@@ -82,11 +82,18 @@ Do **not** burn `render_template` round-trips for `low` or `medium`/`rewrite_onl
    - **Verdict rule:** `pass` = zero `Gap` ratings AND zero `Prohibition` findings (`Partial` ratings with `Guardrail`/`Guideline` notes still **`pass`** and surface verbatim in the Change Log). `rewrite_needed` = one or more `Gap` ratings or `Prohibition` findings.
    - On transport failure or malformed critic output, mark that attempt `status: "failed"` in `review-state.json` (consumes budget; never deleted).
 4. **Correction (1 maximum, ONLY on `Prohibition` or `Gap`):** if Attempt 1 returns `rewrite_needed` or `fail` with named `Prohibition`/`Gap` findings, rewrite once into `revisions/rev-1.txt`, hash it, append to `prompt_revisions[1]`, run `PE-State` `action: "admit"` for `kind: "correction"` on revision 1, and dispatch Critic #2. Do not loop on stylistic/Guardrail suggestions.
-5. **Final `settle` (`PE-State`, 1 `lisp_eval` call):** update `review-state.json` with the settled critic outcome and run `PE-State` with `action: "settle"` and `request: {}`. Use the returned `delivery_verdict`, `selected_attempt_id`, and `verification_gap` verbatim at delivery—never upgrade a `fail`/`rewrite_needed` or reuse revision 0's `pass` for revision 1.
+5. **Final `settle` (`PE-State`, 1 file-backed repo-engine eval):** update `review-state.json` with the settled critic outcome and run the same extracted `PE-State` file with `MAX_STEPS=2000000`, `MAX_DEPTH=1024`, `action: "settle"` and `request: {}`. Use the returned `delivery_verdict`, `selected_attempt_id`, and `verification_gap` verbatim at delivery—never upgrade a `fail`/`rewrite_needed` or reuse revision 0's `pass` for revision 1.
 
-*(Streamlined `PE-State` gate — explicit `action: "admit"|"settle"` eliminates `raw-shape.jq`; pass `max_steps: 2000000`.)*
+*(Streamlined `PE-State` gate — explicit `action: "admit"|"settle"` eliminates `raw-shape.jq`; the file-backed eval receives `2000000 1024` as its budget arguments.)*
 
-**Never hand-transcribe the gate form below.** Copy it byte-for-byte from this file, or verify a saved copy with `cargo run -q -p hkask-lisp --bin check-skill-lisp-forms -- --eval <form-file> '<env-json>'` (the repo's engine; the form passes its own receipts). Hand-transcription of ~6.5 KB of parens is the recorded failure mode (`bdba3ef0`): one dropped paren surfaces as `parse error: unexpected ')'`, an off-by-one as `arity error: define expects (name value)` — both pointing at an innocent line. If the form fails to parse, re-extract it from this file and retry once; if it still fails, report the raw error and mark verification as `not run` — do not debug the form by editing it in place.
+**Never hand-transcribe or paste the gate form into `lisp_eval`.** Execute the exact bytes from this file. Extract the first `lisp` fence after the Step 2 heading to `{run_dir}/pe-state.lisp`, then invoke the repo engine with the env JSON and the gate budget (`{skill_dir}` is the directory containing this `SKILL.md`):
+
+```bash
+awk '/^### Step 2 — Verify/{in_step=1} in_step && /^```lisp$/{capture=1; next} capture && /^```$/{exit} capture {print}' {skill_dir}/SKILL.md > {run_dir}/pe-state.lisp
+cargo run -q -p hkask-lisp --bin check-skill-lisp-forms -- --eval {run_dir}/pe-state.lisp '<env-json>' 2000000 1024
+```
+
+The optional final arguments are `MAX_STEPS MAX_DEPTH` (defaults 100000/1024); the explicit `2000000 1024` preserves the gate's multi-attempt budget. The CLI reads the file directly, so model transcription cannot alter the form. Hand-transcription of ~6.5 KB of parens is the recorded failure mode (`bdba3ef0`, and the 2026-12-04 `pe-ok` extra-`)'` incident): one dropped paren surfaces as `parse error: unexpected ')'`, an off-by-one as `arity error: define expects (name value)` — both pointing at an innocent line. If extraction or evaluation fails, report the raw error and mark verification as `not run`; do not debug the form by editing it in place. The `lisp-receipts` block below remains the regression oracle.
 
 ```lisp
 (begin

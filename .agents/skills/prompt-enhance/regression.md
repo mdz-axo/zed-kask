@@ -28,12 +28,14 @@ Extracted from `.agents/skills/prompt-enhance/SKILL.md` so test scenarios and hi
    - An explicit user amendment starts a new invocation with a fresh `critique_runs: []`, a fresh one-digest `prompt_revisions`, and the prior rewrite as baseline; any admitted-but-undispatched attempt is voided with zero attempts consumed.
 5. **Interruption delivery guarantee (operator ruling 2026-10-30):**
    - Any interruption during verify makes the next turn's first action the delivery of the last rewrite with the verify state honestly labeled.
-6. **`PE-State` deterministic gate (`check-skill-lisp-forms.sh`):**
+6. **`PE-State` deterministic gate (`check-skill-lisp-forms --eval`):**
    - Verified via the inline `lisp-receipts` block beside `PE-State` in `.agents/skills/prompt-enhance/SKILL.md`: low skipped, initial admit, pending blocks concurrent dispatch, pass with all Solid, pass with Partial + Guardrail, pass rejected on Prohibition or Gap, correction admit on revision 1, stale revision 0 pass rejected for revision 1, failed retry, 3-attempt cap, high-tier escalation (`>=80% Solid`) and reprobe (`<40% Solid`, exclusive at 40%).
+   - Execute the gate from an `awk`-extracted file, never from a model-pasted `lisp_eval` string. The CLI's optional `MAX_STEPS MAX_DEPTH` arguments carry the required `2000000 1024` budget; a regression fixture proves the default 100,000-step ceiling fails where the explicit budget succeeds.
 
 ## Historical Rulings
 
 - **2026-10-19 (Lockout run):** Keep all working artifacts under `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/`; never write scratch files to `.agents/skills/prompt-enhance/`. Pass `context_path` (absolute path) whenever a `render_template` context exceeds ~2 KB. Stop after 3 consecutive identical tool failures and deliver the last rewrite with the blocker labeled.
-- **2026-10-23 (`max_steps`):** Pass `max_steps: 2000000` on `PE-State` `lisp_eval` calls so valid multi-attempt ledgers never trip the 100,000 default.
+- **2026-10-23 (`max_steps`):** `PE-State` requires a 2,000,000-step ceiling so valid multi-attempt ledgers never trip the 100,000 default. Since 2026-12-04 this is passed to the file-backed `check-skill-lisp-forms --eval` as `MAX_STEPS`, not by pasting the form into `lisp_eval`.
 - **2026-10-30 (Delivery guarantee & digest binding):** Every terminal state delivers an enhanced prompt (with verify state honestly labeled). `PE-State` binds 64-char SHA-256 digests of `revisions/rev-<n>.txt` rather than full prompt texts.
 - **2026-11-29 (Efficiency audit):** Retired `raw-shape.jq` (replaced `null` sentinels with explicit `action: "admit" | "settle"`), retired `enhance-output-render.j2` (direct final Markdown delivery), dropped `proxy_eval_set`, collapsed classify+rewrite for `low` and `medium`/`rewrite_only`, and gated Attempt 2 corrections on `Prohibition`/`Gap` findings only.
+- **2026-12-04 (Transcription root cause):** A live `PE-State` `parse error: unexpected ')'` was root-caused to one extra `)` in the model-emitted `pe-ok` definition; the verbatim extracted file passed both `hkask_lisp` and the real `lisp_eval` tool path. `PE-State` now executes from an `awk`-extracted file via `check-skill-lisp-forms --eval` with explicit budget arguments. Never paste the gate into `lisp_eval`.
