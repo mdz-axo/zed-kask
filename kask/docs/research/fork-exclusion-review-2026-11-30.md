@@ -1,9 +1,10 @@
 ---
 title: "Fork-Principles Review and Zed-Side Exclusion Proposals"
 audience: [operators, architects, agents]
-last_updated: 2026-11-30
-version: "0.42.0"
-status: "Record"
+last_updated: 2026-12-04
+version: "0.42.1"
+status: "Active"
+record_kind: "Decision register"
 domain: "Cross-cutting"
 mds_categories: [composition, trust, lifecycle]
 ---

@@ -1,9 +1,10 @@
 ---
 title: "patterns skill — design proposal (2026-12-01)"
 audience: [developers, operators]
-last_updated: 2026-12-03
-version: "1.1.0"
-status: "Accepted 2026-12-01 — built"
+last_updated: 2026-12-04
+version: "1.1.1"
+status: "Active"
+build_status: "Accepted 2026-12-01 — built"
 domain: "Composition"
 mds_categories: [composition, lifecycle, trust]
 ---

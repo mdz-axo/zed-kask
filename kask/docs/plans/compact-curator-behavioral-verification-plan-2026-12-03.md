@@ -1,9 +1,10 @@
 ---
 title: "Compact Curator Behavioral Verification Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-03
-version: "0.7.0"
-status: "Verified — target met (6/6 deterministic + decoupled critic)"
+last_updated: 2026-12-04
+version: "0.7.1"
+status: "Active"
+verification_status: "Verified — target met (6/6 deterministic + decoupled critic)"
 domain: "Curator / local-model harness"
 mds_categories: [domain, composition, trust, lifecycle]
 ---

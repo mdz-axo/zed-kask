@@ -18,13 +18,16 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-03):** 78 tracked Markdown documents plus one live YAML inventory, 79 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+**Corpus size (measured 2026-12-04):** 78 tracked Markdown documents plus one live YAML inventory, 79 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
 `research/refactor-audit-2026-12-02.md` and the patterns routing benchmark into
 `research/pattern-dynamics-skill-design-2026-12-01.md`; both standalone files
 were removed. The compact Curator behavioral verification plan was added
 2026-12-03 (`plans/compact-curator-behavioral-verification-plan-2026-12-03.md`,
-operator-retained `Proposed`), bringing the tree to 79. Cap and target were
-lowered by operator ruling 2026-12-01.
+operator-retained `Proposed`), bringing the tree to 79. The 2026-12-04 pass
+removed the implemented elicit-rubric proposal/addendum records and the stale
+unapproved egress-taint draft, and folded the refactor-architecture follow-up
+into `research/refactor-audit-2026-12-02.md`; the tree remains 79. Cap and target
+were lowered by operator ruling 2026-12-01.
 `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
@@ -106,7 +109,7 @@ lowered by operator ruling 2026-12-01.
 | [`research/logic-skill-benchmark.md`](research/logic-skill-benchmark.md) | `logic` skill routing and gate benchmark (n=16, locked key, two same-family routers); routing mechanics and gate behavior, not end-to-end quality. |
 | [`research/pattern-dynamics-skill-design-2026-12-01.md`](research/pattern-dynamics-skill-design-2026-12-01.md) | `patterns` skill design and 2026-12-01 operator rulings: eight-pattern v1 set, envelope-only PD-1..PD-4 gates, measurement tiers, derived-rung ontology promotions. |
 | [`research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03`](research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03) | `patterns` skill routing benchmark (folded into the design doc 2026-12-03): n=12, 12/12 blind agreement incl. the SOC/tuned-criticality tripwire; gate receipts via `check-skill-lisp-forms.sh`. |
-| [`research/refactor-architecture-2026-12-03.md`](research/refactor-architecture-2026-12-03.md) | Refactor-architecture follow-up over the kask core crates: C1–C4 executed (commit `da42344`), per-crate anchor inventory, validation evidence, and the C5/C6 + tool-surface next-steps queue. |
+| [`research/refactor-audit-2026-12-02.md#appendix-refactor-architecture-follow-up-2026-12-03`](research/refactor-audit-2026-12-02.md#appendix-refactor-architecture-follow-up-2026-12-03) | Refactor-architecture follow-up (folded into the audit): C1–C4 executed (commit `da42344`), per-crate anchor inventory, validation evidence, and the C5/C6 + tool-surface next-steps queue. |
 | [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | Dunning lens — metacognitive expertise asymmetry as one failure operator; LOG-1-labeled abductive synthesis, a lens for hypothesis generation, not settled fact. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal and TBox-consistency reference models backing `hkask-bridge-ontology` TBox audit and `hkask-memory` temporal-conflict detection; operator-owned own-words stand-ins for publisher-rights works in `zk-ref-open`. |
 | [`research/wallet-cashu-lightning-design.md`](research/wallet-cashu-lightning-design.md) | Cashu e-cash + Lightning NWC wallet design authority, key custody, and mandatory GPUI spend-approval threat model (D110). |
@@ -118,7 +121,7 @@ lowered by operator ruling 2026-12-01.
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-01 after the tree-sitter removal and the `prompt-enhance-regression.md` move; the two new 2026-11-30 research notes gained frontmatter and INDEX-adjacent portal rows).
 - [x] Diagram metadata has unique-ID/location registry parity (76 records, registry dates re-synced to the 2026-12-01 re-verification).
 - [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 @sym mismatches`, `0 line-drift warnings`, 2026-12-01).
-- [x] Document count is 79 in the tracked tree (measured 2026-12-03: 78 Markdown + 1 live `principle-constraints.yaml`; the 2026-12-03 consolidation folded the four-component refactor record into `research/refactor-audit-2026-12-02.md` and the patterns benchmark into `research/pattern-dynamics-skill-design-2026-12-01.md`, and the compact Curator behavioral verification plan was added), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Document count is 79 in the tracked tree (measured 2026-12-04: 78 Markdown + 1 live `principle-constraints.yaml`; the 2026-12-04 pass removed the implemented elicit-rubric proposal/addendum records and the stale unapproved egress-taint draft, and folded the refactor-architecture follow-up into `research/refactor-audit-2026-12-02.md`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 
