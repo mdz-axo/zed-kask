@@ -16,8 +16,8 @@ use settings_content::{
     KaskMemorySettingsContent, KaskModelsSettingsContent, KaskNostrBlossomSettingsContent,
     KaskNostrGitSettingsContent, KaskNostrRelaySettingsContent, KaskNostrSettingsContent,
     KaskPrivateInferenceSettingsContent, KaskResearchSettingsContent, KaskScenariosSettingsContent,
-    KaskSettingsContent, KaskWalletSettingsContent, NostrGitBackingHostContent,
-    NostrGitVisibilityContent,
+    KaskSecuritySettingsContent, KaskSettingsContent, KaskWalletSettingsContent,
+    NostrGitBackingHostContent, NostrGitVisibilityContent,
 };
 
 use collections::HashMap;
@@ -93,6 +93,22 @@ pub struct KaskSettings {
 
     /// Cashu + Lightning wallet policy (D110). Public policy only: zero secrets.
     pub wallet: KaskWalletSettings,
+
+    /// Security mediation policy (S1 information-flow observe mode).
+    pub security: KaskSecuritySettings,
+}
+
+/// Security mediation policy: S1 information-flow observe mode.
+///
+/// `Default` is the single source of truth — `ifc_enabled` is `false`, so a
+/// settings file with no `kask.security` section is observationally
+/// unchanged.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct KaskSecuritySettings {
+    /// Attach trust labels at ingress, track turn-scoped taint, and emit
+    /// observe-only would-be decisions at sensitive sinks. Nothing is
+    /// blocked in this phase. Default false.
+    pub ifc_enabled: bool,
 }
 
 /// Kask-wide general configuration: global inference concurrency + batching.
@@ -1353,6 +1369,15 @@ impl From<KaskModelsSettingsContent> for KaskModelsSettings {
     }
 }
 
+impl From<KaskSecuritySettingsContent> for KaskSecuritySettings {
+    fn from(c: KaskSecuritySettingsContent) -> Self {
+        let default = Self::default();
+        Self {
+            ifc_enabled: c.ifc_enabled.unwrap_or(default.ifc_enabled),
+        }
+    }
+}
+
 impl From<KaskSettingsContent> for KaskSettings {
     fn from(c: KaskSettingsContent) -> Self {
         Self {
@@ -1371,6 +1396,7 @@ impl From<KaskSettingsContent> for KaskSettings {
             private_inference: c.private_inference.map(Into::into).unwrap_or_default(),
             nostr: c.nostr.map(Into::into).unwrap_or_default(),
             wallet: c.wallet.map(Into::into).unwrap_or_default(),
+            security: c.security.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -1378,6 +1404,32 @@ impl From<KaskSettingsContent> for KaskSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_ifc_defaults_off_and_round_trips_the_setting() {
+        assert!(!KaskSecuritySettings::default().ifc_enabled);
+        assert!(
+            !KaskSettings::from(KaskSettingsContent::default())
+                .security
+                .ifc_enabled
+        );
+
+        let enabled = KaskSettings::from(KaskSettingsContent {
+            security: Some(KaskSecuritySettingsContent {
+                ifc_enabled: Some(true),
+            }),
+            ..Default::default()
+        });
+        assert!(enabled.security.ifc_enabled);
+
+        let explicitly_off = KaskSettings::from(KaskSettingsContent {
+            security: Some(KaskSecuritySettingsContent {
+                ifc_enabled: Some(false),
+            }),
+            ..Default::default()
+        });
+        assert!(!explicitly_off.security.ifc_enabled);
+    }
 
     #[test]
     fn auto_zap_settings_clamp_to_the_shared_hard_ceilings() {

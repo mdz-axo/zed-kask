@@ -3888,6 +3888,16 @@ impl Thread {
         self.flush_pending_message(cx);
         self.cancel(cx).detach();
 
+        // S1 Phase 1: begin turn-scoped IFC state. Flag-off (the default)
+        // clears any stale context and leaves every IFC method inert.
+        let ifc_enabled = ifc_enabled_from_settings(cx);
+        self.kask.ifc_begin_turn(ifc_enabled);
+        hkask_types::ifc::set_ifc_enabled(ifc_enabled);
+        let ifc_caller = native_thread_calling_actor(self.id());
+        if !ifc_enabled {
+            hkask_types::ifc::clear_call_context(&ifc_caller);
+        }
+
         let (events_tx, events_rx) = mpsc::unbounded::<Result<ThreadEvent>>();
         let event_stream = ThreadEventStream::new(events_tx);
         self.pending_message_owner = Rc::downgrade(&event_stream.lisp_completions);
@@ -4451,8 +4461,22 @@ impl Thread {
                         });
                     }
                     if !injected.is_empty() {
+                        // S1 Phase 1: memory-recall passages are
+                        // `untrusted_external`; splicing them into the
+                        // request is the inspection event. The absence
+                        // placeholder is not a passage.
+                        let has_memory_passage = injected.iter().any(|msg| {
+                            !msg.string_contents()
+                                .starts_with("No relevant memory found for this query.")
+                        });
                         let insert_at = usize::from(!request.messages.is_empty());
                         request.messages.splice(insert_at..insert_at, injected);
+                        if has_memory_passage {
+                            let thread_id = thread_id_for_turn.clone();
+                            this.update(cx, |this, _| {
+                                this.kask.ifc_taint_memory_recall(thread_id);
+                            })?;
+                        }
                         log::debug!("Injected {} context messages", request.messages.len() - 1);
                     }
                 }
@@ -5955,6 +5979,7 @@ impl Thread {
 
                 let tool = tool.clone();
                 log::debug!("Running streaming tool {}", tool_use.name);
+                self.attach_ifc_ingress(&tool_use, &tool);
                 return Some(self.run_tool(
                     tool,
                     tool_input,
@@ -6139,6 +6164,7 @@ impl Thread {
             tool_use.name
         );
         let tool_input = ToolInput::ready(input.clone());
+        self.attach_ifc_ingress(&tool_use, &tool);
         Some(self.run_tool(
             tool,
             tool_input,
@@ -6151,6 +6177,31 @@ impl Thread {
             input,
             retry_warning,
         ))
+    }
+
+    /// S1 Phase 1: attach a trust label to the tool result at ingress. The
+    /// label is derived from the tool's trusted implementation identity (MCP
+    /// vs built-in) and name — never from the result text.
+    fn attach_ifc_ingress(
+        &mut self,
+        tool_use: &LanguageModelToolUse,
+        tool: &Arc<dyn AnyAgentTool>,
+    ) {
+        if !self.kask.ifc_enabled() {
+            return;
+        }
+        let origin = match tool.delegation_identity() {
+            crate::DelegatedToolIdentity::Builtin(_) => hkask_types::ifc::ToolOrigin::Builtin,
+            crate::DelegatedToolIdentity::Mcp { server, tool } => {
+                hkask_types::ifc::ToolOrigin::Mcp { server, tool }
+            }
+        };
+        let mark = hkask_types::ifc::ingress_for_tool(
+            &origin,
+            tool_use.name.as_ref(),
+            &self.id.to_string(),
+        );
+        self.kask.ifc_attach_tool_result(tool_use.id.clone(), mark);
     }
 
     fn run_tool(
@@ -6206,6 +6257,13 @@ impl Thread {
 
         let fs = self.project.read(cx).fs().clone();
         let tool_call_id = scoped_tool_call_id(owning_message_ix, &tool_use_id);
+        // S1 Phase 1: MCP tools are observed at `McpRuntime::invoke`, which
+        // has the server/tool identity; observing them here too would
+        // double-count the same call in the Phase 3 review log.
+        let is_builtin_tool = matches!(
+            tool.delegation_identity(),
+            crate::DelegatedToolIdentity::Builtin(_)
+        );
         let mut tool_event_stream = ToolCallEventStream::new(
             tool_use_id.clone(),
             tool_call_id,
@@ -6218,6 +6276,37 @@ impl Thread {
             hkask_types::InferenceProvenance::from_private_flag(self.kask.is_private_inference()),
         );
         tool_event_stream.calling_session_id = Some(self.id().to_string());
+
+        // S1 Phase 1: publish this turn's IFC context for the MCP runtime
+        // boundary, hand it to the permission layer via the event stream,
+        // and emit an observe record when a sensitive sink is reached from
+        // a tainted context. The call is always allowed.
+        let ifc_context = self
+            .kask
+            .ifc_call_context(self.id().to_string(), self.prompt_id.to_string());
+        let ifc_caller = native_thread_calling_actor(self.id());
+        if ifc_context.enabled {
+            hkask_types::ifc::publish_call_context(&ifc_caller, ifc_context.clone());
+        } else {
+            hkask_types::ifc::clear_call_context(&ifc_caller);
+        }
+        tool_event_stream.set_ifc_context(ifc_context.enabled.then_some(ifc_context.clone()));
+        if is_builtin_tool
+            && let Some(sink) =
+                hkask_types::ifc::SensitiveSink::classify_tool_name(tool_name.as_ref())
+            && let Some(record) = hkask_types::ifc::IfcObserveRecord::for_decision(
+                hkask_types::ifc::IfcEnforcementPoint::ThreadDispatch,
+                self.id().to_string(),
+                self.prompt_id.to_string(),
+                tool_name.to_string(),
+                sink,
+                ifc_context.taint.context_label(),
+                ifc_context.taint.sources().to_vec(),
+            )
+        {
+            hkask_types::ifc::record_observe(record);
+        }
+
         let elicitation_reservation =
             crate::kask_thread_state::is_unconditionally_interactive_tool(tool_name.as_ref()).then(
                 || {
@@ -6489,6 +6578,7 @@ impl Thread {
 
         log::debug!("Running tool {}. Received invalid JSON", tool_use.name);
         let tool_input = ToolInput::invalid_json(error_message);
+        self.attach_ifc_ingress(&tool_use, &tool);
         Some(self.run_tool(
             tool,
             tool_input,
@@ -7247,6 +7337,8 @@ impl Thread {
         let mut messages =
             self.build_request_messages_until(available_tools, self.messages.len(), cx);
 
+        // S1 Phase 1: pending tool results become model-visible here.
+        self.ifc_inspect_pending();
         if let Some(message) = self.pending_message.as_ref() {
             messages.extend(message.to_request());
         }
@@ -7267,6 +7359,10 @@ impl Thread {
     ) -> Vec<LanguageModelRequestMessage> {
         let end_ix = end_ix.min(self.messages.len());
         log::trace!("Building request messages from {} thread messages", end_ix);
+
+        // S1 Phase 1: tool results in the request history become
+        // model-visible here — this is the inspection event that taints.
+        self.ifc_inspect_history(end_ix);
 
         let system_prompt = self.render_system_prompt(available_tools, cx);
         let mut messages = vec![LanguageModelRequestMessage {
@@ -7483,6 +7579,48 @@ impl Thread {
         end_ix: usize,
     ) {
         extend_request_history_until(&self.messages, request_messages, end_ix);
+    }
+
+    /// S1 Phase 1: inspect every tool result in `messages[..end_ix]` into the
+    /// turn. Labels were attached at ingress; this is the read that taints.
+    fn ifc_inspect_history(&mut self, end_ix: usize) {
+        if !self.kask.ifc_enabled() {
+            return;
+        }
+        let end_ix = end_ix.min(self.messages.len());
+        let ids: Vec<LanguageModelToolUseId> = self.messages[..end_ix]
+            .iter()
+            .filter_map(|message| match message.as_ref() {
+                Message::Agent(agent) => Some(
+                    agent
+                        .tool_results
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<LanguageModelToolUseId>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for id in ids {
+            self.kask.ifc_inspect_tool_result(&id);
+        }
+    }
+
+    /// S1 Phase 1: the pending message's tool results are appended to the
+    /// request by `build_request_messages`; inspect them there.
+    fn ifc_inspect_pending(&mut self) {
+        if !self.kask.ifc_enabled() {
+            return;
+        }
+        let ids: Vec<LanguageModelToolUseId> = self
+            .pending_message
+            .as_ref()
+            .map(|message| message.tool_results.keys().cloned().collect())
+            .unwrap_or_default();
+        for id in ids {
+            self.kask.ifc_inspect_tool_result(&id);
+        }
     }
 
     fn build_compaction_telemetry(
@@ -9249,6 +9387,10 @@ pub struct ToolCallEventStream {
     /// model-supplied tool arguments — the mark rides the MCP call envelope's
     /// parent-set `_meta` (M5), so a tool call can never claim it.
     calling_provenance: hkask_types::InferenceProvenance,
+    /// S1 Phase 1: the turn's IFC context captured at dispatch, so the
+    /// permission layer can emit observe records without reading the leased
+    /// Thread (same capture discipline as `calling_actor` / D68).
+    ifc_context: Option<hkask_types::ifc::IfcCallContext>,
     elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier,
     pending_elicitation_reservation: std::sync::Arc<
         std::sync::Mutex<Option<crate::kask_thread_state::PendingElicitationReservation>>,
@@ -9346,6 +9488,23 @@ pub(crate) fn rehydrate_spillover_vault_from_db_messages(
 /// arguments, so a model cannot spoof it.
 fn native_thread_calling_actor(session_id: &acp_v2::SessionId) -> hkask_types::WebID {
     hkask_types::WebID::for_agent_name(&format!("native-thread:{session_id}"))
+}
+
+/// S1 Phase 1: read `kask.security.ifc_enabled` from merged settings.
+/// Missing settings (tests, upstream embedders) read as false — the
+/// flag-off path.
+fn ifc_enabled_from_settings(cx: &App) -> bool {
+    cx.try_global::<settings::SettingsStore>()
+        .and_then(|store| {
+            store
+                .merged_settings()
+                .kask
+                .as_ref()?
+                .security
+                .as_ref()?
+                .ifc_enabled
+        })
+        .unwrap_or(false)
 }
 
 impl ToolCallEventStream {
@@ -9475,10 +9634,21 @@ impl ToolCallEventStream {
             thread,
             calling_actor,
             calling_provenance,
+            ifc_context: None,
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
             pending_elicitation_reservation: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
         }
+    }
+
+    pub(crate) fn set_ifc_context(&mut self, context: Option<hkask_types::ifc::IfcCallContext>) {
+        self.ifc_context = context;
+    }
+
+    /// S1 Phase 1: the IFC context captured at dispatch, for the tool
+    /// permission layer's observe records. `None` when the flag is off.
+    pub fn ifc_context(&self) -> Option<&hkask_types::ifc::IfcCallContext> {
+        self.ifc_context.as_ref()
     }
 
     pub(crate) fn set_spillover_vault(

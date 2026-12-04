@@ -1651,6 +1651,34 @@ impl Default for McpRuntime {
 // `tool_allowlist` on the inference IPC dispatch and the per-server MCP
 // env/credential allowlists.
 
+/// S1 Phase 1: observe a sensitive MCP tool reached from a tainted turn.
+/// The calling thread publishes its context under the `WebID` it passes as
+/// `agent`; panel/non-thread callers have no entry and produce no record.
+/// Observe-only: the call always proceeds.
+fn observe_ifc_mcp_invoke(server: &str, tool: &str, agent: &hkask_types::WebID) {
+    let Some(context) = hkask_types::ifc::call_context(agent) else {
+        return;
+    };
+    if !context.enabled {
+        return;
+    }
+    let bare_tool = tool.rsplit('/').next().unwrap_or(tool);
+    let Some(sink) = hkask_types::ifc::SensitiveSink::classify_tool_name(bare_tool) else {
+        return;
+    };
+    if let Some(record) = hkask_types::ifc::IfcObserveRecord::for_decision(
+        hkask_types::ifc::IfcEnforcementPoint::McpRuntimeInvoke,
+        context.thread_id.clone(),
+        context.turn_id.clone(),
+        format!("{server}/{tool}"),
+        sink,
+        context.taint.context_label(),
+        context.taint.sources().to_vec(),
+    ) {
+        hkask_types::ifc::record_observe(record);
+    }
+}
+
 impl McpRuntime {
     /// Invoke a tool on behalf of `agent` (un-provenanced entry).
     ///
@@ -1701,6 +1729,9 @@ impl McpRuntime {
         agent: hkask_types::WebID,
         call_provenance: Option<hkask_types::InferenceProvenance>,
     ) -> Result<Value, crate::tool_port::ToolPortError> {
+        // S1 Phase 1: observe before dispatch; never blocks.
+        observe_ifc_mcp_invoke(server, tool, &agent);
+
         // Metering + span emit. Skipped when governance is not configured
         // (tests, lightweight embedders).
         if let Some(governance) = &self.governance {
@@ -3223,5 +3254,69 @@ mod stderr_and_teardown_tests {
             start.elapsed() < Duration::from_secs(2),
             "SIGTERM-ignoring child must be escalated to SIGKILL after grace"
         );
+    }
+}
+
+#[cfg(test)]
+mod ifc_observe_tests {
+    use super::*;
+    use hkask_types::ifc::{
+        IfcCallContext, IfcDecision, IfcEnforcementPoint, SensitiveSink, TaintSource, TurnTaint,
+        call_context, clear_call_context, clear_observe_records, observe_records,
+        publish_call_context,
+    };
+
+    #[test]
+    fn mcp_invoke_observes_tainted_sensitive_tool_and_flag_off_is_silent() {
+        let caller = hkask_types::WebID::new();
+        clear_call_context(&caller);
+        clear_observe_records();
+
+        let mut taint = TurnTaint::default();
+        taint.add_source(TaintSource::fetched_document("fetch"));
+        publish_call_context(
+            &caller,
+            IfcCallContext {
+                enabled: true,
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                taint: taint.clone(),
+            },
+        );
+        observe_ifc_mcp_invoke("wallet", "wallet_send_ecash", &caller);
+        let records = observe_records();
+        let record = records
+            .iter()
+            .find(|record| record.tool == "wallet/wallet_send_ecash")
+            .expect("tainted MCP sink must produce an observe record");
+        assert_eq!(
+            record.enforcement_point,
+            IfcEnforcementPoint::McpRuntimeInvoke
+        );
+        assert_eq!(record.sink, SensitiveSink::WalletSpendOrRestore);
+        assert_eq!(record.decision, IfcDecision::WouldRequireApproval);
+        assert_eq!(
+            record.taint_sources,
+            vec![TaintSource::fetched_document("fetch")]
+        );
+        assert_eq!(record.thread_id, "thread-1");
+        assert_eq!(record.turn_id, "turn-1");
+
+        // Flag-off context is inert: no record, and the call still proceeds.
+        clear_observe_records();
+        publish_call_context(
+            &caller,
+            IfcCallContext {
+                enabled: false,
+                thread_id: "thread-1".into(),
+                turn_id: "turn-1".into(),
+                taint,
+            },
+        );
+        observe_ifc_mcp_invoke("wallet", "wallet_send_ecash", &caller);
+        assert!(observe_records().is_empty());
+
+        clear_call_context(&caller);
+        assert!(call_context(&caller).is_none());
     }
 }

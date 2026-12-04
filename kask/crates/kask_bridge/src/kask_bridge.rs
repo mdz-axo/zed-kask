@@ -110,8 +110,8 @@ pub use settings::{
     KaskCuratorSettings, KaskGeneralSettings, KaskMcpSettings, KaskMediaSettings,
     KaskMemorySettings, KaskModelsSettings, KaskNostrBlossomSettings, KaskNostrGitSettings,
     KaskNostrRelaySettings, KaskNostrSettings, KaskPrivateInferenceSettings, KaskResearchSettings,
-    KaskScenariosSettings, KaskSettings, KaskWalletSettings, NostrGitBackingHost,
-    NostrGitVisibility, WalletNetworkContent,
+    KaskScenariosSettings, KaskSecuritySettings, KaskSettings, KaskWalletSettings,
+    NostrGitBackingHost, NostrGitVisibility, WalletNetworkContent,
 };
 
 mod metacognition_bridge;

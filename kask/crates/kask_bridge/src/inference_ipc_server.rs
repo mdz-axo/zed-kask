@@ -63,6 +63,49 @@ pub(crate) struct WorktreeSpawnRequest {
 
 const WORKTREE_QUEUE_CAPACITY: usize = 32;
 
+/// S1 Phase 1: read `kask.security.ifc_enabled` from merged settings.
+/// Missing settings (tests, embedders) read as false — the flag-off path.
+fn ifc_enabled_from_settings(cx: &gpui::App) -> bool {
+    cx.try_global::<settings::SettingsStore>()
+        .and_then(|store| {
+            store
+                .merged_settings()
+                .kask
+                .as_ref()?
+                .security
+                .as_ref()?
+                .ifc_enabled
+        })
+        .unwrap_or(false)
+}
+
+/// S1 Phase 1: observe sensitive tools in a delegated child's grant
+/// intersection. Child-originated requests are outside the operator's
+/// direct authorship, so they carry the `untrusted_external` label at the
+/// delegation boundary; the intersection itself is unchanged and the
+/// child is never blocked here.
+fn observe_ifc_child_tools(tools: &[String]) {
+    if !hkask_types::ifc::ifc_enabled() {
+        return;
+    }
+    for tool in tools {
+        let Some(sink) = hkask_types::ifc::SensitiveSink::classify_tool_name(tool) else {
+            continue;
+        };
+        if let Some(record) = hkask_types::ifc::IfcObserveRecord::for_decision(
+            hkask_types::ifc::IfcEnforcementPoint::InferenceIpcGrant,
+            "delegated-child",
+            "grant-intersection",
+            tool.clone(),
+            sink,
+            hkask_types::TrustLabel::UntrustedExternal,
+            vec![hkask_types::ifc::TaintSource::delegated_child(tool.clone())],
+        ) {
+            hkask_types::ifc::record_observe(record);
+        }
+    }
+}
+
 impl WorktreeSpawnRequest {
     /// Recheck revocation and cancellation at the actual admission boundary.
     async fn execute<F, Fut>(self, spawn: F)
@@ -77,19 +120,23 @@ impl WorktreeSpawnRequest {
             Some(&self.grant),
             Some(&self.allowed_tools),
         ) {
-            Some(tools) => spawn(
-                self.prompt,
-                self.title,
-                self.worktree_name,
-                self.base_ref,
-                tools,
-            )
-            .await
-            .map_err(|message| InferenceErrorPayload {
-                code: "WorktreeSpawn".into(),
-                message,
-                status: None,
-            }),
+            Some(tools) => {
+                // S1 Phase 1: observe only; the intersection is unchanged.
+                observe_ifc_child_tools(&tools);
+                spawn(
+                    self.prompt,
+                    self.title,
+                    self.worktree_name,
+                    self.base_ref,
+                    tools,
+                )
+                .await
+                .map_err(|message| InferenceErrorPayload {
+                    code: "WorktreeSpawn".into(),
+                    message,
+                    status: None,
+                })
+            }
             None => Err(InferenceErrorPayload {
                 code: "Auth".into(),
                 message: "Parent worktree grant was revoked before execution".into(),
@@ -348,6 +395,11 @@ impl InferenceIpcServer {
         embedding_port: Option<LanguageModelEmbeddingPort>,
         cx: &gpui::App,
     ) -> Result<Self, std::io::Error> {
+        // S1 Phase 1: mirror `kask.security.ifc_enabled` for the IPC/MCP
+        // boundary. The agent refreshes it at every turn start, so a
+        // settings change takes effect on the next turn.
+        hkask_types::ifc::set_ifc_enabled(ifc_enabled_from_settings(cx));
+
         // Generate a unique socket path inside a per-user private directory
         // so other local users cannot connect and spend the operator's API
         // quota.
@@ -478,6 +530,10 @@ impl InferenceIpcServer {
         // Detached: see the list_models task above.
         cx.spawn(async move |cx| {
             while let Some(request) = worktree_spawn_rx.recv().await {
+                // S1 Phase 1: refresh the enable mirror from settings at
+                // the GPUI boundary (the tokio dispatch side has no cx).
+                let ifc_enabled = cx.update(|cx| ifc_enabled_from_settings(cx));
+                hkask_types::ifc::set_ifc_enabled(ifc_enabled);
                 request
                     .execute(|prompt, title, name, base_ref, tools| {
                         match shared_worktree_spawner() {
@@ -2671,5 +2727,50 @@ mod tests {
         let error = require_error(pending.await.expect("dispatch task"));
         assert_eq!(error.code, "Cancelled");
         crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+}
+
+#[cfg(test)]
+mod ifc_observe_tests {
+    use super::*;
+
+    #[test]
+    fn child_grant_observation_names_sink_and_delegated_source() {
+        use hkask_types::ifc::{
+            IfcDecision, IfcEnforcementPoint, SensitiveSink, TaintSource, TrustLabel,
+            clear_observe_records, observe_records, set_ifc_enabled,
+        };
+
+        set_ifc_enabled(true);
+        clear_observe_records();
+        observe_ifc_child_tools(&[
+            "wallet/wallet_send_ecash".to_string(),
+            "research/search".to_string(),
+        ]);
+        let records = observe_records();
+        set_ifc_enabled(false);
+
+        let record = records
+            .iter()
+            .find(|record| record.tool == "wallet/wallet_send_ecash")
+            .expect("sensitive child tool must produce an observe record");
+        assert_eq!(
+            record.enforcement_point,
+            IfcEnforcementPoint::InferenceIpcGrant
+        );
+        assert_eq!(record.sink, SensitiveSink::WalletSpendOrRestore);
+        assert_eq!(record.context_label, TrustLabel::UntrustedExternal);
+        assert_eq!(record.decision, IfcDecision::WouldRequireApproval);
+        assert_eq!(
+            record.taint_sources,
+            vec![TaintSource::delegated_child("wallet/wallet_send_ecash")]
+        );
+        assert!(
+            !records
+                .iter()
+                .any(|record| record.tool == "research/search"),
+            "non-sensitive child tools must not produce records"
+        );
+        clear_observe_records();
     }
 }

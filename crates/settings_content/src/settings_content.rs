@@ -1685,6 +1685,23 @@ pub struct KaskSettingsContent {
     /// Public policy only: no seed, DB passphrase, or NWC secret URI is ever stored here.
     #[serde(default)]
     pub wallet: Option<KaskWalletSettingsContent>,
+
+    /// Security mediation policy (the `"kask.security"` section in settings.json).
+    /// S1 information-flow observe mode. Default off: no labels, taint
+    /// tracking, or observe records.
+    #[serde(default)]
+    pub security: Option<KaskSecuritySettingsContent>,
+}
+
+/// Security mediation policy (the `"kask.security"` section in settings.json).
+#[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct KaskSecuritySettingsContent {
+    /// S1 indirect-prompt-injection observe mode. When `true`, trust labels
+    /// are attached at ingress, turn-scoped taint is tracked, and sensitive
+    /// sinks reached from a tainted context emit a would-be decision record.
+    /// Nothing is blocked in this phase. Default `false`.
+    #[serde(default)]
+    pub ifc_enabled: Option<bool>,
 }
 
 /// Nostr configuration (the `"kask.nostr"` section in settings.json).

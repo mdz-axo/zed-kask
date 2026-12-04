@@ -19,6 +19,29 @@ pub enum SensitiveSettingsKind {
     AgentSkills,
 }
 
+/// S1 Phase 1: emit an observe record when a file write resolves outside
+/// the workspace and artifact roots while the turn is tainted. Observe-only:
+/// the permission decision is unchanged and the call is never blocked here.
+fn observe_file_write_sink(tool_name: &str, event_stream: &ToolCallEventStream) {
+    let Some(context) = event_stream.ifc_context() else {
+        return;
+    };
+    if !context.enabled {
+        return;
+    }
+    if let Some(record) = hkask_types::ifc::IfcObserveRecord::for_decision(
+        hkask_types::ifc::IfcEnforcementPoint::ToolPermissions,
+        context.thread_id.clone(),
+        context.turn_id.clone(),
+        tool_name.to_string(),
+        hkask_types::ifc::SensitiveSink::FileWriteOutsideRoots,
+        context.taint.context_label(),
+        context.taint.sources().to_vec(),
+    ) {
+        hkask_types::ifc::record_observe(record);
+    }
+}
+
 /// Result of resolving a path within the project with symlink safety checks.
 ///
 /// See [`resolve_project_path`].
@@ -837,6 +860,7 @@ pub fn authorize_file_edit(
             canonical_target, ..
         }) = &resolved
         {
+            observe_file_write_sink(&tool_name, &event_stream);
             let authorize = cx.update(|cx| {
                 authorize_symlink_access(
                     &tool_name,
@@ -861,6 +885,7 @@ pub fn authorize_file_edit(
                     canonical_target, ..
                 }) = &parent_resolved
                 {
+                    observe_file_write_sink(&tool_name, &event_stream);
                     let authorize = cx.update(|cx| {
                         authorize_symlink_access(
                             &tool_name,
@@ -961,19 +986,25 @@ pub fn authorize_file_edit(
             return authorize.await;
         }
 
+        // S1 Phase 1: a write that resolves outside the workspace and is not a
+        // creatable artifact descendant is the ratified file-write sink.
+        // Resolve the artifact descendant once, only for paths that are not
+        // already safely inside the workspace (preserving the pre-S1 I/O).
+        let inside_workspace = matches!(&resolved, Ok(ResolvedProjectPath::Safe(_)));
+        let inside_artifacts = if inside_workspace {
+            false
+        } else {
+            resolve_creatable_kask_artifacts_descendant_path(&path_owned, fs.as_ref())
+                .await
+                .is_some()
+        };
+        if !inside_workspace && !inside_artifacts {
+            observe_file_write_sink(&tool_name, &event_stream);
+        }
+
         match resolved {
             Ok(_) if !has_tool_specific_confirm => Ok(()),
-            Err(_)
-                if !has_tool_specific_confirm
-                    && resolve_creatable_kask_artifacts_descendant_path(
-                        &path_owned,
-                        fs.as_ref(),
-                    )
-                    .await
-                    .is_some() =>
-            {
-                Ok(())
-            }
+            Err(_) if !has_tool_specific_confirm && inside_artifacts => Ok(()),
             _ => {
                 let authorize = cx.update(|cx| {
                     let context = ToolPermissionContext::new(

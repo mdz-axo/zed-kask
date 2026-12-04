@@ -40,7 +40,8 @@ use agent_client_protocol::v2::schema as acp_v2;
 use collections::HashMap;
 use futures::channel::oneshot;
 use gpui::SharedString;
-use language_model::LanguageModelCompletionError;
+use hkask_types::ifc::{IfcCallContext, IngressMark, TaintSource, TurnTaint};
+use language_model::{LanguageModelCompletionError, LanguageModelToolUseId};
 use project::AgentId;
 
 use crate::thread::{CachedFilteredContext, CachedSystemPrompt};
@@ -100,6 +101,15 @@ pub(crate) struct KaskThreadState {
     // D100-isolated, BLAKE3 content-addressed spillover vault for truncated
     // and condensed tool outputs (`kask://spillover/<blake3>`).
     spillover_vault: hkask_condenser::spillover::SpilloverVault,
+
+    // S1 information-flow observe mode (Phase 1). `ifc_enabled` is set at
+    // turn start from `kask.security.ifc_enabled`; when false every IFC
+    // method is inert. Tool-result marks persist for the thread so a result
+    // stored in one turn can be inspected in a later request; turn taint is
+    // reset at turn start (taint the turn, not the history).
+    ifc_enabled: bool,
+    ifc_tool_marks: HashMap<LanguageModelToolUseId, IngressMark>,
+    ifc_turn_taint: TurnTaint,
 }
 
 impl KaskThreadState {
@@ -118,6 +128,9 @@ impl KaskThreadState {
             latest_provenance: None,
             elicitation_barrier: ElicitationHoldBarrier::new(),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
+            ifc_enabled: false,
+            ifc_tool_marks: HashMap::default(),
+            ifc_turn_taint: TurnTaint::default(),
         }
     }
 
@@ -127,6 +140,68 @@ impl KaskThreadState {
 
     pub(crate) fn spillover_vault(&self) -> hkask_condenser::spillover::SpilloverVault {
         self.spillover_vault.clone()
+    }
+
+    // ── S1 information-flow observe mode (Phase 1) ───────────────────────
+
+    /// Begin a turn: set the flag from `kask.security.ifc_enabled` and clear
+    /// turn-scoped taint. Tool-result marks are thread-scoped and survive.
+    pub(crate) fn ifc_begin_turn(&mut self, enabled: bool) {
+        self.ifc_enabled = enabled;
+        self.ifc_turn_taint.clear();
+    }
+
+    pub(crate) fn ifc_enabled(&self) -> bool {
+        self.ifc_enabled
+    }
+
+    /// Attach a label to a stored tool result. Storing does not taint.
+    pub(crate) fn ifc_attach_tool_result(
+        &mut self,
+        tool_use_id: LanguageModelToolUseId,
+        mark: IngressMark,
+    ) {
+        if !self.ifc_enabled {
+            return;
+        }
+        self.ifc_tool_marks.insert(tool_use_id, mark);
+    }
+
+    /// Mark a tool result as inspected into the model-visible conversation.
+    /// Only an `untrusted_external` mark taints the turn.
+    pub(crate) fn ifc_inspect_tool_result(&mut self, tool_use_id: &LanguageModelToolUseId) {
+        if !self.ifc_enabled {
+            return;
+        }
+        if let Some(mark) = self.ifc_tool_marks.get(tool_use_id)
+            && mark.label.is_untrusted()
+        {
+            self.ifc_turn_taint.add_source(mark.source.clone());
+        }
+    }
+
+    /// Memory-recall passages are untrusted at injection; splicing them into
+    /// the request is the inspection event.
+    pub(crate) fn ifc_taint_memory_recall(&mut self, thread_id: String) {
+        if !self.ifc_enabled {
+            return;
+        }
+        self.ifc_turn_taint
+            .add_source(TaintSource::memory_recall(thread_id));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ifc_turn_taint(&self) -> &TurnTaint {
+        &self.ifc_turn_taint
+    }
+
+    pub(crate) fn ifc_call_context(&self, thread_id: String, turn_id: String) -> IfcCallContext {
+        IfcCallContext {
+            enabled: self.ifc_enabled,
+            thread_id,
+            turn_id,
+            taint: self.ifc_turn_taint.clone(),
+        }
     }
 
     pub(crate) fn active_skill_handle(&self) -> Rc<RefCell<Option<SharedString>>> {
@@ -1383,5 +1458,88 @@ mod tests {
             !unmarked_child.is_private_inference(),
             "a public thread's subagent starts unmarked"
         );
+    }
+
+    /// S1 Phase 1: storing a tool result must not taint; only inspecting an
+    /// `untrusted_external` result into the model-visible conversation does.
+    #[test]
+    fn ifc_storing_does_not_taint_but_inspection_does() {
+        use hkask_types::ifc::{IngressMark, TaintSource, TrustLabel};
+
+        let mut state = KaskThreadState::new();
+        state.ifc_begin_turn(true);
+        let id = LanguageModelToolUseId::from("tool-1");
+        state.ifc_attach_tool_result(
+            id.clone(),
+            IngressMark::new(
+                TrustLabel::UntrustedExternal,
+                TaintSource::fetched_document("fetch"),
+            ),
+        );
+        assert!(
+            !state.ifc_turn_taint().is_tainted(),
+            "storing a tool result must not taint the turn"
+        );
+
+        state.ifc_inspect_tool_result(&id);
+        assert!(state.ifc_turn_taint().is_tainted());
+        assert_eq!(
+            state.ifc_turn_taint().sources(),
+            &[TaintSource::fetched_document("fetch")]
+        );
+
+        // Turn-scoped: the next turn starts clean, but the stored mark
+        // remains so re-inspecting the same result taints again.
+        state.ifc_begin_turn(true);
+        assert!(!state.ifc_turn_taint().is_tainted());
+        state.ifc_inspect_tool_result(&id);
+        assert!(state.ifc_turn_taint().is_tainted());
+    }
+
+    /// S1 Phase 1 flag-off path: with `kask.security.ifc_enabled` false every
+    /// IFC operation is inert — no marks, no taint, no context.
+    #[test]
+    fn ifc_flag_off_is_inert() {
+        use hkask_types::ifc::{IngressMark, TaintSource, TrustLabel};
+
+        let mut state = KaskThreadState::new();
+        state.ifc_begin_turn(false);
+        assert!(!state.ifc_enabled());
+
+        let id = LanguageModelToolUseId::from("tool-1");
+        state.ifc_attach_tool_result(
+            id.clone(),
+            IngressMark::new(
+                TrustLabel::UntrustedExternal,
+                TaintSource::fetched_document("fetch"),
+            ),
+        );
+        state.ifc_inspect_tool_result(&id);
+        state.ifc_taint_memory_recall("thread-1".to_string());
+        assert!(
+            !state.ifc_turn_taint().is_tainted(),
+            "flag-off must not track taint"
+        );
+        let context = state.ifc_call_context("thread-1".into(), "turn-1".into());
+        assert!(!context.enabled);
+        assert!(!context.taint.is_tainted());
+    }
+
+    #[test]
+    fn ifc_trusted_local_inspection_does_not_taint() {
+        use hkask_types::ifc::{IngressMark, TaintSource, TrustLabel};
+
+        let mut state = KaskThreadState::new();
+        state.ifc_begin_turn(true);
+        let id = LanguageModelToolUseId::from("tool-1");
+        state.ifc_attach_tool_result(
+            id.clone(),
+            IngressMark::new(
+                TrustLabel::TrustedLocal,
+                TaintSource::tool_result("read_file"),
+            ),
+        );
+        state.ifc_inspect_tool_result(&id);
+        assert!(!state.ifc_turn_taint().is_tainted());
     }
 }

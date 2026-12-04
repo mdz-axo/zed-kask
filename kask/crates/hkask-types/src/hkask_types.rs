@@ -16,6 +16,7 @@ pub mod hashing;
 
 pub(crate) mod hmem_ontology;
 pub mod id;
+pub mod ifc;
 
 pub mod json_extract;
 pub(crate) mod kanban_status;
@@ -61,6 +62,10 @@ pub use block_provenance::BlockProvenance;
 pub use id::{
     BoardId, BotID, ColumnId, CommentId, EmbeddingID, EventID, GoalID, HMemId, Id, TaskId,
     TemplateID, WebID,
+};
+pub use ifc::{
+    IfcCallContext, IfcDecision, IfcEnforcementPoint, IfcObserveRecord, IngressMark, SensitiveSink,
+    TaintSource, ToolOrigin, TrustLabel, TurnTaint, would_require_approval,
 };
 pub use kanban_status::TaskStatus;
 pub use regulation::LedgerHealth;
