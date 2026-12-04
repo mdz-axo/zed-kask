@@ -245,6 +245,7 @@ members = [
     # Tooling
     #
 
+    "tooling/bs-probe",
     "tooling/compliance",
     "tooling/crates_io_client",
     "tooling/perf",

@@ -153,9 +153,21 @@ use BugStalker (`bs`) for runtime inspection. Skip if macOS/Windows.
 Setup:
 ```bash
 cargo build  # debug build required, NOT --release
-bs ./target/debug/<binary>           # CLI mode
+bs ./target/debug/<binary>           # operator TUI
 bs --oracle tokio ./target/debug/<binary>  # async code: enables Tokio oracle
+
+# Agent-driven (preferred): DAP one-shot, writes runtime_probe.json +
+# transcript.jsonl into the run's bs/ directory.
+kask/scripts/bs-probe.sh --package <crate> --test <test-target> \
+  --test-filter <test-name> --breakpoint <file>:<line> \
+  --expectation "<what the probe tests>"
 ```
+
+`bs-probe.sh` builds the debug test binary when `--package/--test` are given,
+records `binary`, `binary_sha256`, `oracle`, `breakpoints`, `observations`,
+`expectation`, `expectation_match`, and `unavailable_reason` in
+`runtime_probe.json`, and exits 0 with `unavailable_reason: bs not installed`
+when BugStalker is absent so the expedition falls back to static probing.
 
 Probe patterns:
 - ASYNC DEADLOCK: `bs --oracle tokio ./target/debug/<binary>` — reproduce hang,

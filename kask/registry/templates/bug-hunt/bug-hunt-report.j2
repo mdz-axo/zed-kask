@@ -91,6 +91,17 @@ Respond with the complete expedition report as JSON. Combine all prior phase out
     "expected_category": "..."
   },
   "probes_executed": 0,
+  "runtime_probe": {
+    "binary": "debug executable path or null",
+    "binary_sha256": "sha256 or null",
+    "oracle": "tokio",
+    "breakpoints": ["file:line"],
+    "observations": [],
+    "expectation": "what the probe tests",
+    "expectation_match": null,
+    "unavailable_reason": "null or 'bs not installed'",
+    "transcript": "bs/transcript.jsonl"
+  },
   "findings": [
     {
       "id": "BUG-001",
@@ -163,6 +174,7 @@ the found locations.
 - Carry `evaluated_findings` directly into `findings` — each oracle finding already carries location, evidence, verdict, confidence, reproducibility, `beizer_category`, `severity`, `pattern_signature`, and `fix_suggestion`.
 - Populate `summary` (`confirmed_bugs`, `potential_bugs`, `contract_gaps`, `rejected_findings`, and `taxonomy_coverage.by_category` / `by_severity`) directly from `oracle_summary` (computed by `BH-1` `lisp_eval`) — do not recompute them by hand.
 - Each finding must include all fields: id, summary, location, verdict, confidence, reproducibility, beizer_category, severity, evidence, pattern_signature, fix_suggestion.
+- When a dynamic probe ran, carry its `runtime_probe` object from `bs-probe.sh`'s `runtime_probe.json`; when the leg was unavailable, record `unavailable_reason` instead of implying runtime coverage.
 - Summary counts must be accurate, including rejected_findings from `oracle_summary`.
 - lessons_learned must be concrete and actionable, not generic platitudes.
 - pattern_signatures must be derived from actual findings, not fabricated.
