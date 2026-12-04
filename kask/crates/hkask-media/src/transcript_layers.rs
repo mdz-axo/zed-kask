@@ -539,20 +539,28 @@ fn reanchored_projection(
         } else {
             // Equal-slice interpolation across the source range's span;
             // the index attribution slices the word range the same way.
+            //
+            // The products are formed in u128: `token_index < count`, so
+            // each quotient is at most `span` and the final timestamp is at
+            // most `span_end` (<= u64::MAX). Raw u64 multiplication overflowed
+            // on caller-supplied extreme timings — a debug panic and a
+            // release wrap into inverted timings (BH-001/R-06).
             let span_start = range[0].start_ms;
             let span_end = range[range.len() - 1].end_ms;
             let span = span_end.saturating_sub(span_start);
-            let count = replacement_tokens.len() as u64;
-            let range_len = range.len() as u64;
+            let count = replacement_tokens.len() as u128;
+            let range_len = range.len() as u128;
+            let span_start = span_start as u128;
+            let span = span as u128;
             for (token_index, token) in replacement_tokens.iter().enumerate() {
-                let token_index = token_index as u64;
-                let attribution =
-                    edit.start_word + (token_index * range_len / count).min(range_len - 1) as usize;
+                let token_index = token_index as u128;
+                let attribution = edit.start_word
+                    + ((token_index * range_len / count).min(range_len - 1)) as usize;
                 projected.push((
                     TimedWord {
                         word: token.to_string(),
-                        start_ms: span_start + token_index * span / count,
-                        end_ms: span_start + (token_index + 1) * span / count,
+                        start_ms: (span_start + token_index * span / count) as u64,
+                        end_ms: (span_start + (token_index + 1) * span / count) as u64,
                         confidence: None,
                     },
                     attribution,
@@ -1253,6 +1261,99 @@ mod tests {
                 assert_eq!((tail.start_ms, tail.end_ms), (9000, 9500));
             }
         }
+    }
+
+    /// BH-001/R-06: caller-supplied word timings are not range-checked at
+    /// ingest (a provider's words are stored as they arrive), so the
+    /// interpolation must be total over the whole u64 domain. Raw u64
+    /// multiply-add overflowed here: debug panicked, release wrapped into
+    /// inverted timings.
+    #[test]
+    fn reanchored_extreme_timestamps_stay_within_span() {
+        let check = |words: &[TimedWord], start: usize, end: usize, replacement: &str| {
+            let projected = reanchored_corrected_words(words, &[edit(start, end, replacement)])
+                .expect("extreme timings re-anchor without overflow");
+            let range = &words[start..=end];
+            let span_start = range[0].start_ms;
+            let span_end = range[range.len() - 1].end_ms;
+            let token_count = replacement.split_whitespace().count();
+            let tokens = &projected[start..start + token_count];
+            assert_eq!(tokens.first().map(|t| t.start_ms), Some(span_start));
+            assert_eq!(tokens.last().map(|t| t.end_ms), Some(span_end));
+            for (index, token) in tokens.iter().enumerate() {
+                assert!(token.start_ms <= token.end_ms, "token {index} inverted");
+                assert!(
+                    token.start_ms >= span_start && token.end_ms <= span_end,
+                    "token {index} escaped the source span"
+                );
+                if index > 0 {
+                    let prev = &tokens[index - 1];
+                    assert!(
+                        prev.end_ms <= token.start_ms,
+                        "token {index} overlaps the previous token"
+                    );
+                }
+            }
+        };
+
+        // Full-domain span: the case that overflowed u64 multiply-add.
+        let full = vec![
+            TimedWord {
+                word: "a".into(),
+                start_ms: 0,
+                end_ms: u64::MAX,
+                confidence: None,
+            },
+            TimedWord {
+                word: "b".into(),
+                start_ms: u64::MAX,
+                end_ms: u64::MAX,
+                confidence: None,
+            },
+        ];
+        check(&full, 0, 0, "x y z");
+
+        // Span anchored near u64::MAX: the addition must not wrap either.
+        let near_max = vec![
+            TimedWord {
+                word: "a".into(),
+                start_ms: u64::MAX - 10,
+                end_ms: u64::MAX,
+                confidence: None,
+            },
+            TimedWord {
+                word: "b".into(),
+                start_ms: u64::MAX,
+                end_ms: u64::MAX,
+                confidence: None,
+            },
+        ];
+        check(&near_max, 0, 0, "x y z");
+
+        // Inverted source timings keep the existing degenerate-but-
+        // deterministic behavior (zero span at the range start), never a
+        // panic.
+        let inverted = vec![
+            TimedWord {
+                word: "a".into(),
+                start_ms: 5000,
+                end_ms: 10,
+                confidence: None,
+            },
+            TimedWord {
+                word: "b".into(),
+                start_ms: 6000,
+                end_ms: 6500,
+                confidence: None,
+            },
+        ];
+        let projected = reanchored_corrected_words(&inverted, &[edit(0, 0, "x y z")])
+            .expect("inverted timings stay deterministic");
+        assert!(
+            projected[..3]
+                .iter()
+                .all(|t| (t.start_ms, t.end_ms) == (5000, 5000))
+        );
     }
 
     #[test]
