@@ -7,8 +7,10 @@
 # survivors; check-bounded-proofs.sh is their gate. This is deliberately a
 # single-file pilot: the full hkask-types surface lists 752 mutants and
 # hkask-lisp 714, so a repo-wide gate is not viable. The job is not a
-# required check. Promote to a schedule only after the production-code
-# survivors are triaged and a measured run shows acceptable runtime.
+# required check. Measured 2026-12-04 (run 47448591500): 134 mutants in
+# 13m, 87 caught, 46 missed, 1 unviable. Stay manual until the 46
+# production-code survivors are triaged into tests or accepted as
+# equivalent mutants.
 name: Kask mutation pilot
 
 on:
