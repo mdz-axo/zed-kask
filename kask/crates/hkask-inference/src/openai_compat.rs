@@ -452,16 +452,22 @@ pub fn build_embedding_request_body(
     if api_url.to_ascii_lowercase().contains("openrouter.ai")
         && let Some(map) = body.as_object_mut()
     {
-        let provider = if model_id.to_ascii_lowercase().starts_with("qwen/") {
-            serde_json::json!({
-                "only": ["DeepInfra"],
-                "allow_fallbacks": false,
-            })
-        } else {
-            serde_json::json!({
-                "sort": "latency",
-            })
+        let route = embedding_route_for_model(model_id);
+        let provider = match route.upstream_provider {
+            Some(upstream) => serde_json::json!({
+                "only": [upstream],
+                "allow_fallbacks": route.allow_fallbacks,
+            }),
+            None => serde_json::json!({
+                "sort": route.sort.unwrap_or("latency"),
+            }),
         };
+        tracing::debug!(
+            target: "hkask.inference",
+            model = %model_id,
+            route = %describe_embedding_route(model_id),
+            "embedding provider route"
+        );
         map.insert("provider".to_string(), provider);
     }
     Ok(body)
@@ -595,20 +601,22 @@ pub fn parse_embedding_response(
     })
 }
 
-/// Default retrieval instruction for asymmetric Qwen3-Embedding query formatting
-/// (Zhang et al., 2025, `arXiv:2506.05176`). Documents embed as raw text;
-/// omitting the query-side instruction drops retrieval quality by 1%–5%.
-pub const QWEN3_RETRIEVAL_QUERY_INSTRUCTION: &str =
-    "Given a technical search query, retrieve relevant reference passages that answer the query";
+pub use crate::model_constants::QWEN3_RETRIEVAL_QUERY_INSTRUCTION;
+use crate::model_constants::{describe_embedding_route, embedding_route_for_model};
 
 /// Format a retrieval query for asymmetric embedding models (`arXiv:2506.05176`).
 ///
-/// Wraps queries for `qwen3-embedding*` models in `Instruct: <task>\nQuery: <query>`.
-/// Non-Qwen3 models and already-formatted queries pass through unchanged.
+/// The model's [`crate::model_constants::EmbeddingProviderRoute`] decides
+/// whether a query instruction is required; non-asymmetric models and
+/// already-formatted queries pass through unchanged. Routing and formatting
+/// share one model-family decision — they cannot drift.
 #[must_use]
 pub fn format_retrieval_query_for_model(model: &str, query: &str) -> String {
-    if model.to_ascii_lowercase().contains("qwen3-embedding") && !query.starts_with("Instruct: ") {
-        format!("Instruct: {QWEN3_RETRIEVAL_QUERY_INSTRUCTION}\nQuery: {query}")
+    let route = embedding_route_for_model(model);
+    if let Some(instruction) = route.query_instruction
+        && !query.starts_with("Instruct: ")
+    {
+        format!("Instruct: {instruction}\nQuery: {query}")
     } else {
         query.to_string()
     }
@@ -705,6 +713,46 @@ mod tests {
         )
         .expect("direct deepinfra body builds");
         assert!(direct_body.get("provider").is_none());
+    }
+
+    /// The route table may only name providers that exist in the canonical
+    /// registry and actually serve embeddings. A route naming an unknown or
+    /// non-embedding provider is a configuration defect, not a runtime
+    /// surprise.
+    #[test]
+    fn embedding_routes_name_registered_embedding_providers() {
+        use crate::model_constants::{
+            DEFAULT_EMBEDDING_ROUTE, QWEN3_EMBEDDING_ROUTE, describe_embedding_route,
+            embedding_route_for_model,
+        };
+
+        for route in [QWEN3_EMBEDDING_ROUTE, DEFAULT_EMBEDDING_ROUTE] {
+            if let Some(upstream) = route.upstream_provider {
+                let provider = provider_by_id(upstream)
+                    .unwrap_or_else(|| panic!("route names unknown provider {upstream}"));
+                assert!(
+                    provider.serves_embeddings,
+                    "route names {upstream}, which does not serve embeddings"
+                );
+            }
+        }
+
+        assert_eq!(
+            embedding_route_for_model("qwen/qwen3-embedding-8b"),
+            QWEN3_EMBEDDING_ROUTE
+        );
+        assert_eq!(
+            embedding_route_for_model("OpenRouter/qwen/qwen3-embedding-8b"),
+            QWEN3_EMBEDDING_ROUTE
+        );
+        assert_eq!(
+            embedding_route_for_model("openai/text-embedding-3-small"),
+            DEFAULT_EMBEDDING_ROUTE
+        );
+        assert!(
+            describe_embedding_route("qwen/qwen3-embedding-8b").contains("DeepInfra"),
+            "the effective route must be describable for status surfaces"
+        );
     }
 
     #[test]

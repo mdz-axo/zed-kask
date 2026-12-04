@@ -429,6 +429,88 @@ pub const DEFAULT_DECISION_MODEL: &str = "OpenRouter/typesafe/jev-1.14";
 /// filters and surfaces mismatched rows during the migration window).
 pub const DEFAULT_EMBEDDING_MODEL: &str = "OpenRouter/qwen/qwen3-embedding-8b";
 
+/// Default retrieval instruction for asymmetric Qwen3-Embedding query
+/// formatting (Zhang et al., 2025, `arXiv:2506.05176`). Documents embed as
+/// raw text; omitting the query-side instruction drops retrieval quality by
+/// 1%–5%.
+pub const QWEN3_RETRIEVAL_QUERY_INSTRUCTION: &str =
+    "Given a technical search query, retrieve relevant reference passages that answer the query";
+
+/// The provider-routing and query-formatting policy for an embedding model.
+///
+/// This is the single source of truth for behavior that used to be hidden in
+/// two independent string matches: `starts_with("qwen/")` for OpenRouter
+/// upstream pinning and `contains("qwen3-embedding")` for query-instruction
+/// formatting (magic-number audit C-01/C-02). The route is a property of the
+/// model family, not a per-call literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmbeddingProviderRoute {
+    /// OpenRouter upstream provider to pin (`provider.only`), when the model
+    /// family requires one for vector-compatible serving.
+    pub upstream_provider: Option<&'static str>,
+    /// Whether OpenRouter may fall back to other upstreams when
+    /// `upstream_provider` is set. Ignored when no upstream is pinned.
+    pub allow_fallbacks: bool,
+    /// OpenRouter `provider.sort` policy when no upstream is pinned.
+    pub sort: Option<&'static str>,
+    /// Retrieval-query instruction prefix for asymmetric embedding models.
+    pub query_instruction: Option<&'static str>,
+}
+
+/// Qwen3-Embedding route: pin OpenRouter to DeepInfra with no fallbacks.
+///
+/// The pin is an embedding-compatibility invariant, not a latency preference:
+/// a different upstream can serve different weights/quantization, which would
+/// change vectors and invalidate width-bound stores. The upstream is
+/// validated against `INFERENCE_PROVIDERS` by
+/// `openai_compat::tests::embedding_routes_name_registered_embedding_providers`.
+pub const QWEN3_EMBEDDING_ROUTE: EmbeddingProviderRoute = EmbeddingProviderRoute {
+    upstream_provider: Some("DeepInfra"),
+    allow_fallbacks: false,
+    sort: None,
+    query_instruction: Some(QWEN3_RETRIEVAL_QUERY_INSTRUCTION),
+};
+
+/// Default OpenRouter embedding route: no pin, latency-sorted provider choice.
+pub const DEFAULT_EMBEDDING_ROUTE: EmbeddingProviderRoute = EmbeddingProviderRoute {
+    upstream_provider: None,
+    allow_fallbacks: true,
+    sort: Some("latency"),
+    query_instruction: None,
+};
+
+/// Resolve the provider-routing and query-formatting policy for `model_id`.
+///
+/// Accepts either a provider-local id (`qwen/qwen3-embedding-8b`) or a
+/// provider-qualified id (`OpenRouter/qwen/qwen3-embedding-8b`). The match is
+/// the one place model-family routing is decided; callers must not re-derive
+/// it from string prefixes.
+#[must_use]
+pub fn embedding_route_for_model(model_id: &str) -> EmbeddingProviderRoute {
+    if model_id.to_ascii_lowercase().contains("qwen3-embedding") {
+        QWEN3_EMBEDDING_ROUTE
+    } else {
+        DEFAULT_EMBEDDING_ROUTE
+    }
+}
+
+/// A human-readable description of the effective route for `model_id`, for
+/// status surfaces and diagnostics.
+#[must_use]
+pub fn describe_embedding_route(model_id: &str) -> String {
+    let route = embedding_route_for_model(model_id);
+    match route.upstream_provider {
+        Some(upstream) => format!(
+            "{model_id}: upstream={upstream}, allow_fallbacks={}",
+            route.allow_fallbacks
+        ),
+        None => match route.sort {
+            Some(sort) => format!("{model_id}: provider sort={sort}"),
+            None => format!("{model_id}: provider default"),
+        },
+    }
+}
+
 /// Default OCR model (env `HKASK_OCR_MODEL` via `KaskModelsSettings::ocr_model`
 /// on the zed side and `HkaskSettings::ocr_model` in hkask-mcp-corpus — the
 /// two settings layers reference this one literal). The RunPod serverless

@@ -408,3 +408,23 @@ primitives:
       symbol: wallet_connection_uses_the_shared_busy_timeout
       command: cargo test -p hkask-mcp-wallet wallet_connection_uses_the_shared_busy_timeout
     note: Added 2026-12-04 from the magic-number audit (X-05) operator ruling.
+
+  - id: arch-embedding-route-single-source
+    tier: architectural
+    name: Embedding provider routing and query formatting share one model-family decision
+    assertion: >-
+      One EmbeddingProviderRoute table in hkask-inference drives both the
+      OpenRouter provider object (upstream pin / latency sort) and the
+      asymmetric query-instruction format. The former independent
+      starts_with("qwen/") and contains("qwen3-embedding") matches are
+      removed, and the route's upstream must be a registered
+      embedding-serving provider.
+    status: test_pinned
+    scope: hkask-inference embedding request construction and query formatting
+    owner: hkask-inference maintainer
+    enforced_at: kask/crates/hkask-inference/src/model_constants.rs
+    check:
+      path: kask/crates/hkask-inference/src/openai_compat.rs
+      symbol: embedding_routes_name_registered_embedding_providers
+      command: cargo test -p hkask-inference embedding_routes_name_registered_embedding_providers
+    note: Added 2026-12-04 from the magic-number audit (C-01/C-02) Wave 2.

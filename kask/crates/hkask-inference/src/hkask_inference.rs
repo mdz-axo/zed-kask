@@ -18,7 +18,8 @@
 //!   clear, socket-named error) when `HKASK_INFERENCE_SOCKET` is not set.
 //! - [`InferenceConfig`] — shared configuration (base URLs, default model).
 //! - [`ProviderId`] — provider-prefix routing enum.
-//! - [`model_constants`] — env-overridable default model ids.
+//! - [`model_constants`] — env-overridable default model ids and the
+//!   embedding provider-route table.
 //! - [`openai_compat::sanitize_error_body`] — response-body redaction shared
 //!   across inference/MCP provider error paths.
 //!
