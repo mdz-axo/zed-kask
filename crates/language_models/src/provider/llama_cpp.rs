@@ -139,13 +139,7 @@ impl State {
                 Ok(()) => Ok(()),
                 Err(err) => {
                     // A refused connection means the server isn't running yet, not an error.
-                    let connection_refused = err.chain().any(|cause| {
-                        cause
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|io_err| {
-                                io_err.kind() == std::io::ErrorKind::ConnectionRefused
-                            })
-                    });
+                    let connection_refused = is_connection_refused(&err);
                     if connection_refused {
                         Err(AuthenticateError::ConnectionRefused)
                     } else {
@@ -269,7 +263,10 @@ impl State {
         self.model_event_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 if this
-                    .update(cx, |_, cx| crate::ai_disabled(cx))
+                    .update(cx, |_, cx| {
+                        crate::ai_disabled(cx)
+                            || !LlamaCppLanguageModelProvider::settings(cx).auto_discover
+                    })
                     .unwrap_or(true)
                 {
                     return;
@@ -325,7 +322,20 @@ impl State {
                             }
                         }
                     }
-                    // Endpoint missing (older build) or connection failed; retry after a backoff.
+                    // Server is not listening anymore: stop polling instead of
+                    // spamming reconnect warnings every 5s. A subsequent refresh
+                    // re-arms the stream if the server comes back.
+                    Err(error) if is_connection_refused(&error) => {
+                        log::info!(
+                            "llama.cpp server unreachable; stopping model event stream: {error:#}"
+                        );
+                        this.update(cx, |this, _| {
+                            this.model_event_task = None;
+                        })
+                        .ok();
+                        return;
+                    }
+                    // Endpoint missing (older build) or transient error; retry after a backoff.
                     Err(error) => {
                         log::warn!("llama.cpp model event stream unavailable: {error:#}");
                     }
@@ -339,7 +349,7 @@ impl State {
     }
 
     fn start_fetch_models(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
-        if crate::ai_disabled(cx) {
+        if crate::ai_disabled(cx) || !LlamaCppLanguageModelProvider::settings(cx).auto_discover {
             self.fetch_model_task = None;
             self.model_event_task = None;
             return Task::ready(Ok(()));
@@ -368,6 +378,14 @@ impl State {
         cx.spawn(async move |_this, _cx| result.await.log_err())
             .detach();
     }
+}
+
+fn is_connection_refused(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::ConnectionRefused)
+    })
 }
 
 /// Capabilities that only become known once a router model loads. Re-discovery
@@ -525,6 +543,9 @@ impl LlamaCppLanguageModelProvider {
                         let settings_changed = current_settings != &last_settings;
                         if settings_changed {
                             let url_changed = last_settings.api_url != current_settings.api_url;
+                            let auto_discover_changed =
+                                last_settings.auto_discover != current_settings.auto_discover;
+                            let auto_discover = current_settings.auto_discover;
                             last_settings = current_settings.clone();
                             if url_changed {
                                 let credentials_provider = this.credentials_provider.clone();
@@ -541,6 +562,15 @@ impl LlamaCppLanguageModelProvider {
                                 this.model_event_task = None;
                                 write_recover(&this.loading_progress).clear();
                                 this.authenticate(cx).detach();
+                            } else if auto_discover_changed {
+                                if auto_discover {
+                                    this.restart_fetch_models_task(cx);
+                                } else {
+                                    this.fetched_models.clear();
+                                    this.fetch_model_task = None;
+                                    this.model_event_task = None;
+                                    write_recover(&this.loading_progress).clear();
+                                }
                             }
                             cx.notify();
                         }
@@ -2202,6 +2232,152 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(model_event_request_count.load(Ordering::SeqCst), 2);
+    }
+
+    #[gpui::test]
+    async fn disables_discovery_and_event_stream_when_auto_discover_is_false(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+
+        let models_request_count = Arc::new(AtomicUsize::new(0));
+        let model_event_request_count = Arc::new(AtomicUsize::new(0));
+        let (release_event_stream, event_stream_released) = futures::channel::oneshot::channel();
+        let event_stream_released = Arc::new(Mutex::new(Some(event_stream_released)));
+        let http_client = FakeHttpClient::create({
+            let models_request_count = models_request_count.clone();
+            let model_event_request_count = model_event_request_count.clone();
+            move |request| {
+                let models_request_count = models_request_count.clone();
+                let model_event_request_count = model_event_request_count.clone();
+                let event_stream_released = event_stream_released.clone();
+                async move {
+                    if request.uri().path() == "/v1/models" {
+                        models_request_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if request.uri().path() == "/models/sse" {
+                        model_event_request_count.fetch_add(1, Ordering::SeqCst);
+                        let event_stream_released = event_stream_released.lock().take();
+                        if let Some(event_stream_released) = event_stream_released {
+                            event_stream_released.await.ok();
+                        }
+                    }
+                    let (status, body) = match request.uri().path() {
+                        "/v1/models" => (
+                            200,
+                            r#"{"data":[{"id":"test-model","status":{"value":"loaded"}}]}"#,
+                        ),
+                        "/props" => (200, "{}"),
+                        "/models/sse" => (200, ""),
+                        path => anyhow::bail!("unexpected request: {path}"),
+                    };
+                    Ok(http_client::Response::builder()
+                        .status(status)
+                        .body(http_client::AsyncBody::from(body))?)
+                }
+            }
+        });
+        let provider = cx.update(|cx| {
+            LlamaCppLanguageModelProvider::new(
+                http_client,
+                Arc::new(FakeCredentialsProvider::default()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(models_request_count.load(Ordering::SeqCst), 1);
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+
+        // Flipping auto_discover to false must drop the SSE task and clear discovered models.
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .language_models
+                    .get_or_insert_default()
+                    .llama_cpp
+                    .get_or_insert_default()
+                    .auto_discover = Some(false);
+            });
+        });
+        cx.run_until_parked();
+        release_event_stream.send(()).ok();
+        cx.run_until_parked();
+        assert!(cx.update(|cx| provider.provided_models(cx).is_empty()));
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+        assert!(
+            provider
+                .state
+                .read_with(cx, |state, _| state.model_event_task.is_none())
+        );
+
+        // Re-enabling auto_discover re-fetches and re-arms the stream.
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .language_models
+                    .get_or_insert_default()
+                    .llama_cpp
+                    .get_or_insert_default()
+                    .auto_discover = Some(true);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(models_request_count.load(Ordering::SeqCst), 2);
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 2);
+    }
+
+    #[gpui::test]
+    async fn stops_model_event_stream_on_connection_refused(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+
+        let model_event_request_count = Arc::new(AtomicUsize::new(0));
+        let http_client = FakeHttpClient::create({
+            let model_event_request_count = model_event_request_count.clone();
+            move |request| {
+                let model_event_request_count = model_event_request_count.clone();
+                async move {
+                    match request.uri().path() {
+                        "/v1/models" => Ok(http_client::Response::builder().status(200).body(
+                            http_client::AsyncBody::from(
+                                r#"{"data":[{"id":"test-model","status":{"value":"loaded"}}]}"#,
+                            ),
+                        )?),
+                        "/props" => Ok(http_client::Response::builder()
+                            .status(200)
+                            .body(http_client::AsyncBody::from("{}"))?),
+                        "/models/sse" => {
+                            model_event_request_count.fetch_add(1, Ordering::SeqCst);
+                            Err(anyhow::Error::new(std::io::Error::new(
+                                std::io::ErrorKind::ConnectionRefused,
+                                "connection refused",
+                            )))
+                        }
+                        path => anyhow::bail!("unexpected request: {path}"),
+                    }
+                }
+            }
+        });
+
+        let provider = cx.update(|cx| {
+            LlamaCppLanguageModelProvider::new(
+                http_client,
+                Arc::new(FakeCredentialsProvider::default()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+        assert!(
+            provider
+                .state
+                .read_with(cx, |state, _| state.model_event_task.is_none())
+        );
     }
 
     #[gpui::test]
