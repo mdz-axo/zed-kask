@@ -278,6 +278,9 @@ pub fn functional_dir_name(label: &str) -> String {
     format!("{date}-{}", functional_slug(label))
 }
 
+/// Maximum characters in a functional artifact slug (folder-name bound).
+const FUNCTIONAL_SLUG_MAX_CHARS: usize = 60;
+
 fn functional_slug(label: &str) -> String {
     let mut slug = String::new();
     for c in label.chars() {
@@ -287,7 +290,7 @@ fn functional_slug(label: &str) -> String {
             slug.push('-');
         }
     }
-    let slug: String = slug.chars().take(60).collect();
+    let slug: String = slug.chars().take(FUNCTIONAL_SLUG_MAX_CHARS).collect();
     let slug = slug.trim_end_matches('-');
     if slug.is_empty() {
         "untitled".to_string()

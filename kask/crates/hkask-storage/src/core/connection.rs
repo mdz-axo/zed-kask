@@ -30,6 +30,13 @@ const POOL_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// unified.
 const READ_ONLY_BUSY_TIMEOUT_MS: u64 = 120_000;
 
+/// Main registry DB page-cache tuning (performance policy, not a SQLite
+/// requirement). `mmap_size` is bytes; `cache_size` is KiB (the PRAGMA takes
+/// a negative KiB value); `wal_autocheckpoint` is pages.
+const REGISTRY_MMAP_SIZE_BYTES: u64 = 256 * 1024 * 1024;
+const REGISTRY_CACHE_SIZE_KIB: u64 = 64 * 1024;
+const REGISTRY_WAL_AUTOCHECKPOINT_PAGES: u64 = 256;
+
 /// SQLite's connection is dropped before its lease. Keeping the lease on the
 /// pool manager alone is insufficient: r2d2 drops that manager before idle
 /// connections, and background pool workers can outlive the public pool handle.
@@ -611,13 +618,14 @@ impl Database {
                 // (see super::database::init_wal_pragmas for rationale).
                 conn.execute_batch(crate::database::WAL_PRAGMA_BATCH)?;
                 // Additional performance tuning for the main registry DB pool.
-                conn.execute_batch(
+                let tuning_pragmas = format!(
                     "PRAGMA synchronous = NORMAL;
-                     PRAGMA mmap_size = 268435456;
-                     PRAGMA cache_size = -65536;
-                     PRAGMA wal_autocheckpoint = 256;
-                     PRAGMA auto_vacuum = INCREMENTAL;",
-                )
+                     PRAGMA mmap_size = {REGISTRY_MMAP_SIZE_BYTES};
+                     PRAGMA cache_size = -{REGISTRY_CACHE_SIZE_KIB};
+                     PRAGMA wal_autocheckpoint = {REGISTRY_WAL_AUTOCHECKPOINT_PAGES};
+                     PRAGMA auto_vacuum = INCREMENTAL;"
+                );
+                conn.execute_batch(&tuning_pragmas)
             });
 
         let pool = r2d2::Pool::builder()

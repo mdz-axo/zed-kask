@@ -8,6 +8,25 @@
 /// OCR rather than used as-is.
 const CORRUPTED_FONT_ENCODING_THRESHOLD: f64 = 0.005;
 
+// Boilerplate-page classification heuristics. Named so the policy is
+// reviewable; these are P-judgments, not measured constants.
+const ISOLATED_CAPTION_MAX_WORDS: usize = 50;
+const ISOLATED_CAPTION_MAX_LINES: usize = 3;
+const TITLE_OR_SHORT_PAGE_MAX_CHARS: usize = 50;
+const BOILERPLATE_MAX_CHARS: usize = 3000;
+const COPYRIGHT_PAGE_MAX_CHARS: usize = 2000;
+const DOT_LEADER_LINE_MAX_BYTES: usize = 100;
+const DOT_LEADER_MIN_DOTS: usize = 5;
+const DOT_LEADER_MIN_LINES: usize = 3;
+const DOT_LEADER_RATIO: f64 = 0.4;
+const TOC_LINE_MAX_BYTES: usize = 100;
+const TOC_LINE_MAX_WORDS: usize = 12;
+const TOC_MIN_LINES: usize = 5;
+const TOC_RATIO: f64 = 0.6;
+const INDEX_MIN_LINES: usize = 5;
+const INDEX_RATIO: f64 = 0.5;
+const FRONT_MATTER_HEADING_MAX_CHARS: usize = 2000;
+
 /// Detect whether extracted text has corrupted font encoding.
 ///
 /// PDFs with custom `ToUnicode` CMaps can cause `pdftotext` to emit C0
@@ -1150,21 +1169,21 @@ fn boilerplate_page_reason(page: &str) -> Option<&'static str> {
         .filter(|line| !line.trim().is_empty())
         .count();
 
-    if word_count < 50
-        && line_count <= 3
+    if word_count < ISOLATED_CAPTION_MAX_WORDS
+        && line_count <= ISOLATED_CAPTION_MAX_LINES
         && ["fig. ", "figure ", "table "]
             .iter()
             .any(|prefix| lower.starts_with(prefix))
     {
         return Some("isolated_caption");
     }
-    if char_count < 50 {
+    if char_count < TITLE_OR_SHORT_PAGE_MAX_CHARS {
         return Some("title_or_short_page");
     }
-    if char_count > 3000 {
+    if char_count > BOILERPLATE_MAX_CHARS {
         return None;
     }
-    if char_count < 2000
+    if char_count < COPYRIGHT_PAGE_MAX_CHARS
         && (lower.contains("all rights reserved")
             || lower.contains("copyright")
             || lower.contains("printed in")
@@ -1178,10 +1197,13 @@ fn boilerplate_page_reason(page: &str) -> Option<&'static str> {
         .iter()
         .filter(|line| {
             let line = line.trim();
-            line.len() < 100 && (line.contains("...") || line.matches('.').count() > 5)
+            line.len() < DOT_LEADER_LINE_MAX_BYTES
+                && (line.contains("...") || line.matches('.').count() > DOT_LEADER_MIN_DOTS)
         })
         .count();
-    if lines.len() > 3 && dot_leader_count as f64 / lines.len() as f64 > 0.4 {
+    if lines.len() > DOT_LEADER_MIN_LINES
+        && dot_leader_count as f64 / lines.len() as f64 > DOT_LEADER_RATIO
+    {
         return Some("contents");
     }
 
@@ -1189,15 +1211,15 @@ fn boilerplate_page_reason(page: &str) -> Option<&'static str> {
         .iter()
         .filter(|line| {
             let line = line.trim();
-            line.len() < 100
+            line.len() < TOC_LINE_MAX_BYTES
                 && (line.starts_with(|character: char| character.is_ascii_digit())
                     || line.starts_with("Chapter"))
                 && line.chars().any(|character| character.is_ascii_digit())
                 && line.contains('.')
-                && line.split_whitespace().count() < 12
+                && line.split_whitespace().count() < TOC_LINE_MAX_WORDS
         })
         .count();
-    if lines.len() > 5 && toc_line_count as f64 / lines.len() as f64 > 0.6 {
+    if lines.len() > TOC_MIN_LINES && toc_line_count as f64 / lines.len() as f64 > TOC_RATIO {
         return Some("contents");
     }
 
@@ -1205,13 +1227,14 @@ fn boilerplate_page_reason(page: &str) -> Option<&'static str> {
         .iter()
         .filter(|line| is_index_entry(line.trim()))
         .count();
-    if lines.len() > 5 && index_entry_count as f64 / lines.len() as f64 > 0.5 {
+    if lines.len() > INDEX_MIN_LINES && index_entry_count as f64 / lines.len() as f64 > INDEX_RATIO
+    {
         return Some("index");
     }
-    if lower.starts_with("contents") && char_count < 2000 {
+    if lower.starts_with("contents") && char_count < FRONT_MATTER_HEADING_MAX_CHARS {
         return Some("contents");
     }
-    if lower.starts_with("index") && char_count < 2000 {
+    if lower.starts_with("index") && char_count < FRONT_MATTER_HEADING_MAX_CHARS {
         return Some("index");
     }
 

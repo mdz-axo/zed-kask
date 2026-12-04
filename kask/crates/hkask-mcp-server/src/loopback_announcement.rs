@@ -12,6 +12,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+/// Connect deadline for the liveness probe that decides whether an existing
+/// loopback listener owns the announced address.
+const LOOPBACK_LIVENESS_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+
 #[derive(Debug, Serialize, Deserialize)]
 struct LoopbackAnnouncement {
     address: String,
@@ -62,7 +66,7 @@ fn read_announced_loopback(path: &Path, scheme: &str) -> Option<(String, SocketA
 }
 
 fn loopback_listener_is_live(addr: SocketAddr) -> bool {
-    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    TcpStream::connect_timeout(&addr, LOOPBACK_LIVENESS_CONNECT_TIMEOUT).is_ok()
 }
 
 /// Publish or withdraw a loopback listener announcement at `path`.

@@ -30,6 +30,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
+
+/// Minimum recorded operations in a domain before an outcome alert is
+/// meaningful. Below this, the success rate is too noisy to act on.
+const MIN_OUTCOME_OPERATIONS_FOR_ALERT: u64 = 5;
 use tracing;
 
 // ── Skill feedback span storage ───────────────────────────────────────────
@@ -890,7 +894,7 @@ impl RegulationLedger {
         };
 
         // Only alert when we have enough data to be meaningful
-        if total_ops < 5 {
+        if total_ops < MIN_OUTCOME_OPERATIONS_FOR_ALERT {
             return None;
         }
 

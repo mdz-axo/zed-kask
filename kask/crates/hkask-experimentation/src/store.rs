@@ -18,6 +18,9 @@ use hkask_storage::database::types::DbError;
 use hkask_storage::database::value::{DbRow, DbValue};
 use sha2::{Digest, Sha256};
 
+/// Maximum variant-ancestry walk before a parent cycle is suspected.
+const MAX_VARIANT_ANCESTRY: usize = 128;
+
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
@@ -661,11 +664,10 @@ impl ExperimentationStore {
             let variant = self.variant_by_id(&id)?;
             current = variant.parent_variant_id.clone();
             chain.push(variant);
-            if chain.len() > 128 {
-                return Err(ExperimentationError::Serialization(
-                    "variant ancestry exceeds 128 members — a parent cycle is suspected"
-                        .to_string(),
-                ));
+            if chain.len() > MAX_VARIANT_ANCESTRY {
+                return Err(ExperimentationError::Serialization(format!(
+                    "variant ancestry exceeds {MAX_VARIANT_ANCESTRY} members — a parent cycle is suspected"
+                )));
             }
         }
         chain.reverse();

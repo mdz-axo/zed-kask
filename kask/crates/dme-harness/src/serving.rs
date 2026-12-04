@@ -30,6 +30,11 @@ use serde_json::{Value, json};
 /// key reaches the harness from the environment, never argv.
 pub const API_KEY_ENV: &str = "LLAMA_API_KEY";
 
+/// Per-request deadline for the route client. Long DME probes can run for
+/// many minutes against a local server; the bound only catches a wedged
+/// connection, so it is deliberately generous.
+pub const ROUTE_REQUEST_TIMEOUT: Duration = Duration::from_secs(5400);
+
 /// A connected llama.cpp server and the receipts read from its `/props`.
 pub struct Serving {
     /// The server's model alias.
@@ -129,7 +134,7 @@ impl Serving {
     pub fn connect(endpoint: &str, artifact: &Path) -> Result<Self> {
         let endpoint = endpoint.trim_end_matches('/').to_string();
         let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(5400))
+            .timeout(ROUTE_REQUEST_TIMEOUT)
             .build()
             .context("build the route client")?;
         let token = std::env::var(API_KEY_ENV).ok().filter(|t| !t.is_empty());

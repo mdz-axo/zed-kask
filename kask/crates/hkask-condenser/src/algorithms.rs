@@ -30,6 +30,18 @@ fn join_with_ellipsis(lines: &[&str], indices: &[usize]) -> String {
 /// everything the tool reported.
 const MIN_COMPRESSIBLE_LINES: usize = 8;
 
+/// Nominal head share of the retained budget before ontology density scaling.
+const HEAD_RATIO_BASE: f64 = 0.3;
+/// Lower clamp on the head share (dense-anchored content gets more tail).
+const HEAD_RATIO_MIN: f64 = 0.15;
+/// Upper clamp on the head share.
+const HEAD_RATIO_MAX: f64 = 0.5;
+
+/// MMR-style selection weights: relevance, diversity, position.
+const MMR_RELEVANCE_WEIGHT: f64 = 0.4;
+const MMR_DIVERSITY_WEIGHT: f64 = 0.3;
+const MMR_POSITION_WEIGHT: f64 = 0.3;
+
 /// Compute the line budget for compression given the input size and profile.
 ///
 /// Returns `(budget, is_passthrough)` — if `is_passthrough`, the algorithm
@@ -114,7 +126,7 @@ impl CondenserAlgorithm for RtkStyleAlgorithm {
         // Ontology-aware head/tail split: denser-anchored content gets more
         // tail (summary/conclusion often carries the key measured values)
         let density_factor = ontology_anchor.map(|a| a.density_factor()).unwrap_or(1.0);
-        let head_ratio = (0.3 / density_factor).clamp(0.15, 0.5);
+        let head_ratio = (HEAD_RATIO_BASE / density_factor).clamp(HEAD_RATIO_MIN, HEAD_RATIO_MAX);
         // Retain at least one head line. `(budget as f64 * head_ratio) as usize`
         // truncates to zero for any budget below 1/head_ratio (≈4 at the 0.3
         // nominal ratio, ≈7 at the 0.15 clamp floor), and a zero head replaces
@@ -383,9 +395,9 @@ impl CondenserAlgorithm for FlashrankAlgorithm {
         budget: usize,
         _ontology_anchor: Option<&OntologyAnchor>,
     ) -> (String, Vec<CondenserHealthSignal>) {
-        let alpha = 0.4f64;
-        let beta = 0.3f64;
-        let gamma = 0.3f64;
+        let alpha = MMR_RELEVANCE_WEIGHT;
+        let beta = MMR_DIVERSITY_WEIGHT;
+        let gamma = MMR_POSITION_WEIGHT;
 
         // Pre-lowercase lines and lead query terms once so greedy MMR selection
         // performs zero string or HashSet allocations inside the selection loop.

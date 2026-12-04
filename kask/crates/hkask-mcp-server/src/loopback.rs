@@ -20,6 +20,9 @@ use crate::loopback_announcement::{AnnouncementGuard, announce_loopback_listener
 /// rather than growing without bound.
 pub const MAX_PENDING_CONNECTIONS: usize = 128;
 
+/// Backoff after a transient `accept` error before retrying the loop.
+const TRANSIENT_ACCEPT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// Bind a loopback-only TCP listener. Port 0 asks the OS for a free port.
 pub async fn bind_loopback(port: u16) -> std::io::Result<(TcpListener, SocketAddr)> {
     let listener =
@@ -88,7 +91,7 @@ where
             Ok(accepted) => accepted,
             Err(error) if is_transient_accept_error(&error) => {
                 tracing::warn!(%error, "{label} transient accept error; backing off");
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                tokio::time::sleep(TRANSIENT_ACCEPT_BACKOFF).await;
                 continue;
             }
             Err(error) => {

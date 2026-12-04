@@ -47,6 +47,23 @@ const DEFAULT_VARIETY_DEFICIT_THRESHOLD: u64 = 100;
 /// Default critical alert count threshold for escalation.
 const DEFAULT_CRITICAL_ALERT_THRESHOLD: usize = 3;
 
+/// Minimum outcome spans before feedback-drift detection runs.
+pub(crate) const DEFAULT_FEEDBACK_DRIFT_MIN_SAMPLES: usize = 10;
+/// Rolling window size (recent outcome spans) for drift detection.
+pub(crate) const DEFAULT_FEEDBACK_DRIFT_WINDOW: usize = 10;
+/// Alert when the current success rate falls below this fraction of the
+/// prior window's rate.
+pub(crate) const DEFAULT_FEEDBACK_DRIFT_DECLINE_RATIO: f64 = 0.8;
+/// Minimum automated outcome spans before label-validity divergence runs.
+pub(crate) const DEFAULT_LABEL_VALIDITY_MIN_OUTCOME_SAMPLES: usize = 5;
+/// Minimum operator-feedback spans before label-validity divergence runs.
+pub(crate) const DEFAULT_LABEL_VALIDITY_MIN_OPERATOR_SAMPLES: usize = 3;
+
+/// Outcome success-rate floor for a label-validity divergence alert.
+const LABEL_VALIDITY_OUTCOME_RATE_FLOOR: f64 = 0.85;
+/// Operator acceptance-rate ceiling for a label-validity divergence alert.
+const LABEL_VALIDITY_OPERATOR_RATE_CEILING: f64 = 0.50;
+
 /// A user-facing alert event forwarded by the metacognition loop.
 ///
 /// The metacognition loop produces `EscalationAlert`s in its `compare`
@@ -158,11 +175,11 @@ impl Default for MetacognitionConfig {
             tick_interval: DEFAULT_TICK_INTERVAL,
             variety_deficit_threshold: DEFAULT_VARIETY_DEFICIT_THRESHOLD,
             critical_alert_threshold: DEFAULT_CRITICAL_ALERT_THRESHOLD,
-            feedback_drift_min_samples: 10,
-            feedback_drift_window: 10,
-            feedback_drift_decline_ratio: 0.8,
-            label_validity_min_outcome_samples: 5,
-            label_validity_min_operator_samples: 3,
+            feedback_drift_min_samples: DEFAULT_FEEDBACK_DRIFT_MIN_SAMPLES,
+            feedback_drift_window: DEFAULT_FEEDBACK_DRIFT_WINDOW,
+            feedback_drift_decline_ratio: DEFAULT_FEEDBACK_DRIFT_DECLINE_RATIO,
+            label_validity_min_outcome_samples: DEFAULT_LABEL_VALIDITY_MIN_OUTCOME_SAMPLES,
+            label_validity_min_operator_samples: DEFAULT_LABEL_VALIDITY_MIN_OPERATOR_SAMPLES,
         }
     }
 }
@@ -486,7 +503,9 @@ impl MetacognitionLoop {
                 .saturating_sub(self.config.feedback_drift_window.max(min_op));
             let out_rate = success_rate(&outcome_spans[recent_out_start..]);
             let op_rate = acceptance_rate(&op_obs[recent_op_start..]);
-            if out_rate >= 0.85 && op_rate <= 0.50 {
+            if out_rate >= LABEL_VALIDITY_OUTCOME_RATE_FLOOR
+                && op_rate <= LABEL_VALIDITY_OPERATOR_RATE_CEILING
+            {
                 let already_alerted = alerts.iter().any(|a| {
                     matches!(&a.trigger, EscalationTrigger::FeedbackDrift { skill_id: id } if id == skill_id)
                 });
@@ -497,7 +516,7 @@ impl MetacognitionLoop {
                         },
                         severity: EscalationSeverity::Warning,
                         value: op_rate,
-                        threshold: 0.50,
+                        threshold: LABEL_VALIDITY_OPERATOR_RATE_CEILING,
                         message: format!(
                             "Skill '{skill_id}' label-validity divergence: internal outcome rate \
                              {:.0}% vs operator acceptance {:.0}% — audit rubric/label validity",
