@@ -27,7 +27,8 @@ ignore = [
     # kask/deny.toml check advisories; drop any `advisory-not-detected` entries).
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin Attack; transitive via upstream crates/rpc. Not kask-introduced." },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; transitive via xtask (merge/gh-workflow). Not kask-introduced." },
-    { id = "RUSTSEC-2024-0384", reason = "instant unmaintained; transitive via upstream workspace crates. Not kask-introduced." },
+    # RUSTSEC-2024-0384 (instant) removed 2026-12-04: absent from the
+    # resolved graph; re-add only if cargo-deny detects it again.
     { id = "RUSTSEC-2025-0052", reason = "async-std discontinued; transitive via runtimelib (upstream). Not kask-introduced." },
     { id = "RUSTSEC-2025-0141", reason = "bincode 1.x unmaintained; transitive via upstream zed crate. Not kask-introduced." },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls 0.21 (upstream aws-smithy chain). Not kask-introduced." },
@@ -44,7 +45,8 @@ ignore = [
     # upstream accesskit/zbus bump. Re-review 2026-11-04.
     { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic duplicate-attribute check (advisory-db: package = quick-xml, patched >= 0.41.0); four sub-0.41 copies remain transitively via upstream chains. kask corpus path is on 0.41.0. Not kask-introduced." },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml unbounded namespace-declaration allocation in NsReader (advisory-db: package = quick-xml, patched >= 0.41.0); same four transitive copies as 2026-0194. kask corpus path is on 0.41.0. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; transitive via resvg/gpui (upstream). Not kask-introduced." },
+    # RUSTSEC-2026-0206 (rustybuzz) removed 2026-12-04: absent from the
+    # resolved graph; re-add only if cargo-deny detects it again.
     # Surfaced 2026-08-12 once the config parse error on line 16 was fixed — the
     # doubled quote had made cargo-deny abort before reading ANY rule, so this
     # whole file was inert. Every chain below was verified with `cargo tree -i`
@@ -57,23 +59,14 @@ ignore = [
     # upstream bumps (RUSTSEC-2025-0057 fxhash, RUSTSEC-2026-0386 tokio,
     # RUSTSEC-2026-0414/0433 pulldown-cmark, RUSTSEC-2026-0422/0423/0424 wasmtime).
     { id = "RUSTSEC-2026-0391", reason = "zstd-safe stream encoder/decoder context carry-over between abandoned streams; upstream graph (rope/compression paths). Not kask-introduced." },
-    { id = "RUSTSEC-2026-0398", reason = "zstd seekable decompress offset-past-end Vec::set_len; upstream graph. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0403", reason = "zstd legacy-frame decompress failure commits unwritten output position; upstream graph. Not kask-introduced." },
-    { id = "RUSTSEC-2026-0410", reason = "zstd-sys wasm32 allocator shim missing allocation-failure check; upstream graph. Not kask-introduced." },
-    # R6 (security-audit 2026-12-03): the zstd-safe 7.3.0 unsound cluster is
-    # patched in Cargo.lock (zstd-safe 7.4.0). These entries are the audit
-    # trail; the regression floor is check-zstd-safe-version.sh, not this
-    # ignore list (an ignore alone would mask a downgrade).
-    { id = "RUSTSEC-2026-0395", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0396", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0397", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0399", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0400", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0401", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0402", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0404", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0405", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
-    { id = "RUSTSEC-2026-0406", reason = "zstd-safe 7.3.0 unsound; patched by the 7.4.0 lockfile bump (R6). Floor enforced by check-zstd-safe-version.sh." },
+    # 2026-12-04 stale-ignore cleanup: RUSTSEC-2026-0398/0403 (zstd-safe)
+    # and RUSTSEC-2026-0410 (zstd-sys) are patched in the locked graph
+    # (zstd-safe 7.4.0, zstd-sys 2.2.0+zstd.1.6.0). The R6 zstd-safe 7.3.0
+    # unsound cluster (0395–0406) is likewise patched; its former ignore
+    # entries were removed because cargo-deny reported them as
+    # advisory-not-detected. The regression floor remains
+    # check-zstd-safe-version.sh; re-add an ignore only if the advisory is
+    # actually detected again.
     # Lockfile-only advisories (2026-12-03 triage): cargo audit reports these
     # from Cargo.lock, but `cargo tree --target all -i <crate>` shows no path
     # into the built workspace graph, so cargo-deny correctly does not match
