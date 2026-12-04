@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Install linker deps (mold)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
       - name: Install cargo-mutants and cargo-nextest
         uses: taiki-e/install-action@6e06ae492485e6fb46d19b2658b80975e90a0b9e # v2
         with:
