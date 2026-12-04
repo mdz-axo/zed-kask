@@ -312,9 +312,9 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "definition_of_done",
         aliases: &["definition of done", "dod"],
         identity: "a formal description of the state of an increment when it meets the quality measures required for the product",
-        definition: "The Scrum commitment for the Increment (Schwaber & Sutherland, The Scrum Guide, 2020): work that does not meet the Definition of Done is not part of the increment. In zed-kask it is program-manager's Phase 4 checklist.",
+        definition: "The Scrum commitment for the Increment (Schwaber & Sutherland, The Scrum Guide, 2020): work that does not meet the Definition of Done is not part of the increment. In zed-kask it is program-manager's Phase 4 checklist and P5.5's removal-and-measurement rule: a code-producing task is done only when the new code is written and every superseded path is removed, tests of removed behavior are deleted, and the change is measured (net lines, duplicate paths, surviving references). A change that only adds is incomplete.",
         constituents: &["increment", "quality measure"],
-        authority: "operator ruling 2026-09-25; Schwaber & Sutherland, The Scrum Guide (2020)",
+        authority: "operator rulings 2026-09-25 and 2026-09-26 (P5.5); Schwaber & Sutherland, The Scrum Guide (2020)",
     },
     DerivedConcept {
         term: "requirements_engineering",
@@ -4977,6 +4977,34 @@ mod tests {
                     "constituent {constituent:?} of {expected_term} fell to core"
                 );
             }
+        }
+    }
+
+    /// The reference models the magic-number audit relied on resolve on the
+    /// derived rung with their cited authorities. This is the Wave 5
+    /// consistency review: the audit's method vocabulary is anchored, not
+    /// privately defined.
+    #[test]
+    fn audit_reference_models_resolve_with_authority() {
+        for (term, marker) in [
+            ("deep module", "Ousterhout"),
+            ("Fagan inspection", "Fagan"),
+            ("definition of done", "Schwaber & Sutherland"),
+            ("falsifiability", "Popper"),
+            ("verification oracle", "Turing"),
+        ] {
+            let concept = resolve_derived(term)
+                .unwrap_or_else(|| panic!("{term} must resolve on the derived rung"));
+            assert!(
+                concept.authority.contains(marker),
+                "{term}: {}",
+                concept.authority
+            );
+            let resolved = crate::term_resolution::resolve_term(term);
+            assert_eq!(
+                resolved.tier, "derived",
+                "{term} must resolve on the derived rung: {resolved:?}"
+            );
         }
     }
 

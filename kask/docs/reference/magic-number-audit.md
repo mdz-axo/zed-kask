@@ -101,7 +101,11 @@ The 2026-12-04 audit produced these waves, each committed separately:
 - **Wave 4** — calibration review: no heuristic value changed. The four
   heuristic families are recorded below as explicit P-judgments with owners
   and recalibration signals.
-- **Wave 5** — this term ruling and the derived-registry entries.
+- **Wave 5** — this term ruling and the derived-registry entries, plus the
+  consistency review of the audit's five reference models (`deep_module`,
+  `fagan_inspection`, `definition_of_done`, `falsifiability`,
+  `verification_oracle`). The review found one stale entry:
+  `definition_of_done` now carries P5.5's removal-and-measurement rule.
 
 ## Wave 4 calibration register (2026-12-04)
 
