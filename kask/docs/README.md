@@ -77,6 +77,7 @@ lowered by operator ruling 2026-12-01.
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
+| [`reference/magic-number-audit.md`](reference/magic-number-audit.md) | Magic-number / hidden-fixed-point audit method, the 2026-12-04 term ruling, and the refactor-wave record. |
 | [`reference/native-ontologies.md`](reference/native-ontologies.md) | Native-ontologies inventory — 89 pinned files in `sources/SOURCES.lock`, the 254-ruling derived registry, and the ladder tiers in functional terms; companion to `ontology-bridge.md`. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for the numbered D-seams. |
 | [`reference/agent-trap-history.md`](reference/agent-trap-history.md) | Archived `.rules` technical/protocol trap reference (consulted on demand, not context-injected). |

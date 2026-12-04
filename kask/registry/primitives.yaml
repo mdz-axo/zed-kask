@@ -481,3 +481,21 @@ primitives:
       symbol: format_selector_uses_the_configured_height
       command: cargo test -p hkask-media-widget format_selector_uses_the_configured_height && cargo test -p kask_bridge media_stream_height_uses_the_shared_default_and_persists
     note: Added 2026-12-04 from the magic-number audit (P-01) Wave 2.
+
+  - id: arch-magic-number-term-ruling
+    tier: architectural
+    name: Magic-number audit terms resolve as ruled
+    assertion: >-
+      magic_number and single_source_of_truth resolve on the derived rung
+      with cited authority; the generic audit heuristics hard coding,
+      cutoff, and fixed point stay coarse rather than being privately
+      canonicalized.
+    status: test_pinned
+    scope: hkask-bridge-ontology derived registry and term resolution
+    owner: hkask-bridge-ontology maintainer
+    enforced_at: kask/crates/hkask-bridge-ontology/src/derived.rs
+    check:
+      path: kask/crates/hkask-bridge-ontology/src/derived.rs
+      symbol: magic_number_audit_terms_resolve_as_ruled
+      command: cargo test -p hkask-bridge-ontology magic_number_audit_terms_resolve_as_ruled
+    note: Added 2026-12-04 from the magic-number audit (Wave 5).

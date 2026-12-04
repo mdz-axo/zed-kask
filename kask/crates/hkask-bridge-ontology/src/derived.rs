@@ -2852,6 +2852,26 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["inductive_inference"],
         authority: "operator ruling 2026-12-01 (patterns skill design, kask/docs/research/pattern-dynamics-skill-design-2026-12-01.md); Gentner, 'Structure-Mapping: A Theoretical Framework for Analogy', Cognitive Science 7(2), 155–170 (1983), doi:10.1207/s15516709cog0702_3",
     },
+    DerivedConcept {
+        term: "magic_number",
+        aliases: &["magic literal"],
+        identity: "a literal with a particular meaning that should be replaced by a constant named after that meaning",
+        definition: "Fowler's Replace Magic Number with Symbolic Constant (Refactoring, 2nd ed.): a literal whose value encodes a policy decision or tunable parameter is named for its meaning so a maintainer can find, change, and reason about it. In zed-kask's magic-number audit it is the review heuristic for a policy-bearing literal whose meaning, unit, or owner is not visible at the use site. The nameable violation: a threshold, limit, timeout, sentinel, or model selector whose policy meaning cannot be found or challenged.",
+        constituents: &["refactoring", "constant"],
+        authority: "operator ruling 2026-12-04 (magic-number audit); Fowler, Refactoring, 2nd ed. (2018), 'Replace Magic Number with Symbolic Constant'",
+    },
+    DerivedConcept {
+        term: "single_source_of_truth",
+        aliases: &[
+            "single source of truth",
+            "ssot",
+            "authoritative representation",
+        ],
+        identity: "every piece of knowledge has one authoritative representation, and every consumer references it",
+        definition: "Hunt and Thomas's DRY principle (The Pragmatic Programmer, 1999): every piece of knowledge must have a single, unambiguous, authoritative representation within a system. In zed-kask it is the rule that a policy value, protocol limit, or model capability is defined once and consumed by reference; the nameable violation is two independent literals or tables for one contract, which silently drift.",
+        constituents: &["knowledge", "representation"],
+        authority: "operator ruling 2026-12-04 (magic-number audit); Hunt & Thomas, The Pragmatic Programmer (1999), DRY",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase alphanumeric
 /// characters only, separators and case folded away.
@@ -4957,6 +4977,45 @@ mod tests {
                     "constituent {constituent:?} of {expected_term} fell to core"
                 );
             }
+        }
+    }
+
+    /// The magic-number audit's term ruling (2026-12-04): the two concepts
+    /// with a cited authority resolve on the derived rung; the generic
+    /// heuristic labels stay coarse rather than being privately canonicalized.
+    #[test]
+    fn magic_number_audit_terms_resolve_as_ruled() {
+        let magic = crate::term_resolution::resolve_term("magic number");
+        assert_eq!(
+            (
+                magic.tier.as_str(),
+                magic.namespace.as_str(),
+                magic.concept.as_str()
+            ),
+            ("derived", "derived", "magic_number"),
+            "{magic:?}"
+        );
+        let magic_concept = resolve_derived("magic_number").expect("magic_number resolves");
+        assert!(magic_concept.authority.contains("Fowler"));
+        assert!(magic_concept.authority.contains("2026-12-04"));
+
+        let ssot = crate::term_resolution::resolve_term("single source of truth");
+        assert_eq!(
+            (
+                ssot.tier.as_str(),
+                ssot.namespace.as_str(),
+                ssot.concept.as_str()
+            ),
+            ("derived", "derived", "single_source_of_truth"),
+            "{ssot:?}"
+        );
+
+        for term in ["hard coding", "cutoff", "fixed point"] {
+            let resolved = crate::term_resolution::resolve_term(term);
+            assert_eq!(
+                resolved.tier, "core",
+                "{term} is an audit heuristic and must stay coarse, not privately canonicalized: {resolved:?}"
+            );
         }
     }
 }
