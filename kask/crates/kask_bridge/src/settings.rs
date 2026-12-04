@@ -574,6 +574,11 @@ pub struct KaskMediaSettings {
     /// may read/organize in place (env `HKASK_MEDIA_ALLOWED_GALLERY_ROOTS`,
     /// JSON array of path strings). Empty by default (fail-closed).
     pub allowed_gallery_roots: Vec<String>,
+    /// Maximum stream height for platform video playback in the media and
+    /// Nostr panels (`kask.media.stream_max_height`). Default 720. Read by
+    /// the panels and passed to the widget's yt-dlp format selector; not an
+    /// MCP-server setting.
+    pub stream_max_height: u32,
 }
 
 impl Default for KaskMediaSettings {
@@ -589,6 +594,7 @@ impl Default for KaskMediaSettings {
             sound_annotation_model:
                 hkask_inference::model_constants::DEFAULT_MEDIA_SOUND_ANNOTATION_MODEL.to_string(),
             allowed_gallery_roots: Vec::new(),
+            stream_max_height: hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT,
         }
     }
 }
@@ -1198,6 +1204,15 @@ impl From<KaskNostrGitSettingsContent> for KaskNostrGitSettings {
 
 impl From<KaskNostrSettingsContent> for KaskNostrSettings {
     fn from(c: KaskNostrSettingsContent) -> Self {
+        // The panel enforces the shared hard ceilings at spend time; clamp
+        // here too so the stored settings cannot promise a cap the panel
+        // will silently reduce. One helper, one policy (audit X-04).
+        let (auto_zap_max_sats, auto_zap_daily_cap_sats) =
+            hkask_nostr_core::zaps::effective_auto_zap_caps(
+                c.auto_zap_max_sats.unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_SATS),
+                c.auto_zap_daily_cap_sats
+                    .unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_DAILY_CAP_SATS),
+            );
         Self {
             npub: c.npub.unwrap_or_default().trim().to_string(),
             seed_relays: clean_list(c.seed_relays.unwrap_or_default()),
@@ -1206,10 +1221,8 @@ impl From<KaskNostrSettingsContent> for KaskNostrSettings {
             use_remote_bunker: c.use_remote_bunker.unwrap_or(false),
             auto_zap_enabled: c.auto_zap_enabled.unwrap_or(false),
             auto_zap_sats: c.auto_zap_sats.unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_SATS),
-            auto_zap_max_sats: c.auto_zap_max_sats.unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_SATS),
-            auto_zap_daily_cap_sats: c
-                .auto_zap_daily_cap_sats
-                .unwrap_or(DEFAULT_NOSTR_AUTO_ZAP_DAILY_CAP_SATS),
+            auto_zap_max_sats,
+            auto_zap_daily_cap_sats,
             relay: c.relay.map(Into::into).unwrap_or_default(),
             blossom: c.blossom.map(Into::into).unwrap_or_default(),
             git: c.git.map(Into::into).unwrap_or_default(),
@@ -1217,12 +1230,9 @@ impl From<KaskNostrSettingsContent> for KaskNostrSettings {
     }
 }
 
-/// Default hard per-transaction cap in satoshis (D110).
-pub const DEFAULT_WALLET_PER_TX_CAP_SATS: u64 = 10_000;
-/// Default hard rolling 24-hour spend cap in satoshis (D110).
-pub const DEFAULT_WALLET_DAILY_CAP_SATS: u64 = 50_000;
-/// Default hard maximum fee cap in satoshis (D110).
-pub const DEFAULT_WALLET_MAX_FEE_SATS: u64 = 100;
+// Wallet cap defaults live in `hkask-wallet-core` so the editor settings
+// layer and the wallet MCP server's env defaults share one source
+// (magic-number audit X-04).
 
 /// Cashu + Lightning wallet policy (`"kask.wallet"`, D110).
 ///
@@ -1245,9 +1255,9 @@ impl Default for KaskWalletSettings {
         Self {
             network: WalletNetworkContent::Regtest,
             mainnet_enabled: false,
-            per_tx_cap_sats: DEFAULT_WALLET_PER_TX_CAP_SATS,
-            daily_cap_sats: DEFAULT_WALLET_DAILY_CAP_SATS,
-            max_fee_sats: DEFAULT_WALLET_MAX_FEE_SATS,
+            per_tx_cap_sats: hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS,
+            daily_cap_sats: hkask_wallet_core::DEFAULT_DAILY_CAP_SATS,
+            max_fee_sats: hkask_wallet_core::DEFAULT_MAX_FEE_SATS,
             allowed_mints: Vec::new(),
             default_mint: String::new(),
             nwc_label: String::new(),
@@ -1313,6 +1323,7 @@ impl From<KaskMediaSettingsContent> for KaskMediaSettings {
             allowed_gallery_roots: c
                 .allowed_gallery_roots
                 .unwrap_or(default.allowed_gallery_roots),
+            stream_max_height: c.stream_max_height.unwrap_or(default.stream_max_height),
         }
     }
 }
@@ -1357,6 +1368,60 @@ impl From<KaskSettingsContent> for KaskSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_zap_settings_clamp_to_the_shared_hard_ceilings() {
+        let settings = KaskNostrSettings::from(KaskNostrSettingsContent {
+            auto_zap_max_sats: Some(5_000),
+            auto_zap_daily_cap_sats: Some(50_000),
+            ..Default::default()
+        });
+        assert_eq!(
+            settings.auto_zap_max_sats,
+            hkask_nostr_core::zaps::AUTO_ZAP_HARD_MAX_SATS
+        );
+        assert_eq!(
+            settings.auto_zap_daily_cap_sats,
+            hkask_nostr_core::zaps::AUTO_ZAP_HARD_DAILY_CAP_SATS
+        );
+
+        let defaults = KaskNostrSettings::default();
+        assert!(defaults.auto_zap_max_sats <= hkask_nostr_core::zaps::AUTO_ZAP_HARD_MAX_SATS);
+        assert!(
+            defaults.auto_zap_daily_cap_sats
+                <= hkask_nostr_core::zaps::AUTO_ZAP_HARD_DAILY_CAP_SATS
+        );
+    }
+
+    #[test]
+    fn media_stream_height_uses_the_shared_default_and_persists() {
+        assert_eq!(
+            KaskMediaSettings::default().stream_max_height,
+            hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT
+        );
+        let custom = KaskMediaSettings::from(KaskMediaSettingsContent {
+            stream_max_height: Some(1080),
+            ..Default::default()
+        });
+        assert_eq!(custom.stream_max_height, 1080);
+    }
+
+    #[test]
+    fn wallet_defaults_use_the_shared_cap_constants() {
+        let settings = KaskWalletSettings::default();
+        assert_eq!(
+            settings.per_tx_cap_sats,
+            hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS
+        );
+        assert_eq!(
+            settings.daily_cap_sats,
+            hkask_wallet_core::DEFAULT_DAILY_CAP_SATS
+        );
+        assert_eq!(
+            settings.max_fee_sats,
+            hkask_wallet_core::DEFAULT_MAX_FEE_SATS
+        );
+    }
 
     #[test]
     fn host_classifier_uses_saved_setting_and_normalizes_whitespace() {
@@ -1456,12 +1521,13 @@ mod tests {
         );
         let serialized = serde_json::to_value(default).expect("serialize research media settings");
         let fields = serialized.as_object().expect("media settings object");
-        assert_eq!(fields.len(), 5);
+        assert_eq!(fields.len(), 6);
         assert!(fields.contains_key("stt_model"));
         assert!(fields.contains_key("cross_check_stt_models"));
         assert!(fields.contains_key("vision_model"));
         assert!(fields.contains_key("sound_annotation_model"));
         assert!(fields.contains_key("allowed_gallery_roots"));
+        assert!(fields.contains_key("stream_max_height"));
     }
 
     // Regression test for the silent `embedding_dim == 0` bug. A user

@@ -501,9 +501,17 @@ impl NostrViewer {
         if self.video_widgets.contains_key(&id) {
             return;
         }
+        let stream_max_height = if cx.try_global::<settings::SettingsStore>().is_some() {
+            kask_bridge::KaskSettings::get_global(cx)
+                .media
+                .stream_max_height
+        } else {
+            hkask_media_widget::DEFAULT_STREAM_MAX_HEIGHT
+        };
         let widget = cx.new(|cx| {
             let mut widget =
                 MediaWidget::new(MediaRef::new(SharedString::from(url), MediaKind::Video), cx);
+            widget.set_stream_max_height(stream_max_height);
             widget.load(cx);
             widget
         });
@@ -575,11 +583,19 @@ impl NostrViewer {
             return;
         }
         if let Some(path) = path {
+            let stream_max_height = if cx.try_global::<settings::SettingsStore>().is_some() {
+                kask_bridge::KaskSettings::get_global(cx)
+                    .media
+                    .stream_max_height
+            } else {
+                hkask_media_widget::DEFAULT_STREAM_MAX_HEIGHT
+            };
             let widget = cx.new(|cx| {
                 let mut widget = MediaWidget::new(
                     MediaRef::new(SharedString::from(path), MediaKind::Video),
                     cx,
                 );
+                widget.set_stream_max_height(stream_max_height);
                 widget.load(cx);
                 widget
             });

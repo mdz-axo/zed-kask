@@ -63,6 +63,9 @@ impl MediaViewer {
             }
         }
         let widget = self.media_widget.clone();
+        if let Some(widget) = &widget {
+            apply_media_widget_settings(widget, cx);
+        }
         // The sub-surface's header: the close affordance returns to the
         // plain asset workspace; the recording's name flows from the
         // gallery asset (R3) and falls to the stored media_path when

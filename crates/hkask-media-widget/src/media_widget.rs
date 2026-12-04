@@ -121,6 +121,10 @@ pub struct MediaWidget {
     // `VideoPlayer` per open), so the label must not outlive the player it
     /// describes.
     playback_speed: f32,
+    /// Maximum stream height for platform video resolution (yt-dlp format
+    /// selector). Defaults to `streaming::DEFAULT_STREAM_MAX_HEIGHT`; the
+    /// media/nostr panels set it from `kask.media.stream_max_height`.
+    stream_max_height: u32,
     error: Option<SharedString>,
     warning: Option<SharedString>,
     /// Ontology concept tag from the parsed block body (e.g. `omc:CreativeWork`).
@@ -302,6 +306,7 @@ impl MediaWidget {
             video_load_task: None,
             video_load_generation: 0,
             playback_speed: 1.0,
+            stream_max_height: crate::streaming::DEFAULT_STREAM_MAX_HEIGHT,
             error: None,
             warning: None,
             ontology: None,
@@ -312,6 +317,14 @@ impl MediaWidget {
         };
         widget.initialize(cx);
         widget
+    }
+
+    /// Set the maximum stream height for platform video resolution.
+    ///
+    /// Applies to the next stream load; an already-open player is not
+    /// re-resolved. `0` is treated as `1` by the format selector.
+    pub fn set_stream_max_height(&mut self, max_height: u32) {
+        self.stream_max_height = max_height;
     }
 
     fn initialize(&mut self, cx: &mut Context<Self>) {
@@ -498,9 +511,12 @@ impl MediaWidget {
         self.video_loading = true;
         self.sync_transport_state(cx);
         let url = url.to_string();
+        let max_height = self.stream_max_height;
         self.video_load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { crate::streaming::resolve_stream_urls(&url).await })
+                .background_spawn(async move {
+                    crate::streaming::resolve_stream_urls_with_height(&url, max_height).await
+                })
                 .await;
             this.update(cx, |widget, cx| {
                 if widget.suspended || widget.video_load_generation != load_generation {

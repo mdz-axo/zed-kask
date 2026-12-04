@@ -19,9 +19,8 @@ pub enum MintResolutionError {
     NotAllowlisted,
 }
 
-pub const DEFAULT_PER_TX_CAP_SATS: u64 = 10_000;
-pub const DEFAULT_DAILY_CAP_SATS: u64 = 50_000;
-pub const DEFAULT_MAX_FEE_SATS: u64 = 100;
+// Cap defaults are shared with the editor settings layer through
+// `hkask-wallet-core` (magic-number audit X-04).
 
 /// Public policy snapshot for `hkask-mcp-wallet`.
 ///
@@ -46,9 +45,9 @@ impl Default for WalletConfig {
         Self {
             network: WalletNetwork::Regtest,
             mainnet_enabled: false,
-            per_tx_cap_sats: DEFAULT_PER_TX_CAP_SATS,
-            daily_cap_sats: DEFAULT_DAILY_CAP_SATS,
-            max_fee_sats: DEFAULT_MAX_FEE_SATS,
+            per_tx_cap_sats: hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS,
+            daily_cap_sats: hkask_wallet_core::DEFAULT_DAILY_CAP_SATS,
+            max_fee_sats: hkask_wallet_core::DEFAULT_MAX_FEE_SATS,
             allowed_mints: Vec::new(),
             default_mint: String::new(),
             nwc_label: String::new(),
@@ -72,17 +71,17 @@ impl WalletConfig {
         let per_tx_cap_sats = std::env::var("HKASK_WALLET_PER_TX_CAP_SATS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_PER_TX_CAP_SATS);
+            .unwrap_or(hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS);
 
         let daily_cap_sats = std::env::var("HKASK_WALLET_DAILY_CAP_SATS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_DAILY_CAP_SATS);
+            .unwrap_or(hkask_wallet_core::DEFAULT_DAILY_CAP_SATS);
 
         let max_fee_sats = std::env::var("HKASK_WALLET_MAX_FEE_SATS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(DEFAULT_MAX_FEE_SATS);
+            .unwrap_or(hkask_wallet_core::DEFAULT_MAX_FEE_SATS);
 
         let allowed_mints = std::env::var("HKASK_WALLET_ALLOWED_MINTS")
             .ok()

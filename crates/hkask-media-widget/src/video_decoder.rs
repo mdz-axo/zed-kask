@@ -2420,9 +2420,14 @@ mod tests {
     #[ignore = "requires network + live YouTube stream URLs"]
     fn streams_youtube_video_with_audio_end_to_end() {
         let url = "https://www.youtube.com/watch?v=4ec0lSd7qH4";
-        let stream_urls =
-            smol::block_on(async { crate::streaming::resolve_stream_urls(url).await })
-                .expect("resolve");
+        let stream_urls = smol::block_on(async {
+            crate::streaming::resolve_stream_urls_with_height(
+                url,
+                crate::streaming::DEFAULT_STREAM_MAX_HEIGHT,
+            )
+            .await
+        })
+        .expect("resolve");
         assert!(
             stream_urls.audio.is_some(),
             "DASH source must resolve a separate audio URL — a video-only URL would play silent"

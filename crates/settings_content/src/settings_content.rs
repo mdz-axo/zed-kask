@@ -2033,6 +2033,11 @@ pub struct KaskMediaSettingsContent {
     /// confined to the project root and `~/Documents/zk-data/media-mcp/`).
     /// Empty by default (fail-closed to standard D28 roots).
     pub allowed_gallery_roots: Option<Vec<String>>,
+    /// Maximum stream height for platform video playback in the media and
+    /// Nostr panels (`kask.media.stream_max_height`, default 720). The
+    /// panels pass it to the widget's yt-dlp format selector.
+    #[serde(default)]
+    pub stream_max_height: Option<u32>,
 }
 
 /// Kask-wide model configuration (the `"kask.models"` section in settings.json).

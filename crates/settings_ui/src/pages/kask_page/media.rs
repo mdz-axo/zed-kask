@@ -39,6 +39,22 @@ pub(crate) fn render_media_page(
         "media",
         "vision_model",
     );
+    let stream_height_input = kask_input_field(
+        "kask-media-stream-height",
+        0,
+        media.stream_max_height.to_string(),
+        "720",
+        "Maximum stream height",
+        |text| text.trim().parse::<u32>().ok().filter(|height| *height > 0),
+        |height, settings| {
+            settings
+                .kask
+                .get_or_insert_default()
+                .media
+                .get_or_insert_default()
+                .stream_max_height = Some(height);
+        },
+    );
 
     v_flex()
         .id("kask-media-page")
@@ -61,6 +77,21 @@ pub(crate) fn render_media_page(
         )
         .child(div().mt_4())
         .child(v_flex().gap_3().child(stt_input).child(vision_input))
+        .child(div().mt_4())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(Label::new("Maximum Stream Height"))
+                .child(
+                    Label::new(
+                        "Height cap for platform video playback (yt-dlp format \
+                         selector). 720 by default; direct media files are unaffected.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(stream_height_input),
+        )
         .into_any_element()
 }
 
@@ -78,9 +109,12 @@ mod tests {
             .expect("production media page");
         let dispatcher = include_str!("../kask_page.rs");
         for field in ["stt_model", "vision_model"] {
-            assert!(page.contains(&format!("\"{field}\",")));
+            assert!(page.contains(&format!("\"{field}\"")));
             assert!(dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
         }
+        // The numeric stream-height control writes its field directly (no
+        // string-input dispatcher arm); pin that it is present.
+        assert!(page.contains("stream_max_height"));
         for field in ["tts_model", "image_gen_model", "video_model"] {
             assert!(!page.contains(field));
             assert!(!dispatcher.contains(&format!("(\"media\", \"{field}\") => {{")));
@@ -111,6 +145,7 @@ mod tests {
                         media.stt_model = Some(value.into());
                         media.vision_model = Some(value.into());
                         media.sound_annotation_model = Some(value.into());
+                        media.stream_max_height = Some(1080);
                     },
                 )
             });
@@ -133,6 +168,7 @@ mod tests {
                 assert_eq!(resolved.media.stt_model, value);
                 assert_eq!(resolved.media.vision_model, value);
                 assert_eq!(resolved.media.sound_annotation_model, value);
+                assert_eq!(resolved.media.stream_max_height, 1080);
                 let env = resolved.mcp_env();
                 for key in [
                     "HKASK_MEDIA_STT_MODEL",

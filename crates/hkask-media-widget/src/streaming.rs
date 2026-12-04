@@ -16,9 +16,10 @@
 //! and stderr classification come from `hkask_media::ytdlp`; only runtime-specific
 //! subprocess execution remains local to the widget.
 //!
-//! The format selector prefers a best-video + best-audio pair capped at
-//! 720p, then falls back to a progressive stream. DASH pairs are returned
-//! separately so the playback worker can open both inputs.
+//! The format selector prefers a best-video + best-audio pair capped at the
+//! configured height (720p by default), then falls back to a progressive
+//! stream. DASH pairs are returned separately so the playback worker can
+//! open both inputs.
 
 use smol::process::Command;
 use std::net::ToSocketAddrs as _;
@@ -77,7 +78,21 @@ pub enum StreamError {
     NoOutputUrl,
 }
 
-/// Resolve a video URL to streamable URL(s).
+/// Default maximum stream height (720p) for platform video resolution.
+pub use hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT;
+
+/// Build the yt-dlp format selector for a maximum stream height.
+///
+/// The selector prefers a merged best-video+best-audio pair capped at
+/// `max_height`, then falls back to a progressive stream. `0` is treated as
+/// `1` so a malformed setting cannot produce an invalid selector.
+#[must_use]
+pub fn format_selector(max_height: u32) -> String {
+    let height = max_height.max(1);
+    format!("bv*[height<={height}]+ba/b[height<={height}]/b")
+}
+
+/// Resolve a video URL to streamable URL(s) with a maximum stream height.
 ///
 /// - If the URL has a direct video file extension → returned as-is (FFmpeg
 ///   streams it natively via its http/https protocol handler).
@@ -89,7 +104,10 @@ pub enum StreamError {
 ///   video-only URL would play silent video.
 /// - If yt-dlp is not installed or fails → the resolution error is returned;
 ///   platform HTML must not be mislabeled as a direct media stream.
-pub async fn resolve_stream_urls(url: &str) -> Result<StreamUrls, StreamError> {
+pub async fn resolve_stream_urls_with_height(
+    url: &str,
+    max_height: u32,
+) -> Result<StreamUrls, StreamError> {
     validate_network_url(url).await?;
     if is_direct_video_url(url) {
         return Ok(StreamUrls {
@@ -99,7 +117,7 @@ pub async fn resolve_stream_urls(url: &str) -> Result<StreamUrls, StreamError> {
         });
     }
 
-    let resolved = resolve_with_yt_dlp(url).await?;
+    let resolved = resolve_with_yt_dlp(url, max_height).await?;
     validate_network_url(&resolved.video).await?;
     if let Some(audio) = resolved.audio.as_deref() {
         validate_network_url(audio).await?;
@@ -193,23 +211,21 @@ async fn newest_yt_dlp_binary() -> Option<String> {
 /// file: DASH-only sources (most modern YouTube) print two URLs — video
 /// then audio — which the player opens as two FFmpeg inputs. A progressive
 /// source prints one URL that already carries audio.
-async fn resolve_with_yt_dlp(url: &str) -> Result<StreamUrls, StreamError> {
+async fn resolve_with_yt_dlp(url: &str, max_height: u32) -> Result<StreamUrls, StreamError> {
     let ytdlp = newest_yt_dlp_binary()
         .await
         .ok_or(StreamError::YtDlpNotFound)?;
-    resolve_with_yt_dlp_binary(url, &ytdlp).await
+    resolve_with_yt_dlp_binary_at_height(url, &ytdlp, max_height).await
 }
 
-async fn resolve_with_yt_dlp_binary(url: &str, ytdlp: &str) -> Result<StreamUrls, StreamError> {
+async fn resolve_with_yt_dlp_binary_at_height(
+    url: &str,
+    ytdlp: &str,
+    max_height: u32,
+) -> Result<StreamUrls, StreamError> {
+    let selector = format_selector(max_height);
     let output = Command::new(ytdlp)
-        .args([
-            "-g",
-            "-f",
-            "bv*[height<=720]+ba/b[height<=720]/b",
-            "--no-playlist",
-            "--no-update",
-            url,
-        ])
+        .args(["-g", "-f", &selector, "--no-playlist", "--no-update", url])
         .output()
         .await
         .map_err(StreamError::YtDlpSpawn)?;
@@ -276,10 +292,22 @@ mod tests {
     }
 
     #[test]
+    fn format_selector_uses_the_configured_height() {
+        assert_eq!(format_selector(720), "bv*[height<=720]+ba/b[height<=720]/b");
+        assert_eq!(
+            format_selector(1080),
+            "bv*[height<=1080]+ba/b[height<=1080]/b"
+        );
+        assert_eq!(format_selector(0), "bv*[height<=1]+ba/b[height<=1]/b");
+    }
+
+    #[test]
     fn passes_through_direct_video_urls() {
         let url = "https://93.184.216.34/video.mp4";
-        let resolved =
-            smol::block_on(async { resolve_stream_urls(url).await }).expect("direct URL resolves");
+        let resolved = smol::block_on(async {
+            resolve_stream_urls_with_height(url, DEFAULT_STREAM_MAX_HEIGHT).await
+        })
+        .expect("direct URL resolves");
         assert_eq!(
             resolved,
             StreamUrls {
@@ -310,9 +338,10 @@ mod tests {
     fn platform_resolution_failure_is_classified_without_host_mutation() -> anyhow::Result<()> {
         let (_directory, binary) =
             fake_ytdlp("echo 'ERROR: Sign in to confirm your age' >&2; exit 1")?;
-        let error = smol::block_on(resolve_with_yt_dlp_binary(
+        let error = smol::block_on(resolve_with_yt_dlp_binary_at_height(
             "https://www.youtube.com/watch?v=example",
             &binary,
+            DEFAULT_STREAM_MAX_HEIGHT,
         ))
         .expect_err("authorization must fail");
         assert!(error.to_string().contains("denied access"));
@@ -328,9 +357,10 @@ mod tests {
         let (_directory, binary) = fake_ytdlp(
             "echo 'WARNING: No supported JavaScript runtime could be found; some formats may be missing' >&2; echo 'https://93.184.216.34/video.mp4'",
         )?;
-        let resolved = smol::block_on(resolve_with_yt_dlp_binary(
+        let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
             "https://www.youtube.com/watch?v=example",
             &binary,
+            DEFAULT_STREAM_MAX_HEIGHT,
         ))
         .map_err(anyhow::Error::msg)?;
         assert_eq!(resolved.video, "https://93.184.216.34/video.mp4");

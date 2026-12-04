@@ -82,6 +82,16 @@ impl SpendIntent {
     }
 }
 
+/// Default hard per-transaction cap in satoshis (D110).
+///
+/// Shared by the editor settings layer (`kask_bridge`) and the wallet MCP
+/// server's env defaults so the two cannot drift (magic-number audit X-04).
+pub const DEFAULT_PER_TX_CAP_SATS: u64 = 10_000;
+/// Default hard rolling 24-hour spend cap in satoshis (D110).
+pub const DEFAULT_DAILY_CAP_SATS: u64 = 50_000;
+/// Default hard maximum fee cap in satoshis (D110).
+pub const DEFAULT_MAX_FEE_SATS: u64 = 100;
+
 /// Editor-enforced spending policy derived from `KaskWalletSettings`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpendCapPolicy {
@@ -369,6 +379,12 @@ pub fn verify_approval_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_caps_form_a_lattice() {
+        assert!(DEFAULT_MAX_FEE_SATS <= DEFAULT_PER_TX_CAP_SATS);
+        assert!(DEFAULT_PER_TX_CAP_SATS <= DEFAULT_DAILY_CAP_SATS);
+    }
 
     fn test_policy(network: WalletNetwork, mainnet_enabled: bool) -> SpendCapPolicy {
         SpendCapPolicy {

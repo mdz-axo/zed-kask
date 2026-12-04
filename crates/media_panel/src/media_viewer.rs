@@ -47,6 +47,7 @@ use hkask_media::{
     wire::MEDIA_SERVER,
 };
 use serde_json::Value;
+use settings::{Settings as _, SettingsStore};
 use ui::{Icon, IconName, Label, LabelSize, prelude::*};
 use util::ResultExt as _;
 
@@ -747,6 +748,23 @@ impl<K: Clone + Eq> ConfirmArm<K> {
     fn is_armed(&self, key: &K) -> bool {
         self.armed.as_ref() == Some(key)
     }
+}
+
+/// Apply the operator's media settings to a shared widget before use.
+///
+/// The widget is shared across surfaces, so the setting is re-applied on each
+/// render; a settings change takes effect on the next stream load.
+fn apply_media_widget_settings(widget: &Entity<hkask_media_widget::MediaWidget>, cx: &mut App) {
+    let stream_max_height = if cx.try_global::<SettingsStore>().is_some() {
+        kask_bridge::KaskSettings::get_global(cx)
+            .media
+            .stream_max_height
+    } else {
+        hkask_media::media_limits::DEFAULT_STREAM_MAX_HEIGHT
+    };
+    widget.update(cx, |widget, _cx| {
+        widget.set_stream_max_height(stream_max_height);
+    });
 }
 
 pub struct MediaViewer {
@@ -1518,6 +1536,7 @@ impl MediaViewer {
                 )
                 .into_any_element();
         };
+        apply_media_widget_settings(&widget, cx);
 
         // The header row is width-contained: the pane is a flex item whose
         // min-content is the widest row's content width, so an untruncated

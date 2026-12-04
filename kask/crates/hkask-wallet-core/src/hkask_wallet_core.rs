@@ -30,8 +30,9 @@ pub use lightning::{
 };
 pub use network::{PaymentRail, WalletNetwork};
 pub use policy::{
-    ApprovalReceipt, PolicyRefusal, ROLLING_WINDOW_SECS, RollingSpendLedger, SpendCapPolicy,
-    SpendIntent, generate_session_hmac_key, mint_approval_receipt, verify_approval_receipt,
+    ApprovalReceipt, DEFAULT_DAILY_CAP_SATS, DEFAULT_MAX_FEE_SATS, DEFAULT_PER_TX_CAP_SATS,
+    PolicyRefusal, ROLLING_WINDOW_SECS, RollingSpendLedger, SpendCapPolicy, SpendIntent,
+    generate_session_hmac_key, mint_approval_receipt, verify_approval_receipt,
 };
 pub use secrets::{
     NwcUriSummary, SecretValidationError, derive_nut13_seed_from_mnemonic,

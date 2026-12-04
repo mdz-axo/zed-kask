@@ -48,12 +48,6 @@ pub(crate) const PUBLISH_LIST_TOOL: &str = "nostr_publish_list";
 /// (<https://nostr-nips.com/nip-01>). Always requires native editor approval.
 pub(crate) const PUBLISH_PROFILE_TOOL: &str = "nostr_publish_profile";
 
-/// Hard per-zap ceiling for opt-in auto-zap (satoshis).
-pub(crate) const AUTO_ZAP_HARD_MAX_SATS: u64 = 1_000;
-
-/// Hard daily cumulative ceiling for opt-in auto-zap (satoshis).
-pub(crate) const AUTO_ZAP_HARD_DAILY_CAP_SATS: u64 = 10_000;
-
 /// Fail-closed daily budget tracker for opt-in Like (`+`) auto-zaps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AutoZapTracker {
@@ -86,13 +80,16 @@ impl AutoZapTracker {
         if amount_sats == 0 {
             return Err("auto_zap_sats must be > 0".to_string());
         }
-        let effective_max = max_sats.min(AUTO_ZAP_HARD_MAX_SATS);
+        // The hard ceilings are shared with the settings layer
+        // (`hkask_nostr_core::zaps`), so a configured cap can never exceed
+        // the safety bound the panel enforces.
+        let (effective_max, effective_daily) =
+            hkask_nostr_core::zaps::effective_auto_zap_caps(max_sats, daily_cap_sats);
         if amount_sats > effective_max {
             return Err(format!(
                 "{amount_sats} sats exceeds per-zap cap ({effective_max} sats)"
             ));
         }
-        let effective_daily = daily_cap_sats.min(AUTO_ZAP_HARD_DAILY_CAP_SATS);
         let next_total = self.spent_today_sats.saturating_add(amount_sats);
         if next_total > effective_daily {
             return Err(format!(

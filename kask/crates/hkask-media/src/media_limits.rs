@@ -20,3 +20,8 @@ pub const MAX_CAPTURE_DURATION_SECS: f32 = 3600.0;
 pub const DEFAULT_LAYERS_TRANSCRIPT_LIMIT: u32 = 200;
 /// Maximum page size accepted by `layers_transcript` (admission cap).
 pub const MAX_LAYERS_TRANSCRIPT_LIMIT: u32 = 1000;
+/// Default maximum stream height (720p) for platform video resolution.
+///
+/// The media/nostr panels read `kask.media.stream_max_height` and pass it to
+/// the widget's yt-dlp format selector; this is the shared default.
+pub const DEFAULT_STREAM_MAX_HEIGHT: u32 = 720;

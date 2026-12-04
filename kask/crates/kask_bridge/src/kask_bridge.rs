@@ -111,13 +111,12 @@ pub use passphrase_rotation::{
     schedule_db_passphrase_rotation,
 };
 pub use settings::{
-    DEFAULT_NOSTR_BLOSSOM_MAX_BYTES, DEFAULT_WALLET_DAILY_CAP_SATS, DEFAULT_WALLET_MAX_FEE_SATS,
-    DEFAULT_WALLET_PER_TX_CAP_SATS, KaskCondenserSettings, KaskCorpusSettings, KaskCuratorSettings,
-    KaskGeneralSettings, KaskMcpSettings, KaskMediaSettings, KaskMemorySettings,
-    KaskModelsSettings, KaskNostrBlossomSettings, KaskNostrGitSettings, KaskNostrRelaySettings,
-    KaskNostrSettings, KaskPrivateInferenceSettings, KaskResearchSettings, KaskScenariosSettings,
-    KaskSettings, KaskWalletSettings, NostrGitBackingHost, NostrGitVisibility,
-    WalletNetworkContent,
+    DEFAULT_NOSTR_BLOSSOM_MAX_BYTES, KaskCondenserSettings, KaskCorpusSettings,
+    KaskCuratorSettings, KaskGeneralSettings, KaskMcpSettings, KaskMediaSettings,
+    KaskMemorySettings, KaskModelsSettings, KaskNostrBlossomSettings, KaskNostrGitSettings,
+    KaskNostrRelaySettings, KaskNostrSettings, KaskPrivateInferenceSettings, KaskResearchSettings,
+    KaskScenariosSettings, KaskSettings, KaskWalletSettings, NostrGitBackingHost,
+    NostrGitVisibility, WalletNetworkContent,
 };
 
 mod metacognition_bridge;

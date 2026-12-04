@@ -428,3 +428,56 @@ primitives:
       symbol: embedding_routes_name_registered_embedding_providers
       command: cargo test -p hkask-inference embedding_routes_name_registered_embedding_providers
     note: Added 2026-12-04 from the magic-number audit (C-01/C-02) Wave 2.
+
+  - id: arch-auto-zap-cap-ceilings
+    tier: architectural
+    name: Auto-zap hard ceilings are shared by settings and panel
+    assertion: >-
+      The auto-zap per-zap and daily hard ceilings live in hkask-nostr-core;
+      the panel and KaskNostrSettings both clamp through
+      effective_auto_zap_caps, so a configured cap cannot exceed the safety
+      bound the panel enforces.
+    status: test_pinned
+    scope: kask_bridge Nostr settings, nostr_panel auto-zap tracker
+    owner: hkask-nostr-core maintainer
+    enforced_at: kask/crates/hkask-nostr-core/src/zaps.rs
+    check:
+      path: kask/crates/hkask-nostr-core/src/zaps.rs
+      symbol: auto_zap_caps_clamp_to_the_shared_hard_ceilings
+      command: cargo test -p hkask-nostr-core auto_zap_caps_clamp_to_the_shared_hard_ceilings && cargo test -p kask_bridge auto_zap_settings_clamp_to_the_shared_hard_ceilings
+    note: Added 2026-12-04 from the magic-number audit (X-04) Wave 2.
+
+  - id: arch-wallet-cap-defaults-shared
+    tier: architectural
+    name: Wallet cap defaults have one source across editor and MCP server
+    assertion: >-
+      DEFAULT_PER_TX_CAP_SATS, DEFAULT_DAILY_CAP_SATS and
+      DEFAULT_MAX_FEE_SATS live in hkask-wallet-core; kask_bridge settings
+      and the wallet MCP server's env defaults both use them, and the
+      defaults form a max-fee <= per-tx <= daily lattice.
+    status: test_pinned
+    scope: kask_bridge wallet settings, hkask-mcp-wallet config
+    owner: hkask-wallet-core maintainer
+    enforced_at: kask/crates/hkask-wallet-core/src/policy.rs
+    check:
+      path: kask/crates/hkask-wallet-core/src/policy.rs
+      symbol: default_caps_form_a_lattice
+      command: cargo test -p hkask-wallet-core default_caps_form_a_lattice && cargo test -p kask_bridge wallet_defaults_use_the_shared_cap_constants
+    note: Added 2026-12-04 from the magic-number audit (X-04) Wave 2.
+
+  - id: arch-stream-height-setting
+    tier: architectural
+    name: Platform stream height is a setting with a shared default
+    assertion: >-
+      kask.media.stream_max_height (default 720 from hkask-media) drives the
+      yt-dlp format selector in the media and Nostr panels; the selector is
+      built by one function and direct media files are unaffected.
+    status: test_pinned
+    scope: hkask-media-widget streaming, media_panel, nostr_panel
+    owner: hkask-media-widget maintainer
+    enforced_at: crates/hkask-media-widget/src/streaming.rs
+    check:
+      path: crates/hkask-media-widget/src/streaming.rs
+      symbol: format_selector_uses_the_configured_height
+      command: cargo test -p hkask-media-widget format_selector_uses_the_configured_height && cargo test -p kask_bridge media_stream_height_uses_the_shared_default_and_persists
+    note: Added 2026-12-04 from the magic-number audit (P-01) Wave 2.

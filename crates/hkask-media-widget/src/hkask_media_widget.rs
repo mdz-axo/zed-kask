@@ -31,6 +31,8 @@ mod media_ref;
 mod media_widget;
 mod simple_slider;
 mod streaming;
+
+pub use streaming::DEFAULT_STREAM_MAX_HEIGHT;
 mod transport;
 mod video_decoder;
 

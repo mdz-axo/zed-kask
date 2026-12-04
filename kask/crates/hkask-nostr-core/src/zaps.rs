@@ -21,6 +21,28 @@ pub const NUTZAP_KIND: u16 = 9_321;
 /// NIP-61 nutzap mint/relay/P2PK preference list kind.
 pub const NUTZAP_INFO_KIND: u16 = 10_019;
 
+/// Hard per-zap ceiling for opt-in auto-zap (satoshis).
+///
+/// This is client safety policy, not a Nostr protocol limit. It lives beside
+/// the zap primitives so the settings layer and the panel enforce the same
+/// ceiling (magic-number audit X-04).
+pub const AUTO_ZAP_HARD_MAX_SATS: u64 = 1_000;
+
+/// Hard rolling-day ceiling for opt-in auto-zap (satoshis).
+pub const AUTO_ZAP_HARD_DAILY_CAP_SATS: u64 = 10_000;
+
+/// Clamp configured auto-zap caps to the shared hard ceilings.
+///
+/// Returns `(per_zap_cap, daily_cap)`. The panel and the settings layer both
+/// use this so a configured value can never exceed the hard safety bound.
+#[must_use]
+pub fn effective_auto_zap_caps(max_sats: u64, daily_cap_sats: u64) -> (u64, u64) {
+    (
+        max_sats.min(AUTO_ZAP_HARD_MAX_SATS),
+        daily_cap_sats.min(AUTO_ZAP_HARD_DAILY_CAP_SATS),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ZapParseError {
     #[error("unexpected event kind (expected {expected}, got {actual})")]
@@ -290,6 +312,13 @@ pub fn verify_bolt11_zap_invoice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_zap_caps_clamp_to_the_shared_hard_ceilings() {
+        assert_eq!(effective_auto_zap_caps(21, 210), (21, 210));
+        assert_eq!(effective_auto_zap_caps(5_000, 50_000), (1_000, 10_000));
+        assert_eq!(effective_auto_zap_caps(1_000, 10_000), (1_000, 10_000));
+    }
 
     #[test]
     fn nip61_p2pk_pubkey_enforces_02_prefix_and_66_hex_chars() {

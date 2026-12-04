@@ -24,6 +24,7 @@ hkask-memory.workspace = true
 hkask-storage.workspace = true
 hkask-experimentation.workspace = true
 hkask-kata-kanban.workspace = true
+hkask-media.workspace = true
 
 hkask-inference.workspace = true
 hkask-keystore.workspace = true
