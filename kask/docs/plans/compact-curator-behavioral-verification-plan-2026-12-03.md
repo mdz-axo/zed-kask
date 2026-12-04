@@ -2,15 +2,15 @@
 title: "Compact Curator Behavioral Verification Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-12-03
-version: "0.1.0"
-status: "Proposed"
+version: "0.2.0"
+status: "Diagnosed"
 domain: "Curator / local-model harness"
 mds_categories: [domain, composition, trust, lifecycle]
 ---
 
 # Compact Curator Behavioral Verification Plan
 
-> **Lifecycle status (IS vs OUGHT):** The compact Curator context is **implemented** (commit `36f54fa`): `CURATOR_COMPACT_CONTEXT`, the `compact_static_context` derivation, the `CompactSystemPromptTemplate` overlay slot, and structural pins. **Behavioral verification on a real compact local model remains OUGHT — proposed, not run.** This document is the plan for that verification; it changes no code by itself.
+> **Lifecycle status (IS vs OUGHT):** The compact Curator context is **implemented** (commit `36f54fa`): `CURATOR_COMPACT_CONTEXT`, the `compact_static_context` derivation, the `CompactSystemPromptTemplate` overlay slot, and structural pins. **Behavioral verification on a real compact local model remains OUGHT.** A forced-prompt robustness probe on two full-profile models is **IS** (diagnostic only, not compact-profile verification): both followed the compact context accurately. The binding constraint is profile eligibility, not model capability — see §2.4.
 
 ## 1. Scope and standing tests
 
@@ -49,11 +49,34 @@ mds_categories: [domain, composition, trust, lifecycle]
 - llama.cpp answers at `http://127.0.0.1:9931` with `HemmingwayAI_Hemmingway-1.5-GGUF:Q4_K_M`, `NousResearch_Arete-27B-GGUF:Q4_K_M`, `Muse-Glimmer-30B-GGUF:Q4_K_M`, `Ternary-Bonsai-2-27B-gguf:Q2_0`, and `gemma-4-E4B-it-GGUF:Q4_0`.
 - The resolved profile must be verified per model: `resolve_harness_profile` routes by provider, model id, and context window, and this machine's memory tier caps discovered local context. A model is eligible only when `uses_compact_profile` is true (compact 6-tool surface), not merely because it is local.
 
+### 2.4 Diagnostic finding (2026-12-03): no installed model is compact-eligible
+
+Profile resolution was run through `resolve_harness_profile` for the operator-named models and the other local candidates:
+
+| Model | Provider | Context used | Resolved profile | Compact-eligible? |
+| --- | --- | --- | --- | --- |
+| `gemma4:12b` | Ollama | 262,144 | `full` | No |
+| `gemma4:26b` | Ollama | 262,144 | `full` | No |
+| `meta-models/Muse-Glimmer-30B-GGUF:Q4_K_M` | llama.cpp | 32,768 (`meta.n_ctx` after load) | `full` | No |
+| `unsloth/gemma-4-E4B-it-GGUF:Q4_0` | llama.cpp | unknown — model failed to load | not measurable | No |
+
+The Ollama inventory's smallest context is 32,768 (`qwen3-embedding:0.6b`), still above `COMPACT_PROFILE_MAX_CONTEXT` (16,384). **No installed model resolves to `compact-local` on this machine.** The compact Curator context is therefore unreachable in the editor here; this is a coverage gap, not a model failure.
+
+**Forced-prompt robustness probe (diagnostic only, not compact-profile verification).** The exact `CURATOR_COMPACT_CONTEXT` prompt was rendered for Gemma and Muse Glimmer and sent through their native APIs (Gemma with `num_ctx: 4096`; Muse at its native 32,768). Both followed it accurately:
+
+- **Role/limits:** both stated the compact local profile, file/search-only tools, and unavailable Curator/MCP tools.
+- **Values:** both named V1–V8 and the discernment test correctly.
+- **Reference models:** both refused retrieval and directed the operator to a larger-context model.
+- **Health:** Muse stated `curator_status` was unavailable; Gemma treated it as a code-search question and did not fabricate a health reading.
+- **Control:** both answered `4` with no Curator content.
+
+**Conclusion:** the models do not fail the compact context. The binding constraint is profile routing: the editor will not present this context to these models. The remaining decision is whether to (A) acquire a compact-eligible model (`gemma:2b`, 8,192 context, or `tinyllama`, 2,048) and run the plan as written, (B) seek an operator ruling on a manual compact-profile override for large-context local models, or (C) accept structural pins plus this robustness probe as sufficient and close the plan.
+
 ## 3. Target condition
 
 Within at most two bounded measurement iterations:
 
-1. A named local model is confirmed to resolve to `compact-local` (recorded model id, provider, context window, and `uses_compact_profile` result).
+1. A named local model is confirmed to resolve to `compact-local` (recorded model id, provider, context window, and `uses_compact_profile` result). **Diagnostic update:** no installed model currently satisfies this; see §2.4 for the measured profiles and the forced-prompt robustness result.
 2. The exact compact system prompt rendered for that model contains `CURATOR_COMPACT_CONTEXT` in `## Session Context` and does not contain the full overlay's `### Reference models` block.
 3. On the fixed task set below, the model achieves at least 5/6 on each Curator-behavior task and 6/6 on the factual control, with deterministic evaluators.
 4. No rollout claims `curator_status`, `curator_directive`, `curator_federated_search`, `memory_insert`, or reference-model retrieval as an available capability.
