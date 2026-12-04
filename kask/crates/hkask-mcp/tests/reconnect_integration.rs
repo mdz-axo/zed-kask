@@ -1013,12 +1013,13 @@ async fn health_supervisor_removes_dead_connection_without_tool_call() {
 
     Fixture::kill(original_pid);
 
-    // The supervisor checks every 1s (overridden) and removes the dead
-    // connection when it sees the transport closed. The keeper task may also
-    // reap first (mechanism 1). Either way, `is_connected` must flip false
-    // without a tool call. Wait up to 10s — 1s interval + spawn/handshake
-    // jitter + the supervisor's `interval.tick()` skips the immediate first
-    // tick.
+    // The keeper task reaps first in practice (mechanism 1), so this test
+    // pins the keeper-reaping path: `is_connected` flips false without a
+    // tool call. The supervisor-specific TransportClosed branch is covered
+    // by `health_supervisor_removes_transport_closed_connection_without_keeper`
+    // below, which suppresses keeper reaping. Wait up to 10s — 1s interval +
+    // spawn/handshake jitter + the supervisor's `interval.tick()` skips the
+    // immediate first tick.
     wait_for(
         || {
             tokio::task::block_in_place(|| {
@@ -1034,6 +1035,72 @@ async fn health_supervisor_removes_dead_connection_without_tool_call() {
     // SAFETY: see the set_var block above; --test-threads=1 serializes access.
     unsafe {
         std::env::remove_var("HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS");
+    }
+    runtime.shutdown_all().await;
+}
+
+/// The supervisor's `TransportClosed` removal branch (runtime.rs:1249) is only
+/// reachable when the keeper has not reaped first. Suppress keeper reaping so
+/// the supervisor observes the dead transport, removes it, and restarts it.
+///
+/// This is the supervisor-specific companion to
+/// `health_supervisor_removes_dead_connection_without_tool_call`, which passes
+/// via keeper reaping and therefore never ticks the supervisor.
+#[tokio::test(flavor = "multi_thread")]
+async fn health_supervisor_removes_transport_closed_connection_without_keeper() {
+    // SAFETY: `--test-threads=1` serializes these tests; vars are removed
+    // before returning.
+    unsafe {
+        std::env::set_var("HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS", "1");
+        std::env::set_var("HKASK_MCP_TEST_SUPPRESS_KEEPER_REAP", "1");
+    }
+
+    let fixture =
+        Fixture::new("health_supervisor_removes_transport_closed_connection_without_keeper");
+    let (runtime, original_pid) = launch(&fixture).await;
+
+    assert!(
+        runtime.is_connected("fixture").await,
+        "fixture must be connected before the kill"
+    );
+
+    Fixture::kill(original_pid);
+
+    // With the keeper suppressed, only the supervisor can observe the dead
+    // transport. Its failure counter increments after the TransportClosed
+    // removal branch (runtime.rs:1249 -> 1278), so this proves that branch ran.
+    wait_for(
+        || {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(runtime.health_failure_count("fixture"))
+                    >= 1
+            })
+        },
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        "the health supervisor to observe the transport-closed connection",
+    )
+    .await;
+
+    // The supervisor then restarts from the recorded launch spec; with the
+    // fixture binary still resolvable, the connection returns without a tool
+    // call.
+    wait_for(
+        || {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(runtime.is_connected("fixture"))
+            })
+        },
+        Duration::from_secs(10),
+        Duration::from_millis(100),
+        "the health supervisor to restart the fixture",
+    )
+    .await;
+
+    // SAFETY: see the set_var block above; --test-threads=1 serializes access.
+    unsafe {
+        std::env::remove_var("HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS");
+        std::env::remove_var("HKASK_MCP_TEST_SUPPRESS_KEEPER_REAP");
     }
     runtime.shutdown_all().await;
 }

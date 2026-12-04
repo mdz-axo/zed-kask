@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result, bail};
 use clap::Parser;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -210,6 +210,20 @@ fn parse_breakpoint(raw: &str) -> Result<(String, i64)> {
     Ok((file.to_string(), line.parse()?))
 }
 
+/// Group breakpoints by source path. DAP `setBreakpoints` replaces every
+/// breakpoint for a source on each request, so all lines for one file must be
+/// sent in a single request; one request per line silently drops all but the
+/// last line (and BugStalker only removes the first address of the previous
+/// line, leaving orphaned int3 breakpoints behind).
+fn group_breakpoints(raw: &[String]) -> Result<BTreeMap<String, Vec<i64>>> {
+    let mut grouped: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for item in raw {
+        let (file, line) = parse_breakpoint(item)?;
+        grouped.entry(file).or_default().push(line);
+    }
+    Ok(grouped)
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     std::fs::create_dir_all(&args.out)?;
@@ -245,14 +259,14 @@ fn main() -> Result<()> {
     )?;
     dap.wait_response(launch, timeout)?;
 
-    for raw in &args.breakpoints {
-        let (file, line) = parse_breakpoint(raw)?;
+    for (file, lines) in group_breakpoints(&args.breakpoints)? {
+        let breakpoints: Vec<Value> = lines.iter().map(|line| json!({ "line": line })).collect();
         let request = dap.send(
             "setBreakpoints",
             json!({
                 "source": { "path": file },
-                "breakpoints": [{ "line": line }],
-                "lines": [line],
+                "breakpoints": breakpoints,
+                "lines": lines,
             }),
         )?;
         dap.wait_response(request, timeout)?;
@@ -337,6 +351,14 @@ fn main() -> Result<()> {
         transcript.write_all(b"\n")?;
     }
 
+    let breakpoint_stops = observations
+        .iter()
+        .filter(|observation| observation["reason"] == "breakpoint")
+        .count();
+    let exception_stops = observations
+        .iter()
+        .filter(|observation| observation["reason"] == "exception")
+        .count();
     let summary = json!({
         "binary": binary,
         "binary_sha256": binary_sha256,
@@ -345,6 +367,8 @@ fn main() -> Result<()> {
         "function_breakpoints": args.function_breakpoints,
         "debuggee_args": args.debuggee_args,
         "observations": observations,
+        "breakpoint_stops": breakpoint_stops,
+        "exception_stops": exception_stops,
         "expectation": args.expectation,
         "expectation_match": Value::Null,
         "exit_code": exit_code,
@@ -356,9 +380,33 @@ fn main() -> Result<()> {
         serde_json::to_vec_pretty(&summary)?,
     )?;
     println!(
-        "bs-probe: {} observation(s) -> {}",
+        "bs-probe: {} observation(s) ({} breakpoint, {} exception) -> {}",
         summary["observations"].as_array().map_or(0, Vec::len),
+        summary["breakpoint_stops"].as_u64().unwrap_or(0),
+        summary["exception_stops"].as_u64().unwrap_or(0),
         args.out.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_breakpoints_by_source_preserving_order() {
+        let raw = vec![
+            "a.rs:10".to_string(),
+            "b.rs:20".to_string(),
+            "a.rs:30".to_string(),
+        ];
+        let grouped = group_breakpoints(&raw).expect("valid breakpoints");
+        assert_eq!(grouped.get("a.rs"), Some(&vec![10, 30]));
+        assert_eq!(grouped.get("b.rs"), Some(&vec![20]));
+    }
+
+    #[test]
+    fn rejects_malformed_breakpoint() {
+        assert!(group_breakpoints(&["no-line".to_string()]).is_err());
+    }
 }

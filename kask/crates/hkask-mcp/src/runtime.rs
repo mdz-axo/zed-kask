@@ -165,20 +165,44 @@ fn configured_spawn_runtime() -> Option<tokio::runtime::Handle> {
 /// Logs a warning on parse failure per `.rules` (numeric env vars that fail
 /// to parse must `log::warn!` naming the malformed value).
 fn resolve_duration_env_secs(var: &str, default: Duration) -> Duration {
+    resolve_duration_env_secs_with_zero(var, default, true)
+}
+
+/// Resolve a duration used as a `tokio::time::interval` period. Zero is
+/// rejected in favor of `default`: `tokio::time::interval` panics on a zero
+/// period, which would silently kill the consuming task.
+fn resolve_interval_env_secs(var: &str, default: Duration) -> Duration {
+    resolve_duration_env_secs_with_zero(var, default, false)
+}
+
+fn resolve_duration_env_secs_with_zero(var: &str, default: Duration, allow_zero: bool) -> Duration {
     match std::env::var(var) {
-        Ok(val) => match val.parse::<u64>() {
-            Ok(secs) => Duration::from_secs(secs),
-            Err(_) => {
-                tracing::warn!(
-                    target: "hkask.mcp",
-                    env_var = %var,
-                    value = %val,
-                    "Failed to parse as u64 seconds — using default"
-                );
-                default
-            }
-        },
+        Ok(val) => parse_duration_env_secs(var, &val, default, allow_zero),
         Err(_) => default,
+    }
+}
+
+fn parse_duration_env_secs(var: &str, val: &str, default: Duration, allow_zero: bool) -> Duration {
+    match val.parse::<u64>() {
+        Ok(0) if !allow_zero => {
+            tracing::warn!(
+                target: "hkask.mcp",
+                env_var = %var,
+                value = %val,
+                "Zero seconds is not a valid interval — using default"
+            );
+            default
+        }
+        Ok(secs) => Duration::from_secs(secs),
+        Err(_) => {
+            tracing::warn!(
+                target: "hkask.mcp",
+                env_var = %var,
+                value = %val,
+                "Failed to parse as u64 seconds — using default"
+            );
+            default
+        }
     }
 }
 
@@ -257,7 +281,7 @@ impl Default for McpRuntimeConfig {
                 "HKASK_MCP_STARTUP_MAX_BACKOFF_SECS",
                 DEFAULT_STARTUP_MAX_BACKOFF,
             ),
-            health_check_interval: resolve_duration_env_secs(
+            health_check_interval: resolve_interval_env_secs(
                 "HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS",
                 DEFAULT_HEALTH_CHECK_INTERVAL,
             ),
@@ -1041,6 +1065,14 @@ impl McpRuntime {
                 }
             };
             if !reaped {
+                return;
+            }
+            // Test seam: leave the dead transport in place so the health
+            // supervisor observes `TransportClosed` instead of losing the
+            // race to this keeper. Compiled only with `test-fixture`; the
+            // reconnect integration suite sets the variable per test.
+            #[cfg(feature = "test-fixture")]
+            if std::env::var_os("HKASK_MCP_TEST_SUPPRESS_KEEPER_REAP").is_some() {
                 return;
             }
             let _lifecycle = reap_lifecycle.lock().await;
@@ -3024,6 +3056,50 @@ mod metering_tests {
 #[cfg(test)]
 mod config_tests {
     use super::*;
+
+    /// A zero health-check interval must fall back to the default rather than
+    /// reaching `tokio::time::interval`, which panics on a zero period and
+    /// would silently kill the supervisor task.
+    #[test]
+    fn zero_health_check_interval_falls_back_to_default() {
+        assert_eq!(
+            parse_duration_env_secs(
+                "HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS",
+                "0",
+                DEFAULT_HEALTH_CHECK_INTERVAL,
+                false,
+            ),
+            DEFAULT_HEALTH_CHECK_INTERVAL
+        );
+    }
+
+    #[test]
+    fn nonzero_health_check_interval_is_preserved() {
+        assert_eq!(
+            parse_duration_env_secs(
+                "HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS",
+                "1",
+                DEFAULT_HEALTH_CHECK_INTERVAL,
+                false,
+            ),
+            Duration::from_secs(1)
+        );
+    }
+
+    /// Non-interval durations keep their existing zero semantics (for
+    /// example a zero reconnect cooldown means no cooldown).
+    #[test]
+    fn zero_remains_valid_for_non_interval_durations() {
+        assert_eq!(
+            parse_duration_env_secs(
+                "HKASK_MCP_RECONNECT_COOLDOWN_SECS",
+                "0",
+                DEFAULT_RECONNECT_COOLDOWN,
+                true,
+            ),
+            Duration::ZERO
+        );
+    }
 
     /// F6 pin: the startup handshake/discovery deadline has its own dedicated
     /// 60s constant (the D3-intended value) — `McpRuntimeConfig::default()`

@@ -714,7 +714,7 @@ process lifetime. Unset or unparsable values fall back to documented defaults
 | `HKASK_MCP_STARTUP_MAX_BACKOFF_SECS` | `10` | Cap on startup retry backoff (seconds). |
 | `HKASK_MCP_STARTUP_TIMEOUT_SECS` | `60` | Deadline for a spawned server's handshake and tool discovery. Deliberately independent of the health-check interval (F6). |
 | `HKASK_MCP_CALL_TIMEOUT_SECS` | `300` | Deadline for one already-dispatched tool call (F2/P1b). Firing reports `DispatchError::Interrupted` — a timeout proves no non-delivery, never a proven failure. |
-| `HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS` | `60` | Interval between proactive MCP server health checks. |
+| `HKASK_MCP_HEALTH_CHECK_INTERVAL_SECS` | `60` | Interval between proactive MCP server health checks. `0` is rejected and falls back to the default (a zero `tokio::time::interval` period panics the supervisor task). |
 | `HKASK_MCP_MAX_HEALTH_FAILURES` | `3` | Max consecutive health-check failures before the supervisor stops auto-healing. |
 | `HKASK_MCP_MAX_READ_BYTES` | `33554432` (32 MiB) | Read size cap for `read_capped` (CWE-400). 0 is rejected (would block all reads). |
 | `HKASK_MEMORY_LIFE_DAYS` | `90` | Memory retention in days (≈ a quarter). Controls decay constant in the Bayesian forgetting model. |
