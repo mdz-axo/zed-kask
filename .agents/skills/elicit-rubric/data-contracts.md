@@ -1,0 +1,261 @@
+# elicit-rubric data contracts
+
+Companion to `SKILL.md`. The deterministic gates in `gates.md` enforce the structural subset; the template/JSON-Schema layer owns lexical and nested-shape obligations.
+
+## Data contracts
+
+### `RubricPack`
+
+| Field | Type | Rule |
+|---|---|---|
+| `id` | string | Nonblank; lexical pattern `^[a-z_][a-z0-9_]*$` is a template/JSON-Schema obligation. |
+| `version` | string | Nonblank; changes create a successor, never a silent edit. |
+| `scope` | string | One bounded artifact class and decision context. |
+| `author` | string | Named accountable expert. |
+| `domain_profile_ref` | string | Required `<domain_id>@<profile_version>` reference to the profile that supplies domain content. |
+| `acceptance_authority` | object, optional | `{legal_context, jurisdiction, principal, agent, attribution_basis, acceptance_act, dispute_path}` for delegated or contractual acceptance. `jurisdiction` may be `not_applicable`; a rubric outcome is evidence for, never equivalent to, legal acceptance. |
+| `status` | string | `draft`, `approved_for_draft_board`, or `active`. The skill never emits `active`. |
+
+### `Criterion`
+
+| Field | Type | Rule |
+|---|---|---|
+| `id` | string | Unique within the pack; same lexical-pattern obligation as pack id. |
+| `class` | string | `quality`, `gate`, or `disqualifier`. |
+| `statement` | string | One assessable proposition in the expert's terms. |
+| `authority` | string | **Assessment authority**: `deterministic`, `pinned_ai_judge`, or `named_human`. It does not confer acceptance authority. |
+| `weight` | number | Quality: > 0. Gate/disqualifier: 0. |
+| `scale` | string | `binary` or `anchored_0_2`. |
+| `scale_rationale` | string | Why this granularity fits the decision; more levels are not assumed better. |
+| `anchors` | array | Non-empty for quality; describes observable levels. |
+| `anchor_clarity` | string | Two-rater evidence that adjacent levels are distinguishable; for AI judges, order/direction-check evidence. |
+| `examples` | array | Concrete examples/counterexamples; may be empty only where the expert supplied none. |
+| `evidence_rule` | string | What evidence a finding must cite. |
+| `rationale_guidance` | object | `{pass, fail}` nonblank strings supplied by the expert: what a useful explanation and next step look like for this criterion. It must point back to the pre-agreed criterion and evidence rule; it must not introduce a new standard. Template/JSON-Schema obligation. |
+| `source_refs` | array | Non-empty profile leaf ids; checked by `RUBRIC-COMPOSE-1`. |
+| `confirmed_by` | string | Nonblank and equal to `profile.recomposition.confirmed_by`; a consistency check, not proof of identity. |
+| `elicitation_method` | string | `contrastive_case`, `critical_incident`, `repertory_grid`, `delphi`, `cognitive_task_analysis`, `hard_condition`, or `other`. |
+| `case_id` | string | The eliciting case or artifact; nonblank when the criterion came from a concrete case. |
+| `expert_quote` | string | The expert's own words supporting the criterion; nonblank for elicited criteria. |
+| `contrast_type` | string | `good`, `bad`, `borderline`, or `not_applicable`. |
+| `tier` | string | Quality only: `mandatory` requires a pass independently of the score; `optional` has no independent pass requirement. Advisory AI qualities must be `optional`. |
+| `contested` | boolean, optional | `true` when expert disagreement or a probe conflict remains unresolved. |
+| `contested_reason` | string, optional | Required and nonblank when `contested` is `true`; records the disagreement and the human-only/adjudication path. |
+
+Class-specific authority rules:
+
+- `gate` requires `deterministic` authority.
+- `disqualifier` requires `deterministic` or `named_human`; never
+  `pinned_ai_judge` alone.
+- `quality` may use any authority. `pinned_ai_judge` findings are advisory
+  for this decision rule even after calibration.
+
+**Compound-predicate boundary.** A criterion statement may be logically
+compound, and a deterministic gate may encode a complex predicate. That is
+expressiveness, not native support for sequence, conditionality, or
+disjunction. An omnibus gate whose evidence rule is the assessor's overall
+impression is an anti-pattern: it defeats the inspectability that makes a
+rubric useful. Such standards require either a native acceptance-profile
+extension or a disclosed limitation with human-only assessment.
+
+**Lexical-id boundary.** `lisp_eval` has no regular-expression operator. The
+gates check nonblank and uniqueness; the snake_case lexical pattern is a
+template/JSON-Schema obligation and must not be described as Lisp-enforced.
+
+### `DecisionRule`
+
+| Field | Type | Rule |
+|---|---|---|
+| `threshold` | number or null | An expressly agreed minimum in `[0,1]` for the normalized non-advisory quality score. Use `null` when scoring is feedback only or there is no score. |
+| `standard_setting` | object | Required when `threshold` is non-null: `{method, rationale, borderline_examples, panel, training, iterations, impact_data, decision_consistency, residual_value_judgments, revalidation_triggers}`. A threshold without it is an open standard-setting gap. |
+| `human_closure_required` | boolean | Must be `true` in zed-kask. |
+
+Score semantics:
+
+- binary quality: `pass = 1`, `fail`/`unknown = 0`;
+- `anchored_0_2`: `rating / 2` for known findings, with `rating` in `[0,2]`;
+  an unknown contributes 0 regardless of any supplied rating;
+- quality score = `Σ(weight × value) / Σ(weight)` over non-advisory
+  quality criteria; gates, disqualifiers, and AI advisory qualities are
+  excluded from both sums;
+- mandatory qualities must pass regardless of their score or weight;
+- a confirmed disqualifier voids; an unresolved disqualifier blocks without voiding;
+- unknown required findings block without asserting failure. Unknown optional non-advisory findings block only when the agreed threshold depends on them. Record unavailable evidence as `unknown`, not a fabricated zero or a missing finding row;
+- advisory AI failures and unknowns can only add review flags.
+
+**Decision-semantics boundary.** Weights express trade-offs, not just
+importance ([OECD & European Union, 2008](https://doi.org/10.1787/9789264043466-en)).
+The weighted score cannot override an independent pass requirement or veto. Pareto acceptance (must clear
+every dimension), conditional criteria, ordered traces, and disjunctive
+acceptance profiles are not native. They require a core extension or separate
+packs/human-only assessment; they must not be forced into a weighted average
+that hides the trade-off.
+
+### `Finding`
+
+| Field | Type | Rule |
+|---|---|---|
+| `criterion_id` | string | Must reference exactly one criterion. |
+| `verdict` | string | `pass`, `fail`, or `unknown`. For a disqualifier, `fail` means the disqualifying condition is present; `unknown` is treated conservatively as blocking. |
+| `authority` | string | Must equal the criterion's required authority. |
+| `assessor` | string | Nonblank identity of the check, judge, or human. |
+| `evidence_count` | integer | ≥ 0; ≥ 1 for `pass` and `fail`. |
+| `subject_digest` | string | Must equal the assessment subject digest. |
+| `pack_version` | string | Must equal the assessment pack version. |
+| `rating` | number, optional | Required in `[0,2]` for non-unknown `anchored_0_2` findings. |
+
+### `Assessment` and `CalibrationRecord`
+
+An assessment contains `assessment_id`, `pack_version`, `subject_uri`,
+`subject_digest`, `findings[]`, `decision_receipt`, `rationale`,
+`rationale_receipt`, `aggregate`, and `outcome`. It is a separate record from
+the pack; criterion cards are never assessment records. An outcome is not a
+complete verdict until both `RUBRIC-DECISION-1` and `RUBRIC-RATIONALE-1` are
+valid. A missing or invalid rationale blocks settlement.
+
+A calibration record contains `status` (`passed`/`failed`), `metric`
+(`macro_f1` or `agreement`), `value`, `threshold`, `sample_count`, `judge_id`,
+`judge_kind` (`deterministic`, `pinned_ai_judge`, or `named_human`),
+`rubric_version`, and `validity_audit`. A `pinned_ai_judge` record also
+contains:
+
+- `judge_protocol`: `{model_id, prompt_digest, evaluated_at, provider,
+  model_version, decoding_parameters, order_randomization, batch_size,
+  vote_count}`;
+- `evaluation_report`: `{artifact_set_size_justification, class_balance,
+  per_criterion_coverage, per_category_coverage, balanced_accuracy,
+  per_class_recall, confusion_matrix, repeated_run_stability,
+  position_consistency, prompt_sensitivity, error_taxonomy}`. The three
+  stability/bias scores are numbers in `[0,1]`; `prompt_sensitivity` is a
+  stability score (1 = no degradation), not a raw delta.
+
+Activation additionally requires an `approved` `human_decision` record, zero
+open unknowns, a passed `rationale_revision_test`, and a valid independent
+`ValidationRecord`. Five samples and two raters are a smoke test, not
+sufficient validation for high-stakes AI judging.
+
+## `DecisionRationale`
+
+The rationale is part of the verdict record. It explains the decision against
+the frozen pack; it never adds a criterion after the work has been seen.
+
+| Field | Type | Rule |
+|---|---|---|
+| `assessment_id` | string | Nonblank; binds the rationale to the assessment. |
+| `subject_digest` | string | Must equal the assessment subject digest. |
+| `pack_version` | string | Must equal the assessment pack version. |
+| `decision_status` | string | Must equal `decision_receipt.status`. |
+| `blocks_selection` | boolean | Must equal `decision_receipt.blocks_selection`. |
+| `rationale_author` | string | Nonblank identity of the agent or person assembling the rationale. |
+| `dispute_path` | string | Nonblank route for challenging the criterion or its application. |
+| `criterion_rationales` | array | Exactly one `CriterionRationale` per criterion; no extras or duplicates. |
+| `blocking_reasons` | array | Non-empty for a blocking decision; ordered by the decision precedence. |
+| `revision_guidance` | array | Non-empty for a blocking decision; criterion-linked steps for revising the work and the evidence to bring back. |
+| `future_work_guidance` | array | Non-empty for a non-blocking decision; the load-bearing process choices to repeat, not generic praise. |
+| `confidence_basis` | string | Required for a non-blocking decision: deterministic coverage, advisory flags, residual unknowns, and why the pass is bounded. |
+| `residual_unknowns` | array | Explicit unknowns that remain; may be empty only when none remain. |
+| `declared_assumptions` | array | Assumptions the delivery or assessment relied on. |
+| `advisory_flags` | array | Non-blocking AI or optional-criterion flags for human review. |
+
+## `CriterionRationale`
+
+| Field | Type | Rule |
+|---|---|---|
+| `criterion_id` | string | Must reference exactly one criterion. |
+| `verdict` | string | Must equal the finding's `pass`, `fail`, or `unknown`. |
+| `authority` | string | Must equal the criterion's assessment authority. |
+| `assessor` | string | Nonblank and equal to the finding's assessor. |
+| `evidence_refs` | array | Non-empty for `pass` and `fail`; names the evidence the explanation relies on. |
+| `explanation` | string | Nonblank account of why the criterion received this verdict. |
+| `revision_guidance` | string | Required for `fail` and `unknown`: the change or missing evidence needed, and what to bring back for re-review. |
+| `reinforcement_guidance` | string | Required for `pass`: the process choice to repeat and the boundary of the confidence it supports. |
+
+A fail rationale must distinguish a work defect from a contested or ambiguous
+standard. An unknown names missing evidence; it never instructs the worker to
+fabricate it. A pass rationale states "met this expert's stated standard in
+this case," not "correct in general."
+
+An explanation may be assembled by an agent, but only from the finding, its
+evidence, and the criterion's expert-supplied `rationale_guidance`. It must
+not add a free-form judgment or a new criterion. The `rationale_author` is
+the assembler of that record, not an authority superior to the assessor.
+
+### `DomainProfile`
+
+| Field | Type | Rule |
+|---|---|---|
+| `domain_id` | string | Nonblank stable identifier. |
+| `profile_version` | string | Nonblank; changes create a successor. |
+| `core_version` | string | Must equal the core contract version expected by the gate. Construction constant: `core_version_expected` is the literal `"1.0.0"`; every initial profile carries `core_version: "1.0.0"`. A future core contract change requires a new literal and successor profiles. |
+| `artifact_class` | string | The concrete deliverable class, not "any artifact". |
+| `decision` | string | The acceptance decision the rubric supports. |
+| `scope` | string | Bounded context and exclusions. |
+| `anchors` | array | Non-empty `{term, rung, source}` records from `onto_anchor`; coarse or unresolved anchors remain visible. |
+| `reference_classes` | array | Non-empty `{name, source, comparability, standard_setting_use, validation_use}` records; no synthetic prior when none is comparable. A class that informs neither standard setting nor validation remains a lead. |
+| `evidence_sources` | array | Non-empty `{name, locator, kind}` records. |
+| `authority_roles` | array | Non-empty `{role, domain}` records. These are assessment roles; legal acceptance authority is recorded separately on the pack when applicable. |
+| `quality_axes` | array | Non-empty domain-specific axis names; the six ResearchRubrics axes are optional prompts only. |
+| `branches` | array | Non-empty `{parent_id, child_count, depth}` records; `child_count` 3–7 and `depth` 1–3 are local project bounds, not laws. |
+| `leaves` | array | Non-empty atomic criterion candidates with `id`, `parent_id`, `question`, `evidence_rule`, `authority`, `stop_reason`, and `atomic: true`. |
+| `recomposition` | object | `{confirmed_by, coverage_note}` from the expert; children must cover the parent without double counting. |
+| `unknowns` | array | Explicit unresolved branches; may be empty only when the expert confirms none remain. |
+
+**Focusing operator.** A domain profile is built by: (1) triage of artifact
+class, decision, scope, and evidence; (2) `onto_anchor` resolution of
+load-bearing terms; (3) source-bound reference-class selection; (4) optional
+Fermi question generation with 3–7 children per branch, depth ≤3, and
+fan-in ≤3; (5) leaf stopping only when one evidence source, one authority,
+and one verdict can assess the leaf; (6) expert recomposition. A branch that
+cannot be recomposed, has no comparable reference class, or remains compound
+at the bound becomes an unknown and stops activation.
+
+The Fermi operator comes from superforecasting stage 1. The EQM catalog's
+`fermi_breakdown` marker is not one of the predictive 12 and is not the
+source of this operator.
+
+**Negative-transfer rule.** Fermi branches and EQM meta-prompts are optional
+probes. If an expert rejects branches as artificial, if decomposition adds
+criteria without new evidence, if agreement or validity does not improve, or
+if a marker penalizes required uncertainty/abstraction, the probe is removed
+for that domain and the event is recorded. The expert's standard always wins
+over the probe.
+
+### `ValidationRecord`
+
+| Field | Type | Rule |
+|---|---|---|
+| `artifact_set_digest` | string | Digest of a fixed known-answer artifact set covering good, bad, borderline, and every hard condition. |
+| `validator_id` | string | Independent validator identity. |
+| `validator_domain` | string | Must equal the profile's `domain_id`. |
+| `rubric_version` | string | Must equal the pack version. |
+| `independent` | boolean | Must be `true`; the validator is not the author and, where feasible, comes from a different school/reference class. |
+| `known_answer_pass` | boolean | Must be `true`; labels and criterion behavior were checked on the artifact set. |
+| `adjudication_complete` | boolean | Must be `true`; disagreements were resolved or recorded. |
+| `residual_unknowns` | array | Must be empty for activation; otherwise the record documents why activation is blocked. |
+| `validity_claims` | array | Non-empty `{claim_type, status, evidence_refs, result, limitations}` records. `claim_type` is `content`, `construct`, `criterion`, `consequential`, or `decision_consistency`; `status` is `supported`, `contested`, or `unexamined`. A Boolean `known_answer_pass` does not substitute for these claims. |
+| `rationale_revision_test` | object | `{status, failed_artifact_refs, revised_artifact_refs, evaluator, evidence_refs, limitations}`. `status` is `passed`, `failed`, or `not_run`. Activation requires `passed`, non-empty failed/revised artifact refs and evidence refs, a nonblank evaluator, and nonblank limitations. |
+| `human_decision` | object | `{decision, approver, residual_risk}` where `decision` is `approved`, `contested`, or `rejected`, `approver` names the human, and `residual_risk` states the accepted residual risk. Activation requires `decision = approved`; the gate does not accept a separate boolean in place of this record. |
+
+**Rationale revision test.** A worker who did not author the rubric receives a
+failed known-answer artifact, the frozen pack, and the decision rationale, and
+must produce a revision without asking for hidden criteria. The evaluator
+records whether the revision meets the same standard, with artifact and
+evidence references and limitations. For passing artifacts, check that the
+rationale identifies load-bearing process choices rather than generic praise.
+This tests usefulness; it does not prove the rationale caused the improvement.
+
+**Feedback loops.** The performer loop consumes the decision rationale to
+revise failed work and to repeat the load-bearing choices behind passing work.
+The author loop consumes outcomes, disputes, and discovered loopholes to
+create the next pack version. A new insight from an assessment is a
+pack-revision candidate, never a retroactive criterion for the assessment
+that surfaced it.
+
+**Finite stopping rule.** Activation review stops after two independent
+reviews and one adjudication round. The terminating artifact is the signed
+`ValidationRecord` with artifact digests, labels, validator provenance,
+disagreements/resolutions, residual unknowns, and the human decision. If the
+budget is exhausted, the outcome is `stop_and_report`/`contested`, not
+activation. This is a procedural stop, not proof of label truth,
+completeness, independence, or future validity.
+
