@@ -8,8 +8,13 @@
 /// OCR rather than used as-is.
 const CORRUPTED_FONT_ENCODING_THRESHOLD: f64 = 0.005;
 
+// CALIBRATION (P-judgments, owner: hkask-memory maintainer): these are
+// review heuristics, not measured constants. Recalibrate only against a
+// labeled page-classification corpus (blank/caption/copyright/contents/index)
+// with precision/recall; chunk-retrieval scores measure a different stage and
+// cannot validate these page-level rules.
 // Boilerplate-page classification heuristics. Named so the policy is
-// reviewable; these are P-judgments, not measured constants.
+// reviewable.
 const ISOLATED_CAPTION_MAX_WORDS: usize = 50;
 const ISOLATED_CAPTION_MAX_LINES: usize = 3;
 const TITLE_OR_SHORT_PAGE_MAX_CHARS: usize = 50;
@@ -26,6 +31,9 @@ const TOC_RATIO: f64 = 0.6;
 const INDEX_MIN_LINES: usize = 5;
 const INDEX_RATIO: f64 = 0.5;
 const FRONT_MATTER_HEADING_MAX_CHARS: usize = 2000;
+const BODY_PAGE_MIN_WORDS: usize = 40;
+const BODY_PAGE_MIN_SENTENCE_ENDS: usize = 2;
+const BODY_START_MIN_WORDS: usize = 20;
 
 /// Detect whether extracted text has corrupted font encoding.
 ///
@@ -849,8 +857,8 @@ fn is_substantive_page(page: &str) -> bool {
         .chars()
         .filter(|character| matches!(character, '.' | '!' | '?'))
         .count();
-    (word_count >= 40 && sentence_ends >= 2)
-        || (word_count >= 20 && is_body_start_heading(&first_heading))
+    (word_count >= BODY_PAGE_MIN_WORDS && sentence_ends >= BODY_PAGE_MIN_SENTENCE_ENDS)
+        || (word_count >= BODY_START_MIN_WORDS && is_body_start_heading(&first_heading))
 }
 
 fn is_front_furniture_heading(heading: &str) -> bool {

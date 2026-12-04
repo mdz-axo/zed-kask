@@ -499,3 +499,21 @@ primitives:
       symbol: magic_number_audit_terms_resolve_as_ruled
       command: cargo test -p hkask-bridge-ontology magic_number_audit_terms_resolve_as_ruled
     note: Added 2026-12-04 from the magic-number audit (Wave 5).
+
+  - id: arch-heuristic-calibration-honesty
+    tier: architectural
+    name: Heuristic thresholds are named P-judgments, not calibrated facts
+    assertion: >-
+      The condenser, chunking, metacognition, and provider-scoring
+      thresholds are named constants with documented owners and
+      recalibration signals. No measured calibration is claimed; behavior
+      tests pin current values, not their correctness.
+    status: documented_process
+    scope: hkask-condenser, hkask-memory chunking, hkask-regulation metacognition, hkask-mcp-research provider scoring
+    owner: operator (calibration decisions)
+    enforced_at: kask/docs/reference/magic-number-audit.md
+    note: >-
+      Wave 4 review 2026-12-04 found no measured quality corpus for these
+      families and changed no values. Recalibration requires the evidence
+      named per family in the audit reference; until then the constants are
+      explicit P-judgments, not fitted parameters.

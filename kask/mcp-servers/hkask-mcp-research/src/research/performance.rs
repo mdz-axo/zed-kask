@@ -25,6 +25,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+// CALIBRATION (P-judgments, owner: hkask-mcp-research maintainer): these
+// bands and penalties are design choices documented in loop-register.md, not
+// fitted values. Change them only with measured provider-selection outcomes
+// (success/latency distributions and downstream result quality); the current
+// tests pin the arithmetic, not calibration.
 /// Success rate below which a provider takes the full low-success penalty.
 const PROVIDER_SUCCESS_RATE_LOW: f64 = 0.5;
 /// Success rate below which a provider takes a partial degraded penalty.
@@ -33,6 +38,11 @@ const PROVIDER_SUCCESS_RATE_DEGRADED: f64 = 0.8;
 const PROVIDER_P50_SLOW_MS: u64 = 3000;
 /// p50 latency (ms) above which a provider takes the medium penalty.
 const PROVIDER_P50_MEDIUM_MS: u64 = 1500;
+/// Penalty weights applied to the provider score.
+const PENALTY_LOW_SUCCESS: f64 = 2.0;
+const PENALTY_DEGRADED_SCALE: f64 = 1.0;
+const PENALTY_SLOW_P50: f64 = 0.5;
+const PENALTY_MEDIUM_P50: f64 = 0.2;
 
 /// Maximum samples retained per provider. A rolling window — once full,
 /// the oldest sample is dropped when a new one arrives. 64 is enough for
@@ -169,18 +179,18 @@ pub(crate) fn live_performance_penalty(
     let mut rationale: Vec<&'static str> = Vec::new();
 
     if stats.success_rate < PROVIDER_SUCCESS_RATE_LOW {
-        penalty += 2.0;
+        penalty += PENALTY_LOW_SUCCESS;
         rationale.push("low success rate");
     } else if stats.success_rate < PROVIDER_SUCCESS_RATE_DEGRADED {
-        penalty += (1.0 - stats.success_rate) * 1.0;
+        penalty += (1.0 - stats.success_rate) * PENALTY_DEGRADED_SCALE;
         rationale.push("degraded success rate");
     }
 
     if stats.p50_latency_ms > PROVIDER_P50_SLOW_MS {
-        penalty += 0.5;
+        penalty += PENALTY_SLOW_P50;
         rationale.push("slow p50 latency");
     } else if stats.p50_latency_ms > PROVIDER_P50_MEDIUM_MS {
-        penalty += 0.2;
+        penalty += PENALTY_MEDIUM_P50;
         rationale.push("medium p50 latency");
     }
 

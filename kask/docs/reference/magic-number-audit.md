@@ -98,7 +98,28 @@ The 2026-12-04 audit produced these waves, each committed separately:
 - **Wave 3** — local naming across core (`e6ac366`), panels (`bf07c81`),
   MCP servers (`c7fa009`), and bridge (`5b686bf`): policy literals became
   named constants with units and rationale, with no behavior change.
+- **Wave 4** — calibration review: no heuristic value changed. The four
+  heuristic families are recorded below as explicit P-judgments with owners
+  and recalibration signals.
 - **Wave 5** — this term ruling and the derived-registry entries.
+
+## Wave 4 calibration register (2026-12-04)
+
+**Decision: no value changes.** The review found no measured quality corpus
+for any of the four heuristic families. Existing tests pin behavior and
+arithmetic, not calibration; changing values would be false precision. Each
+family is named, owned, and carries the evidence that would justify a change.
+
+| Family | Constants | Owner | Current basis | Recalibration signal |
+| --- | --- | --- | --- | --- |
+| Condenser (`hkask-condenser/src/algorithms.rs`) | `MIN_COMPRESSIBLE_LINES`, `HEAD_RATIO_BASE/MIN/MAX`, `MMR_RELEVANCE/DIVERSITY/POSITION_WEIGHT` | hkask-condenser maintainer | Design rationale; latency, idempotence, and non-expansion tests | Retained-answer fidelity over a representative tool-output corpus, measured before/after; compression ratio alone is not the signal |
+| Chunking (`hkask-memory/src/text_chunking.rs`) | boilerplate/caption/TOC/index thresholds, `BODY_PAGE_*`, `CORRUPTED_FONT_ENCODING_THRESHOLD`, `MAX_CHARS_PER_WORD_BUDGET`, `REPEATED_FORMATTING_MIN_OCCURRENCES` | hkask-memory maintainer | Page-classification heuristics and behavior tests; `calibrate-chunk-retrieval.sh` measures retrieval, a different stage | Precision/recall over a labeled page-classification corpus (blank/caption/copyright/contents/index) |
+| Metacognition (`hkask-regulation/src/metacognition.rs`) | feedback-drift sample/window/decline constants, label-validity sample/rate bands, tick/variety/critical thresholds | hkask-regulation maintainer | `loop-register.md` design analysis and behavior tests | Alert precision/recall over archived skill-outcome and operator-feedback spans |
+| Provider scoring (`hkask-mcp-research/src/research/performance.rs`) | success-rate and p50 bands, penalty weights | hkask-mcp-research maintainer | `loop-register.md` design analysis and arithmetic tests | Provider-selection outcomes: success/latency distributions and downstream result quality |
+
+The remaining resource bounds in these modules (spillover caps, slice sizes,
+retry counts) are admission limits, not calibration targets; they stay named
+and documented without a calibration claim.
 
 Each wave's definition of done follows P5.5: the superseded literals, tests,
 and settings are removed in the same change, a full-repo surviving-reference

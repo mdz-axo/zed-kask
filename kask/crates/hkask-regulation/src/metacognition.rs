@@ -47,6 +47,11 @@ const DEFAULT_VARIETY_DEFICIT_THRESHOLD: u64 = 100;
 /// Default critical alert count threshold for escalation.
 const DEFAULT_CRITICAL_ALERT_THRESHOLD: usize = 3;
 
+// CALIBRATION (P-judgments, owner: hkask-regulation maintainer): these
+// thresholds are design choices documented in loop-register.md, not fitted
+// values. Change them only with measured alert precision/recall over archived
+// skill-outcome and operator-feedback spans; the current tests pin behavior,
+// not calibration.
 /// Minimum outcome spans before feedback-drift detection runs.
 pub(crate) const DEFAULT_FEEDBACK_DRIFT_MIN_SAMPLES: usize = 10;
 /// Rolling window size (recent outcome spans) for drift detection.

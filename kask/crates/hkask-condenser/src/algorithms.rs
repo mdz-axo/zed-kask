@@ -30,6 +30,11 @@ fn join_with_ellipsis(lines: &[&str], indices: &[usize]) -> String {
 /// everything the tool reported.
 const MIN_COMPRESSIBLE_LINES: usize = 8;
 
+// CALIBRATION (P-judgments, owner: hkask-condenser maintainer): no measured
+// retention-quality corpus justifies these values. The latency tests measure
+// cost, not quality. Change them only with a before/after quality measurement
+// over representative tool outputs; the signal is retained-answer fidelity,
+// not compression ratio alone.
 /// Nominal head share of the retained budget before ontology density scaling.
 const HEAD_RATIO_BASE: f64 = 0.3;
 /// Lower clamp on the head share (dense-anchored content gets more tail).
