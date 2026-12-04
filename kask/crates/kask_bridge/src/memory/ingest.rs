@@ -589,10 +589,14 @@ fn strip_base64_lines(text: &str) -> String {
         .join("\n")
 }
 
+/// Minimum length of a contiguous base64-looking line before it is treated
+/// as an embedded payload rather than prose.
+const BASE64_LINE_MIN_CHARS: usize = 200;
+
 fn looks_like_base64(line: &str) -> bool {
     let trimmed = line.trim();
     let char_count = trimmed.chars().count();
-    if char_count < 200 {
+    if char_count < BASE64_LINE_MIN_CHARS {
         return false;
     }
     // Spaces disqualify: prose and code wrap or contain punctuation;

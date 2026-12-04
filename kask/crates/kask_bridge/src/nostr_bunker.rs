@@ -35,6 +35,9 @@ pub(crate) const NIP46_KIND: u16 = 24_133;
 /// window stays open for 30 s (e.g. Heartwood, Amber) do not time out mid-tap.
 const BUNKER_RPC_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// Maximum relay URLs accepted from one `bunker://` URI.
+const MAX_BUNKER_RELAYS: usize = 4;
+
 /// Parsed, SSRF-validated NIP-46 `bunker://` connection configuration.
 #[derive(Debug, Clone)]
 pub(crate) struct BunkerConfig {
@@ -151,7 +154,7 @@ pub(crate) fn parse_bunker_uri(raw: &str) -> Result<BunkerConfig, String> {
         match k {
             "relay" => {
                 let valid = validate_public_wss_relay(&decoded)?;
-                if !relays.contains(&valid) && relays.len() < 4 {
+                if !relays.contains(&valid) && relays.len() < MAX_BUNKER_RELAYS {
                     relays.push(valid);
                 }
             }
