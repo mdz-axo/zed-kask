@@ -138,3 +138,13 @@ if [[ -n "$banned_hits" ]]; then
 else
     echo "(none)"
 fi
+
+echo "=== Upstream changes touching deleted upstream root surfaces (re-delete on merge) ==="
+deleted_root_pattern='^(\.wezel/|\.cline/|\.cloudflare/|\.factory/|nix/|legal/|ci/|flake\.(nix|lock)$|(default|shell)\.nix$|corgi\.toml$|GEMINI\.md$|Dockerfile-(collab|distros|cross)|compose\.yml$|Procfile(\.web)?$|\.config/(livekit\.yaml|lychee\.toml)$)'
+deleted_root_hits=$(grep -E "$deleted_root_pattern" "$tmp/upstream_changed.txt" || true)
+if [[ -n "$deleted_root_hits" ]]; then
+    printf '%s\n' "$deleted_root_hits"
+    echo "RE-DELETE: these upstream root surfaces were deliberately removed from zed-kask."
+else
+    echo "(none)"
+fi
