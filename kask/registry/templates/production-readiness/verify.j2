@@ -36,6 +36,16 @@ the model.
 {{ open_findings | tojson }}
 
 {% set deps_total = integration_points | length %}
+{% set names = namespace(valid=true, unique=true, seen=[]) %}
+{% for ip in integration_points %}
+  {% if ip.name is not string or ip.name == "" %}
+    {% set names.valid = false %}
+  {% endif %}
+  {% if ip.name in names.seen %}
+    {% set names.unique = false %}
+  {% endif %}
+  {% set names.seen = names.seen + [ip.name] %}
+{% endfor %}
 {% set audit_rows_total = audit_rows | length %}
 {% set coverage = namespace(deps_audited=0) %}
 {% for ip in integration_points %}
@@ -71,7 +81,9 @@ the model.
    `verification` object's `tests_passed` and `clippy_exit`; PR-2 over the
    capacity inputs and the mapped `reported_*` values. PR-3 is evaluated
    separately over the `open_findings` array and the iteration; this render
-   does not branch the loop.
+   does not branch the loop. `integration_point_names_valid` and
+   `integration_point_names_unique` surface the identity checks PR-1
+   enforces.
 
 ## Output
 
@@ -81,6 +93,8 @@ Emit `verification` and `open_findings`:
 {
   "verification": {
     "deps_total": {{ deps_total }},
+    "integration_point_names_valid": {{ names.valid | tojson }},
+    "integration_point_names_unique": {{ names.unique | tojson }},
     "audit_rows_total": {{ audit_rows_total }},
     "deps_audited": {{ deps_audited }},
     "open_critical": {{ open_critical }},

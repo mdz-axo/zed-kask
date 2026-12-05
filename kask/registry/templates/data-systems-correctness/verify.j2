@@ -43,6 +43,16 @@ never typed by the model.
 {{ open_findings | tojson }}
 
 {% set paths_total = paths | length %}
+{% set path_ids = namespace(valid=true, unique=true, seen=[]) %}
+{% for path in paths %}
+  {% if path.id is not string or path.id == "" %}
+    {% set path_ids.valid = false %}
+  {% endif %}
+  {% if path.id in path_ids.seen %}
+    {% set path_ids.unique = false %}
+  {% endif %}
+  {% set path_ids.seen = path_ids.seen + [path.id] %}
+{% endfor %}
 {% set coverage = namespace(paths_classified=0) %}
 {% for path in paths %}
   {% set found = namespace(value=false) %}
@@ -72,16 +82,32 @@ never typed by the model.
   {% endif %}
 {% endfor %}
 {% set anomaly_rows_total = anomaly_rows | length %}
-{% set row_checks = namespace(with_reason=0, reproduced=0, prevented=0) %}
+{% set anomaly_known = namespace(rows=0) %}
+{% for row in anomaly_rows %}
+  {% set found = namespace(value=false) %}
+  {% for path in paths %}
+    {% if row.path_id == path.id %}
+      {% set found.value = true %}
+    {% endif %}
+  {% endfor %}
+  {% if found.value %}
+    {% set anomaly_known.rows = anomaly_known.rows + 1 %}
+  {% endif %}
+{% endfor %}
+{% set row_checks = namespace(with_reason=0, reproduced=0, prevented=0, valid=0) %}
 {% for row in anomaly_rows %}
   {% if row.reproduced is sameas true %}
     {% set row_checks.reproduced = row_checks.reproduced + 1 %}
     {% if row.prevention_test_passed is sameas true %}
       {% set row_checks.prevented = row_checks.prevented + 1 %}
     {% endif %}
+    {% if row.prevention_test_passed is sameas true and row.evidence is defined and row.evidence is string and row.evidence != "" %}
+      {% set row_checks.valid = row_checks.valid + 1 %}
+    {% endif %}
   {% elif row.reproduced is sameas false %}
     {% if row.evidence is defined and row.evidence is string and row.evidence != "" %}
       {% set row_checks.with_reason = row_checks.with_reason + 1 %}
+      {% set row_checks.valid = row_checks.valid + 1 %}
     {% endif %}
   {% endif %}
 {% endfor %}
@@ -103,15 +129,20 @@ never typed by the model.
 1. `paths_total` is the number of supplied paths; `paths_classified` is the
    number of paths with at least one matching decision row. A path without a
    decision is unclassified; duplicate decision rows do not increase coverage.
+   `path_ids_valid` and `path_ids_unique` surface the identity checks DS-1
+   enforces.
 2. `rtw_paths_total` counts paths whose `read_then_write` is not literally
    `false` (a missing field or a non-boolean value fails closed);
    `rtw_paths_covered` counts those with at least one anomaly row.
+   `anomaly_rows_known` counts rows naming a known path;
    `anomaly_rows_with_reason` counts literal `reproduced: false` rows with
    non-empty string evidence.
 3. `anomalies_reproduced` counts rows with literal `reproduced: true`;
    `anomalies_prevented` counts those rows whose `prevention_test_passed` is
-   literally `true`. `tests_passed` is `1` only when `cargo_test_exit` is the
-   integer `0`; boolean `false` is not a passing exit code.
+   literally `true`. `anomaly_rows_valid` counts rows that satisfy DS-1's
+   evidence and prevention requirements. `tests_passed` is `1` only when
+   `cargo_test_exit` is the integer `0`; boolean `false` is not a passing
+   exit code.
 4. `isolation_level` is the measured level supplied by the caller; a blank
    value fails DS-2 closed. `decisions_recorded` counts decision rows with
    literal `recorded: true`; `open_critical` counts supplied open findings
@@ -131,11 +162,15 @@ Return one JSON object:
 {
   "verification": {
     "paths_total": {{ paths_total }},
+    "path_ids_valid": {{ path_ids.valid | tojson }},
+    "path_ids_unique": {{ path_ids.unique | tojson }},
     "paths_classified": {{ paths_classified }},
     "rtw_paths_total": {{ rtw.total }},
     "rtw_paths_covered": {{ rtw.covered }},
     "anomaly_rows_total": {{ anomaly_rows_total }},
+    "anomaly_rows_known": {{ anomaly_known.rows }},
     "anomaly_rows_with_reason": {{ row_checks.with_reason }},
+    "anomaly_rows_valid": {{ row_checks.valid }},
     "anomalies_reproduced": {{ anomalies_reproduced }},
     "anomalies_prevented": {{ anomalies_prevented }},
     "tests_passed": {{ tests_passed }},
