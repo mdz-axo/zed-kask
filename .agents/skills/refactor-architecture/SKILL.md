@@ -9,6 +9,7 @@ dependencies: [tdd, coding-guidelines, deep-module, pragmatic-semantics]
 
 End-to-end architecture refactoring skill. Merges the discovery phase (formerly improve-codebase-architecture) and the execution phase (formerly refactor-service-layer) into a single skill with a unified PDCA loop:
 
+0. **Safety Net** (`ra-safety-net`) — Entry phase when the change point is untested: identify change points, pin observed behavior with characterization tests (quirks logged separately, never silently fixed), mutation-check the pins with production code left unchanged, and produce a Safety Net Map. `RA-SN-1` gates entry to exploration.
 1. **Explore & Candidates** (`ra-explore`) — Freeze the crate inventory first (real package names enumerated from the tree, in-scope vs supporting), then walk the codebase to find architectural friction (shallow modules, tight coupling, missing locality, wide import surfaces, untestable code), apply the deletion test, and rank deepening candidates by leverage, locality, and testability for the user to select.
 2. **Deepen** (`ra-deepen`) — Walk the design tree for the selected candidate: define the deepened module shape, identify seams and adapters, confirm the test surface.
 3. **Route** (`RA-1` `lisp_eval`) — Deterministically route the user's explicit decision signal (`proceed_to_refactor`, `need_more_data`, `defer_or_reject`) to `ra-audit`, `diagnose`, or ADR recording.
@@ -16,26 +17,31 @@ End-to-end architecture refactoring skill. Merges the discovery phase (formerly 
 5. **Strangle** (`ra-strangle`) — Plan and execute the strangler-fig migration for the selected domain: write failing tests, implement the service, wire adapters, delete duplicate logic. One domain per commit.
 6. **Verify** (`ra-verify` + `RA-2` `lisp_eval`) — Verify surgical completeness: dependency direction, depth test, code-hygiene compliance (no stubs, no deprecation attributes, behavioral tests), clippy, test suite, surface adapter thinness, with `overall_status` derived deterministically via `RA-2`.
 
-Includes the migration-strategy phase (folded from the standalone strangler-fig skill). Composes `tdd` (ra-strangle's failing-then-passing seam tests), `coding-guidelines` (surgical change scope), `pragmatic-semantics` (the five-force constraint classification in ra-audit/ra-strangle), and `deep-module` (the depth test and the deletion test applied throughout; the design tree is this skill's own — ra-deepen walks it) as methodological guidance.
+Includes the migration-strategy phase (folded from the standalone strangler-fig skill). Composes `tdd` (ra-safety-net's characterization pins and ra-strangle's failing-then-passing seam tests), `coding-guidelines` (surgical change scope), `pragmatic-semantics` (the five-force constraint classification in ra-audit/ra-strangle), and `deep-module` (the depth test and the deletion test applied throughout; the design tree is this skill's own — ra-deepen walks it) as methodological guidance.
 
 ## Reference models
 
 - **Ousterhout, *A Philosophy of Software Design*** (via `deep-module`) — deep modules (small interface, large implementation), the deletion test (delete the module: does complexity vanish or reappear across callers), and shallow-module diagnosis.
+- **Feathers, *Working Effectively with Legacy Code* (2004)** — characterization tests that pin observed behavior (including quirks, logged separately and never silently fixed), seams as places to alter behavior without editing in place, and the legacy-code premise that an untested change point needs a safety net before refactoring.
+- **Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd ed. (2018)** — the root authority for the named-refactoring catalog: each smell's named refactoring and its published mechanics.
+- **Wondel, `working-with-legacy-code` and `refactoring-patterns`** (MIT; `refactoring-patterns` commit `436074a`) — implementation examples only for the safety-net and catalog steps; they illustrate, never override, Feathers and Fowler.
 - **Fowler, "StranglerFigApplication"** (2004, martinfowler.com; cited at `kask/docs/architecture/core/MDS.md`'s fowler-strangler footnote) — introduce new alongside old, migrate one domain at a time, delete duplication only after both surfaces delegate.
 - **The five-force hierarchy** (via `pragmatic-semantics`) — Prohibition / Guardrail / Guideline / Evidence / Hypothesis constraint-force classification for design decisions.
 - **The Magna Carta principles** (the project's first four architecture principles, `kask/docs/architecture/core/PRINCIPLES.md`) — the mapping target for classified decisions.
 
 ## Initial and target condition
 
-- **Initial condition:** the selected friction's concrete reaching paths, current interfaces/callers, observed behavior and the user's stated reason to change it. Exploration without a selected candidate remains advisory, not migration authority.
-- **Target condition:** the same user-visible behavior reaches every affected surface through the agreed deeper interface; the selected friction is measurably reduced (locality, leverage or testability), dependency direction holds and duplicate business logic is gone. Tests and builds are necessary checks, not proof the original friction disappeared.
+- **Initial condition:** the selected friction's concrete reaching paths, current interfaces/callers, observed behavior and the user's stated reason to change it. When the change point is untested, the Safety Net Map is part of the initial condition: every change point pinned by characterization tests, quirks logged separately, mutation checks killed, production code unchanged, and any gap named. Exploration without a selected candidate remains advisory, not migration authority.
+- **Target condition:** the same user-visible behavior reaches every affected surface through the agreed deeper interface; the selected friction is measurably reduced (locality, leverage or testability), dependency direction holds and duplicate business logic is gone. The safety net stays green throughout, commits separate structure from behavior (zero mixed commits), and the Safety Net Map's pins still pass after the refactor. Tests and builds are necessary checks, not proof the original friction disappeared.
 
 ## Step types (D/P labelling)
 
 | Step | Type | Oracle / critique |
 |------|------|-------------------|
+| ra-safety-net | D | characterization tests, mutation checks, the production-diff check, and `RA-SN-1` `lisp_eval` |
 | ra-explore, ra-deepen, ra-audit | P | the user's candidate selection; ra-verify's observed outputs |
 | RA-1 decision router | D (`lisp_eval` over the operator's explicit `decision` string) | the user's explicit decision signal |
+| RA-CS-1 commit separation | D (`lisp_eval` over the observed commit classification) | commit log inspection and test runs between commits |
 | ra-strangle tests and builds; ra-verify + RA-2 `overall_status` | D | the failing-then-passing tests, `cargo check`, `cargo test`, `./script/clippy`, and `RA-2` `lisp_eval` |
 
 ## When to Use
@@ -43,6 +49,7 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 - When architectural friction is suspected in a codebase — shallow modules, tight coupling, missing locality, wide import surfaces, or code that is hard to test through its current interface.
 - When you need to surface shallow modules and apply the deletion test to determine whether they are pass-throughs or earn their keep.
 - When you want to propose deep modules with small interfaces and large implementations, ranked by recommendation strength and explained in terms of leverage and locality.
+- When the change point is untested and you need a characterization-test safety net (quirks logged separately, pins mutation-checked, production code unchanged) before any refactoring begins.
 - When a candidate has been selected and you need to walk the design tree to define the deepened module shape, identify seams and adapters, and confirm the test surface.
 - When duplicated domain operations exist across multiple surfaces (CLI, API, MCP) or repeat across sibling instances of one surface, and need to be audited, classified, and assessed for extraction.
 - When planning a strangler-fig migration to extract a shared service layer from duplicated surface logic for a specific domain.
@@ -55,6 +62,32 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 - Greenfield interface design — use `deep-module`'s design step; this skill deepens what exists.
 
 ## Instructions
+
+### ra-safety-net
+
+Entry phase when the selected change point is untested. If existing tests already pin the change point's observed behavior, record that evidence and enter at `ra-explore`; otherwise no refactoring begins until `RA-SN-1` passes.
+
+1. Identify change points from the user's selected friction and the tree: each module and the observed behavior callers rely on that the refactor will touch. A change point is a module plus behavior, not a file count; the gate counts the `change_points` array in-form.
+2. For each change point, find a seam (Feathers) and pin observed behavior with characterization tests — what the code actually does at that seam, including oddities. Log quirks separately in `quirks` with the observed behavior and why it looks suspicious; never silently fix a quirk during pinning. Production code is not edited in this phase.
+3. Mutation-check every pin: apply one temporary mutation per pinned behavior, confirm the characterization test fails (the mutant is killed), then revert the mutation immediately. Mutation checks are transient probes; the phase ends with no production diff. A pin that survives its mutation does not pin the behavior — strengthen the test, at most two attempts per change point, then stop with the named gap.
+4. Run the characterization tests and record `tests_passed`. Verify production code is unchanged (for example `git diff -- <production paths>` shows no change attributable to this phase) and record `production_unchanged`.
+5. Produce the Safety Net Map, one row per change point:
+
+   | module | pinned behaviors | test files | gaps |
+   |--------|------------------|------------|------|
+
+   `gaps` names unpinned behavior, surviving mutants, or absent seams; `none` is a measured statement, not a default.
+6. Route deterministically via `lisp_eval` `RA-SN-1` (do not self-report the gate). The gate counts the `change_points` and `mutation_checks` arrays in-form; `production_unchanged` and `tests_passed` are the agent's observed evidence, never render outputs:
+   - form: `(begin (define cps (if (listp change_points) change_points (list))) (define mcs (if (listp mutation_checks) mutation_checks (list))) (define pinned (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "pinned" (car xs)) true) 1 0) (pinned (cdr xs)))))) (define killed (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "killed" (car xs)) true) 1 0) (killed (cdr xs)))))) (and (= (pinned cps) (length cps)) (= (killed mcs) (length mcs)) (eq production_unchanged true) (eq tests_passed true)))`
+   - env: `{ "change_points": [{"module": "<name>", "pinned": true}], "mutation_checks": [{"change_point": "<name>", "killed": true}], "production_unchanged": <bool>, "tests_passed": <bool> }`
+   - receipts:
+     ```lisp-receipts
+     {"gate":"RA-SN-1","case":"pass","env":{"change_points":[{"module":"a","pinned":true},{"module":"b","pinned":true}],"mutation_checks":[{"change_point":"a","killed":true},{"change_point":"b","killed":true}],"production_unchanged":true,"tests_passed":true},"expected":true}
+     {"gate":"RA-SN-1","case":"unpinned-change-point","env":{"change_points":[{"module":"a","pinned":true},{"module":"b","pinned":false}],"mutation_checks":[{"change_point":"a","killed":true}],"production_unchanged":true,"tests_passed":true},"expected":false}
+     {"gate":"RA-SN-1","case":"surviving-mutant","env":{"change_points":[{"module":"a","pinned":true}],"mutation_checks":[{"change_point":"a","killed":false}],"production_unchanged":true,"tests_passed":true},"expected":false}
+     {"gate":"RA-SN-1","case":"production-code-touched","env":{"change_points":[{"module":"a","pinned":true}],"mutation_checks":[{"change_point":"a","killed":true}],"production_unchanged":false,"tests_passed":true},"expected":false}
+     ```
+   A `false` gate means the safety net is incomplete: continue pinning within the bound above, or stop with the named gap. Do not enter `ra-explore` on a false gate.
 
 ### ra-explore
 
@@ -113,6 +146,20 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 5. Only after both adapters pass their behavioral checks, delete duplicated business logic from both surfaces so they contain only I/O framing.
 6. Verify affected packages and the workspace with `cargo check`, `cargo test`, and `./script/clippy`; use real package names discovered from the tree, not presumed CLI/API/service crates.
 7. Enforce one-domain-per-commit discipline, surgical change scope, and inviolable dependency direction throughout the migration.
+8. Separate structure from behavior at commit time and gate the separation via `RA-CS-1`: structure-only commits keep tests green and assertions unchanged; behavior changes go in separate commits with their own evidence. A red test mid-refactor means revert to the last green commit, not debug.
+
+### RA-CS-1 — Structure/Behavior Commit Separation (`lisp_eval`)
+
+1. Classify every commit in the refactor as structure-only (behavior-preserving: tests green before and after, test assertions unchanged), behavior-changing (a separate commit with its own evidence), or mixed. The gate counts `mixed` entries in-form; `tests_green_between` is the agent's observed evidence. Route deterministically via `lisp_eval`:
+   - form: `(begin (define cs (if (listp commits) commits (list))) (define mixed (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "kind" (car xs)) "mixed") 1 0) (mixed (cdr xs)))))) (and (= (mixed cs) 0) (eq tests_green_between true)))`
+   - env: `{ "commits": [{"kind": "structure"}, {"kind": "behavior"}], "tests_green_between": <bool> }`
+   - receipts:
+     ```lisp-receipts
+     {"gate":"RA-CS-1","case":"pass","env":{"commits":[{"kind":"structure"},{"kind":"structure"},{"kind":"behavior"}],"tests_green_between":true},"expected":true}
+     {"gate":"RA-CS-1","case":"mixed-commit","env":{"commits":[{"kind":"structure"},{"kind":"mixed"}],"tests_green_between":true},"expected":false}
+     {"gate":"RA-CS-1","case":"red-test-between-commits","env":{"commits":[{"kind":"structure"}],"tests_green_between":false},"expected":false}
+     ```
+2. A red test between commits stops the refactor: revert to the last green commit and re-plan; do not debug a mixed or red commit into shape.
 
 ### ra-verify
 
@@ -142,12 +189,15 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 {"gate":"RA-2","case":"overall_status-13","env":{"verification_report":{"domain":"d"},"checklist":[{"status":"done"}]},"expected":{"overall_status":"partial","target_condition_status":"unmeasured","checklist_items":1,"done":1,"not_done":0,"unmeasured":0}}
 {"gate":"RA-2","case":"overall_status-14","env":{"verification_report":{"target_condition_status":"met"},"checklist":[{"status":"done"},{"item":"no status"}]},"expected":{"overall_status":"partial","target_condition_status":"met","checklist_items":2,"done":1,"not_done":0,"unmeasured":1}}
      ```
-7. Compare the result to the initial and target conditions, not only a checklist. Before a migration, pass both as top-level context to `ra-verify`; require observed evidence that the selected friction decreased while all affected surfaces still satisfy the user's behavioral expectation. A passing build with persistent friction is `continue`, not `done`. On a failing check, fix the identified cause and re-verify at most twice for this domain; a third failure stops with its evidence. When the target passes, stop this domain. Explore another only on a new user-selected target, never automatically.
+7. Verify commit separation via `RA-CS-1`: structure-only commits kept tests green and assertions unchanged; behavior changes are in separate commits; `mixed_commits` is zero and `tests_green_between` is true. A red test observed mid-refactor was handled by revert, not debugging. Missing commit evidence is `unmeasured`, never a pass.
+8. Compare the result to the initial and target conditions, not only a checklist. Before a migration, pass both as top-level context to `ra-verify`; require observed evidence that the selected friction decreased while all affected surfaces still satisfy the user's behavioral expectation. A passing build with persistent friction is `continue`, not `done`. On a failing check, fix the identified cause and re-verify at most twice for this domain; a third failure stops with its evidence. When the target passes, stop this domain. Explore another only on a new user-selected target, never automatically.
 
 ## Registry Templates
 
 | Template | Purpose |
 |----------|---------|
+| `ra-safety-net.j2` | Identify change points, pin observed behavior with characterization tests, mutation-check the pins, keep production code unchanged, and produce a Safety Net Map before refactoring untested code. |
+| `refactoring-catalog.j2` | Recommend named refactorings for a code smell with mechanics and an oracle, citing Fowler's catalog and Wondel's refactoring-patterns as implementation examples. |
 | `ra-explore.j2` | Explore the codebase for architectural friction (shallow modules, tight coupling, missing locality, wide import surfaces, untested code), apply the deletion test, and rank deepening candidates with benefits (leverage, locality, testability) for the user to select. |
 | `ra-deepen.j2` | Grill loop for a selected candidate: walk the design tree, define the deepened module shape, identify seams and adapters, confirm test surface. Update glossary and ADRs inline as decisions crystallize. |
 | `ra-audit.j2` | Audit and classify all duplicated operations across CLI, API, and MCP surfaces and across sibling instances of one surface. Apply the deletion test to each candidate. Produce RDF triples, classification table, and mermaid entity-relationship diagram of the duplication landscape. |
@@ -157,6 +207,23 @@ Includes the migration-strategy phase (folded from the standalone strangler-fig 
 To render a template, call the `render_template` tool with the template ref (e.g., `refactor-architecture/ra-explore`) and a context object with the required variables.
 
 Copyable `render_template` context blocks (field names and types from each template's `[inference]` contract):
+
+`refactor-architecture/ra-safety-net`:
+```json
+{
+  "focus_area": "<focus area>",
+  "code_context": {},
+  "known_adrs": [],
+  "suspected_change_points": []
+}
+```
+
+`refactor-architecture/refactoring-catalog`:
+```json
+{
+  "smell": "<smell>"
+}
+```
 
 `refactor-architecture/ra-explore`:
 ```json
@@ -216,6 +283,8 @@ Copyable `render_template` context blocks (field names and types from each templ
 
 Receipts executed live through `lisp_eval` and `render_template`:
 - `RA-1` decision router (`lisp_eval`): `decision = "proceed_to_refactor"` → `["proceed_to_refactor", "ra-audit"]`; `decision = "need_more_data"` → `["need_more_data", "diagnose"]`; `decision = "defer_or_reject"` → `["defer_or_reject", "record_adr"]`; `decision = "maybe"` → `["invalid", "ask_operator"]`.
+- `RA-SN-1` safety net (`lisp_eval`): all change points pinned, all mutants killed, production unchanged and tests passing → `true`; one unpinned change point → `false`; one surviving mutant → `false`; production code touched → `false`.
+- `RA-CS-1` commit separation (`lisp_eval`): structure and behavior commits with zero mixed commits and green tests between → `true`; one mixed commit → `false`; a red test between commits → `false`.
 - `RA-2` verification status (`lisp_eval`) — receipts over the ra-verify render's real shape (`verification_report.target_condition_status` + `checklist[].status`), executed 2026-11-13 through the `hkask_lisp` evaluator and re-evaluated by `~/Documents/zk-data/skills/refactor-architecture/2026-11-13-ra2-repair/receipts.sh` — now the `lisp-receipts` block beside the form, evaluated by `check-skill-lisp-forms.sh`:
 
   | target_condition_status | checklist statuses | overall_status | why |
@@ -237,10 +306,13 @@ Receipts executed live through `lisp_eval` and `render_template`:
 ## Constraints
 
 - Exploration without a selected candidate remains advisory, never migration authority; the user's explicit signal (`RA-1`) gates any refactor.
+- An untested change point gets the safety net before any refactor: characterization tests pin observed behavior, quirks are logged separately and never silently fixed, mutation checks must kill every mutant, and production code stays unchanged during pinning. `RA-SN-1` is the entry gate.
 - One domain per commit, surgical change scope: every changed line traces to the extraction; no cross-domain refactors, no style changes.
+- Structure and behavior never share a commit: structure-only commits keep tests green with assertions unchanged; behavior changes go in separate commits; a red test mid-refactor means revert, not debug. `RA-CS-1` requires zero mixed commits.
 - Dependency direction is inviolable: CLI/API route to services, services route to domain crates, no circular dependencies.
 - Duplicate business logic is deleted only after both adapters pass their behavioral checks — never while the previous logic is still the verified path.
 - Verification is evidence-based: missing command output is `unmeasured`, never a pass; a passing build with persistent friction is `continue`, not `done`. Re-verify at most twice per domain; a third failure stops with its evidence.
+- The PDCA loop stays bounded and tool-oracled: at most two pinning attempts per change point, one mutation per pinned behavior, and the existing two re-verifications per domain; every gate is deterministic (`RA-SN-1`, `RA-1`, `RA-CS-1`, `RA-2`).
 - Findings gathered by delegated agents are unverified until the filing agent quote-spot-checks them by grep before filing: a delegated citation, quoted expression, or audit row enters no candidate list, RDF triple, or report without its quote confirmed at the cited file:line in the tree. When a quoted expression spans a line break, grep a fragment from one side of the break or read the span; an exact-substring grep of the full quote false-negatives across the wrap.
 - Real package names from the tree, never presumed CLI/API/service crates; the deletion test decides whether a module earns its keep.
 

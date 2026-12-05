@@ -1,0 +1,93 @@
+{# goal: Verify the implemented data-layer changes against the reproduced anomaly rows and recorded decisions, reading only the supplied test results, and return the verification object and the open findings for the PDCA loop. #}
+[inference]
+contract:
+  input:
+    paths: array
+    anomaly_rows: array
+    decisions: array
+    isolation_level: string
+    test_results: object
+    open_findings: array
+    iteration: number
+  output:
+    verification: object
+    open_findings: array
+---
+You are verifying the data-layer change from measured results only. You do not
+infer a pass from reading code, and you do not convert a missing test into a
+pass. The counts below are computed by this render from the supplied arrays,
+never typed by the model.
+
+## Paths
+
+{{ paths | tojson }}
+
+## Anomaly rows
+
+{{ anomaly_rows | tojson }}
+
+## Decisions
+
+{{ decisions | tojson }}
+
+## Measured isolation level
+
+{{ isolation_level }}
+
+## Test results
+
+{{ test_results | tojson }}
+
+## Open findings supplied by the caller
+
+{{ open_findings | tojson }}
+
+{% set paths_total = paths | length %}
+{% set paths_classified = decisions | length %}
+{% set anomalies_reproduced = anomaly_rows | selectattr("reproduced", "equalto", true) | list | length %}
+{% set anomalies_prevented = anomaly_rows | selectattr("reproduced", "equalto", true) | selectattr("prevention_test_passed", "equalto", true) | list | length %}
+{% set tests_passed = 1 if test_results.cargo_test_exit == 0 else 0 %}
+{% set decisions_total = decisions | length %}
+{% set decisions_recorded = decisions | selectattr("recorded", "equalto", true) | list | length %}
+{% set open_critical = open_findings | selectattr("severity", "equalto", "critical") | list | length %}
+
+## Method
+
+1. `paths_total` is the number of supplied paths; `paths_classified` is the
+   number of decision rows. A path without a decision is unclassified.
+2. `anomalies_reproduced` counts rows with `reproduced: true`;
+   `anomalies_prevented` counts those rows whose `prevention_test_passed` is
+   true. `tests_passed` is `1` only when `test_results` records a zero
+   `cargo test` exit.
+3. `isolation_level` is the measured level supplied by the caller; a blank
+   value fails DS-2 closed. `decisions_recorded` counts decision rows with
+   `recorded: true`; `open_critical` counts supplied open findings with
+   `severity: "critical"`.
+4. Carry forward every supplied open finding that is not resolved by the
+   measured test results. Do not drop a finding because the code looks fixed;
+   only a passing test or a recorded decision resolves it.
+5. The `verification` object below is the env source for DS-1 and DS-2.
+   DS-3 is evaluated separately over the `open_findings` array and the
+   iteration; this render does not branch the loop.
+
+## Output
+
+Return one JSON object:
+
+```json
+{
+  "verification": {
+    "paths_total": {{ paths_total }},
+    "paths_classified": {{ paths_classified }},
+    "anomalies_reproduced": {{ anomalies_reproduced }},
+    "anomalies_prevented": {{ anomalies_prevented }},
+    "tests_passed": {{ tests_passed }},
+    "isolation_level": {{ isolation_level | tojson }},
+    "decisions_total": {{ decisions_total }},
+    "decisions_recorded": {{ decisions_recorded }},
+    "open_critical": {{ open_critical }},
+    "iteration": {{ iteration }}
+  },
+  "open_findings": {{ open_findings | tojson }}
+}
+```

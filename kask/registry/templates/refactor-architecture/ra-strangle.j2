@@ -116,6 +116,10 @@ Verify the real dependency graph (`cargo tree -p <discovered-service-package>`);
 
 Each step touches exactly one domain. No cross-domain refactors. No style changes. Every changed line traces to the extraction. If you can't explain why a line changed, it doesn't belong.
 
+## Structure/Behavior Commit Separation (RA-CS-1)
+
+Every commit is structure-only or behavior-changing, never mixed. Structure-only commits keep tests green and assertions unchanged; behavior changes go in separate commits with their own evidence. Evaluate `RA-CS-1` over the observed `commits` array (each entry `{"kind": "structure"|"behavior"|"mixed"}`) plus `tests_green_between`: the gate counts `mixed` entries in-form and requires zero, with `tests_green_between` true. A red test mid-refactor means revert to the last green commit, not debug.
+
 ## Output Requirements
 
 Respond with one JSON object containing `migration_plan` (the *only* top-level field). Inside it provide `domain`, the input `target_condition`, `service_module` and `service_interface` (actual discovered name/signatures), `cli_adapter` and `api_adapter` (actual input paths, behavior to preserve, and proposed changes), `test_seam`, `deletion_targets`, and `verification_steps`. Every path and package must be discovered from the current tree. If an interface or surface is absent, leave the plan blocked with a named missing input; do not fill it from a worked example. Deletion targets become actionable only after both adapters delegate and pass their behavior checks.

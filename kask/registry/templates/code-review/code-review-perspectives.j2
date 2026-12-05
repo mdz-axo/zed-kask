@@ -113,7 +113,10 @@ addyosmani five-axis where relevant.
 - Performance: N+1, unbounded loops/queries, missing pagination, sync ops that
   should be async, unnecessary allocations in hot paths, re-renders.
 - Integration: missing timeouts/retries, fragile external dependencies,
-  unhandled error responses.
+  unhandled error responses. For production-facing integration points
+  (HTTP/RPC clients, DB pools, queues, external processes), check for
+  explicit timeouts, bounded retries with backoff, and health checks
+  (Nygard 2018). Detection prompt only; CR-1 adjudicates severity.
 - Cross-layer consistency: the same flag/default/env var consistent across
   layers (client and server defaults match; referenced env vars defined;
   feature gating enforced beyond the UI).
@@ -140,6 +143,11 @@ addyosmani five-axis where relevant.
   Are edge cases covered? Would they catch a regression?
 - Does the build pass? Is there a before/after?
 - Production code should not contain logic that exists only to support tests.
+- Behavior-changing edit to an untested change point: is there
+  characterization/safety-net evidence — a test that pins the current
+  behavior before the edit (Feathers 2004)? If the change point had no
+  tests and the edit changes behavior, flag the missing safety net.
+  Detection prompt only; adjudication and severity stay in CR-1.
 
 ### C — Clarity (readability axis)
 - Names descriptive and consistent with project conventions? No `temp`/`data`/
@@ -231,4 +239,8 @@ Respond with a JSON object:
   size_class; the agent folds delegate findings into raw_findings on every
   path — no double-counting, no re-verdicting.
 - Machine findings fold first with source "machine".
+- The Feathers (2004) safety-net and Nygard (2018) integration checks are
+  detection prompts only; adjudication and severity stay in CR-1. Wondel's
+  `working-with-legacy-code` and `release-it` skills (MIT) are
+  implementation examples only.
 - Handle missing variables gracefully.

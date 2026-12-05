@@ -1,0 +1,95 @@
+{# goal: Audit each in-scope integration point for explicit timeouts, bounded retries with backoff, circuit breakers, bulkheads, health checks, and observability, emitting findings and audit rows with file:line evidence; this is an LLM-bearing prompt and the render itself is deterministic. #}
+[inference]
+contract:
+  input:
+    scope: string
+    integration_points: array
+    code_context: string
+  output:
+    findings: array
+    audit_rows: array
+---
+{# Phase 2 — AUDIT (stability-pattern decisions per integration point) #}
+
+You are auditing one service's outbound integration points against
+Nygard's stability patterns. Detection and collection only: do not
+propose code changes here, and do not invent behavior the code does not
+show.
+
+## Scope
+{{ scope }}
+
+## Integration points
+{{ integration_points | tojson }}
+
+## Code context (read before judging)
+{{ code_context }}
+
+## Task
+
+For every integration point in scope, inspect the code context and decide
+whether each stability pattern is explicit, absent, or unknown:
+
+1. **Timeout** — connect/read/write deadlines are set and finite; no
+   unbounded default.
+2. **Bounded retry with backoff** — attempt budget is bounded, backoff is
+   present (jitter where supported), and retries are limited to safe or
+   idempotent operations. An unbounded retry loop is a finding.
+3. **Circuit breaker** — failure threshold, open/half-open behavior, and
+   fallback or fast-fail path are explicit.
+4. **Bulkhead** — the dependency has an isolated concurrency limit, pool,
+   or queue so it cannot exhaust shared capacity.
+5. **Health check** — liveness and readiness are distinguished, and
+   readiness reflects the dependency state that actually matters.
+6. **Observability** — latency, errors, saturation, retry attempts, and
+   breaker state are emitted as metrics, logs, or traces.
+
+Emit one finding per gap, with severity (`critical`, `high`, `medium`,
+`low`), status (`open`), and verbatim file:line evidence. A finding
+without a citation is not a finding. Then emit one audit row per
+integration point recording the six decisions, each with its evidence
+and status (`explicit`, `absent`, or `unknown`). An absent or unknown
+decision is an open finding, not an assumption. Set the row's `audited` to
+true only when all six decisions are recorded with evidence; an absent or
+unknown decision is still an audited row and remains an open finding until
+hardening closes it.
+
+## Output
+
+Emit `findings` and `audit_rows`:
+
+```json
+{
+  "findings": [
+    {
+      "id": "<stable id>",
+      "integration_point": "<name>",
+      "pattern": "timeout | retry | circuit_breaker | bulkhead | health_check | observability",
+      "severity": "critical | high | medium | low",
+      "status": "open",
+      "summary": "<what is missing or wrong>",
+      "evidence": "<file:line plus verbatim snippet>"
+    }
+  ],
+  "audit_rows": [
+    {
+      "integration_point": "<name>",
+      "audited": true,
+      "timeout": {"decision": "<explicit decision or 'absent'>", "status": "explicit | absent | unknown", "evidence": "<file:line>"},
+      "retry": {"decision": "<bounded attempts/backoff/jitter>", "status": "explicit | absent | unknown", "evidence": "<file:line>"},
+      "circuit_breaker": {"decision": "<threshold/open/half-open/fallback>", "status": "explicit | absent | unknown", "evidence": "<file:line>"},
+      "bulkhead": {"decision": "<isolation/concurrency limit>", "status": "explicit | absent | unknown", "evidence": "<file:line>"},
+      "health_check": {"decision": "<liveness/readiness behavior>", "status": "explicit | absent | unknown", "evidence": "<file:line>"},
+      "observability": {"decision": "<metrics/logs/traces>", "status": "explicit | absent | unknown", "evidence": "<file:line>"}
+    }
+  ]
+}
+```
+
+## Constraints
+
+- Read the cited code; never fabricate a decision or an evidence line.
+- Data-layer design belongs to `data-systems-correctness`; security
+  concerns belong to `security-audit`. Route them instead of auditing
+  them here.
+- No fixes in this phase; the harden phase owns changes.

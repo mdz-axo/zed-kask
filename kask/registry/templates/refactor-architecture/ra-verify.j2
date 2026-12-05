@@ -92,11 +92,15 @@ Run scoped tests only for packages that exist and were changed, after resolving 
 
 Inspect each actual surface adapter: it should call the selected service and translate its result into that surface's output/error format. Do not require a one-line call, a `ServiceError` type, or Axum when the project uses another interface. Duplicated domain decisions or direct storage access in the adapter are evidence of an incomplete migration; cite the reaching line.
 
+### 7. Structure/Behavior Commit Separation
+
+Verify with `RA-CS-1`: structure-only commits kept tests green and assertions unchanged; behavior changes are in separate commits. Supply the observed `commits` array (each entry `{"kind": "structure"|"behavior"|"mixed"}`) and `tests_green_between`; the gate counts `mixed` entries in-form and requires zero, with `tests_green_between` true. A red test mid-refactor means revert, not debug. Missing commit evidence is `unmeasured`, never a pass.
+
 ## Output Requirements
 
 Respond with a JSON object carrying **exactly** the contract's top-level fields: `verification_report`, `depth_test_results`, `dependency_check`, `code_hygiene_compliance`, `clippy_result`, `test_result`, and `checklist`.
 
-`verification_report` contains `domain`, `phase`, `target_condition_status` (`met|unmet|unmeasured`), and file:line or run-output evidence comparing initial and target conditions; `overall_status` (`pass|fail|partial`) is derived deterministically from `checklist` and `target_condition_status` via `lisp_eval` `RA-2` (never self-reported by the model). A build-only pass leaves `target_condition_status` `"unmeasured"`, which `RA-2` evaluates to `"partial"`. The depth list records touched modules, actual public-item counts, behavior hidden, deletion-test reasoning, and evidence; counts do not set a verdict by themselves. The dependency and code-hygiene objects record observed status and violations. `clippy_result` and `test_result` cite commands and their real outputs or say not run. Every checklist item (red seam test, green behavior, both adapters, deletion, dependency direction, target friction, and tests) carries `done|not_done|unmeasured` plus evidence; no Boolean defaults to true.
+`verification_report` contains `domain`, `phase`, `target_condition_status` (`met|unmet|unmeasured`), and file:line or run-output evidence comparing initial and target conditions; `overall_status` (`pass|fail|partial`) is derived deterministically from `checklist` and `target_condition_status` via `lisp_eval` `RA-2` (never self-reported by the model). A build-only pass leaves `target_condition_status` `"unmeasured"`, which `RA-2` evaluates to `"partial"`. The depth list records touched modules, actual public-item counts, behavior hidden, deletion-test reasoning, and evidence; counts do not set a verdict by themselves. The dependency and code-hygiene objects record observed status and violations. `clippy_result` and `test_result` cite commands and their real outputs or say not run. Every checklist item (red seam test, green behavior, both adapters, deletion, dependency direction, target friction, commit separation, and tests) carries `done|not_done|unmeasured` plus evidence; no Boolean defaults to true.
 
 ## Constraints
 

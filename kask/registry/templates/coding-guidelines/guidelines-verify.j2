@@ -103,6 +103,8 @@ For each principle, check ALL of the following:
 - [ ] Is the solution the minimum code needed?
 - [ ] Could this be implemented in fewer lines?
 - [ ] Are there speculative features or error handling for impossible scenarios?
+- [ ] Is the change orthogonal — does editing one component avoid forcing edits in unrelated ones?
+- [ ] Is knowledge duplicated (the same rule, constant, policy, or decision in two places) rather than merely text? Coincidentally similar code left unabstracted is correct, not a violation.
 
 ### Surgical Changes
 - [ ] Does every changed line trace to the user's request?
@@ -110,6 +112,7 @@ For each principle, check ALL of the following:
 - [ ] Is existing style matched (not "improved")?
 - [ ] Were orphan imports/variables from YOUR changes removed?
 - [ ] Was pre-existing dead code left alone (mentioned, not deleted)?
+- [ ] Are broken windows in touched code repaired, or boarded up with a ticket — not silently left and not expanded into an unrequested refactor?
 
 ### Goal-Driven Execution
 - [ ] Are success criteria defined and verifiable?
@@ -153,3 +156,5 @@ Severity belongs to the violation, not to the principle:
 - `critical` — a 200-line solution that could be 50; a feature nobody asked for; no success criteria at all; an interpretation picked silently where the alternatives differ in what gets built.
 - `high` — a changed file or region the task does not require; a single-use abstraction; a stated goal with no test.
 - `medium` / `low` — a lapse that does not change what was built: an unrequested rename, a stray comment.
+
+Orthogonality, broken-window, and DRY-of-knowledge findings use the existing severity scale; they add no new class and no new gate.

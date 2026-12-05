@@ -38,6 +38,17 @@ Beck, *Test-Driven Development: By Example* (2002) — red, green, one small ste
 - Refactoring with no behavior change — existing tests govern; review owns it.
 - Hunting for unknown bugs — use `bug-hunt`.
 
+## Routing note (no process change)
+
+- Behavior-preserving work on an untested change point routes to
+  `refactor-architecture`'s safety-net step (`ra-safety-net`) first:
+  characterize current behavior before changing structure.
+- A confirmed bug in untested code routes through that same safety net
+  before the red-green fix: pin current behavior, then write the failing
+  test for the bug.
+- This is routing only — the red → green loop, its seams, and the
+  When NOT to Use boundaries above are unchanged.
+
 ## What a good test is
 
 Tests verify behavior through public interfaces, not implementation details.
@@ -222,4 +233,7 @@ Before this repair TDD-1 took four counts the agent tallied over the render (`se
 - `code-review` owns refactoring and the post-change review.
 - `bug-hunt` explores for unknown defects; confirmed defects return here as
   new red tests.
+- `refactor-architecture` supplies the safety net (`ra-safety-net`) for
+  behavior-preserving work and confirmed bugs in untested code before the
+  loop starts.
 - `lean-prover` handles proofs; a passing property is evidence, not proof.

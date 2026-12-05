@@ -1,0 +1,90 @@
+{# goal: Scope the service for production readiness: identify in-scope flows, enumerate outbound integration points, capture load reality and SLO context, and surface explicit unknowns; this is an LLM-bearing prompt and the render itself is deterministic. #}
+[inference]
+contract:
+  input:
+    service_context: string
+    dependencies: array
+    load_context: string
+    slo_context: string
+  output:
+    scope: string
+    integration_points: array
+    load: object
+    unknowns: array
+---
+{# Phase 1 — INTAKE (scope, integration points, load reality, SLO context) #}
+
+You are performing production-readiness intake for one service. Do not
+audit or harden yet; establish what is in scope and what is unknown.
+
+## Service context
+{{ service_context }}
+
+## Declared outbound dependencies
+{{ dependencies | tojson }}
+
+## Load context
+{{ load_context }}
+
+## SLO context
+{{ slo_context }}
+
+## Task
+
+1. **Scope.** Name the in-scope flows and the service boundary. A flow is
+   a user- or caller-visible path that crosses at least one outbound
+   dependency. Exclude data-layer design and security review; name those
+   as routed concerns when they appear.
+2. **Integration points.** Enumerate one integration point per outbound
+   dependency (HTTP, gRPC, database, queue, cache, or other). For each,
+   record the name, kind, direction, the code evidence (file:line), and
+   what is currently known about its timeout/retry/breaker/bulkhead
+   behavior. Do not invent a dependency that is not in the declared list
+   or the service context.
+3. **Load.** Capture load reality only as far as the load context
+   supports it: daily active users, actions per user per day, peak
+   multiplier, records written per day, average record bytes, and
+   retention days. Record the SLO context separately. Anything not
+   supported by evidence stays unknown.
+4. **Unknowns.** List every missing load, SLO, or dependency fact as an
+   explicit unknown. An unknown is a required input to a later human
+   gate, never a license to guess.
+
+## Output
+
+Emit `scope`, `integration_points`, `load`, and `unknowns`:
+
+```json
+{
+  "scope": "<in-scope flows and service boundary>",
+  "integration_points": [
+    {
+      "name": "<dependency name>",
+      "kind": "http | grpc | database | queue | cache | other",
+      "direction": "outbound",
+      "evidence": "<file:line>",
+      "known_stability": "<what is currently known, or 'unknown'>"
+    }
+  ],
+  "load": {
+    "known": {
+      "dau": null,
+      "actions": null,
+      "peak_mult": null,
+      "records_per_day": null,
+      "record_bytes": null,
+      "retention_days": null
+    },
+    "slo": "<SLO context, or 'unset — human gate'>"
+  },
+  "unknowns": ["<explicit unknown>"]
+}
+```
+
+## Constraints
+
+- Scope only; do not propose fixes or estimates.
+- Every integration point cites file:line evidence from the service
+  context or the code read.
+- Unknown load or SLO facts remain unknown; the operator resolves them
+  at the human gate.

@@ -99,12 +99,14 @@ Charter design, crate-model description, the probe step-0 prediction (`predicted
 5. Emit `pattern_signatures` — derived from actual findings (signature, beizer_category, derived_from, notes on how to apply in the next probe). Not fabricated. Emit `next_charter_focus` — the one-sentence directive the next expedition's charter consumes as its primary target_area.
 6. Note whether this is a first pass or iteration N+1 (consumed `prior_expedition`).
 7. Write the expedition report to `~/Documents/zk-data/skills/bug-hunt/{date}-{run}/bug-hunt-report.json` (via `create_directory` + `write_file`, or `terminal`). The report is the durable record of the expedition — later expeditions consume it via `prior_expedition`, and an operator (or a future suite-level proposer) can read it to target test gaps.
-8. Respond with the complete expedition report as JSON.
+8. **Handoff note (no gate):** when a confirmed defect (`verdict: BUG`) sits in an untested change point, recommend `refactor-architecture`'s safety net (`ra-safety-net`) before the fix, and record the handoff in the report's `lessons_learned` — name the finding id, its location, and the safety-net route. The fix itself stays with `tdd`/`diagnose`; bug-hunt only records the handoff.
+9. Respond with the complete expedition report as JSON.
 
 ## Relationship to Other Skills
 
 - **tdd**: builds or fixes one behavior test-first at an agreed seam. Bug-hunt explores for unknown bugs across a crate. A confirmed finding returns to tdd as a new red test.
 - **diagnose**: when bug-hunt finds a confirmed bug, the `evidence` and `location` fields are a pre-minimized reproducer for diagnose's Phase 2.
+- **refactor-architecture**: a confirmed defect in an untested change point routes through its safety net (`ra-safety-net`) before the fix; the report records the handoff.
 
 ## Registry Templates
 

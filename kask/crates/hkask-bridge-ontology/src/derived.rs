@@ -2558,6 +2558,18 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-11-25; Fowler, Refactoring: Improving the Design of Existing Code (2nd ed., 2018); Ousterhout, A Philosophy of Software Design (2018)",
     },
     DerivedConcept {
+        term: "characterization_test",
+        aliases: &[
+            "characterization test",
+            "characterization tests",
+            "characterization testing",
+        ],
+        identity: "a test that records the observed behavior of existing code, including defects, so later changes can be checked for unintended behavior change",
+        definition: "Michael C. Feathers, Working Effectively with Legacy Code (2004): a characterization test characterizes what the code actually does, not what it should do; it is written by probing observed behavior and pinning it, so refactoring can proceed under a safety net. In zed-kask it grounds refactor-architecture's ra-safety-net phase, the tdd/bug-hunt handoffs, and code-review's untested-change-point check. The nameable violations are silently fixing a discovered quirk while characterizing, and presenting a characterization test as a specification of desired behavior.",
+        constituents: &["software test", "legacy code", "software refactoring"],
+        authority: "operator ruling 2026-12-04; Feathers, Working Effectively with Legacy Code (2004)",
+    },
+    DerivedConcept {
         term: "commitment",
         aliases: &["agent commitment", "computational commitment"],
         identity: "requester + performer + signed conditions_of_satisfaction + boundary verification -> outcome record",
@@ -2944,6 +2956,27 @@ mod tests {
             assert_eq!(concept.term, expected_term);
             assert!(concept.authority.contains("2026-11-20"));
             assert!(!concept.constituents.is_empty());
+        }
+    }
+
+    #[test]
+    fn characterization_test_ruling_resolves_with_authority() {
+        for query in [
+            "characterization test",
+            "characterization tests",
+            "characterization testing",
+        ] {
+            let concept = resolve_derived(query)
+                .unwrap_or_else(|| panic!("{query} must resolve in derived registry"));
+            assert_eq!(concept.term, "characterization_test");
+            assert!(concept.authority.contains("2026-12-04"));
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} fell to coarse core: {resolved:?}"
+                );
+            }
         }
     }
 
