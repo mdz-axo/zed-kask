@@ -1,22 +1,23 @@
 [package]
-name = "won-client-a"
+name = "won-interop-b"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WoN interoperability client A: generates and verifies the draft's wire events, NIP-44 recipient sets, and regtest settlement transactions. Test/interop use only; no network beyond loopback."
+description = "WoN interoperability harness B: independent verifier for the ratified micro-NIP scenario. Shares no protocol code with harness A or hkask-won."
 
 [lib]
-name = "won_client_a"
+name = "won_interop_b"
 path = "src/lib.rs"
 
 [[bin]]
-name = "won-client-a"
+name = "won-interop-b"
 path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
 hex.workspace = true
+hkask-nostr-core.workspace = true
 nostr.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -24,7 +25,11 @@ sha2.workspace = true
 bitcoin = "=0.32.102"
 
 [dev-dependencies]
+hkask-won.workspace = true
+jsonschema.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
+won-interop-a = { path = "../client-a" }
 
 [lints]
 workspace = true

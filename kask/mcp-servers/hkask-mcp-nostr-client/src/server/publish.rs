@@ -1376,60 +1376,137 @@ impl NostrClientServer {
     }
 
     #[tool(
-        description = "Publish a WoN (Work on Nostr) event: kind 30320 (offer of work), 30321 (submission of work), or 30322 (condition-of-work assessment). The content is the JSON domain record; the server validates it with hkask-won and derives the protocol tags. The editor signs after native operator approval (never bypassed by kask.nostr.autopublish), then the event is sent to the local relay and usable seed relays and read back by id."
+        description = "Publish a WoN (Work on Nostr) event: kind 39101 (Condition), 39102 (Offer), 4601 (Commit), 39103 (Submission), 4602 (Rubric Result), or 4603 (Escalation). The content is the JSON domain record; context carries the references and role pubkeys needed for its tags. The server validates with hkask-won, the editor signs after native operator approval (never bypassed by kask.nostr.autopublish), then the event is sent to the local relay and usable seed relays and read back by id."
     )]
     pub async fn nostr_publish_won(
         &self,
         Parameters(request): Parameters<PublishWonRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "nostr_publish_won", async {
-            let (unsigned, created_at) = match request.kind {
+            let PublishWonRequest {
+                kind,
+                content,
+                context,
+            } = request;
+            let reference = |value: Option<WonEventRefRequest>,
+                             field: &str|
+             -> Result<hkask_won::EventRef, McpToolError> {
+                let value = value.ok_or_else(|| {
+                    McpToolError::invalid_argument(format!("missing context.{field}"))
+                })?;
+                Ok(hkask_won::EventRef {
+                    event_id: value.event_id,
+                    coordinate: value.coordinate,
+                    relay_hint: value.relay_hint,
+                    author_pubkey: value.author_pubkey,
+                })
+            };
+            let required = |value: Option<String>, field: &str| {
+                value.ok_or_else(|| {
+                    McpToolError::invalid_argument(format!("missing context.{field}"))
+                })
+            };
+            let invalid = |label: &str, error: serde_json::Error| {
+                McpToolError::invalid_argument(format!("invalid WoN {label} JSON: {error}"))
+            };
+            let unsigned = match kind {
+                hkask_nostr_core::KIND_WON_CONDITION => {
+                    let condition: hkask_won::Condition = serde_json::from_str(&content)
+                        .map_err(|error| invalid("condition", error))?;
+                    let d = required(context.d, "d")?;
+                    hkask_won::encode_condition(&condition, &d)
+                }
                 hkask_nostr_core::KIND_WON_OFFER => {
-                    let offer: hkask_won::WorkOffer =
-                        serde_json::from_str(&request.content).map_err(|error| {
-                            McpToolError::invalid_argument(format!(
-                                "invalid WoN offer JSON: {error}"
-                            ))
+                    let offer: hkask_won::Offer =
+                        serde_json::from_str(&content).map_err(|error| invalid("offer", error))?;
+                    let d = required(context.d, "d")?;
+                    let condition = reference(context.condition, "condition")?;
+                    let publisher = condition
+                        .author_pubkey
+                        .clone()
+                        .or(context.offeror)
+                        .ok_or_else(|| {
+                            McpToolError::invalid_argument(
+                                "offer requires condition.author_pubkey or context.offeror",
+                            )
                         })?;
-                    let created_at = offer.created_at;
-                    (hkask_won::encode_offer(&offer), created_at)
+                    hkask_won::encode_offer(&offer, &d, &condition, &publisher)
+                }
+                hkask_nostr_core::KIND_WON_COMMIT => {
+                    let commit: hkask_won::Commit =
+                        serde_json::from_str(&content).map_err(|error| invalid("commit", error))?;
+                    let offer = reference(context.offer, "offer")?;
+                    let condition = reference(context.condition, "condition")?;
+                    hkask_won::encode_commit(&commit, &offer, &condition)
                 }
                 hkask_nostr_core::KIND_WON_SUBMISSION => {
-                    let submission: hkask_won::WorkSubmission =
-                        serde_json::from_str(&request.content).map_err(|error| {
-                            McpToolError::invalid_argument(format!(
-                                "invalid WoN submission JSON: {error}"
-                            ))
-                        })?;
-                    let created_at = submission.created_at;
-                    (hkask_won::encode_submission(&submission), created_at)
+                    let submission: hkask_won::Submission = serde_json::from_str(&content)
+                        .map_err(|error| invalid("submission", error))?;
+                    let d = required(context.d, "d")?;
+                    let offer = reference(context.offer, "offer")?;
+                    let commit = reference(context.commit, "commit")?;
+                    let offeror = required(context.offeror, "offeror")?;
+                    let evaluator = required(context.evaluator, "evaluator")?;
+                    hkask_won::encode_submission(
+                        &submission,
+                        &d,
+                        &offer,
+                        &commit,
+                        &offeror,
+                        &evaluator,
+                    )
                 }
-                hkask_nostr_core::KIND_WON_ASSESSMENT => {
-                    let assessment: hkask_won::ConditionOfWorkAssessment =
-                        serde_json::from_str(&request.content).map_err(|error| {
-                            McpToolError::invalid_argument(format!(
-                                "invalid WoN assessment JSON: {error}"
-                            ))
-                        })?;
-                    let created_at = assessment.created_at;
-                    (hkask_won::encode_assessment(&assessment), created_at)
+                hkask_nostr_core::KIND_WON_RUBRIC_RESULT => {
+                    let result: hkask_won::RubricResult = serde_json::from_str(&content)
+                        .map_err(|error| invalid("rubric result", error))?;
+                    let submission = reference(context.submission, "submission")?;
+                    let condition = reference(context.condition, "condition")?;
+                    let submitter = required(context.submitter, "submitter")?;
+                    let offeror = required(context.offeror, "offeror")?;
+                    let arbiter = required(context.arbiter, "arbiter")?;
+                    hkask_won::encode_rubric_result(
+                        &result,
+                        &submission,
+                        &condition,
+                        &submitter,
+                        &offeror,
+                        &arbiter,
+                    )
+                }
+                hkask_nostr_core::KIND_WON_ESCALATION => {
+                    let escalation: hkask_won::Escalation = serde_json::from_str(&content)
+                        .map_err(|error| invalid("escalation", error))?;
+                    let condition = reference(context.condition, "condition")?;
+                    let commit = reference(context.commit, "commit")?;
+                    let mut extra = Vec::new();
+                    if let Some(submission) = context.submission {
+                        extra.push(reference(Some(submission), "submission")?);
+                    }
+                    let arbiter = required(context.arbiter, "arbiter")?;
+                    hkask_won::encode_escalation(
+                        &escalation,
+                        &condition,
+                        &commit,
+                        &extra,
+                        &arbiter,
+                        &context.parties,
+                    )
                 }
                 other => {
                     return Err(McpToolError::invalid_argument(format!(
-                        "kind must be 30320 (offer), 30321 (submission), or 30322 (assessment); got {other}"
+                        "kind must be 39101, 39102, 4601, 39103, 4602, or 4603; got {other}"
                     )));
                 }
-            };
-            let unsigned =
-                unsigned.map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+            }
+            .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
 
             let kind = unsigned.kind;
             let content = unsigned.content;
             let tags = unsigned.tags;
-            self.publish_signed_event("won", |ipc, _now_secs, targets| async move {
+            self.publish_signed_event("won", |ipc, now_secs, targets| async move {
                 ipc.sign_nostr_won(hkask_ipc_wire::nostr_wire::NostrWonWire {
                     kind,
-                    created_at,
+                    created_at: now_secs,
                     content,
                     tags,
                     relays: targets,

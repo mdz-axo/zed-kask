@@ -369,8 +369,9 @@ pub struct NostrKanbanNip100Wire {
     pub relays: Vec<String>,
 }
 
-/// Wire payload for signing a WoN (Work on Nostr) event (`30320` offer,
-/// `30321` submission, or `30322` condition-of-work assessment) in the editor
+/// Wire payload for signing a WoN (Work on Nostr) event (Condition 39101,
+/// Offer 39102, Commit 4601, Submission 39103, Rubric Result 4602, or
+/// Escalation 4603) in the editor
 /// process. The editor validates the kind and protocol tags before signing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NostrWonWire {

@@ -39,7 +39,7 @@ pub struct WalletSpendRequestWire {
     pub intent_id: String,
     /// Caller-supplied idempotency key for duplicate-payment protection (T8).
     pub idempotency_key: String,
-    /// Payment rail: `"cashu"` or `"nwc"`.
+    /// Payment rail: `"cashu"`, `"nwc"`, or `"won-2-of-3-presigned-v1"`.
     pub rail: String,
     /// Target network: `"regtest"`, `"signet"`, or `"mainnet"`.
     pub network: String,
@@ -69,6 +69,18 @@ pub struct WalletSpendRequestWire {
     /// spend caps or require `mainnet_enabled`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_restore: bool,
+    /// Exact WoN settlement transaction hex (required for the WoN rail).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_tx_hex: Option<String>,
+    /// Optional base64 PSBT for the same WoN settlement transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_psbt: Option<String>,
+    /// WoN Condition event id, when supplied by the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_condition_id: Option<String>,
+    /// WoN Commit event id, when supplied by the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_commit_id: Option<String>,
 }
 
 /// Wire representation of an editor-approved spend returned to
@@ -91,7 +103,7 @@ pub struct WalletSpendApprovalWire {
     pub destination_hash: String,
     /// Approved network (`"regtest"`, `"signet"`, `"mainnet"`).
     pub network: String,
-    /// Approved rail (`"cashu"`, `"nwc"`).
+    /// Approved rail (`"cashu"`, `"nwc"`, or `"won-2-of-3-presigned-v1"`).
     pub rail: String,
     /// Receipt expiry (Unix seconds).
     pub expires_at: u64,
@@ -108,6 +120,18 @@ pub struct WalletSpendApprovalWire {
     /// Optional Lightning payment hash when executed editor-side via NWC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nwc_payment_hash: Option<String>,
+    /// Echoed WoN settlement transaction hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_tx_hex: Option<String>,
+    /// Echoed WoN settlement PSBT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_psbt: Option<String>,
+    /// Echoed WoN Condition event id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_condition_id: Option<String>,
+    /// Echoed WoN Commit event id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub won_commit_id: Option<String>,
 }
 
 /// Non-spending NIP-47 NWC query executed editor-side so `wallet_nwc_uri`
@@ -231,6 +255,10 @@ mod tests {
             created_at: 1_700_000_000,
             is_restore: false,
             is_ecash_send: false,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         };
         let json = serde_json::to_string(&req).expect("serialize req");
         let back: WalletSpendRequestWire = serde_json::from_str(&json).expect("deserialize req");
@@ -250,6 +278,10 @@ mod tests {
             nwc_preimage: None,
             nwc_fee_paid_sats: None,
             nwc_payment_hash: None,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         };
         let json = serde_json::to_string(&appr).expect("serialize approval");
         let back: WalletSpendApprovalWire =

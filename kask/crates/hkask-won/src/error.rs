@@ -1,8 +1,11 @@
 //! Unified WoN error surface.
 
+use hkask_git_nostr::GitNostrError;
 use hkask_nostr_core::EventError;
 use hkask_rubric::RubricError;
 use thiserror::Error;
+
+use crate::ports::ArtifactError;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum WonError {
@@ -38,6 +41,25 @@ pub enum WonError {
 
     #[error("WoN event verification failed: {0}")]
     Event(#[from] EventError),
+
+    #[error("artifact: {0}")]
+    Artifact(#[from] ArtifactError),
+
+    #[error("hash mismatch for {uri}: expected {expected}, got {actual}")]
+    HashMismatch {
+        uri: String,
+        expected: String,
+        actual: String,
+    },
+
+    #[error("settlement: {0}")]
+    Settlement(String),
+
+    #[error("git-nostr: {0}")]
+    GitNostr(#[from] GitNostrError),
+
+    #[error("bitcoin: {0}")]
+    Bitcoin(String),
 }
 
 impl From<RubricError> for WonError {
@@ -57,5 +79,9 @@ impl WonError {
             field,
             reason: reason.into(),
         }
+    }
+
+    pub(crate) fn settlement(reason: impl Into<String>) -> Self {
+        Self::Settlement(reason.into())
     }
 }

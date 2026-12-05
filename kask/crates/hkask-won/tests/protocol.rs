@@ -1,278 +1,211 @@
+use std::collections::BTreeMap;
+
 use hkask_nostr_core::Event;
-use hkask_nostr_signer::{SecretKey, sign_event, sign_won_event};
+use hkask_nostr_signer::{SecretKey, sign_won_event};
+use hkask_rubric::{
+    Assignment, Authority, Criterion, CriterionClass, CriterionRationale, DecisionRationale,
+    ExecutionMode, ExecutionPlan, ExecutionStage, Finding, ProducedBy, RubricAssessment, Scale,
+    Verdict as RubricVerdict, compute_decision,
+};
 use hkask_won::*;
+use nostr::prelude::Keys;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const NIP19_NSEC: &str = "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5";
-const NIP19_PUBKEY_HEX: &str = "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e";
 const CREATED_AT: u64 = 1_700_000_000;
-
-fn signer_pubkey() -> String {
-    NIP19_PUBKEY_HEX.to_string()
-}
 
 fn key() -> SecretKey {
     SecretKey::from_nsec(NIP19_NSEC).expect("published nsec parses")
 }
 
-fn rubric() -> RubricRef {
-    RubricRef {
-        pack_id: "architecture".into(),
-        version: "1.0.0".into(),
-        digest: "ab".repeat(32),
-    }
+fn nostr_keys() -> Keys {
+    Keys::parse(NIP19_NSEC).expect("published nsec parses")
 }
 
-fn criteria() -> Vec<Criterion> {
-    vec![
-        Criterion {
-            id: "g1".into(),
-            class: CriterionClass::Gate,
-            statement: "all invariant tests pass".into(),
-            authority: Authority::Deterministic,
-            weight: 0,
-            tier: None,
-            scale: Scale::Binary,
-            evidence_rule: "CI report".into(),
-        },
-        Criterion {
-            id: "d1".into(),
-            class: CriterionClass::Disqualifier,
-            statement: "no hard-coded test bypass".into(),
-            authority: Authority::Deterministic,
-            weight: 0,
-            tier: None,
-            scale: Scale::Binary,
-            evidence_rule: "diff scan".into(),
-        },
-        Criterion {
-            id: "q1".into(),
-            class: CriterionClass::Quality,
-            statement: "the patch preserves the architecture".into(),
-            authority: Authority::NamedHuman,
-            weight: 1,
-            tier: Some(QualityTier::Mandatory),
-            scale: Scale::Binary,
-            evidence_rule: "architect review".into(),
-        },
-        Criterion {
-            id: "q2".into(),
-            class: CriterionClass::Quality,
-            statement: "the explanation is clear".into(),
-            authority: Authority::PinnedAiJudge,
-            weight: 1,
-            tier: Some(QualityTier::Optional),
-            scale: Scale::Anchored02,
-            evidence_rule: "pinned judge report".into(),
-        },
-    ]
+fn signer_pubkey() -> String {
+    hex::encode(key().x_only_public_key())
 }
 
-fn offer() -> WorkOffer {
-    WorkOffer {
-        offer_id: "offer-1".into(),
-        requester: Participant {
-            pubkey: signer_pubkey(),
-            kind: ParticipantKind::Human,
-            controller_pubkey: None,
-        },
-        task: "Repair the relay invariant violation".into(),
-        conditions: ConditionsOfSatisfaction {
-            criteria: criteria(),
-            threshold: Some(0.75),
-            human_closure_required: true,
-        },
-        rubric: rubric(),
-        created_at: CREATED_AT,
-        expires_at: Some(CREATED_AT + 86_400),
-    }
+fn escrow_pubkey(byte: u8) -> String {
+    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let secret = bitcoin::secp256k1::SecretKey::from_slice(&[byte; 32]).expect("secret");
+    let private = bitcoin::PrivateKey::new(secret, bitcoin::Network::Regtest);
+    let compressed =
+        bitcoin::key::CompressedPublicKey::from_private_key(&secp, &private).expect("compressed");
+    hex::encode(bitcoin::key::PublicKey::from(compressed).to_bytes())
 }
 
-fn submission(offer_event_id: &str) -> WorkSubmission {
-    WorkSubmission {
-        submission_id: "submission-1".into(),
-        offer_ref: EventRef {
-            event_id: offer_event_id.into(),
-            coordinate: Some(format!(
-                "{}:{}:{}",
-                hkask_nostr_core::KIND_WON_OFFER,
-                signer_pubkey(),
-                "offer-1"
-            )),
-            relay_hint: None,
-        },
-        submitter: Participant {
-            pubkey: signer_pubkey(),
-            kind: ParticipantKind::Agent,
-            controller_pubkey: None,
-        },
-        artifacts: vec![ArtifactRef {
-            uri: "https://example.com/patch.diff".into(),
-            sha256: "cd".repeat(32),
-            media_type: Some("text/x-diff".into()),
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn condition() -> Condition {
+    Condition {
+        v: 1,
+        relay_set: vec!["ws://127.0.0.1:43455".into()],
+        delivery: DeliveryTerms::GitNostrV1(GitNostrDeliveryTerms {
+            repository: format!("30617:{}:won-video-001", signer_pubkey()),
+            base: Some("01".repeat(20)),
+            path: ".".into(),
+            visibility: DeliveryVisibility::Public,
+        }),
+        methodologies: vec![Methodology {
+            id: "m1".into(),
+            description: "Work through reviewable git commits".into(),
+            checkability: Checkability::Machine,
+            evidence: "git log base..head".into(),
         }],
-        declared_assumptions: vec!["the relay uses the documented config".into()],
-        created_at: CREATED_AT + 10,
-    }
-}
-
-fn finding(
-    criterion: &Criterion,
-    verdict: Verdict,
-    assessor: &str,
-    produced_by: ProducedBy,
-    confirmed_by: Option<&str>,
-    evidence: &[&str],
-) -> Finding {
-    Finding {
-        criterion_id: criterion.id.clone(),
-        verdict,
-        authority: criterion.authority,
-        assessor: assessor.into(),
-        produced_by,
-        confirmed_by: confirmed_by.map(str::to_string),
-        evidence_refs: evidence.iter().map(|item| (*item).to_string()).collect(),
-        note: format!("{} assessed as {:?}", criterion.id, verdict),
-        rating: (criterion.authority == Authority::PinnedAiJudge).then_some(2.0),
-    }
-}
-
-fn rationale_for(finding: &Finding) -> CriterionRationale {
-    CriterionRationale {
-        criterion_id: finding.criterion_id.clone(),
-        verdict: finding.verdict,
-        authority: finding.authority,
-        assessor: finding.assessor.clone(),
-        evidence_refs: finding.evidence_refs.clone(),
-        explanation: format!("{} explanation", finding.criterion_id),
-        revision_guidance: if finding.verdict == Verdict::Pass {
-            String::new()
-        } else {
-            format!("revise {}", finding.criterion_id)
-        },
-        reinforcement_guidance: if finding.verdict == Verdict::Pass {
-            format!("repeat {} evidence", finding.criterion_id)
-        } else {
-            String::new()
+        rubrics: vec![RubricCriterion {
+            id: "r1".into(),
+            criterion: "tests pass".into(),
+            test_method: "cargo test".into(),
+            threshold: "all true".into(),
+            authority: RubricAuthority::Deterministic,
+            evidence: "CI output".into(),
+        }],
+        commission: Commission {
+            amount: 1_000,
+            unit: "sat".into(),
+            fee: Fee {
+                amount: 100,
+                payee: signer_pubkey(),
+                payout_address: "bcrt1qthklh702txwafc72d2qtxv7ywt7sk0mfv7esk7".into(),
+            },
+            payout_address: "bcrt1q0ldfeupqc9k2eaffep7cm6yml3ct3jwtxdz4jv".into(),
+            change_address: "bcrt1qgar7sarvmkenkrmljk5slz0cn7ec0jak76zrj7".into(),
+            schedule: Schedule::Single,
+            expiry: 1_767_225_600,
+            evaluation_deadline: 1_767_268_800,
+            refund_timelock: 1_767_312_000,
+            settlement: SettlementDescriptor {
+                profile: SETTLEMENT_PROFILE_2_OF_3_PRESIGNED_V1.into(),
+                network: Network::BitcoinRegtest,
+                escrow_keys: EscrowKeys {
+                    offeror: escrow_pubkey(5),
+                    submitter: escrow_pubkey(6),
+                    evaluator: escrow_pubkey(7),
+                },
+                escrow_total: 2_000,
+                network_fee_cap: 100,
+                evaluator: signer_pubkey(),
+                human_arbiter: signer_pubkey(),
+                trust: "2-of-3 multisig; no trustless escrow is claimed".into(),
+            },
         },
     }
 }
 
-fn human_mediated_assessment(
-    offer: &WorkOffer,
-    offer_event_id: &str,
-    submission: &WorkSubmission,
-    submission_event_id: &str,
-) -> ConditionOfWorkAssessment {
-    let criteria = criteria();
-    let findings = vec![
-        finding(
-            &criteria[0],
-            Verdict::Pass,
-            "ci",
-            ProducedBy::Agent,
-            Some("alice"),
-            &["ci-log"],
-        ),
-        finding(
-            &criteria[1],
-            Verdict::Pass,
-            "ci",
-            ProducedBy::Agent,
-            Some("alice"),
-            &["diff-scan"],
-        ),
-        finding(
-            &criteria[2],
-            Verdict::Pass,
-            "alice",
-            ProducedBy::Human,
-            Some("alice"),
-            &["architect-review"],
-        ),
-        finding(
-            &criteria[3],
-            Verdict::Pass,
-            "judge-1",
-            ProducedBy::Agent,
-            Some("alice"),
-            &["judge-report"],
-        ),
-    ];
-    ConditionOfWorkAssessment {
-        assessment_id: "assessment-1".into(),
-        hypothesis: "The submission satisfies the frozen conditions of satisfaction under architecture@1.0.0."
-            .into(),
-        offer_ref: EventRef {
-            event_id: offer_event_id.into(),
-            coordinate: submission.offer_ref.coordinate.clone(),
-            relay_hint: None,
-        },
-        submission_ref: EventRef {
-            event_id: submission_event_id.into(),
-            coordinate: None,
-            relay_hint: None,
-        },
-        submitter: submission.submitter.clone(),
-        subject_digest: submission.subject_digest(),
-        rubric: offer.rubric.clone(),
+fn offer() -> Offer {
+    Offer {
+        v: 1,
+        summary: "Produce the commissioned repository".into(),
+        expires_at: 1_767_225_600,
+    }
+}
+
+fn rubric_assessment() -> RubricAssessment {
+    let criteria = vec![Criterion {
+        id: "r1".into(),
+        class: CriterionClass::Gate,
+        statement: "tests pass".into(),
+        authority: Authority::Deterministic,
+        weight: 0,
+        tier: None,
+        scale: Scale::Binary,
+        evidence_rule: "CI output".into(),
+    }];
+    let findings = vec![Finding {
+        criterion_id: "r1".into(),
+        verdict: RubricVerdict::Pass,
+        authority: Authority::Deterministic,
+        assessor: "evaluator".into(),
+        produced_by: ProducedBy::Human,
+        confirmed_by: Some("evaluator".into()),
+        evidence_refs: vec!["git-commit".into()],
+        note: "tests pass".into(),
+        rating: None,
+    }];
+    let decision = compute_decision(&criteria, &findings, None);
+    let rationale = DecisionRationale {
+        criterion_rationales: vec![CriterionRationale {
+            criterion_id: "r1".into(),
+            verdict: RubricVerdict::Pass,
+            authority: Authority::Deterministic,
+            assessor: "evaluator".into(),
+            evidence_refs: vec!["git-commit".into()],
+            explanation: "tests pass".into(),
+            revision_guidance: String::new(),
+            reinforcement_guidance: "keep the tests".into(),
+        }],
+        blocking_reasons: vec![],
+        revision_guidance: vec![],
+        future_work_guidance: vec!["keep the evidence".into()],
+        confidence_basis: "deterministic gate passed".into(),
+        residual_unknowns: vec![],
+        declared_assumptions: vec![],
+        advisory_flags: vec![],
+        dispute_path: "human review".into(),
+    };
+    RubricAssessment {
         criteria,
         execution: ExecutionPlan {
-            stage: ExecutionStage::HumanMediated,
-            reviewer: Some("alice".into()),
-            assignments: vec![
-                Assignment {
-                    criterion_id: "g1".into(),
-                    authority: Authority::Deterministic,
-                    mode: ExecutionMode::Automatic,
-                    assignee: "ci".into(),
-                },
-                Assignment {
-                    criterion_id: "d1".into(),
-                    authority: Authority::Deterministic,
-                    mode: ExecutionMode::Automatic,
-                    assignee: "ci".into(),
-                },
-                Assignment {
-                    criterion_id: "q1".into(),
-                    authority: Authority::NamedHuman,
-                    mode: ExecutionMode::HumanRecorded,
-                    assignee: "alice".into(),
-                },
-                Assignment {
-                    criterion_id: "q2".into(),
-                    authority: Authority::PinnedAiJudge,
-                    mode: ExecutionMode::Proposed,
-                    assignee: "judge-1".into(),
-                },
-            ],
+            stage: ExecutionStage::HumanManaged,
+            reviewer: Some("evaluator".into()),
+            assignments: vec![Assignment {
+                criterion_id: "r1".into(),
+                authority: Authority::Deterministic,
+                mode: ExecutionMode::HumanRecorded,
+                assignee: "evaluator".into(),
+            }],
             transitions: vec![],
         },
-        findings: findings.clone(),
-        decision: DecisionReceipt {
-            status: DecisionStatus::ReadyForHumanReview,
-            blocks_acceptance: false,
-            human_closure_required: true,
-            quality_score: Some(1.0),
-            threshold: Some(0.75),
-        },
-        rationale: DecisionRationale {
-            criterion_rationales: findings.iter().map(rationale_for).collect(),
-            blocking_reasons: vec![],
-            revision_guidance: vec![],
-            future_work_guidance: vec!["keep the evidence bundle".into()],
-            confidence_basis: "all required conditions established".into(),
-            residual_unknowns: vec![],
-            declared_assumptions: vec![],
-            advisory_flags: vec![],
-            dispute_path: "human review".into(),
-        },
-        assessor: Participant {
-            pubkey: signer_pubkey(),
-            kind: ParticipantKind::Human,
-            controller_pubkey: None,
-        },
-        limitations: vec!["fixture only; no real artifact bytes read".into()],
-        created_at: CREATED_AT + 20,
+        findings,
+        decision,
+        rationale,
+        limitations: vec!["fixture only; no repository bytes read".into()],
+    }
+}
+
+fn rubric_result() -> RubricResult {
+    RubricResult {
+        v: 1,
+        verdict: Verdict::Satisfied,
+        assessor: signer_pubkey(),
+        submitter: signer_pubkey(),
+        rubrics: vec![RubricOutcome {
+            id: "r1".into(),
+            outcome: Outcome::Pass,
+            authority: RubricAuthority::Deterministic,
+            evidence: vec![Evidence {
+                kind: EvidenceKind::GitCommit,
+                value: "01".repeat(20),
+            }],
+        }],
+        assessment: rubric_assessment(),
+        notes: Some("verified at the pinned commit".into()),
+    }
+}
+
+fn submission() -> Submission {
+    Submission {
+        v: 1,
+        delivery: DeliveryProof::GitNostrV1(GitNostrDeliveryProof {
+            repository: format!("30617:{}:won-video-001", signer_pubkey()),
+            commit: "01".repeat(20),
+            state: None,
+            bundle: None,
+        }),
+        notes: Some("repository contains all commissioned files".into()),
+    }
+}
+
+fn escalation() -> Escalation {
+    Escalation {
+        v: 1,
+        issue: Issue::VerdictContest,
+        statement: "contesting the rubric result".into(),
+        evidence_refs: vec!["ab".repeat(32)],
     }
 }
 
@@ -287,280 +220,512 @@ fn sign(unsigned: &UnsignedWonEvent) -> Event {
     .expect("WoN event signs")
 }
 
-#[test]
-fn offer_submission_assessment_round_trip_and_chain() {
-    let offer = offer();
-    let offer_event = sign(&encode_offer(&offer).expect("offer encodes"));
-    let offer_decoded = decode_event(&offer_event).expect("offer decodes");
-    assert_eq!(offer_decoded.event, DecodedWonEvent::Offer(offer.clone()));
-    let offer_event_id = hex::encode(offer_event.id());
+fn condition_ref(event: &Event) -> EventRef {
+    EventRef {
+        event_id: hex::encode(event.id()),
+        coordinate: Some(format!("39101:{}:condition-1", signer_pubkey())),
+        relay_hint: None,
+        author_pubkey: Some(signer_pubkey()),
+    }
+}
 
-    let submission = submission(&offer_event_id);
-    let submission_event = sign(&encode_submission(&submission).expect("submission encodes"));
-    let submission_decoded = decode_event(&submission_event).expect("submission decodes");
-    assert_eq!(
-        submission_decoded.event,
-        DecodedWonEvent::Submission(submission.clone())
-    );
-    let submission_event_id = hex::encode(submission_event.id());
+fn offer_ref(event: &Event) -> EventRef {
+    EventRef {
+        event_id: hex::encode(event.id()),
+        coordinate: Some(format!("39102:{}:offer-1", signer_pubkey())),
+        relay_hint: None,
+        author_pubkey: Some(signer_pubkey()),
+    }
+}
 
-    let assessment =
-        human_mediated_assessment(&offer, &offer_event_id, &submission, &submission_event_id);
-    let assessment_event = sign(&encode_assessment(&assessment).expect("assessment encodes"));
-    assert!(
-        assessment_event.content().len() > 4_000,
-        "the fixture must exercise the WoN DM size path beyond the ordinary 4,000-character DM cap"
-    );
-    assert!(assessment_event.content().len() <= hkask_nostr_core::MAX_WON_CONTENT_BYTES);
-    let assessment_decoded = decode_event(&assessment_event).expect("assessment decodes");
-    assert_eq!(
-        assessment_decoded.event,
-        DecodedWonEvent::Assessment(assessment.clone())
-    );
+fn commit_ref(event: &Event) -> EventRef {
+    EventRef {
+        event_id: hex::encode(event.id()),
+        coordinate: None,
+        relay_hint: None,
+        author_pubkey: Some(signer_pubkey()),
+    }
+}
 
-    validate_chain(
-        &offer,
-        &offer_event_id,
-        &submission,
-        &submission_event_id,
-        &assessment,
-    )
-    .expect("chain validates");
+fn commit_for(condition_event: &Event, offer_event: &Event) -> Commit {
+    let signature = nostr_keys().sign_schnorr(condition_event.id());
+    let signature_bytes: &[u8] = signature.as_ref();
+    let countersignature = hex::encode(signature_bytes);
+    Commit {
+        v: 1,
+        condition_hash: hex::encode(condition_event.id()),
+        countersignatures: Countersignatures {
+            submitter: countersignature.clone(),
+            evaluator: countersignature,
+        },
+        roles: Roles {
+            submitter: signer_pubkey(),
+            evaluator: signer_pubkey(),
+            human_arbiter: signer_pubkey(),
+        },
+        funding: Funding {
+            profile: SETTLEMENT_PROFILE_2_OF_3_PRESIGNED_V1.into(),
+            r#ref: "ab".repeat(32),
+            output: 0,
+        },
+        pinned_events: Some(PinnedEvents {
+            condition: condition_event.to_json(),
+            offer: offer_event.to_json(),
+        }),
+        archival_bundle: None,
+        presigned_tx_set: PresignedTxSet::Inline {
+            encoding: "nip44".into(),
+            ciphertexts: vec![
+                Ciphertext {
+                    recipient: signer_pubkey(),
+                    role: "submitter".into(),
+                    ciphertext: "ciphertext".into(),
+                },
+                Ciphertext {
+                    recipient: signer_pubkey(),
+                    role: "evaluator".into(),
+                    ciphertext: "ciphertext".into(),
+                },
+            ],
+        },
+    }
+}
 
-    // The signed assessment is the DM payload: verify it after "decryption".
-    let dm_content = assessment_event.to_json();
-    let from_dm = decode_event_json(&dm_content).expect("signed DM payload verifies");
-    assert_eq!(from_dm.event, DecodedWonEvent::Assessment(assessment));
+struct MapStore(BTreeMap<String, Vec<u8>>);
+
+impl ArtifactStore for MapStore {
+    fn fetch(&self, uri: &str) -> Result<Vec<u8>, ArtifactError> {
+        self.0
+            .get(uri)
+            .cloned()
+            .ok_or_else(|| ArtifactError::NotFound(uri.into()))
+    }
 }
 
 #[test]
-fn automated_stage_defers_named_human_and_blocks() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let mut assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    assessment.execution.stage = ExecutionStage::AutomatedAgenticVerification;
-    assessment.execution.reviewer = None;
-    assessment.execution.assignments = vec![
-        Assignment {
-            criterion_id: "g1".into(),
-            authority: Authority::Deterministic,
-            mode: ExecutionMode::Automatic,
-            assignee: "ci".into(),
-        },
-        Assignment {
-            criterion_id: "d1".into(),
-            authority: Authority::Deterministic,
-            mode: ExecutionMode::Automatic,
-            assignee: "ci".into(),
-        },
-        Assignment {
-            criterion_id: "q1".into(),
-            authority: Authority::NamedHuman,
-            mode: ExecutionMode::Deferred,
-            assignee: "alice".into(),
-        },
-        Assignment {
-            criterion_id: "q2".into(),
-            authority: Authority::PinnedAiJudge,
-            mode: ExecutionMode::Automatic,
-            assignee: "judge-1".into(),
-        },
+fn six_event_kinds_round_trip() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let commit = commit_for(&condition_event, &offer_event);
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let submission_event = sign(
+        &encode_submission(
+            &submission(),
+            "submission-1",
+            &offer_ref(&offer_event),
+            &commit_ref(&commit_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("submission"),
+    );
+    let rubric_event = sign(
+        &encode_rubric_result(
+            &rubric_result(),
+            &EventRef {
+                event_id: hex::encode(submission_event.id()),
+                coordinate: None,
+                relay_hint: None,
+                author_pubkey: Some(signer_pubkey()),
+            },
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("rubric result"),
+    );
+    let escalation_event = sign(
+        &encode_escalation(
+            &escalation(),
+            &condition_ref(&condition_event),
+            &commit_ref(&commit_event),
+            &[],
+            &signer_pubkey(),
+            &[signer_pubkey()],
+        )
+        .expect("escalation"),
+    );
+
+    assert!(matches!(
+        decode_event(&condition_event)
+            .expect("condition decodes")
+            .event,
+        WonEvent::Condition(_)
+    ));
+    assert!(matches!(
+        decode_event(&offer_event).expect("offer decodes").event,
+        WonEvent::Offer(_)
+    ));
+    assert!(matches!(
+        decode_event(&commit_event).expect("commit decodes").event,
+        WonEvent::Commit(_)
+    ));
+    assert!(matches!(
+        decode_event(&submission_event)
+            .expect("submission decodes")
+            .event,
+        WonEvent::Submission(_)
+    ));
+    assert!(matches!(
+        decode_event(&rubric_event).expect("rubric decodes").event,
+        WonEvent::RubricResult(_)
+    ));
+    assert!(matches!(
+        decode_event(&escalation_event)
+            .expect("escalation decodes")
+            .event,
+        WonEvent::Escalation(_)
+    ));
+}
+
+#[test]
+fn commitment_verifies_from_pinned_events() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let commit = commit_for(&condition_event, &offer_event);
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let verified = verify_commitment(&commit_event, &MapStore(BTreeMap::new())).expect("verifies");
+    assert_eq!(verified.source, PinnedSource::PinnedEvents);
+    assert_eq!(
+        verified.condition_event_id,
+        hex::encode(condition_event.id())
+    );
+    verify_countersignatures(condition_event.id(), &commit).expect("countersignatures");
+}
+
+#[test]
+fn commitment_verifies_from_archival_bundle() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let mut commit = commit_for(&condition_event, &offer_event);
+    let bundle = serde_json::to_vec(&vec![condition_event.to_json(), offer_event.to_json()])
+        .expect("bundle");
+    commit.pinned_events = None;
+    commit.archival_bundle = Some(ExternalRef {
+        uri: "bundle.json".into(),
+        sha256: sha256_hex(&bundle),
+    });
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let mut store = BTreeMap::new();
+    store.insert("bundle.json".to_string(), bundle);
+    let verified = verify_commitment(&commit_event, &MapStore(store)).expect("verifies");
+    assert_eq!(verified.source, PinnedSource::ArchivalBundle);
+}
+
+#[test]
+fn archival_bundle_hash_mismatch_fails_closed() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let mut commit = commit_for(&condition_event, &offer_event);
+    commit.pinned_events = None;
+    commit.archival_bundle = Some(ExternalRef {
+        uri: "bundle.json".into(),
+        sha256: "00".repeat(32),
+    });
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let mut store = BTreeMap::new();
+    store.insert("bundle.json".to_string(), b"not the bundle".to_vec());
+    let error = verify_commitment(&commit_event, &MapStore(store)).expect_err("must fail");
+    assert!(matches!(error, WonError::HashMismatch { .. }), "{error}");
+}
+
+#[test]
+fn commitment_rejects_role_mismatch() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let mut commit = commit_for(&condition_event, &offer_event);
+    commit.roles.evaluator = "44".repeat(32);
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let error = verify_commitment(&commit_event, &MapStore(BTreeMap::new()))
+        .expect_err("role mismatch must fail");
+    assert!(error.to_string().contains("evaluator"), "{error}");
+}
+
+#[test]
+fn work_chain_rejects_repository_mismatch() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let commit = commit_for(&condition_event, &offer_event);
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let mut submission = submission();
+    let DeliveryProof::GitNostrV1(proof) = &mut submission.delivery;
+    proof.repository = format!("30617:{}:other-repo", signer_pubkey());
+    let submission_event = sign(
+        &encode_submission(
+            &submission,
+            "submission-1",
+            &offer_ref(&offer_event),
+            &commit_ref(&commit_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("submission"),
+    );
+    let rubric_event = sign(
+        &encode_rubric_result(
+            &rubric_result(),
+            &EventRef {
+                event_id: hex::encode(submission_event.id()),
+                coordinate: None,
+                relay_hint: None,
+                author_pubkey: Some(signer_pubkey()),
+            },
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("rubric"),
+    );
+    let error = verify_work_chain(&WorkChainEvents {
+        condition_event: &condition_event,
+        offer_event: &offer_event,
+        commit_event: &commit_event,
+        submission_event: &submission_event,
+        result_event: &rubric_event,
+    })
+    .expect_err("repository mismatch must fail");
+    assert!(error.to_string().contains("repository"), "{error}");
+}
+
+#[test]
+fn work_chain_rejects_criteria_mismatch() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let commit = commit_for(&condition_event, &offer_event);
+    let commit_event = sign(
+        &encode_commit(
+            &commit,
+            &offer_ref(&offer_event),
+            &condition_ref(&condition_event),
+        )
+        .expect("commit"),
+    );
+    let submission_event = sign(
+        &encode_submission(
+            &submission(),
+            "submission-1",
+            &offer_ref(&offer_event),
+            &commit_ref(&commit_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("submission"),
+    );
+    let mut result = rubric_result();
+    result.assessment.criteria[0].statement = "different criterion".into();
+    let rubric_event = sign(
+        &encode_rubric_result(
+            &result,
+            &EventRef {
+                event_id: hex::encode(submission_event.id()),
+                coordinate: None,
+                relay_hint: None,
+                author_pubkey: Some(signer_pubkey()),
+            },
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+            &signer_pubkey(),
+            &signer_pubkey(),
+        )
+        .expect("rubric"),
+    );
+    let error = verify_work_chain(&WorkChainEvents {
+        condition_event: &condition_event,
+        offer_event: &offer_event,
+        commit_event: &commit_event,
+        submission_event: &submission_event,
+        result_event: &rubric_event,
+    })
+    .expect_err("criteria mismatch must fail");
+    assert!(error.to_string().contains("does not match"), "{error}");
+}
+
+#[test]
+fn commitment_lifecycle_rejects_invalid_transitions() {
+    use CommitmentEvent::*;
+    use CommitmentState::*;
+    assert_eq!(
+        Offered.apply(Countersign).expect("countersign"),
+        Countersigned
+    );
+    assert_eq!(Countersigned.apply(Fund).expect("fund"), Funded);
+    assert_eq!(Funded.apply(Submit).expect("submit"), Submitted);
+    assert_eq!(
+        Submitted
+            .apply(Evaluate(Verdict::Satisfied))
+            .expect("evaluate"),
+        Evaluated(Verdict::Satisfied)
+    );
+    assert_eq!(
+        Evaluated(Verdict::Satisfied)
+            .apply(Settle(SettlementRow::Satisfied))
+            .expect("settle"),
+        Settled(SettlementRow::Satisfied)
+    );
+    assert!(Offered.apply(Fund).is_err());
+    assert!(Funded.apply(Settle(SettlementRow::Satisfied)).is_err());
+}
+
+#[test]
+fn content_matches_embedded_schemas() {
+    let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
+    let offer_event = sign(
+        &encode_offer(
+            &offer(),
+            "offer-1",
+            &condition_ref(&condition_event),
+            &signer_pubkey(),
+        )
+        .expect("offer"),
+    );
+    let commit = commit_for(&condition_event, &offer_event);
+    let cases = [
+        (CONDITION, serde_json::to_value(condition()).unwrap()),
+        (OFFER, serde_json::to_value(offer()).unwrap()),
+        (COMMIT, serde_json::to_value(commit).unwrap()),
+        (SUBMISSION, serde_json::to_value(submission()).unwrap()),
+        (
+            RUBRIC_RESULT,
+            serde_json::to_value(rubric_result()).unwrap(),
+        ),
+        (ESCALATION, serde_json::to_value(escalation()).unwrap()),
     ];
-    for finding in &mut assessment.findings {
-        finding.produced_by = ProducedBy::Agent;
-        finding.confirmed_by = None;
-        if finding.criterion_id == "q1" {
-            finding.verdict = Verdict::Unknown;
-            finding.evidence_refs.clear();
-            finding.note = "deferred to named human".into();
-        }
+    for (schema, instance) in cases {
+        let schema: Value = serde_json::from_str(schema).expect("schema json");
+        let validator = jsonschema::validator_for(&schema).expect("schema compiles");
+        let errors: Vec<String> = validator
+            .iter_errors(&instance)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
     }
-    assessment.decision = DecisionReceipt {
-        status: DecisionStatus::RequiredConditionNotEstablished,
-        blocks_acceptance: true,
-        human_closure_required: true,
-        quality_score: Some(0.0),
-        threshold: Some(0.75),
-    };
-    assessment.rationale.criterion_rationales =
-        assessment.findings.iter().map(rationale_for).collect();
-    assessment.rationale.blocking_reasons = vec!["q1 not established".into()];
-    assessment.rationale.revision_guidance = vec!["route to named human".into()];
-    assessment.rationale.future_work_guidance.clear();
-    assessment.rationale.confidence_basis.clear();
-
-    validate_assessment(&assessment).expect("automated deferral is valid");
-
-    assessment.findings[2].verdict = Verdict::Pass;
-    assessment.findings[2].evidence_refs = vec!["fabricated".into()];
-    let error = validate_assessment(&assessment).expect_err("agent cannot establish q1");
-    assert!(matches!(error, WonError::ExecutionStage(_)), "{error}");
 }
 
 #[test]
-fn human_managed_rejects_agent_findings() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let mut assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    assessment.execution.stage = ExecutionStage::HumanManaged;
-    for assignment in &mut assessment.execution.assignments {
-        assignment.mode = ExecutionMode::HumanRecorded;
+fn delivery_path_traversal_is_rejected() {
+    let mut condition = condition();
+    let DeliveryTerms::GitNostrV1(terms) = &mut condition.delivery;
+    terms.path = "../secrets".into();
+    let error = encode_condition(&condition, "condition-1").expect_err("traversal must fail");
+    assert!(error.to_string().contains("delivery.path"), "{error}");
+}
+
+#[test]
+fn schema_rejects_legacy_deliverables() {
+    let mut value = serde_json::to_value(condition()).unwrap();
+    value.as_object_mut().unwrap().remove("delivery");
+    value["deliverables"] = json!([]);
+    let schema: Value = serde_json::from_str(CONDITION).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    assert!(!validator.is_valid(&value));
+}
+
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn event_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        let text = String::from_utf8_lossy(&bytes);
+        let _ = std::panic::catch_unwind(|| Event::from_json(text.as_ref()));
     }
-    for finding in &mut assessment.findings {
-        finding.produced_by = ProducedBy::Human;
-        finding.confirmed_by = Some("alice".into());
-    }
-    validate_assessment(&assessment).expect("human-managed run is valid");
-
-    assessment.findings[3].produced_by = ProducedBy::Agent;
-    let error = validate_assessment(&assessment).expect_err("agent finding rejected");
-    assert!(matches!(error, WonError::ExecutionStage(_)), "{error}");
-}
-
-#[test]
-fn decision_mismatch_is_rejected() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let mut assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    assessment.findings[1].verdict = Verdict::Fail;
-    let error = validate_assessment(&assessment).expect_err("decision must be recomputed");
-    assert!(matches!(error, WonError::DecisionMismatch(_)), "{error}");
-}
-
-#[test]
-fn chain_rejects_tampered_submission() {
-    let offer = offer();
-    let offer_event = sign(&encode_offer(&offer).expect("offer encodes"));
-    let offer_event_id = hex::encode(offer_event.id());
-    let submission = submission(&offer_event_id);
-    let submission_event = sign(&encode_submission(&submission).expect("submission encodes"));
-    let submission_event_id = hex::encode(submission_event.id());
-    let assessment =
-        human_mediated_assessment(&offer, &offer_event_id, &submission, &submission_event_id);
-
-    let mut tampered = submission;
-    tampered.artifacts[0].uri = "https://example.com/other.diff".into();
-    let error = validate_chain(
-        &offer,
-        &offer_event_id,
-        &tampered,
-        &submission_event_id,
-        &assessment,
-    )
-    .expect_err("subject digest binds the submission");
-    assert!(matches!(error, WonError::ReferenceMismatch(_)), "{error}");
-}
-
-#[test]
-fn authority_substitution_is_rejected() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let mut assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    assessment.findings[2].authority = Authority::Deterministic;
-    let error = validate_assessment(&assessment).expect_err("authority is pinned");
-    assert!(matches!(error, WonError::InvalidField { .. }), "{error}");
-}
-
-#[test]
-fn execution_stage_cannot_deescalate() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let mut assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    assessment.execution.transitions = vec![StageTransition {
-        from: ExecutionStage::HumanManaged,
-        to: ExecutionStage::HumanMediated,
-        reason: "attempted de-escalation".into(),
-        actor: "system".into(),
-        created_at: CREATED_AT + 30,
-    }];
-    let error = validate_assessment(&assessment).expect_err("de-escalation refused");
-    assert!(matches!(error, WonError::ExecutionStage(_)), "{error}");
-}
-
-#[test]
-fn assessment_draft_computes_the_decision_and_validates_the_chain() {
-    let offer = offer();
-    let offer_event = sign(&encode_offer(&offer).expect("offer encodes"));
-    let offer_event_id = hex::encode(offer_event.id());
-    let submission = submission(&offer_event_id);
-    let submission_event = sign(&encode_submission(&submission).expect("submission encodes"));
-    let submission_event_id = hex::encode(submission_event.id());
-    let expected =
-        human_mediated_assessment(&offer, &offer_event_id, &submission, &submission_event_id);
-
-    let built = AssessmentDraft::new(
-        expected.assessment_id.clone(),
-        offer,
-        offer_event_id,
-        submission,
-        submission_event_id,
-        expected.assessor.clone(),
-        expected.execution.clone(),
-        expected.rationale.clone(),
-        expected.limitations.clone(),
-        expected.created_at,
-    )
-    .with_findings(expected.findings.clone())
-    .finalize(expected.hypothesis.clone())
-    .expect("draft finalizes");
-
-    assert_eq!(built, expected);
-}
-
-#[test]
-fn assessment_draft_rejects_missing_findings() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let expected =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    let error = AssessmentDraft::new(
-        expected.assessment_id.clone(),
-        offer,
-        "44".repeat(32),
-        submission,
-        "55".repeat(32),
-        expected.assessor.clone(),
-        expected.execution.clone(),
-        expected.rationale.clone(),
-        expected.limitations.clone(),
-        expected.created_at,
-    )
-    .finalize(expected.hypothesis)
-    .expect_err("missing findings must fail");
-    assert!(matches!(error, WonError::InvalidField { .. }), "{error}");
-}
-
-#[test]
-fn worksheet_projection_matches_the_assessment_stage() {
-    let offer = offer();
-    let submission = submission(&"44".repeat(32));
-    let assessment =
-        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
-    let worksheet = assessment.worksheet();
-    assert_eq!(worksheet.stage, ExecutionStage::HumanMediated);
-    assert!(
-        worksheet.rows.iter().all(|row| row.finding.is_some()),
-        "human-mediated worksheets show proposed findings"
-    );
-}
-
-#[test]
-fn decode_rejects_signer_who_is_not_the_named_participant() {
-    let mut offer = offer();
-    offer.requester.pubkey = "11".repeat(32);
-    let event = sign(&encode_offer(&offer).expect("offer encodes"));
-    let error = decode_event(&event).expect_err("signer must be the requester");
-    assert!(matches!(error, WonError::ReferenceMismatch(_)), "{error}");
-}
-
-#[test]
-fn decode_rejects_non_won_kind() {
-    let event = sign_event(&key(), 1, CREATED_AT, "hello").expect("note signs");
-    let error = decode_event(&event).expect_err("kind 1 is not WoN");
-    assert!(matches!(error, WonError::WrongKind { .. }), "{error}");
 }

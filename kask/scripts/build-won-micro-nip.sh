@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the WoN micro-NIP appendices from a scenario directory produced by
-# won-client-a. The prose head (through the Appendix A opening fence) is
+# won-interop-a. The prose head (through the Appendix A opening fence) is
 # preserved; appendices A-O are replaced.
 #
 # Usage: bash kask/scripts/build-won-micro-nip.sh <micro-nip.md> <scenario-dir>

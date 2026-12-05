@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/escalation.schema.json",
+  "title": "WoN Escalation content (kind 4603)",
+  "type": "object",
+  "required": ["v", "issue", "statement", "evidence_refs"],
+  "properties": {
+    "v": {"const": 1},
+    "issue": {"enum": ["evaluator_silence", "verdict_contest", "rail_mismatch"]},
+    "statement": {"type": "string", "minLength": 1},
+    "evidence_refs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/hex64"}
+    }
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

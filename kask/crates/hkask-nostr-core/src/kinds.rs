@@ -37,12 +37,18 @@ pub const KIND_KANBAN_COMMENT: u16 = 1_111;
 /// Maximum Markdown content bytes for one NIP-100 board or card event (32 KiB).
 pub const MAX_KANBAN_CONTENT_BYTES: usize = 32 * 1024;
 
-/// WoN draft addressable Offer of Work (`30320`). Not a registered NIP.
-pub const KIND_WON_OFFER: u16 = 30_320;
-/// WoN draft addressable Submission of Work (`30321`). Not a registered NIP.
-pub const KIND_WON_SUBMISSION: u16 = 30_321;
-/// WoN draft addressable Condition-of-Work Assessment (`30322`). Not a registered NIP.
-pub const KIND_WON_ASSESSMENT: u16 = 30_322;
+/// WoN draft addressable Condition of Work (`39101`). Not a registered NIP.
+pub const KIND_WON_CONDITION: u16 = 39_101;
+/// WoN draft addressable Offer of Work (`39102`). Not a registered NIP.
+pub const KIND_WON_OFFER: u16 = 39_102;
+/// WoN draft regular Commit (`4601`). Not a registered NIP.
+pub const KIND_WON_COMMIT: u16 = 4_601;
+/// WoN draft addressable Submission of Work (`39103`). Not a registered NIP.
+pub const KIND_WON_SUBMISSION: u16 = 39_103;
+/// WoN draft regular Rubric Result (`4602`). Not a registered NIP.
+pub const KIND_WON_RUBRIC_RESULT: u16 = 4_602;
+/// WoN draft regular Escalation (`4603`). Not a registered NIP.
+pub const KIND_WON_ESCALATION: u16 = 4_603;
 /// Maximum JSON content bytes for one WoN event (64 KiB).
 pub const MAX_WON_CONTENT_BYTES: usize = 64 * 1024;
 
@@ -68,9 +74,12 @@ mod tests {
         assert_eq!(KIND_KANBAN_CARD, 30_302);
         assert_eq!(KIND_KANBAN_COMMENT, 1_111);
         assert_eq!(MAX_KANBAN_CONTENT_BYTES, 32 * 1024);
-        assert_eq!(KIND_WON_OFFER, 30_320);
-        assert_eq!(KIND_WON_SUBMISSION, 30_321);
-        assert_eq!(KIND_WON_ASSESSMENT, 30_322);
+        assert_eq!(KIND_WON_CONDITION, 39_101);
+        assert_eq!(KIND_WON_OFFER, 39_102);
+        assert_eq!(KIND_WON_COMMIT, 4_601);
+        assert_eq!(KIND_WON_SUBMISSION, 39_103);
+        assert_eq!(KIND_WON_RUBRIC_RESULT, 4_602);
+        assert_eq!(KIND_WON_ESCALATION, 4_603);
         assert_eq!(MAX_WON_CONTENT_BYTES, 64 * 1024);
     }
 }

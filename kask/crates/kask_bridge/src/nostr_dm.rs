@@ -611,21 +611,21 @@ pub async fn send_signed_event_dm(
 ) -> Result<DmSendReport, String> {
     let verified = hkask_won::decode_event_json(&signed_event_json)
         .map_err(|error| format!("signed WoN assessment did not verify: {error}"))?;
-    let hkask_won::DecodedWonEvent::Assessment(assessment) = &verified.event else {
-        return Err("the signed WoN event is not a condition-of-work assessment".to_string());
+    let hkask_won::WonEvent::RubricResult(result) = &verified.event else {
+        return Err("the signed WoN event is not a Rubric Result".to_string());
     };
-    if verified.author_pubkey != assessment.assessor.pubkey {
-        return Err("the assessment signer is not its named assessor".to_string());
+    if verified.author_pubkey != result.assessor {
+        return Err("the Rubric Result signer is not its named assessor".to_string());
     }
     let recipient = parse_recipient_pubkey(&recipient_raw)?;
-    if assessment.submitter.pubkey != recipient.to_hex() {
-        return Err("the DM recipient is not the assessment's submitter".to_string());
+    if result.submitter != recipient.to_hex() {
+        return Err("the DM recipient is not the Rubric Result's submitter".to_string());
     }
     let detail = format!(
         "{summary}\n\nSigned event: {}\nAuthor: {}\nKind: {}",
         verified.event_id,
         verified.author_pubkey,
-        hkask_nostr_core::KIND_WON_ASSESSMENT
+        hkask_nostr_core::KIND_WON_RUBRIC_RESULT
     );
     send_dm_with_detail(
         recipient_raw,

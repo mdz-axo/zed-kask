@@ -79,6 +79,17 @@ pub(crate) struct RestoreIntent {
 }
 
 /// What an admitted wallet IPC request asks the editor to perform.
+#[derive(Debug, Clone)]
+pub(crate) struct WonSettlementIntent {
+    pub intent: SpendIntent,
+    pub tx_hex: String,
+    pub txid: String,
+    pub outputs: Vec<(String, u64)>,
+    pub psbt: Option<String>,
+    pub condition_id: Option<String>,
+    pub commit_id: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) enum WalletApprovalOperation {
     /// Return the keychain-held SQLCipher DB passphrase for `hkask-mcp-wallet`.
@@ -87,6 +98,9 @@ pub(crate) enum WalletApprovalOperation {
     /// and return a signed approval receipt (plus editor-side NWC execution for
     /// Lightning spends).
     SpendApprove(SpendIntent),
+    /// Obtain native GPUI confirmation of the exact WoN settlement transaction.
+    /// No wallet budget is reserved and no payment is executed editor-side.
+    WonSettlementApprove(WonSettlementIntent),
     /// Obtain native GPUI operator confirmation for a non-spending NUT-09/NUT-13
     /// seed restore without deducting from rolling spend caps.
     RestoreConfirm(RestoreIntent),
@@ -155,13 +169,22 @@ fn policy_refusal_to_ipc(err: PolicyRefusal) -> InferenceErrorPayload {
     refusal(code, err.to_string())
 }
 
+fn wallet_network_to_bitcoin(network: WalletNetwork) -> bitcoin::Network {
+    match network {
+        WalletNetwork::Regtest => bitcoin::Network::Regtest,
+        WalletNetwork::Signet => bitcoin::Network::Signet,
+        WalletNetwork::Mainnet => bitcoin::Network::Bitcoin,
+    }
+}
+
 fn parse_rail(raw: &str) -> Result<PaymentRail, InferenceErrorPayload> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "cashu" => Ok(PaymentRail::Cashu),
         "nwc" => Ok(PaymentRail::Nwc),
+        "won-2-of-3-presigned-v1" => Ok(PaymentRail::Won),
         _ => Err(refusal(
             "InvalidArgument",
-            "unsupported payment rail (expected cashu or nwc)",
+            "unsupported payment rail (expected cashu, nwc, or won-2-of-3-presigned-v1)",
         )),
     }
 }
@@ -242,6 +265,84 @@ pub(crate) fn admit_spend(
     let rail = parse_rail(&wire.rail)?;
     let network = WalletNetwork::from_str(&wire.network)
         .map_err(|e| refusal("InvalidArgument", e.to_string()))?;
+
+    if rail == PaymentRail::Won {
+        if wire.is_restore || wire.is_ecash_send {
+            return Err(refusal(
+                "InvalidArgument",
+                "WoN settlement cannot be a restore or ecash send",
+            ));
+        }
+        let tx_hex = wire
+            .won_tx_hex
+            .as_deref()
+            .map(str::trim)
+            .filter(|hex| !hex.is_empty())
+            .ok_or_else(|| refusal("InvalidArgument", "WoN settlement requires won_tx_hex"))?;
+        let tx_bytes = hex::decode(tx_hex)
+            .map_err(|error| refusal("InvalidArgument", format!("invalid won_tx_hex: {error}")))?;
+        let tx: bitcoin::Transaction =
+            bitcoin::consensus::encode::deserialize(&tx_bytes).map_err(|error| {
+                refusal(
+                    "InvalidArgument",
+                    format!("invalid WoN settlement transaction: {error}"),
+                )
+            })?;
+        let destination_hash = sha256_hex(&tx_bytes);
+        if !destination_hash.eq_ignore_ascii_case(&wire.destination_hash) {
+            return Err(refusal(
+                "InvalidArgument",
+                "destination_hash does not match the WoN settlement transaction bytes",
+            ));
+        }
+        if wire.intent_id.trim().is_empty()
+            || wire.idempotency_key.trim().is_empty()
+            || wire.destination_summary.trim().is_empty()
+        {
+            return Err(refusal(
+                "InvalidArgument",
+                "WoN settlement has missing metadata",
+            ));
+        }
+        let btc_network = wallet_network_to_bitcoin(network);
+        let outputs = tx
+            .output
+            .iter()
+            .map(|output| {
+                let label = bitcoin::Address::from_script(&output.script_pubkey, btc_network)
+                    .map(|address| address.to_string())
+                    .unwrap_or_else(|_| {
+                        format!("script:{}", hex::encode(output.script_pubkey.as_bytes()))
+                    });
+                (label, output.value.to_sat())
+            })
+            .collect();
+        let intent = SpendIntent {
+            intent_id: wire.intent_id.clone(),
+            idempotency_key: wire.idempotency_key.clone(),
+            rail,
+            network,
+            amount: Satoshis::new(wire.amount_sats),
+            max_fee: Satoshis::new(wire.max_fee_sats),
+            mint_url: None,
+            destination_summary: wire.destination_summary.clone(),
+            destination_hash,
+            bolt11: None,
+            created_at: wire.created_at,
+        };
+        intent.validate().map_err(policy_refusal_to_ipc)?;
+        return Ok(WalletApprovalOperation::WonSettlementApprove(
+            WonSettlementIntent {
+                intent,
+                tx_hex: tx_hex.to_string(),
+                txid: tx.compute_txid().to_string(),
+                outputs,
+                psbt: wire.won_psbt.clone(),
+                condition_id: wire.won_condition_id.clone(),
+                commit_id: wire.won_commit_id.clone(),
+            },
+        ));
+    }
 
     if wire.is_restore && wire.is_ecash_send {
         return Err(refusal(
@@ -430,6 +531,7 @@ pub(crate) fn spend_approval_detail(
             intent.mint_url.as_deref().unwrap_or("<unspecified>")
         ),
         PaymentRail::Nwc => "Rail: Lightning (NWC)".to_string(),
+        PaymentRail::Won => "Rail: WoN 2-of-3 pre-signed settlement".to_string(),
     };
     let network_line = if intent.network.is_mainnet() {
         "Network: MAINNET (WARNING: real Bitcoin/satoshis — irreversible)"
@@ -456,6 +558,40 @@ pub(crate) fn spend_approval_detail(
         remaining_after,
         intent.intent_id
     ))
+}
+
+fn won_settlement_approval_message(intent: &WonSettlementIntent) -> String {
+    format!(
+        "[{}] Approve WoN settlement of {}?",
+        intent.intent.network.display_upper(),
+        intent.intent.amount
+    )
+}
+
+fn won_settlement_approval_detail(intent: &WonSettlementIntent) -> String {
+    let mut detail = format!(
+        "Rail: WoN 2-of-3 pre-signed settlement\n\
+         Network: {}\n\
+         Amount: {}\n\
+         Max Fee: {}\n\
+         Transaction: {}\n\
+         Outputs:\n",
+        intent.intent.network.display_upper(),
+        intent.intent.amount,
+        intent.intent.max_fee,
+        intent.txid,
+    );
+    for (label, sats) in &intent.outputs {
+        detail.push_str(&format!("  {sats} sat -> {label}\n"));
+    }
+    if let Some(condition_id) = &intent.condition_id {
+        detail.push_str(&format!("Condition: {condition_id}\n"));
+    }
+    if let Some(commit_id) = &intent.commit_id {
+        detail.push_str(&format!("Commit: {commit_id}\n"));
+    }
+    detail.push_str(&format!("Intent ID: {}", intent.intent.intent_id));
+    detail
 }
 
 /// Only button index 0 (`Approve Payment (<N> sats)`) approves.
@@ -708,6 +844,70 @@ async fn handle_with_state(
                 finalize_after_approval(&intent, &policy, ledger, hmac_key, now_secs, cx).await;
             let _ = reply.send(outcome);
         }
+        WalletApprovalOperation::WonSettlementApprove(won) => {
+            if !crate::delegation_grants::grant_holds(
+                Some(&grant),
+                crate::delegation_grants::WALLET_SPEND_APPROVE,
+            ) {
+                let _ = reply.send(Err(refusal(
+                    "Auth",
+                    "the wallet_spend_approve grant was revoked before WoN settlement approval",
+                )));
+                return;
+            }
+            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            if won.intent.network != policy.network {
+                let _ = reply.send(Err(refusal(
+                    "PolicyDenied",
+                    format!(
+                        "WoN settlement network ({}) does not match configured wallet network ({})",
+                        won.intent.network, policy.network
+                    ),
+                )));
+                return;
+            }
+            let Some(window) = cx.update(|cx| {
+                cx.active_window()
+                    .or_else(|| cx.windows().into_iter().next())
+            }) else {
+                let _ = reply.send(Err(refusal(
+                    "Unavailable",
+                    "WoN settlement approval requires an open editor window",
+                )));
+                return;
+            };
+            let message = won_settlement_approval_message(&won);
+            let detail = won_settlement_approval_detail(&won);
+            let approve_label = approve_button_label(won.intent.amount.as_u64());
+            let buttons = [approve_label.as_str(), DECLINE_LABEL];
+            let answer = cx.update_window(window, |_, window, cx| {
+                window.prompt(PromptLevel::Warning, &message, Some(&detail), &buttons, cx)
+            });
+            let approved = match answer {
+                Ok(receiver) => answer_approves(receiver.await),
+                Err(_) => false,
+            };
+            if !approved {
+                let _ = reply.send(Err(refusal(
+                    "Cancelled",
+                    "the operator declined the WoN settlement; no transaction was approved",
+                )));
+                return;
+            }
+            if !crate::delegation_grants::grant_holds(
+                Some(&grant),
+                crate::delegation_grants::WALLET_SPEND_APPROVE,
+            ) {
+                let _ = reply.send(Err(refusal(
+                    "Auth",
+                    "the wallet_spend_approve grant was revoked while the approval dialog was open",
+                )));
+                return;
+            }
+            let now_secs = current_unix_secs();
+            let outcome = finalize_won_after_approval(&won, &policy, hmac_key, now_secs, cx).await;
+            let _ = reply.send(outcome);
+        }
         WalletApprovalOperation::RestoreConfirm(restore) => {
             if !crate::delegation_grants::grant_holds(
                 Some(&grant),
@@ -819,6 +1019,10 @@ async fn handle_with_state(
                 nwc_preimage: None,
                 nwc_fee_paid_sats: None,
                 nwc_payment_hash: None,
+                won_tx_hex: None,
+                won_psbt: None,
+                won_condition_id: None,
+                won_commit_id: None,
             };
             let _ = reply.send(Ok(WalletApprovalResponse::SpendApproved(wire)));
         }
@@ -970,6 +1174,58 @@ async fn finalize_after_approval(
             nwc_preimage,
             nwc_fee_paid_sats,
             nwc_payment_hash,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
+        },
+    ))
+}
+
+async fn finalize_won_after_approval(
+    won: &WonSettlementIntent,
+    policy: &hkask_wallet_core::SpendCapPolicy,
+    hmac_key: &[u8],
+    now_secs: u64,
+    cx: &AsyncApp,
+) -> Result<WalletApprovalResponse, InferenceErrorPayload> {
+    if policy.network.is_mainnet() {
+        let consent = read_keychain_slot(
+            crate::WALLET_MAINNET_CONSENT_CREDENTIAL_URL,
+            "mainnet spending requires operator consent recorded via Settings > Kask > Wallet",
+            cx,
+        )
+        .await?;
+        if consent.trim() != "enabled" {
+            return Err(refusal(
+                "PolicyDenied",
+                "mainnet consent flag in keychain is not active; refusing WoN settlement",
+            ));
+        }
+    }
+    let approval_id = uuid::Uuid::new_v4().to_string();
+    let expires_at = now_secs.saturating_add(APPROVAL_RECEIPT_TTL_SECS);
+    let receipt = mint_approval_receipt(hmac_key, approval_id, &won.intent, expires_at)
+        .map_err(policy_refusal_to_ipc)?;
+    Ok(WalletApprovalResponse::SpendApproved(
+        WalletSpendApprovalWire {
+            approval_id: receipt.approval_id,
+            intent_id: receipt.intent_id,
+            amount_sats: receipt.amount_sats,
+            max_fee_sats: receipt.max_fee_sats,
+            destination_hash: receipt.destination_hash,
+            network: receipt.network.as_str().to_string(),
+            rail: receipt.rail.as_str().to_string(),
+            expires_at: receipt.expires_at,
+            mac_hex: receipt.mac_hex,
+            remaining_daily_cap_sats: 0,
+            nwc_preimage: None,
+            nwc_fee_paid_sats: None,
+            nwc_payment_hash: None,
+            won_tx_hex: Some(won.tx_hex.clone()),
+            won_psbt: won.psbt.clone(),
+            won_condition_id: won.condition_id.clone(),
+            won_commit_id: won.commit_id.clone(),
         },
     ))
 }
@@ -1041,6 +1297,10 @@ mod tests {
             created_at: 1_700_000_000,
             is_restore: false,
             is_ecash_send: false,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         }
     }
 
@@ -1106,6 +1366,77 @@ mod tests {
         );
 
         revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn admit_spend_accepts_won_settlement_and_binds_the_exact_transaction() {
+        use bitcoin::hashes::Hash as _;
+        let server = format!("won-rail-test-{}", uuid::Uuid::new_v4());
+        let grant = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("wallet spend grant");
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![bitcoin::TxIn {
+                previous_output: bitcoin::OutPoint {
+                    txid: bitcoin::Txid::all_zeros(),
+                    vout: 0,
+                },
+                script_sig: bitcoin::ScriptBuf::new(),
+                sequence: bitcoin::Sequence::MAX,
+                witness: bitcoin::Witness::new(),
+            }],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(900),
+                script_pubkey: bitcoin::ScriptBuf::new(),
+            }],
+        };
+        let tx_bytes = bitcoin::consensus::encode::serialize(&tx);
+        let tx_hex = hex::encode(&tx_bytes);
+        let wire = WalletSpendRequestWire {
+            intent_id: format!("intent-{}", uuid::Uuid::new_v4()),
+            idempotency_key: format!("idem-{}", uuid::Uuid::new_v4()),
+            rail: "won-2-of-3-presigned-v1".into(),
+            network: "regtest".into(),
+            amount_sats: 1_000,
+            max_fee_sats: 100,
+            mint_url: None,
+            destination_summary: "WoN satisfied settlement".into(),
+            destination_hash: sha256_hex(&tx_bytes),
+            bolt11: None,
+            is_ecash_send: false,
+            created_at: 1_700_000_000,
+            is_restore: false,
+            won_tx_hex: Some(tx_hex.clone()),
+            won_psbt: None,
+            won_condition_id: Some("ab".repeat(32)),
+            won_commit_id: Some("cd".repeat(32)),
+        };
+        let operation = admit_spend(Some(&grant), Some(&wire)).expect("WoN rail admitted");
+        let WalletApprovalOperation::WonSettlementApprove(won) = operation else {
+            panic!("expected WoN settlement approval");
+        };
+        assert_eq!(won.txid, tx.compute_txid().to_string());
+        assert_eq!(won.tx_hex, tx_hex);
+        assert_eq!(won.outputs, vec![("script:".to_string(), 900)]);
+        assert_eq!(won.condition_id, Some("ab".repeat(32)));
+        assert_eq!(won.commit_id, Some("cd".repeat(32)));
+
+        let mut bad_hash = wire.clone();
+        bad_hash.destination_hash = "00".repeat(32);
+        assert_eq!(
+            admit_spend(Some(&grant), Some(&bad_hash)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        let mut missing_tx = wire;
+        missing_tx.won_tx_hex = None;
+        assert_eq!(
+            admit_spend(Some(&grant), Some(&missing_tx))
+                .unwrap_err()
+                .code,
+            "InvalidArgument"
+        );
     }
 
     #[test]

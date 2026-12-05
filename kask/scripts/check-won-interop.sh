@@ -12,10 +12,10 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
 mkdir -p "$OUT"
 
-cargo test -p won-client-a -p won-client-b --offline
-cargo run -p won-client-a --offline --quiet -- generate "$OUT/scenario"
-cargo run -p won-client-a --offline --quiet -- verify "$OUT/scenario"
-cargo run -p won-client-b --offline --quiet -- verify "$OUT/scenario"
+cargo test -p won-interop-a -p won-interop-b --offline
+cargo run -p won-interop-a --offline --quiet -- generate "$OUT/scenario"
+cargo run -p won-interop-a --offline --quiet -- verify "$OUT/scenario"
+cargo run -p won-interop-b --offline --quiet -- verify "$OUT/scenario"
 
 WON_INTEROP_DIR="$OUT/scenario" cargo test -p hkask-mcp-nostr-relay \
     --test won_interop --offline -- --nocapture | tee "$OUT/relay-test.log"
@@ -24,8 +24,8 @@ if grep -q 'skipping WoN relay interop' "$OUT/relay-test.log"; then
     exit 1
 fi
 
-cargo test -p hkask-mcp-wallet --test tool_behavior --offline
-cargo run -p won-client-a --offline --quiet -- verify-micro-nip "$MICRO"
+cargo test -p hkask-mcp-wallet --test tool_behavior --test won_settlement --offline
+cargo run -p won-interop-a --offline --quiet -- verify-micro-nip "$MICRO"
 
 # Document checks: every fenced JSON block parses and prose stays <= 3000 words.
 blocks=$(mktemp -d)

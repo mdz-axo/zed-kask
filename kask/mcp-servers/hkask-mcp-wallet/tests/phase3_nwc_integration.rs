@@ -98,6 +98,10 @@ impl ApprovalPort for MockNwcApprovalPort {
                 "NWC relay timed out awaiting pay_invoice response".to_string(),
             )),
             PayBehavior::BadPreimage => Ok(WalletSpendApprovalWire {
+                won_tx_hex: None,
+                won_psbt: None,
+                won_condition_id: None,
+                won_commit_id: None,
                 approval_id: format!("appr-{}", uuid::Uuid::new_v4()),
                 intent_id: request.intent_id,
                 amount_sats: request.amount_sats,
@@ -116,6 +120,10 @@ impl ApprovalPort for MockNwcApprovalPort {
         }
     }
 
+                won_tx_hex: None,
+                won_psbt: None,
+                won_condition_id: None,
+                won_commit_id: None,
     async fn nwc_query(
         &self,
         operation: WalletNwcOperationWire,

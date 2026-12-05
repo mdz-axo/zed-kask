@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/submission.schema.json",
+  "title": "WoN Submission of Work content (kind 39103)",
+  "type": "object",
+  "required": ["v", "delivery"],
+  "properties": {
+    "v": {"const": 1},
+    "delivery": {"$ref": "#/$defs/delivery"},
+    "notes": {"type": "string"}
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "delivery": {
+      "type": "object",
+      "required": ["profile", "repository", "commit"],
+      "properties": {
+        "profile": {"const": "git-nostr-v1"},
+        "repository": {"type": "string", "pattern": "^30617:[0-9a-f]{64}:[^:]+$"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "state": {"$ref": "#/$defs/hex64"},
+        "bundle": {"$ref": "#/$defs/externalRef"}
+      }
+    },
+    "externalRef": {
+      "type": "object",
+      "required": ["uri", "sha256"],
+      "properties": {
+        "uri": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/hex64"}
+      }
+    }
+  }
+}

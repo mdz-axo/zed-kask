@@ -645,6 +645,7 @@ async fn won_publish_tool_validates_kind_and_record_before_signing() {
         .nostr_publish_won(Parameters(PublishWonRequest {
             kind: 1,
             content: "{}".into(),
+            ..Default::default()
         }))
         .await
         .expect_err("non-WoN kind must fail");
@@ -652,8 +653,9 @@ async fn won_publish_tool_validates_kind_and_record_before_signing() {
 
     let bad_record = srv
         .nostr_publish_won(Parameters(PublishWonRequest {
-            kind: 30_320,
+            kind: 39_102,
             content: "{}".into(),
+            ..Default::default()
         }))
         .await
         .expect_err("an empty offer record must fail validation");

@@ -3,13 +3,16 @@ name = "hkask-won"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WoN (Work on Nostr) pure protocol codec: offer of work, submission of work, and condition-of-work assessment. Holds no secret keys and performs no network I/O."
+description = "WoN (Work on Nostr) pure protocol codec for the ratified micro-NIP: git-nostr delivery, countersigned conditions, escrow commitment, rubric results, and exact settlement verification. Holds no secret keys and performs no network I/O."
 
 [lib]
 path = "src/hkask_won.rs"
 
 [dependencies]
+base64.workspace = true
+bitcoin = "=0.32.102"
 hex.workspace = true
+hkask-git-nostr.workspace = true
 hkask-nostr-core.workspace = true
 hkask-rubric.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -18,7 +21,11 @@ sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+nostr.workspace = true
 hkask-nostr-signer.workspace = true
+jsonschema.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

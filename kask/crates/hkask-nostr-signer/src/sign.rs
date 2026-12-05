@@ -92,8 +92,11 @@ pub use hkask_nostr_core::KIND_STATUS_APPLIED as GIT_STATUS_APPLIED_KIND;
 pub use hkask_nostr_core::KIND_STATUS_CLOSED as GIT_STATUS_CLOSED_KIND;
 pub use hkask_nostr_core::KIND_STATUS_DRAFT as GIT_STATUS_DRAFT_KIND;
 pub use hkask_nostr_core::KIND_STATUS_OPEN as GIT_STATUS_OPEN_KIND;
-pub use hkask_nostr_core::KIND_WON_ASSESSMENT as WON_ASSESSMENT_KIND;
+pub use hkask_nostr_core::KIND_WON_COMMIT as WON_COMMIT_KIND;
+pub use hkask_nostr_core::KIND_WON_CONDITION as WON_CONDITION_KIND;
+pub use hkask_nostr_core::KIND_WON_ESCALATION as WON_ESCALATION_KIND;
 pub use hkask_nostr_core::KIND_WON_OFFER as WON_OFFER_KIND;
+pub use hkask_nostr_core::KIND_WON_RUBRIC_RESULT as WON_RUBRIC_RESULT_KIND;
 pub use hkask_nostr_core::KIND_WON_SUBMISSION as WON_SUBMISSION_KIND;
 pub use hkask_nostr_core::MAX_KANBAN_CONTENT_BYTES;
 pub use hkask_nostr_core::MAX_PATCH_BYTES as MAX_GIT_PATCH_BYTES;
@@ -664,10 +667,10 @@ pub fn sign_nip100_kanban(
     sign_verified_parts(key, kind, created_at, tags, content)
 }
 
-/// Sign one WoN event (`30320` offer, `30321` submission, or `30322`
-/// condition-of-work assessment). Refuses any other kind, requires the
-/// matching `d` and `t` tags, and enforces the WoN content bound before
-/// touching the signing key.
+/// Sign one WoN event (Condition, Offer, Commit, Submission, Rubric Result,
+/// or Escalation). Refuses any other kind, requires the matching `t` tag and,
+/// for addressable kinds, a non-empty `d` tag, and enforces the WoN content
+/// bound before touching the signing key.
 pub fn sign_won_event(
     key: &SecretKey,
     kind: u16,
@@ -675,10 +678,13 @@ pub fn sign_won_event(
     tags: Vec<Vec<String>>,
     content: &str,
 ) -> Result<Event, SignError> {
-    let expected_tag = match kind {
-        WON_OFFER_KIND => "won-offer",
-        WON_SUBMISSION_KIND => "won-submission",
-        WON_ASSESSMENT_KIND => "won-assessment",
+    let (expected_tag, addressable) = match kind {
+        WON_CONDITION_KIND => ("won-condition", true),
+        WON_OFFER_KIND => ("won-offer", true),
+        WON_COMMIT_KIND => ("won-commit", false),
+        WON_SUBMISSION_KIND => ("won-submission", true),
+        WON_RUBRIC_RESULT_KIND => ("won-rubric-result", false),
+        WON_ESCALATION_KIND => ("won-escalation", false),
         other => return Err(SignError::KindNotAllowed { kind: other }),
     };
     if content.len() > MAX_WON_CONTENT_BYTES {
@@ -690,12 +696,13 @@ pub fn sign_won_event(
         tags.iter()
             .any(|tag| tag.len() >= 2 && tag[0] == name && tag[1] == value)
     };
-    if !tags
-        .iter()
-        .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
+    if addressable
+        && !tags
+            .iter()
+            .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
     {
         return Err(SignError::InvalidWon {
-            reason: "WoN event requires a non-empty d tag",
+            reason: "addressable WoN event requires a non-empty d tag",
         });
     }
     if !has_tag("t", expected_tag) {

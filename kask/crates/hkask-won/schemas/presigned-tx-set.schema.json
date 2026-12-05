@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/presigned-tx-set.schema.json",
+  "title": "WoN pre-signed transaction set plaintext (2-of-3-presigned-v1)",
+  "type": "object",
+  "required": ["v", "profile", "satisfied", "rejected", "timeout_refund"],
+  "properties": {
+    "v": {"const": 1},
+    "profile": {"const": "2-of-3-presigned-v1"},
+    "satisfied": {"type": "string", "minLength": 1},
+    "rejected": {"type": "string", "minLength": 1},
+    "timeout_refund": {"type": "string", "minLength": 1}
+  }
+}

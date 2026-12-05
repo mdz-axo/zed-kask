@@ -1,3 +1,3 @@
 fn main() -> anyhow::Result<()> {
-    won_client_a::run()
+    won_interop_a::run()
 }

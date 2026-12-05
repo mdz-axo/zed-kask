@@ -31,7 +31,7 @@ pub fn run() -> Result<()> {
     let command = args.next().unwrap_or_default();
     let dir = PathBuf::from(args.next().unwrap_or_else(|| "scenario".to_string()));
     if command != "verify" {
-        bail!("usage: won-client-b verify <scenario-dir>");
+        bail!("usage: won-interop-b verify <scenario-dir>");
     }
     verify(&dir)
 }
@@ -64,16 +64,16 @@ fn retrieve_external(dir: &Path, reference: &Value) -> Result<Vec<u8>> {
     let uri = reference["uri"].as_str().context("required value")?;
     let expected = reference["sha256"].as_str().context("required value")?;
     let bytes = if let Some(path) = uri.strip_prefix("file://") {
-        fs::read(path).with_context(|| format!("read {uri}"))?
+        fs::read(path).map_err(|error| anyhow!("artifact retrieval failed: {error}"))?
     } else if uri.contains("://") {
         bail!("unsupported uri scheme: {uri}");
     } else {
         let path = dir.join(uri);
-        fs::read(&path).with_context(|| format!("read {}", path.display()))?
+        fs::read(&path).map_err(|error| anyhow!("artifact retrieval failed: {error}"))?
     };
     let actual = sha256_hex(&bytes);
     if actual != expected {
-        bail!("sha256 mismatch for {uri}");
+        bail!("hash mismatch for {uri}");
     }
     Ok(bytes)
 }
@@ -360,6 +360,8 @@ pub fn verify(dir: &Path) -> Result<()> {
     let escalation = read_event(dir, "escalation.json")?;
     let review = read_event(dir, "review-record.json")?;
     let no_delivery = read_event(dir, "no-delivery-attestation.json")?;
+    let repo_announcement = read_event(dir, "repo-announcement.json")?;
+    let repo_state = read_event(dir, "repo-state.json")?;
 
     record(
         "kinds",
@@ -373,6 +375,8 @@ pub fn verify(dir: &Path) -> Result<()> {
                 (&escalation, 4603),
                 (&review, 1),
                 (&no_delivery, 1),
+                (&repo_announcement, 30617),
+                (&repo_state, 30618),
             ];
             for (event, kind) in expected {
                 if event.kind() != kind {
@@ -427,6 +431,62 @@ pub fn verify(dir: &Path) -> Result<()> {
             let issue = content["issue"].as_str().ok_or_else(|| anyhow!("issue"))?;
             if !["evaluator_silence", "verdict_contest", "rail_mismatch"].contains(&issue) {
                 bail!("unknown issue");
+            }
+            Ok(())
+        }),
+    );
+    record(
+        "repo_events",
+        Ok(()).and_then(|_| {
+            if repo_announcement.pubkey() != &offeror.public_key().to_bytes()
+                || repo_state.pubkey() != &offeror.public_key().to_bytes()
+            {
+                bail!("repo signer");
+            }
+            if !has_tag(&repo_announcement, "d", "won-video-001")
+                || !has_tag(&repo_state, "d", "won-video-001")
+            {
+                bail!("repo id");
+            }
+            Ok(())
+        }),
+    );
+    let condition_content: Value = serde_json::from_str(condition.content())?;
+    record(
+        "delivery_binding",
+        Ok(()).and_then(|_| {
+            let submission_content: Value = serde_json::from_str(submission.content())?;
+            let condition_delivery = &condition_content["delivery"];
+            let submission_delivery = &submission_content["delivery"];
+            if condition_delivery["profile"] != "git-nostr-v1"
+                || submission_delivery["profile"] != "git-nostr-v1"
+            {
+                bail!("delivery profile");
+            }
+            if condition_delivery["repository"] != submission_delivery["repository"] {
+                bail!("repository mismatch");
+            }
+            let commit = submission_delivery["commit"]
+                .as_str()
+                .ok_or_else(|| anyhow!("commit"))?;
+            if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("commit format");
+            }
+            Ok(())
+        }),
+    );
+    record(
+        "rubric_assessment",
+        Ok(()).and_then(|_| {
+            let content: Value = serde_json::from_str(rubric.content())?;
+            if content["assessor"] != hex::encode(evaluator.public_key().to_bytes()) {
+                bail!("assessor");
+            }
+            if content["submitter"] != hex::encode(submitter.public_key().to_bytes()) {
+                bail!("submitter");
+            }
+            if content["assessment"]["decision"]["human_closure_required"] != true {
+                bail!("human closure");
             }
             Ok(())
         }),
@@ -576,18 +636,53 @@ pub fn verify(dir: &Path) -> Result<()> {
             Ok(())
         }),
     );
+
     record(
-        "p_tags_nip01_shape",
+        "work_chain",
         Ok(()).and_then(|_| {
-            for event in [&commit, &submission, &rubric, &escalation] {
-                for tag in event
-                    .tags()
+            let submission_content: Value = serde_json::from_str(submission.content())?;
+            let rubric_content: Value = serde_json::from_str(rubric.content())?;
+            if submission_content["delivery"]["repository"]
+                != condition_content["delivery"]["repository"]
+            {
+                bail!("repository mismatch");
+            }
+            if rubric_content["submitter"] != hex::encode(submitter.public_key().to_bytes()) {
+                bail!("submitter mismatch");
+            }
+            if rubric_content["assessor"] != hex::encode(evaluator.public_key().to_bytes()) {
+                bail!("assessor mismatch");
+            }
+            let condition_rubrics = condition_content["rubrics"]
+                .as_array()
+                .context("condition rubrics")?;
+            let result_rubrics = rubric_content["rubrics"]
+                .as_array()
+                .context("result rubrics")?;
+            let criteria = rubric_content["assessment"]["criteria"]
+                .as_array()
+                .context("criteria")?;
+            if condition_rubrics.len() != result_rubrics.len()
+                || condition_rubrics.len() != criteria.len()
+            {
+                bail!("criteria count");
+            }
+            for rubric in condition_rubrics {
+                let id = rubric["id"].as_str().context("rubric id")?;
+                let authority = rubric["authority"].as_str().context("authority")?;
+                let criterion = criteria
                     .iter()
-                    .filter(|tag| tag.first().map(String::as_str) == Some("p"))
-                {
-                    if tag.len() > 3 {
-                        bail!("p tag carries a non-NIP-01 annotation");
-                    }
+                    .find(|criterion| criterion["id"] == id)
+                    .context("criterion")?;
+                if criterion["authority"] != authority {
+                    bail!("criterion authority");
+                }
+                let outcome = result_rubrics
+                    .iter()
+                    .find(|outcome| outcome["id"] == id)
+                    .context("outcome")?;
+                if outcome["authority"] != authority {
+                    bail!("outcome authority");
                 }
             }
             Ok(())
@@ -662,11 +757,11 @@ pub fn verify(dir: &Path) -> Result<()> {
         .context("required value")?
         .iter()
         .map(|value| {
-            Ok(BtcPublicKey::from_slice(
+            BtcPublicKey::from_slice(
                 &hex::decode(value.as_str().context("required value")?)
                     .context("required value")?,
             )
-            .context("required value")?)
+            .context("required value")
         })
         .collect::<Result<Vec<_>>>()?;
     let escrow_offeror = bitcoin::secp256k1::SecretKey::from_slice(&hex::decode(
@@ -685,7 +780,6 @@ pub fn verify(dir: &Path) -> Result<()> {
             .context("required value")?,
     )?)?;
     let secp = Secp256k1::new();
-    let condition_content: Value = serde_json::from_str(condition.content())?;
     let commission = &condition_content["commission"];
     let escrow_total = commission["settlement"]["escrow_total"]
         .as_u64()
@@ -865,7 +959,7 @@ pub fn verify(dir: &Path) -> Result<()> {
     }
 
     let report = json!({
-        "client": "won-client-b",
+        "client": "won-interop-b",
         "version": env!("CARGO_PKG_VERSION"),
         "event_implementation": "hkask-nostr-core",
         "checks": checks,
@@ -950,5 +1044,92 @@ mod tests {
         assert!(check_shape(&tx, "satisfied", &ctx).is_ok());
         tx.output[0].value = Amount::from_sat(99);
         assert!(check_shape(&tx, "satisfied", &ctx).is_err());
+    }
+
+    fn unsigned_row(ctx: &SettlementContext, row: &str, network_fee: u64) -> Transaction {
+        let timeout = row == "timeout";
+        Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: if timeout {
+                LockTime::from_consensus(ctx.refund_timelock as u32)
+            } else {
+                LockTime::ZERO
+            },
+            input: vec![bitcoin::TxIn {
+                previous_output: ctx.outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: if timeout {
+                    Sequence::ENABLE_LOCKTIME_NO_RBF
+                } else {
+                    Sequence::MAX
+                },
+                witness: bitcoin::Witness::new(),
+            }],
+            output: expected_outputs(row, ctx, network_fee),
+        }
+    }
+
+    #[test]
+    fn fee_zero_is_rejected() {
+        let ctx = test_context();
+        let tx = unsigned_row(&ctx, "satisfied", 0);
+        let error = check_shape(&tx, "satisfied", &ctx).expect_err("fee zero");
+        assert!(error.to_string().contains("fee outside cap"), "{error}");
+    }
+
+    #[test]
+    fn fee_above_cap_is_rejected() {
+        let ctx = test_context();
+        let tx = unsigned_row(&ctx, "satisfied", 6);
+        let error = check_shape(&tx, "satisfied", &ctx).expect_err("fee above cap");
+        assert!(error.to_string().contains("fee outside cap"), "{error}");
+    }
+
+    #[test]
+    fn dust_outputs_are_rejected() {
+        let ctx = test_context();
+        let mut tx = unsigned_row(&ctx, "satisfied", 5);
+        tx.output[0].value = Amount::from_sat(546);
+        tx.output[2].value = Amount::from_sat(ctx.escrow_total - ctx.fee - 546 - 5);
+        let error = check_shape(&tx, "satisfied", &ctx).expect_err("dust output");
+        assert!(error.to_string().contains("output 0 mismatch"), "{error}");
+    }
+
+    #[test]
+    fn wrong_network_and_bad_addresses_are_rejected() {
+        let mainnet =
+            Address::from_str("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4").expect("mainnet");
+        assert!(mainnet.require_network(bitcoin::Network::Regtest).is_err());
+        assert!(Address::from_str("not-an-address").is_err());
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn event_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+            let text = String::from_utf8_lossy(&bytes);
+            let _ = std::panic::catch_unwind(|| HEvent::from_json(text.as_ref()));
+        }
+
+        #[test]
+        fn psbt_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+            let _ = std::panic::catch_unwind(|| Psbt::deserialize(&bytes));
+        }
+
+        #[test]
+        fn transaction_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+            let _ = std::panic::catch_unwind(|| {
+                let _: Result<Transaction, _> = bitcoin::consensus::encode::deserialize(&bytes);
+            });
+        }
+
+        #[test]
+        fn settlement_validation_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
+            let ctx = test_context();
+            if let Ok(tx) = bitcoin::consensus::encode::deserialize::<Transaction>(&bytes) {
+                let _ = std::panic::catch_unwind(|| check_settlement(&tx, "satisfied", &ctx));
+            }
+        }
     }
 }

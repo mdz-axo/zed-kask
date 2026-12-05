@@ -8,6 +8,7 @@ pub mod engine;
 pub mod ontology;
 pub mod server;
 pub mod storage;
+pub mod won_settlement;
 
 use std::sync::Arc;
 

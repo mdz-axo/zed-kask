@@ -8229,6 +8229,7 @@ version = "0.42.0"
 dependencies = [
  "async-trait",
  "cdk",
+ "bitcoin",
  "cdk-common",
  "cdk-fake-wallet",
  "cdk-sql-common",
@@ -8242,6 +8243,7 @@ dependencies = [
  "hkask-types",
  "hkask-wallet-core",
  "proptest",
+ "hkask-won",
  "regex",
  "rmcp",
  "rusqlite",
@@ -8249,6 +8251,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8549,13 +8552,20 @@ name = "hkask-won"
 version = "0.42.0"
 dependencies = [
  "hex",
+ "base64 0.22.1",
+ "bitcoin",
  "hkask-nostr-core",
+ "hkask-git-nostr",
  "hkask-nostr-signer",
  "hkask-rubric",
  "serde",
+ "jsonschema",
+ "nostr",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tempfile",
 ]
 
 [[package]]
@@ -22312,7 +22322,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "won-client-a"
+name = "won-interop-a"
 version = "0.42.0"
 dependencies = [
  "anyhow",
@@ -22320,14 +22330,21 @@ dependencies = [
  "bitcoin",
  "hex",
  "nostr",
+ "hkask-git-nostr",
+ "hkask-nostr-core",
+ "hkask-nostr-signer",
+ "hkask-rubric",
+ "hkask-won",
+ "jsonschema",
  "serde",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
 ]
 
 [[package]]
-name = "won-client-b"
+name = "won-interop-b"
 version = "0.42.0"
 dependencies = [
  "anyhow",
@@ -22336,11 +22353,33 @@ dependencies = [
  "hex",
  "hkask-nostr-core",
  "nostr",
+ "hkask-won",
+ "jsonschema",
  "serde",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "won-client-a",
+ "won-interop-a",
+]
+
+[[package]]
+name = "won-regtest"
+version = "0.42.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bitcoin",
+ "hex",
+ "hkask-ipc-wire",
+ "hkask-mcp-wallet",
+ "hkask-won",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zed-reqwest",
+ "zeroize",
 ]
 
 [[package]]

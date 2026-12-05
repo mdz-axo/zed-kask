@@ -83,8 +83,8 @@ pub(crate) enum NostrSignOperation {
     /// Sign a NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
     /// Board publications (`30301`) are NEVER bypassed by `autopublish`.
     Nip100Kanban(NostrKanbanNip100Wire),
-    /// Sign a WoN event (`30320` offer, `30321` submission, or `30322`
-    /// condition-of-work assessment). Always requires native approval.
+    /// Sign a WoN event (Condition 39101, Offer 39102, Commit 4601, Submission
+    /// 39103, Rubric Result 4602, or Escalation 4603). Always requires native approval.
     Won(NostrWonWire),
 }
 
@@ -675,6 +675,25 @@ pub(crate) fn admit_nip100_kanban(
     Ok(NostrSignOperation::Nip100Kanban(payload.clone()))
 }
 
+fn won_tag_at<'a>(tags: &'a [Vec<String>], name: &str, index: usize) -> Option<&'a Vec<String>> {
+    tags.iter()
+        .filter(|tag| tag.first().map(String::as_str) == Some(name))
+        .nth(index)
+}
+
+fn won_event_ref(tag: &Vec<String>) -> hkask_won::EventRef {
+    hkask_won::EventRef {
+        event_id: tag.get(1).cloned().unwrap_or_default(),
+        coordinate: None,
+        relay_hint: tag.get(2).cloned().filter(|value| !value.is_empty()),
+        author_pubkey: tag.get(3).cloned().filter(|value| !value.is_empty()),
+    }
+}
+
+fn won_pubkey_at(tags: &[Vec<String>], index: usize) -> Option<String> {
+    won_tag_at(tags, "p", index).and_then(|tag| tag.get(1).cloned())
+}
+
 /// Admit a WoN signing request after checking the `host/sign_nostr_note`
 /// grant, the allowed kind set, the content bound, and the protocol tags.
 pub(crate) fn admit_won(
@@ -688,14 +707,19 @@ pub(crate) fn admit_won(
         "a WoN event",
     )?;
     let payload = require_payload(payload, "nostr_won payload is required for SignNostrWon")?;
-    let expected_tag = match payload.kind {
-        hkask_nostr_signer::WON_OFFER_KIND => "won-offer",
-        hkask_nostr_signer::WON_SUBMISSION_KIND => "won-submission",
-        hkask_nostr_signer::WON_ASSESSMENT_KIND => "won-assessment",
+    let (expected_tag, addressable) = match payload.kind {
+        hkask_nostr_signer::WON_CONDITION_KIND => ("won-condition", true),
+        hkask_nostr_signer::WON_OFFER_KIND => ("won-offer", true),
+        hkask_nostr_signer::WON_COMMIT_KIND => ("won-commit", false),
+        hkask_nostr_signer::WON_SUBMISSION_KIND => ("won-submission", true),
+        hkask_nostr_signer::WON_RUBRIC_RESULT_KIND => ("won-rubric-result", false),
+        hkask_nostr_signer::WON_ESCALATION_KIND => ("won-escalation", false),
         other => {
             return Err(refusal(
                 "InvalidArgument",
-                format!("unsupported WoN kind {other}; expected 30320, 30321 or 30322"),
+                format!(
+                    "unsupported WoN kind {other}; expected 39101, 39102, 4601, 39103, 4602 or 4603"
+                ),
             ));
         }
     };
@@ -711,14 +735,15 @@ pub(crate) fn admit_won(
             .iter()
             .any(|tag| tag.len() >= 2 && tag[0] == name && tag[1] == value)
     };
-    if !payload
-        .tags
-        .iter()
-        .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
+    if addressable
+        && !payload
+            .tags
+            .iter()
+            .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
     {
         return Err(refusal(
             "InvalidArgument",
-            "WoN event requires a non-empty d tag",
+            "addressable WoN event requires a non-empty d tag",
         ));
     }
     if !has_tag("t", expected_tag) {
@@ -730,34 +755,128 @@ pub(crate) fn admit_won(
     // Defense in depth: the editor signs only the exact canonical event the
     // WoN codec validated. A caller cannot pair valid tags with a different
     // or malformed record.
+    let d = || -> Result<String, InferenceErrorPayload> {
+        won_tag_at(&payload.tags, "d", 0)
+            .and_then(|tag| tag.get(1).cloned())
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| {
+                refusal(
+                    "InvalidArgument",
+                    "addressable WoN event requires a non-empty d tag",
+                )
+            })
+    };
+    let required_ref =
+        |name: &str, index: usize| -> Result<hkask_won::EventRef, InferenceErrorPayload> {
+            won_tag_at(&payload.tags, "e", index)
+                .map(won_event_ref)
+                .ok_or_else(|| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("WoN event is missing {name} e tag"),
+                    )
+                })
+        };
+    let required_pubkey = |name: &str, index: usize| -> Result<String, InferenceErrorPayload> {
+        won_pubkey_at(&payload.tags, index).ok_or_else(|| {
+            refusal(
+                "InvalidArgument",
+                format!("WoN event is missing {name} p tag"),
+            )
+        })
+    };
     let encoded = match payload.kind {
+        hkask_nostr_signer::WON_CONDITION_KIND => {
+            let record: hkask_won::Condition =
+                serde_json::from_str(&payload.content).map_err(|error| {
+                    refusal("InvalidArgument", format!("invalid WoN condition: {error}"))
+                })?;
+            hkask_won::encode_condition(&record, &d()?)
+        }
         hkask_nostr_signer::WON_OFFER_KIND => {
-            let record: hkask_won::WorkOffer =
+            let record: hkask_won::Offer =
                 serde_json::from_str(&payload.content).map_err(|error| {
                     refusal("InvalidArgument", format!("invalid WoN offer: {error}"))
                 })?;
-            hkask_won::encode_offer(&record)
+            let mut condition = required_ref("condition", 0)?;
+            condition.coordinate =
+                won_tag_at(&payload.tags, "a", 0).and_then(|tag| tag.get(1).cloned());
+            let publisher = required_pubkey("publisher", 0)?;
+            hkask_won::encode_offer(&record, &d()?, &condition, &publisher)
+        }
+        hkask_nostr_signer::WON_COMMIT_KIND => {
+            let record: hkask_won::Commit =
+                serde_json::from_str(&payload.content).map_err(|error| {
+                    refusal("InvalidArgument", format!("invalid WoN commit: {error}"))
+                })?;
+            let offer = required_ref("offer", 0)?;
+            let condition = required_ref("condition", 1)?;
+            hkask_won::encode_commit(&record, &offer, &condition)
         }
         hkask_nostr_signer::WON_SUBMISSION_KIND => {
-            let record: hkask_won::WorkSubmission = serde_json::from_str(&payload.content)
-                .map_err(|error| {
+            let record: hkask_won::Submission =
+                serde_json::from_str(&payload.content).map_err(|error| {
                     refusal(
                         "InvalidArgument",
                         format!("invalid WoN submission: {error}"),
                     )
                 })?;
-            hkask_won::encode_submission(&record)
+            let offer = required_ref("offer", 0)?;
+            let commit = required_ref("commit", 1)?;
+            let offeror = required_pubkey("offeror", 0)?;
+            let evaluator = required_pubkey("evaluator", 1)?;
+            hkask_won::encode_submission(&record, &d()?, &offer, &commit, &offeror, &evaluator)
         }
-        _ => {
-            let record: hkask_won::ConditionOfWorkAssessment =
+        hkask_nostr_signer::WON_RUBRIC_RESULT_KIND => {
+            let record: hkask_won::RubricResult =
                 serde_json::from_str(&payload.content).map_err(|error| {
                     refusal(
                         "InvalidArgument",
-                        format!("invalid WoN assessment: {error}"),
+                        format!("invalid WoN rubric result: {error}"),
                     )
                 })?;
-            hkask_won::encode_assessment(&record)
+            let submission = required_ref("submission", 0)?;
+            let condition = required_ref("condition", 1)?;
+            let submitter = required_pubkey("submitter", 0)?;
+            let offeror = required_pubkey("offeror", 1)?;
+            let arbiter = required_pubkey("arbiter", 2)?;
+            hkask_won::encode_rubric_result(
+                &record,
+                &submission,
+                &condition,
+                &submitter,
+                &offeror,
+                &arbiter,
+            )
         }
+        hkask_nostr_signer::WON_ESCALATION_KIND => {
+            let record: hkask_won::Escalation =
+                serde_json::from_str(&payload.content).map_err(|error| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("invalid WoN escalation: {error}"),
+                    )
+                })?;
+            let condition = required_ref("condition", 0)?;
+            let commit = required_ref("commit", 1)?;
+            let extra: Vec<hkask_won::EventRef> = payload
+                .tags
+                .iter()
+                .filter(|tag| tag.first().map(String::as_str) == Some("e"))
+                .skip(2)
+                .map(won_event_ref)
+                .collect();
+            let arbiter = required_pubkey("arbiter", 0)?;
+            let parties: Vec<String> = payload
+                .tags
+                .iter()
+                .filter(|tag| tag.first().map(String::as_str) == Some("p"))
+                .skip(1)
+                .filter_map(|tag| tag.get(1).cloned())
+                .collect();
+            hkask_won::encode_escalation(&record, &condition, &commit, &extra, &arbiter, &parties)
+        }
+        _ => unreachable!("kind was matched above"),
     }
     .map_err(|error| refusal("InvalidArgument", error.to_string()))?;
     if payload.tags != encoded.tags || payload.content != encoded.content {
@@ -1738,11 +1857,15 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
             }
             NostrSignOperation::Won(won) => {
                 let kind_label = match won.kind {
-                    hkask_nostr_signer::WON_OFFER_KIND => "WoN Offer of Work (kind:30320)",
+                    hkask_nostr_signer::WON_CONDITION_KIND => "WoN Condition of Work (kind:39101)",
+                    hkask_nostr_signer::WON_OFFER_KIND => "WoN Offer of Work (kind:39102)",
+                    hkask_nostr_signer::WON_COMMIT_KIND => "WoN Commit (kind:4601)",
                     hkask_nostr_signer::WON_SUBMISSION_KIND => {
-                        "WoN Submission of Work (kind:30321)"
+                        "WoN Submission of Work (kind:39103)"
                     }
-                    _ => "WoN Condition-of-Work Assessment (kind:30322)",
+                    hkask_nostr_signer::WON_RUBRIC_RESULT_KIND => "WoN Rubric Result (kind:4602)",
+                    hkask_nostr_signer::WON_ESCALATION_KIND => "WoN Escalation (kind:4603)",
+                    _ => "WoN event",
                 };
                 let d_tag = won
                     .tags
@@ -2708,37 +2831,19 @@ mod tests {
 
         let signer_pubkey =
             hex::encode(hkask_nostr_core::decode_npub(EXAMPLE_NPUB).expect("example npub decodes"));
-        let offer = hkask_won::WorkOffer {
-            offer_id: "offer-1".into(),
-            requester: hkask_won::Participant {
-                pubkey: signer_pubkey,
-                kind: hkask_won::ParticipantKind::Human,
-                controller_pubkey: None,
-            },
-            task: "test the WoN signing gate".into(),
-            conditions: hkask_won::ConditionsOfSatisfaction {
-                criteria: vec![hkask_won::Criterion {
-                    id: "g1".into(),
-                    class: hkask_won::CriterionClass::Gate,
-                    statement: "tests pass".into(),
-                    authority: hkask_won::Authority::Deterministic,
-                    weight: 0,
-                    tier: None,
-                    scale: hkask_won::Scale::Binary,
-                    evidence_rule: "CI".into(),
-                }],
-                threshold: None,
-                human_closure_required: true,
-            },
-            rubric: hkask_won::RubricRef {
-                pack_id: "test".into(),
-                version: "1".into(),
-                digest: "ab".repeat(32),
-            },
-            created_at: 1_700_000_000,
-            expires_at: None,
+        let offer = hkask_won::Offer {
+            v: 1,
+            summary: "test the WoN signing gate".into(),
+            expires_at: 1_700_000_100,
         };
-        let encoded = hkask_won::encode_offer(&offer).expect("offer encodes");
+        let condition_ref = hkask_won::EventRef {
+            event_id: "ab".repeat(32),
+            coordinate: Some(format!("39101:{signer_pubkey}:condition-1")),
+            relay_hint: None,
+            author_pubkey: Some(signer_pubkey.clone()),
+        };
+        let encoded = hkask_won::encode_offer(&offer, "offer-1", &condition_ref, &signer_pubkey)
+            .expect("offer encodes");
         let offer_wire = NostrWonWire {
             kind: encoded.kind,
             created_at: 1_700_000_000,

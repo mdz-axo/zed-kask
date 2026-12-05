@@ -2,7 +2,7 @@
 //! draft's generic events, replaces addressable versions, and records a
 //! NIP-09 deletion request. Loopback only; no external network.
 //!
-//! Set WON_INTEROP_DIR to the scenario directory produced by won-client-a.
+//! Set WON_INTEROP_DIR to the scenario directory produced by won-interop-a.
 //! Without it the test is a no-op so ordinary workspace test runs stay
 //! self-contained.
 
@@ -81,6 +81,8 @@ async fn won_events_interoperate_with_the_local_relay() {
         "escalation.json",
         "review-record.json",
         "no-delivery-attestation.json",
+        "repo-announcement.json",
+        "repo-state.json",
     ];
     let mut published = Vec::new();
     for name in names {

@@ -1081,6 +1081,10 @@ impl WalletEngine {
                             max_fee_sats,
                             self.config.network,
                             "cashu",
+                    won_tx_hex: None,
+                    won_psbt: None,
+                    won_condition_id: None,
+                    won_commit_id: None,
                             &sha256_hex(bolt11.trim().as_bytes()),
                         ) {
                             // The quote may have been paid outside this engine;
@@ -1269,6 +1273,10 @@ impl WalletEngine {
                             amount_sats.as_u64(),
                             max_fee_sats,
                             self.config.network,
+                    won_tx_hex: None,
+                    won_psbt: None,
+                    won_condition_id: None,
+                    won_commit_id: None,
                             "nwc",
                             &sha256_hex(bolt11.trim().as_bytes()),
                         ) {
@@ -1602,6 +1610,10 @@ impl WalletEngine {
                     fee_sats,
                     self.config.network,
                     "cashu",
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
                     &dest_hash,
                 ) {
                     let cancel_result = prepared.cancel().await;
@@ -1785,6 +1797,10 @@ impl WalletEngine {
         }
 
         let mut restored_mints = Vec::new();
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         let mut total_unspent = Satoshis::ZERO;
         for target in &targets {
             let wallet = self.wallet_for_mint(Some(target)).await?;

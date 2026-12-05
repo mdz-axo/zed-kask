@@ -280,6 +280,10 @@ impl ApprovalPort for TestApprovalPort {
             nwc_preimage: None,
             nwc_fee_paid_sats: None,
             nwc_payment_hash: None,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         })
     }
 

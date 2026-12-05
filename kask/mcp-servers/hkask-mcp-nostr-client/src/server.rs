@@ -705,16 +705,59 @@ pub struct PublishKanbanRequest {
     pub content: Option<String>,
 }
 
-/// Request for `nostr_publish_won` (WoN `30320` offer, `30321` submission,
-/// or `30322` condition-of-work assessment). `content` is the JSON domain
-/// record; the server validates it with `hkask-won` and derives the tags.
+/// A NIP-01 event reference supplied to `nostr_publish_won`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WonEventRefRequest {
+    pub event_id: String,
+    #[serde(default)]
+    pub coordinate: Option<String>,
+    #[serde(default)]
+    pub relay_hint: Option<String>,
+    #[serde(default)]
+    pub author_pubkey: Option<String>,
+}
+
+/// References and role pubkeys the caller supplies for the WoN event being
+/// published. The server never infers them from relay history.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WonPublishContext {
+    /// Addressable identifier for Condition, Offer, or Submission.
+    #[serde(default)]
+    pub d: Option<String>,
+    #[serde(default)]
+    pub condition: Option<WonEventRefRequest>,
+    #[serde(default)]
+    pub offer: Option<WonEventRefRequest>,
+    #[serde(default)]
+    pub commit: Option<WonEventRefRequest>,
+    #[serde(default)]
+    pub submission: Option<WonEventRefRequest>,
+    #[serde(default)]
+    pub offeror: Option<String>,
+    #[serde(default)]
+    pub submitter: Option<String>,
+    #[serde(default)]
+    pub evaluator: Option<String>,
+    #[serde(default)]
+    pub arbiter: Option<String>,
+    #[serde(default)]
+    pub parties: Vec<String>,
+}
+
+/// Request for `nostr_publish_won`. `content` is the JSON domain record for
+/// one of the six micro-NIP kinds; `context` carries the references and role
+/// pubkeys needed to derive its tags.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublishWonRequest {
-    /// WoN event kind: `30320`, `30321`, or `30322`.
+    /// WoN kind: 39101, 39102, 4601, 39103, 4602, or 4603.
     pub kind: u16,
-    /// JSON `WorkOffer`, `WorkSubmission`, or `ConditionOfWorkAssessment`.
+    /// JSON Condition, Offer, Commit, Submission, Rubric Result, or Escalation.
     pub content: String,
+    #[serde(default)]
+    pub context: WonPublishContext,
 }
 
 fn npub_of(public_key: &PublicKey) -> String {

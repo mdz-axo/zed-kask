@@ -75,6 +75,8 @@ impl FromStr for WalletNetwork {
 pub enum PaymentRail {
     Cashu,
     Nwc,
+    #[serde(rename = "won-2-of-3-presigned-v1")]
+    Won,
 }
 
 impl PaymentRail {
@@ -82,6 +84,7 @@ impl PaymentRail {
         match self {
             Self::Cashu => "cashu",
             Self::Nwc => "nwc",
+            Self::Won => "won-2-of-3-presigned-v1",
         }
     }
 }

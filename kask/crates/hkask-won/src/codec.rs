@@ -3,19 +3,27 @@
 
 use hkask_nostr_core::Event;
 use hkask_nostr_core::kinds::{
-    KIND_WON_ASSESSMENT, KIND_WON_OFFER, KIND_WON_SUBMISSION, MAX_WON_CONTENT_BYTES,
+    KIND_WON_COMMIT, KIND_WON_CONDITION, KIND_WON_ESCALATION, KIND_WON_OFFER,
+    KIND_WON_RUBRIC_RESULT, KIND_WON_SUBMISSION, MAX_WON_CONTENT_BYTES,
 };
+use serde::Serialize;
 
 use crate::error::WonError;
 use crate::types::*;
-use crate::validate::{validate_assessment, validate_offer, validate_submission};
+use crate::validate::{
+    validate_commit, validate_condition, validate_escalation, validate_offer,
+    validate_rubric_result, validate_submission,
+};
 
+const CONDITION_TAG: &str = "won-condition";
 const OFFER_TAG: &str = "won-offer";
+const COMMIT_TAG: &str = "won-commit";
 const SUBMISSION_TAG: &str = "won-submission";
-const ASSESSMENT_TAG: &str = "won-assessment";
+const RUBRIC_RESULT_TAG: &str = "won-rubric-result";
+const ESCALATION_TAG: &str = "won-escalation";
 
-fn tag(name: &str, value: impl Into<String>) -> Vec<String> {
-    vec![name.to_string(), value.into()]
+fn tag(parts: Vec<String>) -> Vec<String> {
+    parts
 }
 
 fn first_tag<'a>(tags: &'a [Vec<String>], name: &str) -> Option<&'a str> {
@@ -29,7 +37,7 @@ fn has_tag(tags: &[Vec<String>], name: &str, value: &str) -> bool {
         .any(|tag| tag.len() >= 2 && tag[0] == name && tag[1] == value)
 }
 
-fn content_json<T: serde::Serialize>(value: &T) -> Result<String, WonError> {
+fn content_json<T: Serialize>(value: &T) -> Result<String, WonError> {
     let content = serde_json::to_string(value).map_err(|_| WonError::InvalidJson)?;
     if content.len() > MAX_WON_CONTENT_BYTES {
         return Err(WonError::ContentTooLarge {
@@ -40,118 +48,156 @@ fn content_json<T: serde::Serialize>(value: &T) -> Result<String, WonError> {
     Ok(content)
 }
 
-fn alt(text: impl Into<String>) -> Vec<String> {
-    tag("alt", text)
+fn event_ref_tag(reference: &EventRef) -> Vec<String> {
+    let mut tag = vec!["e".to_string(), reference.event_id.clone()];
+    if let Some(relay) = &reference.relay_hint {
+        tag.push(relay.clone());
+    }
+    if let Some(author) = &reference.author_pubkey {
+        if reference.relay_hint.is_none() {
+            tag.push(String::new());
+        }
+        tag.push(author.clone());
+    }
+    tag
 }
 
-pub(crate) fn encode_offer(offer: &WorkOffer) -> Result<UnsignedWonEvent, WonError> {
-    validate_offer(offer)?;
-    let content = content_json(offer)?;
-    let mut tags = vec![
-        tag("d", &offer.offer_id),
-        tag("p", &offer.requester.pubkey),
-        tag("t", OFFER_TAG),
-        tag(
-            "rubric",
-            format!(
-                "{}:{}:{}",
-                offer.rubric.pack_id, offer.rubric.version, offer.rubric.digest
-            ),
-        ),
-        alt(format!("WoN offer: {}", offer.task)),
-    ];
-    if let Some(threshold) = offer.conditions.threshold {
-        tags.push(tag("threshold", threshold.to_string()));
+fn coordinate_tag(reference: &EventRef) -> Result<Vec<String>, WonError> {
+    let coordinate = reference
+        .coordinate
+        .as_ref()
+        .ok_or(WonError::MissingTag("a"))?;
+    let mut tag = vec!["a".to_string(), coordinate.clone()];
+    if let Some(relay) = &reference.relay_hint {
+        tag.push(relay.clone());
     }
+    Ok(tag)
+}
+
+pub fn encode_condition(condition: &Condition, d: &str) -> Result<UnsignedWonEvent, WonError> {
+    validate_condition(condition)?;
+    Ok(UnsignedWonEvent {
+        kind: KIND_WON_CONDITION,
+        tags: vec![
+            tag(vec!["d".into(), d.into()]),
+            tag(vec!["t".into(), CONDITION_TAG.into()]),
+        ],
+        content: content_json(condition)?,
+        event_type: WonEventType::Condition,
+    })
+}
+
+pub fn encode_offer(
+    offer: &Offer,
+    d: &str,
+    condition: &EventRef,
+    publisher_pubkey: &str,
+) -> Result<UnsignedWonEvent, WonError> {
+    validate_offer(offer)?;
     Ok(UnsignedWonEvent {
         kind: KIND_WON_OFFER,
-        tags,
-        content,
+        tags: vec![
+            tag(vec!["d".into(), d.into()]),
+            event_ref_tag(condition),
+            coordinate_tag(condition)?,
+            tag(vec!["p".into(), publisher_pubkey.into()]),
+            tag(vec!["t".into(), OFFER_TAG.into()]),
+        ],
+        content: content_json(offer)?,
         event_type: WonEventType::Offer,
     })
 }
 
-pub(crate) fn encode_submission(submission: &WorkSubmission) -> Result<UnsignedWonEvent, WonError> {
+pub fn encode_commit(
+    commit: &Commit,
+    offer: &EventRef,
+    condition: &EventRef,
+) -> Result<UnsignedWonEvent, WonError> {
+    validate_commit(commit)?;
+    Ok(UnsignedWonEvent {
+        kind: KIND_WON_COMMIT,
+        tags: vec![
+            event_ref_tag(offer),
+            event_ref_tag(condition),
+            tag(vec!["p".into(), commit.roles.submitter.clone()]),
+            tag(vec!["p".into(), commit.roles.evaluator.clone()]),
+            tag(vec!["p".into(), commit.roles.human_arbiter.clone()]),
+            tag(vec!["t".into(), COMMIT_TAG.into()]),
+        ],
+        content: content_json(commit)?,
+        event_type: WonEventType::Commit,
+    })
+}
+
+pub fn encode_submission(
+    submission: &Submission,
+    d: &str,
+    offer: &EventRef,
+    commit: &EventRef,
+    offeror_pubkey: &str,
+    evaluator_pubkey: &str,
+) -> Result<UnsignedWonEvent, WonError> {
     validate_submission(submission)?;
-    let content = content_json(submission)?;
-    let mut tags = vec![
-        tag("d", &submission.submission_id),
-        tag("e", &submission.offer_ref.event_id),
-        tag("p", &submission.submitter.pubkey),
-        tag("t", SUBMISSION_TAG),
-        alt(format!("WoN submission: {}", submission.submission_id)),
-    ];
-    if let Some(coordinate) = &submission.offer_ref.coordinate {
-        tags.push(tag("a", coordinate));
-    }
     Ok(UnsignedWonEvent {
         kind: KIND_WON_SUBMISSION,
-        tags,
-        content,
+        tags: vec![
+            tag(vec!["d".into(), d.into()]),
+            event_ref_tag(offer),
+            event_ref_tag(commit),
+            tag(vec!["p".into(), offeror_pubkey.into()]),
+            tag(vec!["p".into(), evaluator_pubkey.into()]),
+            tag(vec!["t".into(), SUBMISSION_TAG.into()]),
+        ],
+        content: content_json(submission)?,
         event_type: WonEventType::Submission,
     })
 }
 
-pub(crate) fn encode_assessment(
-    assessment: &ConditionOfWorkAssessment,
+pub fn encode_rubric_result(
+    result: &RubricResult,
+    submission: &EventRef,
+    condition: &EventRef,
+    submitter_pubkey: &str,
+    offeror_pubkey: &str,
+    arbiter_pubkey: &str,
 ) -> Result<UnsignedWonEvent, WonError> {
-    validate_assessment(assessment)?;
-    let content = content_json(assessment)?;
-    let mut tags = vec![
-        tag("d", &assessment.assessment_id),
-        tag("e", &assessment.submission_ref.event_id),
-        tag("e", &assessment.offer_ref.event_id),
-        tag("p", &assessment.submitter.pubkey),
-        tag("p", &assessment.assessor.pubkey),
-        tag("t", ASSESSMENT_TAG),
-        tag(
-            "rubric",
-            format!(
-                "{}:{}:{}",
-                assessment.rubric.pack_id, assessment.rubric.version, assessment.rubric.digest
-            ),
-        ),
-        tag("subject", &assessment.subject_digest),
-        tag(
-            "stage",
-            match assessment.execution.stage {
-                ExecutionStage::AutomatedAgenticVerification => "automated_agentic_verification",
-                ExecutionStage::HumanMediated => "human_mediated",
-                ExecutionStage::HumanManaged => "human_managed",
-            },
-        ),
-        tag(
-            "decision",
-            match assessment.decision.status {
-                DecisionStatus::ReadyForHumanReview => "ready_for_human_review",
-                DecisionStatus::ReadyForHumanReviewWithAdvisoryFlags => {
-                    "ready_for_human_review_with_advisory_flags"
-                }
-                DecisionStatus::FailedDeterministicGate => "failed_deterministic_gate",
-                DecisionStatus::MandatoryQualityNotPassed => "mandatory_quality_not_passed",
-                DecisionStatus::RequiredConditionNotEstablished => {
-                    "required_condition_not_established"
-                }
-                DecisionStatus::BlockedByUnknownDisqualifier => "blocked_by_unknown_disqualifier",
-                DecisionStatus::VoidedByDisqualifier => "voided_by_disqualifier",
-                DecisionStatus::BelowRubricThreshold => "below_rubric_threshold",
-                DecisionStatus::ScoreThresholdNotEstablished => "score_threshold_not_established",
-                DecisionStatus::InvalidFindings => "invalid_findings",
-            },
-        ),
-        alt(format!(
-            "WoN condition-of-work assessment: {}",
-            assessment.assessment_id
-        )),
-    ];
-    if let Some(coordinate) = &assessment.offer_ref.coordinate {
-        tags.push(tag("a", coordinate));
-    }
+    validate_rubric_result(result)?;
     Ok(UnsignedWonEvent {
-        kind: KIND_WON_ASSESSMENT,
+        kind: KIND_WON_RUBRIC_RESULT,
+        tags: vec![
+            event_ref_tag(submission),
+            event_ref_tag(condition),
+            tag(vec!["p".into(), submitter_pubkey.into()]),
+            tag(vec!["p".into(), offeror_pubkey.into()]),
+            tag(vec!["p".into(), arbiter_pubkey.into()]),
+            tag(vec!["t".into(), RUBRIC_RESULT_TAG.into()]),
+        ],
+        content: content_json(result)?,
+        event_type: WonEventType::RubricResult,
+    })
+}
+
+pub fn encode_escalation(
+    escalation: &Escalation,
+    condition: &EventRef,
+    commit: &EventRef,
+    extra_refs: &[EventRef],
+    arbiter_pubkey: &str,
+    party_pubkeys: &[String],
+) -> Result<UnsignedWonEvent, WonError> {
+    validate_escalation(escalation)?;
+    let mut tags = vec![event_ref_tag(condition), event_ref_tag(commit)];
+    tags.extend(extra_refs.iter().map(event_ref_tag));
+    tags.push(tag(vec!["p".into(), arbiter_pubkey.into()]));
+    for party in party_pubkeys {
+        tags.push(tag(vec!["p".into(), party.clone()]));
+    }
+    tags.push(tag(vec!["t".into(), ESCALATION_TAG.into()]));
+    Ok(UnsignedWonEvent {
+        kind: KIND_WON_ESCALATION,
         tags,
-        content,
-        event_type: WonEventType::Assessment,
+        content: content_json(escalation)?,
+        event_type: WonEventType::Escalation,
     })
 }
 
@@ -159,90 +205,128 @@ fn decode_content<T: serde::de::DeserializeOwned>(content: &str) -> Result<T, Wo
     serde_json::from_str(content).map_err(|_| WonError::InvalidJson)
 }
 
-pub(crate) fn decode_event(event: &Event) -> Result<VerifiedWonEvent, WonError> {
+fn require_tag(tags: &[Vec<String>], name: &'static str) -> Result<(), WonError> {
+    if first_tag(tags, name).is_none() {
+        return Err(WonError::MissingTag(name));
+    }
+    Ok(())
+}
+
+fn require_e_tags(tags: &[Vec<String>], count: usize) -> Result<(), WonError> {
+    let actual = tags
+        .iter()
+        .filter(|tag| tag.first().map(String::as_str) == Some("e"))
+        .count();
+    if actual < count {
+        return Err(WonError::MissingTag("e"));
+    }
+    Ok(())
+}
+
+fn require_p_tags(tags: &[Vec<String>], count: usize) -> Result<(), WonError> {
+    let actual = tags
+        .iter()
+        .filter(|tag| tag.first().map(String::as_str) == Some("p"))
+        .count();
+    if actual < count {
+        return Err(WonError::MissingTag("p"));
+    }
+    Ok(())
+}
+
+pub fn decode_event(event: &Event) -> Result<VerifiedWonEvent, WonError> {
     let event_id = hex::encode(event.id());
     let author_pubkey = hex::encode(event.pubkey());
+    let tags = event.tags();
     let decoded = match event.kind() {
-        KIND_WON_OFFER => {
-            let offer: WorkOffer = decode_content(event.content())?;
-            if first_tag(event.tags(), "d") != Some(offer.offer_id.as_str()) {
-                return Err(WonError::MissingTag("d"));
-            }
-            if !has_tag(event.tags(), "t", OFFER_TAG) {
+        KIND_WON_CONDITION => {
+            let condition: Condition = decode_content(event.content())?;
+            validate_condition(&condition)?;
+            require_tag(tags, "d")?;
+            if !has_tag(tags, "t", CONDITION_TAG) {
                 return Err(WonError::MissingTag("t"));
             }
-            if !has_tag(event.tags(), "p", &offer.requester.pubkey) {
-                return Err(WonError::ReferenceMismatch(
-                    "offer event is missing its requester p tag".into(),
-                ));
-            }
-            if author_pubkey != offer.requester.pubkey {
-                return Err(WonError::ReferenceMismatch(
-                    "offer signer is not its requester".into(),
-                ));
-            }
+            WonEvent::Condition(condition)
+        }
+        KIND_WON_OFFER => {
+            let offer: Offer = decode_content(event.content())?;
             validate_offer(&offer)?;
-            DecodedWonEvent::Offer(offer)
+            require_tag(tags, "d")?;
+            require_e_tags(tags, 1)?;
+            require_tag(tags, "a")?;
+            if !has_tag(tags, "p", &author_pubkey) {
+                return Err(WonError::ReferenceMismatch(
+                    "offer signer is not its publisher".into(),
+                ));
+            }
+            if !has_tag(tags, "t", OFFER_TAG) {
+                return Err(WonError::MissingTag("t"));
+            }
+            WonEvent::Offer(offer)
+        }
+        KIND_WON_COMMIT => {
+            let commit: Commit = decode_content(event.content())?;
+            validate_commit(&commit)?;
+            require_e_tags(tags, 2)?;
+            for role in [
+                &commit.roles.submitter,
+                &commit.roles.evaluator,
+                &commit.roles.human_arbiter,
+            ] {
+                if !has_tag(tags, "p", role) {
+                    return Err(WonError::ReferenceMismatch(
+                        "commit is missing a role p tag".into(),
+                    ));
+                }
+            }
+            if !has_tag(tags, "t", COMMIT_TAG) {
+                return Err(WonError::MissingTag("t"));
+            }
+            WonEvent::Commit(commit)
         }
         KIND_WON_SUBMISSION => {
-            let submission: WorkSubmission = decode_content(event.content())?;
-            if first_tag(event.tags(), "d") != Some(submission.submission_id.as_str()) {
-                return Err(WonError::MissingTag("d"));
-            }
-            if !has_tag(event.tags(), "t", SUBMISSION_TAG) {
-                return Err(WonError::MissingTag("t"));
-            }
-            if !has_tag(event.tags(), "e", &submission.offer_ref.event_id) {
-                return Err(WonError::ReferenceMismatch(
-                    "submission event is missing its offer e tag".into(),
-                ));
-            }
-            if !has_tag(event.tags(), "p", &submission.submitter.pubkey) {
-                return Err(WonError::ReferenceMismatch(
-                    "submission event is missing its submitter p tag".into(),
-                ));
-            }
-            if author_pubkey != submission.submitter.pubkey {
-                return Err(WonError::ReferenceMismatch(
-                    "submission signer is not its submitter".into(),
-                ));
-            }
+            let submission: Submission = decode_content(event.content())?;
             validate_submission(&submission)?;
-            DecodedWonEvent::Submission(submission)
-        }
-        KIND_WON_ASSESSMENT => {
-            let assessment: ConditionOfWorkAssessment = decode_content(event.content())?;
-            if first_tag(event.tags(), "d") != Some(assessment.assessment_id.as_str()) {
-                return Err(WonError::MissingTag("d"));
-            }
-            if !has_tag(event.tags(), "t", ASSESSMENT_TAG) {
+            require_tag(tags, "d")?;
+            require_e_tags(tags, 2)?;
+            require_p_tags(tags, 1)?;
+            if !has_tag(tags, "t", SUBMISSION_TAG) {
                 return Err(WonError::MissingTag("t"));
             }
-            if !has_tag(event.tags(), "e", &assessment.submission_ref.event_id)
-                || !has_tag(event.tags(), "e", &assessment.offer_ref.event_id)
-            {
+            WonEvent::Submission(submission)
+        }
+        KIND_WON_RUBRIC_RESULT => {
+            let result: RubricResult = decode_content(event.content())?;
+            validate_rubric_result(&result)?;
+            require_e_tags(tags, 2)?;
+            if !has_tag(tags, "p", &result.submitter) {
                 return Err(WonError::ReferenceMismatch(
-                    "assessment event is missing its offer or submission e tag".into(),
+                    "rubric result is missing submitter p tag".into(),
                 ));
             }
-            if !has_tag(event.tags(), "p", &assessment.submitter.pubkey)
-                || !has_tag(event.tags(), "p", &assessment.assessor.pubkey)
-            {
+            if author_pubkey != result.assessor {
                 return Err(WonError::ReferenceMismatch(
-                    "assessment event is missing its participant p tag".into(),
+                    "rubric result signer is not its assessor".into(),
                 ));
             }
-            if author_pubkey != assessment.assessor.pubkey {
-                return Err(WonError::ReferenceMismatch(
-                    "assessment signer is not its assessor".into(),
-                ));
+            if !has_tag(tags, "t", RUBRIC_RESULT_TAG) {
+                return Err(WonError::MissingTag("t"));
             }
-            validate_assessment(&assessment)?;
-            DecodedWonEvent::Assessment(assessment)
+            WonEvent::RubricResult(result)
+        }
+        KIND_WON_ESCALATION => {
+            let escalation: Escalation = decode_content(event.content())?;
+            validate_escalation(&escalation)?;
+            require_e_tags(tags, 2)?;
+            require_p_tags(tags, 1)?;
+            if !has_tag(tags, "t", ESCALATION_TAG) {
+                return Err(WonError::MissingTag("t"));
+            }
+            WonEvent::Escalation(escalation)
         }
         actual => {
             return Err(WonError::WrongKind {
-                expected: KIND_WON_OFFER,
+                expected: KIND_WON_CONDITION,
                 actual,
             });
         }
@@ -255,7 +339,7 @@ pub(crate) fn decode_event(event: &Event) -> Result<VerifiedWonEvent, WonError> 
     })
 }
 
-pub(crate) fn decode_event_json(json: &str) -> Result<VerifiedWonEvent, WonError> {
+pub fn decode_event_json(json: &str) -> Result<VerifiedWonEvent, WonError> {
     let event = Event::from_json(json)?;
     decode_event(&event)
 }

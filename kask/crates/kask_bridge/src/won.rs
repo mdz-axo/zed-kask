@@ -8,7 +8,7 @@
 use gpui::AsyncApp;
 use hkask_nostr_core::Event;
 use hkask_nostr_signer::SecretKey;
-use hkask_won::{ConditionOfWorkAssessment, UnsignedWonEvent, VerifiedWonEvent, decode_event_json};
+use hkask_won::{RubricResult, UnsignedWonEvent, VerifiedWonEvent, decode_event_json};
 
 use crate::nostr_dm::{self, DmSendReport};
 
@@ -38,20 +38,18 @@ pub fn verify_assessment_event(json: &str) -> Result<VerifiedWonEvent, String> {
     decode_event_json(json).map_err(|error| format!("WoN assessment verification failed: {error}"))
 }
 
-/// Human-readable approval summary for a condition-of-work assessment.
-pub fn assessment_summary(assessment: &ConditionOfWorkAssessment) -> String {
+/// Human-readable approval summary for a WoN Rubric Result.
+pub fn assessment_summary(result: &RubricResult) -> String {
     format!(
-        "Hypothesis: {}\nDecision: {:?} (blocks acceptance: {})\nExecution stage: {:?}\nAssessor: {}\nSubmitter: {}\nRubric: {}@{}\nSubject digest: {}\nLimitations: {}",
-        assessment.hypothesis,
-        assessment.decision.status,
-        assessment.decision.blocks_acceptance,
-        assessment.execution.stage,
-        assessment.assessor.pubkey,
-        assessment.submitter.pubkey,
-        assessment.rubric.pack_id,
-        assessment.rubric.version,
-        assessment.subject_digest,
-        assessment.limitations.join("; ")
+        "Verdict: {:?}\nDecision: {:?} (blocks acceptance: {})\nExecution stage: {:?}\nAssessor: {}\nSubmitter: {}\nRubrics: {}\nLimitations: {}",
+        result.verdict,
+        result.assessment.decision.status,
+        result.assessment.decision.blocks_acceptance,
+        result.assessment.execution.stage,
+        result.assessor,
+        result.submitter,
+        result.rubrics.len(),
+        result.assessment.limitations.join("; ")
     )
 }
 
