@@ -945,6 +945,84 @@ async fn sync_resumes_a_truncated_backfill_from_the_persisted_cursor() {
     source.shutdown();
 }
 
+/// A page can be full of events sharing one `created_at` second. Inclusive
+/// `until` must not re-fetch that same page forever, and moving past the
+/// boundary must not skip any of those events or older history.
+#[tokio::test]
+async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let boundary = now.saturating_sub(600);
+    let older = now.saturating_sub(7_200);
+    for index in 0..5 {
+        let event = EventBuilder::new(Kind::TextNote, format!("boundary {index}"))
+            .custom_created_at(Timestamp::from(boundary))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+    let older_event = EventBuilder::new(Kind::TextNote, "older")
+        .custom_created_at(Timestamp::from(older))
+        .finalize(&author)
+        .expect("signs");
+    source.add_event(older_event).await.expect("source stores");
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 2,
+    };
+    let author_hex = author.public_key().to_hex();
+
+    let mut runs = 0;
+    loop {
+        let report = sync::run_with_options(
+            &fx.state.relay,
+            &fx.state.store,
+            &fx.state.gate,
+            std::slice::from_ref(&source_url),
+            &fx.state.store_path,
+            options,
+        )
+        .await
+        .expect("paged sync succeeds");
+        runs += 1;
+        assert!(report.truncated, "{report:?}");
+        let state = read_sync_state(&fx.state.store_path);
+        let entry = state.authors.get(&author_hex).expect("author state saved");
+        if entry.complete {
+            break;
+        }
+        assert!(
+            runs < 8,
+            "same-timestamp boundary did not advance: {report:?}"
+        );
+    }
+
+    let state = read_sync_state(&fx.state.store_path);
+    let entry = state.authors.get(&author_hex).expect("author state saved");
+    assert!(entry.complete, "{entry:?}");
+    assert_eq!(entry.oldest_fetched, Some(older), "{entry:?}");
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(listing["returned"], 6, "{listing}");
+    source.shutdown();
+}
+
 // ── nostr_relay_log ─────────────────────────────────────────────────
 
 #[tokio::test]

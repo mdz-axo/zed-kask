@@ -55,8 +55,11 @@ fn map_nwc_error(err: nwc::error::Error) -> LightningError {
         LightningError::Timeout
     } else if msg.to_ascii_lowercase().contains("insufficient")
         || msg.to_ascii_lowercase().contains("payment_failed")
-        || msg.to_ascii_lowercase().contains("rejected")
     {
+        // "rejected" is deliberately not an explicit payment failure: an
+        // operation/connection rejection can arrive after the wallet sent
+        // the payment, so it is uncertain transport state, not proof that
+        // no funds moved.
         LightningError::PaymentFailed(msg)
     } else {
         LightningError::Transport(msg)
@@ -127,11 +130,19 @@ impl LightningRail for NwcRail {
         match res {
             Ok(Ok(resp)) => {
                 verify_preimage_matches_payment_hash(&resp.preimage, expected_payment_hash)?;
-                let fee_paid_msat = Millisatoshis::new(resp.fees_paid.unwrap_or(0));
-                // NIP-47 has no fee-cap field on pay_invoice, so the approved
-                // cap is enforced here, after settlement. The caller must not
-                // treat this as an ordinary failure: the payment may already
-                // have moved, so it stays reserved/reconciling.
+                // NIP-47 has no fee-cap field on pay_invoice, so the approved cap
+                // can only be checked after settlement. A missing fee is not
+                // zero: it is an unverifiable settlement and must stay
+                // reserved/reconciling, never be reported as a free payment.
+                let fee_paid_msat = match resp.fees_paid {
+                    Some(fee_msat) => Millisatoshis::new(fee_msat),
+                    None => {
+                        return Err(LightningError::MalformedResponse(
+                            "NWC pay_invoice response omitted fees_paid; the approved fee cap cannot be verified"
+                                .to_string(),
+                        ));
+                    }
+                };
                 ensure_fee_within_cap(fee_paid_msat, max_fee)?;
                 Ok(LightningPaymentResult {
                     preimage: resp.preimage.trim().to_ascii_lowercase(),
@@ -189,7 +200,11 @@ impl LightningRail for NwcRail {
                     payment_hash: resp.payment_hash,
                     state,
                     preimage: resp.preimage,
-                    fee_paid_msat: Some(Millisatoshis::new(resp.fees_paid)),
+                    // NIP-47 lookup responses deserialize an omitted fee to 0, which is
+                    // indistinguishable from a genuinely free payment. Preserve
+                    // the ledger's approved max fee instead of settling an
+                    // unverifiable zero.
+                    fee_paid_msat: (resp.fees_paid > 0).then(|| Millisatoshis::new(resp.fees_paid)),
                 })
             }
             Ok(Err(err)) => Err(map_nwc_error(err)),

@@ -36,45 +36,88 @@ pub struct AuthorSyncState {
     /// events at all), meaning the relay has no older history.
     #[serde(default)]
     pub complete: bool,
+    /// Limit for the next backfill query. A full page whose oldest timestamp
+    /// equals the cursor has not escaped that timestamp's boundary set, so the
+    /// next query asks for enough events to get past it. Zero means "use the
+    /// caller's normal per-sync limit".
+    #[serde(default)]
+    pub(super) next_page_limit: usize,
+}
+
+/// The observed shape of one backfill page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct BackfillPage {
+    pub(super) count: usize,
+    pub(super) oldest: Option<u64>,
+    pub(super) requested_limit: usize,
+    /// False when a relay answered with events newer than the `until` cursor,
+    /// which means it did not honor the page boundary.
+    pub(super) filter_respected: bool,
 }
 
 impl AuthorSyncState {
     /// Advance this author's cursor after one backfill page.
     ///
-    /// A short (or empty) page means the relay has no older events. A full
-    /// page resumes from its oldest event; because `until` is inclusive and
-    /// timestamps have one-second resolution, a page that only re-returns the
-    /// boundary timestamp steps back one second to make progress.
+    /// A short (or empty) page means the relay has no older events, but only
+    /// when every configured relay was queried and the relay honored the
+    /// requested boundary. A full page resumes at the oldest returned
+    /// timestamp (inclusive), never one second earlier: stepping back could
+    /// skip unfetched events that share that timestamp. Re-fetching a boundary
+    /// page is idempotent; skipping is not.
+    ///
+    /// When a full page contains only events at the current cursor, the next
+    /// query must be allowed to return more than the normal page limit or it
+    /// would fetch the same boundary set forever. `next_page_limit` grows for
+    /// that case and resets once the cursor reaches an older timestamp.
     pub(super) fn advance_backfill(
         &mut self,
         previous_cursor: Option<u64>,
-        page_count: usize,
-        page_oldest: Option<u64>,
+        page: BackfillPage,
         max_events_per_sync: usize,
+        all_relays_connected: bool,
     ) {
-        if page_count < max_events_per_sync {
-            self.complete = true;
-            if let Some(oldest) = page_oldest {
-                self.oldest_fetched = Some(oldest);
+        let page_respects_cursor = page.filter_respected;
+        if page.count < page.requested_limit {
+            if page_respects_cursor {
+                if let Some(oldest) = page.oldest {
+                    self.clamp_oldest(oldest);
+                }
+                if all_relays_connected {
+                    self.complete = true;
+                    self.next_page_limit = 0;
+                }
             }
             return;
         }
-        let oldest = page_oldest.unwrap_or(0);
-        let next_cursor = match previous_cursor {
-            Some(cursor) if oldest >= cursor => cursor.checked_sub(1),
-            _ => Some(oldest),
-        };
-        match next_cursor {
-            Some(next) => {
-                self.oldest_fetched = Some(next);
-                self.complete = false;
-            }
-            None => {
-                // Cursor was 0 and the page made no progress: there is no
-                // earlier timestamp to ask for.
-                self.complete = true;
+
+        self.complete = false;
+        if page_respects_cursor {
+            if let Some(oldest) = page.oldest {
+                self.clamp_oldest(oldest);
             }
         }
+        let reached_older_timestamp = page_respects_cursor
+            && match (previous_cursor, page.oldest) {
+                (None, Some(_)) => true,
+                (Some(cursor), Some(oldest)) => oldest < cursor,
+                _ => false,
+            };
+        self.next_page_limit = if reached_older_timestamp {
+            max_events_per_sync
+        } else {
+            page.requested_limit
+                .saturating_mul(2)
+                .max(page.requested_limit.saturating_add(1))
+        };
+    }
+
+    /// The cursor only ever moves backward. A relay that replays recent valid
+    /// events must not be able to move the backfill frontier past older history.
+    fn clamp_oldest(&mut self, oldest: u64) {
+        self.oldest_fetched = Some(match self.oldest_fetched {
+            Some(existing) => existing.min(oldest),
+            None => oldest,
+        });
     }
 }
 
@@ -123,5 +166,75 @@ impl SyncState {
         } else {
             std::fs::rename(&tmp, path)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_same_timestamp_page_expands_the_next_limit_without_moving_forward() {
+        let mut state = AuthorSyncState {
+            oldest_fetched: Some(100),
+            complete: false,
+            next_page_limit: 2,
+        };
+        state.advance_backfill(
+            Some(100),
+            BackfillPage {
+                count: 2,
+                oldest: Some(100),
+                requested_limit: 2,
+                filter_respected: true,
+            },
+            2,
+            true,
+        );
+        assert_eq!(state.oldest_fetched, Some(100));
+        assert_eq!(state.next_page_limit, 4);
+        assert!(!state.complete);
+    }
+
+    #[test]
+    fn replayed_newer_events_cannot_move_the_cursor_or_complete_backfill() {
+        let mut state = AuthorSyncState {
+            oldest_fetched: Some(100),
+            complete: false,
+            next_page_limit: 2,
+        };
+        state.advance_backfill(
+            Some(100),
+            BackfillPage {
+                count: 1,
+                oldest: Some(200),
+                requested_limit: 2,
+                filter_respected: false,
+            },
+            2,
+            true,
+        );
+        assert_eq!(state.oldest_fetched, Some(100));
+        assert!(!state.complete);
+    }
+
+    #[test]
+    fn short_page_completes_only_when_every_relay_was_queried() {
+        let page = BackfillPage {
+            count: 1,
+            oldest: Some(100),
+            requested_limit: 2,
+            filter_respected: true,
+        };
+        let mut partial = AuthorSyncState::default();
+        partial.advance_backfill(None, page, 2, false);
+        assert_eq!(partial.oldest_fetched, Some(100));
+        assert!(!partial.complete);
+
+        let mut complete = AuthorSyncState::default();
+        complete.advance_backfill(None, page, 2, true);
+        assert_eq!(complete.oldest_fetched, Some(100));
+        assert!(complete.complete);
+        assert_eq!(complete.next_page_limit, 0);
     }
 }

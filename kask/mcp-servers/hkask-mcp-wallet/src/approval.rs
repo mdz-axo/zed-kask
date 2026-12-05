@@ -18,6 +18,12 @@ pub enum ApprovalError {
     IpcUnavailable,
     #[error("operator declined the payment: {0}")]
     Declined(String),
+    #[error("editor approval authority refused: {0}")]
+    Auth(String),
+    #[error("editor rejected the approval request shape: {0}")]
+    InvalidArgument(String),
+    #[error("spend conflicts with an existing intent: {0}")]
+    Conflict(String),
     #[error("spend policy denied by editor: {0}")]
     PolicyDenied(String),
     #[error("wallet not configured in editor keychain: {0}")]
@@ -80,24 +86,91 @@ impl IpcApprovalPort {
 
 fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
     let msg = err.to_string();
-    if msg.contains("Cancelled") || msg.contains("declined") {
-        ApprovalError::Declined(msg)
-    } else if msg.contains("PolicyDenied") {
-        ApprovalError::PolicyDenied(msg)
-    } else if msg.contains("NotConfigured") {
-        ApprovalError::NotConfigured(msg)
-    } else if msg.contains("Timeout") || msg.contains("timed out") {
-        ApprovalError::Timeout(msg)
-    } else if msg.contains("InvalidResponse") || msg.contains("preimage") {
-        ApprovalError::InvalidResponse(msg)
-    } else if msg.contains("PaymentFailed") {
-        ApprovalError::PaymentFailed(msg)
-    } else if msg.contains("FeeCapExceeded") {
-        // The editor settled the payment but the fee exceeded the approved
-        // cap. Funds may have moved: the caller must reconcile, not decline.
-        ApprovalError::FeeCapExceeded(msg)
-    } else {
-        ApprovalError::Transport(msg)
+    // Known `InferenceError` variants that carry no wallet code.
+    match &err {
+        hkask_types::InferenceError::Auth(_) => return ApprovalError::Auth(msg),
+        hkask_types::InferenceError::NotConfigured(_) => {
+            return ApprovalError::NotConfigured(msg);
+        }
+        hkask_types::InferenceError::Timeout(_) => return ApprovalError::Timeout(msg),
+        _ => {}
+    }
+    // Wallet-specific codes survive the IPC conversion as a leading
+    // `[CODE]` in a `Generation` message. Match the code only at that
+    // position: NWC wallet text is untrusted and must not be able to spoof
+    // an explicit pre-payment refusal (e.g. `[Auth]`) inside an uncertain
+    // transport error.
+    let generation = msg
+        .strip_prefix("Generation error: ")
+        .unwrap_or(msg.as_str());
+    let code = generation
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(code, _)| code);
+    match code {
+        Some("Auth") => ApprovalError::Auth(msg),
+        Some("InvalidArgument") => ApprovalError::InvalidArgument(msg),
+        Some("Conflict") => ApprovalError::Conflict(msg),
+        Some("Cancelled") | Some("Declined") => ApprovalError::Declined(msg),
+        Some("PolicyDenied") => ApprovalError::PolicyDenied(msg),
+        Some("NotConfigured") => ApprovalError::NotConfigured(msg),
+        Some("Timeout") => ApprovalError::Timeout(msg),
+        Some("InvalidResponse") => ApprovalError::InvalidResponse(msg),
+        Some("PaymentFailed") => ApprovalError::PaymentFailed(msg),
+        Some("FeeCapExceeded") => ApprovalError::FeeCapExceeded(msg),
+        // Everything else, including an unrecognized code and transport
+        // failures, is uncertain: the payment may already have moved.
+        _ => ApprovalError::Transport(msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `InferenceError` has no wallet variants, so the IPC conversion
+    /// collapses our codes into `Generation`; the `[CODE]` prefix in the
+    /// message is what preserves pre-payment vs uncertain classification.
+    #[test]
+    fn wallet_error_codes_survive_the_ipc_generation_collapse() {
+        let collapsed =
+            |code: &str| hkask_types::InferenceError::Generation(format!("[{code}] detail"));
+        assert!(matches!(
+            map_ipc_err(collapsed("Auth")),
+            ApprovalError::Auth(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(collapsed("InvalidArgument")),
+            ApprovalError::InvalidArgument(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(collapsed("Conflict")),
+            ApprovalError::Conflict(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(collapsed("FeeCapExceeded")),
+            ApprovalError::FeeCapExceeded(_)
+        ));
+        assert!(matches!(
+            map_ipc_err(collapsed("PaymentFailed")),
+            ApprovalError::PaymentFailed(_)
+        ));
+    }
+
+    /// NWC wallets choose their own error text. A wallet-controlled substring
+    /// such as `[Auth]` must not turn an uncertain post-payment outcome into
+    /// an explicit pre-payment refusal.
+    #[test]
+    fn wallet_controlled_error_text_cannot_spoof_a_leading_code() {
+        let spoofed = hkask_types::InferenceError::Generation(
+            "[Unavailable] Lightning transport error: rejected [Auth] [PaymentFailed]".to_string(),
+        );
+        assert!(matches!(map_ipc_err(spoofed), ApprovalError::Transport(_)));
+
+        let embedded = hkask_types::InferenceError::Generation(
+            "Generation error: wallet said [Auth] but no code led the message".to_string(),
+        );
+        assert!(matches!(map_ipc_err(embedded), ApprovalError::Transport(_)));
     }
 }
 

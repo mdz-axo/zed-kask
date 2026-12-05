@@ -123,6 +123,10 @@ pub struct SpilloverSlice {
     /// than `MAX_SLICE_BYTES`; pass `end_byte` to
     /// [`SpilloverStore::read_slice_bytes`] to fetch the next chunk.
     pub has_more_bytes: bool,
+    /// Whether this line-based slice was cut by the byte cap in the middle
+    /// of a line. `has_more_bytes` alone is not enough: it is also true for
+    /// an ordinary multi-line read with more lines after it.
+    pub byte_capped: bool,
 }
 
 /// Typed errors returned by spillover URI parsing and slice retrieval.
@@ -362,6 +366,7 @@ impl SpilloverStore {
             start_byte,
             end_byte,
             has_more_bytes,
+            byte_capped,
         ) = {
             let Some(entry) = self.entries.get(&hash) else {
                 return Err(SpilloverError::NotFound {
@@ -386,6 +391,7 @@ impl SpilloverStore {
                     false,
                     0,
                     0,
+                    false,
                     false,
                 )
             } else {
@@ -427,7 +433,12 @@ impl SpilloverStore {
                 };
 
                 let actual_end = (chosen_end_idx + 1) as u32;
-                let has_more = (actual_end as usize) < total_lines || bounded_end < raw_slice_end;
+                // `has_more` is line continuation only. A byte-capped line
+                // has its own continuation signal (`byte_capped`), so a
+                // one-line slice no longer advertises `start_line: 2,
+                // end_line: 1`.
+                let has_more = (actual_end as usize) < total_lines;
+                let byte_capped = bounded_end < raw_slice_end;
                 let has_more_bytes = bounded_end < entry.sliceable_text.len();
                 (
                     entry.tool_name.clone(),
@@ -441,6 +452,7 @@ impl SpilloverStore {
                     byte_start,
                     bounded_end,
                     has_more_bytes,
+                    byte_capped,
                 )
             }
         };
@@ -459,6 +471,7 @@ impl SpilloverStore {
             start_byte,
             end_byte,
             has_more_bytes,
+            byte_capped,
         })
     }
 
@@ -492,6 +505,7 @@ impl SpilloverStore {
             start_byte,
             end_byte,
             has_more_bytes,
+            byte_capped,
         ) = {
             let Some(entry) = self.entries.get(&hash) else {
                 return Err(SpilloverError::NotFound {
@@ -529,6 +543,7 @@ impl SpilloverStore {
                 start,
                 end,
                 has_more_bytes,
+                false,
             )
         };
 
@@ -546,6 +561,7 @@ impl SpilloverStore {
             start_byte,
             end_byte,
             has_more_bytes,
+            byte_capped: false,
         })
     }
 
@@ -1024,8 +1040,11 @@ mod tests {
         assert_eq!(first.start_byte, 0);
         assert_eq!(first.end_byte, MAX_SLICE_BYTES);
         assert_eq!(first.text.len(), MAX_SLICE_BYTES);
-        assert!(first.has_more_lines);
+        // A one-line slice has no line continuation; the byte cap is the
+        // continuation signal, not a bogus `start_line: 2, end_line: 1`.
+        assert!(!first.has_more_lines);
         assert!(first.has_more_bytes);
+        assert!(first.byte_capped);
 
         let mut text = first.text.clone();
         let mut cursor = first.end_byte;

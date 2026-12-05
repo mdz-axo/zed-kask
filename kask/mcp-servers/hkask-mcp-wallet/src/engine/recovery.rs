@@ -73,21 +73,67 @@ pub(crate) async fn reconcile_cashu_sagas(
         if row.mint_url.as_deref() != Some(allowed_mint) {
             continue;
         }
-        let Some(quote_id) = row.quote_id.clone() else {
-            continue;
-        };
         let saga_id = match row.saga_id.as_deref() {
             Some(raw) => match uuid::Uuid::parse_str(raw) {
                 Ok(id) => Some(id),
                 Err(_) => continue,
             },
-            None => saga_by_quote.get(&quote_id).copied(),
+            None => None,
         };
         if saga_id.is_some_and(|id| still_incomplete.contains(&id)) {
             // Recovery skipped it (mint unreachable / payment still
             // pending); leave the row for the next reconcile.
             continue;
         }
+        let Some(quote_id) = row.quote_id.clone() else {
+            // Send rows carry a saga id but no melt quote. Their outcome is
+            // the CDK transaction status recovery left behind: Completed
+            // means the token was created (the send left this wallet), and
+            // Failed means the reserved proofs were compensated back.
+            let Some(saga_id) = saga_id else {
+                continue;
+            };
+            let transaction = wallet
+                .localstore
+                .get_transaction(TransactionId::from_saga_id(saga_id))
+                .await
+                .map_err(|e| WalletError::Cashu(format!("send transaction read failed: {e}")))?;
+            let Some(transaction) = transaction else {
+                continue;
+            };
+            match transaction.status {
+                cdk_common::wallet::TransactionStatus::Completed => {
+                    let fee = Some(u64::from(transaction.fee));
+                    warn_ledger_err(
+                        "reconcile_cashu_send_settled",
+                        &row.id,
+                        ledger.update_recovery(
+                            &row.id,
+                            "settled",
+                            fee,
+                            transaction.payment_proof.as_deref(),
+                            now_unix_secs(),
+                        ),
+                    );
+                }
+                cdk_common::wallet::TransactionStatus::Failed => {
+                    warn_ledger_err(
+                        "reconcile_cashu_send_compensated",
+                        &row.id,
+                        ledger.update_recovery(
+                            &row.id,
+                            "compensated",
+                            Some(0),
+                            None,
+                            now_unix_secs(),
+                        ),
+                    );
+                }
+                cdk_common::wallet::TransactionStatus::Pending => {}
+            }
+            continue;
+        };
+        let saga_id = saga_id.or_else(|| saga_by_quote.get(&quote_id).copied());
         let Some(quote) = wallet
             .localstore
             .get_melt_quote(&quote_id)

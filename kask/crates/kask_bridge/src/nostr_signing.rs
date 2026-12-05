@@ -804,17 +804,18 @@ pub fn validate_nip34_git_payload(
     match payload.visibility.as_str() {
         "private" => {
             for relay in &payload.relays {
-                // Canonical relay identity (scheme, host without trailing
-                // root dot, effective port, path) — a trailing-dot or
-                // explicit-default-port spelling must not evade the gate.
+                // Canonical relay host identity — scheme, port, path and spelling
+                // must not evade the gate, and an unparseable private relay
+                // fails closed instead of bypassing it.
+                let Some(relay_host) = hkask_types::net_guard::relay_url_key(relay) else {
+                    return Err(refusal(
+                        "InvalidArgument",
+                        format!("invalid private relay URL `{relay}`"),
+                    ));
+                };
                 let is_public = public_relays.iter().any(|public| {
-                    match (
-                        hkask_types::net_guard::relay_url_key(relay),
-                        hkask_types::net_guard::relay_url_key(public),
-                    ) {
-                        (Some(relay), Some(public)) => relay == public,
-                        _ => false,
-                    }
+                    hkask_types::net_guard::relay_url_key(public)
+                        .is_some_and(|public_host| public_host == relay_host)
                 });
                 if is_public {
                     return Err(refusal(

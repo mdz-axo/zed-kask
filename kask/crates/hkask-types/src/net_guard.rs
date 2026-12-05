@@ -154,15 +154,15 @@ pub fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
     !is_public_ip(ip) && !is_loopback_ip(ip) && !is_unspecified_ip(ip)
 }
 
-/// Canonical comparison key for a `ws://` / `wss://` relay URL.
+/// Canonical collision key for a `ws://` / `wss://` relay URL.
 ///
-/// Relay identity is the scheme, canonical host (lowercase, no trailing
-/// root dot, IPv6 in brackets), effective port (explicit default ports
-/// collapse to the scheme default), and path. String comparison alone let
-/// `wss://relay.example.:443` evade a collision with `wss://relay.example`;
-/// both spellings name the same endpoint. Returns `None` for a non-ws(s)
-/// URL or one without a host, so callers never treat an unparseable value
-/// as equal to a valid relay.
+/// For a leak gate, relay identity is the host: scheme, port, path, query,
+/// fragment, and userinfo are deliberately excluded. A private event must
+/// not reach a configured public relay's host over any scheme, port, or
+/// path (`ws://relay.example`, `wss://relay.example:444/a?x`, and
+/// `wss://user@relay.example.:443` all collide). Returns `None` for a
+/// non-ws(s) URL or one without a host, so callers never treat an
+/// unparseable value as equal to a valid relay.
 #[must_use]
 pub fn relay_url_key(raw: &str) -> Option<String> {
     let parsed = url::Url::parse(raw.trim()).ok()?;
@@ -173,24 +173,20 @@ pub fn relay_url_key(raw: &str) -> Option<String> {
     let host = match parsed.host()? {
         Host::Domain(name) => normalize_host(name),
         Host::Ipv4(ip) => ip.to_string(),
-        Host::Ipv6(ip) => format!("[{ip}]"),
+        Host::Ipv6(ip) => match embedded_ipv4(ip) {
+            // An IPv4-mapped/compatible/NAT64 spelling names the same
+            // endpoint as the bare IPv4 address; canonicalize it so the
+            // leak gate cannot be evaded by an IPv6 spelling.
+            Some(v4) => v4.to_string(),
+            None => format!("[{ip}]"),
+        },
     };
     if host.is_empty() {
         return None;
     }
-    let default_port = if scheme == "wss" { 443 } else { 80 };
-    let port = parsed.port_or_known_default()?;
-    let mut key = format!("{scheme}://{host}");
-    if port != default_port {
-        key.push_str(&format!(":{port}"));
-    }
-    let path = parsed.path().trim_end_matches('/');
-    key.push_str(path);
-    if let Some(query) = parsed.query() {
-        key.push('?');
-        key.push_str(query);
-    }
-    Some(key)
+    // Validate the port even though it is not part of the collision key.
+    parsed.port_or_known_default()?;
+    Some(host)
 }
 
 /// Normalize a hostname by trimming trailing dots, stripping optional IPv6
@@ -372,20 +368,29 @@ mod tests {
                 "{equivalent} must name the same relay"
             );
         }
-        for different in [
+        for equivalent in [
             "ws://relay.example",
             "wss://relay.example:444",
-            "wss://other.example",
             "wss://relay.example/path",
-            "https://relay.example",
-            "not a url",
+            "wss://relay.example/?x=1",
         ] {
+            assert_eq!(
+                relay_url_key(equivalent).as_deref(),
+                Some(canonical.as_str()),
+                "{equivalent} reaches the same relay host"
+            );
+        }
+        for different in ["wss://other.example", "https://relay.example", "not a url"] {
             assert_ne!(
                 relay_url_key(different).as_deref(),
                 Some(canonical.as_str()),
                 "{different} must not collide with the canonical relay"
             );
         }
+        assert_eq!(
+            relay_url_key("ws://[::ffff:93.184.216.34]"),
+            relay_url_key("ws://93.184.216.34")
+        );
         assert_eq!(relay_url_key("https://relay.example"), None);
         assert_eq!(relay_url_key("not a url"), None);
     }

@@ -78,6 +78,9 @@ url.workspace = true
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
+# Test-only BOLT11 construction for the approval-binding regression tests.
+lightning-invoice = "=0.34.2"
+bitcoin = "=0.32.102"
 r2d2.workspace = true
 # Parses the shipped JSONC `default.json` (comments + trailing commas) for the
 # descriptor/pre-seed api_url cross-pin in `inference_providers` tests — the

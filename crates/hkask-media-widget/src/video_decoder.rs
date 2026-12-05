@@ -1141,7 +1141,25 @@ mod ffmpeg_impl {
     /// starvation in the streaming e2e test).
     const APPEND_CHUNK_SAMPLES: usize = (AUDIO_RATE as usize) / 10 * 2;
 
-    /// Open an FFmpeg input with HTTP redirects disabled.
+    /// Every FFmpeg 8.x demuxer except the network-manifest ones (`hls`,
+    /// `dash`, `webm_dash_manifest`), as a `format_whitelist` value. A URL can
+    /// serve HLS/DASH content under any extension and content type, so the
+    /// demuxer whitelist — not the URL extension — is the enforcement point.
+    /// Generated from the vendored FFmpeg 8.1 build's `av_demuxer_iterate`.
+    const NETWORK_SAFE_DEMUXERS: &str = concat!(
+        "3dostr,3g2,3gp,4xm,aa,aac,aax,ac3,ac4,ace,acm,act,adf,adp,ads,adx,aea,afc,aiff,aix,alaw,alias_pix,alp,amr,amrnb,amrwb,anm,apac,apc,ape,apm,apng,aptx,aptx_hd,apv,aqtitle,argo_asf,argo_brp,argo_cvg,asf,asf_o,ass,ast,au,av1,avi,avr,avs,avs2,avs3,bethsoftvid,bfi,bfstm,bin,bink,binka,bit,bitpacked,bmp_pipe,bmv,boa,bonk,brender_pix,brstm,c93,caf,cavsvideo,cdg,cdxl,cine,codec2,codec2raw,cri_pipe,data,daud,dcstr,dds_pipe,derf,dfa,dfpwm,",
+        "dhav,dirac,dnxhd,dpx_pipe,dsf,dsicin,dss,dts,dtshd,dv,dvbsub,dvbtxt,dxa,ea,eac3,ea_cdata,epaf,evc,exr_pipe,f32be,f32le,f64be,f64le,ffmetadata,film_cpk,filmstrip,fits,flac,flic,flv,frm,fsb,fwse,g722,g723_1,g726,g726le,g728,g729,gdv,gem_pipe,genh,gif,gif_pipe,gsm,gxf,h261,h263,h264,hca,hcom,hdr_pipe,hevc,hnm,hxvs,iamf,ico,idcin,idf,iff,ifv,ilbc,image2,image2pipe,ingenient,ipmovie,ipu,ircam,iss,iv8,ivf,ivr,j2k_pipe,jacosub,jpegls_pipe,jpeg_pipe,jpegxl_anim,jpegxl_pipe,jpegxs_pipe,jv,",
+        "kux,kvag,laf,lc3,live_flv,lmlm4,loas,lrc,luodat,lvf,lxf,m4a,m4v,matroska,mca,mcc,mgsts,microdvd,mj2,mjpeg,mjpeg_2000,mlp,mlv,mm,mmf,mods,moflex,mov,mp3,mp4,mpc,mpc8,mpeg,mpegts,mpegtsraw,mpegvideo,mpjpeg,mpl2,mpsub,msf,msnwctcp,msp,mtaf,mtv,mulaw,musx,mv,mvi,mxf,mxg,nc,nistsphere,nsp,nsv,nut,nuv,obu,ogg,oma,osq,paf,pam_pipe,pbm_pipe,pcx_pipe,pdv,pfm_pipe,pgm_pipe,pgmyuv_pipe,pgx_pipe,phm_pipe,photocd_pipe,pictor_pipe,pjs,pmp,png_pipe,pp_bnk,ppm_pipe,psd_pipe,psxstr,pva,",
+        "pvf,qcp,qdraw_pipe,qoa,qoi_pipe,r3d,rawvideo,rcwt,realtext,redspark,rka,rl2,rm,roq,rpl,rsd,rso,s16be,s16le,s24be,s24le,s32be,s32le,s337m,s8,sami,sbc,sbg,scc,scd,sdns,sdr2,sds,sdx,ser,sga,sgi_pipe,shn,siff,simbiosis_imx,sln,smjpeg,smk,smush,sol,sox,spdif,stl,subviewer,subviewer1,sunrast_pipe,sup,svag,svg_pipe,svs,swf,tak,tedcaptions,thp,tiertexseq,tiff_pipe,tmv,truehd,tta,tty,txd,ty,u16be,u16le,u24be,u24le,u32be,u32le,u8,usm,v210,v210x,vag,vbn_pipe,vc1,",
+        "vc1test,vidc,vividas,vivo,vmd,vobsub,voc,vpk,vplayer,vqf,vvc,w64,wady,wav,wavarc,wc3movie,webm,webp_pipe,webvtt,wsaud,wsd,wsvqa,wtv,wv,wve,xa,xbin,xbm_pipe,xmd,xmv,xpm_pipe,xvag,xwd_pipe,xwma,yop,yuv4mpegpipe",
+    );
+
+    fn demuxer_whitelist() -> &'static str {
+        NETWORK_SAFE_DEMUXERS
+    }
+
+    /// Open an FFmpeg input with HTTP redirects and network-manifest demuxers
+    /// disabled.
     ///
     /// `streaming::validate_network_url` admits the URL the caller supplied, but
     /// FFmpeg's `http` protocol follows 3xx responses internally, so a public
@@ -1152,23 +1170,49 @@ mod ffmpeg_impl {
     /// `max_redirects` AVOption on its HTTP protocol; setting it to zero makes
     /// the first redirect fail with `EIO` instead of opening the new location.
     ///
-    /// Local files keep the plain `input` path: `max_redirects` is an HTTP
-    /// protocol option and has no meaning for `file:`.
-    pub(super) fn open_input(path: &Path) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
-        let is_http = path.to_str().is_some_and(|raw| {
-            raw.get(..7)
-                .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
-                || raw
-                    .get(..8)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-        });
-        if is_http {
-            let mut options = ffmpeg::Dictionary::new();
-            options.set("max_redirects", "0");
-            ffmpeg::format::input_with_dictionary(path, options)
-        } else {
-            ffmpeg::format::input(path)
+    /// Scheme detection uses the URL parser, not the raw prefix: FFmpeg accepts
+    /// non-canonical spellings such as `http:/host` and `http:host`, and a
+    /// prefix check would leave those redirects enabled.
+    ///
+    /// Local files receive the same `format_whitelist`: a caller-selected
+    /// `.m3u8`/`.mpd` must not re-enable the network-manifest demuxer that the
+    /// URL path just excluded. `max_redirects` is an HTTP protocol option and
+    /// is only added for network sources.
+    pub(super) fn open_input(path: &Path) -> anyhow::Result<ffmpeg::format::context::Input> {
+        let mut options = ffmpeg::Dictionary::new();
+        options.set("format_whitelist", demuxer_whitelist());
+        let Some(canonical) = path.to_str().and_then(canonical_http_url) else {
+            return ffmpeg::format::input_with_dictionary(path, options)
+                .map_err(|error| anyhow::anyhow!(error));
+        };
+        // `max_redirects` and `format_whitelist` are only honored by the
+        // FFmpeg version this code was verified against. Older system
+        // libraries silently ignore the options, so fail closed instead of
+        // playing network media without the redirect/manifest guard.
+        const MIN_LIBAVFORMAT_VERSION: u32 = (62 << 16) | (12 << 8) | 100;
+        if ffmpeg::format::version() < MIN_LIBAVFORMAT_VERSION {
+            return Err(anyhow::anyhow!(
+                "network media playback requires FFmpeg 8.1+ (libavformat 62.12+); \
+                 the linked library is too old to enforce redirect and manifest guards"
+            ));
         }
+        options.set("max_redirects", "0");
+        // Hand FFmpeg the canonical string, not the caller's raw spelling:
+        // its URL parser disagrees with the `url` crate on backslashes and
+        // userinfo, so the raw form could connect to a different host than
+        // the one validation admitted.
+        ffmpeg::format::input_with_dictionary(Path::new(&canonical), options)
+            .map_err(|error| anyhow::anyhow!(error))
+    }
+
+    /// Canonicalize an HTTP(S) URL with the same parser the SSRF guard uses,
+    /// returning the string FFmpeg will see. FFmpeg's own `av_url_split`
+    /// disagrees with the `url` crate on backslashes and userinfo, so passing
+    /// the original spelling could send the request to a different host than
+    /// the one validation admitted.
+    pub(super) fn canonical_http_url(raw: &str) -> Option<String> {
+        let parsed = url::Url::parse(raw).ok()?;
+        matches!(parsed.scheme(), "http" | "https").then(|| parsed.to_string())
     }
 
     /// FFmpeg-backed video + audio decoder.
@@ -1930,6 +1974,114 @@ mod tests {
     /// loopback redirect, proving the fixture is reachable. The production
     /// helper must refuse the same URL: `max_redirects=0` makes FFmpeg's HTTP
     /// protocol fail on the first 3xx instead of opening the target.
+    /// expect: "FFmpeg receives the same canonical URL the SSRF guard
+    /// validated, not a parser-differential spelling" [P4]
+    #[test]
+    #[cfg(feature = "video")]
+    fn canonical_http_url_matches_the_ssrf_parser() {
+        assert_eq!(
+            ffmpeg_impl::canonical_http_url("http:/example.com/video.mp4").as_deref(),
+            Some("http://example.com/video.mp4")
+        );
+        assert_eq!(
+            ffmpeg_impl::canonical_http_url("http://example.com\\@127.0.0.1:18081/redir")
+                .as_deref(),
+            Some("http://example.com/@127.0.0.1:18081/redir")
+        );
+        assert_eq!(ffmpeg_impl::canonical_http_url("/tmp/local.mp4"), None);
+    }
+
+    /// expect: "A non-canonical HTTP spelling cannot re-enable redirects, and
+    /// a manifest served under a media extension cannot make FFmpeg fetch
+    /// its segment URIs" [P4]
+    #[test]
+    #[cfg(feature = "video")]
+    fn ffmpeg_input_rejects_noncanonical_http_and_manifest_content() {
+        use std::sync::atomic::Ordering;
+
+        // `http:/host/path` is accepted by FFmpeg as HTTP; the URL parser
+        // must still recognize the scheme so redirects stay capped.
+        let fixture = std::fs::read(playback_fixture()).expect("read playback fixture");
+        let (base, stop, handle) = spawn_redirect_fixture(fixture);
+        let noncanonical = format!("http:/{}", base.trim_start_matches("http://"));
+        let noncanonical = format!("{}/redirect", noncanonical.trim_end_matches('/'));
+        let refused = ffmpeg_impl::open_input(std::path::Path::new(&noncanonical));
+        assert!(
+            refused.is_err(),
+            "non-canonical HTTP spelling must keep redirects disabled"
+        );
+
+        // A manifest body served as `.mp4`: the demuxer whitelist, not the
+        // extension, must refuse it before FFmpeg fetches segment URIs.
+        let manifest = b"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttp://127.0.0.1:1/segment.ts\n#EXT-X-ENDLIST\n".to_vec();
+        let (base, stop_manifest, handle_manifest) = spawn_redirect_fixture(manifest);
+        let manifest_url = format!("{base}/final.mp4");
+        let refused = ffmpeg_impl::open_input(std::path::Path::new(&manifest_url));
+        stop_manifest.store(true, Ordering::Relaxed);
+        handle_manifest.join().expect("manifest fixture joins");
+        assert!(
+            refused.is_err(),
+            "HLS content under a media extension must be refused by the demuxer whitelist"
+        );
+
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("fixture thread joins");
+    }
+
+    /// expect: "The network-manifest demuxer exclusion also covers local files"
+    /// [P4]
+    ///
+    /// `VideoPlayer::open` reaches `open_input` with a local path too. The
+    /// control opens a locally generated HLS playlist through plain FFmpeg;
+    /// the production helper must refuse the same file because its `hls`
+    /// demuxer is not in the whitelist, rather than relying on the input
+    /// protocol's default restrictions.
+    #[test]
+    #[cfg(feature = "video")]
+    fn ffmpeg_input_applies_network_demuxer_whitelist_to_local_files() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let manifest_path = directory.path().join("playlist.m3u8");
+        // Blocking spawn is acceptable in a test, matching the BGRA
+        // ground-truth test below.
+        #[allow(clippy::disallowed_methods)]
+        let generated = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+            .arg(playback_fixture())
+            .args([
+                "-c",
+                "copy",
+                "-f",
+                "hls",
+                "-hls_time",
+                "10",
+                "-hls_list_size",
+                "0",
+            ])
+            .arg(&manifest_path)
+            .output()
+            .expect("ffmpeg CLI runs");
+        assert!(
+            generated.status.success(),
+            "ffmpeg HLS fixture generation failed: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+
+        ffmpeg_next::init().expect("ffmpeg init");
+        let control = ffmpeg_next::format::input(&manifest_path);
+        assert!(
+            control.is_ok(),
+            "control: plain FFmpeg should open the local HLS manifest: {:?}",
+            control.err()
+        );
+        drop(control);
+
+        let refused = ffmpeg_impl::open_input(&manifest_path);
+        assert!(
+            refused.is_err(),
+            "a local manifest must not reach FFmpeg's network-manifest demuxer"
+        );
+    }
+
     #[test]
     #[cfg(feature = "video")]
     fn ffmpeg_input_refuses_http_redirects() {

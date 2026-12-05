@@ -27,9 +27,26 @@ use std::net::ToSocketAddrs as _;
 /// File extensions that FFmpeg can stream directly over http/https.
 /// If a URL ends with one of these, no yt-dlp resolution is needed.
 const DIRECT_VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "webm", "mkv", "avi", "mov", "flv", "wmv", "m4v", "mpg", "mpeg", "ts", "m3u8", "mpd",
-    "ogv", "3gp",
+    "mp4", "webm", "mkv", "avi", "mov", "flv", "wmv", "m4v", "mpg", "mpeg", "ts", "ogv", "3gp",
 ];
+
+/// HLS/DASH manifests are containers of further URLs. FFmpeg resolves those
+/// segment URIs itself, so validating the manifest URL alone cannot keep
+/// playback inside the SSRF perimeter.
+fn is_streaming_manifest(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or(url);
+    let path = path.split('#').next().unwrap_or(path);
+    let Some(filename) = path.rsplit('/').next() else {
+        return false;
+    };
+    let Some(dot_pos) = filename.rfind('.') else {
+        return false;
+    };
+    matches!(
+        filename[dot_pos + 1..].to_ascii_lowercase().as_str(),
+        "m3u8" | "mpd"
+    )
+}
 
 /// The resolved streaming URLs for a video: the video URL plus, when the
 /// source serves split DASH streams (modern YouTube), a separate audio-only
@@ -76,6 +93,13 @@ pub enum StreamError {
     /// yt-dlp exited successfully but printed no stream URL.
     #[error("yt-dlp produced no output URL")]
     NoOutputUrl,
+    /// A direct HLS/DASH manifest was supplied. FFmpeg would fetch the
+    /// manifest's segment URIs itself, bypassing the SSRF guard that
+    /// validated only the top-level URL.
+    #[error(
+        "HLS/DASH manifests are not streamed directly because their segment URLs cannot be validated"
+    )]
+    ManifestNotStreamable,
 }
 
 /// Default maximum stream height (720p) for platform video resolution.
@@ -109,6 +133,9 @@ pub async fn resolve_stream_urls_with_height(
     max_height: u32,
 ) -> Result<StreamUrls, StreamError> {
     validate_network_url(url).await?;
+    if is_streaming_manifest(url) {
+        return Err(StreamError::ManifestNotStreamable);
+    }
     if is_direct_video_url(url) {
         return Ok(StreamUrls {
             video: url.to_string(),
@@ -119,8 +146,14 @@ pub async fn resolve_stream_urls_with_height(
 
     let resolved = resolve_with_yt_dlp(url, max_height).await?;
     validate_network_url(&resolved.video).await?;
+    if is_streaming_manifest(&resolved.video) {
+        return Err(StreamError::ManifestNotStreamable);
+    }
     if let Some(audio) = resolved.audio.as_deref() {
         validate_network_url(audio).await?;
+        if is_streaming_manifest(audio) {
+            return Err(StreamError::ManifestNotStreamable);
+        }
     }
     Ok(resolved)
 }
@@ -272,13 +305,34 @@ mod tests {
     fn detects_direct_video_urls() {
         assert!(is_direct_video_url("https://example.com/video.mp4"));
         assert!(is_direct_video_url("https://example.com/video.webm"));
-        assert!(is_direct_video_url(
+        assert!(!is_direct_video_url(
             "https://example.com/path/to/stream.m3u8"
         ));
+        assert!(!is_direct_video_url("https://example.com/manifest.mpd"));
         assert!(is_direct_video_url(
             "https://example.com/video.mp4?token=abc123"
         ));
         assert!(is_direct_video_url("https://example.com/video.mp4#t=10"));
+    }
+
+    /// expect: "A public HLS/DASH manifest cannot make FFmpeg fetch
+    /// unvalidated segment URLs" [P4]
+    #[test]
+    fn manifests_are_rejected_before_ffmpeg_can_fetch_segments() {
+        for url in [
+            "https://93.184.216.34/playlist.m3u8",
+            "https://93.184.216.34/manifest.mpd?token=abc",
+        ] {
+            let error = smol::block_on(resolve_stream_urls_with_height(
+                url,
+                DEFAULT_STREAM_MAX_HEIGHT,
+            ))
+            .expect_err("manifest must be refused");
+            assert!(
+                matches!(error, StreamError::ManifestNotStreamable),
+                "{url}: unexpected error: {error}"
+            );
+        }
     }
 
     #[test]

@@ -1478,9 +1478,9 @@ pub(crate) async fn extract_text_with_order(
 }
 
 /// Native page text aligned with the pages `render_whole_doc_pages` renders
-/// for the whole-document OCR fallback. `PartialOcr` is already
-/// target-filtered; `NeedsOcr`/`Success` carry raw pdftotext text that must
-/// be split and target-filtered here.
+/// for the whole-document OCR fallback. `PartialOcr` and `Success` have
+/// already been target-filtered by `filter_outcome_to_pages`; `NeedsOcr`
+/// has no per-page structure, so its raw pdftotext text is filtered here.
 fn native_pages_for_whole_doc(
     outcome: &ExtractOutcome,
     target: Option<&std::collections::HashSet<usize>>,
@@ -1499,8 +1499,11 @@ fn native_pages_for_whole_doc(
         ExtractOutcome::NeedsOcr { partial_text, .. } if !partial_text.is_empty() => {
             Some(select(crate::ocr::split_pdftotext_pages(partial_text)))
         }
+        // Success was already target-filtered upstream; splitting is all
+        // that is needed. Re-filtering would drop pages whose original
+        // page numbers are no longer 1..n (e.g. target {3,4}).
         ExtractOutcome::Success { text, .. } if !text.is_empty() => {
-            Some(select(crate::ocr::split_pdftotext_pages(text)))
+            Some(crate::ocr::split_pdftotext_pages(text))
         }
         _ => None,
     }
@@ -1833,6 +1836,17 @@ mod ocr_guards {
         };
         assert_eq!(
             native_pages_for_whole_doc(&partial, Some(&target)).expect("native pages"),
+            ["p3", "p4"]
+        );
+        // Success is already filtered by `filter_outcome_to_pages`; its
+        // retained pages must not be filtered a second time.
+        let success = ExtractOutcome::Success {
+            text: "p3\u{000c}p4".into(),
+            word_count: 2,
+            structure: None,
+        };
+        assert_eq!(
+            native_pages_for_whole_doc(&success, Some(&target)).expect("native pages"),
             ["p3", "p4"]
         );
     }

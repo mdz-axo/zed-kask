@@ -20,6 +20,7 @@ use serde::Serialize;
 
 mod state;
 
+use state::BackfillPage;
 pub use state::{AuthorSyncState, SyncState, state_path};
 
 use crate::admission::{Gate, PATH_SYNC};
@@ -40,15 +41,29 @@ enum AuthorSyncMode {
     /// event (minus [`SYNC_OVERLAP_SECS`]).
     Incremental,
     /// Backfill incomplete: fetch the page at or before `cursor` (or the
-    /// newest page when `cursor` is `None`).
-    Backfill { cursor: Option<u64> },
+    /// newest page when `cursor` is `None`) with `page_limit`.
+    Backfill {
+        cursor: Option<u64>,
+        page_limit: usize,
+    },
 }
 
 /// Per-author shape of the events one fetch returned.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct PageStat {
     count: usize,
     oldest: Option<u64>,
+    filter_respected: bool,
+}
+
+impl Default for PageStat {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            oldest: None,
+            filter_respected: true,
+        }
+    }
 }
 
 /// Knobs for one sync run.
@@ -270,6 +285,11 @@ pub async fn run_with_options(
     if relays.is_empty() {
         return Err(SyncError::NoRelays);
     }
+    if options.max_events_per_sync == 0 {
+        return Err(SyncError::Fetch(
+            "max_events_per_sync must be at least one".to_string(),
+        ));
+    }
 
     let mut report = SyncReport::default();
 
@@ -341,6 +361,7 @@ pub async fn run_with_options(
             .ok()
             .and_then(|events| events.first().map(|event| event.created_at.as_secs()));
         let entry = sync_state.authors.entry(author.to_hex()).or_default();
+        let page_limit = entry.next_page_limit.max(options.max_events_per_sync);
         let mode = if entry.complete {
             match newest {
                 Some(_) => {
@@ -351,13 +372,17 @@ pub async fn run_with_options(
                     // Backfill completed but the archive holds nothing (e.g.
                     // every event was deleted). Re-run a full backfill.
                     report.backfill_authors += 1;
-                    AuthorSyncMode::Backfill { cursor: None }
+                    AuthorSyncMode::Backfill {
+                        cursor: None,
+                        page_limit,
+                    }
                 }
             }
         } else {
             report.backfill_authors += 1;
             AuthorSyncMode::Backfill {
                 cursor: entry.oldest_fetched,
+                page_limit,
             }
         };
         let filter = match mode {
@@ -368,13 +393,13 @@ pub async fn run_with_options(
                     .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
                     .limit(options.max_events_per_sync)
             }
-            AuthorSyncMode::Backfill { cursor: Some(ts) } => Filter::new()
-                .author(author)
-                .until(Timestamp::from(ts))
-                .limit(options.max_events_per_sync),
-            AuthorSyncMode::Backfill { cursor: None } => Filter::new()
-                .author(author)
-                .limit(options.max_events_per_sync),
+            AuthorSyncMode::Backfill { cursor, page_limit } => {
+                let filter = Filter::new().author(author).limit(page_limit);
+                match cursor {
+                    Some(ts) => filter.until(Timestamp::from(ts)),
+                    None => filter,
+                }
+            }
         };
         modes.insert(author, mode);
         filters.push(filter);
@@ -382,7 +407,12 @@ pub async fn run_with_options(
     // Ask only the relays that connected. A fetch addressed to the whole
     // pool also waits on the ones that did not, for the full fetch limit
     // (observed live: one relay of three answered at once and the sync
-    // still took 40 seconds).
+    // still took 40 seconds). A short page only proves end-of-history when
+    // every configured relay was queried; an unreachable relay may hold
+    // older events, so the cursor must not be marked complete.
+    let all_relays_connected = added == relays.len()
+        && connected.success.len() == relays.len()
+        && connected.failed.is_empty();
     let targets: Vec<(RelayUrl, Vec<Filter>)> = connected
         .success
         .keys()
@@ -403,8 +433,21 @@ pub async fn run_with_options(
             continue;
         }
         let page = pages.entry(event.pubkey).or_default();
-        page.count += 1;
         let ts = event.created_at.as_secs();
+        if let Some(AuthorSyncMode::Backfill {
+            cursor: Some(until),
+            ..
+        }) = modes.get(&event.pubkey)
+        {
+            if ts > *until {
+                // The relay ignored the page boundary. Its newer events are
+                // still admitted below, but they are not evidence that the
+                // older history was exhausted.
+                page.filter_respected = false;
+                continue;
+            }
+        }
+        page.count += 1;
         page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
     }
     report.truncated = pages
@@ -413,12 +456,22 @@ pub async fn run_with_options(
 
     // Advance persisted backfill state for authors that paged this run.
     for (&author, mode) in &modes {
-        let AuthorSyncMode::Backfill { cursor } = *mode else {
+        let AuthorSyncMode::Backfill { cursor, page_limit } = *mode else {
             continue;
         };
         let entry = sync_state.authors.entry(author.to_hex()).or_default();
         let page = pages.get(&author).copied().unwrap_or_default();
-        entry.advance_backfill(cursor, page.count, page.oldest, options.max_events_per_sync);
+        entry.advance_backfill(
+            cursor,
+            BackfillPage {
+                count: page.count,
+                oldest: page.oldest,
+                requested_limit: page_limit,
+                filter_respected: page.filter_respected,
+            },
+            options.max_events_per_sync,
+            all_relays_connected,
+        );
     }
     for event in events {
         if gate.admit(PATH_SYNC, &event).is_err() {

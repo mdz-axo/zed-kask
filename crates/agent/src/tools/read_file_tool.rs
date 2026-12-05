@@ -213,9 +213,8 @@ fn read_spillover_slice(
     let mut result_text = if byte_mode {
         if slice.text.is_empty() {
             format!(
-                "[Requested start_byte={} is past the end of the stored slice ({} bytes) for `{}` (tool `{}`).]",
+                "[Requested start_byte={} is past the end of the stored slice for `{}` (tool `{}`).]",
                 input.start_byte.unwrap_or(0),
-                slice.raw_bytes,
                 slice.uri,
                 slice.tool_name
             )
@@ -253,7 +252,7 @@ fn read_spillover_slice(
             ));
         }
     } else {
-        if slice.has_more_bytes {
+        if slice.byte_capped {
             let next_start = slice.end_byte;
             let next_end = next_start.saturating_add(hkask_condenser::spillover::MAX_SLICE_BYTES);
             if !result_text.ends_with('\n') {

@@ -27,10 +27,10 @@ use cdk::wallet::{
 use cdk_common::database::WalletDatabase;
 use cdk_common::nut00::KnownMethod;
 use hkask_ipc_wire::wallet_wire::{
-    WalletNwcOperationWire, WalletNwcResultWire, WalletSpendRequestWire,
+    WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
 use hkask_wallet_core::{
-    Satoshis, decode_bolt11, sha256_hex, validate_bolt11_for_payment,
+    Satoshis, WalletNetwork, decode_bolt11, sha256_hex, validate_bolt11_for_payment,
     verify_preimage_matches_payment_hash,
 };
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,72 @@ fn now_unix_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// Bind an editor approval to the exact spend this engine requested.
+///
+/// The editor is the authority, but a compromised wallet child must not be
+/// able to substitute a different approval (for example the zero-value
+/// restore confirmation) for a real send. Every field the operator approved
+/// is checked against the request the engine made.
+fn ensure_approval_matches(
+    approval: &WalletSpendApprovalWire,
+    intent_id: &str,
+    amount_sats: u64,
+    max_fee_sats: u64,
+    network: WalletNetwork,
+    rail: &str,
+    destination_hash: &str,
+) -> Result<(), WalletError> {
+    let mismatch = approval.intent_id != intent_id
+        || approval.amount_sats != amount_sats
+        || approval.max_fee_sats != max_fee_sats
+        || approval.network != network.as_str()
+        || approval.rail != rail
+        || !approval
+            .destination_hash
+            .eq_ignore_ascii_case(destination_hash)
+        || approval.approval_id.trim().is_empty();
+    if mismatch {
+        return Err(WalletError::Approval(ApprovalError::InvalidResponse(
+            "editor approval does not match the requested spend".to_string(),
+        )));
+    }
+    Ok(())
+}
+
+impl WalletEngine {
+    /// Record the outcome of cancelling a prepared Cashu send.
+    ///
+    /// Cancellation releases the reserved proofs; if it fails, the row stays
+    /// `reconciling` so `wallet_reconcile` can finish the saga instead of
+    /// leaving a spendable-looking `awaiting_approval` row behind.
+    fn record_cancelled_send<E: std::fmt::Display>(
+        &self,
+        operation: &'static str,
+        intent_id: &str,
+        terminal_status: &str,
+        cancel_result: Result<(), E>,
+    ) {
+        let (status, fee_sats) = match &cancel_result {
+            Ok(()) => (terminal_status, Some(0)),
+            Err(error) => {
+                tracing::warn!(
+                    intent_id,
+                    operation,
+                    %error,
+                    "prepared send cancellation failed; leaving row reconcilable"
+                );
+                ("reconciling", None)
+            }
+        };
+        warn_ledger_err(
+            operation,
+            intent_id,
+            self.ledger
+                .update_status(intent_id, status, fee_sats, None, now_unix_secs()),
+        );
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -540,24 +606,6 @@ impl WalletEngine {
         let mut mint_reports = Vec::new();
         for allowed in &self.config.allowed_mints {
             let wallet = self.wallet_for_mint(Some(allowed)).await?;
-
-            // Snapshot incomplete sagas before recovery so a ledger row can
-            // still be matched by quote id if it was written before the
-            // saga id was persisted.
-            let incomplete_before = wallet
-                .localstore
-                .get_incomplete_sagas()
-                .await
-                .map_err(|e| WalletError::Cashu(format!("incomplete saga query failed: {e}")))?;
-            let mut saga_by_quote: HashMap<String, uuid::Uuid> = HashMap::new();
-            for saga in &incomplete_before {
-                if saga.mint_url == wallet.mint_url
-                    && saga.unit == wallet.unit
-                    && let Some(quote_id) = saga.quote_id.as_deref()
-                {
-                    saga_by_quote.insert(quote_id.to_string(), saga.id);
-                }
-            }
 
             // 1. Recover incomplete send/melt/swap sagas and reconcile their
             // wallet_ledger rows (the mapping lives in `recovery`).
@@ -1022,9 +1070,37 @@ impl WalletEngine {
                     bolt11: Some(bolt11.trim().to_string()),
                     created_at: now,
                     is_restore: false,
+                    is_ecash_send: false,
                 };
                 let approval = match self.approval.request_spend_approval(approval_req).await {
-                    Ok(appr) => appr,
+                    Ok(appr) => {
+                        if let Err(error) = ensure_approval_matches(
+                            &appr,
+                            &intent_id,
+                            amount_sats.as_u64(),
+                            max_fee_sats,
+                            self.config.network,
+                            "cashu",
+                            &sha256_hex(bolt11.trim().as_bytes()),
+                        ) {
+                            // The quote may have been paid outside this engine;
+                            // keep it reconcilable rather than releasing the
+                            // payment hash and inviting a second attempt.
+                            warn_ledger_err(
+                                "pay_cashu_approval_mismatch",
+                                &intent_id,
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    None,
+                                    None,
+                                    now_unix_secs(),
+                                ),
+                            );
+                            return Err(error);
+                        }
+                        appr
+                    }
                     Err(err) => {
                         warn_ledger_err(
                             "pay_cashu_declined",
@@ -1182,10 +1258,36 @@ impl WalletEngine {
                     bolt11: Some(bolt11.trim().to_string()),
                     created_at: now,
                     is_restore: false,
+                    is_ecash_send: false,
                 };
 
                 match self.approval.request_spend_approval(approval_req).await {
                     Ok(appr) => {
+                        if let Err(error) = ensure_approval_matches(
+                            &appr,
+                            &intent_id,
+                            amount_sats.as_u64(),
+                            max_fee_sats,
+                            self.config.network,
+                            "nwc",
+                            &sha256_hex(bolt11.trim().as_bytes()),
+                        ) {
+                            // NWC approval may already have executed the
+                            // payment. Do not mark it declined: reconciliation
+                            // must resolve the outcome by payment hash.
+                            warn_ledger_err(
+                                "pay_nwc_approval_mismatch",
+                                &intent_id,
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    None,
+                                    None,
+                                    now_unix_secs(),
+                                ),
+                            );
+                            return Err(error);
+                        }
                         let Some(preimage) = appr.nwc_preimage.as_deref() else {
                             warn_ledger_err(
                                 "pay_nwc_missing_preimage",
@@ -1222,7 +1324,23 @@ impl WalletEngine {
                                     .to_string(),
                             )));
                         }
-                        let fee_paid = appr.nwc_fee_paid_sats.unwrap_or(0);
+                        let Some(fee_paid) = appr.nwc_fee_paid_sats else {
+                            warn_ledger_err(
+                                "pay_nwc_missing_fee",
+                                &intent_id,
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    None,
+                                    Some(&appr.approval_id),
+                                    now_unix_secs(),
+                                ),
+                            );
+                            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
+                                "editor NWC approval omitted the settled fee; marked reconciling"
+                                    .to_string(),
+                            )));
+                        };
                         // Trust-boundary check: the editor is the approval
                         // authority, but a settled fee above the approved cap
                         // is never a normal settlement. Keep the row
@@ -1436,11 +1554,21 @@ impl WalletEngine {
             approval_id: None,
             created_at: now,
             updated_at: now,
-            saga_id: None,
+            // Persist the CDK send-saga id so reconcile can map recovery's
+            // Completed/Failed transaction state back to this row.
+            saga_id: Some(prepared.operation_id().to_string()),
             quote_id: None,
             preimage: None,
         };
-        self.ledger.insert(&ledger_row)?;
+        if let Err(error) = self.ledger.insert(&ledger_row) {
+            let _ = prepared.cancel().await;
+            return Err(match error {
+                LedgerError::Duplicate(k) => WalletError::Duplicate(format!(
+                    "duplicate send idempotency_key or active payment_hash ({k}); inspect wallet_transactions or run wallet_reconcile"
+                )),
+                other => WalletError::Ledger(other),
+            });
+        }
 
         let dest_hash = sha256_hex(
             format!(
@@ -1458,34 +1586,58 @@ impl WalletEngine {
             max_fee_sats: fee_sats,
             mint_url: Some(resolved_mint.clone()),
             destination_summary: target_summary,
-            destination_hash: dest_hash,
+            destination_hash: dest_hash.clone(),
             bolt11: None,
             created_at: now,
             is_restore: false,
+            is_ecash_send: true,
         };
 
         let approval = match self.approval.request_spend_approval(approval_req).await {
-            Ok(appr) => appr,
+            Ok(appr) => {
+                if let Err(error) = ensure_approval_matches(
+                    &appr,
+                    &intent_id,
+                    amount_sats,
+                    fee_sats,
+                    self.config.network,
+                    "cashu",
+                    &dest_hash,
+                ) {
+                    let cancel_result = prepared.cancel().await;
+                    self.record_cancelled_send(
+                        "send_ecash_approval_mismatch",
+                        &intent_id,
+                        "compensated",
+                        cancel_result,
+                    );
+                    return Err(error);
+                }
+                appr
+            }
             Err(err) => {
                 // Cancel prepared send to release reserved proofs immediately!
-                let _ = prepared.cancel().await;
-                warn_ledger_err(
+                let cancel_result = prepared.cancel().await;
+                self.record_cancelled_send(
                     "send_ecash_declined",
                     &intent_id,
-                    self.ledger
-                        .update_status(&intent_id, "declined", None, None, now_unix_secs()),
+                    "declined",
+                    cancel_result,
                 );
                 return Err(WalletError::Approval(err));
             }
         };
 
-        self.ledger.update_status(
+        if let Err(error) = self.ledger.update_status(
             &intent_id,
             "pending",
             None,
             Some(&approval.approval_id),
             now_unix_secs(),
-        )?;
+        ) {
+            let _ = prepared.cancel().await;
+            return Err(WalletError::Ledger(error));
+        }
 
         let send_memo = memo.map(|m| SendMemo::for_token(&m));
         match prepared.confirm(send_memo).await {
@@ -1614,8 +1766,23 @@ impl WalletEngine {
             bolt11: None,
             created_at: now,
             is_restore: true,
+            is_ecash_send: false,
         };
         let approval = self.approval.request_spend_approval(req).await?;
+        ensure_approval_matches(
+            &approval,
+            &intent_id,
+            0,
+            0,
+            self.config.network,
+            "cashu",
+            &sha256_hex(targets.join(",").as_bytes()),
+        )?;
+        if approval.mac_hex != "00".repeat(32) {
+            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
+                "seed restore confirmation carries a spend receipt MAC".to_string(),
+            )));
+        }
 
         let mut restored_mints = Vec::new();
         let mut total_unspent = Satoshis::ZERO;

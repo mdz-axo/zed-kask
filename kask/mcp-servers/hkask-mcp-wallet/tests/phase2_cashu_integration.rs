@@ -222,6 +222,7 @@ impl ConnectorFactory for DirectConnectorFactory {
 /// System-boundary test approval port recording every spend request.
 struct TestApprovalPort {
     approve: AtomicBool,
+    tamper_amount: AtomicBool,
     seen: Mutex<Vec<WalletSpendRequestWire>>,
 }
 
@@ -229,12 +230,17 @@ impl TestApprovalPort {
     fn new(approve: bool) -> Self {
         Self {
             approve: AtomicBool::new(approve),
+            tamper_amount: AtomicBool::new(false),
             seen: Mutex::new(Vec::new()),
         }
     }
 
     fn set_approve(&self, approve: bool) {
         self.approve.store(approve, Ordering::SeqCst);
+    }
+
+    fn set_tamper_amount(&self, tamper: bool) {
+        self.tamper_amount.store(tamper, Ordering::SeqCst);
     }
 }
 
@@ -259,7 +265,11 @@ impl ApprovalPort for TestApprovalPort {
         Ok(WalletSpendApprovalWire {
             approval_id: format!("appr-{}", uuid::Uuid::new_v4()),
             intent_id: request.intent_id,
-            amount_sats: request.amount_sats,
+            amount_sats: if self.tamper_amount.load(Ordering::SeqCst) {
+                request.amount_sats.saturating_add(1)
+            } else {
+                request.amount_sats
+            },
             max_fee_sats: request.max_fee_sats,
             destination_hash: request.destination_hash,
             network: request.network,
@@ -399,8 +409,35 @@ async fn mint_send_receive_p2pk_melt_and_idempotent_retry() {
     assert_eq!(bal_after_decline.total_confirmed_sats, 1_000);
     assert_eq!(bal_after_decline.total_reserved_sats, 0);
 
-    // 3. Approved bearer send + decode + receive by recipient
+    // 2b. An approval for a different amount must cancel the prepared send
+    // and leave a terminal ledger row, not a reserved `awaiting_approval` saga.
     sender_approval.set_approve(true);
+    sender_approval.set_tamper_amount(true);
+    let mismatch = sender
+        .send_ecash("send-mismatch-1", 200, None, None, None)
+        .await
+        .expect_err("mismatched approval must fail");
+    assert!(
+        matches!(
+            mismatch,
+            WalletError::Approval(ApprovalError::InvalidResponse(_))
+        ),
+        "{mismatch:?}"
+    );
+    sender_approval.set_tamper_amount(false);
+    let after_mismatch = sender.balance().await.expect("bal");
+    assert_eq!(after_mismatch.total_confirmed_sats, 1_000);
+    assert_eq!(after_mismatch.total_reserved_sats, 0);
+    let rows = sender
+        .transactions(Some("cashu"), None, None, Some(50), Some(0))
+        .expect("transactions");
+    let mismatch_row = rows
+        .iter()
+        .find(|row| row.idempotency_key == "send-mismatch-1")
+        .expect("mismatch ledger row");
+    assert_eq!(mismatch_row.status, "compensated", "{mismatch_row:?}");
+
+    // 3. Approved bearer send + decode + receive by recipient
     let sent = sender
         .send_ecash("send-ok-1", 200, None, None, Some("coffee".into()))
         .await
@@ -1002,6 +1039,93 @@ async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() 
     ledger
         .insert(&retry)
         .expect("compensation must release the active payment_hash");
+}
+
+/// A send row carries its CDK saga id (not a melt quote). Recovery
+/// compensates a ProofsReserved send, and reconcile must map that saga's
+/// Failed transaction back to the ledger row instead of leaving it
+/// `reconciling` forever.
+#[tokio::test]
+async fn reconcile_compensates_send_row_from_its_saga_transaction() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (engine, ledger, wallet) = open_reconcile_fixture(dir.path()).await;
+    let mint_url = test_mint_url();
+    let saga_id = uuid::Uuid::new_v4();
+
+    wallet
+        .localstore
+        .add_saga(cdk_common::wallet::WalletSaga::new(
+            saga_id,
+            cdk_common::wallet::WalletSagaState::Send(
+                cdk_common::wallet::SendSagaState::ProofsReserved,
+            ),
+            Amount::from(100),
+            mint_url.clone(),
+            CurrencyUnit::Sat,
+            cdk_common::wallet::OperationData::Send(cdk_common::wallet::SendOperationData {
+                amount: Amount::from(100),
+                memo: None,
+                counter_start: None,
+                counter_end: None,
+                token: None,
+                proofs: None,
+            }),
+        ))
+        .await
+        .expect("add send saga");
+    wallet
+        .localstore
+        .add_transaction(cdk_common::wallet::Transaction {
+            mint_url,
+            direction: cdk_common::wallet::TransactionDirection::Outgoing,
+            amount: Amount::from(100),
+            fee: Amount::from(1),
+            unit: CurrencyUnit::Sat,
+            ys: Vec::new(),
+            timestamp: 1,
+            memo: None,
+            metadata: HashMap::new(),
+            quote_id: None,
+            payment_request: None,
+            payment_proof: None,
+            payment_method: None,
+            saga_id: Some(saga_id),
+            status: cdk_common::wallet::TransactionStatus::Pending,
+        })
+        .await
+        .expect("add send transaction");
+
+    let row = LedgerRow {
+        id: "ledger-send-reconcile".to_string(),
+        idempotency_key: "idem-send-reconcile".to_string(),
+        direction: "outbound".to_string(),
+        rail: "cashu".to_string(),
+        network: "regtest".to_string(),
+        mint_url: Some(TEST_MINT_URL.to_string()),
+        payment_hash: None,
+        amount_sats: 100,
+        fee_sats: 1,
+        status: "reconciling".to_string(),
+        target_summary: "send reconcile compensation".to_string(),
+        nostr_event_id: None,
+        approval_id: None,
+        created_at: 1,
+        updated_at: 1,
+        saga_id: Some(saga_id.to_string()),
+        quote_id: None,
+        preimage: None,
+    };
+    ledger.insert(&row).expect("insert send row");
+
+    engine.reconcile().await.expect("reconcile");
+
+    let recovered = ledger
+        .get_by_idempotency_key("idem-send-reconcile")
+        .expect("read row")
+        .expect("row exists");
+    assert_eq!(recovered.status, "compensated");
+    assert_eq!(recovered.fee_sats, 0);
+    assert!(recovered.preimage.is_none());
 }
 
 /// A `pending` row with no saga reference may be an in-flight payment

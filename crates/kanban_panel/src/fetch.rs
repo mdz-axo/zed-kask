@@ -216,7 +216,6 @@ impl KanbanPanel {
                 // fall through to "Failed to parse task list response: {…}".
                 if let Some(err) = parse_tool_error(&output) {
                     this.update(cx, |this, cx| {
-                        this.fetching = false;
                         // A response for a board that is no longer selected
                         // must not clear or overwrite the current selection.
                         if !task_response_is_current(
@@ -227,6 +226,7 @@ impl KanbanPanel {
                         ) {
                             return;
                         }
+                        this.fetching = false;
                         // If the board was deleted externally, the task
                         // fetch returns NotFound. Clear the selection so
                         // the stale widget is dropped and the board list
@@ -250,7 +250,6 @@ impl KanbanPanel {
                 let parsed = parse_tool_response(&output)
                     .and_then(|content| serde_json::from_value::<TaskListResponse>(content).ok());
                 this.update(cx, |this, cx| {
-                    this.fetching = false;
                     // Drop a response captured under a previous selection
                     // (or a previous incarnation of the same board id).
                     if !task_response_is_current(
@@ -261,6 +260,7 @@ impl KanbanPanel {
                     ) {
                         return;
                     }
+                    this.fetching = false;
                     match parsed {
                         Some(response) => {
                             this.unreadable_tasks = response.undecodable_tasks.len();
@@ -279,7 +279,6 @@ impl KanbanPanel {
             }
             Err(error) => {
                 this.update(cx, |this, cx| {
-                    this.fetching = false;
                     if !task_response_is_current(
                         &board_id,
                         generation,
@@ -288,6 +287,7 @@ impl KanbanPanel {
                     ) {
                         return;
                     }
+                    this.fetching = false;
                     // The refresh loop retries on its own cadence, so a transport
                     // loss reads as reconnecting rather than as a failed board.
                     this.error = Some(if error.is_retryable() {

@@ -57,6 +57,11 @@ pub struct WalletSpendRequestWire {
     /// Optional BOLT11 invoice string (for Lightning/NWC or Cashu melt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bolt11: Option<String>,
+    /// When `true`, this is a direct Cashu ecash send (no BOLT11 invoice).
+    /// The editor must not require invoice binding for this operation, and
+    /// the engine must reject a restore approval in its place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_ecash_send: bool,
     /// Creation timestamp (Unix seconds).
     pub created_at: u64,
     /// When `true`, marks a non-spending NUT-09/NUT-13 seed restore confirmation
@@ -225,6 +230,7 @@ mod tests {
             bolt11: None,
             created_at: 1_700_000_000,
             is_restore: false,
+            is_ecash_send: false,
         };
         let json = serde_json::to_string(&req).expect("serialize req");
         let back: WalletSpendRequestWire = serde_json::from_str(&json).expect("deserialize req");

@@ -751,6 +751,9 @@ impl KanbanPanel {
         self.comments_fetched.clear();
         self.task_comments.clear();
         self.last_detail_open = None;
+        // A response from the cleared selection must not leave the panel
+        // stuck in its loading state.
+        self.fetching = false;
         // The Steer conversation bakes the selected board into its system
         // prompt; leaving it alive would steer against a board that is no
         // longer selected.

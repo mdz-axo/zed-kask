@@ -29,7 +29,8 @@ use hkask_ipc_wire::wallet_wire::{
 use hkask_wallet_core::{
     LightningError, LightningRail, Millisatoshis, PaymentRail, PolicyRefusal, RollingSpendLedger,
     Satoshis, SpendIntent, WalletNetwork, decode_bolt11, generate_session_hmac_key,
-    mint_approval_receipt, policy::APPROVAL_RECEIPT_TTL_SECS,
+    mint_approval_receipt, policy::APPROVAL_RECEIPT_TTL_SECS, sha256_hex,
+    validate_bolt11_for_payment,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -129,9 +130,14 @@ pub(crate) struct WalletApprovalRequest {
 }
 
 fn refusal(code: &str, message: impl Into<String>) -> InferenceErrorPayload {
+    let message = message.into();
     InferenceErrorPayload {
         code: code.into(),
-        message: message.into(),
+        // `InferenceError` has no variant for wallet-specific codes, so the
+        // IPC conversion collapses them to `Generation`. Carry the code in
+        // the message too, so the wallet child can still distinguish an
+        // explicit pre-payment refusal from an uncertain post-payment state.
+        message: format!("[{code}] {message}"),
         status: None,
     }
 }
@@ -237,6 +243,12 @@ pub(crate) fn admit_spend(
     let network = WalletNetwork::from_str(&wire.network)
         .map_err(|e| refusal("InvalidArgument", e.to_string()))?;
 
+    if wire.is_restore && wire.is_ecash_send {
+        return Err(refusal(
+            "InvalidArgument",
+            "a request cannot be both a seed restore and an ecash send",
+        ));
+    }
     if wire.is_restore {
         if wire.amount_sats != 0 || wire.max_fee_sats != 0 {
             return Err(refusal(
@@ -282,17 +294,104 @@ pub(crate) fn admit_spend(
         }));
     }
 
+    if wire.is_ecash_send {
+        // A direct Cashu ecash send has no BOLT11 to bind. The engine still
+        // has to prove the approval matches its own request (amount, fee,
+        // destination, rail, network, intent id) before executing it.
+        if rail != PaymentRail::Cashu {
+            return Err(refusal(
+                "InvalidArgument",
+                "ecash send is only valid for the cashu rail",
+            ));
+        }
+        let mint_url = wire
+            .mint_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|mint_url| !mint_url.is_empty())
+            .ok_or_else(|| refusal("InvalidArgument", "ecash send requires mint_url"))?
+            .to_string();
+        if wire.intent_id.trim().is_empty()
+            || wire.idempotency_key.trim().is_empty()
+            || wire.destination_summary.trim().is_empty()
+            || wire.destination_hash.len() != 64
+            || !wire.destination_hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(refusal(
+                "InvalidArgument",
+                "ecash send has missing or malformed metadata",
+            ));
+        }
+        let intent = SpendIntent {
+            intent_id: wire.intent_id.clone(),
+            idempotency_key: wire.idempotency_key.clone(),
+            rail,
+            network,
+            amount: Satoshis::new(wire.amount_sats),
+            max_fee: Satoshis::new(wire.max_fee_sats),
+            mint_url: Some(mint_url),
+            destination_summary: wire.destination_summary.clone(),
+            destination_hash: wire.destination_hash.clone(),
+            bolt11: None,
+            created_at: wire.created_at,
+        };
+        intent.validate().map_err(policy_refusal_to_ipc)?;
+        return Ok(WalletApprovalOperation::SpendApprove(intent));
+    }
+
+    // Bind the approval to the invoice, not to caller-supplied metadata. The
+    // wallet child is not trusted to state the amount or destination: a
+    // compromised child could show the operator 1 sat while the editor paid
+    // a 1,000,000-sat BOLT11. The editor decodes the exact invoice it will
+    // pay and requires amount and destination hash to match.
+    let bolt11 = wire
+        .bolt11
+        .as_deref()
+        .map(str::trim)
+        .filter(|bolt11| !bolt11.is_empty())
+        .ok_or_else(|| {
+            refusal(
+                "InvalidArgument",
+                "wallet spend requires the BOLT11 invoice being paid",
+            )
+        })?;
+    let decoded =
+        decode_bolt11(bolt11).map_err(|error| refusal("InvalidArgument", error.to_string()))?;
+    let invoice_amount =
+        validate_bolt11_for_payment(&decoded, network, None, None, current_unix_secs())
+            .map_err(|error| refusal("InvalidArgument", error.to_string()))?;
+    if invoice_amount.as_u64() != wire.amount_sats {
+        return Err(refusal(
+            "InvalidArgument",
+            format!(
+                "amount_sats {} does not match the BOLT11 invoice amount {}",
+                wire.amount_sats, invoice_amount
+            ),
+        ));
+    }
+    let invoice_destination_hash = sha256_hex(bolt11.as_bytes());
+    if !invoice_destination_hash.eq_ignore_ascii_case(&wire.destination_hash) {
+        return Err(refusal(
+            "InvalidArgument",
+            "destination_hash does not match the BOLT11 invoice being paid",
+        ));
+    }
+    let destination_summary = decoded
+        .description
+        .clone()
+        .unwrap_or_else(|| format!("BOLT11 {}", &decoded.payment_hash[..16]));
+
     let intent = SpendIntent {
         intent_id: wire.intent_id.clone(),
         idempotency_key: wire.idempotency_key.clone(),
         rail,
         network,
-        amount: Satoshis::new(wire.amount_sats),
+        amount: invoice_amount,
         max_fee: Satoshis::new(wire.max_fee_sats),
         mint_url: wire.mint_url.clone(),
-        destination_summary: wire.destination_summary.clone(),
-        destination_hash: wire.destination_hash.clone(),
-        bolt11: wire.bolt11.clone(),
+        destination_summary,
+        destination_hash: invoice_destination_hash,
+        bolt11: Some(bolt11.to_string()),
         created_at: wire.created_at,
     };
     intent.validate().map_err(policy_refusal_to_ipc)?;
@@ -898,7 +997,36 @@ mod tests {
         revoke_delegation_grant,
     };
 
+    fn test_bolt11(network: &str, amount_sats: u64) -> String {
+        use bitcoin::hashes::{Hash as _, sha256};
+        use bitcoin::secp256k1::{Secp256k1, SecretKey};
+        use lightning_invoice::{Currency, InvoiceBuilder, PaymentSecret};
+
+        let currency = match network {
+            "mainnet" => Currency::Bitcoin,
+            "signet" => Currency::Signet,
+            _ => Currency::Regtest,
+        };
+        let payment_hash = sha256::Hash::hash(&[0x42; 32]);
+        let secret_key = SecretKey::from_slice(&[0x11; 32]).expect("test secret key");
+        InvoiceBuilder::new(currency)
+            .description("kask approval binding test".to_string())
+            .payment_hash(payment_hash)
+            .payment_secret(PaymentSecret([0x33; 32]))
+            .amount_milli_satoshis(amount_sats.saturating_mul(1000))
+            .timestamp(std::time::SystemTime::now())
+            .min_final_cltv_expiry_delta(144)
+            .build_signed(|hash| Secp256k1::new().sign_ecdsa_recoverable(hash, &secret_key))
+            .expect("build test BOLT11")
+            .to_string()
+    }
+
     fn sample_wire(network: &str, amount_sats: u64, max_fee_sats: u64) -> WalletSpendRequestWire {
+        let bolt11 = (amount_sats > 0).then(|| test_bolt11(network, amount_sats));
+        let destination_hash = bolt11
+            .as_deref()
+            .map(|bolt11| sha256_hex(bolt11.as_bytes()))
+            .unwrap_or_else(|| "ab".repeat(32));
         WalletSpendRequestWire {
             intent_id: format!("intent-{}", uuid::Uuid::new_v4()),
             idempotency_key: format!("idem-{}", uuid::Uuid::new_v4()),
@@ -908,10 +1036,11 @@ mod tests {
             max_fee_sats,
             mint_url: Some("http://127.0.0.1:3338".into()),
             destination_summary: "lnbcrt10u...".into(),
-            destination_hash: "ab".repeat(32),
-            bolt11: None,
+            destination_hash,
+            bolt11,
             created_at: 1_700_000_000,
             is_restore: false,
+            is_ecash_send: false,
         }
     }
 
@@ -971,6 +1100,79 @@ mod tests {
         zero_wire.amount_sats = 0;
         assert_eq!(
             admit_spend(Some(&wallet), Some(&zero_wire))
+                .unwrap_err()
+                .code,
+            "InvalidArgument"
+        );
+
+        revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn admit_spend_rejects_amount_or_destination_not_bound_to_bolt11() {
+        let server = format!("test-wallet-binding-{}", uuid::Uuid::new_v4());
+        let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("delegation grant token");
+
+        let mut wrong_amount = sample_wire("regtest", 500, 10);
+        wrong_amount.amount_sats = 1;
+        assert_eq!(
+            admit_spend(Some(&token), Some(&wrong_amount))
+                .unwrap_err()
+                .code,
+            "InvalidArgument"
+        );
+
+        let mut wrong_destination = sample_wire("regtest", 500, 10);
+        wrong_destination.destination_hash = "cd".repeat(32);
+        assert_eq!(
+            admit_spend(Some(&token), Some(&wrong_destination))
+                .unwrap_err()
+                .code,
+            "InvalidArgument"
+        );
+
+        let wire = sample_wire("regtest", 500, 10);
+        let operation = admit_spend(Some(&token), Some(&wire)).expect("bound invoice is admitted");
+        let WalletApprovalOperation::SpendApprove(intent) = operation else {
+            panic!("expected spend approval");
+        };
+        assert_eq!(intent.amount, Satoshis::new(500));
+        assert_eq!(intent.destination_summary, "kask approval binding test");
+
+        revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn ecash_send_and_restore_are_not_interchangeable() {
+        let server = format!("test-wallet-kind-{}", uuid::Uuid::new_v4());
+        let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("delegation grant token");
+
+        let mut ecash = sample_wire("regtest", 500, 2);
+        ecash.is_ecash_send = true;
+        ecash.bolt11 = None;
+        ecash.destination_hash = "cd".repeat(32);
+        let operation = admit_spend(Some(&token), Some(&ecash)).expect("ecash send is admitted");
+        let WalletApprovalOperation::SpendApprove(intent) = operation else {
+            panic!("expected spend approval");
+        };
+        assert_eq!(intent.amount, Satoshis::new(500));
+        assert!(intent.bolt11.is_none());
+
+        let mut both = sample_wire("regtest", 0, 0);
+        both.is_restore = true;
+        both.is_ecash_send = true;
+        assert_eq!(
+            admit_spend(Some(&token), Some(&both)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        let mut ecash_nwc = sample_wire("regtest", 500, 2);
+        ecash_nwc.is_ecash_send = true;
+        ecash_nwc.rail = "nwc".into();
+        assert_eq!(
+            admit_spend(Some(&token), Some(&ecash_nwc))
                 .unwrap_err()
                 .code,
             "InvalidArgument"
