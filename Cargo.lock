@@ -8205,7 +8205,6 @@ dependencies = [
  "hkask-memory",
  "hkask-storage",
  "hkask-types",
- "libc",
  "rmcp",
  "serde",
  "serde_json",
@@ -8260,8 +8259,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "won-interop-a",
  "uuid",
+ "won-interop-a",
  "zeroize",
 ]
 
@@ -22343,7 +22342,6 @@ dependencies = [
  "jsonschema",
  "nostr",
  "proptest",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -22362,7 +22360,6 @@ dependencies = [
  "jsonschema",
  "nostr",
  "proptest",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

@@ -1392,6 +1392,136 @@ impl HMemStore {
         Ok(rows)
     }
 
+    /// Build the shared age/prefix/recall predicate for prune scans. The
+    /// caller supplies parameter values in the same order the placeholders
+    /// are emitted, so the prunable page and the spared count cannot drift
+    /// into different scopes.
+    fn age_scope_predicates(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: Option<&[&str]>,
+        recalled: Option<(&chrono::DateTime<chrono::Utc>, bool)>,
+    ) -> (String, Vec<DbValue>) {
+        let mut clauses = vec!["valid_from < ?".to_string()];
+        let mut params = vec![DbValue::Text(cutoff.to_rfc3339())];
+        if let Some(prefixes) = prefixes {
+            let mut prefix_predicates = Vec::with_capacity(prefixes.len());
+            for prefix in prefixes {
+                let (predicate, bounds) = Self::prefix_predicate(prefix);
+                prefix_predicates.push(format!("({predicate})"));
+                params.extend(bounds.into_iter().map(DbValue::Text));
+            }
+            clauses.push(format!("({})", prefix_predicates.join(" OR ")));
+        }
+        if let Some((recalled_cutoff, include_spared)) = recalled {
+            clauses.push(
+                if include_spared {
+                    "recalled_at <= ?"
+                } else {
+                    "recalled_at > ?"
+                }
+                .to_string(),
+            );
+            params.push(DbValue::Text(recalled_cutoff.to_rfc3339()));
+        }
+        (clauses.join(" AND "), params)
+    }
+
+    /// Query the prunable page of an age scan. The `recalled_at <=`
+    /// spare-cutoff predicate is applied in SQL before `LIMIT`, so a large
+    /// recently-recalled population cannot starve older prunable rows.
+    #[must_use = "result must be used"]
+    pub fn query_prunable_older_than(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        self.query_prunable_scoped(cutoff, None, spare_cutoff, limit)
+    }
+
+    /// Prefix-scoped variant of [`Self::query_prunable_older_than`].
+    #[must_use = "result must be used"]
+    pub fn query_prunable_older_than_in_prefixes(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: &[&str],
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        if prefixes.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.query_prunable_scoped(cutoff, Some(prefixes), spare_cutoff, limit)
+    }
+
+    fn query_prunable_scoped(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: Option<&[&str]>,
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        let (predicate, mut params) =
+            self.age_scope_predicates(cutoff, prefixes, Some((spare_cutoff, true)));
+        params.push(DbValue::Integer(limit as i64));
+        let rows = self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE {predicate} \
+                 ORDER BY valid_from ASC LIMIT ?"
+            ),
+            &params,
+        )?;
+        self.warn_on_cap(
+            "query_prunable_older_than",
+            "age/prefix/spare",
+            rows.len(),
+            limit,
+        );
+        Ok(rows)
+    }
+
+    /// Count the rows the prunable query excludes because their recall is
+    /// inside the grace window. Keeps `PruneOutcome`'s candidate/spared
+    /// accounting intact while the page itself contains only prunable rows.
+    #[must_use = "result must be used"]
+    pub fn count_spared_older_than(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+    ) -> Result<usize, HMemError> {
+        self.count_spared_scoped(cutoff, None, spare_cutoff)
+    }
+
+    /// Prefix-scoped variant of [`Self::count_spared_older_than`].
+    #[must_use = "result must be used"]
+    pub fn count_spared_older_than_in_prefixes(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: &[&str],
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+    ) -> Result<usize, HMemError> {
+        if prefixes.is_empty() {
+            return Ok(0);
+        }
+        self.count_spared_scoped(cutoff, Some(prefixes), spare_cutoff)
+    }
+
+    fn count_spared_scoped(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: Option<&[&str]>,
+        spare_cutoff: &chrono::DateTime<chrono::Utc>,
+    ) -> Result<usize, HMemError> {
+        let (predicate, params) =
+            self.age_scope_predicates(cutoff, prefixes, Some((spare_cutoff, false)));
+        self.count_rows(
+            &format!("SELECT COUNT(*) FROM hmems WHERE {predicate}"),
+            &params,
+        )
+    }
+
     /// Query all h_mems, without decay or dedup. Used by the dedup
     /// tool to scan the full memory set for near-duplicate values.
     ///
@@ -1639,6 +1769,62 @@ mod tests {
     /// characters. The pre-fix split (listing LIKE, deletion literal) made
     /// the purge preview over-report what a delete removes — an entity key
     /// like `skill_use_issue:` wildcard-matched `skillXuseXissue:` rows.
+    /// The spare predicate must be in SQL before the page limit: a
+    /// recently-recalled row that sorts first must not hide an older
+    /// prunable row behind the cap.
+    #[test]
+    fn prunable_queries_filter_spared_rows_before_the_limit() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let now = chrono::Utc::now();
+        let old = now - chrono::Duration::days(100);
+        let owner = WebID::new();
+
+        let mut spared = HMem::new("curator:thread:spared", "note", serde_json::json!(1), owner);
+        spared.observed_at = old - chrono::Duration::days(1);
+        spared.recalled_at = now;
+        let mut prunable = HMem::new(
+            "curator:thread:prunable",
+            "note",
+            serde_json::json!(2),
+            owner,
+        );
+        prunable.observed_at = old;
+        prunable.recalled_at = old;
+        store.insert(&spared)?;
+        store.insert(&prunable)?;
+
+        let cutoff = now - chrono::Duration::days(50);
+        let spare_cutoff = now - chrono::Duration::days(30);
+        let unfiltered = store.query_older_than(&cutoff, 1)?;
+        assert_eq!(
+            unfiltered[0].id, spared.id,
+            "the fixture must reproduce the starvation ordering"
+        );
+
+        let page = store.query_prunable_older_than(&cutoff, &spare_cutoff, 1)?;
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].id, prunable.id);
+        assert_eq!(store.count_spared_older_than(&cutoff, &spare_cutoff)?, 1);
+
+        let prefix_page = store.query_prunable_older_than_in_prefixes(
+            &cutoff,
+            &["curator:thread:"],
+            &spare_cutoff,
+            1,
+        )?;
+        assert_eq!(prefix_page.len(), 1);
+        assert_eq!(prefix_page[0].id, prunable.id);
+        assert_eq!(
+            store.count_spared_older_than_in_prefixes(
+                &cutoff,
+                &["curator:thread:"],
+                &spare_cutoff
+            )?,
+            1
+        );
+        Ok(())
+    }
+
     #[test]
     fn entity_prefix_reads_are_literal_not_like_wildcards() -> anyhow::Result<()> {
         let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;

@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::Result;
 use editor::Editor;
@@ -676,14 +676,10 @@ pub struct KanbanPanel {
     /// to detect when the operator opens a new card detail so the panel can
     /// fetch comments for that task on demand.
     last_detail_open: Option<String>,
-    /// Tasks for which comments have already been fetched. Avoids re-fetching
-    /// comments on every refresh for tasks whose detail panel was previously
-    /// opened.
-    comments_fetched: HashSet<String>,
-    /// Panel-level comment cache keyed by task id. `build_or_update_widget`
-    /// rebuilds every `TaskBody` on refresh, so comments must be re-merged
-    /// from here or they vanish while `comments_fetched` suppresses the
-    /// refetch.
+    /// Panel-level comment cache keyed by task id. Key presence also records
+    /// that the task's comments were fetched (an empty list is still a
+    /// successful fetch), so `build_or_update_widget` can re-merge them after
+    /// a refresh without a second fetch-state set.
     task_comments: HashMap<String, Vec<CommentBody>>,
     /// The active inline action form (create task, edit task, spawn task,
     /// create board, delete confirmation). `None` when no action form is open.
@@ -756,7 +752,6 @@ impl KanbanPanel {
                 unreadable_tasks: 0,
                 refresh_task: None,
                 last_detail_open: None,
-                comments_fetched: HashSet::new(),
                 task_comments: HashMap::new(),
                 active_action: None,
                 create_task_form: None,
@@ -1093,6 +1088,31 @@ impl KanbanPanel {
 
     // ── Steer mode ─────────────────────────────────────────────────────────
 
+    /// Clear state derived from the selected board. Identity, generation, and
+    /// board metadata are handled by the caller; this is the shared reset for
+    /// both switching boards and clearing the selection.
+    pub(crate) fn reset_board_scoped_state(&mut self) {
+        self.tasks.clear();
+        self.unreadable_tasks = 0;
+        self.kanban_widget = None;
+        self.task_comments.clear();
+        self.last_detail_open = None;
+        self.fetching = false;
+        // Action forms are bound to the board/task they were opened for.
+        // Leaving them open across a board switch would apply a rename,
+        // create, edit, or spawn to the newly selected board.
+        self.active_action = None;
+        self.create_task_form = None;
+        self.edit_task_form = None;
+        self.spawn_task_form = None;
+        self.rename_board_editor = None;
+        // The Steer conversation bakes the active board id into its system
+        // prompt at construction (`ensure_steer` reads `selected_board_id`
+        // once). Drop it so the next Steer selection rebuilds against the
+        // current board.
+        self.steer.invalidate();
+    }
+
     pub(crate) fn select_board(&mut self, board_id: String, cx: &mut Context<Self>) {
         if self.selected_board_id.as_ref() == Some(&board_id) {
             return;
@@ -1104,26 +1124,7 @@ impl KanbanPanel {
         self.selection_generation.bump();
         self.board_name = name.map(SharedString::from);
         self.columns = columns;
-        self.tasks.clear();
-        self.kanban_widget = None;
-        self.comments_fetched.clear();
-        self.task_comments.clear();
-        self.last_detail_open = None;
-        // Action forms are bound to the board/task they were opened for.
-        // Leaving them open across a board switch would apply a rename,
-        // create, edit, or spawn to the newly selected board.
-        self.active_action = None;
-        self.create_task_form = None;
-        self.edit_task_form = None;
-        self.spawn_task_form = None;
-        self.rename_board_editor = None;
-        // The Steer conversation bakes the active board id into its system
-        // prompt at construction (`ensure_steer` reads
-        // `selected_board_id` once). Switching boards while Steer is open would
-        // leave the curator creating and moving tasks on the previously selected
-        // board. Drop the conversation so the next Steer selection rebuilds with
-        // the new board.
-        self.steer.invalidate();
+        self.reset_board_scoped_state();
         self.fetch_tasks(cx);
         cx.notify();
     }

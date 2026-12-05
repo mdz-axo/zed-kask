@@ -119,8 +119,6 @@ pub enum WalletError {
     Ledger(#[from] LedgerError),
     #[error("cashu protocol error: {0}")]
     Cashu(String),
-    #[error("lightning NWC rail is not wired yet (scheduled for Phase 3)")]
-    NwcNotYetImplemented,
 }
 
 fn now_unix_secs() -> u64 {
@@ -719,7 +717,7 @@ impl WalletEngine {
         })
     }
 
-    /// 6. `wallet_create_invoice` (Cashu NUT-04 mint quote; NWC deferred to Phase 3)
+    /// 6. `wallet_create_invoice` (Cashu NUT-04 mint quote or NWC make_invoice).
     pub async fn create_invoice(
         &self,
         rail: &str,

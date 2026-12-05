@@ -1612,7 +1612,7 @@ impl MediaServer {
             let assets = self
                 .gallery_store
                 .list_assets(&ga.gallery_id, offset, limit)
-                .map_err(|e| map_media_error(e.into()))?;
+                .map_err(map_gallery_store_error)?;
             let total = self
                 .gallery_store
                 .count_assets(&ga.gallery_id)

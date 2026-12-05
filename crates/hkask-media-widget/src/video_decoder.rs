@@ -1158,6 +1158,20 @@ mod ffmpeg_impl {
         NETWORK_SAFE_DEMUXERS
     }
 
+    /// Minimum libavformat known to honor `format_whitelist` and
+    /// `max_redirects`. Older libraries silently ignore those options.
+    pub(super) const MIN_LIBAVFORMAT_VERSION: u32 = (62 << 16) | (12 << 8) | 100;
+
+    pub(super) fn ensure_ffmpeg_enforces_network_guards(version: u32) -> anyhow::Result<()> {
+        if version < MIN_LIBAVFORMAT_VERSION {
+            return Err(anyhow::anyhow!(
+                "network media playback requires FFmpeg 8.1+ (libavformat 62.12+); \
+                 the linked library is too old to enforce redirect and manifest guards"
+            ));
+        }
+        Ok(())
+    }
+
     /// Open an FFmpeg input with HTTP redirects and network-manifest demuxers
     /// disabled.
     ///
@@ -1179,23 +1193,16 @@ mod ffmpeg_impl {
     /// URL path just excluded. `max_redirects` is an HTTP protocol option and
     /// is only added for network sources.
     pub(super) fn open_input(path: &Path) -> anyhow::Result<ffmpeg::format::context::Input> {
+        // Both local and network inputs need this: a local manifest can make
+        // the demuxer fetch segment URIs, so the version gate must precede the
+        // local-path branch as well.
+        ensure_ffmpeg_enforces_network_guards(ffmpeg::format::version())?;
         let mut options = ffmpeg::Dictionary::new();
         options.set("format_whitelist", demuxer_whitelist());
         let Some(canonical) = path.to_str().and_then(canonical_http_url) else {
             return ffmpeg::format::input_with_dictionary(path, options)
                 .map_err(|error| anyhow::anyhow!(error));
         };
-        // `max_redirects` and `format_whitelist` are only honored by the
-        // FFmpeg version this code was verified against. Older system
-        // libraries silently ignore the options, so fail closed instead of
-        // playing network media without the redirect/manifest guard.
-        const MIN_LIBAVFORMAT_VERSION: u32 = (62 << 16) | (12 << 8) | 100;
-        if ffmpeg::format::version() < MIN_LIBAVFORMAT_VERSION {
-            return Err(anyhow::anyhow!(
-                "network media playback requires FFmpeg 8.1+ (libavformat 62.12+); \
-                 the linked library is too old to enforce redirect and manifest guards"
-            ));
-        }
         options.set("max_redirects", "0");
         // Hand FFmpeg the canonical string, not the caller's raw spelling:
         // its URL parser disagrees with the `url` crate on backslashes and
@@ -2036,6 +2043,14 @@ mod tests {
     /// the production helper must refuse the same file because its `hls`
     /// demuxer is not in the whitelist, rather than relying on the input
     /// protocol's default restrictions.
+    #[test]
+    #[cfg(feature = "video")]
+    fn ffmpeg_network_guard_version_floor_fails_closed() {
+        let floor = ffmpeg_impl::MIN_LIBAVFORMAT_VERSION;
+        assert!(ffmpeg_impl::ensure_ffmpeg_enforces_network_guards(floor - 1).is_err());
+        assert!(ffmpeg_impl::ensure_ffmpeg_enforces_network_guards(floor).is_ok());
+    }
+
     #[test]
     #[cfg(feature = "video")]
     fn ffmpeg_input_applies_network_demuxer_whitelist_to_local_files() {

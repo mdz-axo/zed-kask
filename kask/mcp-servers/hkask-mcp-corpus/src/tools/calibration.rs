@@ -594,8 +594,8 @@ fn export_bundle_staged(
     let identity_asset = output_dir.join("run-identity.json");
     let representations_asset = output_dir.join("representations-manifest.json");
     // The output directory was contained, but a pre-existing child symlink
-    // must not redirect these writes outside it. Open each destination with
-    // the shared O_NOFOLLOW helper instead of `fs::copy`/`File::create`.
+    // or hardlink must not redirect these writes outside it. Use the shared
+    // atomic-writer helper instead of `fs::copy`/`File::create`.
     let mut identity_source =
         fs::File::open(run_dir.join("run-identity.json")).map_err(|error| {
             hkask_mcp_server::server::map_io_error(error, "Cannot read the run identity asset")
@@ -605,6 +605,7 @@ fn export_bundle_staged(
     std::io::copy(&mut identity_source, &mut identity_dest).map_err(|error| {
         hkask_mcp_server::server::map_io_error(error, "Cannot place the run identity asset")
     })?;
+    identity_dest.commit()?;
     let mut representations_source =
         fs::File::open(run_dir.join("representations").join("manifest.json")).map_err(|error| {
             hkask_mcp_server::server::map_io_error(error, "Cannot read the representations asset")
@@ -615,6 +616,7 @@ fn export_bundle_staged(
     std::io::copy(&mut representations_source, &mut representations_dest).map_err(|error| {
         hkask_mcp_server::server::map_io_error(error, "Cannot place the representations asset")
     })?;
+    representations_dest.commit()?;
     assets.push(BundleAsset {
         name: "run-identity.json".to_string(),
         sha256: sha256_file(&identity_asset)?,
@@ -752,7 +754,7 @@ fn split_into_parts(
         .map_err(|error| io(error, "Cannot open the rekeyed copy for splitting"))?;
     let mut assets: Vec<BundleAsset> = Vec::new();
     let mut part_index: usize = 0;
-    let mut part: Option<fs::File> = None;
+    let mut part: Option<hkask_mcp_server::server::ContainedWriter> = None;
     let mut hasher = Sha256::new();
     let mut written: usize = 0;
     let mut buffer = vec![0_u8; 8 * 1024 * 1024];
@@ -790,7 +792,9 @@ fn split_into_parts(
                     sha256: format!("{:x}", hasher.finalize_reset()),
                 });
                 part_index += 1;
-                part = None;
+                part.take()
+                    .ok_or_else(|| McpToolError::internal("bundle part handle missing"))?
+                    .commit()?;
                 if part_index >= BUNDLE_MAX_PARTS && !remaining.is_empty() {
                     return Err(McpToolError::failed_precondition(format!(
                         "the database exceeds the {BUNDLE_MAX_PARTS}-part shipping ceiling"
@@ -799,7 +803,8 @@ fn split_into_parts(
             }
         }
     }
-    if part.is_some() {
+    if let Some(part) = part.take() {
+        part.commit()?;
         assets.push(BundleAsset {
             name: format!("{source_id}.db.part-{part_index:03}"),
             sha256: format!("{:x}", hasher.finalize_reset()),

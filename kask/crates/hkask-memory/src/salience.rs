@@ -577,7 +577,6 @@ impl EntityTags {
 
 // ── Salience Score ────────────────────────────────────────────────────────
 
-/// Compute salience scores for all tagged passages using graph centrality.
 /// Compute passage salience scores for budget-gated h_mem storage.
 ///
 /// Salience = connectedness × (1 − redundancy):
@@ -613,6 +612,23 @@ impl EntityTags {
 /// post: returns `Vec<f32>` with one salience score per passage
 /// post: passages with zero tags get salience 0.0
 /// post: returns empty Vec for empty input
+/// Evenly sample at most `cap` indices from `values`, preserving order.
+///
+/// The stride formula is exact at the cap (no `step_by` overshoot for small
+/// over-cap sets), so callers can rely on the complexity bound rather than
+/// discovering that, say, 51 inputs produced 51 samples.
+fn sampled_indices(values: &[usize], cap: usize) -> Vec<usize> {
+    if values.len() <= cap {
+        return values.to_vec();
+    }
+    if cap == 0 {
+        return Vec::new();
+    }
+    (0..cap)
+        .map(|index| values[index * values.len() / cap])
+        .collect()
+}
+
 pub fn compute_salience_batch(all_tags: &[EntityTags]) -> Vec<f32> {
     let n = all_tags.len();
     if n == 0 {
@@ -665,12 +681,8 @@ pub fn compute_salience_batch(all_tags: &[EntityTags]) -> Vec<f32> {
             }
 
             // Evenly sample neighbors (avoids bias toward first neighbors)
-            let sample: Vec<usize> = if nb.len() > MAX_SAMPLE {
-                let step = nb.len() / MAX_SAMPLE;
-                nb.iter().step_by(step.max(1)).copied().collect()
-            } else {
-                nb.clone()
-            };
+            // while enforcing the documented cap exactly.
+            let sample = sampled_indices(nb, MAX_SAMPLE);
 
             // ── avg_neighbor_quality: mean one_hop of sampled neighbors ──
             let avg_nq: f32 = sample.iter().map(|&j| one_hop[j]).sum::<f32>() / sample.len() as f32;
@@ -726,6 +738,21 @@ pub fn keyword_overlap_score(keywords: &[String], text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// expect: "Neighbor sampling never exceeds its advertised cap" [P9]
+    #[test]
+    fn sampled_indices_enforce_the_cap_exactly() {
+        for len in [51usize, 99, 100, 120, 1_000] {
+            let values: Vec<usize> = (0..len).collect();
+            let sample = sampled_indices(&values, 50);
+            assert_eq!(sample.len(), 50, "len={len}");
+            assert!(sample.windows(2).all(|pair| pair[0] < pair[1]));
+            assert_eq!(sample, sampled_indices(&values, 50), "deterministic");
+        }
+        let small: Vec<usize> = (0..50).collect();
+        assert_eq!(sampled_indices(&small, 50), small);
+        assert!(sampled_indices(&small, 0).is_empty());
+    }
 
     /// expect: "Short passages have finite method measurements that survive storage." [P3]
     #[test]

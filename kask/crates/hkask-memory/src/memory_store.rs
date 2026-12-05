@@ -1192,13 +1192,6 @@ impl MemoryStore {
         Ok(turns)
     }
 
-    /// Delete an h_mem and, when this was the entity's last row, the
-    /// entity's embeddings and memory_links rows. The entity_ref is the
-    /// join key between embeddings and h_mems (README: "One entity_ref
-    /// string links each embedding vector to its relational h_mem row"),
-    /// so rows left behind after the entity empties are orphans. The
-    /// operator's 2026-09-09 ruling: deletions must clean up what they
-    /// orphan — no orphan piles, no compatibility states.
     /// Delete an h_mem and the references it orphans. When this was the
     /// entity's last row, the entity's embeddings and memory_links rows go
     /// (the entity_ref is the join key between embeddings and h_mems —
@@ -1446,10 +1439,19 @@ impl MemoryStore {
         spare_recalled_within_days: Option<i64>,
     ) -> Result<PruneOutcome, MemoryStoreError> {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
-        let candidates = self.h_mem_store.query_older_than(&cutoff, 100_000)?;
         let spare_cutoff = spare_recalled_within_days
             .map(|days| chrono::Utc::now() - chrono::Duration::days(days));
-        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff))
+        let (candidates, already_spared) = if let Some(ref spare_cutoff) = spare_cutoff {
+            (
+                self.h_mem_store
+                    .query_prunable_older_than(&cutoff, spare_cutoff, 100_000)?,
+                self.h_mem_store
+                    .count_spared_older_than(&cutoff, spare_cutoff)?,
+            )
+        } else {
+            (self.h_mem_store.query_older_than(&cutoff, 100_000)?, 0)
+        };
+        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff, already_spared))
     }
 
     /// Prune aged h_mems scoped to entity prefixes — the safe default for
@@ -1464,15 +1466,34 @@ impl MemoryStore {
         spare_recalled_within_days: Option<i64>,
     ) -> Result<PruneOutcome, MemoryStoreError> {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
-        // The prefix predicate must be in SQL before ORDER/LIMIT: filtering
-        // after a capped read let 100k older out-of-prefix rows fill the
-        // page and starve the in-prefix rows this valve exists to prune.
-        let candidates = self
-            .h_mem_store
-            .query_older_than_in_prefixes(&cutoff, prefixes, 100_000)?;
         let spare_cutoff = spare_recalled_within_days
             .map(|days| chrono::Utc::now() - chrono::Duration::days(days));
-        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff))
+        // Both the prefix and spare-recall predicates must be in SQL before
+        // ORDER/LIMIT: filtering either after a capped read lets an
+        // out-of-scope population fill the page and starve the rows this
+        // valve exists to prune.
+        let (candidates, already_spared) = if let Some(ref spare_cutoff) = spare_cutoff {
+            (
+                self.h_mem_store.query_prunable_older_than_in_prefixes(
+                    &cutoff,
+                    prefixes,
+                    spare_cutoff,
+                    100_000,
+                )?,
+                self.h_mem_store.count_spared_older_than_in_prefixes(
+                    &cutoff,
+                    prefixes,
+                    spare_cutoff,
+                )?,
+            )
+        } else {
+            (
+                self.h_mem_store
+                    .query_older_than_in_prefixes(&cutoff, prefixes, 100_000)?,
+                0,
+            )
+        };
+        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff, already_spared))
     }
 
     /// Delete each prune candidate, sparing ones recalled more recently
@@ -1489,9 +1510,10 @@ impl MemoryStore {
         max_age_days: i64,
         candidates: Vec<HMem>,
         spare_cutoff: Option<chrono::DateTime<chrono::Utc>>,
+        already_spared: usize,
     ) -> PruneOutcome {
         let mut deleted_count = 0usize;
-        let mut spared_count = 0usize;
+        let mut spared_count = already_spared;
         let mut failed_count = 0usize;
 
         for h_mem in &candidates {
@@ -1518,10 +1540,11 @@ impl MemoryStore {
             }
         }
 
+        let total_candidates = candidates.len() + already_spared;
         tracing::info!(
             target: "reg.consolidation",
             max_age_days,
-            candidates = candidates.len(),
+            candidates = total_candidates,
             deleted = deleted_count,
             spared = spared_count,
             failed = failed_count,
@@ -1529,7 +1552,7 @@ impl MemoryStore {
         );
 
         PruneOutcome {
-            candidates: candidates.len(),
+            candidates: total_candidates,
             deleted_count,
             spared_count,
             failed_count,

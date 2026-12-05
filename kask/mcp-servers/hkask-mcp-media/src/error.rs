@@ -206,7 +206,8 @@ pub fn map_media_error(e: MediaError) -> McpToolError {
 /// Classify a `GalleryStoreError` from a gallery-store query into the MCP
 /// wire-level `McpToolError` kind: `NotFound` → `not_found`, infrastructure
 /// → per-variant via the shared `map_infra_error`, `InvalidMode` /
-/// `Conflict` / `InvalidPath` are caller-fixable (`invalid_argument`).
+/// `Conflict` / `InvalidPath` / `InvalidIndex` are caller-fixable
+/// (`invalid_argument`).
 pub fn map_gallery_store_error(e: GalleryStoreError) -> McpToolError {
     let message = e.to_string();
     match e {
@@ -216,7 +217,8 @@ pub fn map_gallery_store_error(e: GalleryStoreError) -> McpToolError {
         }
         GalleryStoreError::InvalidMode(_)
         | GalleryStoreError::Conflict(_)
-        | GalleryStoreError::InvalidPath(_) => McpToolError::invalid_argument(message),
+        | GalleryStoreError::InvalidPath(_)
+        | GalleryStoreError::InvalidIndex { .. } => McpToolError::invalid_argument(message),
     }
 }
 

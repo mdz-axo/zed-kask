@@ -40,7 +40,6 @@ pub(crate) const DEFAULT_OUTCOME_WARNING_THRESHOLD: f64 = 0.50;
 /// When outcome success rate drops below this, a critical alert is emitted.
 pub(crate) const DEFAULT_OUTCOME_CRITICAL_THRESHOLD: f64 = 0.25;
 
-/// Default stagnation detection threshold (5 cycles).
 /// Default tool reliability threshold (0.80 = 80% success rate).
 ///
 /// When the aggregate tool success rate drops below this, the

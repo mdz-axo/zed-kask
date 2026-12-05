@@ -3,9 +3,11 @@ use super::*;
 /// BUD-11 authorization `created_at` backdate so the token is strictly in the
 /// past when the server checks it.
 const BUD11_AUTH_BACKDATE_SECS: u64 = 5;
-/// BUD-11 authorization lifetime: long enough for native review plus large
-/// media transfers, short enough to bound replay.
-const BUD11_AUTH_EXPIRATION_SECS: u64 = 3600;
+/// Expiration offset from now. The complete window
+/// `expiration - created_at` is the shared editor-admission maximum, so the
+/// requested token cannot be refused by our own signer.
+const BUD11_AUTH_EXPIRATION_SECS: u64 =
+    hkask_ipc_wire::nostr_wire::MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS - BUD11_AUTH_BACKDATE_SECS;
 
 /// Typed refusal returned when the publish path cannot locate the editor's
 /// inference IPC socket.
@@ -211,9 +213,10 @@ impl NostrClientServer {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs())
                         .unwrap_or(request.created_at);
-                    // BUD-11 requires `created_at` strictly in the past and `expiration` in the future.
-                    // Allow a 1-hour window so human review of the native Upload prompt plus large
-                    // video transfers do not expire the token mid-flight.
+                    // BUD-11 requires `created_at` strictly in the past and
+                    // `expiration` in the future. Request the full shared
+                    // admission window so human review plus the upload fits
+                    // without exceeding the signer's own cap.
                     let auth_created_at = now_secs.saturating_sub(BUD11_AUTH_BACKDATE_SECS);
                     let auth_expiration = now_secs.saturating_add(BUD11_AUTH_EXPIRATION_SECS);
                     let auth_targets = plan.all_auth_targets();
@@ -1824,5 +1827,20 @@ impl NostrClientServer {
             .await
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod blossom_auth_tests {
+    use super::*;
+
+    /// expect: "The BUD-11 window requested by the client is admitted by the
+    /// editor, not refused for exceeding its own TTL bound" [P3]
+    #[test]
+    fn requested_blossom_auth_window_matches_editor_admission_bound() {
+        assert_eq!(
+            BUD11_AUTH_BACKDATE_SECS + BUD11_AUTH_EXPIRATION_SECS,
+            hkask_ipc_wire::nostr_wire::MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS
+        );
     }
 }

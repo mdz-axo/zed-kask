@@ -126,8 +126,9 @@ struct OverrideRecord {
 /// The cap/override maps are interior-mutable (`Arc<RwLock<..>>`) so the manager
 /// can be shared behind an `Arc<RwLock<CallCapManager>>` while still exposing
 /// `&self` async methods — matching the prior budget manager shape callers
-/// depend on. Agents without a registered cap are denied (fail-closed); the
-/// composition root must seed a cap for every agent making governed tool calls.
+/// depend on. [`Self::can_proceed`] fails closed for an unregistered agent;
+/// the dispatch path's [`Self::charge_metered`] instead auto-registers at the
+/// runaway ceiling and reports that wiring gap.
 pub(crate) struct CallCapManager {
     caps: Arc<RwLock<HashMap<WebID, CallCap>>>,
     overrides: Arc<RwLock<HashMap<WebID, OverrideRecord>>>,

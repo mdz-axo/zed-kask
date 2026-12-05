@@ -941,7 +941,7 @@ impl FfmpegRunner {
             } => {
                 let mut segment_paths = Vec::with_capacity(plan.len());
                 for segment in &plan {
-                    let path = match segment.mode {
+                    let produced = match segment.mode {
                         ClipSegmentMode::StreamCopy => {
                             self.clip_stream_copy_span(
                                 input,
@@ -949,7 +949,7 @@ impl FfmpegRunner {
                                 segment.end_sec,
                                 audio_args,
                             )
-                            .await?
+                            .await
                         }
                         ClipSegmentMode::Reencode => {
                             let seek = clip_floor_keyframe(&keyframes, segment.start_sec);
@@ -961,10 +961,21 @@ impl FfmpegRunner {
                                 video_args,
                                 audio_args,
                             )
-                            .await?
+                            .await
                         }
                     };
-                    segment_paths.push(path);
+                    match produced {
+                        Ok(path) => segment_paths.push(path),
+                        Err(error) => {
+                            // Earlier segments are already-promoted artifacts;
+                            // a later failure must not strand them in the
+                            // runner's long-lived temp directory.
+                            for path in &segment_paths {
+                                discard_clip_intermediate(path);
+                            }
+                            return Err(error);
+                        }
+                    }
                 }
                 let output = match segment_paths.as_slice() {
                     [only] => only.clone(),
@@ -1772,7 +1783,7 @@ impl FfmpegRunner {
             return Err(error);
         }
 
-        let mut parts = Vec::new();
+        let mut parts: Vec<PathBuf> = Vec::new();
         for index in 0u32.. {
             let part = scratch.join(format!("part_{index:03}.mp4"));
             if !part.is_file() {
@@ -1780,6 +1791,9 @@ impl FfmpegRunner {
             }
             let output = RollbackOwnedOutput::new(self.output_path("mp4"));
             if let Err(error) = std::fs::rename(&part, output.path()) {
+                for promoted in &parts {
+                    discard_clip_intermediate(promoted);
+                }
                 if let Err(cleanup_error) = std::fs::remove_dir_all(&scratch) {
                     tracing::warn!(
                         target: "hkask.mcp.media.ffmpeg",

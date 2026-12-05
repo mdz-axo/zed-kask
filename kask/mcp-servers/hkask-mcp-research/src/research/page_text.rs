@@ -21,6 +21,8 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use html5ever::tendril::StrTendril;
+
+use super::types::MAX_EXTRACT_CONTENT_BYTES;
 use html5ever::tokenizer::states::{Rawtext, Rcdata, ScriptData};
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -44,6 +46,18 @@ pub(crate) const PARSE_BUDGET: Duration = Duration::from_secs(2);
 /// Input is handed to the tokenizer in pieces of this size, and the budget
 /// is checked between pieces.
 const CHUNK_BYTES: usize = 16 * 1024;
+
+/// Maximum page-text bytes retained before the response cap is applied.
+///
+/// The budget is checked between 16 KiB input chunks, so one chunk can still
+/// emit far more than the response cap. Bounding the writer itself keeps a
+/// nested-list page from allocating gigabytes before that check runs.
+pub(crate) const MAX_PAGE_TEXT_BYTES: usize = MAX_EXTRACT_CONTENT_BYTES;
+
+/// Maximum list-indent levels rendered. Deeper nesting keeps its structure but
+/// stops adding indentation, so one item cannot allocate an attacker-chosen
+/// multiple of the input size.
+const MAX_LIST_INDENT_DEPTH: usize = 32;
 
 /// Elements whose content is never page text. `script`, `style` and the
 /// other raw-text elements are handled by the tokenizer's raw-text states.
@@ -282,7 +296,13 @@ impl<'a> Writer<'a> {
         }
         if self.in_title {
             if let Some(title) = &mut self.title {
-                title.push_str(text);
+                let remaining = MAX_PAGE_TEXT_BYTES.saturating_sub(title.len());
+                if text.len() <= remaining {
+                    title.push_str(text);
+                } else {
+                    let end = text.floor_char_boundary(remaining);
+                    title.push_str(&text[..end]);
+                }
             }
             return;
         }
@@ -292,7 +312,7 @@ impl<'a> Writer<'a> {
                 _ => text,
             };
             self.pre_just_opened = false;
-            self.out.push_str(text);
+            self.push_text(text);
             return;
         }
         for ch in text.chars() {
@@ -300,14 +320,35 @@ impl<'a> Writer<'a> {
                 self.pending_space = true;
             } else {
                 self.flush_space();
-                self.out.push(ch);
+                self.push_char(ch);
             }
         }
     }
 
+    /// Append text without ever growing the retained page past
+    /// [`MAX_PAGE_TEXT_BYTES`]. The response cap is applied after parsing, but
+    /// the allocation must be bounded during parsing too.
+    fn push_text(&mut self, text: &str) {
+        let remaining = MAX_PAGE_TEXT_BYTES.saturating_sub(self.out.len());
+        if remaining == 0 {
+            return;
+        }
+        if text.len() <= remaining {
+            self.out.push_str(text);
+        } else {
+            let end = text.floor_char_boundary(remaining);
+            self.out.push_str(&text[..end]);
+        }
+    }
+
+    fn push_char(&mut self, ch: char) {
+        let mut buf = [0u8; 4];
+        self.push_text(ch.encode_utf8(&mut buf));
+    }
+
     fn flush_space(&mut self) {
         if self.pending_space && !self.out.is_empty() && !self.out.ends_with(['\n', ' ']) {
-            self.out.push(' ');
+            self.push_char(' ');
         }
         self.pending_space = false;
     }
@@ -315,14 +356,14 @@ impl<'a> Writer<'a> {
     fn line_break(&mut self) {
         self.pending_space = false;
         if !self.out.is_empty() && !self.out.ends_with('\n') {
-            self.out.push('\n');
+            self.push_char('\n');
         }
     }
 
     fn block_break(&mut self) {
         self.line_break();
         if !self.out.is_empty() && !self.out.ends_with("\n\n") {
-            self.out.push('\n');
+            self.push_char('\n');
         }
     }
 
@@ -378,15 +419,15 @@ impl<'a> Writer<'a> {
         if self.pre_depth > 0 {
             match name {
                 "pre" | "xmp" => self.pre_depth += 1,
-                "br" => self.out.push('\n'),
+                "br" => self.push_char('\n'),
                 _ => {}
             }
             return;
         }
         if let Some(level) = heading_level(name) {
             self.block_break();
-            self.out.push_str(&"#".repeat(level));
-            self.out.push(' ');
+            self.push_text(&"#".repeat(level));
+            self.push_char(' ');
             return;
         }
         match name {
@@ -400,15 +441,21 @@ impl<'a> Writer<'a> {
             }
             "li" => {
                 self.line_break();
-                let depth = self.lists.len().saturating_sub(1);
-                self.out.push_str(&"  ".repeat(depth));
-                match self.lists.last_mut() {
+                let depth = self
+                    .lists
+                    .len()
+                    .saturating_sub(1)
+                    .min(MAX_LIST_INDENT_DEPTH);
+                self.push_text(&"  ".repeat(depth));
+                let marker = match self.lists.last_mut() {
                     Some(Some(number)) => {
-                        self.out.push_str(&format!("{number}. "));
+                        let marker = format!("{number}. ");
                         *number += 1;
+                        marker
                     }
-                    _ => self.out.push_str("- "),
-                }
+                    _ => "- ".to_string(),
+                };
+                self.push_text(&marker);
             }
             "br" | "dt" | "dd" => self.line_break(),
             "tr" => {
@@ -418,19 +465,19 @@ impl<'a> Writer<'a> {
             "td" | "th" => {
                 if self.row_has_cell {
                     self.pending_space = false;
-                    self.out.push_str(" | ");
+                    self.push_text(" | ");
                 }
                 self.row_has_cell = true;
             }
             "pre" | "xmp" => {
                 self.block_break();
-                self.out.push_str("```\n");
+                self.push_text("```\n");
                 self.pre_depth = 1;
                 self.pre_just_opened = true;
             }
             "code" => {
                 self.flush_space();
-                self.out.push('`');
+                self.push_char('`');
                 self.code_depth += 1;
             }
             "a" => {
@@ -469,9 +516,9 @@ impl<'a> Writer<'a> {
                 self.pre_depth -= 1;
                 if self.pre_depth == 0 {
                     if !self.out.ends_with('\n') {
-                        self.out.push('\n');
+                        self.push_char('\n');
                     }
-                    self.out.push_str("```");
+                    self.push_text("```");
                     self.block_break();
                 }
             }
@@ -490,7 +537,7 @@ impl<'a> Writer<'a> {
             "code" if self.code_depth > 0 => {
                 self.code_depth -= 1;
                 self.pending_space = false;
-                self.out.push('`');
+                self.push_char('`');
             }
             "a" => self.close_link(),
             _ if BLOCKS.contains(&name) => self.block_break(),
@@ -506,7 +553,7 @@ impl<'a> Writer<'a> {
             // A link that wraps blocks, or has no text, stays as its text.
             if !text.trim().is_empty() && !text.contains('\n') {
                 self.out.truncate(start);
-                self.out.push_str(&format!("[{}]({target})", text.trim()));
+                self.push_text(&format!("[{}]({target})", text.trim()));
             }
         }
     }
@@ -583,6 +630,34 @@ mod tests {
     fn line_breaks_and_whitespace_follow_html_rules() {
         assert_eq!(text("<p>one<br/>two<br>three</p>"), "one\ntwo\nthree");
         assert_eq!(text("<p>a\n   b\t\tc</p>  <p> d </p>"), "a b c\n\nd");
+    }
+
+    /// expect: a nested-list page cannot allocate unbounded text before the
+    /// between-chunk parse budget can stop it. [P4]
+    #[test]
+    fn nested_lists_are_bounded_before_the_response_cap() {
+        let mut html = "<ul>".repeat(2_000);
+        for _ in 0..2_000 {
+            html.push_str("<li>x</li>");
+        }
+        let page = page_text(&html, None, false).expect("within budget");
+        assert!(
+            page.text.len() <= MAX_PAGE_TEXT_BYTES,
+            "retained text must be bounded during parsing: {} bytes",
+            page.text.len()
+        );
+
+        let mut nested = "<ul>".repeat(1_000);
+        for _ in 0..1_000 {
+            nested.push_str("<li>x</li>");
+        }
+        let page = page_text(&nested, None, false).expect("within budget");
+        let per_item_bound = MAX_LIST_INDENT_DEPTH * 2 + 4;
+        assert!(
+            page.text.len() <= per_item_bound * 1_000,
+            "deep list indentation must be capped per item: {} bytes",
+            page.text.len()
+        );
     }
 
     /// expect: heading levels are kept, lists are itemised (numbered when

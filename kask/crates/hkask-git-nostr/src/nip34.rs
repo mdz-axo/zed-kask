@@ -299,7 +299,18 @@ fn resolve_target_relays(
                         "`{trimmed}` must use ws:// or wss://"
                     )));
                 }
-                // Hard leak gate: a Private connection must NEVER target a configured public relay.
+                // Hard leak gate: a Private connection must NEVER target a
+                // configured public relay. An uncanonicalizable host is
+                // refused rather than treated as "not equal": NAT64 local-use
+                // and Teredo addresses have no single canonical IPv4 spelling,
+                // so `None` cannot prove the candidate is distinct.
+                if hkask_types::net_guard::relay_url_key(trimmed).is_none() {
+                    return Err(GitNostrError::VisibilityLeakBlocked {
+                        reason: format!(
+                            "private git-nostr connection requires a canonical relay identity, refused `{trimmed}`"
+                        ),
+                    });
+                }
                 if cfg
                     .public_relays
                     .iter()

@@ -333,14 +333,14 @@ pub(crate) fn open_existing_memory_store(
 /// `corpus_ingest_qa`, `corpus_tag_chunks`, and
 /// `PromptBuilderService::build_prompts`. Delegates to the shared
 /// `hkask_mcp_server::server::write_contained` primitive: containment plus
-/// the `O_NOFOLLOW` final-component open, so a symlink planted between
-/// check and open is refused (repair-plan F4), never silently followed.
+/// an atomic same-directory temp-file rename, so a symlink or hardlink
+/// planted between check and write cannot redirect the output (repair-plan
+/// F4).
 /// An escaping path is rejected with `invalid_argument` before any write
 /// reaches disk.
 pub(crate) fn write_contained(output: &str, content: &str) -> Result<(), McpToolError> {
-    // The shared primitive re-runs containment and opens the final component
-    // with O_NOFOLLOW — a symlink planted between check and open is refused
-    // (repair-plan F4), never silently followed.
+    // The shared primitive re-runs containment and writes a temporary
+    // sibling before atomically replacing the destination (repair-plan F4).
     hkask_mcp_server::server::write_contained(output, content.as_bytes())?;
     Ok(())
 }

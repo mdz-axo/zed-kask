@@ -95,6 +95,13 @@ pub const MAX_MEDIA_ATTACHMENTS: usize = 4;
 /// Maximum size in bytes of one media file uploaded to Blossom (100 MiB).
 pub const MAX_BLOSSOM_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
 
+/// Maximum lifetime of a BUD-11 Blossom upload authorization, in seconds.
+///
+/// The client and the editor's admission check share this bound: the
+/// client's `created_at` backdate plus its expiration offset must not exceed
+/// it, and the signer refuses any token that does.
+pub const MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS: u64 = 600;
+
 /// Summary of one local media file about to be uploaded to Blossom, carried to
 /// the editor for operator approval and signed into the BUD-11 `kind: 24242`
 /// `x` tags.

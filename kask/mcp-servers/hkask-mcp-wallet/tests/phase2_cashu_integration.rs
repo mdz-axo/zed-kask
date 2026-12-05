@@ -1106,6 +1106,104 @@ async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() 
         .expect("compensation must release the active payment_hash");
 }
 
+/// A quote-bearing row can know its saga only through the quote index. When
+/// recovery could not resolve that saga, reconciliation must apply the same
+/// still-incomplete guard to the quote-derived saga id; otherwise a stale
+/// local Unpaid quote can release a payment hash while the melt may still
+/// settle.
+#[tokio::test]
+async fn reconcile_leaves_quote_matched_to_still_incomplete_saga_untouched() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (engine, ledger, wallet) = open_reconcile_fixture(dir.path()).await;
+    let mint_url = test_mint_url();
+    let saga_id = uuid::Uuid::new_v4();
+    let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
+    let payment_hash = "ab".repeat(32);
+
+    // The mint does not know this quote. Recovery therefore fails its status
+    // check and leaves the saga in `still_incomplete`; the local quote remains
+    // stale Unpaid, which the old ordering mistook for a compensatable melt.
+    wallet
+        .localstore
+        .add_melt_quote(cdk_common::wallet::MeltQuote {
+            id: quote_id.clone(),
+            mint_url: Some(mint_url.clone()),
+            unit: CurrencyUnit::Sat,
+            amount: Amount::from(100),
+            request: "lnbcrt1-test".to_string(),
+            fee_reserve: Amount::from(2),
+            state: cdk_common::MeltQuoteState::Unpaid,
+            expiry: 9_999_999_999,
+            payment_proof: None,
+            estimated_blocks: None,
+            fee_index: None,
+            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
+            used_by_operation: Some(saga_id.to_string()),
+            version: 0,
+        })
+        .await
+        .expect("add local melt quote");
+    wallet
+        .localstore
+        .add_saga(cdk_common::wallet::WalletSaga::new(
+            saga_id,
+            cdk_common::wallet::WalletSagaState::Melt(
+                cdk_common::wallet::MeltSagaState::MeltRequested,
+            ),
+            Amount::from(100),
+            mint_url,
+            CurrencyUnit::Sat,
+            cdk_common::wallet::OperationData::Melt(cdk_common::wallet::MeltOperationData {
+                quote_id: quote_id.clone(),
+                amount: Amount::from(100),
+                fee_reserve: Amount::from(2),
+                counter_start: None,
+                counter_end: None,
+                change_amount: None,
+                metadata: HashMap::new(),
+                final_proof_ys: None,
+                change_blinded_messages: None,
+            }),
+        ))
+        .await
+        .expect("add incomplete melt saga");
+
+    let row = LedgerRow {
+        id: "ledger-reconcile-quote-only".to_string(),
+        idempotency_key: "idem-reconcile-quote-only".to_string(),
+        direction: "outbound".to_string(),
+        rail: "cashu".to_string(),
+        network: "regtest".to_string(),
+        mint_url: Some(TEST_MINT_URL.to_string()),
+        payment_hash: Some(payment_hash),
+        amount_sats: 100,
+        fee_sats: 2,
+        status: "reconciling".to_string(),
+        target_summary: "quote-only incomplete saga".to_string(),
+        nostr_event_id: None,
+        approval_id: None,
+        created_at: 1,
+        updated_at: 1,
+        saga_id: None,
+        quote_id: Some(quote_id),
+        preimage: None,
+    };
+    ledger.insert(&row).expect("insert quote-only row");
+
+    engine.reconcile().await.expect("reconcile");
+
+    let stored = ledger
+        .get_by_idempotency_key("idem-reconcile-quote-only")
+        .expect("read row")
+        .expect("row exists");
+    assert_eq!(
+        stored.status, "reconciling",
+        "a quote-derived incomplete saga must keep its payment hash reserved"
+    );
+    assert_eq!(stored.fee_sats, 2);
+    assert!(stored.preimage.is_none());
+}
+
 /// A send row carries its CDK saga id (not a melt quote). Recovery
 /// compensates a ProofsReserved send, and reconcile must map that saga's
 /// Failed transaction back to the ledger row instead of leaving it

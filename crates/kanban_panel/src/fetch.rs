@@ -371,15 +371,14 @@ impl KanbanPanel {
                             })
                             .collect();
                         // Cache at panel level: the next task refresh rebuilds
-                        // every TaskBody, and `comments_fetched` would suppress
-                        // a refetch, so the widget copy alone is not durable.
+                        // every TaskBody, and key presence suppresses a
+                        // refetch, so the widget copy alone is not durable.
                         this.task_comments.insert(task_id.clone(), comments.clone());
                         if let Some(widget) = &this.kanban_widget {
                             widget.update(cx, |widget, cx| {
                                 widget.update_task_comments(&task_id, comments, cx);
                             });
                         }
-                        this.comments_fetched.insert(task_id);
                     }
                     cx.notify();
                 })
@@ -403,7 +402,7 @@ impl KanbanPanel {
         if current_detail != self.last_detail_open {
             self.last_detail_open = current_detail.clone();
             if let Some(task_id) = current_detail {
-                if !self.comments_fetched.contains(&task_id) {
+                if !self.task_comments.contains_key(&task_id) {
                     self.fetch_task_comments(task_id, cx);
                 }
             }

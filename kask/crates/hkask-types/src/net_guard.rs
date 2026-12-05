@@ -14,6 +14,8 @@ use url::Host;
 /// - IPv4-mapped (`::ffff:a.b.c.d`)
 /// - Deprecated IPv4-compatible (`::a.b.c.d`, excluding `::` and `::1`)
 /// - NAT64 well-known prefix (`64:ff9b::/96`)
+/// - 6to4 (`2002:V4ADDR::/48`), whose embedded tunnel endpoint is the
+///   second and third 16-bit segments
 #[must_use]
 pub fn embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     if let Some(mapped) = v6.to_ipv4_mapped() {
@@ -23,7 +25,15 @@ pub fn embedded_ipv4(v6: Ipv6Addr) -> Option<Ipv4Addr> {
     let is_compatible =
         segs[0..6].iter().all(|&s| s == 0) && !v6.is_unspecified() && !v6.is_loopback();
     let is_nat64 = segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6].iter().all(|&s| s == 0);
-    if is_compatible || is_nat64 {
+    let is_6to4 = segs[0] == 0x2002;
+    if is_6to4 {
+        Some(Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            segs[1] as u8,
+            (segs[2] >> 8) as u8,
+            segs[2] as u8,
+        ))
+    } else if is_compatible || is_nat64 {
         Some(Ipv4Addr::new(
             (segs[6] >> 8) as u8,
             segs[6] as u8,
@@ -95,10 +105,29 @@ pub fn is_nat64_ipv6(ip: Ipv6Addr) -> bool {
     segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6].iter().all(|&s| s == 0)
 }
 
+/// Whether `ip` is in the RFC 8215 local-use NAT64 prefix (`64:ff9b:1::/48`).
+///
+/// The prefix has no single fixed IPv4 position (the embedding length varies
+/// by deployment), so it is refused as an address class rather than
+/// canonicalized to a guessed IPv4.
+#[must_use]
+pub fn is_nat64_local_use_ipv6(ip: Ipv6Addr) -> bool {
+    let segs = ip.segments();
+    segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001
+}
+
+/// Whether `ip` is a Teredo address (`2001::/32`).
+#[must_use]
+pub fn is_teredo_ipv6(ip: Ipv6Addr) -> bool {
+    let segs = ip.segments();
+    segs[0] == 0x2001 && segs[1] == 0x0000
+}
+
 /// Whether `ip` falls in any non-publicly-routable IPv6 range:
 /// loopback (`::1`), unspecified (`::`), multicast (`ff00::/8`), ULA (`fc00::/7`),
 /// link-local (`fe80::/10`), deprecated site-local (`fec0::/10`),
-/// documentation (`2001:db8::/32`), 6to4 (`2002::/16`),
+/// documentation (`2001:db8::/32`), 6to4 (`2002::/16`), Teredo (`2001::/32`),
+/// local-use NAT64 (`64:ff9b:1::/48`),
 /// or any IPv4-mapped/compatible/NAT64 embedding a non-public IPv4.
 #[must_use]
 pub fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
@@ -123,6 +152,8 @@ pub fn is_non_public_ipv6(ip: Ipv6Addr) -> bool {
         || is_site_local
         || is_documentation
         || is_6to4
+        || is_teredo_ipv6(ip)
+        || is_nat64_local_use_ipv6(ip)
         || embedded_ipv4(ip).is_some_and(is_non_public_ipv4)
 }
 
@@ -173,6 +204,11 @@ pub fn relay_url_key(raw: &str) -> Option<String> {
     let host = match parsed.host()? {
         Host::Domain(name) => normalize_host(name),
         Host::Ipv4(ip) => ip.to_string(),
+        Host::Ipv6(ip) if is_nat64_local_use_ipv6(ip) || is_teredo_ipv6(ip) => {
+            // No single canonical IPv4 spelling exists for these forms.
+            // Fail closed so they cannot name a configured public relay.
+            return None;
+        }
         Host::Ipv6(ip) => match embedded_ipv4(ip) {
             // An IPv4-mapped/compatible/NAT64 spelling names the same
             // endpoint as the bare IPv4 address; canonicalize it so the
@@ -243,11 +279,15 @@ pub fn is_public_fqdn(host: &str) -> bool {
     is_public_hostname(&norm) && norm.contains('.')
 }
 
-/// Whether a parsed `url::Host` is publicly routable (literal IP or public domain).
+/// Whether a parsed `url::Host` is publicly routable (literal IP or public FQDN).
+///
+/// Single-label names are rejected: on a real network they resolve through
+/// local search domains, so treating one as public would let a public-event
+/// or media-fetch gate admit an internal service.
 #[must_use]
 pub fn is_public_host(host: Host<&str>) -> bool {
     match host {
-        Host::Domain(name) => is_public_hostname(name),
+        Host::Domain(name) => is_public_fqdn(name),
         Host::Ipv4(v4) => is_public_ipv4(v4),
         Host::Ipv6(v6) => is_public_ipv6(v6),
     }
@@ -353,6 +393,24 @@ mod tests {
     }
 
     #[test]
+    fn relay_url_keys_cover_6to4_and_refuse_ambiguous_translation_forms() {
+        assert_eq!(
+            relay_url_key("ws://[2002:5db8:d822::]").as_deref(),
+            relay_url_key("ws://93.184.216.34").as_deref()
+        );
+        assert!(relay_url_key("ws://[64:ff9b:1::5db8:d822]").is_none());
+        assert!(relay_url_key("ws://[2001:0:4136:e378:8000:63bf:3fff:fdd2]").is_none());
+        assert!(is_non_public_ipv6(
+            "64:ff9b:1::5db8:d822".parse().expect("ipv6")
+        ));
+        assert!(is_non_public_ipv6(
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2"
+                .parse()
+                .expect("ipv6")
+        ));
+    }
+
+    #[test]
     fn relay_url_keys_collapse_equivalent_spellings_only() {
         let canonical = relay_url_key("wss://relay.example").expect("canonical");
         for equivalent in [
@@ -411,13 +469,16 @@ mod tests {
             "::1",
             "64:1::192.0.2.128",
             "2001:db8::192.0.2.128",
-            "2002::192.0.2.128",
             "ff00:ff9b::192.0.2.128",
             "2001:4860:4860::8888",
         ] {
             let v6: Ipv6Addr = v6.parse().unwrap();
             assert_eq!(embedded_ipv4(v6), None, "{v6}");
         }
+        assert_eq!(
+            embedded_ipv4("2002:c000:0280::".parse().unwrap()),
+            Some(Ipv4Addr::new(192, 0, 2, 128))
+        );
     }
 
     #[test]
@@ -574,6 +635,7 @@ mod tests {
         }
         for host in [
             Host::Domain("localhost"),
+            Host::Domain("intranet"),
             Host::Domain("printer.local"),
             Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1)),
             Host::Ipv4(Ipv4Addr::new(10, 0, 0, 1)),

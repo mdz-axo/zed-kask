@@ -82,24 +82,22 @@ pub(crate) async fn reconcile_cashu_sagas(
         if row.mint_url.as_deref() != Some(allowed_mint) {
             continue;
         }
-        let saga_id = match row.saga_id.as_deref() {
+        let row_saga_id = match row.saga_id.as_deref() {
             Some(raw) => match uuid::Uuid::parse_str(raw) {
                 Ok(id) => Some(id),
                 Err(_) => continue,
             },
             None => None,
         };
-        if saga_id.is_some_and(|id| still_incomplete.contains(&id)) {
-            // Recovery skipped it (mint unreachable / payment still
-            // pending); leave the row for the next reconcile.
-            continue;
-        }
         let Some(quote_id) = row.quote_id.clone() else {
             // Send rows carry a saga id but no melt quote. Their outcome is
             // the CDK transaction status recovery left behind: Completed
             // means the token was created (the send left this wallet), and
             // Failed means the reserved proofs were compensated back.
-            let Some(saga_id) = saga_id else {
+            if row_saga_id.is_some_and(|id| still_incomplete.contains(&id)) {
+                continue;
+            }
+            let Some(saga_id) = row_saga_id else {
                 continue;
             };
             let transaction = wallet
@@ -142,7 +140,16 @@ pub(crate) async fn reconcile_cashu_sagas(
             }
             continue;
         };
-        let saga_id = saga_id.or_else(|| saga_by_quote.get(&quote_id).copied());
+        // A row written before its saga id was persisted is matched through
+        // the quote index. Resolve that effective id BEFORE deciding whether
+        // recovery left the saga incomplete; otherwise a stale local quote
+        // can release a payment hash while the mint-side melt is still live.
+        let saga_id = row_saga_id.or_else(|| saga_by_quote.get(&quote_id).copied());
+        if saga_id.is_some_and(|id| still_incomplete.contains(&id)) {
+            // Recovery skipped it (mint unreachable / payment still
+            // pending); leave the row for the next reconcile.
+            continue;
+        }
         let Some(quote) = wallet
             .localstore
             .get_melt_quote(&quote_id)

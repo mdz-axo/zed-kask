@@ -19,11 +19,11 @@ use credentials_provider::CredentialsProvider;
 use gpui::{AppContext as _, AsyncApp, PromptLevel};
 use hkask_ipc_wire::inference_ipc::InferenceErrorPayload;
 use hkask_ipc_wire::nostr_wire::{
-    BlossomBlobSummary, MAX_BLOSSOM_UPLOAD_BYTES, MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS,
-    NostrArticleWire, NostrDeletionWire, NostrFollowsWire, NostrGitNip34Wire, NostrHighlightWire,
-    NostrKanbanNip100Wire, NostrListWire, NostrMediaAttachment, NostrNutzapWire, NostrProfileWire,
-    NostrQuoteWire, NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrWonWire,
-    NostrZapRequestWire,
+    BlossomBlobSummary, MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS, MAX_BLOSSOM_UPLOAD_BYTES,
+    MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS, NostrArticleWire, NostrDeletionWire,
+    NostrFollowsWire, NostrGitNip34Wire, NostrHighlightWire, NostrKanbanNip100Wire, NostrListWire,
+    NostrMediaAttachment, NostrNutzapWire, NostrProfileWire, NostrQuoteWire, NostrReactionWire,
+    NostrReplyWire, NostrRepostWire, NostrWonWire, NostrZapRequestWire,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -336,17 +336,18 @@ pub(crate) fn admit_blossom_upload(
             "the Blossom token has no expiration",
         ));
     };
-    const MAX_BLOSSOM_UPLOAD_TTL_SECS: u64 = 600;
     if expiration <= created_at {
         return Err(refusal(
             "InvalidArgument",
             "the Blossom token expiration must be strictly after created_at",
         ));
     }
-    if expiration - created_at > MAX_BLOSSOM_UPLOAD_TTL_SECS {
+    if expiration - created_at > MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS {
         return Err(refusal(
             "InvalidArgument",
-            format!("the Blossom token TTL must not exceed {MAX_BLOSSOM_UPLOAD_TTL_SECS} seconds"),
+            format!(
+                "the Blossom token TTL must not exceed {MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS} seconds"
+            ),
         ));
     }
     if server_domains.is_empty() || server_domains.len() > hkask_nostr_signer::MAX_BLOSSOM_SERVERS {

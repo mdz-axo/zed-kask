@@ -163,8 +163,8 @@ impl CorpusServer {
                             raw_bytes,
                         )?;
                     }
-                    // O_NOFOLLOW open: a symlink at the destination is
-                    // refused, not followed (F4).
+                    // Atomic contained write: a symlink at the destination
+                    // is refused, not followed (F4).
                     hkask_mcp_server::server::write_contained(
                         &destination.to_string_lossy(),
                         text.as_bytes(),
@@ -1121,8 +1121,8 @@ impl CorpusServer {
                                 continue;
                             }
                         }
-                        // O_NOFOLLOW open: a symlink at the destination is
-                        // refused, not followed (F4).
+                        // Atomic contained write: a symlink at the destination
+                        // is refused, not followed (F4).
                         if let Err(e) = hkask_mcp_server::server::write_contained(
                             &destination.to_string_lossy(),
                             text.as_bytes(),

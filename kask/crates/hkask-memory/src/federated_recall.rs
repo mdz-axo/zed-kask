@@ -1103,8 +1103,6 @@ impl ReadOnlyPassageSource {
     }
 }
 
-/// Cosine distance matching vec0's `distance_metric=cosine` (1 − cos):
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunIdentity {

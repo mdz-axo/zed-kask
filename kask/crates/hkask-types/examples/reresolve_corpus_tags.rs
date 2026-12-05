@@ -39,16 +39,36 @@ fn main() -> ExitCode {
     run(&args)
 }
 
-/// True when both paths resolve to the same file. Canonicalization covers
-/// `./` segments and symlink aliases; an output that does not exist yet
-/// cannot alias the (already opened) input.
-fn same_file(a: &str, b: &str) -> bool {
-    match (
-        std::path::Path::new(a).canonicalize(),
-        std::path::Path::new(b).canonicalize(),
-    ) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
+/// True when the opened input and the output name refer to the same inode.
+///
+/// Canonical paths cover `./` and symlink aliases, but not hard links: two
+/// hard-link names canonicalize differently while still truncating the same
+/// bytes. Comparing the opened files' device/inode closes that data-loss path.
+fn same_file(input_path: &str, input: &std::fs::File, output_path: &str) -> bool {
+    let Ok(output) = std::fs::File::open(output_path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = input_path;
+        let input = input.metadata();
+        let output = output.metadata();
+        match (input, output) {
+            (Ok(input), Ok(output)) => input.dev() == output.dev() && input.ino() == output.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = input;
+        match (
+            std::path::Path::new(input_path).canonicalize(),
+            std::path::Path::new(output_path).canonicalize(),
+        ) {
+            (Ok(input), Ok(output)) => input == output,
+            _ => false,
+        }
     }
 }
 
@@ -61,17 +81,18 @@ fn run(args: &[String]) -> ExitCode {
     }
     let (input_path, output_path) = (paths[0], paths[1]);
 
-    let input = match std::fs::File::open(input_path) {
-        Ok(f) => std::io::BufReader::new(f),
+    let input_file = match std::fs::File::open(input_path) {
+        Ok(f) => f,
         Err(e) => {
             eprintln!("cannot read input {input_path}: {e}");
             return ExitCode::from(2);
         }
     };
-    if same_file(input_path, output_path) {
+    if same_file(input_path, &input_file, output_path) {
         eprintln!("input and output are the same file — refusing to truncate the input");
         return ExitCode::from(2);
     }
+    let input = std::io::BufReader::new(input_file);
     if std::path::Path::new(output_path).exists() && !force {
         eprintln!("output {output_path} exists — pass --force to replace it");
         return ExitCode::from(2);
@@ -248,13 +269,25 @@ mod tests {
         std::fs::write(&path, original).expect("write input");
 
         let plain = path.display().to_string();
-        let aliased = dir.join(".").join("corpus.jsonl").display().to_string();
-        for output in [plain.clone(), aliased] {
-            let args = vec![plain.clone(), output, "--force".to_string()];
+        let mut outputs = vec![
+            plain.clone(),
+            dir.join(".").join("corpus.jsonl").display().to_string(),
+        ];
+        #[cfg(unix)]
+        {
+            let hardlink = dir.join("corpus-hardlink.jsonl");
+            std::fs::hard_link(&path, &hardlink).expect("hard-link alias");
+            let symlink = dir.join("corpus-symlink.jsonl");
+            std::os::unix::fs::symlink(&path, &symlink).expect("symlink alias");
+            outputs.push(hardlink.display().to_string());
+            outputs.push(symlink.display().to_string());
+        }
+        for output in outputs {
+            let args = vec![plain.clone(), output.clone(), "--force".to_string()];
             assert_ne!(
                 run(&args),
                 ExitCode::SUCCESS,
-                "same-file invocation must fail"
+                "same-file invocation must fail for {output}"
             );
             assert_eq!(
                 std::fs::read(&path).expect("read input"),

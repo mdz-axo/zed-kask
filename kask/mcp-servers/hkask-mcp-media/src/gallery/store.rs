@@ -60,6 +60,10 @@ pub(crate) fn ensure_versioned_schema(
     }
     Ok(())
 }
+fn sqlite_position(value: usize, field: &'static str) -> Result<i64, GalleryStoreError> {
+    i64::try_from(value).map_err(|_| GalleryStoreError::InvalidIndex { field, value })
+}
+
 #[derive(Debug, Error)]
 pub enum GalleryStoreError {
     #[error(transparent)]
@@ -72,6 +76,8 @@ pub enum GalleryStoreError {
     Conflict(String),
     #[error("Invalid gallery path: {0}")]
     InvalidPath(String),
+    #[error("Invalid gallery {field}: {value} exceeds the supported index range")]
+    InvalidIndex { field: &'static str, value: usize },
 }
 impl_from_db_error!(GalleryStoreError, Infra);
 /// Gallery policy mode — three states, no gray zone.
@@ -982,8 +988,8 @@ impl GalleryStore {
              ORDER BY added_at ASC, id ASC LIMIT ?3 OFFSET ?2",
             &[
                 DbValue::Text(gallery_id.to_string()),
-                DbValue::Integer(offset as i64),
-                DbValue::Integer(limit as i64),
+                DbValue::Integer(sqlite_position(offset, "offset")?),
+                DbValue::Integer(sqlite_position(limit, "limit")?),
             ],
             Self::image_from_row,
         )?)
@@ -1044,7 +1050,7 @@ impl GalleryStore {
                  ORDER BY added_at ASC, id ASC LIMIT 1 OFFSET ?2",
                 &[
                     DbValue::Text(gallery_id.to_string()),
-                    DbValue::Integer(idx as i64),
+                    DbValue::Integer(sqlite_position(idx, "image index")?),
                 ],
                 Self::image_from_row,
             )?
@@ -2145,6 +2151,26 @@ mod tests {
         assert_eq!(img.hash, "aaa");
         let img2 = store.get_image(&gallery.id, Some(1), None).unwrap();
         assert_eq!(img2.hash, "bbb");
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn oversized_positions_are_rejected_instead_of_aliasing_sqlite_rows() {
+        let (store, gallery, _img) = store_with_image("aaa");
+        assert!(matches!(
+            store.get_image(&gallery.id, Some(usize::MAX), None),
+            Err(GalleryStoreError::InvalidIndex {
+                field: "image index",
+                ..
+            })
+        ));
+        assert!(matches!(
+            store.list_assets(&gallery.id, usize::MAX, 1),
+            Err(GalleryStoreError::InvalidIndex {
+                field: "offset",
+                ..
+            })
+        ));
     }
 
     #[test]

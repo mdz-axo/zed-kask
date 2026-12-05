@@ -368,6 +368,36 @@ mod tests {
     }
 
     #[test]
+    fn private_announcement_refuses_ambiguous_tunneled_relay_identities() {
+        let cfg = sample_cfg();
+        for relay in [
+            "ws://[64:ff9b:1::5db8:d822]",
+            "ws://[2001:0:4136:e378:8000:63bf:3fff:fdd2]",
+        ] {
+            let result = build_repo_announcement(
+                RepoAnnouncementInput {
+                    repo_id: "my-local-repo".to_string(),
+                    visibility: ConnectionVisibility::Private,
+                    name: None,
+                    description: None,
+                    clone_urls: vec!["http://127.0.0.1:8080/repo.git".to_string()],
+                    web_urls: vec![],
+                    relays_override: vec![relay.to_string()],
+                    earliest_unique_commit: None,
+                    maintainers: vec![],
+                    upstream_fork: None,
+                    hashtags: vec![],
+                },
+                &cfg,
+            );
+            assert!(
+                matches!(result, Err(GitNostrError::VisibilityLeakBlocked { .. })),
+                "ambiguous relay identity must fail closed: {relay}"
+            );
+        }
+    }
+
+    #[test]
     fn public_announcement_refuses_loopback_clone_urls_and_embedded_credentials() {
         let cfg = sample_cfg();
         let loopback = build_repo_announcement(

@@ -1,8 +1,72 @@
 //! Input validation — shared sanitization for MCP tool parameters.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use super::error::McpToolError;
+
+/// A file being written to a contained destination via a temporary sibling.
+///
+/// The destination is never opened directly: the bytes go to a same-directory
+/// temporary file and are atomically renamed over the destination on
+/// [`ContainedWriter::commit`]. A pre-existing hardlink at the destination
+/// therefore cannot redirect the write to an outside inode, and a symlink
+/// swapped in after the containment check is replaced rather than followed.
+#[must_use = "call commit() to place the file at its contained destination"]
+pub struct ContainedWriter {
+    temp: tempfile::NamedTempFile,
+    final_path: PathBuf,
+    /// Mode of a pre-existing regular destination, preserved across the
+    /// atomic replacement. New destinations keep the tempfile's owner-only
+    /// mode. Unix-only; Windows uses the platform default ACL.
+    #[cfg(unix)]
+    destination_mode: Option<u32>,
+}
+
+impl ContainedWriter {
+    /// Flush the temporary file and atomically place it at the destination.
+    pub fn commit(self) -> Result<PathBuf, McpToolError> {
+        #[cfg(unix)]
+        if let Some(mode) = self.destination_mode {
+            use std::os::unix::fs::PermissionsExt;
+            self.temp
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .map_err(|error| {
+                    map_io_error(
+                        error,
+                        &format!(
+                            "Cannot preserve permissions on '{}'",
+                            self.final_path.display()
+                        ),
+                    )
+                })?;
+        }
+        self.temp.as_file().sync_all().map_err(|error| {
+            map_io_error(
+                error,
+                &format!("Cannot flush '{}'", self.final_path.display()),
+            )
+        })?;
+        self.temp.persist(&self.final_path).map_err(|error| {
+            map_io_error(
+                error.error,
+                &format!("Cannot place '{}'", self.final_path.display()),
+            )
+        })?;
+        Ok(self.final_path)
+    }
+}
+
+impl Write for ContainedWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.temp.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.temp.flush()
+    }
+}
 
 /// Shared non-empty and bounded-length checks for caller-named string
 /// fields: the identifier and path validators reject the same two
@@ -487,73 +551,69 @@ pub fn contain_for_write(path: &str) -> Result<std::path::PathBuf, McpToolError>
     contain(std::path::Path::new(path), true)
 }
 
-/// Write `bytes` to a caller-supplied path under containment, closing the
-/// check-to-open symlink race on the final component (repair-plan F4's
-/// `O_NOFOLLOW`-class ask). `contain_for_write` resolves and checks the
-/// path first; this open then REFUSES to follow a symlink planted on the
-/// final component between the check and the open — the leaf is opened
-/// with `O_NOFOLLOW` (Unix), so the swap surfaces as `ELOOP` and is
-/// classified `invalid_argument` naming the refusal, never a silent
-/// escape. Non-symlink IO failures classify through [`map_io_error`].
-/// On non-Unix targets the open falls back to a plain write WITHOUT the
-/// symlink refusal — the containment check still runs, but the race window
-/// reopens there (documented platform gap; the project's targets are Unix).
-/// Residual window, documented: an intermediate DIRECTORY component
-/// swapped for a symlink after the check is still followed — full
-/// protection needs an `openat(2)` component walk, which this
-/// deliberately is not. Returns the contained path written.
-pub fn write_contained(path: &str, bytes: &[u8]) -> Result<std::path::PathBuf, McpToolError> {
-    let contained = contain_for_write(path)?;
-    let mut file = open_contained_file(&contained)?;
-    file.write_all(bytes)
-        .map_err(|error| map_io_error(error, &format!("Cannot write '{}'", contained.display())))?;
-    Ok(contained)
-}
-
-/// Open a caller-supplied write destination as a streaming file under the
-/// same containment + `O_NOFOLLOW` discipline as [`write_contained`].
+/// Write `bytes` to a caller-supplied path under containment.
 ///
-/// Export paths that write many bytes (bundle parts, archives) need a `File`
-/// rather than a single byte slice, but they need the same final-component
-/// symlink refusal: `contain_for_write` on the parent directory alone does
-/// not stop a pre-existing child symlink from redirecting the write.
-#[must_use = "result must be used"]
-pub fn open_contained_for_write(path: &str) -> Result<std::fs::File, McpToolError> {
-    let contained = contain_for_write(path)?;
-    open_contained_file(&contained)
+/// `contain_for_write` resolves and checks the path first. A final-component
+/// symlink is refused explicitly; otherwise the bytes go to a same-directory
+/// temporary file and are atomically renamed over the destination. This closes
+/// both the final-component symlink swap and the hardlink case where opening
+/// the destination with `O_NOFOLLOW` would still follow the hardlink to an
+/// outside inode. Returns the contained path written.
+///
+/// Residual window, documented: an intermediate DIRECTORY component swapped
+/// for a symlink after the check is still followed — full protection needs an
+/// `openat(2)` component walk, which this deliberately is not.
+pub fn write_contained(path: &str, bytes: &[u8]) -> Result<std::path::PathBuf, McpToolError> {
+    let mut writer = open_contained_for_write(path)?;
+    writer
+        .write_all(bytes)
+        .map_err(|error| map_io_error(error, "Cannot write the contained file"))?;
+    writer.commit()
 }
 
-/// Open an already-contained path with `O_NOFOLLOW` on the final component.
-/// See [`write_contained`] for the platform and intermediate-directory
-/// caveats.
-fn open_contained_file(contained: &std::path::Path) -> Result<std::fs::File, McpToolError> {
+/// Open a caller-supplied write destination as an atomic streaming writer
+/// under the same containment discipline as [`write_contained`].
+///
+/// Export paths that write many bytes (bundle parts, archives) need a
+/// streaming sink rather than a single byte slice. The destination is not
+/// opened directly: a same-directory temporary file receives the bytes and
+/// [`ContainedWriter::commit`] atomically renames it over the destination.
+#[must_use = "result must be used"]
+pub fn open_contained_for_write(path: &str) -> Result<ContainedWriter, McpToolError> {
+    let contained = contain_for_write(path)?;
+    if let Ok(metadata) = std::fs::symlink_metadata(&contained)
+        && metadata.file_type().is_symlink()
+    {
+        return Err(McpToolError::invalid_argument(format!(
+            "refusing to write '{}': the destination is a symlink — \
+             write to its target or remove the link",
+            contained.display()
+        )));
+    }
+    let parent = contained.parent().ok_or_else(|| {
+        McpToolError::invalid_argument(format!(
+            "Cannot write '{}': destination has no parent directory",
+            contained.display()
+        ))
+    })?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(contained)
-            .map_err(|error| {
-                if error.raw_os_error() == Some(libc::ELOOP) {
-                    McpToolError::invalid_argument(format!(
-                        "refusing to write '{}': the destination is a symlink — \
-                         write to its target or remove the link",
-                        contained.display()
-                    ))
-                } else {
-                    map_io_error(error, &format!("Cannot write '{}'", contained.display()))
-                }
-            })
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::File::create(contained).map_err(|error| {
-            map_io_error(error, &format!("Cannot write '{}'", contained.display()))
-        })
-    }
+    let destination_mode = std::fs::symlink_metadata(&contained)
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| {
+            use std::os::unix::fs::PermissionsExt;
+            metadata.permissions().mode() & 0o777
+        });
+    let temp = tempfile::Builder::new()
+        .prefix(".hkask-write-")
+        .tempfile_in(parent)
+        .map_err(|error| map_io_error(error, &format!("Cannot write '{}'", contained.display())))?;
+    Ok(ContainedWriter {
+        temp,
+        final_path: contained,
+        #[cfg(unix)]
+        destination_mode,
+    })
 }
 
 /// Resolve a caller-supplied read path, rejecting anything outside the
@@ -569,9 +629,9 @@ mod tests {
 
     /// expect: "A symlink planted on the write destination between the
     /// containment check and the open is refused, not followed" [P4]
-    /// (repair-plan F4's O_NOFOLLOW-class ask: the check-to-open race on the
-    /// final component closes here — the write surfaces ELOOP as
-    /// invalid_argument naming the refusal).
+    /// (repair-plan F4's symlink-race ask: the final component is checked
+    /// again immediately before the atomic rename, and a swapped link is
+    /// refused as invalid_argument rather than followed).
     #[test]
     #[cfg(unix)]
     fn write_contained_refuses_a_final_component_symlink() -> Result<(), Box<dyn std::error::Error>>
@@ -605,9 +665,35 @@ mod tests {
         Ok(())
     }
 
+    /// expect: "A hardlink at the destination cannot redirect a contained write
+    /// to an outside inode" [P4]
+    #[test]
+    #[cfg(unix)]
+    fn write_contained_replaces_a_hardlink_without_touching_the_outside_inode()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+        // The hardlink must stay on one filesystem; the distinct directory
+        // stands in for an outside location while satisfying that constraint.
+        let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+        let outside_target = outside.path().join("outside.txt");
+        std::fs::write(&outside_target, b"outside-original")?;
+        let destination = dir.path().join("output.txt");
+        std::fs::hard_link(&outside_target, &destination)?;
+
+        let written = write_contained(&destination.to_string_lossy(), b"safe")?;
+        assert_eq!(written, destination);
+        assert_eq!(std::fs::read(&destination)?, b"safe");
+        assert_eq!(
+            std::fs::read(&outside_target)?,
+            b"outside-original",
+            "the outside hardlink target must keep its original bytes"
+        );
+        Ok(())
+    }
+
     /// expect: "contain_for_write itself refuses a dangling symlink pointing
     /// outside the allowed root (SEC-05), protecting callers that do not use
-    /// write_contained's O_NOFOLLOW open." [P4]
+    /// write_contained's atomic writer." [P4]
     #[test]
     #[cfg(unix)]
     fn contain_for_write_refuses_dangling_symlink_escape() -> Result<(), Box<dyn std::error::Error>>
@@ -629,7 +715,7 @@ mod tests {
     }
 
     /// expect: "A symlink whose target is INSIDE the allowed root still works —
-    /// canonicalize resolves it at check time, so the O_NOFOLLOW open sees
+    /// canonicalize resolves it at check time, so the atomic writer places
     /// the real file, not the link" [P4] (the legitimate-use boundary of the
     /// F4 fix: only the check-to-open RACE refuses, not operator symlinks).
     #[test]
@@ -646,6 +732,34 @@ mod tests {
         // The write landed on the symlink's RESOLVED target.
         assert_eq!(std::fs::read(&real)?, b"after");
         assert_eq!(written, real.canonicalize()?);
+        Ok(())
+    }
+
+    /// expect: "Atomic replacement preserves an existing destination's
+    /// permissions and gives a new destination an owner-only mode" [P4]
+    #[test]
+    #[cfg(unix)]
+    fn write_contained_preserves_existing_mode_and_protects_new_files()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+        let existing = dir.path().join("existing.txt");
+        std::fs::write(&existing, b"before")?;
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640))?;
+
+        write_contained(&existing.to_string_lossy(), b"after")?;
+        assert_eq!(
+            std::fs::metadata(&existing)?.permissions().mode() & 0o777,
+            0o640
+        );
+
+        let new_file = dir.path().join("new.txt");
+        write_contained(&new_file.to_string_lossy(), b"new")?;
+        assert_eq!(
+            std::fs::metadata(&new_file)?.permissions().mode() & 0o777,
+            0o600
+        );
         Ok(())
     }
 

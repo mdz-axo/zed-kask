@@ -29,6 +29,11 @@ use hkask_types::NotFound;
 
 use crate::database::value::DbValue;
 
+/// Maximum bound parameters per `IN (...)` lookup. Stays below SQLite's
+/// historical 999-variable ceiling so the same query shape works with every
+/// bundled SQLCipher build, not only those configured with a larger limit.
+const SQL_VARIABLE_CHUNK_SIZE: usize = 500;
+
 impl From<crate::database::types::DbError> for EmbeddingError {
     fn from(e: crate::database::types::DbError) -> Self {
         // Preserve error kind via InfrastructureError::from(DbError)
@@ -880,17 +885,24 @@ impl EmbeddingStore {
         self.delete_by_id(&id)
     }
 
-    /// Delete the embeddings selected by `sql` — vector rows AND metadata
-    /// rows, transactionally — returning how many were deleted. The
-    /// entity-ref and passage-scoped bulk deletes share this choreography
-    /// and differ only in how they select the ids.
-    fn delete_selected_ids(&self, sql: &str, params: &[DbValue]) -> Result<usize, EmbeddingError> {
+    /// Select embedding ids for a delete operation.
+    fn select_ids_for_delete(
+        &self,
+        sql: &str,
+        params: &[DbValue],
+    ) -> Result<Vec<String>, EmbeddingError> {
         let rows = self.query_driver(sql, params)?;
         let mut ids = Vec::with_capacity(rows.len());
         for row in &rows {
             let id = row.get(0)?.as_text()?.to_string();
             ids.push(id);
         }
+        Ok(ids)
+    }
+
+    /// Delete already-selected embedding ids — vector rows AND metadata rows
+    /// — in one transaction, returning how many were deleted.
+    fn delete_ids(&self, ids: &[String]) -> Result<usize, EmbeddingError> {
         if ids.is_empty() {
             return Ok(0);
         }
@@ -902,7 +914,7 @@ impl EmbeddingStore {
         // rolls back through Drop before the connection returns to the pool.
         let transaction =
             conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        for id in &ids {
+        for id in ids {
             // vec0 is rowid-keyed; resolve the UUID to the embeddings
             // rowid and delete the vector by integer key (same pattern
             // as delete).
@@ -920,6 +932,15 @@ impl EmbeddingStore {
         }
         transaction.commit()?;
         Ok(ids.len())
+    }
+
+    /// Delete the embeddings selected by `sql` — vector rows AND metadata
+    /// rows, transactionally — returning how many were deleted. The
+    /// entity-ref and passage-scoped bulk deletes share this choreography
+    /// and differ only in how they select the ids.
+    fn delete_selected_ids(&self, sql: &str, params: &[DbValue]) -> Result<usize, EmbeddingError> {
+        let ids = self.select_ids_for_delete(sql, params)?;
+        self.delete_ids(&ids)
     }
 
     /// Delete every embedding under an entity — the vector rows AND the
@@ -951,18 +972,27 @@ impl EmbeddingStore {
         if passages.is_empty() {
             return Ok(0);
         }
-        let placeholders = vec!["?"; passages.len()].join(",");
-        let sql = format!(
-            "SELECT id FROM embeddings WHERE entity_ref = ? AND passage_text IN ({placeholders})"
-        );
-        let mut params = Vec::with_capacity(passages.len() + 1);
-        params.push(DbValue::Text(entity_ref.to_string()));
-        params.extend(
-            passages
-                .iter()
-                .map(|passage| DbValue::Text(passage.clone())),
-        );
-        self.delete_selected_ids(&sql, &params)
+        // Select in bounded batches, then delete all selected ids in one
+        // transaction. A single giant IN list would exceed SQLCipher's bound-
+        // variable ceiling; per-batch delete transactions would weaken the
+        // all-or-nothing guarantee.
+        let mut ids = Vec::new();
+        for chunk in passages.chunks(SQL_VARIABLE_CHUNK_SIZE) {
+            let placeholders = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT id FROM embeddings WHERE entity_ref = ? AND passage_text IN ({placeholders})"
+            );
+            let mut params = Vec::with_capacity(chunk.len() + 1);
+            params.push(DbValue::Text(entity_ref.to_string()));
+            params.extend(chunk.iter().map(|passage| DbValue::Text(passage.clone())));
+            ids.extend(self.select_ids_for_delete(&sql, &params)?);
+        }
+        // A passage repeated across chunks must not be deleted twice.
+        ids.sort();
+        ids.dedup();
+        self.delete_ids(&ids)
     }
 
     /// Delete vector rows whose rowid has no embeddings metadata row —
@@ -1070,9 +1100,8 @@ impl EmbeddingStore {
         &self,
         entity_refs: &[String],
     ) -> Result<Vec<(String, String)>, EmbeddingError> {
-        const QUERY_CHUNK_SIZE: usize = 500;
         let mut found = Vec::new();
-        for refs in entity_refs.chunks(QUERY_CHUNK_SIZE) {
+        for refs in entity_refs.chunks(SQL_VARIABLE_CHUNK_SIZE) {
             if refs.is_empty() {
                 continue;
             }
@@ -1202,6 +1231,35 @@ mod tests {
             "model",
             Some("p3"),
         )?;
+        Ok(())
+    }
+
+    /// A distillation watermark can cover more passages than SQLite accepts
+    /// as bound variables. Deletion must chunk the lookup, not fail (or
+    /// silently drop the tail) at the driver's variable ceiling.
+    #[test]
+    fn passage_scoped_delete_chunks_large_passage_sets() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = crate::Database::open(
+            &dir.path().join("chunked-delete.db").to_string_lossy(),
+            "chunked-delete-fixture",
+        )?;
+        let pool = db.sqlite_pool()?;
+        let driver = Arc::new(crate::database::sqlite::SqliteDriver::new(pool));
+        let dim = crate::embedding_dim();
+        let store = EmbeddingStore::from_driver(driver, dim)?;
+        let entity = crate::EntityRef::from("thread:chunked-delete");
+
+        for passage in ["covered-a", "covered-b", "keep"] {
+            store.store(&entity, &vec![0.5; dim], "model", Some(passage))?;
+        }
+        let mut passages = vec!["not-present".to_string(); 300_000];
+        passages.push("covered-a".to_string());
+        passages.push("covered-b".to_string());
+
+        let deleted = store.delete_by_entity_ref_and_passages(&entity, &passages)?;
+        assert_eq!(deleted, 2);
+        assert_eq!(store.count()?, 1, "the uncovered passage must survive");
         Ok(())
     }
 
