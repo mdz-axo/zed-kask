@@ -2759,8 +2759,9 @@ mod ifc_observe_tests {
 
         let record = records
             .iter()
-            .find(|record| record.tool == "wallet/wallet_send_ecash")
+            .find(|entry| entry.record.tool == "wallet/wallet_send_ecash")
             .expect("sensitive child tool must produce an observe record");
+        let record = &record.record;
         assert_eq!(
             record.enforcement_point,
             IfcEnforcementPoint::InferenceIpcGrant
@@ -2775,7 +2776,7 @@ mod ifc_observe_tests {
         assert!(
             !records
                 .iter()
-                .any(|record| record.tool == "research/search"),
+                .any(|entry| entry.record.tool == "research/search"),
             "non-sensitive child tools must not produce records"
         );
         clear_observe_records();

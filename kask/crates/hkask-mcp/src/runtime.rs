@@ -3287,8 +3287,9 @@ mod ifc_observe_tests {
         let records = observe_records();
         let record = records
             .iter()
-            .find(|record| record.tool == "wallet/wallet_send_ecash")
+            .find(|entry| entry.record.tool == "wallet/wallet_send_ecash")
             .expect("tainted MCP sink must produce an observe record");
+        let record = &record.record;
         assert_eq!(
             record.enforcement_point,
             IfcEnforcementPoint::McpRuntimeInvoke

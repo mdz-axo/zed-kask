@@ -637,17 +637,6 @@ mod tests {
             .expect("commit signs")
     }
 
-    fn won_escalation(keys: &Keys, condition: &Event, commit: &Event, arbiter: &Keys) -> Event {
-        EventBuilder::new(Kind::from_u16(KIND_WON_ESCALATION), "{}")
-            .tags([
-                Tag::parse(vec!["e".into(), condition.id.to_hex()]).expect("condition tag"),
-                Tag::parse(vec!["e".into(), commit.id.to_hex()]).expect("commit tag"),
-                Tag::parse(vec!["p".into(), arbiter.public_key().to_hex()]).expect("arbiter tag"),
-            ])
-            .finalize(keys)
-            .expect("escalation signs")
-    }
-
     #[test]
     fn generic_gate_admits_a_commit_without_funding_proof() {
         let author = Keys::generate();
@@ -696,9 +685,9 @@ mod tests {
         );
         let condition = won_commit(&alice, true);
         let commit = won_commit(&alice, true);
-        let alice_first = won_escalation(&alice, &condition, &commit, &arbiter);
-        let alice_second = won_escalation(&alice, &condition, &commit, &arbiter);
-        let bob_first = won_escalation(&bob, &condition, &commit, &arbiter);
+        let alice_first = crate::won_policy::escalation(&alice, &condition, &commit, &arbiter);
+        let alice_second = crate::won_policy::escalation(&alice, &condition, &commit, &arbiter);
+        let bob_first = crate::won_policy::escalation(&bob, &condition, &commit, &arbiter);
 
         assert_eq!(gate.admit(PATH_WEBSOCKET, &alice_first), Ok(()));
         assert_eq!(

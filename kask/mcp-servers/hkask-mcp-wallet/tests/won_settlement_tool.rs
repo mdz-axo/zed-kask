@@ -1,92 +1,22 @@
 //! `wallet_won_settle` through the public `Parameters<T>` tool seam.
 
+mod common;
+
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use hkask_ipc_wire::wallet_wire::{
-    WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
-};
 use hkask_mcp_test_support::parse_envelope;
-use hkask_mcp_wallet::approval::{ApprovalError, ApprovalPort};
-use hkask_mcp_wallet::config::WalletConfig;
-use hkask_mcp_wallet::engine::{HttpConnectorFactory, WalletEngine};
 use hkask_mcp_wallet::server::{WalletServer, WalletWonSettleParams};
+use hkask_mcp_wallet::test_support::ApprovePort;
 use hkask_types::WebID;
-use hkask_wallet_core::WalletNetwork;
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::Value;
-use zeroize::Zeroizing;
 
-struct ApprovePort;
-
-#[async_trait]
-impl ApprovalPort for ApprovePort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
-    async fn request_spend_approval(
-        &self,
-        request: WalletSpendRequestWire,
-    ) -> Result<WalletSpendApprovalWire, ApprovalError> {
-        Ok(WalletSpendApprovalWire {
-            approval_id: "approval-won-1".into(),
-            intent_id: request.intent_id,
-            amount_sats: request.amount_sats,
-            max_fee_sats: request.max_fee_sats,
-            destination_hash: request.destination_hash,
-            network: request.network,
-            rail: request.rail,
-            expires_at: 0,
-            mac_hex: "00".into(),
-            remaining_daily_cap_sats: 0,
-            nwc_preimage: None,
-            nwc_fee_paid_sats: None,
-            nwc_payment_hash: None,
-            won_tx_hex: request.won_tx_hex,
-            won_psbt: request.won_psbt,
-            won_condition_id: request.won_condition_id,
-            won_commit_id: request.won_commit_id,
-        })
-    }
-
-    async fn nwc_query(
-        &self,
-        _operation: WalletNwcOperationWire,
-    ) -> Result<WalletNwcResultWire, ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
+fn approve_port() -> Arc<ApprovePort> {
+    Arc::new(ApprovePort::new("approval-won-1", true))
 }
 
 async fn test_server() -> WalletServer {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let cfg = WalletConfig {
-        network: WalletNetwork::Regtest,
-        mainnet_enabled: false,
-        per_tx_cap_sats: 10_000,
-        daily_cap_sats: 50_000,
-        max_fee_sats: 100,
-        allowed_mints: vec![],
-        default_mint: String::new(),
-        nwc_label: String::new(),
-        db_path: dir.path().join("wallet.db"),
-    };
-    let engine = WalletEngine::open_in_memory(
-        cfg,
-        Zeroizing::new([1u8; 64]),
-        Arc::new(ApprovePort),
-        Arc::new(HttpConnectorFactory::new(true)),
-    )
-    .await
-    .expect("in-memory engine");
-    WalletServer::new(
-        WebID::new(),
-        Some(Arc::new(engine)),
-        None,
-        Arc::new(ApprovePort),
-    )
+    common::test_server(approve_port()).await
 }
 
 fn read_json(dir: &std::path::Path, name: &str) -> Value {
@@ -148,7 +78,7 @@ async fn wallet_won_settle_does_not_require_an_unlocked_wallet() {
         WebID::new(),
         None,
         Some("keychain locked".to_string()),
-        Arc::new(ApprovePort),
+        approve_port(),
     );
     let response = server
         .wallet_won_settle(Parameters(params))

@@ -1,7 +1,7 @@
 ---
 title: "Corpus MCP Server — Reference"
 audience: [developers, operators]
-last_updated: 2026-11-20
+last_updated: 2026-12-05
 version: "0.43.1"
 status: "Active"
 domain: "MCP Servers"
@@ -313,6 +313,18 @@ same way when it exists outside the roots; when it does not exist anywhere
 the refusal is `invalid_argument` "Cannot resolve path", so that message
 still tells an absent outside path from an existing one (shared containment
 code, not specific to this server).
+
+Contained writes are atomic at the shared enforcement point:
+`hkask_mcp_server::server::open_contained_for_write` writes a same-directory
+temporary file and `ContainedWriter::commit` renames it over the destination
+(`kask/crates/hkask-mcp-server/src/server/validation.rs:16-38`,
+`:566-616`). A final-component symlink is refused, a pre-existing hardlink is
+replaced rather than written through, an existing destination's mode is
+preserved, and a new destination is owner-only (`0600`). The hardlink and mode
+boundaries are pinned by `write_contained_replaces_a_hardlink_without_touching_the_outside_inode`
+and `write_contained_preserves_existing_mode_and_protects_new_files`
+(`validation.rs:670-760`). An intermediate directory swapped for a symlink
+after the containment check remains the documented residual.
 
 Normal PDF conversion passes the contained canonical path to Poppler and uses
 page-based OCR only where needed; it does not read the PDF container under the

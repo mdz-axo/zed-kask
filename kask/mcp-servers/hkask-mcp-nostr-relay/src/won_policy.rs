@@ -17,6 +17,20 @@ use serde_json::Value;
 pub const KIND_WON_COMMIT: u16 = 4601;
 pub const KIND_WON_ESCALATION: u16 = 4603;
 
+/// Build a signed Escalation event for the admission/policy tests. Shared so
+/// the two test modules cannot drift on the tag shape.
+#[cfg(test)]
+pub(crate) fn escalation(keys: &Keys, condition: &Event, commit: &Event, arbiter: &Keys) -> Event {
+    EventBuilder::new(Kind::from_u16(KIND_WON_ESCALATION), "{}")
+        .tags([
+            Tag::parse(vec!["e".into(), condition.id.to_hex()]).expect("condition tag"),
+            Tag::parse(vec!["e".into(), commit.id.to_hex()]).expect("commit tag"),
+            Tag::parse(vec!["p".into(), arbiter.public_key().to_hex()]).expect("arbiter tag"),
+        ])
+        .finalize(keys)
+        .expect("escalation event")
+}
+
 /// The optional WoN admission policy. Both fields are opt-in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WonAdmissionPolicy {
@@ -105,17 +119,6 @@ mod tests {
         EventBuilder::new(Kind::from_u16(KIND_WON_COMMIT), content)
             .finalize(keys)
             .expect("commit event")
-    }
-
-    fn escalation(keys: &Keys, condition: &Event, commit: &Event, arbiter: &Keys) -> Event {
-        EventBuilder::new(Kind::from_u16(KIND_WON_ESCALATION), "{}")
-            .tags([
-                Tag::parse(vec!["e".into(), condition.id.to_hex()]).expect("condition tag"),
-                Tag::parse(vec!["e".into(), commit.id.to_hex()]).expect("commit tag"),
-                Tag::parse(vec!["p".into(), arbiter.public_key().to_hex()]).expect("arbiter tag"),
-            ])
-            .finalize(keys)
-            .expect("escalation event")
     }
 
     #[test]

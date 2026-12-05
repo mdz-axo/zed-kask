@@ -2,6 +2,7 @@
 [inference]
 contract:
   input:
+    integration_points: array
     audit_rows: array
     capacity_model: object
     test_results: object
@@ -19,6 +20,9 @@ and the PR-1/PR-2/PR-3 `lisp_eval` gates are the check signals. The counts
 below are computed by this render from the supplied arrays, never typed by
 the model.
 
+## Integration points
+{{ integration_points | tojson }}
+
 ## Audit rows
 {{ audit_rows | tojson }}
 
@@ -31,8 +35,21 @@ the model.
 ## Open findings entering this check
 {{ open_findings | tojson }}
 
-{% set deps_total = audit_rows | length %}
-{% set deps_audited = audit_rows | selectattr("audited", "equalto", true) | list | length %}
+{% set deps_total = integration_points | length %}
+{% set audit_rows_total = audit_rows | length %}
+{% set coverage = namespace(deps_audited=0) %}
+{% for ip in integration_points %}
+  {% set found = namespace(value=false) %}
+  {% for row in audit_rows %}
+    {% if row.integration_point == ip.name and row.audited == true %}
+      {% set found.value = true %}
+    {% endif %}
+  {% endfor %}
+  {% if found.value %}
+    {% set coverage.deps_audited = coverage.deps_audited + 1 %}
+  {% endif %}
+{% endfor %}
+{% set deps_audited = coverage.deps_audited %}
 {% set open_critical = open_findings | selectattr("severity", "equalto", "critical") | list | length %}
 {% set tests_passed = test_results.tests_passed | default(0) %}
 {% set clippy_exit = test_results.clippy_exit | default(-1) %}
@@ -50,9 +67,11 @@ the model.
    findings.
 3. Carry the remaining open findings into the output. Do not drop a
    finding because it is inconvenient, and do not invent new ones here.
-4. The `verification` object below is the env source for PR-1 and PR-2.
-   PR-3 is evaluated separately over the `open_findings` array and the
-   iteration; this render does not branch the loop.
+4. PR-1 is evaluated over `integration_points` and `audit_rows` plus the
+   `verification` object's `tests_passed` and `clippy_exit`; PR-2 over the
+   capacity inputs and the mapped `reported_*` values. PR-3 is evaluated
+   separately over the `open_findings` array and the iteration; this render
+   does not branch the loop.
 
 ## Output
 
@@ -62,6 +81,7 @@ Emit `verification` and `open_findings`:
 {
   "verification": {
     "deps_total": {{ deps_total }},
+    "audit_rows_total": {{ audit_rows_total }},
     "deps_audited": {{ deps_audited }},
     "open_critical": {{ open_critical }},
     "tests_passed": {{ tests_passed }},

@@ -86,5 +86,7 @@ Emit `scope`, `integration_points`, `load`, and `unknowns`:
 - Scope only; do not propose fixes or estimates.
 - Every integration point cites file:line evidence from the service
   context or the code read.
+- Integration-point names are unique and non-empty; PR-1 matches audit
+  rows to integration points by name.
 - Unknown load or SLO facts remain unknown; the operator resolves them
   at the human gate.

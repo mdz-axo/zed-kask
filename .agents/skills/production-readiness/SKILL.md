@@ -201,23 +201,33 @@ abort and do not silently skip the failed check.
    `cargo test` exits 0; `clippy_exit` is clippy's real exit code.
 2. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
 
-   - form: `(begin (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define audited (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "audited" (car xs)) true) 1 0) (audited (cdr xs)))))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (and (= (audited rows) (length rows)) (= (critical findings) 0) (numberp tests_passed) (= tests_passed 1) (numberp clippy_exit) (= clippy_exit 0)))`
-   - env: `{ "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "tests_passed": <int>, "clippy_exit": <int> }`
+   - form: `(begin (define ips (if (listp integration_points) integration_points (list))) (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (define same-id (lambda (a b) (and (stringp a) (stringp b) (string= a b)))) (define ip-name (lambda (ip) (assoc "name" ip))) (define valid-name (lambda (ip) (let ((n (ip-name ip))) (and (stringp n) (not (string= n "")))))) (define all-valid-names (lambda (xs) (if (is_null xs) true (and (valid-name (car xs)) (all-valid-names (cdr xs)))))) (define name-known (lambda (n xs) (if (is_null xs) false (or (same-id n (ip-name (car xs))) (name-known n (cdr xs)))))) (define unique-names (lambda (xs) (if (is_null xs) true (and (not (name-known (ip-name (car xs)) (cdr xs))) (unique-names (cdr xs)))))) (define covered (lambda (ip xs) (if (is_null xs) false (if (and (same-id (assoc "integration_point" (car xs)) (ip-name ip)) (eq (assoc "audited" (car xs)) true)) true (covered ip (cdr xs)))))) (define all-covered (lambda (xs ys) (if (is_null xs) true (and (covered (car xs) ys) (all-covered (cdr xs) ys))))) (define known (lambda (row xs) (if (is_null xs) false (if (same-id (assoc "integration_point" row) (ip-name (car xs))) true (known row (cdr xs)))))) (define all-known (lambda (xs ys) (if (is_null xs) true (and (known (car xs) ys) (all-known (cdr xs) ys))))) (and (all-valid-names ips) (unique-names ips) (= (length rows) (length ips)) (all-covered ips rows) (all-known rows ips) (= (critical findings) 0) (numberp tests_passed) (= tests_passed 1) (numberp clippy_exit) (= clippy_exit 0)))`
+   - env: `{ "integration_points": <step 1 integration_points>, "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "tests_passed": <int>, "clippy_exit": <int> }`
 
-     The gate counts `audited` rows and `critical` findings in-form; the
-     model never types those counts.
+     The gate requires unique non-empty integration-point names, every
+     integration point to have exactly one audited row, and every audit row to
+     name a known integration point; it counts `critical` findings in-form.
+     The model never types those counts.
 
    - receipts:
 
      ```lisp-receipts
-     {"gate":"PR-1","case":"all-audited-clean","env":{"audit_rows":[{"audited":true},{"audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":true}
-     {"gate":"PR-1","case":"unaudited-dependency-fails","env":{"audit_rows":[{"audited":true},{"audited":false}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"open-critical-fails","env":{"audit_rows":[{"audited":true}],"open_findings":[{"severity":"critical"}],"tests_passed":1,"clippy_exit":0},"expected":false}
-     {"gate":"PR-1","case":"clippy-failure-fails","env":{"audit_rows":[{"audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":101},"expected":false}
+     {"gate":"PR-1","case":"all-audited-clean","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"no-integration-points-clean","env":{"integration_points":[],"audit_rows":[],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":true}
+     {"gate":"PR-1","case":"duplicate-integration-point-names-fails","env":{"integration_points":[{"name":"db"},{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"empty-integration-point-name-fails","env":{"integration_points":[{"name":""}],"audit_rows":[{"integration_point":"","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"omitted-integration-point-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"duplicate-row-masks-missing-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"unaudited-dependency-fails","env":{"integration_points":[{"name":"db"},{"name":"stripe"}],"audit_rows":[{"integration_point":"db","audited":true},{"integration_point":"stripe","audited":false}],"open_findings":[],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"open-critical-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[{"severity":"critical"}],"tests_passed":1,"clippy_exit":0},"expected":false}
+     {"gate":"PR-1","case":"clippy-failure-fails","env":{"integration_points":[{"name":"db"}],"audit_rows":[{"integration_point":"db","audited":true}],"open_findings":[],"tests_passed":1,"clippy_exit":101},"expected":false}
      ```
 
-3. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). The
-   `reported_*` values come from `capacity_model`; PR-2 recomputes them
+3. Call `lisp_eval` for **PR-2** (capacity arithmetic gate). Map the
+   `capacity_model` fields to the gate's reported inputs:
+   `reported_avg = capacity_model.avg_qps`,
+   `reported_peak = capacity_model.peak_qps`, and
+   `reported_storage = capacity_model.storage_bytes`. PR-2 recomputes them
    from the raw inputs, so model arithmetic cannot pass by assertion:
 
    - form: `(and (numberp dau) (>= dau 0) (numberp actions) (>= actions 0) (numberp peak_mult) (>= peak_mult 1) (numberp records_per_day) (>= records_per_day 0) (numberp record_bytes) (>= record_bytes 0) (numberp retention_days) (>= retention_days 0) (numberp reported_avg) (numberp reported_peak) (numberp reported_storage) (let ((avg (/ (* dau actions) 86400)) (peak (* avg peak_mult)) (storage (* records_per_day record_bytes retention_days))) (and (= reported_avg avg) (= reported_peak peak) (= reported_storage storage))))`
@@ -254,6 +264,7 @@ abort and do not silently skip the failed check.
 
    ```json
    {
+     "integration_points": [<step 1 integration_points>],
      "audit_rows": [<step 2 audit_rows, updated after hardening>],
      "capacity_model": <step 4 capacity_model>,
      "test_results": {
@@ -270,8 +281,11 @@ abort and do not silently skip the failed check.
    }
    ```
 
-   It emits `verification` and `open_findings`. PR-3 is authoritative; the
-   render does not branch the loop.
+   It emits `verification` and `open_findings`. PR-1 is evaluated over
+   `integration_points` and `audit_rows` plus the `verification` object's
+   `tests_passed` and `clippy_exit`; PR-2 over the capacity inputs and the
+   mapped `reported_*` values. PR-3 is authoritative; the render does not
+   branch the loop.
 
 ### 6. Act
 

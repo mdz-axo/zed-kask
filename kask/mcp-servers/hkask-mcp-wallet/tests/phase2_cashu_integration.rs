@@ -987,6 +987,67 @@ async fn open_reconcile_fixture(
     (engine, ledger, wallet)
 }
 
+async fn add_melt_quote(
+    wallet: &cdk::wallet::Wallet,
+    mint_url: &cdk_common::mint_url::MintUrl,
+    quote_id: &str,
+    state: cdk_common::MeltQuoteState,
+    payment_proof: Option<String>,
+    used_by_operation: Option<String>,
+) {
+    wallet
+        .localstore
+        .add_melt_quote(cdk_common::wallet::MeltQuote {
+            id: quote_id.to_string(),
+            mint_url: Some(mint_url.clone()),
+            unit: CurrencyUnit::Sat,
+            amount: Amount::from(100),
+            request: "lnbcrt1-test".to_string(),
+            fee_reserve: Amount::from(2),
+            state,
+            expiry: 9_999_999_999,
+            payment_proof,
+            estimated_blocks: None,
+            fee_index: None,
+            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
+            used_by_operation,
+            version: 0,
+        })
+        .await
+        .expect("add melt quote");
+}
+
+async fn add_melt_saga(
+    wallet: &cdk::wallet::Wallet,
+    mint_url: &cdk_common::mint_url::MintUrl,
+    saga_id: uuid::Uuid,
+    quote_id: &str,
+    state: cdk_common::wallet::MeltSagaState,
+) {
+    wallet
+        .localstore
+        .add_saga(cdk_common::wallet::WalletSaga::new(
+            saga_id,
+            cdk_common::wallet::WalletSagaState::Melt(state),
+            Amount::from(100),
+            mint_url.clone(),
+            CurrencyUnit::Sat,
+            cdk_common::wallet::OperationData::Melt(cdk_common::wallet::MeltOperationData {
+                quote_id: quote_id.to_string(),
+                amount: Amount::from(100),
+                fee_reserve: Amount::from(2),
+                counter_start: None,
+                counter_end: None,
+                change_amount: None,
+                metadata: HashMap::new(),
+                final_proof_ys: None,
+                change_blinded_messages: None,
+            }),
+        ))
+        .await
+        .expect("add melt saga");
+}
+
 /// A crash after `prepare_melt` but before `confirm` leaves a `ProofsReserved`
 /// saga. Recovery compensates it (no payment occurred), and the ledger row
 /// must leave `reconciling` so the active payment_hash no longer blocks a
@@ -1000,50 +1061,23 @@ async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() 
     let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
     let payment_hash = "cd".repeat(32);
 
-    wallet
-        .localstore
-        .add_melt_quote(cdk_common::wallet::MeltQuote {
-            id: quote_id.clone(),
-            mint_url: Some(mint_url.clone()),
-            unit: CurrencyUnit::Sat,
-            amount: Amount::from(100),
-            request: "lnbcrt1-test".to_string(),
-            fee_reserve: Amount::from(2),
-            state: cdk_common::MeltQuoteState::Unpaid,
-            expiry: 9_999_999_999,
-            payment_proof: None,
-            estimated_blocks: None,
-            fee_index: None,
-            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
-            used_by_operation: Some(saga_id.to_string()),
-            version: 0,
-        })
-        .await
-        .expect("add melt quote");
-    wallet
-        .localstore
-        .add_saga(cdk_common::wallet::WalletSaga::new(
-            saga_id,
-            cdk_common::wallet::WalletSagaState::Melt(
-                cdk_common::wallet::MeltSagaState::ProofsReserved,
-            ),
-            Amount::from(100),
-            mint_url,
-            CurrencyUnit::Sat,
-            cdk_common::wallet::OperationData::Melt(cdk_common::wallet::MeltOperationData {
-                quote_id: quote_id.clone(),
-                amount: Amount::from(100),
-                fee_reserve: Amount::from(2),
-                counter_start: None,
-                counter_end: None,
-                change_amount: None,
-                metadata: HashMap::new(),
-                final_proof_ys: None,
-                change_blinded_messages: None,
-            }),
-        ))
-        .await
-        .expect("add melt saga");
+    add_melt_quote(
+        &wallet,
+        &mint_url,
+        &quote_id,
+        cdk_common::MeltQuoteState::Unpaid,
+        None,
+        Some(saga_id.to_string()),
+    )
+    .await;
+    add_melt_saga(
+        &wallet,
+        &mint_url,
+        saga_id,
+        &quote_id,
+        cdk_common::wallet::MeltSagaState::ProofsReserved,
+    )
+    .await;
 
     let row = LedgerRow {
         id: "ledger-reconcile-comp".to_string(),
@@ -1123,50 +1157,23 @@ async fn reconcile_leaves_quote_matched_to_still_incomplete_saga_untouched() {
     // The mint does not know this quote. Recovery therefore fails its status
     // check and leaves the saga in `still_incomplete`; the local quote remains
     // stale Unpaid, which the old ordering mistook for a compensatable melt.
-    wallet
-        .localstore
-        .add_melt_quote(cdk_common::wallet::MeltQuote {
-            id: quote_id.clone(),
-            mint_url: Some(mint_url.clone()),
-            unit: CurrencyUnit::Sat,
-            amount: Amount::from(100),
-            request: "lnbcrt1-test".to_string(),
-            fee_reserve: Amount::from(2),
-            state: cdk_common::MeltQuoteState::Unpaid,
-            expiry: 9_999_999_999,
-            payment_proof: None,
-            estimated_blocks: None,
-            fee_index: None,
-            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
-            used_by_operation: Some(saga_id.to_string()),
-            version: 0,
-        })
-        .await
-        .expect("add local melt quote");
-    wallet
-        .localstore
-        .add_saga(cdk_common::wallet::WalletSaga::new(
-            saga_id,
-            cdk_common::wallet::WalletSagaState::Melt(
-                cdk_common::wallet::MeltSagaState::MeltRequested,
-            ),
-            Amount::from(100),
-            mint_url,
-            CurrencyUnit::Sat,
-            cdk_common::wallet::OperationData::Melt(cdk_common::wallet::MeltOperationData {
-                quote_id: quote_id.clone(),
-                amount: Amount::from(100),
-                fee_reserve: Amount::from(2),
-                counter_start: None,
-                counter_end: None,
-                change_amount: None,
-                metadata: HashMap::new(),
-                final_proof_ys: None,
-                change_blinded_messages: None,
-            }),
-        ))
-        .await
-        .expect("add incomplete melt saga");
+    add_melt_quote(
+        &wallet,
+        &mint_url,
+        &quote_id,
+        cdk_common::MeltQuoteState::Unpaid,
+        None,
+        Some(saga_id.to_string()),
+    )
+    .await;
+    add_melt_saga(
+        &wallet,
+        &mint_url,
+        saga_id,
+        &quote_id,
+        cdk_common::wallet::MeltSagaState::MeltRequested,
+    )
+    .await;
 
     let row = LedgerRow {
         id: "ledger-reconcile-quote-only".to_string(),
@@ -1382,26 +1389,15 @@ async fn reconcile_settles_reconciling_melt_row_from_paid_quote() {
     let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
     let preimage = "11".repeat(32);
 
-    wallet
-        .localstore
-        .add_melt_quote(cdk_common::wallet::MeltQuote {
-            id: quote_id.clone(),
-            mint_url: Some(mint_url.clone()),
-            unit: CurrencyUnit::Sat,
-            amount: Amount::from(100),
-            request: "lnbcrt1-test".to_string(),
-            fee_reserve: Amount::from(2),
-            state: cdk_common::MeltQuoteState::Paid,
-            expiry: 9_999_999_999,
-            payment_proof: Some(preimage.clone()),
-            estimated_blocks: None,
-            fee_index: None,
-            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
-            used_by_operation: None,
-            version: 0,
-        })
-        .await
-        .expect("add paid melt quote");
+    add_melt_quote(
+        &wallet,
+        &mint_url,
+        &quote_id,
+        cdk_common::MeltQuoteState::Paid,
+        Some(preimage.clone()),
+        None,
+    )
+    .await;
     wallet
         .localstore
         .add_transaction(cdk_common::wallet::Transaction {

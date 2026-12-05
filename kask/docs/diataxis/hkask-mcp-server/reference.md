@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Reference: API Surface"
 audience: [developers building or extending hKask MCP servers]
-last_updated: 2026-10-19
+last_updated: 2026-12-05
 version: "3.0.0"
 status: "Active"
 domain: "MCP"
@@ -68,10 +68,10 @@ Defined at `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:19-35`.
 | `ToolContext`, `execute_tool` | `kask/crates/hkask-mcp-server/src/server/tool_execution.rs:97-149` |
 | `parse_env_warn`, `resolve_credential`, `resolve_db_passphrase` | `kask/crates/hkask-mcp-server/src/server/credentials.rs:8-144` |
 | `run_stdio_server` | `kask/crates/hkask-mcp-server/src/server/transport.rs` (`run_stdio_server`) |
-| `validate_identifier`, `validate_path` | `kask/crates/hkask-mcp-server/src/server/validation.rs:5-69` |
+| `validate_identifier`, `validate_path` | `kask/crates/hkask-mcp-server/src/server/validation.rs:98-134` |
 | `validate_tool_url_with_dns` | `kask/crates/hkask-mcp-server/src/security.rs` |
-| `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `read_capped` | `kask/crates/hkask-mcp-server/src/server/validation.rs:498-500`, `kask/crates/hkask-mcp-server/src/server/validation.rs:440-442`, `kask/crates/hkask-mcp-server/src/server/validation.rs:778-799` |
-| `map_infra_error`, `map_io_error`, `map_join_error`, `map_memory_store_error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:71-163` |
+| `MAX_READ_BYTES`, `contain_for_read`, `contain_for_write`, `read_capped` | `kask/crates/hkask-mcp-server/src/server/validation.rs:309`, `kask/crates/hkask-mcp-server/src/server/validation.rs:622`, `kask/crates/hkask-mcp-server/src/server/validation.rs:550`, `kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007` |
+| `map_infra_error`, `map_io_error`, `map_join_error`, `map_memory_store_error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:147-235` |
 | `AnyJsonValue`, `find_boolean_schema_positions`, `string_enum`, `optional_string_enum`, `optional_string_enum_list` | `kask/crates/hkask-types/src/tool_schema.rs` (the arbitrary-JSON codec, the boolean-schema scan, and the closed-vocabulary enum helpers) |
 
 `McpToolError` and additional helpers remain available through the public `server` module (`kask/crates/hkask-mcp-server/src/server.rs:38-57`).
@@ -220,16 +220,16 @@ Definition and constructors: `kask/crates/hkask-mcp-server/src/server/error.rs` 
 
 | API | Behavior | Evidence |
 |---|---|---|
-| `validate_identifier` | non-empty, bounded, alphanumeric plus `_ . - :` | `kask/crates/hkask-mcp-server/src/server/validation.rs:5-34` |
-| `validate_path` | non-empty, bounded, no control chars or parent traversal | `kask/crates/hkask-mcp-server/src/server/validation.rs:36-69` |
-| `contain_for_write` | canonicalize leniently under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:440-442` |
-| `contain_for_read` | canonicalize existing target under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:375-378` |
-| `read_capped` | contain, stat, enforce cap, read | `kask/crates/hkask-mcp-server/src/server/validation.rs:778-799` |
-| `set_artifact_owner` | record the running server's artifact owner once at bootstrap | `kask/crates/hkask-mcp-server/src/server/validation.rs:258-274` |
-| `MAX_READ_BYTES` | 32 MiB | `kask/crates/hkask-mcp-server/src/server/validation.rs:498-500` |
-| `resolve_max_read_bytes` | `HKASK_MCP_MAX_READ_BYTES`, warn/default on invalid | `kask/crates/hkask-mcp-server/src/server/validation.rs:171-201` |
+| `validate_identifier` | non-empty, bounded, alphanumeric plus `_ . - :` | `kask/crates/hkask-mcp-server/src/server/validation.rs:98-109` |
+| `validate_path` | non-empty, bounded, no control chars or parent traversal | `kask/crates/hkask-mcp-server/src/server/validation.rs:118-134` |
+| `contain_for_write` | canonicalize leniently under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:550` |
+| `contain_for_read` | canonicalize existing target under an allowed root | `kask/crates/hkask-mcp-server/src/server/validation.rs:622` |
+| `read_capped` | contain, stat, enforce cap, read | `kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007` |
+| `set_artifact_owner` | record the running server's artifact owner once at bootstrap | `kask/crates/hkask-mcp-server/src/server/validation.rs:418-431` |
+| `MAX_READ_BYTES` | 32 MiB | `kask/crates/hkask-mcp-server/src/server/validation.rs:309` |
+| `resolve_max_read_bytes` | `HKASK_MCP_MAX_READ_BYTES`, warn/default on invalid | `kask/crates/hkask-mcp-server/src/server/validation.rs:317-342` |
 
-Allowed roots are the process current directory, hKask data directory, and hKask artifacts directory. Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded by `set_artifact_owner` at bootstrap (`kask/crates/hkask-mcp-server/src/server/validation.rs:258-299`).[^cwe22]
+Allowed roots are the process current directory, hKask data directory, and hKask artifacts directory. Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded by `set_artifact_owner` at bootstrap (`kask/crates/hkask-mcp-server/src/server/validation.rs:418-442`).[^cwe22]
 
 ### URL safety
 
@@ -245,10 +245,10 @@ The strict policy rejects non-HTTP(S) schemes, embedded credentials, loopback, p
 
 | API | Source | Evidence |
 |---|---|---|
-| `map_io_error` | `std::io::Error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:71-90` |
-| `map_join_error` | `tokio::task::JoinError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:92-104` |
-| `map_infra_error` | `InfrastructureError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:106-129` |
-| `map_memory_store_error` | `MemoryStoreError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:131-163` |
+| `map_io_error` | `std::io::Error` | `kask/crates/hkask-mcp-server/src/server/validation.rs:147-155` |
+| `map_join_error` | `tokio::task::JoinError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:163-169` |
+| `map_infra_error` | `InfrastructureError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:179-203` |
+| `map_memory_store_error` | `MemoryStoreError` | `kask/crates/hkask-mcp-server/src/server/validation.rs:205-235` |
 
 ## Tool-schema helpers
 
@@ -274,8 +274,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-010
-verified_date: 2026-12-01
-verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-96; kask/crates/hkask-mcp-server/src/server/validation.rs:5-169,258-381,590-611; kask/crates/hkask-mcp-server/src/security.rs:334-397
+verified_date: 2026-12-05
+verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-96; kask/crates/hkask-mcp-server/src/server/validation.rs:90-235,418-550,582-616; kask/crates/hkask-mcp-server/src/security.rs:334-397
 status: VERIFIED
 -->
 
@@ -353,9 +353,9 @@ let destination = contain_for_write(&output_path)?;
 let input = read_capped(&input_path, MAX_READ_BYTES)?;
 ```
 
-`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:440-442,498-500`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path; reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:778-799`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:498-500`).[^cwe22]
+`contain_for_read` and `contain_for_write` accept paths only under the process working directory, hKask data directory, or artifact directory after canonicalization (`kask/crates/hkask-mcp-server/src/server/validation.rs:550`, `:622`). Reads may use the whole artifacts tree; writes are confined to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap. Writes may target a not-yet-created path; reads require an existing path. `read_capped` checks metadata length before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007`). The default cap is 32 MiB (`kask/crates/hkask-mcp-server/src/server/validation.rs:309`).[^cwe22]
 
-If the tool needs the environment-configurable cap, use `hkask_mcp_server::server::resolve_max_read_bytes()` (`kask/crates/hkask-mcp-server/src/server/validation.rs:171-201`). It warns on zero or malformed values and falls back to `MAX_READ_BYTES`.
+If the tool needs the environment-configurable cap, use `hkask_mcp_server::server::resolve_max_read_bytes()` (`kask/crates/hkask-mcp-server/src/server/validation.rs:317-342`). It warns on zero or malformed values and falls back to `MAX_READ_BYTES`.
 
 ### Validate an untrusted URL
 
@@ -392,10 +392,10 @@ The first performs synchronous strict checks without DNS; the second validates t
 
 Use the root exports to map runtime failures into typed tool categories:
 
-- `map_io_error`: file-not-found and permission failures remain caller-fixable (`kask/crates/hkask-mcp-server/src/server/validation.rs:71-90`);
-- `map_join_error`: cancellation becomes `unavailable`, panic becomes `internal` (`kask/crates/hkask-mcp-server/src/server/validation.rs:92-104`);
-- `map_infra_error`: not-found and database connection variants retain their categories (`kask/crates/hkask-mcp-server/src/server/validation.rs:106-129`);
-- `map_memory_store_error`: memory/storage variants delegate to the same classification policy (`kask/crates/hkask-mcp-server/src/server/validation.rs:131-163`).
+- `map_io_error`: file-not-found and permission failures remain caller-fixable (`kask/crates/hkask-mcp-server/src/server/validation.rs:147-155`);
+- `map_join_error`: cancellation becomes `unavailable`, panic becomes `internal` (`kask/crates/hkask-mcp-server/src/server/validation.rs:163-169`);
+- `map_infra_error`: not-found and database connection variants retain their categories (`kask/crates/hkask-mcp-server/src/server/validation.rs:179-203`);
+- `map_memory_store_error`: memory/storage variants delegate to the same classification policy (`kask/crates/hkask-mcp-server/src/server/validation.rs:205-235`).
 
 ### Inspect tool outcome accounting
 

@@ -15,9 +15,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
+use chrono::{SecondsFormat, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -517,33 +518,71 @@ impl IfcObserveRecord {
     }
 }
 
+/// Schema version of the durable observe log. Pre-release: no backward
+/// compatibility is promised, so readers do not carry legacy decoders.
+pub const IFC_OBSERVE_LOG_SCHEMA_VERSION: u32 = 1;
+
+/// One durable observation of a would-be decision.
+///
+/// The envelope answers when/where/order; `record` carries what was flagged
+/// and why. The log is append-only: corrections are new entries, never
+/// mutations of historical observations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct IfcObserveLogEntry {
+    pub schema_version: u32,
+    /// RFC 3339 UTC observation time, stamped before the append attempt so
+    /// a delayed or failed write cannot falsify when the decision occurred.
+    pub recorded_at: String,
+    pub pid: u32,
+    /// Per-process monotonic sequence, starting at 1.
+    pub process_seq: u64,
+    pub record: IfcObserveRecord,
+}
+
+impl IfcObserveLogEntry {
+    fn new(record: IfcObserveRecord) -> Self {
+        Self {
+            schema_version: IFC_OBSERVE_LOG_SCHEMA_VERSION,
+            recorded_at: Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true),
+            pid: std::process::id(),
+            process_seq: OBSERVE_PROCESS_SEQ.fetch_add(1, Ordering::Relaxed),
+            record,
+        }
+    }
+}
+
 const OBSERVE_LOG_CAP: usize = 1024;
-static OBSERVE_LOG: LazyLock<RwLock<Vec<IfcObserveRecord>>> =
+static OBSERVE_PROCESS_SEQ: AtomicU64 = AtomicU64::new(1);
+static OBSERVE_LOG: LazyLock<RwLock<Vec<IfcObserveLogEntry>>> =
     LazyLock::new(|| RwLock::new(Vec::new()));
 
-/// Emit an observe record to the structured log and the in-process ring
-/// buffer (used by tests and the future Phase 3 review surface).
+/// Emit an observe record to the structured log, the durable JSONL log (when
+/// configured), and the in-process ring buffer.
 pub fn record_observe(record: IfcObserveRecord) {
+    let entry = IfcObserveLogEntry::new(record);
     tracing::info!(
         target: "hkask.ifc.observe",
-        enforcement_point = record.enforcement_point.as_str(),
-        thread_id = %record.thread_id,
-        turn_id = %record.turn_id,
-        tool = %record.tool,
-        sink = record.sink.as_str(),
-        context_label = record.context_label.as_str(),
-        decision = ?record.decision,
-        taint_sources = ?record.taint_sources,
+        recorded_at = %entry.recorded_at,
+        process_seq = entry.process_seq,
+        pid = entry.pid,
+        enforcement_point = entry.record.enforcement_point.as_str(),
+        thread_id = %entry.record.thread_id,
+        turn_id = %entry.record.turn_id,
+        tool = %entry.record.tool,
+        sink = entry.record.sink.as_str(),
+        context_label = entry.record.context_label.as_str(),
+        decision = ?entry.record.decision,
+        taint_sources = ?entry.record.taint_sources,
         "S1 observe: sensitive sink reached from a tainted context (allowed)"
     );
     if let Some(path) = observe_log_path() {
-        append_observe_jsonl(&path, &record);
+        append_observe_jsonl(&path, &entry);
     }
     if let Ok(mut log) = OBSERVE_LOG.write() {
         if log.len() >= OBSERVE_LOG_CAP {
             log.remove(0);
         }
-        log.push(record);
+        log.push(entry);
     }
 }
 
@@ -563,13 +602,10 @@ pub fn observe_log_path() -> Option<PathBuf> {
     OBSERVE_LOG_PATH.read().ok().and_then(|slot| slot.clone())
 }
 
-fn append_observe_jsonl(path: &Path, record: &IfcObserveRecord) {
+fn append_observe_jsonl(path: &Path, entry: &IfcObserveLogEntry) {
     use std::io::Write as _;
 
-    let Ok(line) = serde_json::to_string(&serde_json::json!({
-        "pid": std::process::id(),
-        "record": record,
-    })) else {
+    let Ok(line) = serde_json::to_string(entry) else {
         return;
     };
     if let Some(parent) = path.parent() {
@@ -594,19 +630,18 @@ fn append_observe_jsonl(path: &Path, record: &IfcObserveRecord) {
     }
 }
 
-/// Read a durable JSONL observe log in file order. Blank lines and
-/// malformed records are skipped.
-pub fn read_observe_log(path: &Path) -> std::io::Result<Vec<IfcObserveRecord>> {
+/// Read a durable JSONL observe log in file order. Blank lines, legacy
+/// pre-schema lines, and malformed records are skipped.
+pub fn read_observe_log(path: &Path) -> std::io::Result<Vec<IfcObserveLogEntry>> {
     let text = std::fs::read_to_string(path)?;
     Ok(text
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|value| serde_json::from_value(value.get("record")?.clone()).ok())
+        .filter_map(|line| serde_json::from_str::<IfcObserveLogEntry>(line).ok())
         .collect())
 }
 
-pub fn observe_records() -> Vec<IfcObserveRecord> {
+pub fn observe_records() -> Vec<IfcObserveLogEntry> {
     OBSERVE_LOG
         .read()
         .map(|log| log.clone())
@@ -683,6 +718,18 @@ pub fn clear_call_context(caller: &WebID) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// Serializes the tests that mutate the process-global observe ring
+    /// buffer and durable-log path.
+    static OBSERVE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Reset both process-global observe surfaces so a panic in one test
+    /// cannot leak state into the next.
+    fn reset_observe_globals() {
+        clear_observe_records();
+        set_observe_log_path(None);
+    }
 
     #[test]
     fn trust_labels_are_attached_not_inferred_from_text() {
@@ -922,7 +969,10 @@ mod tests {
 
     #[test]
     fn observe_records_name_sink_and_taint_source_and_never_block() {
-        clear_observe_records();
+        let _guard = OBSERVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reset_observe_globals();
         let record = IfcObserveRecord::for_decision(
             IfcEnforcementPoint::ThreadDispatch,
             "thread-1",
@@ -942,25 +992,29 @@ mod tests {
         record_observe(record);
         let records = observe_records();
         assert!(
-            records.iter().any(|r| r.tool == "terminal"
-                && r.sink == SensitiveSink::TerminalOrSubprocess
-                && r.taint_sources == vec![TaintSource::fetched_document("fetch")]),
+            records.iter().any(|entry| entry.record.tool == "terminal"
+                && entry.record.sink == SensitiveSink::TerminalOrSubprocess
+                && entry.record.taint_sources == vec![TaintSource::fetched_document("fetch")]),
             "observe record must name the sink and taint source"
         );
-        clear_observe_records();
+        reset_observe_globals();
     }
 
     #[test]
     fn durable_observe_log_round_trips_records() {
+        let _guard = OBSERVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reset_observe_globals();
         let dir =
             std::env::temp_dir().join(format!("hkask-ifc-observe-test-{}", std::process::id()));
         let path = dir.join("observe.jsonl");
         let _ = std::fs::remove_dir_all(&dir);
 
         set_observe_log_path(Some(path.clone()));
-        let record = IfcObserveRecord::for_decision(
+        let first = IfcObserveRecord::for_decision(
             IfcEnforcementPoint::ThreadDispatch,
-            "durable-observe-test",
+            "durable-observe-test-1",
             "turn-1",
             "terminal",
             SensitiveSink::TerminalOrSubprocess,
@@ -968,17 +1022,64 @@ mod tests {
             vec![TaintSource::fetched_document("fetch")],
         )
         .expect("tainted sink records");
-        record_observe(record.clone());
+        let second = IfcObserveRecord::for_decision(
+            IfcEnforcementPoint::ThreadDispatch,
+            "durable-observe-test-2",
+            "turn-1",
+            "terminal",
+            SensitiveSink::TerminalOrSubprocess,
+            TrustLabel::UntrustedExternal,
+            vec![TaintSource::fetched_document("fetch")],
+        )
+        .expect("tainted sink records");
+        record_observe(first.clone());
+        record_observe(second.clone());
         set_observe_log_path(None);
 
-        let records = read_observe_log(&path).expect("durable log reads");
-        let matching: Vec<_> = records
+        let entries = read_observe_log(&path).expect("durable log reads");
+        let matching: Vec<_> = entries
             .into_iter()
-            .filter(|candidate| candidate.thread_id == "durable-observe-test")
+            .filter(|entry| entry.record.thread_id.starts_with("durable-observe-test"))
             .collect();
-        assert_eq!(matching, vec![record]);
+        assert_eq!(matching.len(), 2);
+        assert_eq!(matching[0].record, first);
+        assert_eq!(matching[1].record, second);
+        for entry in &matching {
+            assert_eq!(entry.schema_version, IFC_OBSERVE_LOG_SCHEMA_VERSION);
+            assert_eq!(entry.pid, std::process::id());
+            assert!(
+                entry.recorded_at.ends_with('Z'),
+                "recorded_at must be RFC 3339 UTC: {}",
+                entry.recorded_at
+            );
+            chrono::DateTime::parse_from_rfc3339(&entry.recorded_at)
+                .expect("recorded_at must parse as RFC 3339");
+        }
+        assert_eq!(
+            matching[1].process_seq,
+            matching[0].process_seq + 1,
+            "process_seq must be monotonic"
+        );
+
+        // Legacy pre-schema lines and malformed lines are skipped.
+        {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .expect("open durable log for append");
+            writeln!(file, "{{\"pid\":1,\"record\":{{}}}}").expect("append legacy line");
+            writeln!(file, "not json").expect("append malformed line");
+        }
+        let reread = read_observe_log(&path).expect("durable log rereads");
+        assert_eq!(
+            reread.len(),
+            2,
+            "legacy and malformed lines must be skipped"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
+        reset_observe_globals();
     }
 
     #[test]

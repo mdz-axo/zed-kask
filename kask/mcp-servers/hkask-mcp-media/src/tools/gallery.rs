@@ -1200,7 +1200,8 @@ impl MediaServer {
                         "face tag {tag_id} not found in the current gallery"
                     )));
                 };
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&tag.value)
+                if let Some(face_group) = face_group
+                    && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&tag.value)
                     && let Some(index) = parsed["face_index"].as_u64()
                     && index != face_group as u64
                 {
@@ -1210,6 +1211,11 @@ impl MediaServer {
                 }
                 targets.push(tag);
             } else {
+                let Some(face_group) = face_group else {
+                    return Err(McpToolError::invalid_argument(
+                        "face_group is required with image_index or image_id; omit it only when face_tag_id names the exact face tag",
+                    ));
+                };
                 let image = if let Some(image_id) = image_id
                     .as_deref()
                     .map(str::trim)
@@ -1279,7 +1285,10 @@ impl MediaServer {
                     continue;
                 }
                 let mut new_value = serde_json::json!({
-                    "face_index": parsed["face_index"].as_u64().unwrap_or(face_group as u64),
+                    "face_index": parsed["face_index"]
+                        .as_u64()
+                        .or(face_group.map(|group| group as u64))
+                        .unwrap_or_default(),
                     "face_id": fid,
                     "name": resolved_name,
                 });
@@ -2923,6 +2932,24 @@ pub(super) mod tests {
         );
         assert_eq!(renamed["status"], "named");
         assert_eq!(renamed["images_updated"], 1);
+
+        // The exact-tag arm does not need an image-local group: the tag id
+        // already names one face, and the response leaves face_group null.
+        let tag_named = payload(
+            &server
+                .gallery_name_face(wire(serde_json::json!({
+                    "face_tag_id": tag_b.id, "face_id": face.id, "rename": true,
+                }))?)
+                .await?,
+        );
+        assert_eq!(tag_named["status"], "named");
+        assert_eq!(tag_named["face_group"], serde_json::Value::Null);
+        let b_tags = server.gallery_store.get_tags(&assets[1].id)?;
+        let b_face = b_tags
+            .iter()
+            .find(|tag| tag.id == tag_b.id)
+            .ok_or("image B face tag")?;
+        assert!(b_face.value.contains("Alice Example"));
         Ok(())
     }
 

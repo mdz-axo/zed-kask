@@ -119,29 +119,25 @@ fn bad_address_is_rejected() {
 
 #[test]
 fn dust_output_is_rejected() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    generate_with(dir.path(), false, false, false);
-    won_interop_b::verify(dir.path()).expect("valid scenario verifies");
-    let report = report(dir.path(), "report-b.json");
-    assert!(check_passed(&report, "negative_dust_output"));
+    assert_negative_check(
+        won_interop_b::verify,
+        "report-b.json",
+        "negative_dust_output",
+    );
 }
 
 #[test]
 fn zero_fee_is_rejected() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    generate_with(dir.path(), false, false, false);
-    won_interop_b::verify(dir.path()).expect("valid scenario verifies");
-    let report = report(dir.path(), "report-b.json");
-    assert!(check_passed(&report, "negative_fee_zero"));
+    assert_negative_check(won_interop_b::verify, "report-b.json", "negative_fee_zero");
 }
 
 #[test]
 fn excessive_fee_is_rejected() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    generate_with(dir.path(), false, false, false);
-    won_interop_b::verify(dir.path()).expect("valid scenario verifies");
-    let report = report(dir.path(), "report-b.json");
-    assert!(check_passed(&report, "negative_fee_above_cap"));
+    assert_negative_check(
+        won_interop_b::verify,
+        "report-b.json",
+        "negative_fee_above_cap",
+    );
 }
 
 #[test]

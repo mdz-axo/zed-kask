@@ -43,7 +43,41 @@ never typed by the model.
 {{ open_findings | tojson }}
 
 {% set paths_total = paths | length %}
-{% set paths_classified = decisions | length %}
+{% set coverage = namespace(paths_classified=0) %}
+{% for path in paths %}
+  {% set found = namespace(value=false) %}
+  {% for decision in decisions %}
+    {% if decision.path_id == path.id %}
+      {% set found.value = true %}
+    {% endif %}
+  {% endfor %}
+  {% if found.value %}
+    {% set coverage.paths_classified = coverage.paths_classified + 1 %}
+  {% endif %}
+{% endfor %}
+{% set paths_classified = coverage.paths_classified %}
+{% set rtw = namespace(total=0, covered=0) %}
+{% for path in paths %}
+  {% if path.read_then_write != false %}
+    {% set rtw.total = rtw.total + 1 %}
+    {% set found = namespace(value=false) %}
+    {% for row in anomaly_rows %}
+      {% if row.path_id == path.id %}
+        {% set found.value = true %}
+      {% endif %}
+    {% endfor %}
+    {% if found.value %}
+      {% set rtw.covered = rtw.covered + 1 %}
+    {% endif %}
+  {% endif %}
+{% endfor %}
+{% set anomaly_rows_total = anomaly_rows | length %}
+{% set row_checks = namespace(with_reason=0) %}
+{% for row in anomaly_rows %}
+  {% if row.reproduced == false and (row.evidence | default("")) != "" %}
+    {% set row_checks.with_reason = row_checks.with_reason + 1 %}
+  {% endif %}
+{% endfor %}
 {% set anomalies_reproduced = anomaly_rows | selectattr("reproduced", "equalto", true) | list | length %}
 {% set anomalies_prevented = anomaly_rows | selectattr("reproduced", "equalto", true) | selectattr("prevention_test_passed", "equalto", true) | list | length %}
 {% set tests_passed = 1 if test_results.cargo_test_exit == 0 else 0 %}
@@ -54,19 +88,24 @@ never typed by the model.
 ## Method
 
 1. `paths_total` is the number of supplied paths; `paths_classified` is the
-   number of decision rows. A path without a decision is unclassified.
-2. `anomalies_reproduced` counts rows with `reproduced: true`;
+   number of paths with at least one matching decision row. A path without a
+   decision is unclassified; duplicate decision rows do not increase coverage.
+2. `rtw_paths_total` counts paths whose `read_then_write` is not `false`
+   (a missing field fails closed); `rtw_paths_covered` counts those with at
+   least one anomaly row. `anomaly_rows_with_reason` counts non-reproduced
+   rows with non-empty evidence.
+3. `anomalies_reproduced` counts rows with `reproduced: true`;
    `anomalies_prevented` counts those rows whose `prevention_test_passed` is
    true. `tests_passed` is `1` only when `test_results` records a zero
    `cargo test` exit.
-3. `isolation_level` is the measured level supplied by the caller; a blank
+4. `isolation_level` is the measured level supplied by the caller; a blank
    value fails DS-2 closed. `decisions_recorded` counts decision rows with
    `recorded: true`; `open_critical` counts supplied open findings with
    `severity: "critical"`.
-4. Carry forward every supplied open finding that is not resolved by the
+5. Carry forward every supplied open finding that is not resolved by the
    measured test results. Do not drop a finding because the code looks fixed;
    only a passing test or a recorded decision resolves it.
-5. The `verification` object below is the env source for DS-1 and DS-2.
+6. The `verification` object below is the env source for DS-1 and DS-2.
    DS-3 is evaluated separately over the `open_findings` array and the
    iteration; this render does not branch the loop.
 
@@ -79,6 +118,10 @@ Return one JSON object:
   "verification": {
     "paths_total": {{ paths_total }},
     "paths_classified": {{ paths_classified }},
+    "rtw_paths_total": {{ rtw.total }},
+    "rtw_paths_covered": {{ rtw.covered }},
+    "anomaly_rows_total": {{ anomaly_rows_total }},
+    "anomaly_rows_with_reason": {{ row_checks.with_reason }},
     "anomalies_reproduced": {{ anomalies_reproduced }},
     "anomalies_prevented": {{ anomalies_prevented }},
     "tests_passed": {{ tests_passed }},

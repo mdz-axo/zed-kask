@@ -1438,9 +1438,7 @@ impl MemoryStore {
         max_age_days: i64,
         spare_recalled_within_days: Option<i64>,
     ) -> Result<PruneOutcome, MemoryStoreError> {
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
-        let spare_cutoff = spare_recalled_within_days
-            .map(|days| chrono::Utc::now() - chrono::Duration::days(days));
+        let (cutoff, spare_cutoff) = Self::prune_cutoffs(max_age_days, spare_recalled_within_days);
         let (candidates, already_spared) = if let Some(ref spare_cutoff) = spare_cutoff {
             (
                 self.h_mem_store
@@ -1465,9 +1463,7 @@ impl MemoryStore {
         max_age_days: i64,
         spare_recalled_within_days: Option<i64>,
     ) -> Result<PruneOutcome, MemoryStoreError> {
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
-        let spare_cutoff = spare_recalled_within_days
-            .map(|days| chrono::Utc::now() - chrono::Duration::days(days));
+        let (cutoff, spare_cutoff) = Self::prune_cutoffs(max_age_days, spare_recalled_within_days);
         // Both the prefix and spare-recall predicates must be in SQL before
         // ORDER/LIMIT: filtering either after a capped read lets an
         // out-of-scope population fill the page and starve the rows this
@@ -1494,6 +1490,23 @@ impl MemoryStore {
             )
         };
         Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff, already_spared))
+    }
+
+    /// The age cutoff and optional spare-recall cutoff for one prune pass.
+    /// Both derive from a single `now` so the two predicates cannot disagree
+    /// by a clock tick.
+    fn prune_cutoffs(
+        max_age_days: i64,
+        spare_recalled_within_days: Option<i64>,
+    ) -> (
+        chrono::DateTime<chrono::Utc>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    ) {
+        let now = chrono::Utc::now();
+        let cutoff = now - chrono::Duration::days(max_age_days);
+        let spare_cutoff =
+            spare_recalled_within_days.map(|days| now - chrono::Duration::days(days));
+        (cutoff, spare_cutoff)
     }
 
     /// Delete each prune candidate, sparing ones recalled more recently

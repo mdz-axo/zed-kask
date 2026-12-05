@@ -1,0 +1,89 @@
+//! Cross-crate test doubles for the wallet's approval port.
+//!
+//! Single-sourced here so the wallet's integration tests and the WoN regtest
+//! harness share one implementation instead of drifting copies (the jscpd
+//! cross-file clusters between `tests/won_settlement*.rs` and
+//! `interop/regtest/src/lib.rs`). Compiled unconditionally, like the other
+//! crates' `test_support` modules; never called from production paths.
+
+use async_trait::async_trait;
+use hkask_ipc_wire::wallet_wire::{
+    WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
+};
+use zeroize::Zeroizing;
+
+use crate::approval::{ApprovalError, ApprovalPort};
+
+/// Approval port that approves every spend. `echo_won_fields` mirrors the
+/// request's WoN settlement fields into the receipt, as the editor does for
+/// a `won-2-of-3-presigned-v1` spend.
+pub struct ApprovePort {
+    approval_id: String,
+    echo_won_fields: bool,
+}
+
+impl ApprovePort {
+    pub fn new(approval_id: impl Into<String>, echo_won_fields: bool) -> Self {
+        Self {
+            approval_id: approval_id.into(),
+            echo_won_fields,
+        }
+    }
+}
+
+#[async_trait]
+impl ApprovalPort for ApprovePort {
+    async fn request_db_unlock(
+        &self,
+    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
+        Err(ApprovalError::IpcUnavailable)
+    }
+
+    async fn request_spend_approval(
+        &self,
+        request: WalletSpendRequestWire,
+    ) -> Result<WalletSpendApprovalWire, ApprovalError> {
+        Ok(WalletSpendApprovalWire {
+            approval_id: self.approval_id.clone(),
+            intent_id: request.intent_id,
+            amount_sats: request.amount_sats,
+            max_fee_sats: request.max_fee_sats,
+            destination_hash: request.destination_hash,
+            network: request.network,
+            rail: request.rail,
+            expires_at: 0,
+            mac_hex: "00".into(),
+            remaining_daily_cap_sats: 0,
+            nwc_preimage: None,
+            nwc_fee_paid_sats: None,
+            nwc_payment_hash: None,
+            won_tx_hex: if self.echo_won_fields {
+                request.won_tx_hex
+            } else {
+                None
+            },
+            won_psbt: if self.echo_won_fields {
+                request.won_psbt
+            } else {
+                None
+            },
+            won_condition_id: if self.echo_won_fields {
+                request.won_condition_id
+            } else {
+                None
+            },
+            won_commit_id: if self.echo_won_fields {
+                request.won_commit_id
+            } else {
+                None
+            },
+        })
+    }
+
+    async fn nwc_query(
+        &self,
+        _operation: WalletNwcOperationWire,
+    ) -> Result<WalletNwcResultWire, ApprovalError> {
+        Err(ApprovalError::IpcUnavailable)
+    }
+}

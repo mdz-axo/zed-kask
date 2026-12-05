@@ -1,7 +1,7 @@
 ---
 title: "Media MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "0.44.1"
 status: "Active"
 domain: "Composition"
@@ -192,9 +192,14 @@ The media widget validates untrusted block locators before loading: local paths
 must be under the artifacts root or exactly approved by a successful gallery
 result, data URIs are MIME-checked and decoded under a 32 MiB limit, public
 image/audio fetches reject redirects, and platform inputs plus resolved stream
-URLs receive DNS/private-address validation. yt-dlp and FFmpeg still own their
-connect-time DNS, so preflight cannot eliminate subprocess DNS-rebinding TOCTOU;
-this is a documented transport limitation. The widget clears stale failures on retry, synchronizes Pause/Stop into
+URLs receive DNS/private-address validation. The FFmpeg input open is itself
+fail-closed on the libavformat version floor: `open_input` runs the version
+guard before its local-path branch, so a local `.m3u8`/`.mpd` cannot reach a
+network-manifest demuxer on an older library
+(`crates/hkask-media-widget/src/video_decoder.rs:1163-1207`). yt-dlp and
+FFmpeg still own their connect-time DNS, so preflight cannot eliminate
+subprocess DNS-rebinding TOCTOU; this is a documented transport limitation.
+The widget clears stale failures on retry, synchronizes Pause/Stop into
 the visible transport immediately, surfaces missing image/SVG filesystem causes,
 and invalidates in-flight remote resolution when suspended so hidden media
 cannot restart polling. A visible panel or inline lookup reactivates the shared
@@ -275,11 +280,11 @@ user-owned files, not a content-addressed copy. A `GalleryScan` carries
 physical `AssetObservation`s plus explicit coverage and errors;
 `GalleryStore::reconcile` applies all observations and safe missing
 transitions in one immediate transaction
-(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-136,678-774`). Distinct
+(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180,788-903`). Distinct
 paths with equal content remain distinct assets. A changed hash preserves the
 stable image ID and marks metadata stale; a missing asset retains its row and
 can later be restored
-(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:645-672,678-774`).
+(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:625-657,788-903`).
 
 ```mermaid
 stateDiagram-v2
@@ -299,21 +304,21 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-008
-verified_date: 2026-12-04
-verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-136,645-672,678-774,788-841
+verified_date: 2026-12-05
+verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180,625-657,788-903
 status: VERIFIED
 -->
 
 `ReconcileResult::analysis_assets` names the exact added, changed, or restored
 records that need analysis; callers do not infer positional ranges
-(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:127-136,678-774`). Analysis
+(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:172-180,788-903`). Analysis
 persistence checks image ID, gallery ID, hash, and non-missing state before
 replacing model metadata, so a response for an old request cannot annotate a
-newer file revision (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-841`).
+newer file revision (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:898-951`).
 
 Historical lineage, OMC creation-graph, album, face, and tag records hang
 from the same durable asset identity
-(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:206-287,323-410`). Deleting an
+(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:286-385`). Deleting an
 image therefore relies on foreign-key cascades instead of leaving detached
 lifecycle metadata.
 
@@ -325,17 +330,17 @@ and re-exported through the server's `gallery` module
 
 | Entity | Role | Evidence |
 |---|---|---|
-| `GalleryMode` | read-only, copy-on-write, or destructive policy | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:80-87` |
-| `GalleryRecord` | durable canonical root and aggregate view | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:76-84` |
-| `ImageRecord` | stable path identity, content revision, presence, metadata freshness | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:87-102` |
-| `AssetObservation` | one physical observation supplied by a scan request | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-114` |
-| `GalleryScan` | request coverage, observations, and errors | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:118-124` |
-| `ReconcileResult` | lifecycle counts plus exact assets requiring analysis | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:127-136` |
-| `TagRecord` | persisted annotation | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:206-217` |
-| `FaceRegistryRecord` | named face reference and status | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:222-231` |
-| `AlbumRecord` | nested metadata-only grouping | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:252-259` |
-| `GenerationRecord` | historical and source-derived operation lineage | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:260-285` |
-| `OmcCreationGraphRecord` | canonical MovieLabs OMC graph for one asset | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:283-287` |
+| `GalleryMode` | read-only, copy-on-write, or destructive policy | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:86-118` |
+| `GalleryRecord` | durable canonical root and aggregate view | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:121-129` |
+| `ImageRecord` | stable path identity, content revision, presence, metadata freshness | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:132-147` |
+| `AssetObservation` | one physical observation supplied by a scan request | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-159` |
+| `GalleryScan` | request coverage, observations, and errors | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:163-169` |
+| `ReconcileResult` | lifecycle counts plus exact assets requiring analysis | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:172-180` |
+| `TagRecord` | persisted annotation | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:286-297` |
+| `FaceRegistryRecord` | named face reference and status | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:302-311` |
+| `AlbumRecord` | nested metadata-only grouping | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:328-335` |
+| `GenerationRecord` | historical and source-derived operation lineage | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:340-359` |
+| `OmcCreationGraphRecord` | canonical MovieLabs OMC graph for one asset | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:363-367` |
 
 ```mermaid
 stateDiagram-v2
@@ -353,18 +358,18 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-007
-verified_date: 2026-12-04
-verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:87-136,645-672,678-774,788-841
+verified_date: 2026-12-05
+verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180,625-657,788-903
 status: VERIFIED
 -->
 
 `GalleryStore::reconcile` commits observations and safe absence transitions in
-one transaction (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:678-774`). Errors
+one transaction (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903`). Errors
 in scan coverage suppress absence inference. `persist_analysis_for_tag_types`
 applies a response only while image ID, gallery ID, hash, and non-missing
-state still match (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-841`). Active
+state still match (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:898-951`). Active
 list/count/index surfaces exclude missing records, while stable-ID inspection
-can include them (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:777-903`).
+can include them (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:887-1060`).
 
 ### Gallery scan and analysis requests
 
@@ -373,12 +378,12 @@ positional guesses: `AssetObservation` describes one physical asset;
 `GalleryScan` carries observations plus coverage and errors; `ReconcileResult`
 reports added, changed, restored, missing, and unchanged counts and returns
 exact `analysis_assets`. These types are defined at
-`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-136` and consumed atomically by
+`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` and consumed atomically by
 `GalleryStore::reconcile` at
-`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:678-774`. Persist an analysis response
+`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903`. Persist an analysis response
 through `persist_analysis_for_tag_types`; it refuses to apply an old request
 when image identity, hash, or presence no longer matches
-(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-841`).
+(`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:898-951`).
 
 ## Transcript-as-timeline model
 
@@ -452,16 +457,16 @@ No routing or layout change is part of this repair.
 | `gallery_refresh` | Rescan for new/removed images and update all AI metadata; face detection OFF by default, `include_faces=true` also scans the face reference folder and auto-matches against the face registry. |
 | `describe_image` | Describe an image in detail; styles: descriptive, artistic, technical, alt_text. |
 | `gallery_analyze` | Analyze source objects, colors, composition, and scenes. Faces require explicit pipeline selection; model tags remain distinct from researcher annotations. |
-| `gallery_name_face` | Name a face group from `gallery_analyze`, by free-text name or registry `face_id`; after naming, `gallery_search` finds photos of that person. A group number no detected face carries is `not_found`. |
+| `gallery_name_face` | Name one image's face through a registry `face_id` (the free-text `name` field is retained for wire compatibility and ignored). Supply `image_index` or `image_id` plus `face_group`, or the exact `face_tag_id` alone — the tag-id arm no longer requires `face_group` (`kask/mcp-servers/hkask-mcp-media/src/types.rs:186-210`, `src/tools/gallery.rs:1147-1217`). A group number no detected face carries is `not_found`. |
 | `face_validate` | Validate a gallery image as a face reference: exactly 1 face, coverage ≥15%, frontal pose, good lighting, no occlusion, sharp focus; structured pass/fail with reasons. |
 | `face_register` | Register a face reference with a person's name; validates 6 criteria with the vision model, `force=true` skips validation; blank names are refused; stored in `face_registry` for matching during `gallery_refresh`. |
-| `face_scan_folder` | Scan a folder of reference face images (with YAML sidecars) and register each in `face_registry`; default `mcp/media/faces/`. |
+| `face_scan_folder` | Scan a folder of reference face images (with YAML sidecars) and register each in `face_registry`; default `mcp/media/faces/`. The folder must be inside the media read roots (project/data/artifacts or `kask.media.allowed_gallery_roots`); both this tool and `gallery_refresh` enforce that at `run_face_scan_folder` (`kask/mcp-servers/hkask-mcp-media/src/faces.rs:400-414`). |
 | `face_list` | List registered faces; optional status filter (valid / rejected; any other value is refused). |
 | `face_remove` | Remove a face from the registry by ID. |
 | `gallery_timeline` | Group gallery images by EXIF capture date: year, month (`YYYY-MM`) or decade, newest first; images without a readable date are grouped under `undated`. `count` and `per_period` are 1 to 500. |
 | `gallery_lineage` | Read historical or source-derived lineage plus any retained historical workflow graph; `lineage: null` if none recorded. This never executes a saved creative operation. |
-| `gallery_list_assets` | List gallery assets in stable index order with pagination; `limit` is 1 to 500 and a value outside it is refused. |
-| `gallery_asset_detail` | Complete details by active `image_index` or stable `image_id` (exactly one), including missing/status fields, lineage, structured OMC v2.8 creation graph, and typed transcript-render origin; the inspector-panel data source. |
+| `gallery_list_assets` | List gallery assets in stable index order with pagination; `limit` is 1 to 500 and a value outside it is refused. `offset` is checked against the SQLite index range, so a huge value is `invalid_argument` rather than aliasing row zero (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:63-65`, `:978-983`). |
+| `gallery_asset_detail` | Complete details by active `image_index` or stable `image_id` (exactly one), including missing/status fields, lineage, structured OMC v2.8 creation graph, and typed transcript-render origin; the inspector-panel data source. An `image_index` beyond the SQLite index range is `invalid_argument`, not a negative-offset alias for the first asset (`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:1053`). |
 | `gallery_delete_image` | Delete an Asset from the gallery index by stable `image_id` or active `image_index` (exactly one); linked transcripts detach and survive. Index-only deletion preserves source bytes in every mode. `delete_file=true` requires the gallery that owns the asset to be in destructive mode (the active gallery's mode is irrelevant: an `image_id` resolves across galleries); read-only/copy-on-write refuse before mutation. Unlink failure preserves the index/link; a later database failure explicitly reports that the source was already deleted and requires reconciliation (pinned by `gallery_deletion_mode_matrix`, `deleting_a_file_needs_the_owning_gallery_to_be_destructive` and `asset_file_deletion_failure_preserves_gallery_and_transcript_identity`). |
 | `gallery_add_media` | Import a video or audio file into the gallery whose folder contains it (not the active gallery; a file outside every gallery folder is refused); `media_type` (video or audio) must match the file's streams when ffprobe is available, and video dimensions are read from the file. The SHA-256 is computed in 1 MiB blocks, never by loading the file. The former `gallery_add_video`/`gallery_add_audio` pair, merged. |
 | `gallery_create_album` | Create an album in the current gallery, optionally nested under one of its albums; metadata-only grouping, assets stay in place, an asset can be in multiple albums. |
@@ -680,7 +685,7 @@ Non-tool modules hold the shared implementation: `assets.rs` provides rollback-a
 | Mapper | Classification |
 |--------|----------------|
 | `map_media_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs:164`) | `ImageNotFound` → `not_found` (caller-named image missing); `GalleryNotInitialized` → `failed_precondition` (absent state, remedy named — canonical classification, operator ruling 2026-10-05); `FfmpegUnavailable`, `YtDlpUnavailable` → `unavailable` (the message names the binary to install; the regulation ledger leaves `unavailable` out of the success rate — `failed_precondition` would have scored a machine without ffmpeg as a degraded media domain); `DurationUnavailable`, `RangeOutsideMedia` (a start at or past the end), `NotMedia` (a readable local file ffprobe finds no media in), `NoFrameInRange` (a GIF span that samples no frame), `ClipsDiffer` (a stream-copy join over clips that disagree) → `invalid_argument` (the caller named the wrong file or range; the ledger does not count it against the tool). Handler-side, the same rule puts "requires a video/audio stream" and "layer annotates another recording" under `invalid_argument` (2026-11-13); `YtDlpExtractor` → `unavailable`; `YtDlpAuthorization` → `permission_denied`; `YtDlpVideoUnavailable` → `not_found`; `YtDlpFailed`, `Io`, `FfmpegFailed`, `VisionApi`, `VisionParse`, `Template`, `AssetPersistence`, `SidecarNotFound`, `SidecarInvalid`, `FaceRegistration` → `internal` |
-| `map_gallery_store_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs:201`) | `NotFound` → `not_found`; infra errors → shared `map_infra_error`; `InvalidMode`, `InvalidPath`, `Conflict` → `invalid_argument` (caller-fixable) |
+| `map_gallery_store_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs:211`) | `NotFound` → `not_found`; infra errors → shared `map_infra_error`; `InvalidMode`, `InvalidPath`, `Conflict`, `InvalidIndex` → `invalid_argument` (caller-fixable) |
 | `map_image_open_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs:219`) | missing file → `not_found`; permission failure → `permission_denied`; other I/O and decode failures → `internal` |
 | `classify_inference_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs:245`) | typed `InferenceError::NotConfigured`/`Auth` → `permission_denied` (missing or rejected credential, matching the canonical missing-credential pattern); `Model` → `invalid_argument`; `Overloaded` → `rate_limited`; `Timeout` → `timeout`; every other failure → `unavailable` |
 | `classify_embedding_error` (`kask/mcp-servers/hkask-mcp-media/src/error.rs`) | the typed `EmbeddingGenerationError::NotConfigured` variant (emitted by `hkask-inference`'s direct-embedding fallback when the model has no provider prefix or the provider's credential env var is unset) → `permission_denied`; every other variant → `unavailable`. Classification follows the variant, never the message text (the string-matcher was deleted with the variant's arrival, 2026-10-06) |

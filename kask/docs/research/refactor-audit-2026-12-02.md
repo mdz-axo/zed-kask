@@ -1,7 +1,7 @@
 ---
 title: "Refactor-architecture audit — remediation record (2026-12-02)"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "1.1.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -312,8 +312,8 @@ Followed in code (evidence):
   verifies BOLT11 `description_hash` and `amount_msat`.
 - NIP-34 — one `GitPublishContext` now resolves visibility, session, config
   and target relays for all four git tools
-  (`kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:16`,
-  call sites at 1375/1424/1482/1570).
+  (`kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:25-28`,
+  call sites at 1532/1581/1639/1727).
 
 Open contract findings (deferred, not silently changed): NS-04 publish
 pipeline bypass, NS-05 NIP-02 relay-hint/petname flattening, NS-06 NIP-09

@@ -1,7 +1,7 @@
 ---
 title: "Research MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "0.40.4"
 status: "Active"
 domain: "Inference"
@@ -413,6 +413,14 @@ per megabyte (5.2 MB in 72 ms, release build); markup built to be slow is
 refused with a typed error instead of holding the call. No tree is built:
 html5ever's tree builder took 326 ms for 16,000 nested `<div>` and 7 ms
 for 16,000 side by side, and nesting depth is chosen by the page.
+
+Retained text is bounded during tokenization, not only after parsing:
+`MAX_PAGE_TEXT_BYTES` caps the writer at 200,000 bytes, list indentation
+stops growing at 32 levels, and title text is bounded by the same budget
+(`kask/mcp-servers/hkask-mcp-research/src/research/page_text.rs:53-62`,
+`:298-341`, `:444-448`). The between-chunk parse budget therefore cannot be
+preceded by an unbounded allocation: the nested-list regression is pinned by
+`nested_lists_are_bounded_before_the_response_cap` (`page_text.rs:644-657`).
 
 Every RawFetch extraction says what the text was taken from, in
 `metadata.extracted_from`: `html`, `pdf_text_layer`, or `body_as_served`

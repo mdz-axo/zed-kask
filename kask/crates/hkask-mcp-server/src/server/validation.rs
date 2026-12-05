@@ -347,8 +347,8 @@ pub fn resolve_max_read_bytes() -> u64 {
 ///
 /// Any walked component that exists as a symlink (dangling symlink, where
 /// `canonicalize` returned `NotFound` because the target does not exist yet) is
-/// rejected so callers that open the returned path without `O_NOFOLLOW` cannot
-/// be redirected outside the allowed roots (SEC-05).
+/// rejected so callers that write the returned path without the atomic
+/// contained writer cannot be redirected outside the allowed roots (SEC-05).
 fn canonicalize_lenient(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     match path.canonicalize() {
         Ok(canonical) => Ok(canonical),

@@ -1,7 +1,7 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "1.5.1"
 status: "Active"
 domain: "Composition"
@@ -164,7 +164,11 @@ posterior `P' = P·LR / (P·LR + (1−P))`.
 ## Kanban Widget
 
 `hkask-kanban-widget` renders ` ```kanban ` fenced blocks as a horizontal
-column layout (Backlog → Ready → In Progress → Review → Done). It is a
+column layout (Backlog → Ready → In Progress → Review → Done) inside one
+bounded `overflow_scroll` container with a tracked `ScrollHandle`, so a tall
+board or an open detail panel scrolls to the last card instead of clipping it
+(`crates/hkask-kanban-widget/src/view.rs:114-164`, `:873-878`, pinned by
+`tall_board_scrolls_to_the_last_card` at `:1327-1353`). It is a
 passive renderer: the data comes from the parsed `KanbanBlockBody` (JSON
 already in the chat stream, mirroring the combined `kanban_board_list` +
 `kanban_task_list` tool responses), not from live MCP fetches. Task moves

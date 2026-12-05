@@ -1,6 +1,8 @@
 //! Tool-behavior contract tests for `hkask-mcp-wallet` through the public
 //! `Parameters<T>` MCP tool seam (required by `kask/scripts/check-mcp-tool-tests.sh`).
 
+mod common;
+
 use std::sync::Arc;
 
 use hkask_mcp_test_support::parse_envelope;
@@ -18,32 +20,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use zeroize::Zeroizing;
 
 async fn test_server() -> WalletServer {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let cfg = WalletConfig {
-        network: WalletNetwork::Regtest,
-        mainnet_enabled: false,
-        per_tx_cap_sats: 10_000,
-        daily_cap_sats: 50_000,
-        max_fee_sats: 100,
-        allowed_mints: vec![],
-        default_mint: String::new(),
-        nwc_label: String::new(),
-        db_path: dir.path().join("wallet.db"),
-    };
-    let engine = WalletEngine::open_in_memory(
-        cfg,
-        Zeroizing::new([1u8; 64]),
-        Arc::new(UnavailableApprovalPort),
-        Arc::new(HttpConnectorFactory::new(true)),
-    )
-    .await
-    .expect("in-memory engine");
-    WalletServer::new(
-        WebID::new(),
-        Some(Arc::new(engine)),
-        None,
-        Arc::new(UnavailableApprovalPort),
-    )
+    common::test_server(Arc::new(UnavailableApprovalPort)).await
 }
 
 #[tokio::test]

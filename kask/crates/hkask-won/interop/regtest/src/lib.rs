@@ -29,6 +29,7 @@ use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
 use hkask_mcp_wallet::approval::{ApprovalError, ApprovalPort};
+use hkask_mcp_wallet::test_support::ApprovePort;
 use hkask_mcp_wallet::won_settlement::{
     approval_request, request_settlement_approval, verify_won_settlement,
 };
@@ -558,49 +559,6 @@ impl ApprovalPort for DeclinePort {
     }
 }
 
-struct ApprovePort;
-
-#[async_trait]
-impl ApprovalPort for ApprovePort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
-    async fn request_spend_approval(
-        &self,
-        request: WalletSpendRequestWire,
-    ) -> Result<WalletSpendApprovalWire, ApprovalError> {
-        Ok(WalletSpendApprovalWire {
-            approval_id: "regtest-approval".into(),
-            intent_id: request.intent_id,
-            amount_sats: request.amount_sats,
-            max_fee_sats: request.max_fee_sats,
-            destination_hash: request.destination_hash,
-            network: request.network,
-            rail: request.rail,
-            expires_at: 0,
-            mac_hex: "00".into(),
-            remaining_daily_cap_sats: 0,
-            nwc_preimage: None,
-            nwc_fee_paid_sats: None,
-            nwc_payment_hash: None,
-            won_tx_hex: request.won_tx_hex,
-            won_psbt: request.won_psbt,
-            won_condition_id: request.won_condition_id,
-            won_commit_id: request.won_commit_id,
-        })
-    }
-
-    async fn nwc_query(
-        &self,
-        _operation: WalletNwcOperationWire,
-    ) -> Result<WalletNwcResultWire, ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-}
-
 async fn approve_and_broadcast(
     rpc: &Rpc,
     mining_address: &str,
@@ -620,7 +578,8 @@ async fn approve_and_broadcast(
     if !matches!(declined, Err(ApprovalError::Declined(_))) {
         bail!("{} row did not fail closed without approval", row.as_str());
     }
-    let approval = request_settlement_approval(&ApprovePort, request).await?;
+    let approval =
+        request_settlement_approval(&ApprovePort::new("regtest-approval", true), request).await?;
     if approval.won_tx_hex.as_deref() != Some(proposal.tx_hex.as_str()) {
         bail!("approval did not echo the exact transaction");
     }

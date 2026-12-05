@@ -48,7 +48,7 @@ Do not re-litigate these decisions unless the safety net shows the change point 
 
 ## Glossary
 
-- **Change point** — a module plus the observed behavior callers rely on that the refactor will touch.
+- **Change point** — a module plus the observed behavior callers rely on that the refactor will touch. Each carries a stable `id` (for example `module:behavior`) so two behaviors in one module cannot mask each other.
 - **Seam** — a place where behavior can be altered without editing in place (Feathers); characterization tests attach here.
 - **Characterization test** — a test that pins what the code actually does, not what it should do.
 - **Quirk** — observed behavior that looks wrong or surprising. Log it separately; never silently fix it during pinning.
@@ -57,15 +57,15 @@ Do not re-litigate these decisions unless the safety net shows the change point 
 
 ## Pinning Process
 
-1. Identify change points from the focus area, code context, and suspected change points. The gate counts the `change_points` array in-form; do not type a count.
-2. For each change point, find a seam and write characterization tests that pin observed behavior, including quirks. Record each quirk in `quirks` with its observed behavior and why it looks suspicious; do not change production code to correct it.
-3. Mutation-check the pins: apply one mutation per pinned behavior, confirm the test fails, then revert the mutation immediately. Record each check in `mutation_checks`; the gate counts total and killed checks in-form. A surviving mutant means the pin is insufficient; strengthen it within the caller's bound.
+1. Identify change points from the focus area, code context, and suspected change points. Assign each a stable `id` (for example `module:behavior`); the gate checks the `change_points` array in-form, so do not type a count.
+2. For each change point, find a seam and write characterization tests that pin observed behavior, including quirks. Record each quirk in `quirks` with the change point id, its observed behavior and why it looks suspicious; do not change production code to correct it.
+3. Mutation-check the pins: apply one mutation per pinned behavior, confirm the test fails, then revert the mutation immediately. Record each check in `mutation_checks` with the change point's `change_point_id`; the gate checks coverage and killed checks in-form. A surviving mutant means the pin is insufficient; strengthen it within the caller's bound.
 4. The invoking agent runs the characterization tests and confirms the phase leaves production code unchanged; mutation checks are temporary and must be reverted before the phase exits. Those observations are gate evidence supplied by the agent, not outputs of this plan render.
-5. Produce `safety_net_map` as one row per change point: module | pinned behaviors | test files | gaps. Name every gap; `none` is a measured statement.
+5. Produce `safety_net_map` as one row per change point: id | module | pinned behaviors | test files | gaps. Name every gap; `none` is a measured statement.
 
 ## Gate
 
-The invoking agent evaluates `RA-SN-1` deterministically over the `change_points` and `mutation_checks` arrays plus its own observed `production_unchanged` and `tests_passed` evidence. A false gate blocks `ra-explore`; this render does not evaluate it.
+The invoking agent evaluates `RA-SN-1` deterministically over the `change_points` and `mutation_checks` arrays plus its own observed `production_unchanged` and `tests_passed` evidence. The gate requires a non-empty change-point set with unique non-empty ids, every change point pinned, every mutation check killed, every change point covered by a killed check naming its `change_point_id`, and every check naming a known id. A false gate blocks `ra-explore`; this render does not evaluate it.
 
 ## Output Requirements
 
@@ -75,6 +75,7 @@ Respond with one JSON object carrying exactly the contract's top-level fields: `
 {
   "change_points": [
     {
+      "id": "module:behavior",
       "module": "module path or name",
       "observed_behavior": "what callers rely on",
       "seam": "where the characterization test attaches"
@@ -82,14 +83,14 @@ Respond with one JSON object carrying exactly the contract's top-level fields: `
   ],
   "characterization_tests": [
     {
-      "change_point": "module",
+      "change_point_id": "module:behavior",
       "test_file": "path",
       "pinned_behaviors": ["observed behavior pinned"]
     }
   ],
   "quirks": [
     {
-      "change_point": "module",
+      "change_point_id": "module:behavior",
       "observed": "the surprising behavior",
       "why_suspicious": "why it looks wrong",
       "disposition": "logged-not-fixed"
@@ -97,13 +98,14 @@ Respond with one JSON object carrying exactly the contract's top-level fields: `
   ],
   "mutation_checks": [
     {
-      "change_point": "module",
+      "change_point_id": "module:behavior",
       "mutation": "the temporary fault",
       "killed": false
     }
   ],
   "safety_net_map": [
     {
+      "id": "module:behavior",
       "module": "module",
       "pinned_behaviors": ["behavior"],
       "test_files": ["path"],

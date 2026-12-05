@@ -1,7 +1,7 @@
 ---
 title: "Standardized Artifact Storage"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "2.6.1"
 status: "Active"
 domain: "Lifecycle"
@@ -75,7 +75,12 @@ the owner from the binary name via `set_artifact_owner`
 (`kask/crates/hkask-mcp-server/src/server/validation.rs:418@set_artifact_owner`), and a write to the
 tree's top level or another server's folder is rejected
 (`contain_for_write`, `kask/crates/hkask-mcp-server/src/server/validation.rs:550@contain_for_write`). Reads may use the
-whole tree (one server's output is another's input). Pinned by
+whole tree (one server's output is another's input). The write itself is an
+atomic same-directory temp-file rename: the shared `ContainedWriter` refuses a
+final-component symlink, replaces a pre-existing hardlink instead of writing
+through it, preserves an existing destination's mode, and gives new files
+`0600` (`kask/crates/hkask-mcp-server/src/server/validation.rs:16-38`,
+`:566-616`). Pinned by
 `artifact_writes_are_confined_to_the_owning_server`
 (`kask/crates/hkask-mcp-server/src/server/validation.rs:860@artifact_writes_are_confined_to_the_owning_server`). The built-in
 agent file tools (`read_file`, `list_directory`, `create_directory`, `write_file`,

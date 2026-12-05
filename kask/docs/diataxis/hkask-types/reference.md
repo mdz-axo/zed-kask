@@ -1,7 +1,7 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "2.6.1"
 status: "Active"
 domain: "Foundation"
@@ -111,7 +111,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `kanban_status` / `kanban_wire` / `media_wire` / `nostr_wire` | task lifecycle and server/tool wire constants for panels | `kask/crates/hkask-types/src/kanban_status.rs:11-71`; `kask/crates/hkask-ipc-wire/src/kanban_wire.rs:17-36`; `kask/crates/hkask-ipc-wire/src/media_wire.rs:1-15`; `kask/crates/hkask-ipc-wire/src/nostr_wire.rs:1-45` |
 | `maybe_string` | numeric-string-tolerant serde deserializers for `Option<u64>`, `Option<u32>`, `Option<f64>` | `kask/crates/hkask-types/src/maybe_string.rs:20,47,74` |
 | `model_names` | `strip_provider_prefix` and provider-qualified model-name helpers | `kask/crates/hkask-types/src/model_names.rs:1-40` |
-| `net_guard` | canonical SSRF classification (IPv4/IPv6/hostname, IPv4-mapped/NAT64) shared by every network-reaching server | `kask/crates/hkask-types/src/net_guard.rs` |
+| `net_guard` | canonical SSRF classification (IPv4/IPv6/hostname, IPv4-mapped/NAT64/6to4, NAT64 local-use and Teredo fail-closed, public-FQDN-only host admission) shared by every network-reaching server; `relay_url_key` canonicalizes relay identity and returns `None` for uncanonicalizable tunneled forms (`kask/crates/hkask-types/src/net_guard.rs:17-40`, `:198-232`, `:277-291`) | `kask/crates/hkask-types/src/net_guard.rs` |
 | `secret` | `SecretRef` — declarative env/keychain secret-source reference | `kask/crates/hkask-types/src/secret.rs:14-35` |
 | `template` | `LLMParameters` | `kask/crates/hkask-types/src/template.rs:14-85` |
 | `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-20` |

@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Explanation: Why the Framework Is Narrow"
 audience: [developers who want the design rationale, not just the API]
-last_updated: 2026-10-19
+last_updated: 2026-12-05
 version: "3.0.0"
 status: "Active"
 domain: "MCP"
@@ -76,15 +76,15 @@ The split matches two recovery scopes:
 - startup failures are handled by the operator or launcher;
 - tool failures are returned to the MCP client, which can react to `not_found`, `invalid_argument`, `permission_denied`, `rate_limited`, `failed_precondition`, `unavailable`, or `internal` (`kask/crates/hkask-mcp-server/src/server/error.rs`, `impl McpToolError`).
 
-Canonical error mappers preserve caller-fixable and transient categories instead of flattening them to `internal` (`kask/crates/hkask-mcp-server/src/server/validation.rs:71-163`).
+Canonical error mappers preserve caller-fixable and transient categories instead of flattening them to `internal` (`kask/crates/hkask-mcp-server/src/server/validation.rs:147-235`).
 
 ## Why path and URL safety live in the framework
 
 Caller-controlled files and URLs present the same threat classes in every server. Shared helpers therefore enforce them once:
 
 - path validation rejects control characters and parent traversal (`kask/crates/hkask-mcp-server/src/server/validation.rs:36-69`);
-- containment permits reads under the process working directory, hKask data directory, or artifact directory after canonicalization, and confines writes to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap (`kask/crates/hkask-mcp-server/src/server/validation.rs:258-299,368-381`);
-- capped reads check metadata size before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:778-799`);
+- containment permits reads under the process working directory, hKask data directory, or artifact directory after canonicalization, and confines writes to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap (`kask/crates/hkask-mcp-server/src/server/validation.rs:418-442,458-550`);
+- capped reads check metadata size before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007`);
 - strict URL validation checks syntax and literal addresses, then resolves DNS and checks every result (`kask/crates/hkask-mcp-server/src/security.rs:185-275`, `kask/crates/hkask-mcp-server/src/security.rs:339-353`).
 
 These controls address path traversal, arbitrary file access, resource exhaustion, and server-side request forgery.[^cwe22][^cwe918] Connect-time consumers can pair literal URL validation with `validate_resolved_addresses` to close the DNS resolve-to-connect gap (`kask/crates/hkask-mcp-server/src/security.rs:371-397`).

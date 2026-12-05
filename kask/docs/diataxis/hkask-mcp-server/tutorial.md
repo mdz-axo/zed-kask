@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Tutorial: Build Your First MCP Server"
 audience: [developers new to hKask MCP servers]
-last_updated: 2026-09-28
+last_updated: 2026-12-05
 version: "2.0.2"
 status: "Active"
 domain: "MCP"
@@ -87,7 +87,7 @@ impl EchoServer {
 }
 ```
 
-`validate_identifier` rejects empty, overlong, or disallowed identifier text with `McpToolError::invalid_argument` (`kask/crates/hkask-mcp-server/src/server/validation.rs:5-34`). For free-form text, use validation appropriate to that content rather than this identifier-specific helper.
+`validate_identifier` rejects empty, overlong, or disallowed identifier text with `McpToolError::invalid_argument` (`kask/crates/hkask-mcp-server/src/server/validation.rs:98-109`). For free-form text, use validation appropriate to that content rather than this identifier-specific helper.
 
 `execute_tool` scopes inference usage to one call, applies any server-specific response annotation, and returns `Result<String, McpToolError>` (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:104-149`). On success, the string contains `content`, numeric `duration_ms`, and aggregate `usage`. On failure, the original typed error is returned so rmcp marks the response as an error and places `{"error", "kind"}` in `structured_content` (`kask/crates/hkask-mcp-server/src/server/error.rs`, `IntoCallToolResult for McpToolError`).
 

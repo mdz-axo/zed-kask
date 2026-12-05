@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-04
+last_updated: 2026-12-05
 version: "5.4.1"
 status: "Active"
 domain: "Lifecycle"
@@ -919,6 +919,14 @@ construction. Forgetting is time-based and distillation-gated.
   embedding rows cannot be attributed individually; a fully-covered
   thread still takes the whole-entity path (everything it holds is
   proven distilled), and mixed threads leave them until full forgetting.
+- **Prune scan ordering (2026-12-05):** the age, prefix, and spare-recall
+  predicates are applied in SQL before `ORDER BY ... LIMIT`. A
+  recently-recalled population older than the age cutoff can therefore no
+  longer fill the 100,000-row page and starve prunable rows behind it. The
+  spared count is queried separately so `PruneOutcome` still reports the
+  full age-matching candidate set (`kask/crates/hkask-storage/src/hmem.rs:1397-1518`,
+  `kask/crates/hkask-memory/src/memory_store.rs:1440-1559`). Pinned by
+  `prunable_queries_filter_spared_rows_before_the_limit`.
 - **Idempotent:** deleted turns stay deleted; a thread counts as
   forgotten only when work was done. Pinned by `forgetting_is_idempotent`.
 - **Orphan sweep:** each pass deletes vector rows whose metadata row is

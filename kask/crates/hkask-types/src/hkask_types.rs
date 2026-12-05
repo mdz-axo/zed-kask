@@ -64,9 +64,10 @@ pub use id::{
     TemplateID, WebID,
 };
 pub use ifc::{
-    ArgumentProvenance, IfcCallContext, IfcDecision, IfcEnforcementPoint, IfcObserveRecord,
-    IngressMark, OperatorIntent, SensitiveSink, TaintSource, ToolOrigin, TrustLabel, TurnTaint,
-    would_require_approval, would_require_approval_with_provenance,
+    ArgumentProvenance, IFC_OBSERVE_LOG_SCHEMA_VERSION, IfcCallContext, IfcDecision,
+    IfcEnforcementPoint, IfcObserveLogEntry, IfcObserveRecord, IngressMark, OperatorIntent,
+    SensitiveSink, TaintSource, ToolOrigin, TrustLabel, TurnTaint, would_require_approval,
+    would_require_approval_with_provenance,
 };
 pub use kanban_status::TaskStatus;
 pub use regulation::LedgerHealth;

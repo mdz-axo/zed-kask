@@ -73,6 +73,19 @@ async fn fixture(authors: &[&Keys]) -> Fixture {
     fixture_with(authors, Vec::new()).await
 }
 
+/// Open a relay on `config`, start its listener, and return the server, its
+/// `nostr_relay_status` payload, and the temp dir keeping the store alive.
+async fn status_server(config: Config) -> (NostrRelayServer, serde_json::Value, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut state = open_relay(config, &dir.path().join("events"))
+        .await
+        .expect("relay opens");
+    start_listener(&mut state).await;
+    let server = NostrRelayServer::new(WebID::new(), Arc::new(state));
+    let status = invoke_tool!(server, nostr_relay_status, StatusRequest {});
+    (server, status, dir)
+}
+
 fn note(keys: &Keys, kind: Kind, text: &str) -> Event {
     EventBuilder::new(kind, text)
         .finalize(keys)
@@ -181,20 +194,13 @@ async fn status_reports_the_listener_the_policy_and_the_access_limits() {
 #[tokio::test]
 async fn status_reports_the_optional_won_policy_when_enabled() {
     let author = Keys::generate();
-    let dir = tempfile::tempdir().expect("temp dir");
     let config = Config {
         authors: BTreeSet::from([author.public_key()]),
         won_require_funding_proof: true,
         won_escalation_limit_per_author: 2,
         ..Config::default()
     };
-    let mut state = open_relay(config, &dir.path().join("events"))
-        .await
-        .expect("relay opens");
-    start_listener(&mut state).await;
-    let server = NostrRelayServer::new(WebID::new(), Arc::new(state));
-
-    let status = invoke_tool!(server, nostr_relay_status, StatusRequest {});
+    let (_server, status, _dir) = status_server(config).await;
     assert_eq!(status["policy"]["won_require_funding_proof"], true);
     assert_eq!(status["policy"]["won_escalation_limit_per_author"], 2);
     assert_eq!(status["won_admission_since_start"]["commits_admitted"], 0);
@@ -203,18 +209,11 @@ async fn status_reports_the_optional_won_policy_when_enabled() {
 #[tokio::test]
 async fn status_reports_a_port_that_is_already_taken_and_the_tools_still_work() {
     let first = fixture(&[]).await;
-    let dir = tempfile::tempdir().expect("temp dir");
     let config = Config {
         port: first.port,
         ..Config::default()
     };
-    let mut state = open_relay(config, &dir.path().join("events"))
-        .await
-        .expect("relay opens");
-    start_listener(&mut state).await;
-    let server = NostrRelayServer::new(WebID::new(), Arc::new(state));
-
-    let status = invoke_tool!(server, nostr_relay_status, StatusRequest {});
+    let (server, status, _dir) = status_server(config).await;
     assert_eq!(status["listener"]["state"], "down");
     let reason = status["listener"]["reason"].as_str().expect("reason");
     assert!(reason.contains(&first.port.to_string()), "{reason}");

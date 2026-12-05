@@ -1,7 +1,7 @@
 ---
 title: "hkask-storage — Reference"
 audience: [architects, developers]
-last_updated: 2026-11-18
+last_updated: 2026-12-05
 version: "2.5.0"
 status: "Active"
 domain: "Persistence"
@@ -225,7 +225,7 @@ Put foundational tables used across stores in
 `kask/crates/hkask-storage/src/core/sql/schema.sql:1-29`. Put a domain-specific
 table in that store's `init_schema`, following Regulation or gallery
 (`kask/crates/hkask-storage/src/regulation_store.rs:38-70`;
-`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:329-384`).
+`kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:328-385`).
 
 `CREATE TABLE IF NOT EXISTS` does not add columns to an existing table. For a
 column addition, inspect `PRAGMA table_info` and run an explicit migration, as the

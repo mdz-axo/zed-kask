@@ -98,6 +98,21 @@ pub mod mutations {
             .any(|check| check["check"] == name && check["pass"] == true)
     }
 
+    /// Generate the default scenario, verify it with the caller's harness,
+    /// and assert one named negative check passed. Shared by both interop
+    /// clients' mutation suites so the three fee/dust cases stay one copy.
+    pub fn assert_negative_check(
+        verify: fn(&Path) -> anyhow::Result<()>,
+        report_name: &str,
+        check: &str,
+    ) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        generate_with(dir.path(), false, false, false);
+        verify(dir.path()).expect("valid scenario verifies");
+        let report = report(dir.path(), report_name);
+        assert!(check_passed(&report, check));
+    }
+
     pub fn failure_detail_contains(report: &Value, needle: &str) -> bool {
         report["checks"]
             .as_array()

@@ -186,7 +186,9 @@ pub struct GalleryRefreshRequest {
 pub struct GalleryNameFaceRequest {
     /// The image-local face index (from analyze results) within the named
     /// image. Face indices are per-image, not gallery-wide person groups.
-    pub face_group: usize,
+    /// Required with `image_index`/`image_id`; optional when `face_tag_id`
+    /// identifies the exact tag.
+    pub face_group: Option<usize>,
     /// Stable gallery image index whose face is being named. Required unless
     /// `face_tag_id` is supplied.
     pub image_index: Option<usize>,
@@ -200,11 +202,11 @@ pub struct GalleryNameFaceRequest {
     /// already-named faces are skipped.
     #[serde(default)]
     pub rename: bool,
-    /// Human-readable name for this person.
-    /// If face_id is provided, this is ignored — the name is pulled from the registry.
+    /// Legacy free-text name, retained so older callers deserialize. Naming
+    /// is registry-anchored: this field is ignored and `face_id` is required.
     pub name: Option<String>,
-    /// Optional: face registry ID. When provided, the name is resolved from the registry
-    /// instead of using the free-text name field.
+    /// Face registry ID. Required; the person's name is resolved from the
+    /// registry rather than accepted as free text.
     pub face_id: Option<String>,
 }
 

@@ -87,8 +87,10 @@ Emit `capacity_model` and `release_plan`:
 
 ## Constraints
 
-- The arithmetic is deterministic; the `reported_*` values in
-  `capacity_model` must match PR-2 exactly.
+- The arithmetic is deterministic. Map `capacity_model.avg_qps` to
+  `reported_avg`, `capacity_model.peak_qps` to `reported_peak`, and
+  `capacity_model.storage_bytes` to `reported_storage`; PR-2 recomputes
+  them from the raw inputs and requires an exact match.
 - Unknown inputs stay unknown. No silent defaults, no invented load.
 - Deploy and rollback plans are proposals until the operator approves
   them.
