@@ -483,6 +483,59 @@ fn execution_stage_cannot_deescalate() {
 }
 
 #[test]
+fn assessment_draft_computes_the_decision_and_validates_the_chain() {
+    let offer = offer();
+    let offer_event = sign(&encode_offer(&offer).expect("offer encodes"));
+    let offer_event_id = hex::encode(offer_event.id());
+    let submission = submission(&offer_event_id);
+    let submission_event = sign(&encode_submission(&submission).expect("submission encodes"));
+    let submission_event_id = hex::encode(submission_event.id());
+    let expected =
+        human_mediated_assessment(&offer, &offer_event_id, &submission, &submission_event_id);
+
+    let built = AssessmentDraft::new(
+        expected.assessment_id.clone(),
+        offer,
+        offer_event_id,
+        submission,
+        submission_event_id,
+        expected.assessor.clone(),
+        expected.execution.clone(),
+        expected.rationale.clone(),
+        expected.limitations.clone(),
+        expected.created_at,
+    )
+    .with_findings(expected.findings.clone())
+    .finalize(expected.hypothesis.clone())
+    .expect("draft finalizes");
+
+    assert_eq!(built, expected);
+}
+
+#[test]
+fn assessment_draft_rejects_missing_findings() {
+    let offer = offer();
+    let submission = submission(&"44".repeat(32));
+    let expected =
+        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
+    let error = AssessmentDraft::new(
+        expected.assessment_id.clone(),
+        offer,
+        "44".repeat(32),
+        submission,
+        "55".repeat(32),
+        expected.assessor.clone(),
+        expected.execution.clone(),
+        expected.rationale.clone(),
+        expected.limitations.clone(),
+        expected.created_at,
+    )
+    .finalize(expected.hypothesis)
+    .expect_err("missing findings must fail");
+    assert!(matches!(error, WonError::InvalidField { .. }), "{error}");
+}
+
+#[test]
 fn worksheet_projection_matches_the_assessment_stage() {
     let offer = offer();
     let submission = submission(&"44".repeat(32));

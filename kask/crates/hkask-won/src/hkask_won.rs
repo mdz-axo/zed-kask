@@ -22,7 +22,9 @@
 //!
 //! Rubric criteria, findings, execution, decision, and rationale semantics live
 //! in `hkask-rubric`; this crate re-exports those runtime types so existing
-//! `hkask_won::*` callers keep one vocabulary.
+//! `hkask_won::*` callers keep one vocabulary. `AssessmentDraft` is the
+//! execution shell: it computes the decision and validates the full chain
+//! before producing a signable assessment.
 //!
 //! ## Graduated execution
 //!
@@ -40,10 +42,12 @@
 //! `human_closure_required`.
 
 mod codec;
+mod draft;
 mod error;
 mod types;
 mod validate;
 
+pub use draft::AssessmentDraft;
 pub use error::WonError;
 pub use types::*;
 
