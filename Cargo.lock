@@ -22310,6 +22310,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "won-client-a"
+version = "0.42.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bitcoin",
+ "hex",
+ "nostr",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "won-client-b"
+version = "0.42.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bitcoin",
+ "hex",
+ "hkask-nostr-core",
+ "nostr",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "won-client-a",
+]
+
+[[package]]
 name = "workspace"
 version = "0.1.0"
 dependencies = [
