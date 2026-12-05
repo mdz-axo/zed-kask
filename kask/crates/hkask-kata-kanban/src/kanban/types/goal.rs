@@ -192,13 +192,24 @@ pub struct AssessmentResult {
     pub limitations: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CriterionEvidenceStatus {
     Supported,
     Contradicted,
     Unknown,
 }
+
+impl From<CriterionEvidenceStatus> for hkask_rubric::Verdict {
+    fn from(status: CriterionEvidenceStatus) -> Self {
+        match status {
+            CriterionEvidenceStatus::Supported => Self::Pass,
+            CriterionEvidenceStatus::Contradicted => Self::Fail,
+            CriterionEvidenceStatus::Unknown => Self::Unknown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CriterionFinding {
@@ -207,6 +218,55 @@ pub struct CriterionFinding {
     pub evidence_ids: Vec<String>,
     pub note: String,
 }
+
+impl CriterionFinding {
+    /// Adapt a goal-assessment finding to the shared rubric-runtime vocabulary.
+    /// The caller supplies the authority and execution provenance the goal
+    /// record does not carry.
+    pub fn to_rubric_finding(
+        &self,
+        authority: hkask_rubric::Authority,
+        assessor: impl Into<String>,
+        produced_by: hkask_rubric::ProducedBy,
+        confirmed_by: Option<String>,
+    ) -> hkask_rubric::Finding {
+        hkask_rubric::Finding {
+            criterion_id: self.criterion_id.clone(),
+            verdict: self.status.into(),
+            authority,
+            assessor: assessor.into(),
+            produced_by,
+            confirmed_by,
+            evidence_refs: self.evidence_ids.clone(),
+            note: self.note.clone(),
+            rating: None,
+        }
+    }
+}
+#[cfg(test)]
+mod rubric_adapter_tests {
+    use super::*;
+
+    #[test]
+    fn criterion_finding_converts_to_the_shared_rubric_vocabulary() {
+        let finding = CriterionFinding {
+            criterion_id: "c1".into(),
+            status: CriterionEvidenceStatus::Supported,
+            evidence_ids: vec!["e1".into()],
+            note: "supported by the artifact".into(),
+        };
+        let converted = finding.to_rubric_finding(
+            hkask_rubric::Authority::Deterministic,
+            "ci",
+            hkask_rubric::ProducedBy::Agent,
+            None,
+        );
+        assert_eq!(converted.verdict, hkask_rubric::Verdict::Pass);
+        assert_eq!(converted.evidence_refs, vec!["e1".to_string()]);
+        assert_eq!(converted.assessor, "ci");
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GoalForecast {

@@ -1,0 +1,19 @@
+[package]
+name = "hkask-rubric"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure rubric assessment runtime: criterion authority, graduated execution, non-compensatory decision precedence, and evidence-linked rationale validation. No keys, network, storage, or UI."
+
+[lib]
+path = "src/hkask_rubric.rs"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

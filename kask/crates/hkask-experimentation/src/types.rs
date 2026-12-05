@@ -116,12 +116,15 @@ pub const RUBRIC_KINDS: &[&str] = &[
     RUBRIC_KIND_DISQUALIFIER,
 ];
 
+/// Shared rubric-runtime authority vocabulary.
+pub use hkask_rubric::Authority;
+
 /// Pinned assessment authority classes (fish-papers A4): keeps deterministic
 /// checks, pinned AI judges, and named human signers strictly separated so one
 /// never stands in for another.
-pub const RUBRIC_AUTHORITY_DETERMINISTIC: &str = "deterministic";
-pub const RUBRIC_AUTHORITY_PINNED_AI_JUDGE: &str = "pinned_ai_judge";
-pub const RUBRIC_AUTHORITY_NAMED_HUMAN: &str = "named_human";
+pub const RUBRIC_AUTHORITY_DETERMINISTIC: &str = Authority::Deterministic.as_str();
+pub const RUBRIC_AUTHORITY_PINNED_AI_JUDGE: &str = Authority::PinnedAiJudge.as_str();
+pub const RUBRIC_AUTHORITY_NAMED_HUMAN: &str = Authority::NamedHuman.as_str();
 
 pub const RUBRIC_AUTHORITIES: &[&str] = &[
     RUBRIC_AUTHORITY_DETERMINISTIC,
@@ -180,6 +183,13 @@ pub struct Rubric {
     pub authority: Option<String>,
 }
 
+impl Rubric {
+    /// The pinned assessment authority as the shared rubric-runtime enum.
+    pub fn authority_class(&self) -> Option<Authority> {
+        self.authority.as_deref()?.parse().ok()
+    }
+}
+
 /// Validate a declaration's rubric bundle (the v3 create-idea rules):
 /// non-empty; at least one `metric` rubric; at least one `implementation`
 /// or `grounded_report` rubric; known kinds; unique stable snake_case
@@ -211,14 +221,14 @@ pub fn validate_rubrics(rubrics: &[Rubric]) -> Result<(), ExperimentationError> 
             return Err(ExperimentationError::UnknownRubricKind(rubric.kind.clone()));
         }
         if let Some(ref auth) = rubric.authority
-            && !RUBRIC_AUTHORITIES.contains(&auth.as_str())
+            && auth.parse::<Authority>().is_err()
         {
             return Err(ExperimentationError::UnknownRubricAuthority(auth.clone()));
         }
         if rubric.kind == RUBRIC_KIND_DISQUALIFIER
             && !matches!(
-                rubric.authority.as_deref(),
-                Some(RUBRIC_AUTHORITY_DETERMINISTIC | RUBRIC_AUTHORITY_NAMED_HUMAN)
+                rubric.authority_class(),
+                Some(Authority::Deterministic | Authority::NamedHuman)
             )
         {
             return Err(ExperimentationError::InvalidDisqualifierAuthority(
@@ -239,6 +249,26 @@ pub fn validate_rubrics(rubrics: &[Rubric]) -> Result<(), ExperimentationError> 
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rubric_authority_tests {
+    use super::*;
+
+    #[test]
+    fn authority_class_uses_the_shared_rubric_vocabulary() {
+        let mut rubric = Rubric {
+            id: "r1".into(),
+            description: "a rubric".into(),
+            kind: RUBRIC_KIND_METRIC.into(),
+            verification: RubricVerification::Contains { spec: "x".into() },
+            authority: Some(RUBRIC_AUTHORITY_NAMED_HUMAN.into()),
+        };
+        assert_eq!(rubric.authority_class(), Some(Authority::NamedHuman));
+
+        rubric.authority = Some("self_certified_agent".into());
+        assert_eq!(rubric.authority_class(), None);
+    }
 }
 
 /// Validate an optional scientific `DesignSpec` (task `f1a90cd2`): it must be

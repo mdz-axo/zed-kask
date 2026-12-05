@@ -2,6 +2,15 @@
 
 Companion to `SKILL.md`. The deterministic gates in `gates.md` enforce the structural subset; the template/JSON-Schema layer owns lexical and nested-shape obligations.
 
+**Runtime home.** The runtime subset of these contracts — criterion authority,
+findings coverage, graduated execution, decision precedence, and rationale
+validation — is implemented in the pure `hkask-rubric` crate
+(`kask/crates/hkask-rubric/`). WoN, goals, and experiments adapt their
+protocol-specific records to `hkask_rubric::RubricAssessment`; this skill
+remains the human authoring/elicitation surface and the structural gate
+oracle. The two must not drift: a change to the runtime contract updates the
+gates and their receipts in the same change.
+
 ## Data contracts
 
 ### `RubricPack`

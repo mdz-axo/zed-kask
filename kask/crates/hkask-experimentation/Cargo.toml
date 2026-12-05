@@ -10,6 +10,7 @@ name = "hkask_experimentation"
 path = "src/hkask_experimentation.rs"
 
 [dependencies]
+hkask-rubric.workspace = true
 hkask-storage.workspace = true
 hkask-types.workspace = true
 serde.workspace = true

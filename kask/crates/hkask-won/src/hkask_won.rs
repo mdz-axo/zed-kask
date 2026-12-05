@@ -20,6 +20,10 @@
 //! `hkask-git-nostr` / `hkask-kanban-nostr` pattern: validate and encode
 //! unsigned events here; sign in the editor; transport through adapters.
 //!
+//! Rubric criteria, findings, execution, decision, and rationale semantics live
+//! in `hkask-rubric`; this crate re-exports those runtime types so existing
+//! `hkask_won::*` callers keep one vocabulary.
+//!
 //! ## Graduated execution
 //!
 //! The same frozen rubric can be run at three stages:

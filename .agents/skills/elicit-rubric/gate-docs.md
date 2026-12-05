@@ -2,6 +2,12 @@
 
 Companion to `SKILL.md`; read with `gates.md`.
 
+The runtime counterpart of these gates is `hkask-rubric`
+(`kask/crates/hkask-rubric/`). `RUBRIC-FINDINGS-1`, `RUBRIC-DECISION-1`, and
+`RUBRIC-RATIONALE-1` remain the authoring-time structural oracle; the Rust
+runtime applies the same authority, execution-stage, decision, and rationale
+rules to WoN, goal, and experiment records.
+
 ## Deterministic gates
 
 Every call supplies the following environment keys. A missing key is an

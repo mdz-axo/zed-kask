@@ -7710,6 +7710,7 @@ name = "hkask-experimentation"
 version = "0.42.0"
 dependencies = [
  "chrono",
+ "hkask-rubric",
  "hkask-storage",
  "hkask-types",
  "proptest",
@@ -7825,6 +7826,7 @@ dependencies = [
  "hkask-bridge-ontology",
  "hkask-forecast",
  "hkask-ipc-wire",
+ "hkask-rubric",
  "hkask-storage",
  "hkask-types",
  "schemars 1.0.4",
@@ -8394,6 +8396,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-rubric"
+version = "0.42.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hkask-scenarios-benchmarks"
 version = "0.42.0"
 dependencies = [
@@ -8539,6 +8550,7 @@ dependencies = [
  "hex",
  "hkask-nostr-core",
  "hkask-nostr-signer",
+ "hkask-rubric",
  "serde",
  "serde_json",
  "sha2 0.10.9",

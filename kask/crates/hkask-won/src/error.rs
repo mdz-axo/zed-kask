@@ -1,6 +1,7 @@
 //! Unified WoN error surface.
 
 use hkask_nostr_core::EventError;
+use hkask_rubric::RubricError;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -37,6 +38,17 @@ pub enum WonError {
 
     #[error("WoN event verification failed: {0}")]
     Event(#[from] EventError),
+}
+
+impl From<RubricError> for WonError {
+    fn from(error: RubricError) -> Self {
+        match error {
+            RubricError::InvalidField { field, reason } => Self::InvalidField { field, reason },
+            RubricError::ExecutionStage(message) => Self::ExecutionStage(message),
+            RubricError::DecisionMismatch(message) => Self::DecisionMismatch(message),
+            RubricError::Rationale(message) => Self::Rationale(message),
+        }
+    }
 }
 
 impl WonError {

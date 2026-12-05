@@ -11,6 +11,7 @@ path = "src/hkask_won.rs"
 [dependencies]
 hex.workspace = true
 hkask-nostr-core.workspace = true
+hkask-rubric.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
