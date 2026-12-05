@@ -24,6 +24,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+settings.workspace = true
+theme_settings.workspace = true
 
 [lints]
 workspace = true

@@ -1673,7 +1673,7 @@ impl Render for KanbanPanel {
                     .px_4()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_hidden()
+                    .overflow_hidden()
                     .map(|this| {
                         if self.fetching && self.kanban_widget.is_none() {
                             this.child(self.render_loading()).into_any_element()

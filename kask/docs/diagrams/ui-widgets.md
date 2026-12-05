@@ -243,6 +243,7 @@ classDiagram
         +column_meta: Vec~ColumnBody~
         +provenance: BlockProvenance
         +focus_handle: FocusHandle
+        +scroll_handle: ScrollHandle
         +move_controller: KanbanMoveController
         +expanded_descriptions: HashSet~String~
         +detail_open: Option~String~
@@ -263,8 +264,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-12-04
-verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L122, VerificationBody L136, TaskActivityBody L147, board_with_tasks L160); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98-119 — no disagree_draft, render_dispatch_status L231, KanbanColumn L81, group_tasks_into_columns L791); crates/hkask-kanban-widget/src/move_controller.rs (fields L62-77, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L260)
+verified_date: 2026-12-05
+verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L238, group_tasks_into_columns L798); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259)
 status: VERIFIED
 -->
 

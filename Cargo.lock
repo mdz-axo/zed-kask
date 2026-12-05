@@ -7813,7 +7813,9 @@ dependencies = [
  "hkask-types",
  "serde",
  "serde_json",
+ "settings",
  "theme",
+ "theme_settings",
  "tracing",
  "ui",
 ]

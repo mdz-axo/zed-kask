@@ -112,6 +112,8 @@ pub struct KanbanWidget {
     /// hint.
     pub(crate) provenance: BlockProvenance,
     focus_handle: FocusHandle,
+    /// Vertical/horizontal scroll state for the board + detail content.
+    scroll_handle: gpui::ScrollHandle,
     /// S9/R1: the move dispatch state machine. Owns `pending_move`,
     /// `dispatch_in_flight`, `dispatch_error`, and `optimistic_move`. The
     /// widget delegates move lifecycle calls to it.
@@ -155,6 +157,7 @@ impl KanbanWidget {
             column_meta,
             provenance,
             focus_handle: cx.focus_handle(),
+            scroll_handle: gpui::ScrollHandle::new(),
             move_controller: crate::move_controller::KanbanMoveController::new(),
             expanded_descriptions: HashSet::new(),
             detail_open: None,
@@ -391,11 +394,9 @@ impl KanbanWidget {
             .collect();
 
         h_flex()
-            .id("kanban-columns")
+            .w_full()
             .gap_2()
-            .overflow_x_scroll()
-            .flex_1()
-            .min_h_0()
+            .items_start()
             .children(column_elements)
     }
 
@@ -868,8 +869,16 @@ impl Render for KanbanWidget {
             .child(self.render_header(cx))
             .children(self.render_dispatch_status(cx))
             .children(self.render_empty_state())
-            .child(self.render_columns(cx))
-            .children(self.render_detail_panel(cx))
+            .child(
+                v_flex()
+                    .id("kanban-scroll-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_scroll()
+                    .track_scroll(&self.scroll_handle)
+                    .child(self.render_columns(cx))
+                    .children(self.render_detail_panel(cx)),
+            )
             .into_any_element()
     }
 }
@@ -1288,6 +1297,60 @@ mod tests {
         let mut body = kanban_body(tasks);
         body.provenance = dispatchable_provenance();
         body
+    }
+
+    struct ScrollHost {
+        widget: gpui::Entity<KanbanWidget>,
+    }
+
+    impl Render for ScrollHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            gpui::div().size_full().child(self.widget.clone())
+        }
+    }
+
+    #[gpui::test]
+    async fn tall_board_scrolls_to_the_last_card(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            settings::init(cx);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+        });
+        let tasks: Vec<TaskBody> = (0..50)
+            .map(|index| task(&format!("t{index}"), &format!("Task {index}"), "backlog"))
+            .collect();
+        let body = kanban_body(tasks);
+        let widget = cx.new(|cx| KanbanWidget::new(body, cx));
+        let (_host, cx) = cx.add_window_view(|_window, _cx| ScrollHost {
+            widget: widget.clone(),
+        });
+        cx.simulate_resize(gpui::size(px(500.), px(240.)));
+        cx.run_until_parked();
+
+        let scroll_handle = widget.read_with(cx, |widget, _| widget.scroll_handle.clone());
+        assert!(
+            scroll_handle.max_offset().y > px(0.),
+            "a tall board must have vertical overflow: max_offset={:?}",
+            scroll_handle.max_offset()
+        );
+
+        // Open the detail panel too: it lives inside the same scroll flow, so
+        // it must be reachable rather than clipped below the board.
+        widget.update(cx, |widget, cx| {
+            widget.detail_open = Some("t49".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            scroll_handle.max_offset().y > px(0.),
+            "the detail panel must stay inside the scrollable content"
+        );
+
+        scroll_handle.set_offset(gpui::point(px(0.), px(-100.)));
+        assert!(
+            scroll_handle.offset().y < px(0.),
+            "the scroll container must accept vertical scrolling: offset={:?}",
+            scroll_handle.offset()
+        );
     }
 
     #[gpui::test]
