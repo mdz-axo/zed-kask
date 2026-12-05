@@ -316,6 +316,239 @@ mod tests {
         assert!(is_public_fqdn("example.com"));
         assert!(!is_public_fqdn("intranet"));
     }
+
+    #[test]
+    fn embedded_ipv4_extracts_mapped_compatible_and_nat64_only() {
+        let expected = Ipv4Addr::new(192, 0, 2, 128);
+        for v6 in [
+            "::ffff:192.0.2.128",
+            "::192.0.2.128",
+            "64:ff9b::192.0.2.128",
+        ] {
+            let v6: Ipv6Addr = v6.parse().unwrap();
+            assert_eq!(embedded_ipv4(v6), Some(expected), "{v6}");
+        }
+        for v6 in [
+            "::",
+            "::1",
+            "64:1::192.0.2.128",
+            "2001:db8::192.0.2.128",
+            "2002::192.0.2.128",
+            "ff00:ff9b::192.0.2.128",
+            "2001:4860:4860::8888",
+        ] {
+            let v6: Ipv6Addr = v6.parse().unwrap();
+            assert_eq!(embedded_ipv4(v6), None, "{v6}");
+        }
+    }
+
+    #[test]
+    fn loopback_helpers_cover_ipv4_ipv6_and_embedded_forms() {
+        for ip in [
+            "127.0.0.1",
+            "127.255.255.254",
+            "::1",
+            "::ffff:127.0.0.1",
+            "::127.0.0.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_loopback_ip(ip), "{ip} must be loopback");
+        }
+        for ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "::",
+            "2001:4860:4860::8888",
+            "::ffff:8.8.8.8",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(!is_loopback_ip(ip), "{ip} must not be loopback");
+        }
+    }
+
+    #[test]
+    fn unspecified_helpers_cover_ipv4_ipv6_and_embedded_forms() {
+        for ip in ["0.0.0.0", "0.1.2.3", "::", "::ffff:0.1.2.3", "::0.1.2.3"] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(is_unspecified_ip(ip), "{ip} must be unspecified");
+        }
+        for ip in [
+            "1.2.3.4",
+            "8.8.8.8",
+            "::1",
+            "2001:4860:4860::8888",
+            "::ffff:1.2.3.4",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(!is_unspecified_ip(ip), "{ip} must not be unspecified");
+        }
+    }
+
+    #[test]
+    fn private_or_reserved_excludes_public_loopback_and_unspecified() {
+        for ip in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "169.254.1.1",
+            "192.0.2.1",
+            "198.18.0.1",
+            "240.0.0.1",
+            "fc00::1",
+            "fe80::1",
+            "2001:db8::1",
+            "::ffff:10.0.0.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(
+                is_private_or_reserved_ip(ip),
+                "{ip} must be private or reserved"
+            );
+        }
+        for ip in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "127.0.0.1",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "::ffff:8.8.8.8",
+            "2606:4700:4700::1111",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            assert!(
+                !is_private_or_reserved_ip(ip),
+                "{ip} must not be private or reserved"
+            );
+        }
+    }
+
+    #[test]
+    fn nat64_prefix_is_exactly_64_ff9b_slash_96() {
+        for ip in ["64:ff9b::", "64:ff9b::1.2.3.4", "64:ff9b::ffff:ffff"] {
+            let ip: Ipv6Addr = ip.parse().unwrap();
+            assert!(is_nat64_ipv6(ip), "{ip} must be NAT64");
+        }
+        for ip in [
+            "64:ff9b:0:1::",
+            "64:ff9c::",
+            "65:ff9b::",
+            "2001:db8::",
+            "::ffff:1.2.3.4",
+            "ff00:ff9b::1.2.3.4",
+        ] {
+            let ip: Ipv6Addr = ip.parse().unwrap();
+            assert!(!is_nat64_ipv6(ip), "{ip} must not be NAT64");
+        }
+    }
+
+    #[test]
+    fn loopback_hostname_and_host_helpers_cover_names_and_literals() {
+        for host in [
+            "localhost",
+            "LOCALHOST.",
+            "api.localhost",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+        ] {
+            assert!(is_loopback_hostname(host), "{host} must be loopback");
+        }
+        for host in [
+            "example.com",
+            "localhost.example.com",
+            "8.8.8.8",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!is_loopback_hostname(host), "{host} must not be loopback");
+        }
+
+        for host in [
+            Host::Domain("localhost"),
+            Host::Domain("api.localhost"),
+            Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1)),
+            Host::Ipv6("::1".parse().unwrap()),
+            Host::Ipv6("::ffff:127.0.0.1".parse().unwrap()),
+        ] {
+            assert!(is_loopback_host(host.clone()), "{host:?} must be loopback");
+        }
+        for host in [
+            Host::Domain("example.com"),
+            Host::Ipv4(Ipv4Addr::new(8, 8, 8, 8)),
+            Host::Ipv6("2606:4700:4700::1111".parse().unwrap()),
+        ] {
+            assert!(
+                !is_loopback_host(host.clone()),
+                "{host:?} must not be loopback"
+            );
+        }
+    }
+
+    #[test]
+    fn public_host_dispatches_by_host_kind() {
+        for host in [
+            Host::Domain("example.com"),
+            Host::Ipv4(Ipv4Addr::new(8, 8, 8, 8)),
+            Host::Ipv6("2606:4700:4700::1111".parse().unwrap()),
+        ] {
+            assert!(is_public_host(host.clone()), "{host:?} must be public");
+        }
+        for host in [
+            Host::Domain("localhost"),
+            Host::Domain("printer.local"),
+            Host::Ipv4(Ipv4Addr::new(127, 0, 0, 1)),
+            Host::Ipv4(Ipv4Addr::new(10, 0, 0, 1)),
+            Host::Ipv6("::1".parse().unwrap()),
+            Host::Ipv6("fc00::1".parse().unwrap()),
+        ] {
+            assert!(!is_public_host(host.clone()), "{host:?} must not be public");
+        }
+    }
+
+    #[test]
+    fn hand_rolled_ipv4_ranges_have_exact_boundaries() {
+        for ip in [
+            "0.0.0.0",
+            "0.255.255.255",
+            "100.64.0.0",
+            "100.127.255.255",
+            "192.0.0.0",
+            "192.0.0.255",
+            "192.0.2.0",
+            "192.0.2.255",
+            "198.18.0.0",
+            "198.19.255.255",
+            "198.51.100.0",
+            "198.51.100.255",
+            "203.0.113.0",
+            "203.0.113.255",
+            "240.0.0.0",
+            "255.255.255.255",
+        ] {
+            let ip: Ipv4Addr = ip.parse().unwrap();
+            assert!(is_non_public_ipv4(ip), "{ip} must be non-public");
+        }
+        for ip in [
+            "1.0.0.0",
+            "100.63.255.255",
+            "100.128.0.0",
+            "191.255.255.255",
+            "192.0.1.0",
+            "192.0.1.255",
+            "192.0.3.0",
+            "198.17.255.255",
+            "198.20.0.0",
+            "198.51.99.255",
+            "198.51.101.0",
+            "203.0.112.255",
+            "203.0.114.0",
+            "223.255.255.255",
+        ] {
+            let ip: Ipv4Addr = ip.parse().unwrap();
+            assert!(is_public_ipv4(ip), "{ip} must be public");
+        }
+    }
 }
 /// Proof layer (kask/docs/reference/testing-protocol.md): the IP
 /// classification core is allocation-free and total, so Kani can exhaust
@@ -380,29 +613,66 @@ mod proofs {
     }
 
     /// Every hand-rolled special IPv4 range is classified non-public:
-    /// 0/8, 10/8, 100.64/10, 169.254/16, 172.16/12, 192.168/16,
-    /// 198.18/15, 240/4, and the three documentation ranges.
+    /// 0/8, 10/8, 100.64/10, 169.254/16, 172.16/12, 192.0.0/24,
+    /// 192.168/16, 198.18/15, 240/4, and the three documentation ranges.
+    /// Each range's immediate public neighbor is asserted public in the same
+    /// harness, so the oracle is two-sided: a widened range cannot pass by
+    /// only proving the selected special addresses are blocked. 240/4 has no
+    /// public neighbor (239/8 is multicast, 255.255.255.255 is its own top),
+    /// so it carries no negative assertion.
     #[kani::proof]
     fn special_ipv4_ranges_are_non_public() {
         let selector: u8 = kani::any();
-        kani::assume(selector < 11);
+        kani::assume(selector < 12);
         let b: u8 = kani::any();
         let c: u8 = kani::any();
         let d: u8 = kani::any();
-        let ip = match selector {
-            0 => Ipv4Addr::new(0, b, c, d),
-            1 => Ipv4Addr::new(10, b, c, d),
-            2 => Ipv4Addr::new(100, 64 | (b & 0x3f), c, d),
-            3 => Ipv4Addr::new(169, 254, c, d),
-            4 => Ipv4Addr::new(172, 16 | (b & 0x0f), c, d),
-            5 => Ipv4Addr::new(192, 168, c, d),
-            6 => Ipv4Addr::new(198, 18 | (b & 0x01), c, d),
-            7 => Ipv4Addr::new(240 | (b & 0x0f), c, d, d),
-            8 => Ipv4Addr::new(192, 0, 2, d),
-            9 => Ipv4Addr::new(198, 51, 100, d),
-            _ => Ipv4Addr::new(203, 0, 113, d),
+        let e: u8 = kani::any();
+        let (inside, outside) = match selector {
+            0 => (Ipv4Addr::new(0, b, c, d), Some(Ipv4Addr::new(1, b, c, d))),
+            1 => (Ipv4Addr::new(10, b, c, d), Some(Ipv4Addr::new(11, b, c, d))),
+            2 => (
+                Ipv4Addr::new(100, 64 | (b & 0x3f), c, d),
+                Some(Ipv4Addr::new(100, 63, c, d)),
+            ),
+            3 => (
+                Ipv4Addr::new(169, 254, c, d),
+                Some(Ipv4Addr::new(169, 253, c, d)),
+            ),
+            4 => (
+                Ipv4Addr::new(172, 16 | (b & 0x0f), c, d),
+                Some(Ipv4Addr::new(172, 32, c, d)),
+            ),
+            5 => (
+                Ipv4Addr::new(192, 168, c, d),
+                Some(Ipv4Addr::new(192, 167, c, d)),
+            ),
+            6 => (
+                Ipv4Addr::new(198, 18 | (b & 0x01), c, d),
+                Some(Ipv4Addr::new(198, 20, c, d)),
+            ),
+            7 => (Ipv4Addr::new(240 | (b & 0x0f), c, d, e), None),
+            8 => (
+                Ipv4Addr::new(192, 0, 0, d),
+                Some(Ipv4Addr::new(192, 0, 1, d)),
+            ),
+            9 => (
+                Ipv4Addr::new(192, 0, 2, d),
+                Some(Ipv4Addr::new(192, 0, 3, d)),
+            ),
+            10 => (
+                Ipv4Addr::new(198, 51, 100, d),
+                Some(Ipv4Addr::new(198, 51, 101, d)),
+            ),
+            _ => (
+                Ipv4Addr::new(203, 0, 113, d),
+                Some(Ipv4Addr::new(203, 0, 114, d)),
+            ),
         };
-        assert!(is_non_public_ipv4(ip));
+        assert!(is_non_public_ipv4(inside));
+        if let Some(outside) = outside {
+            assert!(is_public_ipv4(outside));
+        }
     }
 
     /// Every hand-rolled special IPv6 range is classified non-public:
