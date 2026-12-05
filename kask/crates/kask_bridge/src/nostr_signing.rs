@@ -22,7 +22,8 @@ use hkask_ipc_wire::nostr_wire::{
     BlossomBlobSummary, MAX_BLOSSOM_UPLOAD_BYTES, MAX_CONTENT_CHARS, MAX_MEDIA_ATTACHMENTS,
     NostrArticleWire, NostrDeletionWire, NostrFollowsWire, NostrGitNip34Wire, NostrHighlightWire,
     NostrKanbanNip100Wire, NostrListWire, NostrMediaAttachment, NostrNutzapWire, NostrProfileWire,
-    NostrQuoteWire, NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrZapRequestWire,
+    NostrQuoteWire, NostrReactionWire, NostrReplyWire, NostrRepostWire, NostrWonWire,
+    NostrZapRequestWire,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -82,6 +83,9 @@ pub(crate) enum NostrSignOperation {
     /// Sign a NIP-100 Kanban-on-Nostr event (`30301` Board or `30302` Card).
     /// Board publications (`30301`) are NEVER bypassed by `autopublish`.
     Nip100Kanban(NostrKanbanNip100Wire),
+    /// Sign a WoN event (`30320` offer, `30321` submission, or `30322`
+    /// condition-of-work assessment). Always requires native approval.
+    Won(NostrWonWire),
 }
 
 /// The admitted sign request, carried from the tokio dispatch task to the
@@ -671,6 +675,100 @@ pub(crate) fn admit_nip100_kanban(
     Ok(NostrSignOperation::Nip100Kanban(payload.clone()))
 }
 
+/// Admit a WoN signing request after checking the `host/sign_nostr_note`
+/// grant, the allowed kind set, the content bound, and the protocol tags.
+pub(crate) fn admit_won(
+    grant: Option<&str>,
+    payload: Option<&NostrWonWire>,
+) -> Result<NostrSignOperation, InferenceErrorPayload> {
+    require_sign_grant(
+        grant,
+        crate::delegation_grants::NOSTR_SIGN,
+        "host/sign_nostr_note",
+        "a WoN event",
+    )?;
+    let payload = require_payload(payload, "nostr_won payload is required for SignNostrWon")?;
+    let expected_tag = match payload.kind {
+        hkask_nostr_signer::WON_OFFER_KIND => "won-offer",
+        hkask_nostr_signer::WON_SUBMISSION_KIND => "won-submission",
+        hkask_nostr_signer::WON_ASSESSMENT_KIND => "won-assessment",
+        other => {
+            return Err(refusal(
+                "InvalidArgument",
+                format!("unsupported WoN kind {other}; expected 30320, 30321 or 30322"),
+            ));
+        }
+    };
+    if payload.content.len() > hkask_nostr_signer::MAX_WON_CONTENT_BYTES {
+        return Err(refusal(
+            "InvalidArgument",
+            "WoN content exceeds 64 KiB limit",
+        ));
+    }
+    let has_tag = |name: &str, value: &str| {
+        payload
+            .tags
+            .iter()
+            .any(|tag| tag.len() >= 2 && tag[0] == name && tag[1] == value)
+    };
+    if !payload
+        .tags
+        .iter()
+        .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
+    {
+        return Err(refusal(
+            "InvalidArgument",
+            "WoN event requires a non-empty d tag",
+        ));
+    }
+    if !has_tag("t", expected_tag) {
+        return Err(refusal(
+            "InvalidArgument",
+            "WoN event is missing its protocol t tag",
+        ));
+    }
+    // Defense in depth: the editor signs only the exact canonical event the
+    // WoN codec validated. A caller cannot pair valid tags with a different
+    // or malformed record.
+    let encoded = match payload.kind {
+        hkask_nostr_signer::WON_OFFER_KIND => {
+            let record: hkask_won::WorkOffer =
+                serde_json::from_str(&payload.content).map_err(|error| {
+                    refusal("InvalidArgument", format!("invalid WoN offer: {error}"))
+                })?;
+            hkask_won::encode_offer(&record)
+        }
+        hkask_nostr_signer::WON_SUBMISSION_KIND => {
+            let record: hkask_won::WorkSubmission = serde_json::from_str(&payload.content)
+                .map_err(|error| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("invalid WoN submission: {error}"),
+                    )
+                })?;
+            hkask_won::encode_submission(&record)
+        }
+        _ => {
+            let record: hkask_won::ConditionOfWorkAssessment =
+                serde_json::from_str(&payload.content).map_err(|error| {
+                    refusal(
+                        "InvalidArgument",
+                        format!("invalid WoN assessment: {error}"),
+                    )
+                })?;
+            hkask_won::encode_assessment(&record)
+        }
+    }
+    .map_err(|error| refusal("InvalidArgument", error.to_string()))?;
+    if payload.tags != encoded.tags || payload.content != encoded.content {
+        return Err(refusal(
+            "InvalidArgument",
+            "WoN event is not the canonical encoding of its validated record",
+        ));
+    }
+    Ok(NostrSignOperation::Won(payload.clone()))
+}
+
 /// Validate a NIP-34 Git-on-Nostr sign payload against the allowed kind set
 /// and the dual-layer Private-vs-Public relay/URL leak gate.
 pub fn validate_nip34_git_payload(
@@ -706,11 +804,19 @@ pub fn validate_nip34_git_payload(
     match payload.visibility.as_str() {
         "private" => {
             for relay in &payload.relays {
-                let norm = relay.trim().trim_end_matches('/');
-                if public_relays
-                    .iter()
-                    .any(|p| p.trim().trim_end_matches('/').eq_ignore_ascii_case(norm))
-                {
+                // Canonical relay identity (scheme, host without trailing
+                // root dot, effective port, path) — a trailing-dot or
+                // explicit-default-port spelling must not evade the gate.
+                let is_public = public_relays.iter().any(|public| {
+                    match (
+                        hkask_types::net_guard::relay_url_key(relay),
+                        hkask_types::net_guard::relay_url_key(public),
+                    ) {
+                        (Some(relay), Some(public)) => relay == public,
+                        _ => false,
+                    }
+                });
+                if is_public {
                     return Err(refusal(
                         "PermissionDenied",
                         format!(
@@ -1001,6 +1107,14 @@ pub(crate) fn sign_operation_with_slots(
         ));
     }
     let event = sign_operation_with_key(&key, operation)?;
+    if matches!(operation, NostrSignOperation::Won(_)) {
+        hkask_won::decode_event(&event).map_err(|error| {
+            refusal(
+                "InvalidArgument",
+                format!("signed WoN event failed its own validation: {error}"),
+            )
+        })?;
+    }
     drop(key);
     serde_json::from_str(&event.to_json()).map_err(|error| {
         refusal(
@@ -1203,6 +1317,14 @@ fn sign_operation_with_key(
             &kanban.content,
         )
         .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
+        NostrSignOperation::Won(won) => hkask_nostr_signer::sign_won_event(
+            &key,
+            won.kind,
+            won.created_at,
+            won.tags.clone(),
+            &won.content,
+        )
+        .map_err(|error| refusal("InvalidArgument", format!("signing failed: {error}")))?,
         NostrSignOperation::List(list) => match list.kind {
             hkask_nostr_signer::RELAY_LIST_KIND => {
                 hkask_nostr_signer::sign_relay_list(&key, list.created_at, &list.relay_urls)
@@ -1309,7 +1431,7 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         &operation,
         NostrSignOperation::Nip100Kanban(kanban)
             if kanban.kind == hkask_nostr_signer::KANBAN_BOARD_KIND
-    );
+    ) || matches!(&operation, NostrSignOperation::Won(_));
     if is_zap_op || always_prompt_op || !autopublish {
         let Some(window) = cx.update(|cx| {
             cx.active_window()
@@ -1320,7 +1442,7 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                 if is_zap_op {
                     "signing a Nostr zap/nutzap always requires an open editor window for operator approval"
                 } else if always_prompt_op {
-                    "signing a NIP-09 deletion or NIP-02 follow list update always requires an open editor window for operator approval"
+                    "this Nostr operation always requires an open editor window for operator approval"
                 } else {
                     "autopublish is off and no editor window is open to approve the action"
                 },
@@ -1611,6 +1733,31 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                     ),
                     [APPROVE_LABEL, DECLINE_LABEL],
                     "the operator did not approve the NIP-100 kanban publish; nothing was signed",
+                )
+            }
+            NostrSignOperation::Won(won) => {
+                let kind_label = match won.kind {
+                    hkask_nostr_signer::WON_OFFER_KIND => "WoN Offer of Work (kind:30320)",
+                    hkask_nostr_signer::WON_SUBMISSION_KIND => {
+                        "WoN Submission of Work (kind:30321)"
+                    }
+                    _ => "WoN Condition-of-Work Assessment (kind:30322)",
+                };
+                let d_tag = won
+                    .tags
+                    .iter()
+                    .find_map(|t| (t.len() >= 2 && t[0] == "d").then(|| t[1].as_str()))
+                    .unwrap_or("<unspecified>");
+                (
+                    format!("Sign {kind_label}?"),
+                    format!(
+                        "Identifier: {d_tag}\nRelays: {}\nTags: {} | Content bytes: {}\n\nNote: Published Nostr events are public and permanent on external relays.",
+                        won.relays.join(", "),
+                        won.tags.len(),
+                        won.content.len()
+                    ),
+                    [APPROVE_LABEL, DECLINE_LABEL],
+                    "the operator did not approve the WoN event; nothing was signed",
                 )
             }
             NostrSignOperation::List(list) => match list.kind {
@@ -2302,7 +2449,8 @@ mod tests {
             | NostrSignOperation::Profile(_)
             | NostrSignOperation::Highlight(_)
             | NostrSignOperation::Nip34Git(_)
-            | NostrSignOperation::Nip100Kanban(_) => panic!("expected BlossomUpload"),
+            | NostrSignOperation::Nip100Kanban(_)
+            | NostrSignOperation::Won(_) => panic!("expected BlossomUpload"),
         }
     }
 
@@ -2334,6 +2482,19 @@ mod tests {
         };
         assert_eq!(
             admit_nip34_git(Some(&grant), Some(&private_leak), &public_relays)
+                .unwrap_err()
+                .code,
+            "PermissionDenied"
+        );
+
+        // Canonical-spelling variant of the same public relay (trailing root
+        // dot + explicit default port) must not evade the private leak gate.
+        let canonical_spelling_leak = NostrGitNip34Wire {
+            relays: vec!["wss://relay.ngit.dev.:443".to_string()],
+            ..private_leak.clone()
+        };
+        assert_eq!(
+            admit_nip34_git(Some(&grant), Some(&canonical_spelling_leak), &public_relays)
                 .unwrap_err()
                 .code,
             "PermissionDenied"
@@ -2531,6 +2692,92 @@ mod tests {
         let parsed =
             hkask_nostr_core::Event::from_json(&signed.to_string()).expect("kind 30301 verifies");
         assert_eq!(parsed.kind(), hkask_nostr_signer::KANBAN_BOARD_KIND);
+
+        crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn admit_won_enforces_grant_kind_and_protocol_tags() {
+        let server = format!("won-gate-test-{}", uuid::Uuid::new_v4());
+        let grant = crate::delegation_grants::grant_for_server(
+            &server,
+            &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+        )
+        .expect("nostr sign grant");
+
+        let signer_pubkey =
+            hex::encode(hkask_nostr_core::decode_npub(EXAMPLE_NPUB).expect("example npub decodes"));
+        let offer = hkask_won::WorkOffer {
+            offer_id: "offer-1".into(),
+            requester: hkask_won::Participant {
+                pubkey: signer_pubkey,
+                kind: hkask_won::ParticipantKind::Human,
+                controller_pubkey: None,
+            },
+            task: "test the WoN signing gate".into(),
+            conditions: hkask_won::ConditionsOfSatisfaction {
+                criteria: vec![hkask_won::Criterion {
+                    id: "g1".into(),
+                    class: hkask_won::CriterionClass::Gate,
+                    statement: "tests pass".into(),
+                    authority: hkask_won::Authority::Deterministic,
+                    weight: 0,
+                    tier: None,
+                    scale: hkask_won::Scale::Binary,
+                    evidence_rule: "CI".into(),
+                }],
+                threshold: None,
+                human_closure_required: true,
+            },
+            rubric: hkask_won::RubricRef {
+                pack_id: "test".into(),
+                version: "1".into(),
+                digest: "ab".repeat(32),
+            },
+            created_at: 1_700_000_000,
+            expires_at: None,
+        };
+        let encoded = hkask_won::encode_offer(&offer).expect("offer encodes");
+        let offer_wire = NostrWonWire {
+            kind: encoded.kind,
+            created_at: 1_700_000_000,
+            content: encoded.content,
+            tags: encoded.tags,
+            relays: vec!["wss://nos.lol".into()],
+        };
+
+        assert_eq!(admit_won(None, Some(&offer_wire)).unwrap_err().code, "Auth");
+
+        let mut bad_kind = offer_wire.clone();
+        bad_kind.kind = 1;
+        assert_eq!(
+            admit_won(Some(&grant), Some(&bad_kind)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        let mut bad_tag = offer_wire.clone();
+        bad_tag.tags = vec![vec!["d".into(), "offer-1".into()]];
+        assert_eq!(
+            admit_won(Some(&grant), Some(&bad_tag)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        let mut bad_content = offer_wire.clone();
+        bad_content.content = "{}".into();
+        assert_eq!(
+            admit_won(Some(&grant), Some(&bad_content))
+                .unwrap_err()
+                .code,
+            "InvalidArgument"
+        );
+
+        let op = admit_won(Some(&grant), Some(&offer_wire)).expect("offer admitted");
+        let enc = encrypted_example("correct horse");
+        let signed = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &op)
+            .expect("sign WoN offer");
+        let parsed =
+            hkask_nostr_core::Event::from_json(&signed.to_string()).expect("WoN offer verifies");
+        assert_eq!(parsed.kind(), hkask_nostr_signer::WON_OFFER_KIND);
 
         crate::delegation_grants::revoke_delegation_grant(&server);
     }

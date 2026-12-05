@@ -1,7 +1,7 @@
 //! Nostr event-kind and size constants shared by the NIP codecs and signer.
 //!
-//! Single source of truth for NIP-34 (git), NIP-100 (kanban), and NIP-22
-//! (comments) kinds so the codecs and the signer cannot drift.
+//! Single source of truth for NIP-34 (git), NIP-100 (kanban), NIP-22
+//! (comments), and WoN draft kinds so the codecs and the signer cannot drift.
 
 /// NIP-34 addressable Repository Announcement (`30617`).
 pub const KIND_REPO_ANNOUNCEMENT: u16 = 30_617;
@@ -37,6 +37,15 @@ pub const KIND_KANBAN_COMMENT: u16 = 1_111;
 /// Maximum Markdown content bytes for one NIP-100 board or card event (32 KiB).
 pub const MAX_KANBAN_CONTENT_BYTES: usize = 32 * 1024;
 
+/// WoN draft addressable Offer of Work (`30320`). Not a registered NIP.
+pub const KIND_WON_OFFER: u16 = 30_320;
+/// WoN draft addressable Submission of Work (`30321`). Not a registered NIP.
+pub const KIND_WON_SUBMISSION: u16 = 30_321;
+/// WoN draft addressable Condition-of-Work Assessment (`30322`). Not a registered NIP.
+pub const KIND_WON_ASSESSMENT: u16 = 30_322;
+/// Maximum JSON content bytes for one WoN event (64 KiB).
+pub const MAX_WON_CONTENT_BYTES: usize = 64 * 1024;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,5 +68,9 @@ mod tests {
         assert_eq!(KIND_KANBAN_CARD, 30_302);
         assert_eq!(KIND_KANBAN_COMMENT, 1_111);
         assert_eq!(MAX_KANBAN_CONTENT_BYTES, 32 * 1024);
+        assert_eq!(KIND_WON_OFFER, 30_320);
+        assert_eq!(KIND_WON_SUBMISSION, 30_321);
+        assert_eq!(KIND_WON_ASSESSMENT, 30_322);
+        assert_eq!(MAX_WON_CONTENT_BYTES, 64 * 1024);
     }
 }

@@ -1,0 +1,23 @@
+[package]
+name = "hkask-won"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WoN (Work on Nostr) pure protocol codec: offer of work, submission of work, and condition-of-work assessment. Holds no secret keys and performs no network I/O."
+
+[lib]
+path = "src/hkask_won.rs"
+
+[dependencies]
+hex.workspace = true
+hkask-nostr-core.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+hkask-nostr-signer.workspace = true
+
+[lints]
+workspace = true

@@ -8084,6 +8084,7 @@ dependencies = [
  "hkask-mcp-test-support",
  "hkask-nostr-core",
  "hkask-types",
+ "hkask-won",
  "nostr-sdk",
  "proptest",
  "regex",
@@ -8529,6 +8530,19 @@ dependencies = [
  "thiserror 2.0.21",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "hkask-won"
+version = "0.42.0"
+dependencies = [
+ "hex",
+ "hkask-nostr-core",
+ "hkask-nostr-signer",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -9742,6 +9756,7 @@ dependencies = [
  "futures-util",
  "gpui",
  "gpui_tokio",
+ "hex",
  "hkask-bridge-ontology",
  "hkask-condenser",
  "hkask-experimentation",
@@ -9762,6 +9777,7 @@ dependencies = [
  "hkask-tool-invoker",
  "hkask-types",
  "hkask-wallet-core",
+ "hkask-won",
  "http_client",
  "language_model",
  "language_model_core",

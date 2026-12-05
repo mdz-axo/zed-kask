@@ -705,6 +705,18 @@ pub struct PublishKanbanRequest {
     pub content: Option<String>,
 }
 
+/// Request for `nostr_publish_won` (WoN `30320` offer, `30321` submission,
+/// or `30322` condition-of-work assessment). `content` is the JSON domain
+/// record; the server validates it with `hkask-won` and derives the tags.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublishWonRequest {
+    /// WoN event kind: `30320`, `30321`, or `30322`.
+    pub kind: u16,
+    /// JSON `WorkOffer`, `WorkSubmission`, or `ConditionOfWorkAssessment`.
+    pub content: String,
+}
+
 fn npub_of(public_key: &PublicKey) -> String {
     hkask_nostr_core::encode_npub(&public_key.to_bytes())
 }

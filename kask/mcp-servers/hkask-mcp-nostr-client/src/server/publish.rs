@@ -117,6 +117,38 @@ impl NostrClientServer {
                 )));
             }
 
+            // Validate every caller-controlled field that can reject the note
+            // BEFORE any upload side effect. These checks used to run after
+            // the Blossom upload, so a bad quote pair or pow_bits left blobs
+            // on the servers and made retries repeat the upload.
+            let quote_wire = match (&request.quote_event_id, &request.quote_pubkey) {
+                (None, None) => None,
+                (Some(raw_id), Some(raw_pk)) => {
+                    let event_id = identifiers::parse_event_id(raw_id)
+                        .map_err(|error| refused("quote_event_id", error))?;
+                    let pubkey = identifiers::parse_public_key(raw_pk)
+                        .map_err(|error| refused("quote_pubkey", error))?;
+                    Some(hkask_ipc_wire::nostr_wire::NostrQuoteWire {
+                        event_id_hex: event_id.to_hex(),
+                        author_pubkey_hex: pubkey.to_hex(),
+                        relay_hint: None,
+                    })
+                }
+                _ => {
+                    return Err(McpToolError::invalid_argument(
+                        "quote_event_id and quote_pubkey must both be provided together",
+                    ));
+                }
+            };
+            if let Some(bits) = request.pow_bits
+                && (bits == 0 || bits > hkask_nostr_core::MAX_NIP13_POW_BITS)
+            {
+                return Err(McpToolError::invalid_argument(format!(
+                    "pow_bits must be between 1 and {}",
+                    hkask_nostr_core::MAX_NIP13_POW_BITS
+                )));
+            }
+
             // Prepare local files and validate Blossom upload plan
             // BEFORE opening relay connections or asking the editor to sign.
             let prepared_media = if media_paths.is_empty() {
@@ -246,35 +278,6 @@ impl NostrClientServer {
                     (composed, attachments, reports)
                 }
             };
-
-            let quote_wire = match (&request.quote_event_id, &request.quote_pubkey) {
-                (None, None) => None,
-                (Some(raw_id), Some(raw_pk)) => {
-                    let event_id = identifiers::parse_event_id(raw_id)
-                        .map_err(|error| refused("quote_event_id", error))?;
-                    let pubkey = identifiers::parse_public_key(raw_pk)
-                        .map_err(|error| refused("quote_pubkey", error))?;
-                    Some(hkask_ipc_wire::nostr_wire::NostrQuoteWire {
-                        event_id_hex: event_id.to_hex(),
-                        author_pubkey_hex: pubkey.to_hex(),
-                        relay_hint: None,
-                    })
-                }
-                _ => {
-                    return Err(McpToolError::invalid_argument(
-                        "quote_event_id and quote_pubkey must both be provided together",
-                    ));
-                }
-            };
-
-            if let Some(bits) = request.pow_bits
-                && (bits == 0 || bits > hkask_nostr_core::MAX_NIP13_POW_BITS)
-            {
-                return Err(McpToolError::invalid_argument(format!(
-                    "pow_bits must be between 1 and {}",
-                    hkask_nostr_core::MAX_NIP13_POW_BITS
-                )));
-            }
 
             let signed = client
                 .sign_nostr_note_with_options(
@@ -1361,6 +1364,72 @@ impl NostrClientServer {
                 ipc.sign_nostr_kanban(hkask_ipc_wire::nostr_wire::NostrKanbanNip100Wire {
                     kind,
                     created_at: now_secs,
+                    content,
+                    tags,
+                    relays: targets,
+                })
+                .await
+            })
+            .await
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Publish a WoN (Work on Nostr) event: kind 30320 (offer of work), 30321 (submission of work), or 30322 (condition-of-work assessment). The content is the JSON domain record; the server validates it with hkask-won and derives the protocol tags. The editor signs after native operator approval (never bypassed by kask.nostr.autopublish), then the event is sent to the local relay and usable seed relays and read back by id."
+    )]
+    pub async fn nostr_publish_won(
+        &self,
+        Parameters(request): Parameters<PublishWonRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "nostr_publish_won", async {
+            let (unsigned, created_at) = match request.kind {
+                hkask_nostr_core::KIND_WON_OFFER => {
+                    let offer: hkask_won::WorkOffer =
+                        serde_json::from_str(&request.content).map_err(|error| {
+                            McpToolError::invalid_argument(format!(
+                                "invalid WoN offer JSON: {error}"
+                            ))
+                        })?;
+                    let created_at = offer.created_at;
+                    (hkask_won::encode_offer(&offer), created_at)
+                }
+                hkask_nostr_core::KIND_WON_SUBMISSION => {
+                    let submission: hkask_won::WorkSubmission =
+                        serde_json::from_str(&request.content).map_err(|error| {
+                            McpToolError::invalid_argument(format!(
+                                "invalid WoN submission JSON: {error}"
+                            ))
+                        })?;
+                    let created_at = submission.created_at;
+                    (hkask_won::encode_submission(&submission), created_at)
+                }
+                hkask_nostr_core::KIND_WON_ASSESSMENT => {
+                    let assessment: hkask_won::ConditionOfWorkAssessment =
+                        serde_json::from_str(&request.content).map_err(|error| {
+                            McpToolError::invalid_argument(format!(
+                                "invalid WoN assessment JSON: {error}"
+                            ))
+                        })?;
+                    let created_at = assessment.created_at;
+                    (hkask_won::encode_assessment(&assessment), created_at)
+                }
+                other => {
+                    return Err(McpToolError::invalid_argument(format!(
+                        "kind must be 30320 (offer), 30321 (submission), or 30322 (assessment); got {other}"
+                    )));
+                }
+            };
+            let unsigned =
+                unsigned.map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+
+            let kind = unsigned.kind;
+            let content = unsigned.content;
+            let tags = unsigned.tags;
+            self.publish_signed_event("won", |ipc, _now_secs, targets| async move {
+                ipc.sign_nostr_won(hkask_ipc_wire::nostr_wire::NostrWonWire {
+                    kind,
+                    created_at,
                     content,
                     tags,
                     relays: targets,

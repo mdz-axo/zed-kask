@@ -228,6 +228,10 @@ pub enum InferenceMethod {
     /// Sign a NIP-100 Kanban-on-Nostr event (`kind: 30301` Board or `kind: 30302` Card).
     SignNostrKanban,
 
+    /// Sign a WoN (Work on Nostr) event (`30320` offer, `30321` submission,
+    /// or `30322` condition-of-work assessment).
+    SignNostrWon,
+
     /// Sign a NIP-51 `kind: 10000` (mute) or `kind: 10003` (bookmark) list
     /// (<https://nostr-nips.com/nip-51>). Gated by [`NOSTR_SIGN_GRANT`] and
     /// always requires native operator confirmation.
@@ -395,6 +399,9 @@ pub struct InferenceParams {
     /// NIP-100 Kanban (`30301`/`30302`) payload for `InferenceMethod::SignNostrKanban`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_kanban: Option<crate::nostr_wire::NostrKanbanNip100Wire>,
+    /// WoN (`30320`/`30321`/`30322`) payload for `InferenceMethod::SignNostrWon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nostr_won: Option<crate::nostr_wire::NostrWonWire>,
     /// NIP-51 bookmark/mute list payload for `InferenceMethod::SignNostrList`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_list: Option<crate::nostr_wire::NostrListWire>,

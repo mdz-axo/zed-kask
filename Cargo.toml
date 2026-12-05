@@ -276,6 +276,7 @@ members = [
     "kask/crates/hkask-nostr-core",
     "kask/crates/hkask-git-nostr",
     "kask/crates/hkask-kanban-nostr",
+    "kask/crates/hkask-won",
     "kask/crates/hkask-nostr-signer",
     "kask/crates/hkask-wallet-core",
     "kask/crates/hkask-experimentation",
@@ -921,6 +922,9 @@ hkask-steer-core = { path = "kask/crates/hkask-steer-core" }
 hkask-nostr-core = { path = "kask/crates/hkask-nostr-core" }
 hkask-git-nostr = { path = "kask/crates/hkask-git-nostr" }
 hkask-kanban-nostr = { path = "kask/crates/hkask-kanban-nostr" }
+# WoN (Work on Nostr) pure protocol codec: offer, submission, and
+# condition-of-work assessment. No keys, network, GPUI, or MCP.
+hkask-won = { path = "kask/crates/hkask-won" }
 # Editor process only: the Nostr settings page (key entry) and the editor's
 # signer. No MCP server may depend on it.
 hkask-nostr-signer = { path = "kask/crates/hkask-nostr-signer" }

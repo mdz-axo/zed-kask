@@ -18,7 +18,7 @@ use hkask_mcp_nostr_client::server::{
     PublishGitAnnouncementRequest, PublishGitStateRequest, PublishHighlightRequest,
     PublishKanbanRequest, PublishListRequest, PublishNoteRequest, PublishNutzapRequest,
     PublishProfileRequest, PublishReactionRequest, PublishReplyRequest, PublishRepostRequest,
-    ThreadRequest,
+    PublishWonRequest, ThreadRequest,
 };
 use hkask_mcp_test_support::{Parameters, invoke_tool, parse_envelope};
 use hkask_nostr_core::encode_npub;
@@ -596,6 +596,33 @@ async fn nutzap_publish_refuses_caller_allowlist_when_operator_allowlist_is_unse
             .to_string()
             .contains("not in the operator-allowlisted mints"),
         "{error}"
+    );
+}
+
+#[tokio::test]
+async fn won_publish_tool_validates_kind_and_record_before_signing() {
+    let srv = server(None, None);
+
+    let bad_kind = srv
+        .nostr_publish_won(Parameters(PublishWonRequest {
+            kind: 1,
+            content: "{}".into(),
+        }))
+        .await
+        .expect_err("non-WoN kind must fail");
+    assert_eq!(bad_kind.kind, McpErrorKind::InvalidArgument, "{bad_kind}");
+
+    let bad_record = srv
+        .nostr_publish_won(Parameters(PublishWonRequest {
+            kind: 30_320,
+            content: "{}".into(),
+        }))
+        .await
+        .expect_err("an empty offer record must fail validation");
+    assert_eq!(
+        bad_record.kind,
+        McpErrorKind::InvalidArgument,
+        "{bad_record}"
     );
 }
 

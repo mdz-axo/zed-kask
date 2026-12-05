@@ -1181,6 +1181,13 @@ async fn dispatch(
             );
             dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
         }
+        InferenceMethod::SignNostrWon => {
+            let admitted = crate::nostr_signing::admit_won(
+                params.tool_grant.as_deref(),
+                params.nostr_won.as_ref(),
+            );
+            dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
+        }
         InferenceMethod::SignNostrList => {
             let admitted = crate::nostr_signing::admit_list(
                 params.tool_grant.as_deref(),

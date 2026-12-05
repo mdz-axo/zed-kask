@@ -24,7 +24,7 @@
 //!   outcome named and each event's sources kept.
 //! - [`identifiers`] and [`thread`] — reading NIP-19 identifiers and
 //!   ordering a NIP-10 conversation; neither contacts a relay.
-//! - [`server`] — 26 tools: the read surface plus the ruled publish path
+//! - [`server`] — 27 tools: the read surface plus the ruled publish path
 //!   that asks the editor to sign over the inference IPC wire.
 //!
 //! Design: `kask/docs/research/curator-nostr-client-design-2026-11-11.md`.
@@ -54,8 +54,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         crate::server::NostrClientServer::nostr_client_router(),
         "nostr_client_router",
-        26,
-        tool_surface_is_exactly_26_registered_tools,
+        27,
+        tool_surface_is_exactly_27_registered_tools,
     );
 
     /// The panel names this server's tools from `hkask-types` so it need not
@@ -89,7 +89,7 @@ mod tool_surface_tests {
     #[test]
     fn live_router_schemas_are_strict_for_all_registered_tools() {
         let tools = crate::server::NostrClientServer::nostr_client_router().list_all();
-        assert_eq!(tools.len(), 26);
+        assert_eq!(tools.len(), 27);
         for tool in tools {
             let schema =
                 serde_json::to_value(&tool.input_schema).expect("router schema serializes");
@@ -133,6 +133,7 @@ mod tool_surface_tests {
             "nostr_publish_reaction",
             "nostr_publish_reply",
             "nostr_publish_repost",
+            "nostr_publish_won",
         ];
         for name in TOOL_NAMES {
             if RULED_WRITING_TOOLS.contains(name) {

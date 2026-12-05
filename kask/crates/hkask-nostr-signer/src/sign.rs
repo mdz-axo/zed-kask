@@ -1,6 +1,8 @@
-//! BIP-340 signing, restricted to kind 1 notes (untagged or carrying validated
-//! NIP-92 `imeta` media tags) and scoped BUD-11 `kind: 24242` Blossom upload
-//! authorization tokens.
+//! BIP-340 signing for the editor's Nostr operations: notes, articles,
+//! profiles, highlights, lists, NIP-34 Git, NIP-100 Kanban, WoN work records,
+//! NIP-57/NIP-61 zaps, and scoped BUD-11 `kind: 24242` Blossom upload
+//! authorization tokens. Every operation is allowlisted and validated before
+//! the key is used.
 
 use chacha20poly1305::aead::Generate;
 use hkask_nostr_core::{Event, event_id};
@@ -90,8 +92,12 @@ pub use hkask_nostr_core::KIND_STATUS_APPLIED as GIT_STATUS_APPLIED_KIND;
 pub use hkask_nostr_core::KIND_STATUS_CLOSED as GIT_STATUS_CLOSED_KIND;
 pub use hkask_nostr_core::KIND_STATUS_DRAFT as GIT_STATUS_DRAFT_KIND;
 pub use hkask_nostr_core::KIND_STATUS_OPEN as GIT_STATUS_OPEN_KIND;
+pub use hkask_nostr_core::KIND_WON_ASSESSMENT as WON_ASSESSMENT_KIND;
+pub use hkask_nostr_core::KIND_WON_OFFER as WON_OFFER_KIND;
+pub use hkask_nostr_core::KIND_WON_SUBMISSION as WON_SUBMISSION_KIND;
 pub use hkask_nostr_core::MAX_KANBAN_CONTENT_BYTES;
 pub use hkask_nostr_core::MAX_PATCH_BYTES as MAX_GIT_PATCH_BYTES;
+pub use hkask_nostr_core::MAX_WON_CONTENT_BYTES;
 
 /// Maximum `imeta` attachments signed onto one kind 1 note.
 pub const MAX_IMETA_ATTACHMENTS: usize = 4;
@@ -116,8 +122,9 @@ pub struct ImetaAttachment {
 /// Why nothing was signed. No variant carries key material.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SignError {
-    /// The kind is not [`NOTE_KIND`]. Refused before the key is used.
-    #[error("kind {kind} is not signed here; only kind 1 notes are")]
+    /// The kind is not allowed for this signing operation. Refused before the
+    /// key is used.
+    #[error("kind {kind} is not allowed for this signing operation")]
     KindNotAllowed { kind: u16 },
     /// A NIP-01 `kind: 0` profile metadata request violated its field invariants.
     #[error("invalid profile metadata: {reason}")]
@@ -161,6 +168,9 @@ pub enum SignError {
     /// A NIP-100 Kanban-on-Nostr payload violated its protocol invariants.
     #[error("invalid NIP-100 kanban payload: {reason}")]
     InvalidNip100 { reason: &'static str },
+    /// A WoN payload violated its protocol invariants.
+    #[error("invalid WoN payload: {reason}")]
+    InvalidWon { reason: &'static str },
     /// The operating system did not supply random bytes for the signature's
     /// auxiliary randomness.
     #[error("the operating system did not supply random bytes")]
@@ -654,6 +664,48 @@ pub fn sign_nip100_kanban(
     sign_verified_parts(key, kind, created_at, tags, content)
 }
 
+/// Sign one WoN event (`30320` offer, `30321` submission, or `30322`
+/// condition-of-work assessment). Refuses any other kind, requires the
+/// matching `d` and `t` tags, and enforces the WoN content bound before
+/// touching the signing key.
+pub fn sign_won_event(
+    key: &SecretKey,
+    kind: u16,
+    created_at: u64,
+    tags: Vec<Vec<String>>,
+    content: &str,
+) -> Result<Event, SignError> {
+    let expected_tag = match kind {
+        WON_OFFER_KIND => "won-offer",
+        WON_SUBMISSION_KIND => "won-submission",
+        WON_ASSESSMENT_KIND => "won-assessment",
+        other => return Err(SignError::KindNotAllowed { kind: other }),
+    };
+    if content.len() > MAX_WON_CONTENT_BYTES {
+        return Err(SignError::InvalidWon {
+            reason: "WoN content exceeds 64 KiB limit",
+        });
+    }
+    let has_tag = |name: &str, value: &str| {
+        tags.iter()
+            .any(|tag| tag.len() >= 2 && tag[0] == name && tag[1] == value)
+    };
+    if !tags
+        .iter()
+        .any(|tag| tag.len() >= 2 && tag[0] == "d" && !tag[1].trim().is_empty())
+    {
+        return Err(SignError::InvalidWon {
+            reason: "WoN event requires a non-empty d tag",
+        });
+    }
+    if !has_tag("t", expected_tag) {
+        return Err(SignError::InvalidWon {
+            reason: "WoN event is missing its protocol t tag",
+        });
+    }
+    sign_verified_parts(key, kind, created_at, tags, content)
+}
+
 /// Sign one untagged event with `key` and return it verified.
 ///
 /// Only `kind` 1 is accepted. The event carries no tags, so a reply, a
@@ -1035,8 +1087,12 @@ pub fn sign_relay_list(
             reason: "kind 10002 relay list must name between 1 and 16 wss:// relays",
         });
     }
-    let mut tags = Vec::with_capacity(relay_urls.len());
-    let mut seen = std::collections::HashSet::with_capacity(relay_urls.len());
+    let mut tags: Vec<Vec<String>> = Vec::with_capacity(relay_urls.len());
+    // URL (case-insensitive) -> index of its emitted tag, so a duplicate
+    // carrying the other NIP-65 role merges into one unmarked read+write
+    // entry instead of silently dropping the second marker.
+    let mut seen: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(relay_urls.len());
     for raw in relay_urls {
         let trimmed = raw.trim();
         let (url, marker) = match trimmed.rsplit_once('|') {
@@ -1054,7 +1110,22 @@ pub fn sign_relay_list(
                 reason: "kind 10002 relays must be valid wss:// URLs without whitespace",
             });
         }
-        if seen.insert(url.to_ascii_lowercase()) {
+        let key = url.to_ascii_lowercase();
+        if let Some(&index) = seen.get(&key) {
+            let existing = &mut tags[index];
+            let merged_marker = match (existing.get(2).map(String::as_str), marker) {
+                (Some("read"), Some("read")) => Some("read"),
+                (Some("write"), Some("write")) => Some("write"),
+                // Unmarked means read+write, and read+write are
+                // complementary roles: either one absorbs the other.
+                _ => None,
+            };
+            existing.truncate(2);
+            if let Some(m) = merged_marker {
+                existing.push(m.to_string());
+            }
+        } else {
+            seen.insert(key, tags.len());
             let mut tag = vec!["r".to_string(), url.to_string()];
             if let Some(m) = marker {
                 tag.push(m.to_string());
@@ -2114,6 +2185,61 @@ mod tests {
             sign_relay_list(&key, 1_700_000_000, &["wss://nos.lol|bogus".into()]),
             Err(SignError::InvalidList { .. })
         ));
+    }
+
+    #[test]
+    fn sign_relay_list_merges_duplicate_url_roles_into_one_tag() {
+        let key = SecretKey::from_bytes(&[13u8; 32]).expect("valid test key");
+
+        // read + write for the same URL is one unmarked read+write entry.
+        let ev = sign_relay_list(
+            &key,
+            1_700_000_000,
+            &[
+                "wss://relay.example|read".into(),
+                "wss://relay.example|write".into(),
+            ],
+        )
+        .expect("10002 signs");
+        assert_eq!(
+            ev.tags(),
+            &[vec!["r".to_string(), "wss://relay.example".to_string()]]
+        );
+
+        // Identical duplicates stay idempotent.
+        let ev = sign_relay_list(
+            &key,
+            1_700_000_000,
+            &[
+                "wss://relay.example|read".into(),
+                "wss://relay.example|read".into(),
+            ],
+        )
+        .expect("10002 signs");
+        assert_eq!(
+            ev.tags(),
+            &[vec![
+                "r".to_string(),
+                "wss://relay.example".to_string(),
+                "read".to_string()
+            ]]
+        );
+
+        // An unmarked (read+write) entry absorbs a later single-role marker,
+        // and URL matching is case-insensitive.
+        let ev = sign_relay_list(
+            &key,
+            1_700_000_000,
+            &[
+                "wss://Relay.Example".into(),
+                "wss://relay.example|write".into(),
+            ],
+        )
+        .expect("10002 signs");
+        assert_eq!(
+            ev.tags(),
+            &[vec!["r".to_string(), "wss://Relay.Example".to_string()]]
+        );
     }
 
     #[test]

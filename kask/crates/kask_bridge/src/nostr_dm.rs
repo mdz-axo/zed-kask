@@ -590,13 +590,67 @@ pub async fn send_dm(
     content: String,
     cx: &mut AsyncApp,
 ) -> Result<DmSendReport, String> {
+    send_dm_with_detail(
+        recipient_raw,
+        content.clone(),
+        content,
+        MAX_CONTENT_CHARS,
+        cx,
+    )
+    .await
+}
+
+/// Send a signed WoN condition-of-work assessment as the content of a NIP-17
+/// DM. The assessment is verified before the approval prompt; the prompt shows
+/// the caller's human-readable summary plus the event identity, not raw JSON.
+pub async fn send_signed_event_dm(
+    recipient_raw: String,
+    signed_event_json: String,
+    summary: String,
+    cx: &mut AsyncApp,
+) -> Result<DmSendReport, String> {
+    let verified = hkask_won::decode_event_json(&signed_event_json)
+        .map_err(|error| format!("signed WoN assessment did not verify: {error}"))?;
+    let hkask_won::DecodedWonEvent::Assessment(assessment) = &verified.event else {
+        return Err("the signed WoN event is not a condition-of-work assessment".to_string());
+    };
+    if verified.author_pubkey != assessment.assessor.pubkey {
+        return Err("the assessment signer is not its named assessor".to_string());
+    }
+    let recipient = parse_recipient_pubkey(&recipient_raw)?;
+    if assessment.submitter.pubkey != recipient.to_hex() {
+        return Err("the DM recipient is not the assessment's submitter".to_string());
+    }
+    let detail = format!(
+        "{summary}\n\nSigned event: {}\nAuthor: {}\nKind: {}",
+        verified.event_id,
+        verified.author_pubkey,
+        hkask_nostr_core::KIND_WON_ASSESSMENT
+    );
+    send_dm_with_detail(
+        recipient_raw,
+        signed_event_json,
+        detail,
+        hkask_nostr_core::MAX_WON_CONTENT_BYTES,
+        cx,
+    )
+    .await
+}
+
+async fn send_dm_with_detail(
+    recipient_raw: String,
+    content: String,
+    approval_detail: String,
+    max_content_chars: usize,
+    cx: &mut AsyncApp,
+) -> Result<DmSendReport, String> {
     let recipient = parse_recipient_pubkey(&recipient_raw)?;
     if content.trim().is_empty() {
         return Err("Write a message before sending.".to_string());
     }
-    if content.chars().count() > MAX_CONTENT_CHARS {
+    if content.chars().count() > max_content_chars {
         return Err(format!(
-            "Message is {} characters; maximum is {MAX_CONTENT_CHARS}.",
+            "Message is {} characters; maximum is {max_content_chars}.",
             content.chars().count()
         ));
     }
@@ -641,7 +695,7 @@ pub async fn send_dm(
     let detail = format!(
         "{relay_label}: {}\n\n{}",
         recipient_relays.join(", "),
-        content
+        approval_detail
     );
     let answer = cx.update_window(window, |_, window, cx| {
         window.prompt(

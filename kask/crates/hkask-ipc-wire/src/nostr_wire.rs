@@ -71,6 +71,7 @@ pub const CLIENT_TOOL_NAMES: &[&str] = &[
     "nostr_publish_reaction",
     "nostr_publish_reply",
     "nostr_publish_repost",
+    "nostr_publish_won",
     "nostr_thread",
 ];
 
@@ -358,6 +359,21 @@ pub struct NostrGitNip34Wire {
 /// `30302` Card) in the editor process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NostrKanbanNip100Wire {
+    pub kind: u16,
+    pub created_at: u64,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub tags: Vec<Vec<String>>,
+    #[serde(default)]
+    pub relays: Vec<String>,
+}
+
+/// Wire payload for signing a WoN (Work on Nostr) event (`30320` offer,
+/// `30321` submission, or `30322` condition-of-work assessment) in the editor
+/// process. The editor validates the kind and protocol tags before signing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NostrWonWire {
     pub kind: u16,
     pub created_at: u64,
     #[serde(default)]

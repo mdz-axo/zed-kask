@@ -32,6 +32,7 @@ hkask-keystore.workspace = true
 # crate's consumers are the editor process only.
 hkask-nostr-core.workspace = true
 hkask-nostr-signer.workspace = true
+hkask-won.workspace = true
 hkask-wallet-core.workspace = true
 nostr.workspace = true
 nostr-sdk = { workspace = true, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
@@ -67,6 +68,7 @@ futures-util.workspace = true
 
 serde = { workspace = true }
 serde_json.workspace = true
+hex.workspace = true
 tokio = { workspace = true, features = ["sync", "process", "io-util", "time", "net"] }
 tracing.workspace = true
 sha2.workspace = true
