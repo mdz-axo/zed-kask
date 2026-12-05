@@ -51,6 +51,7 @@ cdk-fake-wallet.workspace = true
 hkask-mcp-test-support.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+won-interop-a.workspace = true
 
 [lints]
 workspace = true

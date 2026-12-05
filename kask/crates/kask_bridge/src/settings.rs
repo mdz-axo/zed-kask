@@ -520,8 +520,10 @@ impl Default for KaskNostrBlossomSettings {
 /// Policy for the local Nostr relay MCP server (`kask.nostr.relay`).
 ///
 /// Delivered to the server as `HKASK_NOSTR_RELAY_PORT`,
-/// `HKASK_NOSTR_RELAY_AUTHORS` and `HKASK_NOSTR_RELAY_SYNC_RELAYS` by
-/// `mcp_env()`. The values are passed as the operator wrote them, trimmed
+/// `HKASK_NOSTR_RELAY_AUTHORS`, `HKASK_NOSTR_RELAY_SYNC_RELAYS`,
+/// `HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF`, and
+/// `HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT` by `mcp_env()`. The values are
+/// passed as the operator wrote them, trimmed
 /// and de-duplicated: the relay server is the one place that decides
 /// whether an author or a relay address is usable, and it reports what it
 /// refused in `nostr_relay_status`.
@@ -533,6 +535,10 @@ pub struct KaskNostrRelaySettings {
     pub allowed_authors: Vec<String>,
     /// Public relays the relay's sync reads from.
     pub sync_relays: Vec<String>,
+    /// Require structural funding proof for WoN Commits. Default false.
+    pub won_require_funding_proof: bool,
+    /// Maximum admitted WoN Escalations per author. 0 = unlimited.
+    pub won_escalation_limit_per_author: u64,
 }
 
 /// Trim each entry and drop empties and repeats, keeping first-seen order.
@@ -1199,6 +1205,8 @@ impl From<KaskNostrRelaySettingsContent> for KaskNostrRelaySettings {
             port: c.port.unwrap_or_default(),
             allowed_authors: clean_list(c.allowed_authors.unwrap_or_default()),
             sync_relays: clean_list(c.sync_relays.unwrap_or_default()),
+            won_require_funding_proof: c.won_require_funding_proof.unwrap_or_default(),
+            won_escalation_limit_per_author: c.won_escalation_limit_per_author.unwrap_or_default(),
         }
     }
 }

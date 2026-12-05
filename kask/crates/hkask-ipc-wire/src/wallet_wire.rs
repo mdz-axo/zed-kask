@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// `settings_content::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`.
 pub const WALLET_SERVER_ID: &str = "wallet";
 
-/// The 10 tools exposed by `hkask-mcp-wallet` (sorted alphabetically).
+/// The 11 tools exposed by `hkask-mcp-wallet` (sorted alphabetically).
 /// Pinned against the server's router by `tool_surface_pin!` in Phase 2.
 pub const WALLET_TOOL_NAMES: &[&str] = &[
     "wallet_balance",
@@ -28,6 +28,7 @@ pub const WALLET_TOOL_NAMES: &[&str] = &[
     "wallet_send_ecash",
     "wallet_status",
     "wallet_transactions",
+    "wallet_won_settle",
 ];
 
 /// Wire representation of a single bounded payment intent sent from
@@ -227,7 +228,7 @@ mod tests {
 
     #[test]
     fn wallet_tool_names_has_all_ten_tools_in_sorted_order() {
-        assert_eq!(WALLET_TOOL_NAMES.len(), 10);
+        assert_eq!(WALLET_TOOL_NAMES.len(), 11);
         let mut sorted = WALLET_TOOL_NAMES.to_vec();
         sorted.sort_unstable();
         assert_eq!(WALLET_TOOL_NAMES, sorted.as_slice());

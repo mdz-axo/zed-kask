@@ -126,6 +126,14 @@ fn parse_port_row(text: &str) -> Option<u16> {
     text.parse::<u16>().ok()
 }
 
+fn parse_limit_row(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Some(0);
+    }
+    text.parse::<u64>().ok()
+}
+
 /// Parse the npub row. The text is written trimmed and as typed; the client
 /// server decides whether it is an `npub` and reports a value it cannot
 /// read, without repeating it. Empty clears the identity.
@@ -591,6 +599,38 @@ pub(crate) fn render_nostr_page(
         },
     );
 
+    let won_funding_toggle = kask_toggle(
+        "kask-nostr-relay-won-funding-proof",
+        Some("Require WoN Funding Proof"),
+        Some(
+            "Off: WoN Commits are admitted under the generic rules. On: a Commit \\
+             must carry the structural 2-of-3-presigned-v1 funding descriptor. \\
+             This does not verify the funding transaction on-chain."
+                .into(),
+        ),
+        relay.won_require_funding_proof,
+        0,
+        |enabled, settings| {
+            relay_content(settings).won_require_funding_proof = Some(enabled);
+        },
+    );
+
+    let won_escalation_input = kask_input_field(
+        "kask-nostr-relay-won-escalation-limit",
+        0,
+        if relay.won_escalation_limit_per_author > 0 {
+            relay.won_escalation_limit_per_author.to_string()
+        } else {
+            String::new()
+        },
+        "0 = unlimited",
+        "WoN Escalation Limit per Author",
+        parse_limit_row,
+        |parsed, settings| {
+            relay_content(settings).won_escalation_limit_per_author = Some(parsed);
+        },
+    );
+
     let blossom = &nostr.blossom;
     let blossom_port_input = kask_input_field(
         "kask-nostr-blossom-port",
@@ -853,6 +893,23 @@ pub(crate) fn render_nostr_page(
                     .color(Color::Muted),
                 )
                 .child(port_input),
+        )
+        .child(Divider::horizontal())
+        .child(
+            v_flex()
+                .gap_1()
+                .child(SettingsSectionHeader::new("Advanced WoN Relay Policy"))
+                .child(
+                    Label::new(
+                        "Optional WoN-specific admission policy. Off by default: the \\
+                         relay stays generic. These settings affect only WoN Commits \\
+                         and Escalations; they do not verify funding on-chain.",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(won_funding_toggle)
+                .child(won_escalation_input),
         )
         .child(Divider::horizontal())
         .child(
@@ -1192,6 +1249,28 @@ mod tests {
         assert_eq!(relay.allowed_authors, Some(vec!["npub1a".to_string()]));
         assert_eq!(relay.port, Some(7447));
         assert_eq!(relay.sync_relays, None);
+    }
+
+    #[test]
+    fn won_policy_rows_land_in_kask_nostr_relay() {
+        assert_eq!(parse_limit_row(""), Some(0));
+        assert_eq!(parse_limit_row("3"), Some(3));
+        assert_eq!(parse_limit_row("-1"), None);
+
+        let mut settings = settings::SettingsContent::default();
+        relay_content(&mut settings).won_require_funding_proof = Some(true);
+        relay_content(&mut settings).won_escalation_limit_per_author = Some(3);
+        let relay = settings
+            .kask
+            .and_then(|kask| kask.nostr)
+            .and_then(|nostr| nostr.relay)
+            .expect("kask.nostr.relay written");
+        assert_eq!(relay.won_require_funding_proof, Some(true));
+        assert_eq!(relay.won_escalation_limit_per_author, Some(3));
+
+        let resolved: kask_bridge::KaskNostrRelaySettings = relay.into();
+        assert!(resolved.won_require_funding_proof);
+        assert_eq!(resolved.won_escalation_limit_per_author, 3);
     }
 
     #[test]

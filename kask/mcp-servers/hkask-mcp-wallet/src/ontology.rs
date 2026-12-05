@@ -17,7 +17,8 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "wallet_receive_ecash"
         | "wallet_pay_invoice"
         | "wallet_send_ecash"
-        | "wallet_restore_from_seed" => Some(STEP_EXECUTION),
+        | "wallet_restore_from_seed"
+        | "wallet_won_settle" => Some(STEP_EXECUTION),
         _ => None,
     }
 }
@@ -34,7 +35,8 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "wallet_create_invoice"
         | "wallet_receive_ecash"
         | "wallet_pay_invoice"
-        | "wallet_send_ecash" => Some(DATASET),
+        | "wallet_send_ecash"
+        | "wallet_won_settle" => Some(DATASET),
         _ => None,
     }
 }

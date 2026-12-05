@@ -24,7 +24,7 @@ if grep -q 'skipping WoN relay interop' "$OUT/relay-test.log"; then
     exit 1
 fi
 
-cargo test -p hkask-mcp-wallet --test tool_behavior --test won_settlement --offline
+cargo test -p hkask-mcp-wallet --test tool_behavior --test won_settlement --test won_settlement_tool --offline
 cargo run -p won-interop-a --offline --quiet -- verify-micro-nip "$MICRO"
 
 # Document checks: every fenced JSON block parses and prose stays <= 3000 words.

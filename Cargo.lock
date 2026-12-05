@@ -8116,7 +8116,9 @@ dependencies = [
  "hkask-ipc-wire",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
+ "hkask-nostr-core",
  "hkask-types",
+ "hkask-won",
  "hyper",
  "hyper-util",
  "nostr-lmdb",
@@ -8258,6 +8260,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "won-interop-a",
  "uuid",
  "zeroize",
 ]

@@ -929,6 +929,7 @@ hkask-kanban-nostr = { path = "kask/crates/hkask-kanban-nostr" }
 # WoN (Work on Nostr) pure protocol codec: offer, submission, and
 # condition-of-work assessment. No keys, network, GPUI, or MCP.
 hkask-won = { path = "kask/crates/hkask-won" }
+won-interop-a = { path = "kask/crates/hkask-won/interop/client-a" }
 # Pure rubric assessment runtime shared by WoN, goals, and experiments.
 hkask-rubric = { path = "kask/crates/hkask-rubric" }
 # Editor process only: the Nostr settings page (key entry) and the editor's

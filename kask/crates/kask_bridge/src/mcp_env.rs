@@ -218,6 +218,14 @@ pub(crate) fn emit_nostr_relay_env(
         "HKASK_NOSTR_RELAY_SYNC_RELAYS".to_string(),
         relay.sync_relays.join(","),
     );
+    env.insert(
+        "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF".to_string(),
+        relay.won_require_funding_proof.to_string(),
+    );
+    env.insert(
+        "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT".to_string(),
+        relay.won_escalation_limit_per_author.to_string(),
+    );
 }
 
 /// The Nostr client server's public identity and seed relays, from
@@ -376,6 +384,8 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_NOSTR_RELAY_PORT",
     "HKASK_NOSTR_RELAY_AUTHORS",
     "HKASK_NOSTR_RELAY_SYNC_RELAYS",
+    "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
+    "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
     "HKASK_NOSTR_BLOSSOM_PORT",
     "HKASK_NOSTR_BLOSSOM_MAX_BYTES",
     "HKASK_NOSTR_BLOSSOM_PUBLIC_URL",
@@ -936,17 +946,20 @@ mod tests {
         );
     }
 
-    const NOSTR_RELAY_KEYS: [&str; 3] = [
+    const NOSTR_RELAY_KEYS: [&str; 5] = [
         "HKASK_NOSTR_RELAY_PORT",
         "HKASK_NOSTR_RELAY_AUTHORS",
         "HKASK_NOSTR_RELAY_SYNC_RELAYS",
+        "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
+        "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
     ];
 
     /// `kask.nostr.relay` is the relay's policy, and settings are its only
-    /// source. Default settings therefore still emit all three keys (port 0,
-    /// two empty lists): a key left out here would be filled from the
-    /// editor's own environment by `emit_operator_override_env`, and the
-    /// operator clearing the allowlist in settings would not clear it.
+    /// source. Default settings therefore still emit all five keys (port 0,
+    /// two empty lists, WoN policy off/unlimited): a key left out here would
+    /// be filled from the editor's own environment by
+    /// `emit_operator_override_env`, and the operator clearing the allowlist
+    /// in settings would not clear it.
     #[test]
     fn mcp_env_emits_the_nostr_relay_policy_even_when_unset() {
         let env = KaskSettings::default().mcp_env();
@@ -961,6 +974,16 @@ mod tests {
         assert_eq!(
             env.get("HKASK_NOSTR_RELAY_SYNC_RELAYS").map(String::as_str),
             Some("")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF")
+                .map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT")
+                .map(String::as_str),
+            Some("0")
         );
         for key in NOSTR_RELAY_KEYS {
             assert!(
@@ -982,6 +1005,8 @@ mod tests {
             "wss://nos.lol".to_string(),
             "wss://relay.example".to_string(),
         ];
+        settings.nostr.relay.won_require_funding_proof = true;
+        settings.nostr.relay.won_escalation_limit_per_author = 3;
         let env = settings.mcp_env();
         assert_eq!(
             env.get("HKASK_NOSTR_RELAY_PORT").map(String::as_str),
@@ -994,6 +1019,16 @@ mod tests {
         assert_eq!(
             env.get("HKASK_NOSTR_RELAY_SYNC_RELAYS").map(String::as_str),
             Some("wss://nos.lol,wss://relay.example")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF")
+                .map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            env.get("HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT")
+                .map(String::as_str),
+            Some("3")
         );
 
         for server in crate::BUILT_IN_MCP_SERVERS {
@@ -1025,6 +1060,7 @@ mod tests {
                     "not-a-key".to_string(),
                 ]),
                 sync_relays: None,
+                ..Default::default()
             }),
             ..Default::default()
         };

@@ -1893,6 +1893,13 @@ pub struct KaskNostrRelaySettingsContent {
     /// with a public host. Empty or absent: sync has nothing to ask.
     #[serde(default)]
     pub sync_relays: Option<Vec<String>>,
+    /// Require structural funding proof for WoN Commits. Default false:
+    /// the relay stays generic.
+    #[serde(default)]
+    pub won_require_funding_proof: Option<bool>,
+    /// Maximum admitted WoN Escalations per author. 0 or absent: unlimited.
+    #[serde(default)]
+    pub won_escalation_limit_per_author: Option<u64>,
 }
 
 /// Per-turn instrument-affordance injection (D94, spec B). Surfaces the

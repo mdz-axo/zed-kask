@@ -796,25 +796,34 @@ pub fn verify(dir: &Path) -> Result<()> {
     let refund_timelock = commission["refund_timelock"]
         .as_u64()
         .ok_or_else(|| anyhow!("refund_timelock"))?;
+    let network = match commission["settlement"]["network"]
+        .as_str()
+        .context("network")?
+    {
+        "bitcoin-mainnet" => bitcoin::Network::Bitcoin,
+        "bitcoin-testnet" => bitcoin::Network::Testnet,
+        "bitcoin-regtest" => bitcoin::Network::Regtest,
+        other => bail!("unknown network {other}"),
+    };
     let addresses = PayoutAddresses {
         offeror: Address::from_str(
             commission["change_address"]
                 .as_str()
                 .context("required value")?,
         )?
-        .require_network(bitcoin::Network::Regtest)?,
+        .require_network(network)?,
         submitter: Address::from_str(
             commission["payout_address"]
                 .as_str()
                 .context("required value")?,
         )?
-        .require_network(bitcoin::Network::Regtest)?,
+        .require_network(network)?,
         evaluator: Address::from_str(
             commission["fee"]["payout_address"]
                 .as_str()
                 .context("required value")?,
         )?
-        .require_network(bitcoin::Network::Regtest)?,
+        .require_network(network)?,
     };
     let ctx = SettlementContext {
         outpoint: OutPoint {
@@ -828,15 +837,15 @@ pub fn verify(dir: &Path) -> Result<()> {
         sorted_pubkeys,
         offeror_pub: BtcPublicKey::from_private_key(
             &secp,
-            &bitcoin::PrivateKey::new(escrow_offeror, bitcoin::Network::Regtest),
+            &bitcoin::PrivateKey::new(escrow_offeror, network),
         ),
         submitter_pub: BtcPublicKey::from_private_key(
             &secp,
-            &bitcoin::PrivateKey::new(escrow_submitter, bitcoin::Network::Regtest),
+            &bitcoin::PrivateKey::new(escrow_submitter, network),
         ),
         evaluator_pub: BtcPublicKey::from_private_key(
             &secp,
-            &bitcoin::PrivateKey::new(escrow_evaluator, bitcoin::Network::Regtest),
+            &bitcoin::PrivateKey::new(escrow_evaluator, network),
         ),
         addresses,
         escrow_total,

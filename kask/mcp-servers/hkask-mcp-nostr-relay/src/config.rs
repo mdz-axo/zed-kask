@@ -19,6 +19,10 @@ pub struct Config {
     pub authors: BTreeSet<PublicKey>,
     /// Public relays `nostr_relay_sync` reads from.
     pub sync_relays: Vec<RelayUrl>,
+    /// Require structural funding proof for WoN Commits (default false).
+    pub won_require_funding_proof: bool,
+    /// Maximum admitted WoN Escalations per author (0 = unlimited).
+    pub won_escalation_limit_per_author: usize,
     /// Configuration that was present and could not be used.
     pub warnings: Vec<String>,
 }
@@ -73,6 +77,14 @@ fn entries(raw: Option<&str>) -> impl Iterator<Item = &str> {
     raw.unwrap_or_default()
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|entry| !entry.is_empty())
+}
+
+fn parse_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" | "" => Some(false),
+        _ => None,
+    }
 }
 
 fn ipv4_is_public(ip: Ipv4Addr) -> bool {
@@ -189,7 +201,38 @@ impl Config {
         let port = std::env::var("HKASK_NOSTR_RELAY_PORT").ok();
         let authors = std::env::var("HKASK_NOSTR_RELAY_AUTHORS").ok();
         let sync_relays = std::env::var("HKASK_NOSTR_RELAY_SYNC_RELAYS").ok();
-        Self::from_values(port.as_deref(), authors.as_deref(), sync_relays.as_deref())
+        let mut config =
+            Self::from_values(port.as_deref(), authors.as_deref(), sync_relays.as_deref());
+        config.apply_won_policy_values(
+            std::env::var("HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF")
+                .ok()
+                .as_deref(),
+            std::env::var("HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT")
+                .ok()
+                .as_deref(),
+        );
+        config
+    }
+
+    /// Apply the optional WoN policy values. Pure, so the parsing rules are
+    /// tested without touching the process environment.
+    pub fn apply_won_policy_values(&mut self, funding_proof: Option<&str>, limit: Option<&str>) {
+        if let Some(raw) = funding_proof {
+            match parse_bool(raw) {
+                Some(value) => self.won_require_funding_proof = value,
+                None => self.warnings.push(format!(
+                    "WoN funding-proof setting {raw:?} is not a boolean; it was left off"
+                )),
+            }
+        }
+        if let Some(raw) = limit {
+            match raw.trim().parse::<usize>() {
+                Ok(value) => self.won_escalation_limit_per_author = value,
+                Err(_) => self.warnings.push(format!(
+                    "WoN escalation limit {raw:?} is not a non-negative integer; it was left unlimited"
+                )),
+            }
+        }
     }
 }
 
@@ -294,5 +337,25 @@ mod tests {
     fn a_public_ip_literal_is_accepted() {
         assert!(validate_sync_relay("wss://93.184.216.34").is_ok());
         assert!(validate_sync_relay("wss://[2606:2800:220:1::1]").is_ok());
+    }
+
+    #[test]
+    fn won_policy_defaults_off_and_parses_values() {
+        let mut config = Config::default();
+        assert!(!config.won_require_funding_proof);
+        assert_eq!(config.won_escalation_limit_per_author, 0);
+        config.apply_won_policy_values(Some("true"), Some("3"));
+        assert!(config.won_require_funding_proof);
+        assert_eq!(config.won_escalation_limit_per_author, 3);
+        assert!(config.warnings.is_empty());
+    }
+
+    #[test]
+    fn invalid_won_policy_values_warn_and_keep_defaults() {
+        let mut config = Config::default();
+        config.apply_won_policy_values(Some("maybe"), Some("-1"));
+        assert!(!config.won_require_funding_proof);
+        assert_eq!(config.won_escalation_limit_per_author, 0);
+        assert_eq!(config.warnings.len(), 2);
     }
 }

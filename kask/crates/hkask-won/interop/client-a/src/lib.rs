@@ -310,6 +310,8 @@ pub struct ScenarioOptions {
     pub external_txset: bool,
     pub legacy_p_tag_roles: bool,
     pub wrong_network_address: bool,
+    pub wrong_network: bool,
+    pub bad_address: bool,
     pub missing_partial_signature: bool,
     pub wrong_signer_pair: bool,
 }
@@ -602,6 +604,12 @@ pub fn generate_with_options(dir: &Path, options: ScenarioOptions) -> Result<()>
     };
     if options.wrong_network_address {
         condition.commission.payout_address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into();
+    }
+    if options.wrong_network {
+        condition.commission.settlement.network = hkask_won::Network::BitcoinMainnet;
+    }
+    if options.bad_address {
+        condition.commission.payout_address = "not-an-address".into();
     }
     let condition_unsigned = encode_condition(&condition, "won-video-001")?;
     let condition_event = sign_won_event(
@@ -980,6 +988,17 @@ pub fn generate_with_options(dir: &Path, options: ScenarioOptions) -> Result<()>
         script_pubkey: addresses.offeror.script_pubkey(),
     });
     negative.push(json!({"name": "extra_output", "row": "satisfied", "tx_hex": tx_hex(&extra_output), "expected_error": "output"}));
+    let mut dust_output = satisfied_tx.clone();
+    dust_output.output[0].value = Amount::from_sat(546);
+    dust_output.output[2].value =
+        Amount::from_sat(ESCROW_TOTAL - AMOUNT - FEE - NETWORK_FEE + (AMOUNT - 546));
+    negative.push(json!({"name": "dust_output", "row": "satisfied", "tx_hex": tx_hex(&dust_output), "expected_error": "output"}));
+    let mut fee_zero = satisfied_tx.clone();
+    fee_zero.output[2].value = Amount::from_sat(ESCROW_TOTAL - AMOUNT - FEE);
+    negative.push(json!({"name": "fee_zero", "row": "satisfied", "tx_hex": tx_hex(&fee_zero), "expected_error": "fee"}));
+    let mut fee_above_cap = satisfied_tx.clone();
+    fee_above_cap.output[2].value = Amount::from_sat(ESCROW_TOTAL - AMOUNT - FEE - NETWORK_FEE - 1);
+    negative.push(json!({"name": "fee_above_cap", "row": "satisfied", "tx_hex": tx_hex(&fee_above_cap), "expected_error": "fee"}));
     let mut wrong_input = satisfied_tx.clone();
     wrong_input.input[0].previous_output.vout = 1;
     negative.push(json!({"name": "wrong_input", "row": "satisfied", "tx_hex": tx_hex(&wrong_input), "expected_error": "outpoint"}));

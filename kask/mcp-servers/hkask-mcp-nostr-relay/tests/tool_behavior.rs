@@ -50,6 +50,7 @@ async fn fixture_with(authors: &[&Keys], sync_relays: Vec<RelayUrl>) -> Fixture 
             .collect::<BTreeSet<_>>(),
         sync_relays,
         warnings: Vec::new(),
+        ..Config::default()
     };
     let mut state = open_relay(config, &dir.path().join("events"))
         .await
@@ -171,7 +172,32 @@ async fn status_reports_the_listener_the_policy_and_the_access_limits() {
         status["access_limits"].as_array().expect("limits").len(),
         ACCESS_LIMITS.len()
     );
+    assert_eq!(status["policy"]["won_require_funding_proof"], false);
+    assert_eq!(status["policy"]["won_escalation_limit_per_author"], 0);
+    assert_eq!(status["won_admission_since_start"]["commits_admitted"], 0);
     assert_eq!(status["ontology"]["dc_type"], "bibo:Report");
+}
+
+#[tokio::test]
+async fn status_reports_the_optional_won_policy_when_enabled() {
+    let author = Keys::generate();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = Config {
+        authors: BTreeSet::from([author.public_key()]),
+        won_require_funding_proof: true,
+        won_escalation_limit_per_author: 2,
+        ..Config::default()
+    };
+    let mut state = open_relay(config, &dir.path().join("events"))
+        .await
+        .expect("relay opens");
+    start_listener(&mut state).await;
+    let server = NostrRelayServer::new(WebID::new(), Arc::new(state));
+
+    let status = invoke_tool!(server, nostr_relay_status, StatusRequest {});
+    assert_eq!(status["policy"]["won_require_funding_proof"], true);
+    assert_eq!(status["policy"]["won_escalation_limit_per_author"], 2);
+    assert_eq!(status["won_admission_since_start"]["commits_admitted"], 0);
 }
 
 #[tokio::test]

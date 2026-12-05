@@ -1,7 +1,8 @@
-//! MCP tool router for `hkask-mcp-wallet` (all 10 D110 tools).
+//! MCP tool router for `hkask-mcp-wallet` (all 11 D110 tools).
 
 use std::sync::Arc;
 
+use bitcoin::{Amount, OutPoint, ScriptBuf, TxOut};
 use hkask_mcp_server::server::{McpToolError, execute_tool};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_handler, tool_router};
@@ -9,12 +10,15 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::approval::ApprovalPort;
 use crate::engine::{WalletEngine, WalletError};
+use crate::won_settlement::{WonChainSnapshot, parse_row, verify_won_settlement};
 
 hkask_mcp_server::mcp_server!(
     pub struct WalletServer {
         pub engine: Option<Arc<WalletEngine>>,
         pub locked_reason: Option<String>,
+        pub approval: Arc<dyn ApprovalPort>,
     } = crate::ontology::annotate
 );
 
@@ -108,6 +112,31 @@ pub struct WalletReceiveEcashParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct WalletWonSettleParams {
+    /// WoN Condition of Work content JSON (the content object, not the event).
+    pub condition: String,
+    /// WoN Commit content JSON (the content object, not the event).
+    pub commit: String,
+    /// Settlement row: `"satisfied"`, `"rejected"`, or `"timeout"`.
+    pub row: String,
+    /// Exact settlement transaction hex.
+    pub tx_hex: String,
+    /// Funding outpoint txid.
+    pub funding_txid: String,
+    /// Funding outpoint output index.
+    pub funding_vout: u32,
+    /// Funding output value in satoshis.
+    pub funding_value_sats: u64,
+    /// Funding output scriptPubKey hex.
+    pub funding_script_pubkey_hex: String,
+    /// Chain median time past (Unix seconds) for timelock verification.
+    pub median_time_past: u32,
+    /// Caller-supplied idempotency key.
+    pub idempotency_key: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WalletPayInvoiceParams {
     /// Caller-supplied idempotency key preventing duplicate payments on retry (T8).
     pub idempotency_key: String,
@@ -160,11 +189,23 @@ fn map_wallet_err(err: WalletError) -> McpToolError {
         WalletError::Approval(crate::approval::ApprovalError::NotConfigured(msg)) => {
             McpToolError::failed_precondition(msg)
         }
-        WalletError::Approval(_) | WalletError::NwcNotYetImplemented => {
+        WalletError::Approval(_) => {
             McpToolError::new(hkask_types::McpErrorKind::Unavailable, err.to_string())
         }
         WalletError::Cashu(msg) => McpToolError::internal(msg),
         WalletError::Ledger(e) => McpToolError::internal(e.to_string()),
+    }
+}
+
+fn map_approval_err(err: crate::approval::ApprovalError) -> McpToolError {
+    use crate::approval::ApprovalError;
+    match err {
+        ApprovalError::Declined(msg) | ApprovalError::PolicyDenied(msg) => {
+            McpToolError::permission_denied(msg)
+        }
+        ApprovalError::NotConfigured(msg) => McpToolError::failed_precondition(msg),
+        ApprovalError::InvalidArgument(msg) => McpToolError::invalid_argument(msg),
+        other => McpToolError::new(hkask_types::McpErrorKind::Unavailable, other.to_string()),
     }
 }
 
@@ -400,6 +441,56 @@ impl WalletServer {
         })
         .await
     }
+
+    #[tool(
+        description = "Verify a WoN settlement transaction against its Condition and Commit and request mandatory native editor approval. Does not sign or broadcast."
+    )]
+    pub async fn wallet_won_settle(
+        &self,
+        Parameters(params): Parameters<WalletWonSettleParams>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "wallet_won_settle", async {
+            let condition: hkask_won::Condition = serde_json::from_str(&params.condition)
+                .map_err(|error| McpToolError::invalid_argument(format!("condition: {error}")))?;
+            let commit: hkask_won::Commit = serde_json::from_str(&params.commit)
+                .map_err(|error| McpToolError::invalid_argument(format!("commit: {error}")))?;
+            let row = parse_row(&params.row).ok_or_else(|| {
+                McpToolError::invalid_argument("row must be satisfied, rejected, or timeout")
+            })?;
+            let tx_bytes = hex::decode(&params.tx_hex)
+                .map_err(|error| McpToolError::invalid_argument(format!("tx_hex: {error}")))?;
+            let tx = bitcoin::consensus::encode::deserialize(&tx_bytes)
+                .map_err(|error| McpToolError::invalid_argument(format!("tx_hex: {error}")))?;
+            let txid = params.funding_txid.parse().map_err(|error| {
+                McpToolError::invalid_argument(format!("funding_txid: {error}"))
+            })?;
+            let script_bytes = hex::decode(&params.funding_script_pubkey_hex).map_err(|error| {
+                McpToolError::invalid_argument(format!("funding_script_pubkey_hex: {error}"))
+            })?;
+            let chain = WonChainSnapshot {
+                outpoint: OutPoint {
+                    txid,
+                    vout: params.funding_vout,
+                },
+                txout: TxOut {
+                    value: Amount::from_sat(params.funding_value_sats),
+                    script_pubkey: ScriptBuf::from_bytes(script_bytes),
+                },
+                median_time_past: params.median_time_past,
+            };
+            let proposal = verify_won_settlement(&condition, &commit, row, &tx, &chain)
+                .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
+            let approval = crate::won_settlement::approve_won_settlement(
+                self.approval.as_ref(),
+                &proposal,
+                params.idempotency_key,
+            )
+            .await
+            .map_err(map_approval_err)?;
+            serde_json::to_value(approval).map_err(|e| McpToolError::internal(e.to_string()))
+        })
+        .await
+    }
 }
 
 #[tool_handler(router = Self::wallet_router())]
@@ -415,7 +506,7 @@ impl rmcp::ServerHandler for WalletServer {
             env!("CARGO_PKG_VERSION"),
         ))
         .with_instructions(
-            "All spending operations (wallet_pay_invoice, wallet_send_ecash, wallet_restore_from_seed) require mandatory native operator confirmation in Zed. Use wallet_decode_payment first to inspect invoices or tokens before proposing any spend.",
+            "All spending operations (wallet_pay_invoice, wallet_send_ecash, wallet_restore_from_seed, wallet_won_settle) require mandatory native operator confirmation in Zed. Use wallet_decode_payment first to inspect invoices or tokens before proposing any spend.",
         )
     }
 }

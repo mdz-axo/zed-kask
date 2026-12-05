@@ -86,6 +86,65 @@ fn wrong_network_address_is_rejected() {
         },
     );
     assert!(won_interop_a::verify(dir.path()).is_err());
+    let report = report(dir.path(), "report-a.json");
+    assert!(failure_detail_contains(&report, "wrong network"));
+}
+
+#[test]
+fn wrong_network_is_rejected() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    generate_with_options(
+        dir.path(),
+        ScenarioOptions {
+            wrong_network: true,
+            ..Default::default()
+        },
+    );
+    assert!(won_interop_a::verify(dir.path()).is_err());
+    let report = report(dir.path(), "report-a.json");
+    assert!(failure_detail_contains(&report, "wrong network"));
+}
+
+#[test]
+fn bad_address_is_rejected() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    generate_with_options(
+        dir.path(),
+        ScenarioOptions {
+            bad_address: true,
+            ..Default::default()
+        },
+    );
+    assert!(won_interop_a::verify(dir.path()).is_err());
+    let report = report(dir.path(), "report-a.json");
+    assert!(failure_detail_contains(&report, "invalid address"));
+}
+
+#[test]
+fn dust_output_is_rejected() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    generate_with(dir.path(), false, false, false);
+    won_interop_a::verify(dir.path()).expect("valid scenario verifies");
+    let report = report(dir.path(), "report-a.json");
+    assert!(check_passed(&report, "negative_dust_output"));
+}
+
+#[test]
+fn zero_fee_is_rejected() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    generate_with(dir.path(), false, false, false);
+    won_interop_a::verify(dir.path()).expect("valid scenario verifies");
+    let report = report(dir.path(), "report-a.json");
+    assert!(check_passed(&report, "negative_fee_zero"));
+}
+
+#[test]
+fn excessive_fee_is_rejected() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    generate_with(dir.path(), false, false, false);
+    won_interop_a::verify(dir.path()).expect("valid scenario verifies");
+    let report = report(dir.path(), "report-a.json");
+    assert!(check_passed(&report, "negative_fee_above_cap"));
 }
 
 #[test]

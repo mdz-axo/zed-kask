@@ -67,6 +67,7 @@ async fn pair(authors: &[&Keys]) -> Pair {
             .collect::<BTreeSet<_>>(),
         sync_relays: Vec::new(),
         warnings: Vec::new(),
+        ..RelayConfig::default()
     };
     let mut relay = open_relay(config, &dir.path().join("events"))
         .await

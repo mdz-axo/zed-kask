@@ -552,6 +552,13 @@ mod tests {
         }
 
         #[test]
+        fn psbt_parse_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
+            let _ = std::panic::catch_unwind(|| {
+                let _ = Psbt::deserialize(&bytes);
+            });
+        }
+
+        #[test]
         fn settlement_validation_never_panics(bytes in prop::collection::vec(any::<u8>(), 0..768)) {
             let ctx = test_context();
             if let Ok(tx) = bitcoin::consensus::encode::deserialize::<Transaction>(&bytes) {

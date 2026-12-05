@@ -17,6 +17,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use nostr_sdk::prelude::*;
 use serde::Serialize;
 
+use crate::won_policy::{
+    EscalationLimiter, KIND_WON_COMMIT, KIND_WON_ESCALATION, WonAdmissionPolicy, WonMetrics,
+    commit_has_funding_proof,
+};
+
 /// Kinds that are never stored, whoever signed them.
 ///
 /// The store is unencrypted on disk and readable by any local process, so it
@@ -71,6 +76,10 @@ pub enum Refusal {
     CreatedAtTooFarInFuture { created_at: u64, max_allowed: u64 },
     /// The event carries a NIP-40 `expiration` tag in the past.
     EventExpired,
+    /// A WoN Commit lacks the structural funding proof the optional policy requires.
+    WonFundingProofMissing,
+    /// A WoN Escalation exceeded the optional per-(author, commit) limit.
+    WonEscalationRateLimited { limit: usize },
 }
 
 impl Refusal {
@@ -96,6 +105,12 @@ impl Refusal {
                 )
             }
             Refusal::EventExpired => "event has expired (NIP-40)".to_string(),
+            Refusal::WonFundingProofMissing => {
+                "WoN Commit has no structural funding proof".to_string()
+            }
+            Refusal::WonEscalationRateLimited { limit } => {
+                format!("WoN Escalation rate limit reached ({limit} per author and commit)")
+            }
         }
     }
 }
@@ -122,6 +137,9 @@ pub struct Gate {
     decisions: Mutex<VecDeque<Decision>>,
     admitted: AtomicU64,
     refused: AtomicU64,
+    won_policy: Option<WonAdmissionPolicy>,
+    escalation_limiter: EscalationLimiter,
+    won_metrics: Mutex<WonMetrics>,
 }
 
 impl Gate {
@@ -131,7 +149,27 @@ impl Gate {
             decisions: Mutex::new(VecDeque::with_capacity(DECISION_LOG_CAPACITY)),
             admitted: AtomicU64::new(0),
             refused: AtomicU64::new(0),
+            won_policy: None,
+            escalation_limiter: EscalationLimiter::default(),
+            won_metrics: Mutex::new(WonMetrics::default()),
         }
+    }
+
+    /// Opt into the optional WoN admission policy. The default `Gate::new`
+    /// stays generic.
+    pub fn with_won_policy(authors: BTreeSet<PublicKey>, won_policy: WonAdmissionPolicy) -> Self {
+        Self {
+            won_policy: Some(won_policy),
+            ..Self::new(authors)
+        }
+    }
+
+    /// WoN-specific admission counters (zero unless a policy is active).
+    pub fn won_metrics(&self) -> WonMetrics {
+        *self
+            .won_metrics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The authors whose events are admitted.
@@ -176,12 +214,66 @@ impl Gate {
         if event.is_expired() {
             return Err(Refusal::EventExpired);
         }
+        if let Some(policy) = self.won_policy {
+            if policy.require_commit_funding_proof
+                && event.kind.as_u16() == KIND_WON_COMMIT
+                && !commit_has_funding_proof(event)
+            {
+                return Err(Refusal::WonFundingProofMissing);
+            }
+        }
         Ok(())
+    }
+
+    /// Stateful WoN rate limit, applied only after the static rule passes.
+    fn check_won_rate_limit(&self, event: &Event) -> Result<(), Refusal> {
+        let Some(policy) = self.won_policy else {
+            return Ok(());
+        };
+        if event.kind.as_u16() == KIND_WON_ESCALATION
+            && policy.escalation_limit_per_author > 0
+            && !self
+                .escalation_limiter
+                .check_and_count(event, policy.escalation_limit_per_author)
+        {
+            return Err(Refusal::WonEscalationRateLimited {
+                limit: policy.escalation_limit_per_author,
+            });
+        }
+        Ok(())
+    }
+
+    fn record_won_metrics(&self, event: &Event, result: &Result<(), Refusal>) {
+        if self.won_policy.is_none() {
+            return;
+        }
+        let mut metrics = self
+            .won_metrics
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match event.kind.as_u16() {
+            KIND_WON_COMMIT => match result {
+                Ok(()) => metrics.commits_admitted += 1,
+                Err(Refusal::WonFundingProofMissing) => metrics.commits_refused_funding += 1,
+                Err(_) => {}
+            },
+            KIND_WON_ESCALATION => match result {
+                Ok(()) => metrics.escalations_admitted += 1,
+                Err(Refusal::WonEscalationRateLimited { .. }) => {
+                    metrics.escalations_rate_limited += 1
+                }
+                Err(_) => {}
+            },
+            _ => {}
+        }
     }
 
     /// Apply the rule and record the decision.
     pub fn admit(&self, path: &'static str, event: &Event) -> Result<(), Refusal> {
-        let result = self.check(event);
+        let result = self
+            .check(event)
+            .and_then(|()| self.check_won_rate_limit(event));
+        self.record_won_metrics(event, &result);
         let outcome = match &result {
             Ok(()) => {
                 self.admitted.fetch_add(1, Ordering::Relaxed);
@@ -250,8 +342,11 @@ impl WritePolicy for WebsocketPolicy {
                         Refusal::ContentTooLong { .. }
                         | Refusal::TooManyTags { .. }
                         | Refusal::CreatedAtTooFarInFuture { .. }
-                        | Refusal::EventExpired => MachineReadablePrefix::Invalid,
-                        Refusal::KindNotAccepted(_) | Refusal::AuthorNotAllowed => {
+                        | Refusal::EventExpired
+                        | Refusal::WonFundingProofMissing => MachineReadablePrefix::Invalid,
+                        Refusal::KindNotAccepted(_)
+                        | Refusal::AuthorNotAllowed
+                        | Refusal::WonEscalationRateLimited { .. } => {
                             MachineReadablePrefix::Blocked
                         }
                     };
@@ -522,5 +617,105 @@ mod tests {
                 prop_assert!(gate.recent(DECISION_LOG_CAPACITY + 50).len() <= DECISION_LOG_CAPACITY);
             }
         }
+    }
+
+    fn won_commit(keys: &Keys, funded: bool) -> Event {
+        let content = if funded {
+            serde_json::json!({
+                "funding": {
+                    "profile": "2-of-3-presigned-v1",
+                    "ref": "ab".repeat(32),
+                    "output": 0
+                }
+            })
+            .to_string()
+        } else {
+            "{}".to_string()
+        };
+        EventBuilder::new(Kind::from_u16(KIND_WON_COMMIT), content)
+            .finalize(keys)
+            .expect("commit signs")
+    }
+
+    fn won_escalation(keys: &Keys, condition: &Event, commit: &Event, arbiter: &Keys) -> Event {
+        EventBuilder::new(Kind::from_u16(KIND_WON_ESCALATION), "{}")
+            .tags([
+                Tag::parse(vec!["e".into(), condition.id.to_hex()]).expect("condition tag"),
+                Tag::parse(vec!["e".into(), commit.id.to_hex()]).expect("commit tag"),
+                Tag::parse(vec!["p".into(), arbiter.public_key().to_hex()]).expect("arbiter tag"),
+            ])
+            .finalize(keys)
+            .expect("escalation signs")
+    }
+
+    #[test]
+    fn generic_gate_admits_a_commit_without_funding_proof() {
+        let author = Keys::generate();
+        let gate = Gate::new(BTreeSet::from([author.public_key()]));
+        assert_eq!(
+            gate.admit(PATH_WEBSOCKET, &won_commit(&author, false)),
+            Ok(())
+        );
+        assert_eq!(gate.won_metrics(), WonMetrics::default());
+    }
+
+    #[test]
+    fn won_policy_requires_structural_funding_proof_for_commits() {
+        let author = Keys::generate();
+        let gate = Gate::with_won_policy(
+            BTreeSet::from([author.public_key()]),
+            WonAdmissionPolicy {
+                require_commit_funding_proof: true,
+                escalation_limit_per_author: 0,
+            },
+        );
+        assert_eq!(
+            gate.admit(PATH_WEBSOCKET, &won_commit(&author, false)),
+            Err(Refusal::WonFundingProofMissing)
+        );
+        assert_eq!(
+            gate.admit(PATH_WEBSOCKET, &won_commit(&author, true)),
+            Ok(())
+        );
+        let metrics = gate.won_metrics();
+        assert_eq!(metrics.commits_refused_funding, 1);
+        assert_eq!(metrics.commits_admitted, 1);
+    }
+
+    #[test]
+    fn won_rate_limit_never_suppresses_another_partys_alarm_to_the_arbiter() {
+        let alice = Keys::generate();
+        let bob = Keys::generate();
+        let arbiter = Keys::generate();
+        let gate = Gate::with_won_policy(
+            BTreeSet::from([alice.public_key(), bob.public_key()]),
+            WonAdmissionPolicy {
+                require_commit_funding_proof: false,
+                escalation_limit_per_author: 1,
+            },
+        );
+        let condition = won_commit(&alice, true);
+        let commit = won_commit(&alice, true);
+        let alice_first = won_escalation(&alice, &condition, &commit, &arbiter);
+        let alice_second = won_escalation(&alice, &condition, &commit, &arbiter);
+        let bob_first = won_escalation(&bob, &condition, &commit, &arbiter);
+
+        assert_eq!(gate.admit(PATH_WEBSOCKET, &alice_first), Ok(()));
+        assert_eq!(
+            gate.admit(PATH_WEBSOCKET, &alice_second),
+            Err(Refusal::WonEscalationRateLimited { limit: 1 })
+        );
+        // Bob's independent alarm to the same human arbiter is not suppressed
+        // by Alice's spam.
+        assert_eq!(gate.admit(PATH_WEBSOCKET, &bob_first), Ok(()));
+        assert!(
+            bob_first.tags.iter().any(|tag| tag.len() >= 2
+                && tag[0] == "p"
+                && tag[1] == arbiter.public_key().to_hex()),
+            "the admitted escalation addresses the human arbiter"
+        );
+        let metrics = gate.won_metrics();
+        assert_eq!(metrics.escalations_admitted, 2);
+        assert_eq!(metrics.escalations_rate_limited, 1);
     }
 }

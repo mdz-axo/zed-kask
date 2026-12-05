@@ -5,7 +5,7 @@
 //! exact approval request, and returns it only after `ApprovalPort` approves.
 //! Without approval there is no signed transaction and no settlement.
 
-use bitcoin::Transaction;
+use bitcoin::{OutPoint, Transaction, TxOut};
 use hkask_ipc_wire::wallet_wire::{WalletSpendApprovalWire, WalletSpendRequestWire};
 use hkask_won::{
     ChainState, Commit, Condition, SettlementRequest, SettlementRow, verify_settlement,
@@ -13,6 +13,24 @@ use hkask_won::{
 use sha2::{Digest, Sha256};
 
 use crate::approval::{ApprovalError, ApprovalPort};
+
+/// The chain facts one settlement verification needs, supplied by the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WonChainSnapshot {
+    pub outpoint: OutPoint,
+    pub txout: TxOut,
+    pub median_time_past: u32,
+}
+
+impl ChainState for WonChainSnapshot {
+    fn utxo(&self, outpoint: &OutPoint) -> Option<TxOut> {
+        (*outpoint == self.outpoint).then(|| self.txout.clone())
+    }
+
+    fn median_time_past(&self) -> u32 {
+        self.median_time_past
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WonSettlementProposal {
@@ -67,6 +85,15 @@ pub fn verify_won_settlement(
     })
 }
 
+pub fn parse_row(value: &str) -> Option<SettlementRow> {
+    match value {
+        "satisfied" => Some(SettlementRow::Satisfied),
+        "rejected" => Some(SettlementRow::Rejected),
+        "timeout" => Some(SettlementRow::Timeout),
+        _ => None,
+    }
+}
+
 pub fn approval_request(
     proposal: &WonSettlementProposal,
     intent_id: String,
@@ -99,4 +126,29 @@ pub async fn request_settlement_approval(
     request: WalletSpendRequestWire,
 ) -> Result<WalletSpendApprovalWire, ApprovalError> {
     port.request_spend_approval(request).await
+}
+
+/// Build and submit the approval request for a verified WoN settlement.
+///
+/// This needs no wallet keys, so it is available even when the wallet database
+/// is locked. It never signs or broadcasts.
+pub async fn approve_won_settlement(
+    port: &dyn ApprovalPort,
+    proposal: &WonSettlementProposal,
+    idempotency_key: String,
+) -> Result<WalletSpendApprovalWire, ApprovalError> {
+    let request = approval_request(
+        proposal,
+        format!("intent-{}", uuid::Uuid::new_v4()),
+        idempotency_key,
+        now_unix_secs(),
+    );
+    port.request_spend_approval(request).await
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }

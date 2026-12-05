@@ -25,6 +25,7 @@ use crate::admission::{
 };
 use crate::config::{Config, is_secret_key_like, redact_sensitive_input};
 use crate::sync::{self, SyncError};
+use crate::won_policy::WonAdmissionPolicy;
 
 /// The most concurrent WebSocket connections the local relay engine accepts.
 pub const MAX_CONNECTIONS: usize = 64;
@@ -270,9 +271,12 @@ impl NostrRelayServer {
                     "allowlisted_authors": state.gate.authors().iter().map(PublicKey::to_hex).collect::<Vec<_>>(),
                     "refused_kinds": rejected_kind_numbers(),
                     "sync_relays": state.config.sync_relays.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    "won_require_funding_proof": state.config.won_require_funding_proof,
+                    "won_escalation_limit_per_author": state.config.won_escalation_limit_per_author,
                     "set_by": "the operator, in settings; no tool changes it",
                 },
                 "admission_since_start": { "admitted": admitted, "refused": refused },
+                "won_admission_since_start": state.gate.won_metrics(),
                 "configuration_warnings": state.config.warnings,
                 "access_limits": ACCESS_LIMITS,
             }))
@@ -462,7 +466,17 @@ pub async fn open_relay(config: Config, store_path: &Path) -> Result<RelayState,
             reason: error.to_string(),
         })?;
     let store = Arc::new(store);
-    let gate = Arc::new(Gate::new(config.authors.clone()));
+    let gate = if config.won_require_funding_proof || config.won_escalation_limit_per_author > 0 {
+        Arc::new(Gate::with_won_policy(
+            config.authors.clone(),
+            WonAdmissionPolicy {
+                require_commit_funding_proof: config.won_require_funding_proof,
+                escalation_limit_per_author: config.won_escalation_limit_per_author,
+            },
+        ))
+    } else {
+        Arc::new(Gate::new(config.authors.clone()))
+    };
     let relay = LocalRelay::builder()
         .database(store.clone())
         .max_connections(MAX_CONNECTIONS)

@@ -364,11 +364,13 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             "HKASK_DATA_DIR",
             // Operator policy, read once at startup by `Config::from_env`.
             // Source: `kask.nostr.relay` settings only (`emit_nostr_relay_env`
-            // emits all three for every settings state, so the editor's own
+            // emits all five for every settings state, so the editor's own
             // environment never supplies them). No tool can change them.
             "HKASK_NOSTR_RELAY_PORT",
             "HKASK_NOSTR_RELAY_AUTHORS",
             "HKASK_NOSTR_RELAY_SYNC_RELAYS",
+            "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
+            "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
         ],
     },
     BuiltinMcpServer {

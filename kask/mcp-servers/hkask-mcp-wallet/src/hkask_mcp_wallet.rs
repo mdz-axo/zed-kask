@@ -28,6 +28,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         None => Arc::new(UnavailableApprovalPort),
     };
 
+    let server_approval = approval.clone();
     let (engine, locked_reason) = match approval.request_db_unlock().await {
         Ok((passphrase, seed)) => {
             let connectors = Arc::new(HttpConnectorFactory::new(
@@ -56,7 +57,12 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         "hkask-mcp-wallet",
         env!("CARGO_PKG_VERSION"),
         move |ctx: hkask_mcp_server::ServerContext| {
-            Ok(WalletServer::new(ctx.webid, engine, locked_reason))
+            Ok(WalletServer::new(
+                ctx.webid,
+                engine,
+                locked_reason,
+                server_approval,
+            ))
         },
         Vec::new(),
     )
@@ -70,8 +76,8 @@ mod tool_surface_tests {
     hkask_mcp_server::tool_surface_pin!(
         crate::server::WalletServer::wallet_router(),
         "wallet_router",
-        10,
-        tool_surface_is_exactly_10_registered_tools,
+        11,
+        tool_surface_is_exactly_11_registered_tools,
     );
 
     #[test]

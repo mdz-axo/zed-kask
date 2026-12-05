@@ -24,7 +24,7 @@ mds_categories: [domain, composition, trust, security]
   - `kask://credentials/wallet_db_passphrase` — 32-byte hex SQLCipher key delivered once over authenticated `HKASK_INFERENCE_SOCKET` (`host/wallet_db_unlock`).
   - `kask://credentials/wallet_nwc_uri` — NIP-47 `nostr+walletconnect://` URI read exclusively by `kask_bridge::nwc_rail` (`hkask-mcp-wallet` does not link `nwc`).
   - `kask://credentials/wallet_mainnet_consent` — Keychain-backed mainnet consent belt (T10) written by Settings → Kask → Wallet.
-- **Mandatory native GPUI spend approval:** Every spend (`wallet_pay_invoice`, `wallet_send_ecash`, `wallet_restore_from_seed`) crosses `HKASK_INFERENCE_SOCKET` into `kask_bridge::wallet_approval` (`host/wallet_spend_approve`) for a native modal showing rail, network, exact sats, max fee, destination, and remaining 24h cap. **No `autopublish` bypass exists.** No active window = refusal with zero keychain reads.
+- **Mandatory native GPUI spend approval:** Every spend (`wallet_pay_invoice`, `wallet_send_ecash`, `wallet_restore_from_seed`, `wallet_won_settle`) crosses `HKASK_INFERENCE_SOCKET` into `kask_bridge::wallet_approval` (`host/wallet_spend_approve`) for a native modal showing rail, network, exact sats, max fee, destination, and remaining 24h cap. **No `autopublish` bypass exists.** No active window = refusal with zero keychain reads.
 - **D100 Private-Thread Perimeter:** `"wallet"` is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`.
 
 ## Storage (D28)
@@ -33,7 +33,7 @@ mds_categories: [domain, composition, trust, security]
 - CDK wallet tables (`cdk-sql-common` adapted onto workspace `rusqlite@0.32`).
 - Append-only `wallet_ledger` audit table with `UNIQUE(idempotency_key)` and partial unique active outbound `payment_hash` index (T8).
 
-## Tool Surface (10 Tools)
+## Tool Surface (11 Tools)
 
 Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAMES` with dual-axis P5.4 ontology annotations (`src/ontology.rs`):
 
@@ -49,3 +49,4 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 | `wallet_pay_invoice` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | BOLT11 validation (T6), idempotency (T8), native editor approval, Cashu NUT-05 melt (+ NUT-08 change) or editor-side NWC pay with SHA-256 preimage verification. Approval mismatches mark the row reconcilable rather than releasing the payment hash; NWC fees are verified post-settlement because NIP-47 has no fee-cap field (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:1086-1120`, `kask/crates/kask_bridge/src/nwc_rail.rs:133-146`). |
 | `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Idempotency (T8), native editor approval, bearer or NUT-11 P2PK-locked Cashu token creation. Approval mismatches and declines cancel the prepared send; successful cancellation terminalizes the row, failed cancellation leaves it `reconciling` for `wallet_reconcile` (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:173-198`, `:1607-1645`). |
 | `wallet_restore_from_seed` | Recovery (approval-gated) | `pko:StepExecution` / `bibo:Report` | NUT-09 / NUT-13 deterministic restore across allowlisted mints after native confirmation |
+| `wallet_won_settle` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Verifies a WoN settlement transaction against its Condition and Commit and a caller-supplied chain snapshot, then requests mandatory native editor approval of the exact transaction. Does not sign or broadcast, and needs no wallet keys, so it works while the wallet DB is locked (`kask/mcp-servers/hkask-mcp-wallet/src/server.rs`, `src/won_settlement.rs`). |

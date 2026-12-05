@@ -46,6 +46,8 @@ regex.workspace = true
 
 [dev-dependencies]
 hkask-mcp-test-support.workspace = true
+hkask-nostr-core.workspace = true
+hkask-won.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 tempfile.workspace = true

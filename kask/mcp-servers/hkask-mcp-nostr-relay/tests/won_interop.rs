@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use hkask_mcp_nostr_relay::config::Config;
 use hkask_mcp_nostr_relay::server::{ListenerState, open_relay, start_listener};
+use hkask_won::{ArtifactError, ArtifactStore, PinnedSource, verify_commitment};
 use nostr_sdk::prelude::*;
 use serde_json::{Value, json};
 
@@ -25,6 +26,16 @@ fn read_json(dir: &Path, name: &str) -> Value {
 fn read_event(dir: &Path, name: &str) -> Event {
     let text = std::fs::read_to_string(dir.join(name)).expect("event file");
     Event::from_json(text).expect("signed event")
+}
+
+/// A store with no WoN artifacts: the relay-retention case. Inline
+/// `pinned_events` must make retrieval unnecessary.
+struct EmptyStore;
+
+impl ArtifactStore for EmptyStore {
+    fn fetch(&self, uri: &str) -> Result<Vec<u8>, ArtifactError> {
+        Err(ArtifactError::NotFound(uri.to_string()))
+    }
 }
 
 #[tokio::test]
@@ -53,6 +64,7 @@ async fn won_events_interoperate_with_the_local_relay() {
         authors: authors.clone(),
         sync_relays: Vec::new(),
         warnings: Vec::new(),
+        ..Config::default()
     };
     let store = tempfile::tempdir().expect("temp store");
     let mut relay = open_relay(config, store.path()).await.expect("relay opens");
@@ -127,6 +139,17 @@ async fn won_events_interoperate_with_the_local_relay() {
         vec![replacement.id],
         "only the newest addressable Condition is served"
     );
+
+    // Retention independence: the relay no longer serves the original
+    // Condition, but the Commit's inline pinned bytes remain authoritative.
+    let commit = read_event(&dir, "commit.json");
+    let commit_core =
+        hkask_nostr_core::Event::from_json(&commit.as_json()).expect("core event parses");
+    let verified = verify_commitment(&commit_core, &EmptyStore)
+        .expect("pinned bytes verify without relay history");
+    assert_eq!(verified.condition_event_id, condition.id.to_hex());
+    assert_ne!(verified.condition_event_id, replacement.id.to_hex());
+    assert!(matches!(verified.source, PinnedSource::PinnedEvents));
 
     // NIP-09 deletion request: the request is stored; the relay's treatment
     // of the target is observed, not assumed.

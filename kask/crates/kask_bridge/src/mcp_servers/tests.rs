@@ -94,6 +94,8 @@ fn nostr_relay_registration_entry_is_pinned() {
         "HKASK_NOSTR_RELAY_PORT",
         "HKASK_NOSTR_RELAY_AUTHORS",
         "HKASK_NOSTR_RELAY_SYNC_RELAYS",
+        "HKASK_NOSTR_RELAY_WON_REQUIRE_FUNDING_PROOF",
+        "HKASK_NOSTR_RELAY_WON_ESCALATION_LIMIT",
     ];
     assert_eq!(server.config_env, expected_config);
 }

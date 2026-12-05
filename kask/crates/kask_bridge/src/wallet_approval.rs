@@ -1422,6 +1422,21 @@ mod tests {
         assert_eq!(won.condition_id, Some("ab".repeat(32)));
         assert_eq!(won.commit_id, Some("cd".repeat(32)));
 
+        let message = won_settlement_approval_message(&won);
+        assert!(message.contains("REGTEST"), "{message}");
+        assert!(message.contains("1000 sats"), "{message}");
+        let detail = won_settlement_approval_detail(&won);
+        assert!(detail.contains(&won.txid), "{detail}");
+        assert!(detail.contains("900 sat -> script:"), "{detail}");
+        assert!(
+            detail.contains(&format!("Condition: {}", "ab".repeat(32))),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("Commit: {}", "cd".repeat(32))),
+            "{detail}"
+        );
+
         let mut bad_hash = wire.clone();
         bad_hash.destination_hash = "00".repeat(32);
         assert_eq!(
