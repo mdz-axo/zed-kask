@@ -254,7 +254,9 @@ At most 3 iterations. The bound lives in DS-3, not in prose.
 
 All three gates read measured values. Do not type a count, isolation level, or
 verdict into an env — take them from the `verification` object, the
-`open_findings` array, and the iteration counter.
+`open_findings` array, and the iteration counter. Array-valued inputs must be
+JSON arrays: the Lisp bridge decodes JSON null and `[]` identically as the
+empty list, while scalar non-list values fail closed.
 
 ### DS-1 — path coverage and anomaly prevention (Check)
 
@@ -281,7 +283,7 @@ verdict into an env — take them from the `verification` object, the
   (define boolp (lambda (x) (or (eq x true) (eq x false))))
   (define row-ok (lambda (a) (let ((r (assoc "reproduced" a))) (and (boolp r) (if (eq r true) (and (eq (assoc "prevention_test_passed" a) true) (stringp (assoc "evidence" a)) (not (string= (assoc "evidence" a) ""))) (and (stringp (assoc "evidence" a)) (not (string= (assoc "evidence" a) ""))))))))
   (define all-rows-ok (lambda (xs) (if (is_null xs) true (and (row-ok (car xs)) (all-rows-ok (cdr xs))))))
-  (and (> (length ps) 0) (all-valid-ids ps) (unique-ids ps) (= (length ds) (length ps)) (all-covered ps ds) (all-known ds ps) (all-rtw-covered ps as) (all-anomaly-known as ps) (all-rows-ok as) (numberp tests_passed) (= tests_passed 1)))
+  (and (listp paths) (listp decisions) (listp anomaly_rows) (> (length ps) 0) (all-valid-ids ps) (unique-ids ps) (= (length ds) (length ps)) (all-covered ps ds) (all-known ds ps) (all-rtw-covered ps as) (all-anomaly-known as ps) (all-rows-ok as) (numberp tests_passed) (= tests_passed 1)))
 ```
 
 - env:
@@ -293,13 +295,14 @@ verdict into an env — take them from the `verification` object, the
     "tests_passed": 1
   }
   ```
-  The gate requires a non-empty path set with unique non-empty ids, checks
-  path/decision coverage by identity, requires every read-then-write path to
-  have an anomaly row, requires every anomaly row to name a known path,
-  requires `reproduced` to be a boolean, requires every row to carry
-  non-empty evidence, and requires every reproduced row to have a passing
-  prevention test. A read-only path needs no anomaly row. `tests_passed` is
-  `1` only when `cargo test` exited 0.
+  The gate requires `paths`, `decisions`, and `anomaly_rows` to be arrays,
+  a non-empty path set with unique non-empty ids, checks path/decision
+  coverage by identity, requires every read-then-write path to have an
+  anomaly row, requires every anomaly row to name a known path, requires
+  `reproduced` to be a boolean, requires every row to carry non-empty
+  evidence, and requires every reproduced row to have a passing prevention
+  test. A read-only path needs no anomaly row. `tests_passed` is `1` only
+  when `cargo test` exited 0.
 - receipts:
   ```lisp-receipts
   {"gate":"DS-1","case":"all-covered","env":{"paths":[{"id":"P1","read_then_write":true},{"id":"P2","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P2"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":true,"evidence":"test"}],"tests_passed":1},"expected":true}
@@ -319,6 +322,7 @@ verdict into an env — take them from the `verification` object, the
   {"gate":"DS-1","case":"empty-path-id-fails","env":{"paths":[{"id":"","read_then_write":false}],"decisions":[{"path_id":""}],"anomaly_rows":[],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"duplicate-path-ids-fails","env":{"paths":[{"id":"P1","read_then_write":false},{"id":"P1","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"unknown-anomaly-path-fails","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"typo","reproduced":false,"evidence":"reason"}],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"non-list-anomaly-rows-fails","env":{"paths":[{"id":"P1","read_then_write":false}],"decisions":[{"path_id":"P1"}],"anomaly_rows":"oops","tests_passed":1},"expected":false}
   ```
 - `false` is a finding: name which conjunct failed before acting.
 
@@ -330,7 +334,7 @@ verdict into an env — take them from the `verification` object, the
   (define fs (if (listp open_findings) open_findings (list)))
   (define recorded (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "recorded" (car xs)) true) 1 0) (recorded (cdr xs))))))
   (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs))))))
-  (and (stringp isolation_level) (not (string= isolation_level "")) (= (recorded ds) (length ds)) (= (critical fs) 0)))
+  (and (listp decisions) (listp open_findings) (stringp isolation_level) (not (string= isolation_level "")) (= (recorded ds) (length ds)) (= (critical fs) 0)))
 ```
 
 - env:
@@ -342,13 +346,16 @@ verdict into an env — take them from the `verification` object, the
   }
   ```
   `isolation_level` is the measured level as a non-empty string; the gate
-  counts recorded decisions and critical findings in-form.
+  requires `decisions` and `open_findings` to be arrays and counts recorded
+  decisions and critical findings in-form.
 - receipts:
   ```lisp-receipts
   {"gate":"DS-2","case":"documented-and-decided","env":{"isolation_level":"serializable","decisions":[{"path_id":"P1","recorded":true},{"path_id":"P2","recorded":true}],"open_findings":[]},"expected":true}
   {"gate":"DS-2","case":"unknown-isolation","env":{"isolation_level":"","decisions":[],"open_findings":[]},"expected":false}
   {"gate":"DS-2","case":"unrecorded-decision","env":{"isolation_level":"read committed","decisions":[{"path_id":"P1","recorded":true},{"path_id":"P2","recorded":false}],"open_findings":[]},"expected":false}
   {"gate":"DS-2","case":"open-critical","env":{"isolation_level":"repeatable read","decisions":[{"path_id":"P1","recorded":true}],"open_findings":[{"severity":"critical"}]},"expected":false}
+  {"gate":"DS-2","case":"non-list-decisions-fails","env":{"isolation_level":"serializable","decisions":"oops","open_findings":[]},"expected":false}
+  {"gate":"DS-2","case":"non-list-open-findings-fails","env":{"isolation_level":"serializable","decisions":[],"open_findings":"oops"},"expected":false}
   ```
 
 ### DS-3 — convergence (Act)
@@ -449,8 +456,8 @@ empty or duplicate path id, an unclassified path, a duplicate decision that
 masks a path, an unknown decision path, a read-then-write path with no
 anomaly row, an anomaly row naming an unknown path, a non-boolean
 `reproduced` flag, a row without evidence, an unprevented anomaly, an
-undocumented isolation level, an unrecorded decision, and an open critical
-finding each fail closed; DS-3
+undocumented isolation level, an unrecorded decision, an open critical
+finding, and non-list array inputs each fail closed; DS-3
 returns `done`, `iterate`, `stop-and-report`, and `invalid` on the measured
 counts. The forms are executed at use time, never anchored in code.
 
