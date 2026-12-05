@@ -249,7 +249,7 @@ Keyed on `rowid` (mirrors `embeddings.rowid`). KNN search via the `MATCH`
 operator returns nearest neighbors ordered by cosine distance. `vec_embeddings`
 stores `int8[$DIM]` exclusively (one byte per dimension, quantized via
 `vec_quantize_int8(v, 'unit')` and decoded via
-`hkask-storage/src/vec0.rs:174-186@decode_int8_blob`). Commit `c913fce3d4`
+`hkask-storage/src/vec0.rs:238-250@decode_int8_blob`). Commit `c913fce3d4`
 (2026-11-19) removed the legacy `float[$DIM]` query fallback and
 `convert-vec0-int8` binary. Sealed databases are never migrated on open
 because a read-write open of a sealed SQLCipher database rewrites its header
