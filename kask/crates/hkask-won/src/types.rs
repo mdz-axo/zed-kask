@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 pub use hkask_rubric::{
     Assignment, Authority, Criterion, CriterionClass, CriterionRationale, DecisionRationale,
     DecisionReceipt, DecisionStatus, ExecutionMode, ExecutionPlan, ExecutionStage, Finding,
-    ProducedBy, QualityTier, Scale, StageTransition, Verdict,
+    ProducedBy, QualityTier, RubricAssessment, Scale, StageTransition, Verdict, Worksheet,
+    WorksheetRow,
 };
 
 /// A Nostr-addressable participant. `kind` is a claim, not a proof: a Nostr
@@ -127,6 +128,20 @@ pub struct ConditionOfWorkAssessment {
     #[serde(default)]
     pub limitations: Vec<String>,
     pub created_at: u64,
+}
+
+impl ConditionOfWorkAssessment {
+    /// Project this assessment into the stage-aware execution worksheet.
+    pub fn worksheet(&self) -> Worksheet {
+        Worksheet::from_assessment(&RubricAssessment {
+            criteria: self.criteria.clone(),
+            execution: self.execution.clone(),
+            findings: self.findings.clone(),
+            decision: self.decision.clone(),
+            rationale: self.rationale.clone(),
+            limitations: self.limitations.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

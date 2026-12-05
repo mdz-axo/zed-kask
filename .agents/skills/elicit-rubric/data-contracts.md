@@ -113,6 +113,28 @@ that hides the trade-off.
 | `pack_version` | string | Must equal the assessment pack version. |
 | `rating` | number, optional | Required in `[0,2]` for non-unknown `anchored_0_2` findings. |
 
+### `Worksheet` and `WorksheetRow`
+
+`hkask_rubric::Worksheet::from_assessment` projects a validated
+`RubricAssessment` into the stage-aware execution surface:
+
+| Field | Type | Rule |
+|---|---|---|
+| `stage` | string | The assessment's execution stage. |
+| `reviewer` | string or null | Required for human-mediated and human-managed runs. |
+| `instructions` | string | Stage-specific instructions; deterministic. |
+| `rows` | array | One `WorksheetRow` per criterion, in frozen order. |
+
+Each `WorksheetRow` carries `criterion`, `assignment`, `finding`, and `prompt`:
+
+- `automated_agentic_verification`: deterministic and advisory-AI findings are
+  shown; named-human criteria have `finding: null` and a deferral prompt.
+- `human_mediated`: proposed findings are shown for confirmation, editing, or
+  rejection.
+- `human_managed`: every `finding` is null; the human records the finding,
+  evidence, and rationale. The worksheet never changes the underlying
+  assessment.
+
 ### `Assessment` and `CalibrationRecord`
 
 An assessment contains `assessment_id`, `pack_version`, `subject_uri`,

@@ -62,6 +62,7 @@ than a logic tarball:
 | `kask/registry/templates/elicit-rubric/draft.j2` | Deterministic Markdown rendering of the confirmed draft and its decision-rationale contract |
 | `kask/registry/templates/elicit-rubric/interview-step.j2` | Step-specific question and required-output structure for standard setting, provenance, and validation |
 | `kask/registry/templates/elicit-rubric/rationale.j2` | Deterministic Markdown rendering of a validated assessment rationale |
+| `kask/registry/templates/elicit-rubric/execution.j2` | Deterministic stage-aware execution worksheet: automated findings/deferrals, human-mediated proposals, or a blank human-managed worksheet |
 
 Read the companion file before the step that uses it. The Lisp checker scans
 `gates.md`; the template renderer resolves `draft.j2`, `interview-step.j2`,
@@ -468,7 +469,12 @@ process. It does not activate a judge and is not part of draft construction.
 4. Only when it returns `status = valid`, call `render_template` with
    template_ref `elicit-rubric/rationale` and the copyable context below.
    The render is deterministic and does not call a model.
-5. Human closure remains required. The performer loop uses the revision and
+5. For a human-mediated or human-managed run, render
+   `elicit-rubric/execution` with the `Worksheet` produced by
+   `hkask_rubric::Worksheet::from_assessment`. The worksheet shows proposed
+   findings for confirmation in human-mediated mode and hides every agent
+   verdict in human-managed mode. It never changes the underlying findings.
+6. Human closure remains required. The performer loop uses the revision and
    future-work guidance; the author loop turns disputes and loopholes into
    the next pack version, never retroactive criteria.
 
@@ -566,6 +572,7 @@ logic.
 | `draft.j2` | Render the confirmed DomainProfile, rubric pack, criteria, decision rule, evidence/authority matrix, decision-rationale contract, independent-validation status, optional-probe register, unknowns, gate receipts, calibration status/plan, and draft-only board specification as a reviewable Markdown artifact. Deterministic; no model call and no board creation. |
 | `interview-step.j2` | Render the current elicitation step's questions, required output fields, and stop conditions for standard setting, provenance, and validation. Deterministic; no model call. |
 | `rationale.j2` | Render a validated `DecisionRationale` as the assessment-rationale report: decision status, blocking reasons, per-criterion explanations and guidance, future-work guidance, confidence basis, residual unknowns, assumptions, advisory flags, and human closure. Deterministic; no model call and no verdict computation. |
+| `execution.j2` | Render a stage-aware execution worksheet from `hkask_rubric::Worksheet`: automated findings and deferrals, human-mediated proposals for confirmation, or a blank human-managed worksheet. Deterministic; no model call and no verdict computation. |
 
 
 Copyable `render_template` context for `elicit-rubric/draft`:
@@ -605,6 +612,17 @@ Copyable `render_template` context for `elicit-rubric/rationale`:
   "subject_digest": "<subject digest>",
   "decision_receipt": {"status": "<decision status>", "blocks_selection": false},
   "rationale": {}
+}
+```
+
+Copyable `render_template` context for `elicit-rubric/execution`:
+
+```json
+{
+  "pack": {"id": "<pack id>", "version": "<version>"},
+  "subject_uri": "<subject uri>",
+  "subject_digest": "<subject digest>",
+  "worksheet": {"stage": "human_mediated", "reviewer": "<reviewer>", "instructions": "<stage instructions>", "rows": []}
 }
 ```
 

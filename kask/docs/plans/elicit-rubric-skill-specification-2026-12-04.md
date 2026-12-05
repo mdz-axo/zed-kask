@@ -19,8 +19,8 @@ This document is the approved specification and implementation record. It
 defines the artifacts created under the approved implementation:
 
 - `.agents/skills/elicit-rubric/SKILL.md` and its companion resources
-- `kask/registry/templates/elicit-rubric/draft.j2`, `interview-step.j2`, and
-  `rationale.j2`
+- `kask/registry/templates/elicit-rubric/draft.j2`, `interview-step.j2`,
+  `rationale.j2`, and `execution.j2`
 - the deterministic gates in §6 and Appendix A
 
 The implementation does **not** create a kanban board or extend storage. It
@@ -898,8 +898,8 @@ commands and outputs in the final implementation report:
 1. `CS-1` naming and template/registry-row parity, including the exact
    first-line goal comment and Purpose-cell parity.
 2. `render_template` contract validation for `elicit-rubric/draft`,
-   `elicit-rubric/interview-step`, and `elicit-rubric/rationale` with the
-   complete contexts in §3.3 and §3.4.
+   `elicit-rubric/interview-step`, `elicit-rubric/rationale`, and
+   `elicit-rubric/execution` with the complete contexts in §3.3 and §3.4.
 3. `bash kask/scripts/audit/skill-corpus-prescreen.sh`.
 4. `bash kask/scripts/audit/skill-corpus-contract-audit.sh`.
 5. `bash kask/scripts/audit/skill-corpus-callsite-audit.sh`.
@@ -1940,6 +1940,7 @@ logic tarball:
 | `kask/registry/templates/elicit-rubric/draft.j2` | Deterministic draft rendering |
 | `kask/registry/templates/elicit-rubric/interview-step.j2` | Step-specific question and required-output structure |
 | `kask/registry/templates/elicit-rubric/rationale.j2` | Deterministic assessment-rationale rendering |
+| `kask/registry/templates/elicit-rubric/execution.j2` | Deterministic stage-aware execution worksheet |
 
 The trigger was the 100 KB `SKILL.md` loader cap: the monolithic file reached
 121,447 bytes and was rejected at index time. The refactor keeps deterministic

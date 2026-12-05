@@ -307,6 +307,69 @@ fn execution_stage_cannot_deescalate() {
 }
 
 #[test]
+fn worksheet_defers_named_human_in_automated_mode() {
+    let mut assessment = human_mediated_assessment();
+    assessment.execution.stage = ExecutionStage::AutomatedAgenticVerification;
+    assessment.execution.reviewer = None;
+    for assignment in &mut assessment.execution.assignments {
+        assignment.mode = if assignment.authority == Authority::NamedHuman {
+            ExecutionMode::Deferred
+        } else {
+            ExecutionMode::Automatic
+        };
+    }
+    for finding in &mut assessment.findings {
+        finding.produced_by = ProducedBy::Agent;
+        finding.confirmed_by = None;
+        if finding.criterion_id == "q1" {
+            finding.verdict = Verdict::Unknown;
+            finding.evidence_refs.clear();
+        }
+    }
+    let worksheet = Worksheet::from_assessment(&assessment);
+    let q1 = worksheet
+        .rows
+        .iter()
+        .find(|row| row.criterion.id == "q1")
+        .expect("q1 row");
+    assert!(q1.finding.is_none());
+    assert!(q1.prompt.contains("Deferred"));
+    let q2 = worksheet
+        .rows
+        .iter()
+        .find(|row| row.criterion.id == "q2")
+        .expect("q2 row");
+    assert!(q2.finding.is_some());
+}
+
+#[test]
+fn worksheet_hides_agent_verdicts_in_human_managed_mode() {
+    let mut assessment = human_mediated_assessment();
+    assessment.execution.stage = ExecutionStage::HumanManaged;
+    for assignment in &mut assessment.execution.assignments {
+        assignment.mode = ExecutionMode::HumanRecorded;
+    }
+    for finding in &mut assessment.findings {
+        finding.produced_by = ProducedBy::Human;
+        finding.confirmed_by = Some("alice".into());
+    }
+    let worksheet = Worksheet::from_assessment(&assessment);
+    assert!(
+        worksheet.rows.iter().all(|row| row.finding.is_none()),
+        "human-managed worksheets must not show agent verdicts"
+    );
+}
+
+#[test]
+fn worksheet_shows_proposals_in_human_mediated_mode() {
+    let worksheet = Worksheet::from_assessment(&human_mediated_assessment());
+    assert!(
+        worksheet.rows.iter().all(|row| row.finding.is_some()),
+        "human-mediated worksheets show proposed findings for confirmation"
+    );
+}
+
+#[test]
 fn decision_precedence_matches_the_gate_contract() {
     let criteria = criteria();
     let mut findings = vec![

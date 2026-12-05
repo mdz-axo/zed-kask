@@ -14,6 +14,7 @@
 mod error;
 mod types;
 mod validate;
+mod worksheet;
 
 pub use error::RubricError;
 pub use types::*;

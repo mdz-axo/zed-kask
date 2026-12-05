@@ -483,6 +483,20 @@ fn execution_stage_cannot_deescalate() {
 }
 
 #[test]
+fn worksheet_projection_matches_the_assessment_stage() {
+    let offer = offer();
+    let submission = submission(&"44".repeat(32));
+    let assessment =
+        human_mediated_assessment(&offer, &"44".repeat(32), &submission, &"55".repeat(32));
+    let worksheet = assessment.worksheet();
+    assert_eq!(worksheet.stage, ExecutionStage::HumanMediated);
+    assert!(
+        worksheet.rows.iter().all(|row| row.finding.is_some()),
+        "human-mediated worksheets show proposed findings"
+    );
+}
+
+#[test]
 fn decode_rejects_signer_who_is_not_the_named_participant() {
     let mut offer = offer();
     offer.requester.pubkey = "11".repeat(32);

@@ -233,3 +233,23 @@ pub struct RubricAssessment {
     #[serde(default)]
     pub limitations: Vec<String>,
 }
+
+/// One row of a stage-aware execution worksheet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorksheetRow {
+    pub criterion: Criterion,
+    pub assignment: Option<Assignment>,
+    /// Present only when the stage permits the runner to see a proposed or
+    /// automated finding. Human-managed worksheets always leave this empty.
+    pub finding: Option<Finding>,
+    pub prompt: String,
+}
+
+/// A stage-aware worksheet for running a rubric.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Worksheet {
+    pub stage: ExecutionStage,
+    pub reviewer: Option<String>,
+    pub instructions: String,
+    pub rows: Vec<WorksheetRow>,
+}
