@@ -202,16 +202,7 @@ abort and do not silently skip the failed check.
 2. Call `lisp_eval` for **PR-1** (coverage and machine-check gate):
 
    - form: `(begin (define rows (if (listp audit_rows) audit_rows (list))) (define findings (if (listp open_findings) open_findings (list))) (define audited (lambda (xs) (if (is_null xs) 0 (+ (if (eq (assoc "audited" (car xs)) true) 1 0) (audited (cdr xs)))))) (define critical (lambda (xs) (if (is_null xs) 0 (+ (if (string= (assoc "severity" (car xs)) "critical") 1 0) (critical (cdr xs)))))) (and (= (audited rows) (length rows)) (= (critical findings) 0) (numberp tests_passed) (= tests_passed 1) (numberp clippy_exit) (= clippy_exit 0)))`
-   - env:
-
-     ```json
-     {
-       "audit_rows": [{"audited": true}],
-       "open_findings": [{"severity": "critical"}],
-       "tests_passed": <1 when cargo test exited 0, else 0>,
-       "clippy_exit": <cargo clippy exit code>
-     }
-     ```
+   - env: `{ "audit_rows": <array of audit rows>, "open_findings": <array of open findings>, "tests_passed": <int>, "clippy_exit": <int> }`
 
      The gate counts `audited` rows and `critical` findings in-form; the
      model never types those counts.
@@ -230,21 +221,7 @@ abort and do not silently skip the failed check.
    from the raw inputs, so model arithmetic cannot pass by assertion:
 
    - form: `(and (numberp dau) (>= dau 0) (numberp actions) (>= actions 0) (numberp peak_mult) (>= peak_mult 1) (numberp records_per_day) (>= records_per_day 0) (numberp record_bytes) (>= record_bytes 0) (numberp retention_days) (>= retention_days 0) (numberp reported_avg) (numberp reported_peak) (numberp reported_storage) (let ((avg (/ (* dau actions) 86400)) (peak (* avg peak_mult)) (storage (* records_per_day record_bytes retention_days))) (and (= reported_avg avg) (= reported_peak peak) (= reported_storage storage))))`
-   - env:
-
-     ```json
-     {
-       "dau": <daily active users>,
-       "actions": <actions per user per day>,
-       "peak_mult": <peak multiplier, >= 1>,
-       "records_per_day": <records written per day>,
-       "record_bytes": <average bytes per record>,
-       "retention_days": <retention in days>,
-       "reported_avg": <capacity_model average QPS>,
-       "reported_peak": <capacity_model peak QPS>,
-       "reported_storage": <capacity_model storage bytes>
-     }
-     ```
+   - env: `{ "dau": <number>, "actions": <number>, "peak_mult": <number>, "records_per_day": <number>, "record_bytes": <number>, "retention_days": <number>, "reported_avg": <number>, "reported_peak": <number>, "reported_storage": <number> }`
 
    - receipts:
 
@@ -259,14 +236,7 @@ abort and do not silently skip the failed check.
    the maximum is 3:
 
    - form: `(if (and (listp open_findings) (numberp iteration) (>= iteration 1)) (let ((n (length open_findings))) (cond ((= n 0) "done") ((>= iteration 3) "stop-and-report") (t "iterate"))) "invalid")`
-   - env:
-
-     ```json
-     {
-       "open_findings": [{"severity": "high"}],
-       "iteration": <current 1-based iteration>
-     }
-     ```
+   - env: `{ "open_findings": <array of open findings>, "iteration": <int> }`
 
      The gate counts the array in-form; the model never types the count.
 
