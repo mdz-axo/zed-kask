@@ -1,3 +1,7 @@
+// Each interop test binary pulls this module in with `mod support;` and
+// uses only its own subset (scenario vs mutations), so unused-helper
+// warnings are expected; the allow keeps clippy's -D warnings honest
+// without deleting shared helpers.
 #![allow(dead_code)]
 
 pub mod scenario {
