@@ -241,6 +241,41 @@ async fn acn_commit_escrow_approval_gate() {
     );
 }
 
+/// WoN settlement spend gate.
+///
+/// expect: a WoN-labelled settlement spend through `wallet_send_ecash` without
+/// native editor `ApprovalPort::request_spend_approval` approval fails closed
+/// with zero sats spent and zero settled transactions.
+#[tokio::test]
+async fn won_settlement_spend_requires_approval_port() {
+    let server = test_server().await;
+
+    let send_err = server
+        .wallet_send_ecash(Parameters(WalletSendEcashParams {
+            idempotency_key: "won-settlement-001".to_string(),
+            amount_sats: 250_000,
+            mint_url: None,
+            memo: Some("WoN settlement: synthetic regtest commit".to_string()),
+            p2pk_pubkey: None,
+        }))
+        .await
+        .expect_err("unattended WoN settlement spend must be refused without ApprovalPort");
+    assert!(
+        !send_err.to_string().is_empty(),
+        "refusal carries a diagnostic reason"
+    );
+
+    let tx_json = server
+        .wallet_transactions(Parameters(WalletTransactionsParams::default()))
+        .await
+        .expect("wallet_transactions");
+    let tx = parse_envelope(&tx_json);
+    assert_eq!(
+        tx["count"], 0,
+        "zero transactions settle when ApprovalPort is absent"
+    );
+}
+
 #[tokio::test]
 async fn wallet_receive_ecash_enforces_mutual_exclusivity_mint_allowlist_and_lock_state() {
     let server = test_server().await;

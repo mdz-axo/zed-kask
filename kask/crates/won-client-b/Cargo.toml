@@ -1,0 +1,32 @@
+[package]
+name = "won-client-b"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WoN interoperability client B: independent verifier for the draft's wire events, NIP-44 recipient sets, and settlement transactions. Shares no protocol code with client A."
+
+[lib]
+name = "won_client_b"
+path = "src/lib.rs"
+
+[[bin]]
+name = "won-client-b"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+hex.workspace = true
+hkask-nostr-core.workspace = true
+nostr.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+bitcoin = "=0.32.102"
+
+[dev-dependencies]
+tempfile.workspace = true
+won-client-a = { path = "../won-client-a" }
+
+[lints]
+workspace = true

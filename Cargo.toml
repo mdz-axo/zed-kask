@@ -277,6 +277,8 @@ members = [
     "kask/crates/hkask-git-nostr",
     "kask/crates/hkask-kanban-nostr",
     "kask/crates/hkask-won",
+    "kask/crates/won-client-a",
+    "kask/crates/won-client-b",
     "kask/crates/hkask-rubric",
     "kask/crates/hkask-nostr-signer",
     "kask/crates/hkask-wallet-core",
