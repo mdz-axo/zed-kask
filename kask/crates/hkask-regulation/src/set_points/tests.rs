@@ -56,6 +56,29 @@ fn validate_bounds_tool_reliability_threshold() {
     );
 }
 
+/// `variety_max_deficit` must be finite and positive: NaN and +infinity
+/// pass a bare `<= 0.0` check, but `Deviation::from_signal` discards
+/// non-finite set-points, silently disabling every variety alert.
+#[test]
+fn validate_rejects_non_finite_variety_max_deficit() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+        let points = SetPoints {
+            variety_max_deficit: value,
+            ..SetPoints::default()
+        };
+        assert!(
+            points.validate().is_err(),
+            "variety_max_deficit {value} must be rejected"
+        );
+    }
+
+    let points = SetPoints {
+        variety_max_deficit: 0.5,
+        ..SetPoints::default()
+    };
+    assert!(points.validate().is_ok());
+}
+
 /// `algedonic_events_max` round-trips from YAML config and defaults to 0
 /// — the knob exists (option (B), algedonic card f69162f4, operator ruling
 /// 2026-10-19), but the policy is unchanged until the operator sets it.

@@ -49,3 +49,7 @@ workspace = true
 [features]
 default = []
 sql = ["dep:rusqlite"]
+
+[[example]]
+name = "reresolve_corpus_tags"
+test = true

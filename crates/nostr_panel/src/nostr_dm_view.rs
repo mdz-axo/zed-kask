@@ -55,7 +55,14 @@ pub(crate) struct NostrDmView {
     recipient_editor: Option<Entity<editor::Editor>>,
     input_editor: Option<Entity<editor::Editor>>,
     scroll_handle: ScrollHandle,
+    /// Sync/send/publish operation task. Replacing it cancels the operation,
+    /// so peer/thread loads must never share this slot (F022).
     _task: Option<Task<()>>,
+    /// Peer message loads — separate so selecting a peer cannot cancel an
+    /// in-flight sync/send and leave `busy` stuck.
+    _peer_task: Option<Task<()>>,
+    /// Local thread-list loads — separate for the same reason.
+    _threads_task: Option<Task<()>>,
 }
 
 impl NostrDmView {
@@ -73,6 +80,8 @@ impl NostrDmView {
             input_editor: None,
             scroll_handle: ScrollHandle::new(),
             _task: None,
+            _peer_task: None,
+            _threads_task: None,
         }
     }
 
@@ -150,7 +159,7 @@ impl NostrDmView {
             return;
         }
         self.loaded_local = true;
-        self._task = Some(cx.spawn(async move |this, cx| {
+        self._threads_task = Some(cx.spawn(async move |this, cx| {
             let result = nostr_dm::load_local_threads().await;
             this.update(cx, |this, cx| {
                 match result {
@@ -189,7 +198,7 @@ impl NostrDmView {
             self.seen_counts
                 .insert(t.peer_pubkey_hex.clone(), t.message_count);
         }
-        self._task = Some(cx.spawn(async move |this, cx| {
+        self._peer_task = Some(cx.spawn(async move |this, cx| {
             let result = nostr_dm::load_local_messages(peer_hex.clone()).await;
             this.update(cx, |this, cx| {
                 match result {
@@ -499,6 +508,7 @@ impl Render for NostrDmView {
                                 ui::Button::new(("nostr-dm-peer", ix), label)
                                     .label_size(LabelSize::XSmall)
                                     .toggle_state(active)
+                                    .disabled(busy)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_peer(peer_hex.clone(), cx);
                                     }))
@@ -730,6 +740,45 @@ mod tests {
         assert_eq!(
             view.peer_names.get(&"b".repeat(64)).map(String::as_str),
             Some("Bob")
+        );
+    }
+}
+
+#[cfg(test)]
+mod task_slot_tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct DropFlag(Rc<Cell<bool>>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    /// expect: selecting a peer never drops the sync/send operation task
+    /// (F022) — peer loads have their own slot.
+    #[gpui::test]
+    fn peer_load_does_not_cancel_the_operation_task(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(|_| NostrDmView::new());
+        let dropped = Rc::new(Cell::new(false));
+        let flag = dropped.clone();
+        view.update(cx, |view, cx| {
+            view._task = Some(cx.spawn(async move |_this, _cx| {
+                let _guard = DropFlag(flag);
+                std::future::pending::<()>().await;
+            }));
+            view.select_peer("ab".repeat(32), cx);
+            assert!(
+                view._peer_task.is_some(),
+                "the peer load runs in its own slot"
+            );
+        });
+        assert!(
+            !dropped.get(),
+            "select_peer must not drop the in-flight operation task"
         );
     }
 }

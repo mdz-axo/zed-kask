@@ -276,8 +276,8 @@ impl CorpusServer {
     ) -> Result<serde_json::Value, McpToolError> {
         // Parse chunks: each line has entity_ref, source, text, word_count
         let chunks_values = read_jsonl::<serde_json::Value>(chunks_path, "chunks_jsonl")?;
-        let mut chunks: Vec<(String, String, String, Option<String>)> = Vec::new(); // (entity_ref, original text, embedding input, origin_provider)
-        let mut chunk_sources: Vec<Option<String>> = Vec::new();
+        // (entity_ref, original text, embedding input, origin_provider, raw source)
+        let mut chunks: Vec<(String, String, String, Option<String>, Option<String>)> = Vec::new();
         let mut skipped_invalid_rows = 0usize;
         for (i, v) in chunks_values.iter().enumerate() {
             let entity_ref = v
@@ -305,13 +305,16 @@ impl CorpusServer {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            let source_label = v
+            // Keep the raw source for durable dc_source provenance; the
+            // formatted prefix is derived from it for embedding input only.
+            let source = v
                 .get("source")
                 .and_then(|v| v.as_str())
-                .and_then(format_source_context_prefix);
+                .map(str::trim)
+                .filter(|source| !source.is_empty())
+                .map(str::to_string);
             let text = hkask_memory::text_chunking::sanitize_text(&text);
-            chunks.push((entity_ref, text.clone(), text, origin_provider));
-            chunk_sources.push(source_label);
+            chunks.push((entity_ref, text.clone(), text, origin_provider, source));
         }
 
         let total = chunks.len();
@@ -342,7 +345,7 @@ impl CorpusServer {
         // Chunks without tags get a neutral [unclassified] prefix to maintain
         // consistent token structure across all embeddings.
         if !tag_map.is_empty() {
-            for (entity_ref, _, text, _) in chunks.iter_mut() {
+            for (entity_ref, _, text, _, _) in chunks.iter_mut() {
                 let annotation = tag_map
                     .get(entity_ref)
                     .map(|s| s.as_str())
@@ -350,8 +353,8 @@ impl CorpusServer {
                 text.insert_str(0, annotation);
             }
         } else {
-            for ((_, _, embed_input, _), source_label) in chunks.iter_mut().zip(chunk_sources) {
-                if let Some(prefix) = source_label {
+            for (_, _, embed_input, _, source) in chunks.iter_mut() {
+                if let Some(prefix) = source.as_deref().and_then(format_source_context_prefix) {
                     embed_input.insert_str(0, &prefix);
                 }
             }
@@ -418,8 +421,10 @@ impl CorpusServer {
         // batches instead of exceeding provider per-request token burst quotas.
         const MAX_EMBED_BATCH_CHARS: usize = 32_000;
         let max_rows = batch_size.max(1);
-        let mut batches: Vec<Vec<(String, String, String, Option<String>)>> = Vec::new();
-        let mut current_batch: Vec<(String, String, String, Option<String>)> = Vec::new();
+        let mut batches: Vec<Vec<(String, String, String, Option<String>, Option<String>)>> =
+            Vec::new();
+        let mut current_batch: Vec<(String, String, String, Option<String>, Option<String>)> =
+            Vec::new();
         let mut current_chars = 0usize;
         for chunk in chunks {
             let chunk_chars = chunk.2.len();
@@ -563,6 +568,7 @@ impl CorpusServer {
                         embedding: vector,
                         model: &durable_model,
                         origin_provider: c.3.as_deref(),
+                        source: c.4.as_deref(),
                     })
                     .collect();
                 if let Err(e) = index.publish_durable_batch(&write, &batch_items, write_hmems) {

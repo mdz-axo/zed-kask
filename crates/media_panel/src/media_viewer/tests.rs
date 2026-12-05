@@ -6342,3 +6342,207 @@ mod edit_tests {
         assert_eq!(parse_reel_render_target(&detached), None);
     }
 }
+
+/// dcterms:identifier: `MediaViewer::set_selection`
+/// expect: The transcript sub-surface follows the selected recording — a
+/// different recording closes it, the same recording preserves it (F015).
+/// [P2] Motivating: a Library row click must not leave the previous
+/// recording's transcript on screen while the inspector serves the new one.
+#[gpui::test]
+fn selection_change_closes_transcript_of_a_different_recording(cx: &mut gpui::TestAppContext) {
+    let viewer = cx.new(|_| {
+        let mut viewer = MediaViewer::new();
+        viewer.assets = vec![indexed_asset("/a.wav", 0), indexed_asset("/b.wav", 1)];
+        viewer.active_tab = ViewerTab::Library;
+        viewer
+    });
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(TranscriptPaneState {
+            transcript_id: "t-a".into(),
+            media_path: "/a.wav".into(),
+            gallery_asset_id: Some("asset-0".into()),
+            ..pane_state("t-a")
+        });
+        viewer.set_selection(Some(1), cx);
+        assert!(
+            viewer.transcript.is_none(),
+            "selecting another recording closes the old transcript"
+        );
+        assert_eq!(viewer.transcript_request.state, ResourceState::Idle);
+    });
+
+    // Re-selecting the same recording preserves the open transcript.
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(TranscriptPaneState {
+            transcript_id: "t-a".into(),
+            media_path: "/a.wav".into(),
+            gallery_asset_id: Some("asset-0".into()),
+            ..pane_state("t-a")
+        });
+        viewer.set_selection(Some(0), cx);
+        assert_eq!(
+            viewer
+                .transcript
+                .as_ref()
+                .map(|state| state.transcript_id.as_str()),
+            Some("t-a"),
+            "the same recording keeps its transcript"
+        );
+    });
+}
+
+/// dcterms:identifier: `MediaViewer::reset_transcript_workspace_state`
+/// expect: Closing/resetting the workspace invalidates an in-flight
+/// annotation edit, so its late result cannot reload the old transcript
+/// (F017).
+#[gpui::test]
+fn workspace_reset_invalidates_inflight_annotation_edit(cx: &mut gpui::TestAppContext) {
+    let viewer = cx.new(|_| MediaViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(pane_state("t-old"));
+        let epoch = viewer
+            .begin_edit("educt_annotation_create")
+            .expect("edit admitted");
+        viewer.edit_progress = Some("Cutting selection…".into());
+        viewer.close_transcript_workspace(cx);
+        assert!(
+            !viewer.edit_request.owns(epoch),
+            "the reset invalidates the in-flight edit"
+        );
+        assert!(viewer.edit_progress.is_none());
+
+        // A different transcript opens afterwards; the late result for the
+        // closed one must be ignored rather than reloading over it.
+        viewer.transcript = Some(pane_state("t-new"));
+        viewer.apply_workspace_annotation_result(
+            epoch,
+            "t-old".into(),
+            "Strike",
+            "struck",
+            "creation",
+            Ok("annotation-1".into()),
+            cx,
+        );
+        assert_eq!(
+            viewer
+                .transcript
+                .as_ref()
+                .map(|state| state.transcript_id.as_str()),
+            Some("t-new"),
+            "the stale result did not replace the current transcript"
+        );
+    });
+}
+
+/// dcterms:identifier: `MediaViewer::strike_selected_range`
+/// expect: Every strike entry point refuses a re-anchored working view
+/// (F018), not only the selection popover.
+#[gpui::test]
+fn strike_selected_range_refuses_reanchored_views(cx: &mut gpui::TestAppContext) {
+    let viewer = cx.new(|_| MediaViewer::new());
+    viewer.update(cx, |viewer, cx| {
+        viewer.transcript = Some(TranscriptPaneState {
+            alignment: "re_anchored".into(),
+            ..pane_state("t-re-anchored")
+        });
+        viewer.strike_selected_range(1, 2, cx);
+        assert!(
+            viewer
+                .status
+                .as_deref()
+                .is_some_and(|status| status.contains("index-identical")),
+            "the guard surfaced the refusal: {:?}",
+            viewer.status
+        );
+        assert_eq!(
+            viewer.edit_request.state,
+            ResourceState::Idle,
+            "no annotation edit was admitted"
+        );
+    });
+}
+
+/// dcterms:identifier: `global_word_at`
+/// expect: A paragraph-local hover position maps to the transcript-global
+/// word index before it is stored in `drag_last_word` (F019).
+#[test]
+fn hover_local_word_maps_to_the_global_index() {
+    let second_paragraph = vec![(7, 700), (8, 800), (9, 900)];
+    assert_eq!(global_word_at(&second_paragraph, 0), Some(7));
+    assert_eq!(global_word_at(&second_paragraph, 2), Some(9));
+    assert_eq!(global_word_at(&second_paragraph, 3), None);
+}
+
+/// dcterms:identifier: `build_pane_blocks`
+/// expect: Word ranges are UTF-8 byte offsets, so a multibyte word does not
+/// shift or split the ranges that follow it (F020).
+#[test]
+fn pane_block_ranges_are_byte_offsets_for_multibyte_words() {
+    let state = TranscriptPaneState {
+        transcript_id: "t-utf8".into(),
+        media_path: "/m.wav".into(),
+        gallery_asset_id: None,
+        alignment: "original".into(),
+        alignment_note: None,
+        words: Some(vec![
+            PaneWord {
+                word: "café".into(),
+                start_ms: 100,
+                end_ms: 200,
+            },
+            PaneWord {
+                word: "naïve".into(),
+                start_ms: 300,
+                end_ms: 400,
+            },
+            PaneWord {
+                word: "au".into(),
+                start_ms: 500,
+                end_ms: 600,
+            },
+        ]),
+        working_text: "café naïve au".into(),
+        paragraph_breaks: None,
+        speaker_spans: None,
+        review: None,
+        layers: Vec::new(),
+        highlights: Vec::new(),
+        strikes: Vec::new(),
+        correction_edits: Vec::new(),
+        source_words: Vec::new(),
+    };
+    let blocks = build_pane_blocks(&state);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].text, "café naïve au");
+    assert_eq!(
+        blocks[0].word_char_ranges,
+        vec![0..5, 6..12, 13..15],
+        "ranges are byte offsets: é and ï are two bytes each"
+    );
+    assert_eq!(blocks[0].word_starts, vec![(0, 100), (1, 300), (2, 500)]);
+}
+
+/// dcterms:identifier: `MediaViewer::recording_transcription_status`
+/// expect: Only a live `transcribe` job marks the recording Transcribing;
+/// another media job on the same source does not (F102).
+#[test]
+fn transcription_status_ignores_non_transcribe_jobs() {
+    let mut viewer = MediaViewer::new();
+    let asset = surfaced_asset_of_kind("/talk.wav", "audio");
+    let mut clip = scheduled_job("job-clip", "video_clip", "running", "2026-09-05T00:00:00Z");
+    clip.source = Some("/talk.wav".into());
+    viewer.live_jobs = vec![clip];
+    assert_eq!(
+        viewer.recording_transcription_status(&asset),
+        RecordingTranscriptionStatus::NotTranscribed,
+        "a clip job is not a transcription"
+    );
+
+    let mut transcribe = scheduled_job("job-tr", "transcribe", "running", "2026-09-05T00:00:00Z");
+    transcribe.source = Some("/talk.wav".into());
+    viewer.live_jobs = vec![transcribe];
+    assert_eq!(
+        viewer.recording_transcription_status(&asset),
+        RecordingTranscriptionStatus::Transcribing
+    );
+}

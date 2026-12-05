@@ -304,6 +304,34 @@ impl JobController {
     }
 
     fn finish_job(&self, job_id: &str, outcome: JobOutcome) -> Result<(), JobStoreError> {
+        self.finish_job_inner(job_id, outcome, None::<fn() -> Result<(), String>>)
+    }
+
+    /// Finish a job whose result was persisted outside the job store
+    /// (a transcript row). If cancellation won, `rollback` removes that
+    /// persisted result while the job locks are held, so the cancelled
+    /// record and the durable state agree.
+    fn finish_job_with_rollback<F>(
+        &self,
+        job_id: &str,
+        outcome: JobOutcome,
+        rollback: F,
+    ) -> Result<(), JobStoreError>
+    where
+        F: FnOnce() -> Result<(), String>,
+    {
+        self.finish_job_inner(job_id, outcome, Some(rollback))
+    }
+
+    fn finish_job_inner<F>(
+        &self,
+        job_id: &str,
+        outcome: JobOutcome,
+        rollback: Option<F>,
+    ) -> Result<(), JobStoreError>
+    where
+        F: FnOnce() -> Result<(), String>,
+    {
         let mut active = self.lock_active()?;
         let mut records = self.lock_records()?;
         let job = records
@@ -313,6 +341,24 @@ impl JobController {
             let outcome = if job.status == "cancelling"
                 && !matches!(&outcome, JobOutcome::CancellationFailed(_))
             {
+                // Cancellation won after the caller persisted its result.
+                // Undo that persistence under the job locks so cancel()
+                // cannot observe a cancelled job with an orphaned row.
+                if let Some(rollback) = rollback {
+                    if let Err(detail) = rollback() {
+                        job.completed_at = Some(hkask_types::time::now_rfc3339());
+                        job.status = "failed".to_string();
+                        job.result = None;
+                        job.error = Some(format!("cancellation cleanup failed: {detail}"));
+                        active.remove(job_id);
+                        let active_ids = active.keys().cloned().collect::<Vec<_>>();
+                        prune_terminal_records(&mut records, &active_ids);
+                        return Err(JobStoreError::CancellationCleanupFailed {
+                            job_id: job_id.to_string(),
+                            detail,
+                        });
+                    }
+                }
                 JobOutcome::Cancelled
             } else {
                 outcome
@@ -377,6 +423,27 @@ impl JobLease {
         self.permit.take();
         self.completion.send_replace(true);
         Ok(())
+    }
+
+    /// Finish a job whose result was persisted outside the job store. The
+    /// completion/cancellation decision and any rollback run under the
+    /// controller's locks, so a concurrent cancel either loses to a
+    /// completed job or wins with the persisted result removed.
+    pub(crate) fn finish_persisted<F>(
+        &mut self,
+        outcome: JobOutcome,
+        rollback: F,
+    ) -> Result<(), JobStoreError>
+    where
+        F: FnOnce() -> Result<(), String>,
+    {
+        let result = self
+            .store
+            .finish_job_with_rollback(&self.job_id, outcome, rollback);
+        self.finished = true;
+        self.permit.take();
+        self.completion.send_replace(true);
+        result
     }
 }
 

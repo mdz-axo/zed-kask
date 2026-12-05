@@ -5,6 +5,7 @@ use agent_client_protocol::v2::schema as acp;
 use anyhow::Result;
 use gpui::{App, Task};
 use hkask_bridge_ontology::{
+    disambiguation::Disambiguation,
     ontology_graph::{TraversalResult, graph},
     term_resolution::{TermResolution, resolve_term},
 };
@@ -63,6 +64,11 @@ pub struct OntoAnchorToolInput {
     /// Optional relation question. Omit for the original resolution-only result.
     #[serde(default, deserialize_with = "deserialize_relation_query_field")]
     relation_query: Option<RelationQuery>,
+    /// Optional context terms for disambiguation. The exact resolution is
+    /// unchanged; the response additionally carries a `disambiguation`
+    /// result when this is non-empty.
+    #[serde(default)]
+    context: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -109,6 +115,8 @@ pub struct OntoAnchorToolOutput {
     resolution: TermResolution,
     #[serde(skip_serializing_if = "Option::is_none")]
     traversal: Option<TraversalResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disambiguation: Option<Disambiguation>,
 }
 
 impl std::ops::Deref for OntoAnchorToolOutput {
@@ -124,6 +132,7 @@ impl From<TermResolution> for OntoAnchorToolOutput {
         Self {
             resolution: value,
             traversal: None,
+            disambiguation: None,
         }
     }
 }
@@ -189,9 +198,19 @@ pub fn resolve_onto_anchor(input: &OntoAnchorToolInput) -> OntoAnchorToolOutput 
             .unwrap_or(if query.to.is_some() { 2 } else { 1 });
         graph().traverse(&input.term, query.to.as_deref(), max_hops)
     });
+    let disambiguation = if input.context.is_empty() {
+        None
+    } else {
+        let context: Vec<&str> = input.context.iter().map(String::as_str).collect();
+        Some(hkask_bridge_ontology::disambiguation::disambiguate(
+            &input.term,
+            &context,
+        ))
+    };
     OntoAnchorToolOutput {
         resolution: resolve_term(&input.term),
         traversal,
+        disambiguation,
     }
 }
 
@@ -213,6 +232,33 @@ mod tests {
             assert_eq!(serde_json::to_value(restored)?, expected, "{term}");
         }
         Ok(())
+    }
+
+    #[gpui::test]
+    async fn context_disambiguates_without_changing_exact_resolution(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (event_stream, _event_rx) = ToolCallEventStream::test();
+        let output = cx
+            .update(|cx| {
+                Arc::new(OntoAnchorTool).run(
+                    ToolInput::ready(serde_json::json!({
+                        "term": "Rust",
+                        "context": ["programming language"]
+                    })),
+                    event_stream,
+                    cx,
+                )
+            })
+            .await
+            .expect("valid context query");
+        let json = serde_json::to_value(output).expect("serialize disambiguation");
+        assert_eq!(json["concept"], "sumo:Rust", "{json}");
+        assert_eq!(json["disambiguation"]["status"], "resolved", "{json}");
+        assert_eq!(
+            json["disambiguation"]["selected"]["concept"], "rust_programming_language",
+            "{json}"
+        );
     }
 
     #[gpui::test]

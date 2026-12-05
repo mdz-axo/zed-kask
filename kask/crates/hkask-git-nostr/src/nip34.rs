@@ -499,7 +499,15 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
 }
 
 fn normalize_url_eq(a: &str, b: &str) -> bool {
-    a.trim()
-        .trim_end_matches('/')
-        .eq_ignore_ascii_case(b.trim().trim_end_matches('/'))
+    // Canonical relay identity: scheme, host (lowercase, no trailing root
+    // dot), effective port, and path. Trim/lowercase-only comparison let a
+    // trailing-dot or explicit-default-port spelling evade the private/public
+    // collision gate.
+    match (
+        hkask_types::net_guard::relay_url_key(a),
+        hkask_types::net_guard::relay_url_key(b),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }

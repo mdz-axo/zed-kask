@@ -135,6 +135,30 @@ fn validate_analysis_target(
     }
 }
 
+/// The refresh analysis selection: this scan's newly added, changed, or
+/// restored records first, then every active asset still marked
+/// `metadata_stale` (organize's `auto_analyze=false`, a prior `max_images`
+/// truncation, or a provider failure leaves these behind), deduplicated by
+/// stable asset id and bounded by `max_images`. Returns the bounded
+/// selection and the total candidate count so the response can report what
+/// the bound left pending.
+fn refresh_analysis_selection(
+    reconciled: &crate::gallery::ReconcileResult,
+    active_assets: &[crate::gallery::ImageRecord],
+    max_images: usize,
+) -> (Vec<crate::gallery::ImageRecord>, usize) {
+    let mut seen = std::collections::HashSet::new();
+    let candidates = reconciled
+        .analysis_assets
+        .iter()
+        .chain(active_assets.iter().filter(|asset| asset.metadata_stale))
+        .filter(|asset| seen.insert(asset.id.clone()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let total = candidates.len();
+    (candidates.into_iter().take(max_images).collect(), total)
+}
+
 fn analysis_status(
     requested: usize,
     completed: u32,
@@ -875,12 +899,16 @@ impl MediaServer {
             let pipelines: Vec<String> =
                 pipeline_names.into_iter().map(|s| s.to_string()).collect();
 
-            let analysis_assets: Vec<_> = reconciled
-                .analysis_assets
-                .iter()
-                .take(max_images)
-                .cloned()
-                .collect();
+            // An unchanged gallery can still hold stale metadata (organize's
+            // auto_analyze=false, a prior max_images truncation, or a
+            // provider failure), so the selection is the active stale set
+            // plus this scan's changes — not this scan's changes alone.
+            let active_assets = self
+                .gallery_store
+                .list_assets(gid, 0, i64::MAX as usize)
+                .map_err(map_gallery_store_error)?;
+            let (analysis_assets, analysis_candidates) =
+                refresh_analysis_selection(&reconciled, &active_assets, max_images);
             let analysis_requested = analysis_assets.len();
             let _admission = if analysis_requested > 0 || include_faces {
                 Some(self.admit_heavy_operation()?)
@@ -960,7 +988,7 @@ impl MediaServer {
                     "images_analyzed": analysis.durable_progress(),
                     "images_completed": analysis.completed,
                     "images_partial": analysis.partial,
-                    "images_pending_after_bound": reconciled.analysis_assets.len().saturating_sub(analysis_requested),
+                    "images_pending_after_bound": analysis_candidates.saturating_sub(analysis_requested),
                     "pipelines": pipelines,
                 },
                 "face_scan_folder": face_scan,
@@ -1120,6 +1148,10 @@ impl MediaServer {
         &self,
         Parameters(GalleryNameFaceRequest {
             face_group,
+            image_index,
+            image_id,
+            face_tag_id,
+            rename,
             name: _,
             face_id,
         }): Parameters<GalleryNameFaceRequest>,
@@ -1145,56 +1177,143 @@ impl MediaServer {
                 })?;
 
             let ga = self.access_gallery().map_err(map_media_error)?;
-
             let all_tags = self
                 .gallery_store
                 .get_all_tags(&ga.gallery_id)
                 .map_err(|e| map_media_error(e.into()))?;
 
-            let mut renamed = 0u32;
-            let mut face_tags = 0u32;
-            for (tag, _path) in &all_tags {
-                if tag.tag_type != "face" {
-                    continue;
-                }
-                face_tags += 1;
+            // face_index is image-local (the model's array position), not a
+            // gallery-wide person group. Resolve exactly one image's face
+            // tag — by stable tag id, or by image identity plus face_index —
+            // and refuse the old gallery-wide group interpretation.
+            let mut targets = Vec::new();
+            if let Some(tag_id) = face_tag_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let Some((tag, _)) = all_tags
+                    .iter()
+                    .find(|(tag, _)| tag.id == tag_id && tag.tag_type == "face")
+                else {
+                    return Err(McpToolError::not_found(format!(
+                        "face tag {tag_id} not found in the current gallery"
+                    )));
+                };
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&tag.value)
-                    && parsed["face_index"].as_u64() == Some(face_group as u64)
+                    && let Some(index) = parsed["face_index"].as_u64()
+                    && index != face_group as u64
                 {
-                    let mut new_value = serde_json::json!({
-                        "face_index": face_group,
-                        "face_id": fid,
-                        "name": resolved_name,
-                    });
-                    if let Some(bbox) = parsed.get("bbox").cloned() {
-                        new_value["bbox"] = bbox;
-                    }
+                    return Err(McpToolError::invalid_argument(format!(
+                        "face_group {face_group} does not match face tag {tag_id} (face_index {index})"
+                    )));
+                }
+                targets.push(tag);
+            } else {
+                let image = if let Some(image_id) = image_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
                     self.gallery_store
-                        .replace_tag(
-                            &tag.id,
-                            &tag.image_id,
-                            "face",
-                            &new_value.to_string(),
-                            1.0,
-                            "user",
-                        )
-                        .map_err(map_gallery_store_error)?;
-                    renamed += 1;
+                        .get_by_id(image_id)
+                        .map_err(|e| {
+                            McpToolError::not_found(format!(
+                                "Image not found for face naming: {e}"
+                            ))
+                        })?
+                } else if let Some(index) = image_index {
+                    self.gallery_store
+                        .get_image(&ga.gallery_id, Some(index), None)
+                        .map_err(|e| {
+                            McpToolError::not_found(format!(
+                                "Image not found at index {index}: {e}"
+                            ))
+                        })?
+                } else {
+                    return Err(McpToolError::invalid_argument(
+                        "gallery-wide face_group naming is not supported: face_index is image-local, not a person cluster. Provide image_index or image_id with face_group, or face_tag_id.",
+                    ));
+                };
+                if image.gallery_id != ga.gallery_id || image.missing {
+                    return Err(McpToolError::not_found(format!(
+                        "image {} is not an active asset of the current gallery",
+                        image.id
+                    )));
+                }
+                let mut image_face_tags = 0u32;
+                for (tag, _) in &all_tags {
+                    if tag.image_id != image.id || tag.tag_type != "face" {
+                        continue;
+                    }
+                    image_face_tags += 1;
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&tag.value)
+                        && parsed["face_index"].as_u64() == Some(face_group as u64)
+                    {
+                        targets.push(tag);
+                    }
+                }
+                if targets.is_empty() {
+                    return Err(McpToolError::not_found(format!(
+                        "no detected face carries face_group {face_group} in image {} ({image_face_tags} face tags present); run gallery_analyze with pipelines=[\"faces\"] to detect faces",
+                        image.id
+                    )));
                 }
             }
 
-            // Naming nothing is not "named": the group number matched no
-            // detected face in this gallery.
-            if renamed == 0 {
-                return Err(McpToolError::not_found(format!(
-                    "no detected face carries face_group {face_group} in the current gallery ({face_tags} face tags present); run gallery_analyze with pipelines=[\"faces\"] to detect faces"
-                )));
+            let mut renamed = 0u32;
+            let mut skipped_already_named = 0u32;
+            for tag in targets {
+                let parsed = serde_json::from_str::<serde_json::Value>(&tag.value)
+                    .unwrap_or(serde_json::Value::Null);
+                let already_named = parsed
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|name| !name.trim().is_empty())
+                    || parsed
+                        .get("face_id")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|face_id| !face_id.trim().is_empty());
+                if already_named && !rename {
+                    skipped_already_named += 1;
+                    continue;
+                }
+                let mut new_value = serde_json::json!({
+                    "face_index": parsed["face_index"].as_u64().unwrap_or(face_group as u64),
+                    "face_id": fid,
+                    "name": resolved_name,
+                });
+                if let Some(bbox) = parsed.get("bbox").cloned() {
+                    new_value["bbox"] = bbox;
+                }
+                self.gallery_store
+                    .replace_tag(
+                        &tag.id,
+                        &tag.image_id,
+                        "face",
+                        &new_value.to_string(),
+                        1.0,
+                        "user",
+                    )
+                    .map_err(map_gallery_store_error)?;
+                renamed += 1;
+            }
+
+            if renamed == 0 && skipped_already_named > 0 {
+                return Ok(serde_json::json!({
+                    "status": "already_named",
+                    "face_group": face_group,
+                    "name": resolved_name,
+                    "images_updated": 0,
+                    "skipped_already_named": skipped_already_named,
+                }));
             }
             Ok(serde_json::json!({
                 "status": "named",
                 "face_group": face_group,
                 "name": resolved_name,
                 "images_updated": renamed,
+                "skipped_already_named": skipped_already_named,
             }))
         })
         .await
@@ -2705,6 +2824,105 @@ pub(super) mod tests {
             payload(&server.face_list(wire(serde_json::json!({}))?).await?)["count"],
             0
         );
+        Ok(())
+    }
+
+    /// expect: Face naming is scoped to one image's image-local face_index;
+    /// another image's face_index 0 is untouched, and an already-named face
+    /// is skipped unless rename is explicit.
+    #[tokio::test]
+    async fn face_naming_is_image_scoped_and_skips_already_named()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = research_server();
+        let dir = crate::test_support::contained_tempdir()?;
+        organize(&server, dir.path(), 2, "read-only").await?;
+        let gallery = server.access_gallery()?;
+        let assets = server
+            .gallery_store
+            .list_assets(&gallery.gallery_id, 0, 10)?;
+        assert_eq!(assets.len(), 2);
+        let tag_a = server.gallery_store.tag_image(
+            &assets[0].id,
+            "face",
+            &serde_json::json!({"face_index": 0, "bbox": [1, 2, 3, 4]}).to_string(),
+            0.85,
+            "vision",
+        )?;
+        let tag_b = server.gallery_store.tag_image(
+            &assets[1].id,
+            "face",
+            &serde_json::json!({"face_index": 0, "bbox": [5, 6, 7, 8]}).to_string(),
+            0.85,
+            "vision",
+        )?;
+        let face =
+            server
+                .gallery_store
+                .register_face("Alice", "Example", &assets[0].id, "valid", "")?;
+
+        // face_index is image-local: a bare face_group is refused rather
+        // than rewriting every image's first face.
+        let error = server
+            .gallery_name_face(wire(serde_json::json!({
+                "face_group": 0, "face_id": face.id,
+            }))?)
+            .await
+            .expect_err("gallery-wide group naming must be refused");
+        assert_eq!(error.kind, hkask_types::McpErrorKind::InvalidArgument);
+        assert!(error.message.contains("image-local"), "{}", error.message);
+
+        let named = payload(
+            &server
+                .gallery_name_face(wire(serde_json::json!({
+                    "face_group": 0, "image_index": 0, "face_id": face.id,
+                }))?)
+                .await?,
+        );
+        assert_eq!(named["status"], "named");
+        assert_eq!(named["images_updated"], 1);
+
+        let a_tags = server.gallery_store.get_tags(&assets[0].id)?;
+        let b_tags = server.gallery_store.get_tags(&assets[1].id)?;
+        let a_face = a_tags
+            .iter()
+            .find(|tag| tag.id == tag_a.id)
+            .ok_or("image A face tag")?;
+        let b_face = b_tags
+            .iter()
+            .find(|tag| tag.id == tag_b.id)
+            .ok_or("image B face tag")?;
+        assert!(a_face.value.contains("Alice Example"));
+        assert!(
+            !b_face.value.contains("Alice"),
+            "the other image's face_index 0 must be untouched: {}",
+            b_face.value
+        );
+        assert_eq!(
+            b_face.value,
+            serde_json::json!({"face_index": 0, "bbox": [5, 6, 7, 8]}).to_string()
+        );
+
+        // Re-naming without rename=true skips the already-named tag.
+        let again = payload(
+            &server
+                .gallery_name_face(wire(serde_json::json!({
+                    "face_group": 0, "image_index": 0, "face_id": face.id,
+                }))?)
+                .await?,
+        );
+        assert_eq!(again["status"], "already_named");
+        assert_eq!(again["images_updated"], 0);
+
+        // Explicit rename overwrites the same image's tag only.
+        let renamed = payload(
+            &server
+                .gallery_name_face(wire(serde_json::json!({
+                    "face_group": 0, "image_index": 0, "face_id": face.id, "rename": true,
+                }))?)
+                .await?,
+        );
+        assert_eq!(renamed["status"], "named");
+        assert_eq!(renamed["images_updated"], 1);
         Ok(())
     }
 

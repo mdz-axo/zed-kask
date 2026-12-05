@@ -4625,6 +4625,7 @@ name = "dme-harness"
 version = "0.42.0"
 dependencies = [
  "anyhow",
+ "hkask-lisp",
  "hkask-types",
  "serde",
  "serde_json",

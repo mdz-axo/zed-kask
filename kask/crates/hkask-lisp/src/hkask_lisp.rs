@@ -385,6 +385,7 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
         if c == '"' {
             chars.next();
             let mut s = String::from("\"");
+            let mut closed = false;
             while let Some(&(offset, c)) = chars.peek() {
                 check_cancellation(budget.cancellation.as_deref(), "source", offset)?;
                 chars.next();
@@ -398,8 +399,14 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
                     continue;
                 }
                 if c == '"' {
+                    closed = true;
                     break;
                 }
+            }
+            if !closed {
+                return Err(LispError::Parse(
+                    "unterminated string literal: no unescaped closing quote".into(),
+                ));
             }
             tokens.push(s);
             continue;
@@ -3797,6 +3804,24 @@ mod tests {
     fn parse_error_surfaces_as_parse_variant() {
         let err = eval_sandboxed("(+ 1", &serde_json::json!({})).unwrap_err();
         assert!(matches!(err, LispError::Parse(_)));
+    }
+
+    /// F107: a string that reaches EOF without an unescaped closing quote
+    /// must be a parse error, not a token whose final escaped quote is
+    /// mistaken for the terminator.
+    #[test]
+    fn unterminated_string_is_a_parse_error() {
+        for source in [r#""abc"#, r#""abc\""#, r#""abc\"#] {
+            let err = eval_sandboxed(source, &serde_json::json!({}))
+                .expect_err("unterminated string must fail");
+            assert!(
+                matches!(err, LispError::Parse(_)),
+                "{source:?} produced {err:?}"
+            );
+        }
+        // A properly escaped quote inside a closed string still parses.
+        let value = eval_sandboxed(r#""a\"b""#, &serde_json::json!({})).expect("closed string");
+        assert_eq!(value, serde_json::json!("a\"b"));
     }
 
     #[test]

@@ -13,6 +13,7 @@ use gpui::{AnyElement, Context, Entity, Window};
 use ui::{Button, ButtonStyle, prelude::*};
 
 use crate::ScenariosPanel;
+use crate::model::EditEventOriginals;
 
 /// Active inline form state.
 pub enum ActiveScenarioForm {
@@ -55,6 +56,9 @@ pub enum ActiveScenarioForm {
     /// Edit an existing event node (`scenario_quantify`).
     EditEvent {
         original_id: String,
+        /// Values the form was opened with, for lossless untouched-field
+        /// round-trips (F025/F104).
+        original: EditEventOriginals,
         name_editor: Entity<Editor>,
         question_editor: Entity<Editor>,
         deadline_editor: Entity<Editor>,
@@ -386,6 +390,7 @@ pub(crate) fn render_active_form(
             parent_id_editor,
             p_given_no_editor,
             p_given_yes_editor,
+            ..
         } => v_flex()
             .gap_2()
             .child(

@@ -31,6 +31,7 @@ enum PayBehavior {
     Settle { preimage: String, fee_sats: u64 },
     Timeout,
     BadPreimage,
+    Error(ApprovalError),
 }
 
 struct MockNwcApprovalPort {
@@ -111,6 +112,7 @@ impl ApprovalPort for MockNwcApprovalPort {
                 nwc_fee_paid_sats: Some(1),
                 nwc_payment_hash: None,
             }),
+            PayBehavior::Error(error) => Err(error),
         }
     }
 
@@ -304,4 +306,118 @@ async fn nwc_pay_preimage_verify_timeout_reconcile_bad_preimage_and_idempotency(
             .pending_reconciliation_count,
         1
     );
+}
+
+/// A settled fee above the approved cap is never a normal settlement, and
+/// approval-path transport/invalid-response errors may occur after the editor
+/// paid. Both must stay reconcilable; only provably pre-payment refusals may
+/// be marked `declined`.
+#[tokio::test]
+async fn nwc_fee_cap_and_uncertain_approval_errors_stay_reconcilable() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let port = Arc::new(MockNwcApprovalPort::new(
+        123_456,
+        PayBehavior::Settle {
+            preimage: "00".repeat(32),
+            fee_sats: 101, // config max_fee_sats is 100
+        },
+    ));
+    let engine = WalletEngine::open_encrypted(
+        nwc_config(dir.path().join("nwc.db")),
+        Zeroizing::new("f".repeat(64)),
+        Zeroizing::new([6u8; 64]),
+        port.clone(),
+        Arc::new(HttpConnectorFactory::new(false)),
+    )
+    .await
+    .expect("open nwc engine");
+
+    // Over-cap settlement: error, not `settled`, and the row stays reconcilable.
+    let (bolt11_fee, preimage_fee, hash_fee) =
+        build_signed_bolt11_with_known_preimage(250_000, 0xDD);
+    port.set_pay_behavior(PayBehavior::Settle {
+        preimage: preimage_fee.clone(),
+        fee_sats: 101,
+    })
+    .await;
+    let err = engine
+        .pay_invoice("nwc-idem-fee-cap", &bolt11_fee, "nwc", None)
+        .await
+        .expect_err("over-cap fee must not report settled");
+    assert!(
+        matches!(err, WalletError::Approval(ApprovalError::FeeCapExceeded(_))),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        engine
+            .status()
+            .expect("status")
+            .pending_reconciliation_count,
+        1
+    );
+
+    // Reconciliation resolves the actual outcome via lookup_invoice.
+    port.register_lookup(
+        hash_fee.clone(),
+        WalletNwcResultWire::Lookup {
+            payment_hash: hash_fee,
+            state: "settled".to_string(),
+            preimage: Some(preimage_fee),
+            fee_paid_sats: Some(101),
+        },
+    )
+    .await;
+    let rec = engine.reconcile().await.expect("reconcile");
+    assert_eq!(rec.nwc_reconciled_settled, 1);
+    assert_eq!(rec.pending_ledger_rows_remaining, 0);
+
+    // Transport and malformed-response failures can both happen after the
+    // editor paid; neither may be recorded as `declined`.
+    for (idem, byte, behavior, label) in [
+        (
+            "nwc-idem-transport",
+            0xEE,
+            ApprovalError::Transport("ipc dropped".to_string()),
+            "transport",
+        ),
+        (
+            "nwc-idem-invalid-response",
+            0xEF,
+            ApprovalError::InvalidResponse("malformed approval".to_string()),
+            "invalid response",
+        ),
+    ] {
+        let (bolt11, _preimage, _hash) = build_signed_bolt11_with_known_preimage(250_000, byte);
+        port.set_pay_behavior(PayBehavior::Error(behavior)).await;
+        let err = engine
+            .pay_invoice(idem, &bolt11, "nwc", None)
+            .await
+            .expect_err("uncertain approval must error");
+        assert!(
+            matches!(err, WalletError::Approval(_)),
+            "{label}: unexpected error: {err}"
+        );
+        assert_eq!(
+            engine
+                .status()
+                .expect("status")
+                .pending_reconciliation_count,
+            1,
+            "{label}: the row must stay reconcilable"
+        );
+        // Resolve it so the next case starts from a clean pending count.
+        let hash = decode_bolt11(&bolt11).expect("decode").payment_hash;
+        port.register_lookup(
+            hash.clone(),
+            WalletNwcResultWire::Lookup {
+                payment_hash: hash,
+                state: "failed".to_string(),
+                preimage: None,
+                fee_paid_sats: None,
+            },
+        )
+        .await;
+        let rec = engine.reconcile().await.expect("reconcile");
+        assert_eq!(rec.pending_ledger_rows_remaining, 0, "{label}");
+    }
 }

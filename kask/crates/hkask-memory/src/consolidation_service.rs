@@ -15,19 +15,24 @@ use hkask_types::{ConsolidationOutcome, WebID};
 /// Deletes h_mems at or below the supplied confidence floor.
 pub struct MemoryConsolidator {
     store: Arc<MemoryStore>,
-    /// The hmems high-water rowid the last pass saw (hang-audit Pr4) — the
-    /// skip signal. `None` until the first pass (cold start always sweeps).
-    /// Cross-instance and cross-process sound by construction: the rowid
-    /// lives in the DB file, so any writer's inserts move it — including
-    /// the curator MCP child's, which an in-process counter would miss.
-    last_rowid: std::sync::Mutex<Option<i64>>,
+    /// The (hmems high-water rowid, confidence_floor bits) of the last fully
+    /// successful sweep — the skip signal. `None` until the first successful
+    /// pass (cold start always sweeps). Keying on the floor matters: a
+    /// higher floor with no intervening writes is a different sweep and
+    /// must not be skipped. The gate advances only after a sweep whose
+    /// candidate query succeeded and whose deletes all succeeded; a failed
+    /// sweep leaves it unarmed so the next tick retries. Cross-instance and
+    /// cross-process sound by construction: the rowid lives in the DB file,
+    /// so any writer's inserts move it — including the curator MCP child's,
+    /// which an in-process counter would miss.
+    last_sweep: std::sync::Mutex<Option<(i64, u64)>>,
 }
 
 impl MemoryConsolidator {
     pub fn new(store: Arc<MemoryStore>) -> Self {
         Self {
             store,
-            last_rowid: std::sync::Mutex::new(None),
+            last_sweep: std::sync::Mutex::new(None),
         }
     }
 
@@ -40,35 +45,28 @@ impl MemoryConsolidator {
         perspective: &WebID,
         confidence_floor: f64,
     ) -> anyhow::Result<ConsolidationOutcome> {
-        // Gate on the hmems high-water rowid: every insert moves it and
-        // every update is delete-plus-reinsert, so an unchanged value means
-        // no new deletion candidates since the last pass — skip. A
-        // gate-read failure runs the pass (fail-open); a LOWER rowid (the
-        // last pass deleted the max row) also runs it — the gate can only
-        // over-run, never under-run. One documented edge: a fresh insert
-        // can reuse the rowid of a deleted max row; a fresh insert is not
-        // a deletion candidate at the default floor and the next write
-        // re-arms — cleanup semantics tolerate the delay.
-        match self.store.max_h_mem_rowid() {
+        // Gate on (hmems high-water rowid, confidence_floor): every insert
+        // moves the rowid and every update is delete-plus-reinsert, so an
+        // unchanged pair means no new deletion candidates since the last
+        // successful pass — skip. A gate-read failure runs the pass
+        // (fail-open). The gate is NOT armed here: it advances only after
+        // a fully successful sweep, so a failed delete or candidate-read
+        // error cannot leave the gate armed and skip the retry.
+        let gate_key = match self.store.max_h_mem_rowid() {
             Ok(current) => {
+                let key = (current, confidence_floor.to_bits());
                 let skip = {
-                    let mut last = self
-                        .last_rowid
+                    let last = self
+                        .last_sweep
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    match *last {
-                        Some(last_rowid) if last_rowid == current => true,
-                        _ => {
-                            *last = Some(current);
-                            false
-                        }
-                    }
+                    *last == Some(key)
                 };
                 if skip {
                     tracing::debug!(
                         target: "reg.consolidation",
                         confidence_floor,
-                        "Consolidation skipped — no h_mem writes since the last pass"
+                        "Consolidation skipped — no h_mem writes or floor change since the last successful pass"
                     );
                     return Ok(ConsolidationOutcome {
                         deleted_count: 0,
@@ -76,6 +74,7 @@ impl MemoryConsolidator {
                         skipped: true,
                     });
                 }
+                Some(key)
             }
             Err(error) => {
                 tracing::warn!(
@@ -83,8 +82,9 @@ impl MemoryConsolidator {
                     %error,
                     "High-water rowid read failed — running the pass ungated"
                 );
+                None
             }
-        }
+        };
         tracing::info!(
             target: "reg.consolidation",
             perspective = %perspective,
@@ -94,6 +94,7 @@ impl MemoryConsolidator {
 
         let mut deleted_count = 0usize;
         let mut failed_count = 0usize;
+        let mut sweep_complete = true;
 
         match self
             .store
@@ -105,6 +106,7 @@ impl MemoryConsolidator {
                         Ok(()) => deleted_count += 1,
                         Err(e) => {
                             failed_count += 1;
+                            sweep_complete = false;
                             tracing::warn!(
                                 target: "reg.consolidation",
                                 error = %e,
@@ -117,11 +119,27 @@ impl MemoryConsolidator {
             }
             Ok(_) => {}
             Err(error) => {
+                sweep_complete = false;
                 tracing::warn!(
                     target: "reg.consolidation",
                     %error,
                     "low_confidence_h_mems: signal stale, skipping cleanup"
                 );
+            }
+        }
+
+        // Advance the gate only after a fully successful sweep. A failed
+        // delete or candidate-read error leaves it unarmed so the next
+        // tick retries instead of skipping until another write.
+        {
+            let mut last = self
+                .last_sweep
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !sweep_complete {
+                *last = None;
+            } else if let Some(key) = gate_key {
+                *last = Some(key);
             }
         }
 
@@ -397,6 +415,96 @@ mod tests {
         }
         assert_eq!(store.h_mem_count()?, 2);
         assert_eq!(store.low_confidence_count(0.5)?, 1);
+        Ok(())
+    }
+
+    /// F045: a sweep with a failed delete must leave the gate unarmed, so
+    /// the next tick retries the same candidates instead of skipping until
+    /// another write lands.
+    #[test]
+    fn failed_sweep_leaves_gate_unarmed_and_retries() -> anyhow::Result<()> {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver))?,
+            EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?,
+        ));
+        let perspective = WebID::from_persona(b"curator");
+        for (entity, confidence) in [
+            ("consolidation:blocked", 0.2),
+            ("consolidation:survivor", 0.9),
+        ] {
+            store.store(
+                HMem::new(entity, "finding", serde_json::json!(entity), perspective)
+                    .with_confidence(Confidence::new(confidence)),
+            )?;
+        }
+        driver
+            .sqlite_pool()
+            .expect("SQLite fixture pool")
+            .get()?
+            .execute_batch(
+                "CREATE TRIGGER fail_consolidation_delete BEFORE DELETE ON hmems
+             WHEN OLD.entity = 'consolidation:blocked'
+             BEGIN SELECT RAISE(FAIL, 'forced consolidation deletion failure'); END;",
+            )?;
+
+        let consolidator = MemoryConsolidator::new(Arc::clone(&store));
+        let first = consolidator.consolidate(&perspective, 0.5)?;
+        assert_eq!(first.failed_count, 1);
+        assert!(!first.skipped);
+
+        // No h_mem write occurs, so the high-water rowid is unchanged. The
+        // failed sweep must not have armed the gate.
+        driver
+            .sqlite_pool()
+            .expect("SQLite fixture pool")
+            .get()?
+            .execute_batch("DROP TRIGGER fail_consolidation_delete;")?;
+        let second = consolidator.consolidate(&perspective, 0.5)?;
+        assert!(
+            !second.skipped,
+            "a failed sweep must leave the gate unarmed so the retry runs"
+        );
+        assert_eq!(second.deleted_count, 1);
+        assert_eq!(second.failed_count, 0);
+        assert_eq!(store.low_confidence_count(0.5)?, 0);
+        Ok(())
+    }
+
+    /// F045: the gate is keyed on the confidence floor too — a higher floor
+    /// with no intervening writes is a different sweep and must not skip.
+    #[test]
+    fn changed_confidence_floor_re_runs_sweep() -> anyhow::Result<()> {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver))?,
+            EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
+        ));
+        let perspective = WebID::from_persona(b"curator");
+        // Insert the lower-confidence row first so the surviving 0.8 row
+        // holds the max rowid: the first sweep does not lower it, which
+        // isolates the floor key as the reason the second pass must run.
+        for (entity, confidence) in [
+            ("consolidation:floor-low", 0.2),
+            ("consolidation:floor-high", 0.8),
+        ] {
+            store.store(
+                HMem::new(entity, "finding", serde_json::json!(entity), perspective)
+                    .with_confidence(Confidence::new(confidence)),
+            )?;
+        }
+        let consolidator = MemoryConsolidator::new(Arc::clone(&store));
+        let first = consolidator.consolidate(&perspective, 0.5)?;
+        assert_eq!(first.deleted_count, 1);
+        assert!(!first.skipped);
+
+        let second = consolidator.consolidate(&perspective, 0.9)?;
+        assert!(
+            !second.skipped,
+            "a changed confidence floor must re-run the sweep"
+        );
+        assert_eq!(second.deleted_count, 1);
+        assert_eq!(store.h_mem_count()?, 0);
         Ok(())
     }
 }

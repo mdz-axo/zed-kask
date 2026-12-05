@@ -63,6 +63,9 @@ pub struct JournalStore<T> {
     journal_has_tail: bool,
     /// Monotonic counter incremented on every admitted batch mutation.
     changes: u64,
+    /// Test-only fault injection: the next append writes a prefix, then fails.
+    #[cfg(test)]
+    fail_next_append: bool,
 }
 
 impl<T> Default for JournalStore<T> {
@@ -76,6 +79,8 @@ impl<T> Default for JournalStore<T> {
             load_error: None,
             journal_has_tail: false,
             changes: 0,
+            #[cfg(test)]
+            fail_next_append: false,
         }
     }
 }
@@ -182,23 +187,45 @@ impl<T: for<'de> serde::Deserialize<'de> + serde::Serialize> JournalStore<T> {
         self.load_error.get_or_insert(reason);
     }
     /// Append a complete mutation; a declaration batch occupies one journal line.
-    fn save_entries(&self, records: &[(String, T)]) -> io::Result<()> {
-        if let Some(journal_path) = &self.journal_path {
-            if let Some(parent) = journal_path
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-            {
-                fs::create_dir_all(parent)?;
+    ///
+    /// A write or sync that fails may leave a fragment in the journal. Mark the
+    /// tail so the next append compacts first instead of concatenating a valid
+    /// record onto the fragment, which would lose both on replay.
+    fn save_entries(&mut self, records: &[(String, T)]) -> io::Result<()> {
+        let Some(journal_path) = self.journal_path.clone() else {
+            return Ok(());
+        };
+        if let Some(parent) = journal_path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let event = serde_json::json!({"records": records});
+        let mut line = serde_json::to_vec(&event)?;
+        line.push(b'\n');
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(journal_path)?;
+        #[cfg(test)]
+        if self.fail_next_append {
+            self.fail_next_append = false;
+            let prefix = line.len() / 2;
+            if let Err(error) = file.write_all(&line[..prefix]) {
+                self.journal_has_tail = true;
+                return Err(error);
             }
-            let event = serde_json::json!({"records": records});
-            let mut line = serde_json::to_vec(&event)?;
-            line.push(b'\n');
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(journal_path)?;
-            file.write_all(&line)?;
-            file.sync_all()?;
+            self.journal_has_tail = true;
+            return Err(io::Error::other("injected journal append failure"));
+        }
+        if let Err(error) = file.write_all(&line) {
+            self.journal_has_tail = true;
+            return Err(error);
+        }
+        if let Err(error) = file.sync_all() {
+            self.journal_has_tail = true;
+            return Err(error);
         }
         Ok(())
     }
@@ -303,7 +330,7 @@ mod forecast_accessors {
         pub(crate) fn eligible_resolved(&self) -> Vec<&StoredForecastRecord> {
             self.resolved()
                 .into_iter()
-                .filter(|r| r.declaration.is_prospective())
+                .filter(|r| r.is_prospective())
                 .collect()
         }
         pub(crate) fn filtered_by_subject(&self, subject: &str) -> Self {
@@ -321,7 +348,50 @@ mod forecast_accessors {
                 load_error: None,
                 journal_has_tail: false,
                 changes: self.changes,
+                #[cfg(test)]
+                fail_next_append: false,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A failed append may leave a fragment. The next write must compact it
+    /// away first, so a restart replays the valid record and never a
+    /// fragment-plus-record concatenation.
+    #[test]
+    fn failed_append_marks_the_tail_and_the_next_write_compacts_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir.path().join("records.json");
+        let journal = dir.path().join("records.json.journal");
+        let mut store = JournalStore::<String>::new(Some(snapshot.clone()));
+
+        store.fail_next_append = true;
+        let error = store
+            .insert("lost".to_string(), "fragment".to_string())
+            .expect_err("injected append failure");
+        assert!(error.to_string().contains("injected"), "{error}");
+        assert!(store.journal_has_tail, "the fragment must be tracked");
+        assert!(
+            store.get("lost").is_none(),
+            "failed writes stay unpublished"
+        );
+
+        store
+            .insert("kept".to_string(), "valid".to_string())
+            .expect("append after the failure");
+        assert!(!store.journal_has_tail, "compaction cleared the tail");
+        let journal_text = fs::read_to_string(&journal).expect("journal");
+        assert_eq!(journal_text.lines().count(), 1, "{journal_text}");
+        assert!(journal_text.contains("kept"), "{journal_text}");
+
+        drop(store);
+        let reopened = JournalStore::<String>::new(Some(snapshot));
+        assert_eq!(reopened.load_error(), None);
+        assert_eq!(reopened.get("kept").map(String::as_str), Some("valid"));
+        assert!(reopened.get("lost").is_none());
     }
 }

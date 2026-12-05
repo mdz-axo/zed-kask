@@ -220,6 +220,10 @@ pub struct PropagateRequest {
     pub event_id: String,
     /// The new prior probability in [0, 1].
     pub new_prior: f64,
+    /// Project to store the propagated tree under. Defaults to the unique
+    /// project whose subject matches the tree's subject, else the subject.
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// Request for `scenario_from_markets_set`: compose N market records into a
@@ -256,6 +260,11 @@ pub struct PosteriorsRequest {
     /// belief-update entries to the project record (default false — compute only).
     #[serde(default)]
     pub persist: Option<bool>,
+    /// Project to store the recomputed tree under when `persist` is true.
+    /// Defaults to the unique project whose subject matches the tree's
+    /// subject, else the subject.
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 /// One evidence entry for `scenario_recompute_posteriors`.
@@ -303,6 +312,10 @@ pub struct CrossValidateRequest {
 pub struct QuantifyRequest {
     /// Events to quantify
     pub events: Vec<ScenarioEvent>,
+    /// Project to store the quantified tree under. Defaults to the unique
+    /// project whose subject matches the tree's subject, else the subject.
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -19,6 +19,14 @@ use util::ResultExt as _;
 /// Characters before the article limit at which the counter warns.
 const ARTICLE_CHAR_WARNING_RESERVE: usize = 2_000;
 
+/// Whether a completed publish may clear the type-specific compose state
+/// (highlight target/comment, article editors). Only a fully published
+/// outcome may: after a partial failure the retry must re-send the same
+/// publication kind with the same fields (F021), so those inputs stay.
+fn clears_type_state_after_publish(outcome: &PublishOutcome) -> bool {
+    matches!(outcome, PublishOutcome::Published(_))
+}
+
 use crate::nostr_composer::{
     CHAR_WARNING_THRESHOLD, ComposerState, HighlightContext, MAX_ARTICLE_CHARS,
     PUBLISH_ARTICLE_TOOL, PUBLISH_HIGHLIGHT_TOOL, PUBLISH_REPLY_TOOL, PUBLISH_TOOL, PublishOutcome,
@@ -547,7 +555,15 @@ impl NostrComposerView {
                     Ok(raw_json) => {
                         let any_accepted = this.composer.finish_publish_ok(&raw_json);
                         if any_accepted {
-                            if was_highlight {
+                            // A partial publish keeps the type-specific
+                            // inputs so Retry re-sends the same highlight /
+                            // article; only full success clears them (F021).
+                            let clear_type_state = this
+                                .composer
+                                .last_outcome
+                                .as_ref()
+                                .is_some_and(clears_type_state_after_publish);
+                            if clear_type_state && was_highlight {
                                 this.highlight_target = None;
                             }
                             window_handle
@@ -555,21 +571,23 @@ impl NostrComposerView {
                                     if let Some(ed) = &editor_handle {
                                         ed.update(cx, |ed, cx| ed.set_text("", window, cx));
                                     }
-                                    if was_highlight && let Some(ed) = &hl_comment_handle {
-                                        ed.update(cx, |ed, cx| ed.set_text("", window, cx));
-                                    }
-                                    if is_article {
-                                        if let Some(ed) = &title_handle {
+                                    if clear_type_state {
+                                        if was_highlight && let Some(ed) = &hl_comment_handle {
                                             ed.update(cx, |ed, cx| ed.set_text("", window, cx));
                                         }
-                                        if let Some(ed) = &slug_handle {
-                                            ed.update(cx, |ed, cx| ed.set_text("", window, cx));
-                                        }
-                                        if let Some(ed) = &summary_handle {
-                                            ed.update(cx, |ed, cx| ed.set_text("", window, cx));
-                                        }
-                                        if let Some(ed) = &hashtags_handle {
-                                            ed.update(cx, |ed, cx| ed.set_text("", window, cx));
+                                        if is_article {
+                                            if let Some(ed) = &title_handle {
+                                                ed.update(cx, |ed, cx| ed.set_text("", window, cx));
+                                            }
+                                            if let Some(ed) = &slug_handle {
+                                                ed.update(cx, |ed, cx| ed.set_text("", window, cx));
+                                            }
+                                            if let Some(ed) = &summary_handle {
+                                                ed.update(cx, |ed, cx| ed.set_text("", window, cx));
+                                            }
+                                            if let Some(ed) = &hashtags_handle {
+                                                ed.update(cx, |ed, cx| ed.set_text("", window, cx));
+                                            }
                                         }
                                     }
                                 })
@@ -1165,5 +1183,35 @@ mod tests {
         let view = NostrComposerView::new();
         assert!(!view.is_open());
         assert!(!view.has_draft());
+    }
+}
+
+#[cfg(test)]
+mod retry_state_tests {
+    use super::*;
+
+    fn receipt() -> crate::nostr_composer::PublishReceipt {
+        crate::nostr_composer::PublishReceipt {
+            event_id: None,
+            accepted: Vec::new(),
+            failed: Vec::new(),
+            read_back_found: false,
+        }
+    }
+
+    /// expect: only a fully published outcome clears the highlight/article
+    /// inputs; a partial failure keeps them so Retry re-sends the same
+    /// publication kind and fields (F021).
+    #[test]
+    fn only_full_publication_clears_type_specific_state() {
+        assert!(!clears_type_state_after_publish(
+            &PublishOutcome::PartialFailure(receipt())
+        ));
+        assert!(!clears_type_state_after_publish(
+            &PublishOutcome::AllFailed(receipt())
+        ));
+        assert!(clears_type_state_after_publish(&PublishOutcome::Published(
+            receipt()
+        )));
     }
 }

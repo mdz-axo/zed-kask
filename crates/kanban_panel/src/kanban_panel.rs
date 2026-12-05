@@ -22,7 +22,7 @@
 
 use std::time::Duration;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use editor::Editor;
@@ -32,7 +32,7 @@ use gpui::{
 };
 use gpui_util::ResultExt;
 use hkask_ipc_wire::kanban_wire::{KANBAN_BOARD_NAME_MAX_CHARS, KANBAN_SERVER_NAME};
-use hkask_kanban_widget::block::{KanbanBlockBody, TaskActivityBody, TaskBody};
+use hkask_kanban_widget::block::{CommentBody, KanbanBlockBody, TaskActivityBody, TaskBody};
 use hkask_kanban_widget::view::KanbanWidget;
 use hkask_steer::{SteerContext, SteerPanel, SteerSurface};
 use hkask_tool_invoker::shared_tool_invoker;
@@ -609,6 +609,26 @@ pub(crate) fn pending_board_to_select(
         .then(|| pending.to_string())
 }
 
+/// Whether the selected board has vanished from a fresh board list. An
+/// already-empty selection is not stale — clearing it would invalidate the
+/// Steer conversation on every refresh tick.
+pub(crate) fn selection_is_stale(selected: Option<&str>, boards: &[BoardInfo]) -> bool {
+    selected.is_some_and(|id| !boards.iter().any(|board| board.board_id == id))
+}
+
+/// Whether an async task-list response still belongs to the current
+/// selection. Both the requested board and the selection generation must
+/// match: the id catches a board switch, and the generation catches a
+/// clear/reselect that lands back on the same id.
+pub(crate) fn task_response_is_current(
+    requested_board_id: &str,
+    requested_generation: u64,
+    selected_board_id: Option<&str>,
+    current_generation: u64,
+) -> bool {
+    selected_board_id == Some(requested_board_id) && requested_generation == current_generation
+}
+
 // ── Panel ───────────────────────────────────────────────────────────────────
 
 /// A persistent, auto-refreshing kanban board panel.
@@ -617,6 +637,10 @@ pub struct KanbanPanel {
     /// The currently selected board ID. None until the operator picks one
     /// (auto-selected to the first board after the initial fetch).
     selected_board_id: Option<String>,
+    /// Monotonic selection generation. Bumped on every selection change so
+    /// an async task response captured under an older selection is dropped
+    /// instead of overwriting the newly selected board's tasks.
+    selection_generation: hkask_panel_ui::RequestGeneration,
     /// Board name for display.
     board_name: Option<SharedString>,
     /// Available boards (from `kanban_board_list`).
@@ -656,6 +680,11 @@ pub struct KanbanPanel {
     /// comments on every refresh for tasks whose detail panel was previously
     /// opened.
     comments_fetched: HashSet<String>,
+    /// Panel-level comment cache keyed by task id. `build_or_update_widget`
+    /// rebuilds every `TaskBody` on refresh, so comments must be re-merged
+    /// from here or they vanish while `comments_fetched` suppresses the
+    /// refetch.
+    task_comments: HashMap<String, Vec<CommentBody>>,
     /// The active inline action form (create task, edit task, spawn task,
     /// create board, delete confirmation). `None` when no action form is open.
     active_action: Option<TaskActionKind>,
@@ -713,6 +742,7 @@ impl KanbanPanel {
             let mut this = Self {
                 focus_handle: cx.focus_handle(),
                 selected_board_id: None,
+                selection_generation: hkask_panel_ui::RequestGeneration::new(),
                 board_name: None,
                 boards: Vec::new(),
                 tasks: Vec::new(),
@@ -727,6 +757,7 @@ impl KanbanPanel {
                 refresh_task: None,
                 last_detail_open: None,
                 comments_fetched: HashSet::new(),
+                task_comments: HashMap::new(),
                 active_action: None,
                 create_task_form: None,
                 edit_task_form: None,
@@ -1014,7 +1045,11 @@ impl KanbanPanel {
                 priority: None,
                 labels: Vec::new(),
                 criteria: Vec::new(),
-                comments: Vec::new(),
+                comments: self
+                    .task_comments
+                    .get(&task.task_id)
+                    .cloned()
+                    .unwrap_or_default(),
                 verification: None,
             })
             .collect();
@@ -1058,7 +1093,7 @@ impl KanbanPanel {
 
     // ── Steer mode ─────────────────────────────────────────────────────────
 
-    fn select_board(&mut self, board_id: String, cx: &mut Context<Self>) {
+    pub(crate) fn select_board(&mut self, board_id: String, cx: &mut Context<Self>) {
         if self.selected_board_id.as_ref() == Some(&board_id) {
             return;
         }
@@ -1066,12 +1101,22 @@ impl KanbanPanel {
         let name = board.map(|b| b.name.clone());
         let columns = board.map(|b| b.columns.clone()).unwrap_or_default();
         self.selected_board_id = Some(board_id);
+        self.selection_generation.bump();
         self.board_name = name.map(SharedString::from);
         self.columns = columns;
         self.tasks.clear();
         self.kanban_widget = None;
         self.comments_fetched.clear();
+        self.task_comments.clear();
         self.last_detail_open = None;
+        // Action forms are bound to the board/task they were opened for.
+        // Leaving them open across a board switch would apply a rename,
+        // create, edit, or spawn to the newly selected board.
+        self.active_action = None;
+        self.create_task_form = None;
+        self.edit_task_form = None;
+        self.spawn_task_form = None;
+        self.rename_board_editor = None;
         // The Steer conversation bakes the active board id into its system
         // prompt at construction (`ensure_steer` reads
         // `selected_board_id` once). Switching boards while Steer is open would
@@ -1710,7 +1755,8 @@ mod tests {
         RefreshTarget, TASK_CREATE_TOOL, TASK_DELETE_TOOL, TASK_SPAWN_TOOL, TASK_UPDATE_TOOL,
         attach_idempotency_key, board_name_cap_error, classify_kanban_fetch_error,
         is_idempotent_tool, mutation_retry_delay, panel_tab_title, pending_board_to_select,
-        refresh_target, selected_identity_from_boards, steer_system_prompt, tasks_should_refetch,
+        refresh_target, selected_identity_from_boards, selection_is_stale, steer_system_prompt,
+        task_response_is_current, tasks_should_refetch,
     };
     use hkask_tool_invoker::InvokeError;
     use std::time::Duration;
@@ -2327,6 +2373,44 @@ mod tests {
             selected_still_exists,
             "a selected board id that IS in the fetched list must be kept — \
              clearing it would lose the operator's selection on every refresh"
+        );
+    }
+
+    /// F010: an empty selection is not stale. Clearing it on every board
+    /// refresh would invalidate the Steer conversation every tick.
+    #[test]
+    fn empty_selection_is_not_stale() {
+        let boards = [BoardInfo {
+            board_id: "abc".into(),
+            name: "Alpha".into(),
+            columns: vec![],
+            done_requires_verification: false,
+            mode: "local".into(),
+        }];
+        assert!(!selection_is_stale(None, &boards));
+        assert!(!selection_is_stale(Some("abc"), &boards));
+        assert!(selection_is_stale(Some("gone"), &boards));
+        assert!(!selection_is_stale(None, &[]));
+    }
+
+    /// F012: a task-list response is applicable only when both the board id
+    /// and the selection generation still match. A delayed response for a
+    /// previously selected board (or a previous incarnation of the same id)
+    /// must be dropped.
+    #[test]
+    fn task_response_guard_rejects_stale_board_and_generation() {
+        assert!(task_response_is_current("board-a", 3, Some("board-a"), 3));
+        assert!(
+            !task_response_is_current("board-a", 3, Some("board-b"), 3),
+            "a response for board A must not apply after switching to board B"
+        );
+        assert!(
+            !task_response_is_current("board-a", 3, Some("board-a"), 4),
+            "a response captured before a clear/reselect of the same id is stale"
+        );
+        assert!(
+            !task_response_is_current("board-a", 3, None, 3),
+            "a response must not apply after the selection is cleared"
         );
     }
 

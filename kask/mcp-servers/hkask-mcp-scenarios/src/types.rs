@@ -350,8 +350,54 @@ pub struct StoredForecastRecord {
     /// None = still pending, Some = outcome known
     pub outcome: Option<bool>,
     pub resolved_at: Option<NaiveDate>,
-    /// Frozen prospective declaration.
-    pub declaration: ScenarioDeclaration,
+    /// Frozen prospective declaration. Absent on legacy records written
+    /// before declarations existed; those rows remain unscored history.
+    #[serde(default)]
+    pub declaration: Option<ScenarioDeclaration>,
+}
+
+impl StoredForecastRecord {
+    /// Whether the row carries a frozen declaration at all. Legacy rows do
+    /// not; they are retained as unscored history.
+    pub(crate) fn has_declaration(&self) -> bool {
+        self.declaration.is_some()
+    }
+
+    /// Whether the frozen declaration is prospective (declared before its
+    /// exact resolution cutoff). A legacy row is never prospective.
+    pub(crate) fn is_prospective(&self) -> bool {
+        self.declaration
+            .as_ref()
+            .is_some_and(ScenarioDeclaration::is_prospective)
+    }
+
+    /// The frozen resolution cutoff, when the row has a declaration.
+    pub(crate) fn resolution_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.declaration
+            .as_ref()
+            .map(|declaration| declaration.resolution_at)
+    }
+
+    /// The frozen declaration timestamp text, when present.
+    pub(crate) fn declared_at(&self) -> Option<&str> {
+        self.declaration
+            .as_ref()
+            .map(|declaration| declaration.declared_at.as_str())
+    }
+
+    /// The frozen resolver, when present.
+    pub(crate) fn resolver(&self) -> Option<&str> {
+        self.declaration
+            .as_ref()
+            .map(|declaration| declaration.resolver.as_str())
+    }
+
+    /// The frozen event deadline, when present.
+    pub(crate) fn deadline(&self) -> Option<chrono::NaiveDate> {
+        self.declaration
+            .as_ref()
+            .map(|declaration| declaration.event.deadline)
+    }
 }
 
 /// Immutable event, marginal probability and resolver frozen before resolution.

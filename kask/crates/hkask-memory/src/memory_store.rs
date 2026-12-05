@@ -1229,6 +1229,117 @@ impl MemoryStore {
     /// [`Self::delete_orphaned_embeddings`] is the backstop that catches
     /// anything a failed cleanup leaves behind.
     fn cleanup_orphaned_references_for_entity(&self, entity: &str, deleted_passage: Option<&str>) {
+        if self.embedding.uses_driver(self.h_mem_store.driver()) {
+            self.cleanup_orphaned_references_atomic(entity, deleted_passage);
+        } else {
+            // Split database handles cannot share one transaction; keep the
+            // best-effort path for that non-production configuration.
+            self.cleanup_orphaned_references_split(entity, deleted_passage);
+        }
+    }
+
+    /// Atomic orphan cleanup for the production shape where h_mems and
+    /// embeddings share one driver. The surviving-reference check and the
+    /// embedding/vector/memory_links deletes run in one BEGIN IMMEDIATE
+    /// transaction, so a concurrent `publish_h_mem` (also BEGIN IMMEDIATE)
+    /// cannot commit between the check and the delete and lose its vector.
+    fn cleanup_orphaned_references_atomic(&self, entity: &str, deleted_passage: Option<&str>) {
+        self.cleanup_orphaned_references_atomic_inner(entity, deleted_passage, || {});
+    }
+
+    /// `after_check` is a test seam: it runs after the surviving-row read
+    /// and before the deletes, still inside the IMMEDIATE transaction.
+    fn cleanup_orphaned_references_atomic_inner(
+        &self,
+        entity: &str,
+        deleted_passage: Option<&str>,
+        after_check: impl Fn(),
+    ) {
+        let entity = entity.to_string();
+        let deleted_passage = deleted_passage.map(str::to_string);
+        let result = self.h_mem_store.driver().transaction(&mut |tx| {
+            let rows = tx.query(
+                "SELECT attribute, value FROM hmems WHERE entity = ?1",
+                &[DbValue::Text(entity.clone())],
+            )?;
+            after_check();
+            if rows.is_empty() {
+                tx.execute(
+                    "DELETE FROM vec_embeddings WHERE rowid IN \
+                     (SELECT rowid FROM embeddings WHERE entity_ref = ?1)",
+                    &[DbValue::Text(entity.clone())],
+                )?;
+                let deleted = tx.execute(
+                    "DELETE FROM embeddings WHERE entity_ref = ?1",
+                    &[DbValue::Text(entity.clone())],
+                )?;
+                tx.execute(
+                    "DELETE FROM memory_links WHERE entity_a = ?1 OR entity_b = ?1",
+                    &[DbValue::Text(entity.clone())],
+                )?;
+                if deleted > 0 {
+                    tracing::debug!(
+                        target: "hkask.memory",
+                        entity = %entity,
+                        count = deleted,
+                        "Deleted orphaned embeddings of emptied entity"
+                    );
+                }
+                return Ok(());
+            }
+            let Some(passage) = deleted_passage.as_deref() else {
+                return Ok(());
+            };
+            let mut passage_shared = false;
+            for row in &rows {
+                let attribute = row.get(0)?.as_text()?;
+                let value_text = row.get(1)?.as_text()?;
+                let value: serde_json::Value =
+                    serde_json::from_str(value_text).map_err(|error| {
+                        hkask_types::DbError::Database(format!(
+                            "invalid h_mem value JSON during orphan cleanup: {error}"
+                        ))
+                    })?;
+                if semantic_passage_for_value(&entity, attribute, &value).as_deref()
+                    == Some(passage)
+                {
+                    passage_shared = true;
+                    break;
+                }
+            }
+            if passage_shared {
+                return Ok(());
+            }
+            tx.execute(
+                "DELETE FROM vec_embeddings WHERE rowid IN \
+                 (SELECT rowid FROM embeddings WHERE entity_ref = ?1 AND passage_text = ?2)",
+                &[
+                    DbValue::Text(entity.clone()),
+                    DbValue::Text(passage.to_string()),
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM embeddings WHERE entity_ref = ?1 AND passage_text = ?2",
+                &[
+                    DbValue::Text(entity.clone()),
+                    DbValue::Text(passage.to_string()),
+                ],
+            )?;
+            Ok(())
+        });
+        if let Err(error) = result {
+            tracing::warn!(
+                target: "hkask.memory",
+                %error,
+                entity,
+                "Failed to clean orphaned references atomically — periodic sweep will retry"
+            );
+        }
+    }
+
+    /// Best-effort orphan cleanup for split h_mem/embedding drivers, which
+    /// cannot share a transaction. Production uses the atomic path above.
+    fn cleanup_orphaned_references_split(&self, entity: &str, deleted_passage: Option<&str>) {
         let remaining = match self
             .h_mem_store
             .query_by_entity(&hkask_storage::EntityRef::from(entity))
@@ -1353,16 +1464,12 @@ impl MemoryStore {
         spare_recalled_within_days: Option<i64>,
     ) -> Result<PruneOutcome, MemoryStoreError> {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(max_age_days);
+        // The prefix predicate must be in SQL before ORDER/LIMIT: filtering
+        // after a capped read let 100k older out-of-prefix rows fill the
+        // page and starve the in-prefix rows this valve exists to prune.
         let candidates = self
             .h_mem_store
-            .query_older_than(&cutoff, 100_000)?
-            .into_iter()
-            .filter(|h_mem| {
-                prefixes
-                    .iter()
-                    .any(|prefix| h_mem.entity.starts_with(prefix))
-            })
-            .collect();
+            .query_older_than_in_prefixes(&cutoff, prefixes, 100_000)?;
         let spare_cutoff = spare_recalled_within_days
             .map(|days| chrono::Utc::now() - chrono::Duration::days(days));
         Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff))
@@ -2200,6 +2307,49 @@ mod tests {
         );
     }
 
+    /// F048: the prefix predicate must run before ORDER/LIMIT. With 100k
+    /// older out-of-prefix rows, a post-LIMIT Rust filter saw only those
+    /// rows and starved the aged in-prefix turn row.
+    #[test]
+    fn prune_by_age_in_prefixes_filters_before_the_limit() -> anyhow::Result<()> {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver))?,
+            EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?,
+        );
+        let webid = WebID::from_persona(b"curator");
+
+        let mut template =
+            hkask_storage::HMem::new("knowledge:bulk", "fact", serde_json::json!("v"), webid);
+        template.observed_at = chrono::Utc::now() - chrono::Duration::days(100);
+        store.h_mem_store.insert(&template)?;
+        let template_id = template.id.as_uuid();
+        driver.execute_batch(&format!(
+            "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
+             INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
+             SELECT 'bulk-' || x, 'knowledge:bulk', 'fact', '{{\"v\":\"v\"}}', '2000-01-01T00:00:00+00:00', '2000-01-01T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+             FROM cnt, hmems WHERE hmems.id = '{template_id}'"
+        ))?;
+
+        let mut aged_turn = hkask_storage::HMem::new(
+            "curator:thread:starved",
+            "turn",
+            serde_json::json!("aged turn"),
+            webid,
+        );
+        aged_turn.observed_at = chrono::Utc::now() - chrono::Duration::days(100);
+        store.h_mem_store.insert(&aged_turn)?;
+
+        let outcome = store.prune_by_age_in_prefixes(&["curator:thread:"], 50, None)?;
+        assert_eq!(
+            outcome.candidates, 1,
+            "only the in-prefix row is a candidate"
+        );
+        assert_eq!(outcome.deleted_count, 1);
+        assert!(store.get_by_id(&aged_turn.id)?.is_none());
+        Ok(())
+    }
+
     #[test]
     fn prune_by_age_sares_recalled_within_grace_window() {
         let store = test_store();
@@ -2681,6 +2831,84 @@ mod tests {
             0,
             "pruning the last h_mem of an entity must remove its embeddings"
         );
+    }
+
+    /// F047: the surviving-reference check and the embedding deletes must run
+    /// under one write transaction. A publisher that tries to commit after
+    /// the check must stay blocked until cleanup finishes, then land its
+    /// vector — the old check-then-delete shape could remove it.
+    #[test]
+    fn orphan_cleanup_holds_write_lock_across_check_and_delete() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("orphan-race.db");
+        let path_str = path.to_str().expect("utf-8 test path");
+        let dim = hkask_storage::embedding_dim();
+        let store = Arc::new(MemoryStore::open(path_str, "test-passphrase", dim)?);
+        let publisher_store = Arc::new(MemoryStore::open(path_str, "test-passphrase", dim)?);
+        let webid = WebID::from_persona(b"curator");
+        let vector = vec![0.1; dim];
+
+        let old = HMem::new(
+            "race:entity",
+            "finding",
+            serde_json::json!("old passage"),
+            webid,
+        );
+        store
+            .prepare_semantic_write(old.clone())?
+            .publish(&vector, "test-model")?;
+        store.h_mem_store.delete_by_id(&old.id)?;
+
+        let (checked_tx, checked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let cleanup_store = Arc::clone(&store);
+        let cleanup = std::thread::spawn(move || {
+            cleanup_store.cleanup_orphaned_references_atomic_inner(
+                "race:entity",
+                Some("old passage"),
+                move || {
+                    checked_tx.send(()).expect("signal check");
+                    release_rx.recv().expect("wait for release");
+                },
+            );
+        });
+
+        checked_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("cleanup must reach its check");
+
+        let (published_tx, published_rx) = std::sync::mpsc::channel();
+        let publisher = std::thread::spawn(move || {
+            let row = HMem::new(
+                "race:entity",
+                "finding",
+                serde_json::json!("new passage"),
+                webid,
+            );
+            publisher_store
+                .prepare_semantic_write(row)
+                .expect("prepare")
+                .publish(&vector, "test-model")
+                .expect("publish");
+            published_tx.send(()).expect("signal published");
+        });
+
+        assert!(
+            published_rx
+                .recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "publish must block while cleanup holds the write transaction"
+        );
+        release_tx.send(())?;
+        cleanup.join().expect("cleanup thread");
+        publisher.join().expect("publisher thread");
+        published_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("publish must complete after cleanup releases the lock");
+
+        assert!(store.has_embedding_for_passage("race:entity", "new passage")?);
+        assert!(!store.has_embedding_for_passage("race:entity", "old passage")?);
+        Ok(())
     }
 
     /// Approved slice 1: cleanup must cover the rows beyond the former

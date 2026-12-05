@@ -670,6 +670,90 @@ pub(crate) fn inked_page() -> image::DynamicImage {
     image::DynamicImage::ImageRgb8(buffer)
 }
 
+/// Write a minimal multi-page text PDF: one Helvetica line run per page.
+/// `pages[index]` is the text of page `index + 1`; lines split on `\n`.
+/// Real Poppler reads it, so triage/partial-extraction tests exercise the
+/// same pdftotext path as production.
+#[cfg(test)]
+pub(crate) fn write_text_pdf(path: &std::path::Path, pages: &[&str]) -> std::io::Result<()> {
+    use std::io::{Seek, Write};
+
+    fn object(
+        file: &mut std::fs::File,
+        offsets: &mut Vec<u64>,
+        id: usize,
+        body: &str,
+    ) -> std::io::Result<()> {
+        offsets.push(file.stream_position()?);
+        writeln!(file, "{id} 0 obj\n{body}\nendobj")?;
+        Ok(())
+    }
+
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(b"%PDF-1.4\n")?;
+    let mut offsets = Vec::new();
+    let kids = (0..pages.len())
+        .map(|index| format!("{} 0 R", 4 + index * 2))
+        .collect::<Vec<_>>()
+        .join(" ");
+    object(
+        &mut file,
+        &mut offsets,
+        1,
+        "<< /Type /Catalog /Pages 2 0 R >>",
+    )?;
+    object(
+        &mut file,
+        &mut offsets,
+        2,
+        &format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()),
+    )?;
+    object(
+        &mut file,
+        &mut offsets,
+        3,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    )?;
+    for (index, text) in pages.iter().enumerate() {
+        let page_id = 4 + index * 2;
+        let content_id = page_id + 1;
+        object(
+            &mut file,
+            &mut offsets,
+            page_id,
+            &format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+            ),
+        )?;
+        let mut stream = String::from("BT /F1 12 Tf 40 760 Td 16 TL\n");
+        for line in text.lines() {
+            let escaped = line
+                .replace('\\', "\\\\")
+                .replace('(', "\\(")
+                .replace(')', "\\)");
+            stream.push_str(&format!("({escaped}) Tj T*\n"));
+        }
+        stream.push_str("ET\n");
+        object(
+            &mut file,
+            &mut offsets,
+            content_id,
+            &format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
+        )?;
+    }
+    let xref = file.stream_position()?;
+    let size = 4 + pages.len() * 2;
+    writeln!(file, "xref\n0 {size}\n0000000000 65535 f ")?;
+    for offset in &offsets {
+        writeln!(file, "{offset:010} 00000 n ")?;
+    }
+    writeln!(
+        file,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -282,6 +282,24 @@ impl PreparedQaPrompt {
     }
 }
 
+/// Neighbor passages supplied for orientation only. They are never evidence:
+/// `evidence_candidates` stays primary-only, and both renderers instruct the
+/// model not to use context as support.
+fn context_passages(prompt: &PreparedQaPrompt) -> Vec<serde_json::Value> {
+    prompt
+        .passages
+        .get(1..)
+        .unwrap_or_default()
+        .iter()
+        .map(|passage| {
+            json!({
+                "local_id": passage.local_id,
+                "text": crate::guard_content(&passage.text),
+            })
+        })
+        .collect()
+}
+
 fn evidence_candidates(prompt: &PreparedQaPrompt) -> Vec<EvidenceCandidate> {
     let text = &prompt.primary().text;
     let mut words = Vec::new();
@@ -382,6 +400,7 @@ pub(crate) fn render_disposition_plan_messages(
     let user = json!({
         "disposition_protocol": QA_DISPOSITION_PROTOCOL,
         "primary_passage": crate::guard_content(&prompt.primary().text),
+        "context_passages": context_passages(prompt),
         "requested_levels": prompt.qa_types,
         "level_requirements": level_requirements,
         "evidence_candidates": evidence_candidates,
@@ -394,7 +413,7 @@ pub(crate) fn render_disposition_plan_messages(
         "{CONTENT_GUARD_INSTRUCTION}{PASSAGE_QUALITY_POLICY} Return one typed disposition plan before any QA is written. Prompt-wide quality reasons override all level dispositions. For a clean passage return [\"clean\",[{{\"level\":\"factual\",\"disposition\":\"generate\",\"relation\":null,\"reason\":null,\"evidence_ids\":[\"e0\"]}},{{\"level\":\"conceptual\",\"disposition\":\"skip\",\"relation\":null,\"reason\":\"conceptual_support_absent\",\"evidence_ids\":[]}}]], with exactly one ordered object per requested level. Generated levels require one to three unique evidence IDs that together contain every premise and answer component the writer will need. Evidence must retain the grammatical subject: when a selected span begins with a pronoun or continuation whose antecedent is outside that span, include an adjacent candidate containing the antecedent or select a different self-contained claim. Never emit a generate disposition with an empty evidence list: copy the supporting eN IDs, or use the level's support-absent skip when no candidate supports it. Conceptual generation additionally requires exactly one relation from mechanism, relationship, causal_relationship, distinction, purpose, framework, transferable_principle. Conceptual support exists when evidence explicitly connects a formula to its inputs or discrete values, a method to both construction and ongoing use, examples to a stated general claim, a modeling assumption to its practical justification, an action to an outcome with purpose or result language, or components to distinct roles or interactions. A denominator or entry count that constrains a formula's possible values is a supported mathematical relationship even in a short passage. Explicit result language supports a relationship even when the outcome is qualified by hope; preserve that qualification rather than skipping the relation. A stated threshold or sufficiently large parameter connected to infeasibility is a supported relationship without requiring an unstated mechanism. A characterization followed by how a subject treats its stated faults is a supported characterization relationship. A structured set of components supports framework when the QA can explain how they organize dependencies, estimates, or decisions. Copying listed criteria and adding that they form a framework or lead to the already stated outcome remains factual recall. A purpose relation requires explicit intent or goal language; a statement that someone urges an action to produce an outcome is explicit purpose and should be retained. Adjacent future actions, hopes, or preferences alone do not establish why an action is taken. An explicit condition, decision, action, and resulting configuration supports mechanism and must not be skipped merely because each step is directly stated. A passage that merely asserts a relation with phrases such as useful, enables, or shows, without explaining how the relation works, does not support mechanism or causal_relationship. When a passage states an overall effect and separately defines a formula without saying which factor causes the effect, conceptual support is limited to the formula or framework—not an invented component-level causal mechanism. If answering would only retrieve a name, label, list, title, number, explanation label, or sentence paraphrase without explaining one of those relations, skip conceptual support. Other generated levels use null relation. A level skip uses only its canonical support-absent reason and no evidence. Emit compact JSON only."
     );
     system.push_str(
-        " The supplied reviewed_level_mandates are authoritative. Copy every mandated decision and conceptual relation exactly; select evidence IDs only for mandated generate levels. Do not re-evaluate passage quality or level support.",
+        " The supplied reviewed_level_mandates are authoritative. Copy every mandated decision and conceptual relation exactly; select evidence IDs only for mandated generate levels. Do not re-evaluate passage quality or level support. context_passages are neighboring passages for orientation only; they are not evidence. Never use them to satisfy a level, select evidence IDs, or support an answer. Only primary_passage and evidence_candidates are admissible evidence.",
     );
     Ok([
         ChatMessage {
@@ -594,12 +613,16 @@ pub(crate) fn render_planned_qa_messages(
     }
     let user = serde_json::to_string(&json!({
         "generation_protocol": QA_GENERATION_PROTOCOL,
+        "context_passages": context_passages(prompt),
         "planned_levels": planned_levels,
     }))
     .map_err(|error| McpToolError::internal(format!("Cannot render planned QA: {error}")))?;
-    let system = format!(
+    let mut system = format!(
         "{CONTENT_GUARD_INSTRUCTION}Write exactly {} ordered QA objects for the supplied planned levels. Evidence and dispositions are already fixed: do not add, remove, reorder, relabel, or skip a level, and do not select new evidence. Return one outer JSON array containing every object; never emit separate arrays or any prose before, between, or after them. Each object has exactly level, question, and answer, for example {{\"level\":\"factual\",\"question\":\"What is stated?\",\"answer\":\"The stated fact.\"}}. The question premise and every answer claim must be entailed by the supplied evidence alone. A factual level asks only what, which, who, when, or how many is directly stated; never turn sequence or timing into causation, reverse a condition, or imply that an action already happened. A statement that it is time to act when X does not mean X occurs when or because the action is taken. Do not ask for a complete list unless the supplied evidence contains the complete list. Preserve negation and modality exactly: hope, may, likely, and possibility are not facts or purposes. Use a why-question only when the evidence explicitly states the cause or purpose. Do not remove not, cannot, or another qualification. Do not replace a source term with a broader consequence such as viability. Preserve the source category name and intentionality; never substitute an accidental, opposite, or merely related label. Do not invent advice, a normative should, a causal mechanism, or which component changed unless the evidence states it. For conceptual QA, the question and answer must explain the named relation rather than retrieve or paraphrase a list, label, title, number, or stated phrase. For an exemplification relationship, synthesize how the supplied examples support the passage's stated general claim; do not ask how one example's label relates to its own stated implication. Return compact JSON only.",
         planned_levels.len(),
+    );
+    system.push_str(
+        " context_passages are orientation only and are never evidence; every question premise and answer claim must be entailed by the supplied evidence alone.",
     );
     Ok(Some([
         ChatMessage {
@@ -1289,6 +1312,58 @@ mod tests {
         );
         assert!(messages[0].content.contains("[\"e0\"]"));
         assert!(!messages[0].content.contains("exact quote"));
+        Ok(())
+    }
+
+    /// expect: neighbor passages are rendered as context while evidence
+    /// candidates and IDs stay primary-only.
+    #[test]
+    fn context_passages_are_rendered_but_never_evidence() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut prompt = prepared();
+        prompt.passages.push(PreparedQaPassage {
+            local_id: "p1".into(),
+            chunk_ref: "chunk-2".into(),
+            source: "source.txt".into(),
+            text: "Neighbor context about the Cinderella curve.".into(),
+        });
+
+        let planning = render_disposition_plan_messages(&prompt, &reviewed_admit(&prompt))?;
+        let planning_user: serde_json::Value = serde_json::from_str(&planning[1].content)?;
+        assert_eq!(planning_user["context_passages"][0]["local_id"], "p1");
+        assert!(
+            planning_user["context_passages"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Cinderella curve"))
+        );
+        assert!(
+            planning_user["evidence_candidates"]
+                .as_array()
+                .expect("evidence candidates")
+                .iter()
+                .all(|candidate| !candidate["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("Cinderella curve"))
+        );
+        assert!(planning[0].content.contains("context_passages"));
+        assert!(planning[0].content.contains("not evidence"));
+
+        let plan = QaDispositionPlan {
+            levels: vec![PlannedQaLevel::Generate {
+                bloom_level: "factual".into(),
+                relation: None,
+                evidence_ids: vec!["e0".into()],
+            }],
+        };
+        let writer = render_planned_qa_messages(&prompt, &plan)?.expect("writer required");
+        let writer_user: serde_json::Value = serde_json::from_str(&writer[1].content)?;
+        assert!(
+            writer_user["context_passages"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Cinderella curve"))
+        );
+        assert!(writer[0].content.contains("context_passages"));
         Ok(())
     }
 

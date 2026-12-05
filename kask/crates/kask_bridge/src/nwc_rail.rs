@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use hkask_ipc_wire::wallet_wire::{WalletNwcOperationWire, WalletNwcResultWire};
 use hkask_wallet_core::{
     CreatedLightningInvoice, LightningError, LightningInvoiceLookup, LightningInvoiceState,
-    LightningPaymentResult, LightningRail, Millisatoshis, Satoshis,
+    LightningPaymentResult, LightningRail, Millisatoshis, Satoshis, ensure_fee_within_cap,
     verify_preimage_matches_payment_hash,
 };
 use nwc::prelude::{
@@ -118,6 +118,7 @@ impl LightningRail for NwcRail {
         &self,
         bolt11: &str,
         expected_payment_hash: &str,
+        max_fee: Millisatoshis,
     ) -> Result<LightningPaymentResult, LightningError> {
         let client = self.connect_client()?;
         let req = PayInvoiceRequest::new(bolt11.trim());
@@ -126,10 +127,16 @@ impl LightningRail for NwcRail {
         match res {
             Ok(Ok(resp)) => {
                 verify_preimage_matches_payment_hash(&resp.preimage, expected_payment_hash)?;
+                let fee_paid_msat = Millisatoshis::new(resp.fees_paid.unwrap_or(0));
+                // NIP-47 has no fee-cap field on pay_invoice, so the approved
+                // cap is enforced here, after settlement. The caller must not
+                // treat this as an ordinary failure: the payment may already
+                // have moved, so it stays reserved/reconciling.
+                ensure_fee_within_cap(fee_paid_msat, max_fee)?;
                 Ok(LightningPaymentResult {
                     preimage: resp.preimage.trim().to_ascii_lowercase(),
                     payment_hash: expected_payment_hash.trim().to_ascii_lowercase(),
-                    fee_paid_msat: Millisatoshis::new(resp.fees_paid.unwrap_or(0)),
+                    fee_paid_msat,
                 })
             }
             Ok(Err(err)) => Err(map_nwc_error(err)),

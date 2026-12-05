@@ -117,7 +117,13 @@ struct StagedJobAsset {
     asset_id: String,
     task_id: String,
     created_at: String,
-    bytes: Vec<u8>,
+    /// SHA-256 of the staged bytes, computed while streaming the processor
+    /// output into place — the file is never held whole in memory.
+    hash: String,
+    /// Size from the staged file's metadata after the streaming copy.
+    size_bytes: u64,
+    /// Raster dimensions probed with a bounded header read (images only).
+    dimensions: (u32, u32),
     ext: String,
     media_type: &'static str,
     gallery_store: Option<Arc<GalleryStore>>,
@@ -172,17 +178,8 @@ impl StagedJobAsset {
 
         let gallery_id =
             owning_gallery_id(gallery_store, &self.final_path, &generated_assets_dir())?;
-        let hash = {
-            use sha2::Digest;
-            let mut hasher = sha2::Sha256::new();
-            hasher.update(&self.bytes);
-            format!("{:x}", hasher.finalize())
-        };
-        let (width, height) = if self.media_type == "image" {
-            infer_image_dimensions(&self.bytes)
-        } else {
-            (0, 0)
-        };
+        let hash = self.hash.clone();
+        let (width, height) = self.dimensions;
         let params_json = serde_json::to_string(effective_params).map_err(|error| {
             MediaError::AssetPersistence(format!("serialize {op} effective parameters: {error}"))
         })?;
@@ -206,7 +203,7 @@ impl StagedJobAsset {
                 width,
                 height,
                 format: self.ext.clone(),
-                size_bytes: self.bytes.len() as u64,
+                size_bytes: self.size_bytes,
                 media_type: self.media_type.to_string(),
             },
             op: op.to_string(),
@@ -421,45 +418,110 @@ impl LocalMediaFormat {
     }
 }
 
-/// Stage `bytes` into `asset_dir` under a fresh uuid with the rollback-armed
-/// staged path — the staging block shared by local processor outputs
-/// (`stage_local_media_publication`). The caller owns the returned cleanup and
+/// A `Write` sink that hashes exactly the bytes accepted by the inner
+/// writer, so a streaming copy produces the digest without a second pass.
+struct HashingWriter<W: std::io::Write> {
+    inner: W,
+    hasher: sha2::Sha256,
+}
+
+impl<W: std::io::Write> std::io::Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest;
+        let written = self.inner.write(buf)?;
+        self.hasher.update(&buf[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Stream `source_path` into `staged_path`, returning the SHA-256 of the
+/// copied bytes and the staged file's size from metadata. The processor
+/// output is never read into a file-sized buffer.
+fn stream_source_into_staged(
+    source_path: &std::path::Path,
+    staged_path: &std::path::Path,
+) -> std::io::Result<(String, u64)> {
+    use sha2::Digest;
+    use std::io::{BufReader, BufWriter, Write};
+
+    #[cfg(test)]
+    if staged_path
+        .parent()
+        .and_then(std::path::Path::file_name)
+        .is_some_and(|name| name == std::ffi::OsStr::new(PARTIAL_WRITE_FAILURE_DIR))
+    {
+        let mut source = std::fs::File::open(source_path)?;
+        let mut first = [0_u8; 1];
+        let read = std::io::Read::read(&mut source, &mut first)?;
+        std::fs::write(staged_path, &first[..read])?;
+        return Err(std::io::Error::other(
+            "injected partial staged write failure",
+        ));
+    }
+
+    let source = std::fs::File::open(source_path)?;
+    let mut reader = BufReader::new(source);
+    let staged = std::fs::File::create(staged_path)?;
+    let mut writer = HashingWriter {
+        inner: BufWriter::new(staged),
+        hasher: sha2::Sha256::new(),
+    };
+    std::io::copy(&mut reader, &mut writer)?;
+    writer.inner.flush()?;
+    let hash = format!("{:x}", writer.hasher.finalize());
+    let size_bytes = std::fs::metadata(staged_path)?.len();
+    Ok((hash, size_bytes))
+}
+
+struct StagedSourceAsset {
+    staged_path: std::path::PathBuf,
+    final_path: std::path::PathBuf,
+    cleanup: StagedPathCleanup,
+    hash: String,
+    size_bytes: u64,
+}
+
+/// Stream a processor output into `asset_dir` under a fresh uuid with the
+/// rollback-armed staged path. The caller owns the returned cleanup and
 /// disarms it once the built asset owns the staged path.
-fn stage_staged_asset(
+fn stage_source_asset(
     asset_dir: &std::path::Path,
     ext: &str,
-    bytes: &[u8],
-) -> Result<(std::path::PathBuf, std::path::PathBuf, StagedPathCleanup), MediaError> {
+    source_path: &std::path::Path,
+) -> Result<StagedSourceAsset, MediaError> {
     let id = uuid::Uuid::new_v4();
     let final_path = asset_dir.join(format!("{id}.{ext}"));
     let staged_path = asset_dir.join(format!(".{id}.{ext}.staged"));
-    let staged_path_cleanup = StagedPathCleanup::armed(staged_path.clone());
-    write_staged_asset(&staged_path, bytes).map_err(|error| {
-        MediaError::AssetPersistence(format!("stage {}: {error}", staged_path.display()))
-    })?;
-    Ok((staged_path, final_path, staged_path_cleanup))
+    let cleanup = StagedPathCleanup::armed(staged_path.clone());
+    let (hash, size_bytes) =
+        stream_source_into_staged(source_path, &staged_path).map_err(|error| {
+            MediaError::AssetPersistence(format!("stage {}: {error}", staged_path.display()))
+        })?;
+    Ok(StagedSourceAsset {
+        staged_path,
+        final_path,
+        cleanup,
+        hash,
+        size_bytes,
+    })
 }
 
 /// Move a completed local processor output under the rollback-armed
-/// publication owner. The processor's
-/// temporary file is consumed before this returns; no temp-runner lifetime is
-/// allowed to own the user-facing output.
+/// publication owner. The processor's temporary file is consumed before this
+/// returns; no temp-runner lifetime is allowed to own the user-facing output.
 pub(crate) fn stage_local_media_publication(
     source_path: &std::path::Path,
     format: LocalMediaFormat,
 ) -> Result<StagedJobPublication, MediaError> {
     let mut source_cleanup = StagedPathCleanup::armed(source_path.to_path_buf());
-    let bytes = std::fs::read(source_path).map_err(|error| {
-        MediaError::AssetPersistence(format!(
-            "read processor output {}: {error}",
-            source_path.display()
-        ))
-    })?;
     let ext = format.extension().to_string();
 
     let asset_dir = generated_assets_dir();
-    let (staged_path, final_path, mut staged_path_cleanup) =
-        stage_staged_asset(&asset_dir, &ext, &bytes)?;
+    let staged = stage_source_asset(&asset_dir, &ext, source_path)?;
     std::fs::remove_file(source_path).map_err(|error| {
         MediaError::AssetPersistence(format!(
             "consume processor output {}: {error}",
@@ -468,20 +530,34 @@ pub(crate) fn stage_local_media_publication(
     })?;
     source_cleanup.disarm();
 
+    let dimensions = if format.media_type() == "image" {
+        infer_image_dimensions_from_path(&staged.staged_path)
+    } else {
+        (0, 0)
+    };
+    let StagedSourceAsset {
+        staged_path,
+        final_path,
+        mut cleanup,
+        hash,
+        size_bytes,
+    } = staged;
     let asset = StagedJobAsset {
         staged_path,
         final_path,
         asset_id: uuid::Uuid::new_v4().to_string(),
         task_id: uuid::Uuid::new_v4().to_string(),
         created_at: hkask_types::time::now_rfc3339(),
-        bytes,
+        hash,
+        size_bytes,
+        dimensions,
         ext,
         media_type: format.media_type(),
         gallery_store: None,
         gallery_image_id: None,
         committed: false,
     };
-    staged_path_cleanup.disarm();
+    cleanup.disarm();
     Ok(StagedJobPublication {
         assets: vec![asset],
     })
@@ -660,22 +736,6 @@ fn publish_local_media_inner<T: serde::Serialize + ?Sized>(
 #[cfg(test)]
 const PARTIAL_WRITE_FAILURE_DIR: &str = "inject-partial-staged-write-failure";
 
-fn write_staged_asset(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    #[cfg(test)]
-    if path
-        .parent()
-        .and_then(std::path::Path::file_name)
-        .is_some_and(|name| name == std::ffi::OsStr::new(PARTIAL_WRITE_FAILURE_DIR))
-    {
-        std::fs::write(path, &bytes[..bytes.len().min(1)])?;
-        return Err(std::io::Error::other(
-            "injected partial staged write failure",
-        ));
-    }
-
-    std::fs::write(path, bytes)
-}
-
 /// Maximum size for a downloaded source asset (128 MiB — matches the
 /// server's upload ceiling; bounds staging against runaway or malicious URLs).
 const MAX_DOWNLOAD_ASSET_BYTES: usize = 128 * 1024 * 1024;
@@ -794,6 +854,29 @@ pub(crate) fn infer_image_dimensions(bytes: &[u8]) -> (u32, u32) {
     }
 }
 
+/// Upper bound for the header read used to probe image dimensions. The
+/// formats the gallery accepts carry their dimensions in the first few
+/// KiB; 1 MiB is generous while keeping a large image from being read
+/// whole just to learn its size.
+const IMAGE_DIMENSION_PROBE_BYTES: u64 = 1024 * 1024;
+
+/// Probe raster dimensions from a file with a bounded read.
+fn infer_image_dimensions_from_path(path: &std::path::Path) -> (u32, u32) {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return (0, 0);
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(IMAGE_DIMENSION_PROBE_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return (0, 0);
+    }
+    infer_image_dimensions(&bytes)
+}
+
 /// Render an ordered time plan `(start_sec, end_sec)` from `media_path` into a
 /// single temporary media file (WAV for audio-only sources, MP4 otherwise),
 /// tracking every intermediate clip for cleanup.
@@ -852,9 +935,39 @@ pub(crate) async fn render_time_plan(
 #[cfg(test)]
 mod tests {
     use super::{
-        PARTIAL_WRITE_FAILURE_DIR, download_asset_with_limit, stage_staged_asset,
-        validate_download_url,
+        LocalMediaFormat, PARTIAL_WRITE_FAILURE_DIR, download_asset_with_limit,
+        stage_local_media_publication, stage_source_asset, validate_download_url,
     };
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    /// Counts allocations on the test thread only, so the large-file
+    /// staging pin can prove no file-sized buffer is created without
+    /// being perturbed by parallel tests.
+    struct CountingAllocator;
+
+    thread_local! {
+        static COUNT_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
+        static MAX_ALLOCATION: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            COUNT_ALLOCATIONS.with(|enabled| {
+                if enabled.get() {
+                    MAX_ALLOCATION.with(|max| max.set(max.get().max(layout.size())));
+                }
+            });
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     #[tokio::test]
     async fn download_asset_enforces_url_validation_redirect_refusal_and_size_cap() {
@@ -935,7 +1048,11 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("create temporary assets directory");
         let asset_dir = temp_dir.path().join(PARTIAL_WRITE_FAILURE_DIR);
         std::fs::create_dir(&asset_dir).expect("create injected-failure assets directory");
-        let error = match stage_staged_asset(&asset_dir, "jpg", b"partial processor output") {
+        let source_dir = temp_dir.path().join("source");
+        std::fs::create_dir(&source_dir).expect("create source directory");
+        let source = source_dir.join("input.jpg");
+        std::fs::write(&source, b"partial processor output").expect("write source");
+        let error = match stage_source_asset(&asset_dir, "jpg", &source) {
             Ok(_) => panic!("partial staged write unexpectedly succeeded"),
             Err(error) => error,
         };
@@ -954,6 +1071,74 @@ mod tests {
             0,
             "partial write left a staged or final asset behind"
         );
+    }
+
+    /// expect: A processor output far larger than any staging buffer is
+    /// published without a file-sized allocation.
+    /// pre: a 64 MiB sparse processor output.
+    /// post: the staged size comes from metadata, the digest matches a
+    /// streaming read, and the largest allocation on this thread stays
+    /// far below the file size.
+    #[tokio::test]
+    async fn large_processor_output_is_streamed_not_buffered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sha2::Digest;
+        use std::io::Read;
+
+        let _env_lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
+        struct EnvGuard(Option<std::ffi::OsString>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(value) => unsafe { std::env::set_var("HKASK_ARTIFACTS_DIR", value) },
+                    None => unsafe { std::env::remove_var("HKASK_ARTIFACTS_DIR") },
+                }
+            }
+        }
+        let _env = EnvGuard(std::env::var_os("HKASK_ARTIFACTS_DIR"));
+        let artifacts = tempfile::tempdir()?;
+        unsafe { std::env::set_var("HKASK_ARTIFACTS_DIR", artifacts.path()) };
+
+        let source_dir = tempfile::tempdir()?;
+        let source = source_dir.path().join("large.mp4");
+        let file = std::fs::File::create(&source)?;
+        let size_bytes = 64 * 1024 * 1024;
+        file.set_len(size_bytes)?;
+        drop(file);
+
+        COUNT_ALLOCATIONS.with(|enabled| enabled.set(true));
+        MAX_ALLOCATION.with(|max| max.set(0));
+        let mut publication = stage_local_media_publication(&source, LocalMediaFormat::Mp4)?;
+        COUNT_ALLOCATIONS.with(|enabled| enabled.set(false));
+        let max_allocation = MAX_ALLOCATION.with(|max| max.get());
+
+        assert!(
+            max_allocation < 4 * 1024 * 1024,
+            "staging a {size_bytes}-byte output allocated {max_allocation} bytes at once"
+        );
+        let asset = publication
+            .assets
+            .first()
+            .ok_or("staged publication has no asset")?;
+        assert_eq!(asset.size_bytes, size_bytes);
+        assert!(
+            !source.exists(),
+            "the processor output is consumed by staging"
+        );
+
+        let mut hasher = sha2::Sha256::new();
+        let mut staged = std::fs::File::open(&asset.staged_path)?;
+        let mut buffer = [0_u8; 65536];
+        loop {
+            let read = staged.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        assert_eq!(asset.hash, format!("{:x}", hasher.finalize()));
+        publication.rollback()?;
+        Ok(())
     }
 }
 

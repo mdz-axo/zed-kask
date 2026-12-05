@@ -14,7 +14,7 @@ impl NostrViewer {
         names: &BTreeMap<String, AuthorProfile>,
         offset: UtcOffset,
         now: OffsetDateTime,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = row.event.id.clone();
         let selected = self.selected.as_ref() == Some(&id);
@@ -472,13 +472,17 @@ impl NostrViewer {
         id: &str,
         preview: Option<Arc<RenderImage>>,
         meta: MediaAttachment,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let url = meta.url;
         let host = host_of(&url).to_owned();
         let id = id.to_string();
         if meta.kind == MediaAttachmentKind::Video {
             if let Some(widget) = self.video_widgets.get(&id) {
+                // The widget is embedded in this render: arm its visibility
+                // heartbeat so the watchdog suspends it once it leaves the
+                // screen (F023).
+                widget.update(cx, |widget, cx| widget.mark_visible(cx));
                 return div()
                     .id(SharedString::from(format!("nostr-video-{ix}")))
                     .debug_selector(move || format!("nostr-video-{ix}"))

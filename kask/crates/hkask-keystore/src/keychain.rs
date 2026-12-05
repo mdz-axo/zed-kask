@@ -48,6 +48,14 @@ std::thread_local! {
         std::sync::Arc::new(async_std::sync::RwLock::new(None));
     static TEST_ENVIRONMENT: std::cell::RefCell<std::collections::HashMap<String, String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    /// Test-only: set on the calling thread to make the keychain worker's
+    /// label reads fail, exercising the propagation path that must never
+    /// read as "entry absent".
+    static TEST_LABEL_READ_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Worker-thread copy of [`TEST_LABEL_READ_FAILURE`], captured by the
+    /// test `open_keyring` future before the read moves to its I/O thread.
+    static TEST_WORKER_LABEL_READ_FAILURE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -55,7 +63,9 @@ fn open_keyring() -> impl std::future::Future<Output = Result<oo7::Keyring, Keyc
     // Capture the test thread's backend before block_on moves to its I/O thread.
     // The temporary oo7 backend has no path and never consults Secret Service.
     let backend = TEST_KEYRING.with(Clone::clone);
+    let fail_label_reads = TEST_LABEL_READ_FAILURE.with(std::cell::Cell::get);
     async move {
+        TEST_WORKER_LABEL_READ_FAILURE.with(|flag| flag.set(fail_label_reads));
         let mut keyring = backend.write().await;
         if keyring.is_none() {
             let temporary = oo7::file::UnlockedKeyring::temporary(
@@ -365,6 +375,39 @@ impl Keychain {
         }
     }
 
+    /// Read an item's label, with the test-only failure injection applied.
+    async fn read_item_label(item: &oo7::Item) -> Result<String, oo7::Error> {
+        #[cfg(test)]
+        if TEST_WORKER_LABEL_READ_FAILURE.with(std::cell::Cell::get) {
+            return Err(oo7::file::Error::Locked.into());
+        }
+        item.label().await
+    }
+
+    /// Find the item carrying [`KEYRING_LABEL`], reading labels in order.
+    ///
+    /// A label-read failure is propagated, never treated as a non-match: an
+    /// entry whose label cannot be read may be the very entry the caller is
+    /// looking for, and skipping it would make an existing secret look absent
+    /// (the DB-passphrase provisioning path would then generate and store a
+    /// replacement over it). `Ok(None)` is returned only after every label was
+    /// read successfully and none matched.
+    async fn find_labeled_item<T, F>(items: Vec<T>, label_of: F) -> Result<Option<T>, KeychainError>
+    where
+        F: for<'a> Fn(
+            &'a T,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<String, oo7::Error>> + Send + 'a>,
+        >,
+    {
+        for item in items {
+            if label_of(&item).await? == KEYRING_LABEL {
+                return Ok(Some(item));
+            }
+        }
+        Ok(None)
+    }
+
     /// Unlock the keyring and return the entry labeled [`KEYRING_LABEL`] at
     /// `url`, if any — the shared search of the keychain read and delete
     /// operations.
@@ -375,12 +418,7 @@ impl Keychain {
         let keyring = keyring.await?;
         keyring.unlock().await?;
         let items = keyring.search_items(&[("url", url)]).await?;
-        for item in items {
-            if item.label().await.is_ok_and(|label| label == KEYRING_LABEL) {
-                return Ok(Some(item));
-            }
-        }
-        Ok(None)
+        Self::find_labeled_item(items, |item| Box::pin(Self::read_item_label(item))).await
     }
 
     /// Read the labeled entry's secret at `url` — the one implementation of
@@ -829,5 +867,66 @@ mod integration_tests {
             "retrieve_by_key for a missing key must return NotFound, got: {:?}",
             result
         );
+    }
+
+    /// `Ok(None)` means "every label was read and none matched" — a label
+    /// read failure must propagate instead of reading as absence.
+    #[test]
+    fn find_labeled_item_propagates_label_errors_and_requires_all_labels_for_none() {
+        let none = async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |_| {
+            Box::pin(async { Ok("some-other-label".to_string()) })
+        }))
+        .expect("all labels readable");
+        assert!(none.is_none());
+
+        let failed =
+            async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
+                Box::pin(async move {
+                    if *item == 1 {
+                        Ok("some-other-label".to_string())
+                    } else {
+                        Err(oo7::Error::File(oo7::file::Error::Locked))
+                    }
+                })
+            }));
+        assert!(
+            matches!(failed, Err(KeychainError::Platform(_))),
+            "a label-read failure must propagate, not read as absence"
+        );
+
+        let found = async_std::task::block_on(Keychain::find_labeled_item(vec![1_u8, 2], |item| {
+            Box::pin(async move {
+                Ok(if *item == 2 {
+                    KEYRING_LABEL.to_string()
+                } else {
+                    "other".to_string()
+                })
+            })
+        }))
+        .expect("labels readable");
+        assert_eq!(found, Some(2));
+    }
+
+    /// Regression: a transient label-read failure must not make the stored
+    /// DB passphrase look absent — `provision_db_passphrase_string` may only
+    /// generate a replacement on `NotFound`, so the error must propagate and
+    /// the stored passphrase must survive untouched.
+    #[test]
+    fn label_read_failure_does_not_replace_stored_passphrase() -> Result<(), KeychainError> {
+        Keychain.store_by_key(KEY_DB_PASSPHRASE, TEST_VALUE.as_bytes())?;
+        TEST_LABEL_READ_FAILURE.with(|flag| flag.set(true));
+        let provisioned = provision_db_passphrase_string();
+        TEST_LABEL_READ_FAILURE.with(|flag| flag.set(false));
+
+        assert!(
+            matches!(provisioned, Err(KeychainError::Platform(_))),
+            "a label-read failure must propagate out of provisioning"
+        );
+        assert_eq!(
+            Keychain.retrieve_by_key(KEY_DB_PASSPHRASE)?.as_slice(),
+            TEST_VALUE.as_bytes(),
+            "the stored passphrase must be untouched after a label-read failure"
+        );
+        Ok(())
     }
 }

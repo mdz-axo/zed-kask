@@ -2527,11 +2527,11 @@ async fn resolve_contradiction_finds_target_by_id() {
 }
 
 /// `curator_memory_backfill_embeddings` must embed knowledge-layer h_mems
-/// whose entities have no embedding, while excluding turn storage
-/// (`curator:thread:`) and distillation watermarks. Also pins dry-run (embeds nothing) and idempotence (a second
-/// run finds no candidates).
+/// and thread turns whose exact passage has no embedding, while excluding
+/// distillation watermarks. Also pins dry-run (embeds nothing) and
+/// idempotence (a second run finds no candidates).
 #[tokio::test]
-async fn backfill_embeddings_covers_knowledge_layer_and_excludes_turns() {
+async fn backfill_embeddings_covers_knowledge_layer_and_turns() {
     let (server, memory) = make_server_with_embeddings();
 
     let ruling = hkask_storage::HMem::new(
@@ -2590,8 +2590,8 @@ async fn backfill_embeddings_covers_knowledge_layer_and_excludes_turns() {
     assert_eq!(dry["dry_run"].as_bool(), Some(true));
     assert_eq!(
         dry["candidate_count"].as_u64(),
-        Some(2),
-        "both knowledge-layer entities are candidates — got: {dry}",
+        Some(3),
+        "both knowledge-layer entities and the thread turn are candidates — got: {dry}",
     );
     assert_eq!(
         memory.embedding_count().expect("count"),
@@ -2599,7 +2599,8 @@ async fn backfill_embeddings_covers_knowledge_layer_and_excludes_turns() {
         "dry run must not embed anything",
     );
 
-    // Real run: both knowledge rows gain canonical embeddings; turns and watermark untouched.
+    // Real run: both knowledge rows and the thread turn gain canonical
+    // embeddings; the watermark stays excluded.
     let run = invoke_tool!(
         server,
         curator_memory_backfill_embeddings,
@@ -2610,14 +2611,23 @@ async fn backfill_embeddings_covers_knowledge_layer_and_excludes_turns() {
     );
     assert_eq!(
         run["backfilled"].as_u64(),
-        Some(2),
-        "two entities backfilled — got: {run}",
+        Some(3),
+        "two knowledge entities and the thread turn are backfilled — got: {run}",
     );
     assert_eq!(run["failed"].as_u64(), Some(0));
     assert_eq!(
         memory.embedding_count().expect("count"),
-        3,
-        "the two knowledge embeddings landed; no turn/watermark embeddings added",
+        4,
+        "the two knowledge embeddings and the thread-turn embedding landed; \
+         no watermark embedding added",
+    );
+    assert!(
+        memory
+            .all_embeddings_with_text()
+            .expect("embedding inventory")
+            .iter()
+            .all(|(entity, _vector, _passage, _model)| entity != "curator:distilled:backfill-test"),
+        "distillation watermarks stay excluded from missing-mode backfill"
     );
     let mutable_passage = memory
         .all_embeddings_with_text()
@@ -5468,6 +5478,150 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
         }
     );
     assert_eq!(pub_recall["count"], 0, "{pub_recall}");
+}
+
+/// F073: a private call resolving a public incident must consume the public
+/// row. Before, the split-store branch wrote the private revision and left
+/// the public incident open, so the same logical incident existed twice and
+/// the public queue still listed it.
+#[tokio::test]
+async fn split_store_private_resolution_consumes_the_public_incident() {
+    ensure_embedding_model_env();
+    let recording = Arc::new(RecordingEmbedPort::default());
+
+    let pub_driver = SqliteDriver::in_memory_driver();
+    let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
+        HMemStore::from_driver(Arc::clone(&pub_driver)).expect("pub hmem"),
+        EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
+    ));
+    let pub_reg =
+        Arc::new(RegulationArchive::from_driver(Arc::clone(&pub_driver)).expect("pub reg"));
+
+    let priv_driver = SqliteDriver::in_memory_driver();
+    let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
+        HMemStore::from_driver(Arc::clone(&priv_driver)).expect("priv hmem"),
+        EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
+    ));
+    let priv_reg =
+        Arc::new(RegulationArchive::from_driver(Arc::clone(&priv_driver)).expect("priv reg"));
+
+    let db = Arc::new(CuratorDb::from_split_stores(
+        CuratorStores {
+            regulation_store: Some(pub_reg),
+            memory: Some(Arc::clone(&pub_memory)),
+        },
+        CuratorStores {
+            regulation_store: Some(priv_reg),
+            memory: Some(Arc::clone(&priv_memory)),
+        },
+    ));
+    let server = CuratorServer::new(WebID::new(), db, recording.clone());
+
+    let incident = hkask_storage::HMem::new(
+        "skill_use_issue:split-skill",
+        "report",
+        serde_json::json!({
+            "error": "public incident",
+            "failure_origin": "agent_execution"
+        }),
+        WebID::new(),
+    );
+    let incident_id = incident.id.to_string();
+    pub_memory.store(incident).expect("seed public incident");
+    pub_memory
+        .store_embedding(
+            "skill_use_issue:split-skill",
+            &unit_vector(),
+            "test-model",
+            None,
+        )
+        .expect("seed public incident embedding");
+
+    let resolved = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_resolve_skill_use_issue(Parameters(ResolveSkillUseIssueRequest {
+            h_mem_id: incident_id.clone(),
+            outcome: IssueResolutionOutcome::Fixed,
+            resolved_by: "commit cafe".to_string(),
+            note: None,
+        })),
+    )
+    .await
+    .expect("private resolution ok");
+    let resolved = parse_envelope(&resolved);
+    assert_eq!(resolved["resolved"], serde_json::json!(true), "{resolved}");
+
+    assert!(
+        pub_memory
+            .h_mems_by_entity("skill_use_issue:split-skill")
+            .expect("pub query")
+            .is_empty(),
+        "the public source row must be consumed, not left open"
+    );
+    let priv_rows = priv_memory
+        .h_mems_by_entity("skill_use_issue:split-skill")
+        .expect("priv query");
+    assert_eq!(
+        priv_rows.len(),
+        1,
+        "one logical incident remains: {priv_rows:?}"
+    );
+    assert!(
+        priv_rows[0].value.get("resolution").is_some(),
+        "the private revision carries the resolution: {priv_rows:?}"
+    );
+
+    let open_public = invoke_tool!(
+        server,
+        curator_list_skill_use_issues,
+        ListSkillUseIssuesRequest {
+            skill: Some("split-skill".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Open),
+        }
+    );
+    assert_eq!(
+        open_public["total"],
+        serde_json::json!(0),
+        "the public open queue must not list the consumed incident: {open_public}"
+    );
+
+    let open_private = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_list_skill_use_issues(Parameters(ListSkillUseIssuesRequest {
+            skill: Some("split-skill".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Open),
+        })),
+    )
+    .await
+    .expect("private open list");
+    assert_eq!(
+        parse_envelope(&open_private)["total"],
+        serde_json::json!(0),
+        "the private store holds the resolved revision, not an open row"
+    );
+    let resolved_private = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_list_skill_use_issues(Parameters(ListSkillUseIssuesRequest {
+            skill: Some("split-skill".to_string()),
+            failure_origin: None,
+            since: None,
+            limit: None,
+            status: Some(IssueListStatus::Resolved),
+        })),
+    )
+    .await
+    .expect("private resolved list");
+    assert_eq!(
+        parse_envelope(&resolved_private)["total"],
+        serde_json::json!(1),
+        "the private store lists exactly one resolved incident"
+    );
 }
 
 /// S044-F02: `memory_insert` from a `PublicProvider` call context must isolate

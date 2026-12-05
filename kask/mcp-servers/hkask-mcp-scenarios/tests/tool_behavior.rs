@@ -481,6 +481,7 @@ async fn scenario_quantify_resolves_single_independent_event() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }
     );
 
@@ -527,6 +528,7 @@ async fn scenario_read_models_tier_dependent_events_by_marginal() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![parent, child],
+            project_id: None,
         }
     );
     // Marginal = 0.9*0.9 + 0.1*0.1 = 0.82 → proximate, while the 0.1
@@ -696,6 +698,7 @@ async fn scenario_quantify_called_cold_emits_no_sequence_note() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }
     );
     assert!(
@@ -716,6 +719,7 @@ async fn scenario_quantify_emits_certainty_distance_not_variance_contribution() 
         scenario_quantify,
         QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }
     );
     let node = &parsed["nodes"][0];
@@ -741,7 +745,10 @@ async fn scenario_quantify_emits_certainty_distance_not_variance_contribution() 
 async fn scenario_quantify_rejects_empty_events_as_invalid_argument() {
     let server = make_server();
     let error = server
-        .scenario_quantify(Parameters(QuantifyRequest { events: vec![] }))
+        .scenario_quantify(Parameters(QuantifyRequest {
+            events: vec![],
+            project_id: None,
+        }))
         .await
         .expect_err("empty events must be rejected");
     assert!(
@@ -765,6 +772,7 @@ async fn scenario_quantify_rejects_out_of_range_probability_as_invalid_argument(
     let error = server
         .scenario_quantify(Parameters(QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }))
         .await
         .expect_err("an out-of-range probability must be rejected");
@@ -977,6 +985,7 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
                 events: vec![root.clone(), child.clone()],
                 evidence,
                 persist: None,
+                project_id: None,
             }
         );
         let a = parsed["nodes"]
@@ -995,6 +1004,43 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
     }
 }
 
+/// F092: recompute updates node marginals; the persisted joint is derived
+/// state and must be recomputed from those updated nodes, not left stale.
+#[tokio::test]
+async fn scenario_recompute_posteriors_recomputes_the_persisted_joint() {
+    let server = make_server();
+    let event = independent_event("evt-a", "root event", 0.5);
+    let parsed = invoke_tool!(
+        server,
+        scenario_recompute_posteriors,
+        PosteriorsRequest {
+            events: vec![event],
+            evidence: vec![PosteriorEvidenceEntry {
+                event_id: "evt-a".to_owned(),
+                occurred: Some(true),
+                observed_probability: None,
+                likelihood_ratio: None,
+            }],
+            persist: Some(true),
+            project_id: None,
+        }
+    );
+    assert_eq!(parsed["nodes"][0]["posterior_probability"], 1.0);
+
+    let project = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "ACME".into(),
+        }
+    );
+    assert_eq!(project["last_tree"]["joint_probability"], 1.0, "{project}");
+    assert_eq!(
+        project["last_tree"]["nodes"][0]["marginal_probability"], 1.0,
+        "{project}"
+    );
+}
+
 #[tokio::test]
 async fn scenario_recompute_posteriors_surfaces_impossible_evidence() {
     let server = make_server();
@@ -1008,6 +1054,7 @@ async fn scenario_recompute_posteriors_surfaces_impossible_evidence() {
                 likelihood_ratio: None,
             }],
             persist: None,
+            project_id: None,
         }))
         .await
         .expect_err("zero-support observations cannot become probabilities");
@@ -1048,6 +1095,7 @@ async fn scenario_recompute_posteriors_updates_ancestors_on_leaf_evidence() {
                 likelihood_ratio: None,
             }],
             persist: None,
+            project_id: None,
         }
     );
     assert_eq!(
@@ -1111,6 +1159,7 @@ async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
                 likelihood_ratio: None,
             }],
             persist: None,
+            project_id: None,
         }
     );
     assert_eq!(
@@ -1271,6 +1320,7 @@ async fn scenario_assess_derives_counts_and_preparation_from_the_project() {
     server
         .scenario_quantify(Parameters(QuantifyRequest {
             events: vec![root, dependent],
+            project_id: None,
         }))
         .await
         .expect("quantify ok");
@@ -1311,7 +1361,10 @@ async fn quantified_tree_survives_a_server_restart() {
     {
         let server = project_backed_server(&projects_path);
         server
-            .scenario_quantify(Parameters(QuantifyRequest { events }))
+            .scenario_quantify(Parameters(QuantifyRequest {
+                events,
+                project_id: None,
+            }))
             .await
             .expect("quantify ok");
     }
@@ -1621,7 +1674,11 @@ async fn exact_cutoff_admits_short_horizon_but_not_hindsight_or_early_resolution
     {
         let mut store = server.forecast_store.lock().expect("store");
         let mut record = store.get(REGRESSION_KEY).expect("record").clone();
-        record.declaration.declared_at = at_cutoff().to_rfc3339();
+        record
+            .declaration
+            .as_mut()
+            .expect("declaration")
+            .declared_at = at_cutoff().to_rfc3339();
         store
             .insert(REGRESSION_KEY.into(), record)
             .expect("history fixture");
@@ -2247,6 +2304,7 @@ async fn scenario_quantify_resolves_a_single_independent_event() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }
     );
     assert_eq!(parsed["subject"], "ACME");
@@ -2263,6 +2321,7 @@ async fn scenario_quantify_rejects_out_of_range_probability() {
     let output = server
         .scenario_quantify(Parameters(QuantifyRequest {
             events: vec![event],
+            project_id: None,
         }))
         .await;
     assert!(
@@ -2285,6 +2344,7 @@ async fn scenario_propagate_recomputes_descendants_after_a_prior_update() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![parent.clone(), child.clone()],
+            project_id: None,
         }
     );
     assert_eq!(before["nodes"][1]["marginal_probability"], 0.5);
@@ -2296,6 +2356,7 @@ async fn scenario_propagate_recomputes_descendants_after_a_prior_update() {
             events: vec![parent, child],
             event_id: "parent".into(),
             new_prior: 1.0,
+            project_id: None,
         }
     );
     // P(child) = P(child | parent) = 0.9 once the parent is certain.
@@ -2318,6 +2379,7 @@ async fn scenario_recompute_posteriors_clamps_on_observed_outcome() {
                 likelihood_ratio: None,
             }],
             persist: None,
+            project_id: None,
         }
     );
     assert_eq!(parsed["nodes"][0]["prior_marginal"], 0.5);
@@ -2338,6 +2400,7 @@ async fn scenario_recompute_posteriors_rejects_malformed_evidence() {
                 likelihood_ratio: None,
             }],
             persist: None,
+            project_id: None,
         }))
         .await;
     assert!(
@@ -2621,6 +2684,7 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
         scenario_quantify,
         QuantifyRequest {
             events: vec![e1.clone(), e2.clone()],
+            project_id: None,
         }
     );
 
@@ -2661,6 +2725,7 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
                 likelihood_ratio: None,
             }],
             persist: Some(true),
+            project_id: None,
         }
     );
     assert_eq!(recomputed["persisted"], true);

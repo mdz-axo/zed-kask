@@ -45,11 +45,12 @@ mod timeline_view;
 
 use forms::{ActiveScenarioForm, render_active_form, single_line_editor};
 use model::{
-    DependencyView, DriftKind, EventNodeView, IndicatorView, LinkedKanbanTask,
-    LinkedTaskListResponse, ProjectDetail, ProjectListResponse, ProjectSummary, SCENARIOS_SERVER,
-    ScenarioViewKind, dependent_children_of, detect_linked_board_drift, event_tree_to_graph_body,
+    DependencyView, DriftKind, EditEventOriginals, EventNodeView, IndicatorView,
+    LINKED_EVENT_MARKER, LinkedKanbanTask, LinkedTaskListResponse, ProjectDetail,
+    ProjectListResponse, ProjectSummary, SCENARIOS_SERVER, ScenarioViewKind, dependent_children_of,
+    detect_linked_board_drift, event_tree_to_graph_body, format_probability_input,
     parse_probability_input, reconcile_selected_project, remove_event_and_clean_dependents,
-    tree_fingerprint,
+    resolve_edited_depends_on, resolve_edited_probability, tree_fingerprint,
 };
 use project_picker::{PickerProject, ProjectPickerDelegate};
 
@@ -67,6 +68,29 @@ const KANBAN_TASK_LIST_TOOL: &str = "kanban_task_list";
 const KANBAN_TASK_CREATE_TOOL: &str = "kanban_task_create";
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Whether an async project-detail response still belongs to the current
+/// selection. Both the requested project id and the selection generation
+/// must match.
+fn project_response_is_current(
+    requested_project_id: &str,
+    requested_generation: u64,
+    selected_project_id: Option<&str>,
+    current_generation: u64,
+) -> bool {
+    selected_project_id == Some(requested_project_id) && requested_generation == current_generation
+}
+
+/// Whether an async linked-board task response still belongs to the current
+/// project selection and linked board.
+fn linked_board_response_is_current(
+    requested_board_id: &str,
+    requested_generation: u64,
+    current_generation: u64,
+    current_linked_board: Option<&str>,
+) -> bool {
+    requested_generation == current_generation && current_linked_board == Some(requested_board_id)
+}
 
 actions!(
     scenarios_panel,
@@ -185,6 +209,10 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
 pub struct ScenariosPanel {
     projects: Vec<ProjectSummary>,
     selected_project_id: Option<String>,
+    /// Monotonic selection generation. Bumped whenever the selected project
+    /// changes so async detail/linked-board responses captured under an older
+    /// selection are dropped instead of overwriting the current project.
+    selection_generation: hkask_panel_ui::RequestGeneration,
     detail: Option<ProjectDetail>,
     linked_tasks: Vec<LinkedKanbanTask>,
     drifts: Vec<DriftKind>,
@@ -238,6 +266,7 @@ impl ScenariosPanel {
             let mut panel = Self {
                 projects: Vec::new(),
                 selected_project_id: None,
+                selection_generation: hkask_panel_ui::RequestGeneration::new(),
                 detail: None,
                 linked_tasks: Vec::new(),
                 drifts: Vec::new(),
@@ -284,6 +313,7 @@ impl ScenariosPanel {
             return;
         }
         self.selected_project_id = Some(project_id);
+        self.selection_generation.bump();
         self.detail = None;
         self.linked_tasks.clear();
         self.drifts.clear();
@@ -337,6 +367,7 @@ impl ScenariosPanel {
                             );
                             if reconciled != panel.selected_project_id {
                                 panel.selected_project_id = reconciled;
+                                panel.selection_generation.bump();
                                 panel.detail = None;
                                 panel.graph_widget = None;
                                 panel.last_tree_fingerprint = None;
@@ -379,6 +410,7 @@ impl ScenariosPanel {
         let Some(project_id) = self.selected_project_id.clone() else {
             return;
         };
+        let generation = self.selection_generation.get();
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
@@ -387,66 +419,79 @@ impl ScenariosPanel {
                 .invoke_tool(
                     SCENARIOS_SERVER,
                     PROJECT_GET_TOOL,
-                    serde_json::json!({ "project_id": project_id }),
+                    serde_json::json!({ "project_id": project_id.clone() }),
                 )
                 .await;
-            let _ = this.update(cx, |panel, cx| match result {
-                Ok(raw) => {
-                    if let Some(err) = parse_tool_error(&raw) {
-                        panel.fetch_error = Some(err.message.into());
-                        cx.notify();
-                        return;
-                    }
-                    match parse_tool_response(&raw)
-                        .ok_or_else(|| anyhow::anyhow!("empty tool response"))
-                        .and_then(|v| {
-                            serde_json::from_value::<ProjectDetail>(v).map_err(Into::into)
-                        }) {
-                        Ok(detail) => {
-                            panel.last_changes = Some(detail.changes);
-                            // Root-cause fix #2: only rebuild GraphWidget when the
-                            // event tree fingerprint actually changed, so non-tree
-                            // edits (signposts, charter, linked board) preserve
-                            // pan, zoom, and uncommitted what-if branches.
-                            let next_fp = tree_fingerprint(&detail);
-                            if next_fp != panel.last_tree_fingerprint {
-                                panel.last_tree_fingerprint = next_fp;
-                                panel.rebuild_graph_widget(&detail, cx);
-                            }
-                            // Disarm ConfirmDeleteEvent if its target vanished.
-                            if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
-                                event_id, ..
-                            }) = &panel.active_form
-                            {
-                                let still_present = detail
-                                    .last_tree
-                                    .as_ref()
-                                    .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
-                                if !still_present {
-                                    panel.active_form = None;
-                                }
-                            }
-                            let linked_board = detail.linked_board_id.clone();
-                            panel.detail = Some(detail);
-                            panel.fetch_error = None;
-                            if let Some(board_id) = linked_board {
-                                panel.fetch_linked_board_tasks(board_id, cx);
-                            } else {
-                                panel.linked_tasks.clear();
-                                panel.drifts.clear();
-                            }
-                            cx.notify();
-                        }
-                        Err(err) => {
-                            panel.fetch_error =
-                                Some(format!("Failed to parse project detail: {err}").into());
-                            cx.notify();
-                        }
-                    }
+            let _ = this.update(cx, |panel, cx| {
+                // Drop a response captured under a previous project
+                // selection; applying it would show another project's tree.
+                if !project_response_is_current(
+                    &project_id,
+                    generation,
+                    panel.selected_project_id.as_deref(),
+                    panel.selection_generation.get(),
+                ) {
+                    return;
                 }
-                Err(err) => {
-                    panel.fetch_error = Some(format!("Failed to fetch project: {err}").into());
-                    cx.notify();
+                match result {
+                    Ok(raw) => {
+                        if let Some(err) = parse_tool_error(&raw) {
+                            panel.fetch_error = Some(err.message.into());
+                            cx.notify();
+                            return;
+                        }
+                        match parse_tool_response(&raw)
+                            .ok_or_else(|| anyhow::anyhow!("empty tool response"))
+                            .and_then(|v| {
+                                serde_json::from_value::<ProjectDetail>(v).map_err(Into::into)
+                            }) {
+                            Ok(detail) => {
+                                panel.last_changes = Some(detail.changes);
+                                // Root-cause fix #2: only rebuild GraphWidget when the
+                                // event tree fingerprint actually changed, so non-tree
+                                // edits (signposts, charter, linked board) preserve
+                                // pan, zoom, and uncommitted what-if branches.
+                                let next_fp = tree_fingerprint(&detail);
+                                if next_fp != panel.last_tree_fingerprint {
+                                    panel.last_tree_fingerprint = next_fp;
+                                    panel.rebuild_graph_widget(&detail, cx);
+                                }
+                                // Disarm ConfirmDeleteEvent if its target vanished.
+                                if let Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                                    event_id,
+                                    ..
+                                }) = &panel.active_form
+                                {
+                                    let still_present = detail
+                                        .last_tree
+                                        .as_ref()
+                                        .is_some_and(|t| t.nodes.iter().any(|n| n.id == *event_id));
+                                    if !still_present {
+                                        panel.active_form = None;
+                                    }
+                                }
+                                let linked_board = detail.linked_board_id.clone();
+                                panel.detail = Some(detail);
+                                panel.fetch_error = None;
+                                if let Some(board_id) = linked_board {
+                                    panel.fetch_linked_board_tasks(board_id, cx);
+                                } else {
+                                    panel.linked_tasks.clear();
+                                    panel.drifts.clear();
+                                }
+                                cx.notify();
+                            }
+                            Err(err) => {
+                                panel.fetch_error =
+                                    Some(format!("Failed to parse project detail: {err}").into());
+                                cx.notify();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        panel.fetch_error = Some(format!("Failed to fetch project: {err}").into());
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -454,6 +499,7 @@ impl ScenariosPanel {
     }
 
     fn fetch_linked_board_tasks(&mut self, board_id: String, cx: &mut Context<Self>) {
+        let generation = self.selection_generation.get();
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
@@ -462,10 +508,23 @@ impl ScenariosPanel {
                 .invoke_tool(
                     KANBAN_SERVER_NAME,
                     KANBAN_TASK_LIST_TOOL,
-                    serde_json::json!({ "board_id": board_id, "view": "full" }),
+                    serde_json::json!({ "board_id": board_id.clone(), "view": "full" }),
                 )
                 .await;
             let _ = this.update(cx, |panel, cx| {
+                // Drop a response for a previously selected project or a
+                // board that is no longer linked to the current project.
+                if !linked_board_response_is_current(
+                    &board_id,
+                    generation,
+                    panel.selection_generation.get(),
+                    panel
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.linked_board_id.as_deref()),
+                ) {
+                    return;
+                }
                 if let Ok(raw) = result
                     && parse_tool_error(&raw).is_none()
                     && let Some(val) = parse_tool_response(&raw)
@@ -684,6 +743,7 @@ impl ScenariosPanel {
                 panel.status_notice =
                     Some(format!("Created scenario project '{new_project_id}'.").into());
                 panel.selected_project_id = Some(new_project_id);
+                panel.selection_generation.bump();
                 panel.last_changes = None;
                 panel.fetch_projects(cx);
             },
@@ -1077,13 +1137,27 @@ impl ScenariosPanel {
             .first()
             .filter(|d| d.parent_event_ids.len() == 1 && d.conditionals.len() == 2);
         let parent_init = first_single_parent.map(|d| d.parent_event_ids[0].clone());
-        let p_no_init = first_single_parent.map(|d| format!("{:.0}%", d.conditionals[0] * 100.0));
-        let p_yes_init = first_single_parent.map(|d| format!("{:.0}%", d.conditionals[1] * 100.0));
-        let prob_str = format!("{:.0}%", node.probability * 100.0);
+        let p_no_init = first_single_parent.map(|d| format_probability_input(d.conditionals[0]));
+        let p_yes_init = first_single_parent.map(|d| format_probability_input(d.conditionals[1]));
+        let prob_str = format_probability_input(node.probability);
+        // Snapshot the originals so a name-only save can preserve the exact
+        // probability and the full dependency vector (including groups this
+        // single-parent form cannot represent).
+        let original = EditEventOriginals {
+            probability: node.probability,
+            probability_text: prob_str.clone(),
+            depends_on: node.depends_on.clone(),
+            parent_text: parent_init.clone().unwrap_or_default(),
+            p_no_text: p_no_init.clone().unwrap_or_default(),
+            p_yes_text: p_yes_init.clone().unwrap_or_default(),
+            p_no_value: first_single_parent.map(|d| d.conditionals[0]),
+            p_yes_value: first_single_parent.map(|d| d.conditionals[1]),
+        };
 
         self.mutation_error = None;
         self.active_form = Some(ActiveScenarioForm::EditEvent {
             original_id: node.id,
+            original,
             name_editor: single_line_editor("Short event name", Some(&node.name), window, cx),
             question_editor: single_line_editor(
                 "Yes/No question",
@@ -1127,6 +1201,7 @@ impl ScenariosPanel {
         }
         let Some(ActiveScenarioForm::EditEvent {
             original_id,
+            original,
             name_editor,
             question_editor,
             deadline_editor,
@@ -1159,7 +1234,7 @@ impl ScenariosPanel {
             cx.notify();
             return;
         }
-        let probability = match parse_probability_input(&prob_raw) {
+        let probability = match resolve_edited_probability(original, &prob_raw) {
             Ok(p) => p,
             Err(msg) => {
                 self.mutation_error = Some(msg.into());
@@ -1167,30 +1242,15 @@ impl ScenariosPanel {
                 return;
             }
         };
-        let updated_dep = if parent_raw.is_empty() {
-            None
-        } else {
-            let p_no = match parse_probability_input(&p_no_raw) {
-                Ok(p) => p,
+        let updated_depends_on =
+            match resolve_edited_depends_on(original, &parent_raw, &p_no_raw, &p_yes_raw) {
+                Ok(depends_on) => depends_on,
                 Err(msg) => {
-                    self.mutation_error = Some(format!("P(event | parent NO): {msg}").into());
+                    self.mutation_error = Some(msg.into());
                     cx.notify();
                     return;
                 }
             };
-            let p_yes = match parse_probability_input(&p_yes_raw) {
-                Ok(p) => p,
-                Err(msg) => {
-                    self.mutation_error = Some(format!("P(event | parent YES): {msg}").into());
-                    cx.notify();
-                    return;
-                }
-            };
-            Some(DependencyView {
-                parent_event_ids: vec![parent_raw],
-                conditionals: vec![p_no, p_yes],
-            })
-        };
 
         let events_json: Vec<serde_json::Value> = tree
             .nodes
@@ -1206,17 +1266,9 @@ impl ScenariosPanel {
                         edited.time_horizon = horizon.clone();
                     }
                     edited.basis = (!basis_raw.is_empty()).then_some(basis_raw.clone());
-                    // Preserve multi-parent CPTs unless the user explicitly supplied a parent.
-                    if let Some(dep) = &updated_dep {
-                        edited.depends_on = vec![dep.clone()];
-                    } else if edited.depends_on.len() <= 1
-                        && edited
-                            .depends_on
-                            .first()
-                            .is_none_or(|d| d.parent_event_ids.len() <= 1)
-                    {
-                        edited.depends_on.clear();
-                    }
+                    // Untouched dependency fields preserve the original
+                    // vector; edited fields replace it (F025).
+                    edited.depends_on = updated_depends_on.clone();
                     edited.to_scenario_event_json()
                 } else {
                     n.to_scenario_event_json()
@@ -1824,7 +1876,7 @@ impl ScenariosPanel {
         let args = serde_json::json!({
             "board_id": board_id,
             "title": question,
-            "description": format!("Linked scenario event: {event_id}"),
+            "description": format!("{LINKED_EVENT_MARKER} {event_id}"),
             "idempotency_key": uuid::Uuid::new_v4().to_string(),
         });
         cx.spawn(async move |this, cx| {
@@ -2373,6 +2425,22 @@ mod tests {
                 "the prompt advertises `{name}`, which is not in the server's TOOL_NAMES"
             );
         }
+    }
+
+    /// F012: detail and linked-board responses are applicable only when the
+    /// selection generation (and, for linked tasks, the linked board) still
+    /// matches the request.
+    #[test]
+    fn async_response_guards_reject_stale_selection_and_board() {
+        assert!(project_response_is_current("P1", 2, Some("P1"), 2));
+        assert!(!project_response_is_current("P1", 2, Some("P2"), 2));
+        assert!(!project_response_is_current("P1", 2, Some("P1"), 3));
+        assert!(!project_response_is_current("P1", 2, None, 2));
+
+        assert!(linked_board_response_is_current("b1", 2, 2, Some("b1")));
+        assert!(!linked_board_response_is_current("b1", 2, 3, Some("b1")));
+        assert!(!linked_board_response_is_current("b1", 2, 2, Some("b2")));
+        assert!(!linked_board_response_is_current("b1", 2, 2, None));
     }
 
     #[test]

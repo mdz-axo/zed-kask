@@ -758,6 +758,11 @@ impl LanguageModelInferencePort {
         // hung-request detection. The server caps the hint so a misbehaving
         // client cannot request unbounded waits.
         let timeout = match timeout_hint_secs {
+            // A zero hint is not a caller-controlled "disable": only the
+            // server's own `inference_timeout` may be zero (deadline
+            // disabled). Treat it exactly like an absent hint so an IPC
+            // caller cannot hold an admission permit forever.
+            Some(0) | None => self.inference_timeout,
             Some(hint) => {
                 let capped = hint.min(MAX_REQUEST_TIMEOUT_HINT_SECS);
                 if capped != hint {
@@ -770,7 +775,6 @@ impl LanguageModelInferencePort {
                 }
                 std::time::Duration::from_secs(capped)
             }
-            None => self.inference_timeout,
         };
         let deadline = (!timeout.is_zero()).then(|| RequestDeadline {
             expires_at: self.background_executor.now() + timeout,
@@ -1967,6 +1971,57 @@ mod tests {
             matches!(attempt.await, Err(InferenceError::Timeout(_))),
             "the hint must be capped at {}s, not the requested 999999s",
             super::MAX_REQUEST_TIMEOUT_HINT_SECS
+        );
+    }
+
+    /// expect: "A zero timeout hint cannot disable the server deadline"
+    /// [P1] Motivating: `timeout_hint_secs` is caller-supplied; a zero must
+    ///       not turn `Duration::from_secs(0)` into a disabled deadline that
+    ///       pins an admission permit indefinitely.
+    /// pre: the server deadline is 600s; the request hints 0.
+    /// post: the request carries the server deadline, exactly as with no hint.
+    #[gpui::test]
+    async fn zero_request_timeout_hint_uses_the_server_deadline(cx: &mut gpui::TestAppContext) {
+        let (port, _fake, _model, _task) =
+            test_port(cx, Duration::from_secs(600), 1, test_resilience_config());
+        let no_hint = port.admit(None).expect("admit without hint");
+        let server_deadline = no_hint
+            .deadline
+            .as_ref()
+            .map(|deadline| deadline.expires_at)
+            .expect("server deadline is enabled");
+        drop(no_hint);
+
+        let zero_hint = port.admit(Some(0)).expect("zero hint is not rejected");
+        let zero_deadline = zero_hint
+            .deadline
+            .as_ref()
+            .map(|deadline| deadline.expires_at)
+            .expect("a zero hint must not disable the deadline");
+        assert_eq!(
+            zero_deadline, server_deadline,
+            "Some(0) must be treated exactly like None"
+        );
+        drop(zero_hint);
+
+        // Only the server configuration may disable a deadline.
+        let (disabled_port, _fake, _model, _task) =
+            test_port(cx, Duration::ZERO, 1, test_resilience_config());
+        assert!(
+            disabled_port
+                .admit(Some(0))
+                .expect("zero hint with disabled server timeout")
+                .deadline
+                .is_none(),
+            "the server's zero timeout remains the only way to disable the deadline"
+        );
+        assert!(
+            disabled_port
+                .admit(Some(5))
+                .expect("a real hint still creates a deadline")
+                .deadline
+                .is_some(),
+            "a positive caller hint may enable a deadline even when the server disabled its own"
         );
     }
 

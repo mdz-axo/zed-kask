@@ -1,5 +1,7 @@
 //! Input validation — shared sanitization for MCP tool parameters.
 
+use std::io::Write;
+
 use super::error::McpToolError;
 
 /// Shared non-empty and bounded-length checks for caller-named string
@@ -502,16 +504,38 @@ pub fn contain_for_write(path: &str) -> Result<std::path::PathBuf, McpToolError>
 /// deliberately is not. Returns the contained path written.
 pub fn write_contained(path: &str, bytes: &[u8]) -> Result<std::path::PathBuf, McpToolError> {
     let contained = contain_for_write(path)?;
+    let mut file = open_contained_file(&contained)?;
+    file.write_all(bytes)
+        .map_err(|error| map_io_error(error, &format!("Cannot write '{}'", contained.display())))?;
+    Ok(contained)
+}
+
+/// Open a caller-supplied write destination as a streaming file under the
+/// same containment + `O_NOFOLLOW` discipline as [`write_contained`].
+///
+/// Export paths that write many bytes (bundle parts, archives) need a `File`
+/// rather than a single byte slice, but they need the same final-component
+/// symlink refusal: `contain_for_write` on the parent directory alone does
+/// not stop a pre-existing child symlink from redirecting the write.
+#[must_use = "result must be used"]
+pub fn open_contained_for_write(path: &str) -> Result<std::fs::File, McpToolError> {
+    let contained = contain_for_write(path)?;
+    open_contained_file(&contained)
+}
+
+/// Open an already-contained path with `O_NOFOLLOW` on the final component.
+/// See [`write_contained`] for the platform and intermediate-directory
+/// caveats.
+fn open_contained_file(contained: &std::path::Path) -> Result<std::fs::File, McpToolError> {
     #[cfg(unix)]
     {
-        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
+        std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&contained)
+            .open(contained)
             .map_err(|error| {
                 if error.raw_os_error() == Some(libc::ELOOP) {
                     McpToolError::invalid_argument(format!(
@@ -522,18 +546,14 @@ pub fn write_contained(path: &str, bytes: &[u8]) -> Result<std::path::PathBuf, M
                 } else {
                     map_io_error(error, &format!("Cannot write '{}'", contained.display()))
                 }
-            })?;
-        file.write_all(bytes).map_err(|error| {
-            map_io_error(error, &format!("Cannot write '{}'", contained.display()))
-        })?;
+            })
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(&contained, bytes).map_err(|error| {
+        std::fs::File::create(contained).map_err(|error| {
             map_io_error(error, &format!("Cannot write '{}'", contained.display()))
-        })?;
+        })
     }
-    Ok(contained)
 }
 
 /// Resolve a caller-supplied read path, rejecting anything outside the

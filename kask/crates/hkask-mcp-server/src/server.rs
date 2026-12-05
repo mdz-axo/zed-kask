@@ -56,7 +56,8 @@ pub use validation::map_database_error;
 pub use validation::map_memory_store_error;
 pub use validation::{
     MAX_READ_BYTES, contain_for_read, contain_for_write, ensure_existing_dir, ensure_existing_file,
-    read_capped, resolve_max_read_bytes, set_artifact_owner, write_contained,
+    open_contained_for_write, read_capped, resolve_max_read_bytes, set_artifact_owner,
+    write_contained,
 };
 pub use validation::{
     map_infra_error, map_io_error, map_join_error, validate_identifier, validate_path,

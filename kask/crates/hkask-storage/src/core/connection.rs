@@ -208,6 +208,8 @@ pub enum DatabaseError {
     Inventory(String),
     #[error("Database maintenance lease unavailable for {path}: {reason}")]
     MaintenanceLease { path: String, reason: String },
+    #[error("Database vec_embeddings migration required for {path}: {reason}")]
+    MigrationRequired { path: String, reason: String },
     #[error("Read-only database open failed for {path}: {reason}")]
     ReadOnlyOpen { path: String, reason: String },
     #[error("Operation is not available on a read-only database: {0}")]
@@ -412,6 +414,61 @@ impl Database {
         Ok(())
     }
 
+    /// True when an existing `vec_embeddings` table is not the current
+    /// int8 schema (e.g. a legacy float32 table). A missing table is not a
+    /// migration case — schema initialization creates it.
+    fn vec_embeddings_needs_int8_migration(conn: &rusqlite::Connection) -> bool {
+        use rusqlite::OptionalExtension;
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'vec_embeddings'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        matches!(sql, Some(sql) if !sql.contains("int8["))
+    }
+
+    /// Migrate a legacy float32 `vec_embeddings` table under the exclusive
+    /// maintenance lease. Called from `file_pool` before the shared lease is
+    /// taken; on failure the open fails explicitly rather than serving reads
+    /// that would decode float32 blobs as int8.
+    fn migrate_legacy_vec_embeddings(&self) -> Result<(), DatabaseError> {
+        let migration_error = |reason: String| DatabaseError::MigrationRequired {
+            path: self.path.clone(),
+            reason,
+        };
+        let quiesced = QuiescedDatabase::acquire(&self.path).map_err(|error| {
+            migration_error(format!(
+                "legacy float32 vec_embeddings requires migration and the exclusive \
+                 maintenance lease is unavailable: {error}"
+            ))
+        })?;
+        let database = quiesced
+            .open(&self.passphrase)
+            .map_err(|error| migration_error(format!("open for migration failed: {error}")))?;
+        let pool = database
+            .sqlite_pool()
+            .map_err(|error| migration_error(format!("pool for migration failed: {error}")))?;
+        let mut connection = pool.get().map_err(|error| {
+            migration_error(format!("connection for migration failed: {error}"))
+        })?;
+        let outcome = crate::vec0::migrate_vec0_connection(&mut connection).map_err(|error| {
+            migration_error(format!("vec_embeddings migration failed: {error}"))
+        })?;
+        tracing::info!(
+            target: "reg.storage",
+            path = %self.path,
+            status = outcome.status,
+            dim = outcome.dim,
+            rows = outcome.rows,
+            "vec_embeddings migration complete"
+        );
+        Ok(())
+    }
+
     /// Create an r2d2 connection pool for this database.
     ///
     /// The pool is cached — subsequent calls return the same pool.
@@ -535,6 +592,13 @@ impl Database {
             probe
                 .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
                 .map_err(|_| classify_open_probe_failure(&self.path))?;
+            if Self::vec_embeddings_needs_int8_migration(&probe) {
+                return Err(DatabaseError::MigrationRequired {
+                    path: self.path.clone(),
+                    reason: "legacy float32 vec_embeddings; open read-write once to migrate"
+                        .to_string(),
+                });
+            }
         }
 
         let key_for_connections = key_pragma;
@@ -577,6 +641,13 @@ impl Database {
     }
 
     fn file_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
+        self.file_pool_inner(true)
+    }
+
+    fn file_pool_inner(
+        &self,
+        allow_migration: bool,
+    ) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
         let lease = match &self.maintenance_lease {
             Some(lease) => lease.clone(),
             None => database_lease(&self.path, false)?,
@@ -597,6 +668,7 @@ impl Database {
         // state; when the pool later drops that connection during teardown,
         // the codec cleanup can SIGSEGV. By verifying first, the pool only
         // ever holds connections with a validated key.
+        let needs_migration;
         {
             let probe = rusqlite::Connection::open(&self.path)
                 .map_err(|e| DatabaseError::SqlCipher(format!("probe open: {e}")))?;
@@ -604,6 +676,20 @@ impl Database {
             probe
                 .query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
                 .map_err(|_| classify_open_probe_failure(&self.path))?;
+            needs_migration = Self::vec_embeddings_needs_int8_migration(&probe);
+        }
+
+        if needs_migration && self.maintenance_lease.is_none() {
+            if !allow_migration {
+                return Err(DatabaseError::MigrationRequired {
+                    path: self.path.clone(),
+                    reason: "vec_embeddings is still not int8 after migration".to_string(),
+                });
+            }
+            // Release the shared lease before taking the exclusive one.
+            drop(lease);
+            self.migrate_legacy_vec_embeddings()?;
+            return self.file_pool_inner(false);
         }
 
         let path = self.path.clone();

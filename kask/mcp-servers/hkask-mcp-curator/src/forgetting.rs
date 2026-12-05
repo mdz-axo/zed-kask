@@ -30,9 +30,12 @@
 //! in its shared-copy chunks, so forgetting the shared copies forgets
 //! the covered turns (the lessons stay).
 //!
-//! A thread whose every turn is covered keeps the fast whole-entity path
-//! (all its content is proven distilled, including legacy embeddings no
-//! passage text can attribute). When a covered chunk's passage text also
+//! Deletion is always coverage-scoped by row id — there is no whole-entity
+//! fast path. A turn inserted after the pass's read is absent from the
+//! covered set and survives with its embedding, even when every turn the
+//! pass read was covered (the old fast path deleted it). Legacy embeddings
+//! no passage text can attribute are reclaimed by the orphan sweep once
+//! their h_mem rows are gone. When a covered chunk's passage text also
 //! appears in an uncovered chunk, the ambiguous embedding rows are KEPT —
 //! a duplicate surviving recall is a bounded leak; deleting it would
 //! erase an uncovered chunk's semantic recall, the exact loss this pass
@@ -172,53 +175,8 @@ pub(crate) fn forget_distilled_threads(
         // prefix read scanned the whole table once per aged watermark and
         // returned the turns of any thread whose id began with this one's.
         let turns = memory.h_mems_by_entity(&shared_entity)?;
-        let (covered, uncovered): (Vec<&HMem>, Vec<&HMem>) =
-            turns.iter().partition(|turn| turn.observed_at <= through);
-
-        let (deleted_rows, deleted_embeddings) = if uncovered.is_empty() {
-            // Everything the thread holds is proven distilled (including
-            // legacy embeddings no passage text can attribute) — the whole
-            // entity can go. Embeddings are deleted first so the count is
-            // captured here; the entity delete is self-cleaning (it sweeps
-            // the emptied entity's references itself) and would find nothing
-            // left to remove. Exact, like the read above: a sibling thread
-            // whose id begins with this one's keeps its turns.
-            let deleted_embeddings = memory.delete_embeddings_by_entity(&shared_entity)?;
-            let deleted_rows = memory.delete_h_mems_by_entity(&shared_entity)?;
-            (deleted_rows, deleted_embeddings)
-        } else {
-            // Delete only the rows READ as covered — per id, never a blind
-            // prefix delete. A turn racing in (observed_at > through) is
-            // uncovered by construction and untouched.
-            // Embeddings carry no timestamp; their link to a chunk is the
-            // shared passage text (ingest writes both from one string).
-            // A passage that also appears in an uncovered chunk cannot be
-            // attributed — keep those rows (conservative: a bounded leak
-            // beats erasing an uncovered chunk's semantic recall).
-            // The counted embedding delete runs BEFORE the h_mem deletions:
-            // delete_h_mem self-cleans the deleted row's passage embedding
-            // (f9e29adc65), so deleting the h_mems first would leave this
-            // counted call nothing to remove — the same embeddings-first
-            // ordering the whole-entity branch uses to capture its count.
-            let uncovered_passages: HashSet<&str> = uncovered
-                .iter()
-                .filter_map(|turn| turn.value.as_str())
-                .collect();
-            let covered_passages: Vec<String> = covered
-                .iter()
-                .filter_map(|turn| turn.value.as_str())
-                .filter(|passage| !uncovered_passages.contains(*passage))
-                .map(str::to_string)
-                .collect();
-            let deleted_embeddings =
-                memory.delete_embeddings_by_entity_passages(&shared_entity, &covered_passages)?;
-            let mut deleted_rows = 0;
-            for turn in &covered {
-                memory.delete_h_mem(&turn.id)?;
-                deleted_rows += 1;
-            }
-            (deleted_rows, deleted_embeddings)
-        };
+        let (deleted_rows, deleted_embeddings) =
+            forget_covered_turns(memory, &shared_entity, through, &turns)?;
         // Count the thread only when work was done — a qualifying thread
         // whose covered turns are already deleted (a prior pass) is a no-op,
         // not a second forgetting. Pinned by forgetting_is_idempotent.
@@ -231,6 +189,59 @@ pub(crate) fn forget_distilled_threads(
 
     outcome.orphans_swept = memory.delete_orphaned_embeddings()?;
     Ok(outcome)
+}
+
+/// Delete exactly the turns a watermark covers, by id, plus the embeddings
+/// of their unambiguous passages. `turns` is the snapshot the caller read:
+/// a turn inserted after that read is absent from `covered`, so it survives
+/// with its embedding — the whole-entity fast path this replaced deleted it
+/// (F072).
+fn forget_covered_turns(
+    memory: &MemoryStore,
+    shared_entity: &str,
+    through: chrono::DateTime<chrono::Utc>,
+    turns: &[HMem],
+) -> Result<(usize, usize), MemoryStoreError> {
+    let (covered, uncovered): (Vec<&HMem>, Vec<&HMem>) =
+        turns.iter().partition(|turn| turn.observed_at <= through);
+
+    // Embeddings carry no timestamp; their link to a chunk is the shared
+    // passage text (ingest writes both from one string). A passage that also
+    // appears in an uncovered chunk cannot be attributed — keep those rows
+    // (conservative: a bounded leak beats erasing an uncovered chunk's
+    // semantic recall). Re-read the entity so a turn inserted after the
+    // caller's snapshot is protected too: its passage is uncovered even
+    // though it is absent from `uncovered`.
+    let covered_ids: HashSet<_> = covered.iter().map(|turn| turn.id).collect();
+    let current_turns = memory.h_mems_by_entity(shared_entity)?;
+    let mut uncovered_passages: HashSet<&str> = uncovered
+        .iter()
+        .filter_map(|turn| turn.value.as_str())
+        .collect();
+    uncovered_passages.extend(
+        current_turns
+            .iter()
+            .filter(|turn| !covered_ids.contains(&turn.id))
+            .filter_map(|turn| turn.value.as_str()),
+    );
+    let covered_passages: Vec<String> = covered
+        .iter()
+        .filter_map(|turn| turn.value.as_str())
+        .filter(|passage| !uncovered_passages.contains(*passage))
+        .map(str::to_string)
+        .collect();
+    // The counted embedding delete runs BEFORE the h_mem deletions:
+    // delete_h_mem self-cleans the deleted row's passage embedding
+    // (f9e29adc65), so deleting the h_mems first would leave this counted
+    // call nothing to remove.
+    let deleted_embeddings =
+        memory.delete_embeddings_by_entity_passages(shared_entity, &covered_passages)?;
+    let mut deleted_rows = 0;
+    for turn in &covered {
+        memory.delete_h_mem(&turn.id)?;
+        deleted_rows += 1;
+    }
+    Ok((deleted_rows, deleted_embeddings))
 }
 
 /// One forgetting pass over the curator's own DB. Store failures warn
@@ -780,6 +791,72 @@ mod tests {
         assert_eq!(
             embedding_rows, 1,
             "exactly the newer turn's embedding remains"
+        );
+    }
+
+    /// expect: "A turn inserted after the coverage read survives the pass."
+    /// [P1]
+    /// pre: the thread's aged watermark covers every turn the pass read.
+    /// post: a turn inserted after that read (observed_at > through) is not
+    /// in the covered snapshot, so it and its embedding survive; the covered
+    /// turn is deleted. The racing turn deliberately carries the SAME passage
+    /// text as the covered turn: its embedding is ambiguous and must be kept,
+    /// never guessed away. This is the interleaving the old whole-entity fast
+    /// path lost — it deleted the whole entity whenever the stale read saw
+    /// no uncovered turns.
+    #[test]
+    fn forgetting_preserves_a_turn_inserted_after_the_coverage_read() {
+        let (memory, _driver) = store_with_driver();
+        let now = chrono::Utc::now();
+        let through = now - chrono::Duration::days(10);
+        seed_turn(
+            &memory,
+            "curator:thread:race",
+            "shared text",
+            through - chrono::Duration::days(1),
+        );
+        seed_embedding(&memory, "curator:thread:race", "shared text", 1.0);
+        seed_watermark(&memory, "race", through);
+
+        // The pass's coverage read.
+        let snapshot = memory
+            .h_mems_by_entity("curator:thread:race")
+            .expect("coverage read");
+        // Interleaving: a new turn lands after the read, uncovered by
+        // `through`, with its own embedding and the same passage text.
+        seed_turn(
+            &memory,
+            "curator:thread:race",
+            "shared text",
+            now - chrono::Duration::days(1),
+        );
+        seed_embedding(&memory, "curator:thread:race", "shared text", 0.0);
+
+        let (deleted_rows, deleted_embeddings) =
+            forget_covered_turns(&memory, "curator:thread:race", through, &snapshot)
+                .expect("delete covered");
+        assert_eq!(deleted_rows, 1, "only the covered turn is deleted");
+        assert_eq!(
+            deleted_embeddings, 0,
+            "the passage is shared with the racing turn — its embedding is kept"
+        );
+
+        let surviving: Vec<String> = memory
+            .h_mems_by_entity("curator:thread:race")
+            .expect("query")
+            .into_iter()
+            .filter_map(|turn| turn.value.as_str().map(str::to_string))
+            .collect();
+        assert_eq!(
+            surviving,
+            vec!["shared text".to_string()],
+            "the turn inserted after the coverage read must survive"
+        );
+        assert!(
+            memory
+                .has_embedding_for_passage("curator:thread:race", "shared text")
+                .expect("embedding"),
+            "the racing turn's embedding must stay recallable"
         );
     }
 

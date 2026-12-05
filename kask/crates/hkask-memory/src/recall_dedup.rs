@@ -32,10 +32,19 @@ pub(crate) fn eav_hash(h_mem: &HMem) -> [u8; 32] {
     *blake3::hash(canonical.as_bytes()).as_bytes()
 }
 
-/// Produce a deterministic string representation of a JSON value for hashing.
+/// Produce a deterministic, type-preserving string representation of a
+/// JSON value for hashing.
+///
+/// String leaves and object keys are serialized with `serde_json::to_string`
+/// so they stay quoted and escaped: `["a,b"]` no longer collides with
+/// `["a","b"]`, and string `"null"` / `"true"` / `"1"` no longer collide
+/// with the JSON null / bool / number of the same spelling. Object keys are
+/// still sorted, and array/object delimiters stay structural.
 fn canonical_value(value: &serde_json::Value) -> String {
     match value {
-        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::String(s) => {
+            serde_json::to_string(s).expect("serializing a JSON string cannot fail")
+        }
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Null => "null".to_string(),
         serde_json::Value::Number(n) => n.to_string(),
@@ -48,7 +57,11 @@ fn canonical_value(value: &serde_json::Value) -> String {
             keys.sort();
             let parts: Vec<String> = keys
                 .iter()
-                .map(|k| format!("{}:{}", k, canonical_value(&map[*k])))
+                .map(|k| {
+                    let key =
+                        serde_json::to_string(k).expect("serializing a JSON string cannot fail");
+                    format!("{key}:{}", canonical_value(&map[*k]))
+                })
                 .collect();
             format!("{{{}}}", parts.join(","))
         }
@@ -79,4 +92,54 @@ pub(crate) fn dedup_h_mems(h_mems: Vec<HMem>) -> Vec<HMem> {
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hkask_types::WebID;
+
+    fn hash_of(value: serde_json::Value) -> [u8; 32] {
+        eav_hash(&HMem::new("dedup:entity", "finding", value, WebID::new()))
+    }
+
+    /// F049: canonicalization must preserve JSON types and escape string
+    /// leaves, or distinct facts collapse into one dedup hash.
+    #[test]
+    fn canonical_hash_distinguishes_types_and_escaped_array_elements() {
+        assert_ne!(
+            hash_of(serde_json::json!(["a,b"])),
+            hash_of(serde_json::json!(["a", "b"])),
+            "an escaped comma inside one string is not two array elements"
+        );
+        assert_ne!(
+            hash_of(serde_json::json!("null")),
+            hash_of(serde_json::json!(null)),
+            "string \"null\" is not JSON null"
+        );
+        assert_ne!(
+            hash_of(serde_json::json!("true")),
+            hash_of(serde_json::json!(true)),
+            "string \"true\" is not JSON true"
+        );
+        assert_ne!(
+            hash_of(serde_json::json!("1")),
+            hash_of(serde_json::json!(1)),
+            "string \"1\" is not a JSON number"
+        );
+        assert_ne!(
+            hash_of(serde_json::json!({"a,b": 1})),
+            hash_of(serde_json::json!({"a": "b:1"})),
+            "object keys are escaped too"
+        );
+    }
+
+    #[test]
+    fn canonical_hash_is_stable_across_object_key_order() {
+        assert_eq!(
+            hash_of(serde_json::json!({"a": 1, "b": [2, 3]})),
+            hash_of(serde_json::json!({"b": [2, 3], "a": 1})),
+            "sorted object keys keep the hash deterministic"
+        );
+    }
 }

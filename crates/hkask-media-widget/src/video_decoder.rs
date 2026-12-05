@@ -70,6 +70,13 @@ pub struct VideoPlayer {
     /// zero point for the audio-master clock.
     #[cfg(feature = "video")]
     audio_consumed_at_play: Option<Duration>,
+    /// Latched when the audio stream has truly ended (decoder EOF and the
+    /// output queue drained) while video remains: the audio-master clock is
+    /// frozen at the final audio position, so the tail runs on the wall clock
+    /// rebased from there. Temporary queue starvation never latches — the
+    /// audio-master freeze is the desync protection.
+    #[cfg(feature = "video")]
+    audio_tail_wall_clock: bool,
     playing_since: Option<std::time::Instant>,
     /// Playback rate: forwarded to the audio output (the master clock — the
     /// audio then consumes at rate, so the clock advances at rate on its own)
@@ -90,6 +97,8 @@ impl VideoPlayer {
             speed: 1.0,
             #[cfg(feature = "video")]
             audio_consumed_at_play: None,
+            #[cfg(feature = "video")]
+            audio_tail_wall_clock: false,
             duration: Duration::ZERO,
             #[cfg(feature = "video")]
             decoder: None,
@@ -147,6 +156,7 @@ impl VideoPlayer {
             self.state = PlaybackState::Stopped;
             self.playing_since = None;
             self.position_at_play = Duration::ZERO;
+            self.audio_tail_wall_clock = false;
             Ok(first_frame)
         }
         #[cfg(not(feature = "video"))]
@@ -223,8 +233,11 @@ impl VideoPlayer {
         if self.state == PlaybackState::Finished {
             self.position_at_play = Duration::ZERO;
             #[cfg(feature = "video")]
-            if let Some(decoder) = &mut self.decoder {
-                decoder.reset_after_seek(Duration::ZERO, false);
+            {
+                self.audio_tail_wall_clock = false;
+                if let Some(decoder) = &mut self.decoder {
+                    decoder.reset_after_seek(Duration::ZERO, false);
+                }
             }
         }
         self.playing_since = Some(std::time::Instant::now());
@@ -267,6 +280,7 @@ impl VideoPlayer {
         self.position_at_play = Duration::ZERO;
         #[cfg(feature = "video")]
         {
+            self.audio_tail_wall_clock = false;
             if let Some(decoder) = &mut self.decoder {
                 decoder.reset_after_seek(Duration::ZERO, false);
             }
@@ -289,6 +303,15 @@ impl VideoPlayer {
             if let Some(decoder) = &mut self.decoder {
                 decoder.set_speed(rate);
             }
+            // `position()` just folded the consumed-audio delta into
+            // `position_at_play`. Re-anchor the audio zero point AFTER the
+            // rate change: `audio_consumed()` converts the current chunk's
+            // wall position with the new rate, so sampling the anchor under
+            // the old rate would add the elapsed audio a second time.
+            self.audio_consumed_at_play = self
+                .decoder
+                .as_ref()
+                .and_then(VideoDecoderInner::audio_consumed);
         }
     }
 
@@ -311,8 +334,10 @@ impl VideoPlayer {
             if let Some(decoder) = &mut self.decoder {
                 decoder.reset_after_seek(position, resume_audio);
             }
-            // The queue was cleared — consumed audio restarts from zero.
+            // The queue was cleared — consumed audio restarts from zero, and
+            // the audio-master clock is live again for the new position.
             self.audio_consumed_at_play = Some(Duration::ZERO);
+            self.audio_tail_wall_clock = false;
         }
     }
 
@@ -333,12 +358,15 @@ impl VideoPlayer {
     }
 
     /// Get the current playback position — the master clock. With live
-    /// audio this is consumed-audio-derived (starvation-proof); without
-    /// audio it is wall-time-derived.
+    /// audio this is consumed-audio-derived (starvation-proof); once the
+    /// audio stream has truly ended, the video tail falls back to wall time
+    /// rebased at the final audio position; without audio it is
+    /// wall-time-derived throughout.
     #[must_use]
     pub fn position(&self) -> Duration {
         #[cfg(feature = "video")]
         if self.state == PlaybackState::Playing
+            && !self.audio_tail_wall_clock
             && let Some(consumed_at_play) = self.audio_consumed_at_play
             && let Some(consumed) = self
                 .decoder
@@ -351,6 +379,31 @@ impl VideoPlayer {
             Some(since) => self.position_at_play + media_elapsed(since.elapsed(), self.speed),
             None => self.position_at_play,
         }
+    }
+
+    /// If the audio stream has truly ended (decoder EOF and the output queue
+    /// drained) while the video tail remains, latch the wall-clock fallback:
+    /// rebase the clock to the final audio position and let wall time carry
+    /// the tail. Temporary starvation keeps the audio-master freeze.
+    #[cfg(feature = "video")]
+    fn latch_audio_tail_wall_clock(&mut self) {
+        if self.audio_tail_wall_clock || self.state != PlaybackState::Playing {
+            return;
+        }
+        let Some(decoder) = self.decoder.as_ref() else {
+            return;
+        };
+        if !decoder.audio_finished() {
+            return;
+        }
+        self.position_at_play = match (self.audio_consumed_at_play, decoder.audio_consumed()) {
+            (Some(consumed_at_play), Some(consumed)) => {
+                self.position_at_play + consumed.saturating_sub(consumed_at_play)
+            }
+            _ => self.position_at_play,
+        };
+        self.playing_since = Some(std::time::Instant::now());
+        self.audio_tail_wall_clock = true;
     }
 
     /// Get the total duration.
@@ -381,6 +434,11 @@ impl VideoPlayer {
         if self.state != PlaybackState::Playing {
             return Ok(None);
         }
+
+        // Audio may have ended since the previous tick; switch the tail to
+        // the rebased wall clock before reading the position.
+        #[cfg(feature = "video")]
+        self.latch_audio_tail_wall_clock();
 
         let position = self.position();
 
@@ -1083,6 +1141,36 @@ mod ffmpeg_impl {
     /// starvation in the streaming e2e test).
     const APPEND_CHUNK_SAMPLES: usize = (AUDIO_RATE as usize) / 10 * 2;
 
+    /// Open an FFmpeg input with HTTP redirects disabled.
+    ///
+    /// `streaming::validate_network_url` admits the URL the caller supplied, but
+    /// FFmpeg's `http` protocol follows 3xx responses internally, so a public
+    /// media URL could redirect the decoder to loopback, link-local, or a
+    /// private-network service (SSRF). The non-FFmpeg media path already refuses
+    /// redirects (`media_widget.rs` uses `RedirectPolicy::NoFollow`); this is the
+    /// matching enforcement point for the decoder. FFmpeg 8.x exposes the
+    /// `max_redirects` AVOption on its HTTP protocol; setting it to zero makes
+    /// the first redirect fail with `EIO` instead of opening the new location.
+    ///
+    /// Local files keep the plain `input` path: `max_redirects` is an HTTP
+    /// protocol option and has no meaning for `file:`.
+    pub(super) fn open_input(path: &Path) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
+        let is_http = path.to_str().is_some_and(|raw| {
+            raw.get(..7)
+                .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+                || raw
+                    .get(..8)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        });
+        if is_http {
+            let mut options = ffmpeg::Dictionary::new();
+            options.set("max_redirects", "0");
+            ffmpeg::format::input_with_dictionary(path, options)
+        } else {
+            ffmpeg::format::input(path)
+        }
+    }
+
     /// FFmpeg-backed video + audio decoder.
     ///
     /// Video: decodes any format FFmpeg supports (MP4, WebM, MKV, AV1, H.264,
@@ -1161,7 +1249,7 @@ mod ffmpeg_impl {
             ffmpeg::init()
                 .map_err(|error| anyhow::anyhow!("failed to initialize FFmpeg: {error}"))?;
 
-            let input = ffmpeg::format::input(video_source)
+            let input = open_input(video_source)
                 .map_err(|error| anyhow::anyhow!("failed to open video source: {error}"))?;
 
             let stream = input
@@ -1255,6 +1343,14 @@ mod ffmpeg_impl {
         #[must_use]
         pub fn audio_consumed(&self) -> Option<Duration> {
             self.audio.as_ref().map(AudioPipeline::consumed)
+        }
+
+        /// Whether the audio stream has truly ended: decoder EOF reached and
+        /// every queued sample consumed. Distinct from temporary starvation
+        /// (decoder not at EOF), which must keep freezing the master clock.
+        #[must_use]
+        pub fn audio_finished(&self) -> bool {
+            self.audio.as_ref().is_some_and(AudioPipeline::is_finished)
         }
 
         #[cfg(test)]
@@ -1473,7 +1569,7 @@ mod ffmpeg_impl {
         /// Errors when the source has no audio stream (the caller decides
         /// whether that is fatal — for the video decoder it is not).
         fn open(source: &Path) -> anyhow::Result<Self> {
-            let input = ffmpeg::format::input(source)
+            let input = open_input(source)
                 .map_err(|error| anyhow::anyhow!("failed to open audio source: {error}"))?;
 
             let stream = input
@@ -1768,6 +1864,98 @@ mod tests {
 
     fn nonzero_pts_fixture() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-nonzero-pts.mp4")
+    }
+
+    /// Serve `fixture` over loopback HTTP: `/redirect` answers 302 to
+    /// `/final.mp4`, which answers the bytes. Used to prove the decoder's
+    /// redirect policy is enforced by FFmpeg itself, not just by the caller's
+    /// URL admission.
+    #[cfg(feature = "video")]
+    fn spawn_redirect_fixture(
+        fixture: Vec<u8>,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::{Read as _, Write as _};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+        listener.set_nonblocking(true).expect("nonblocking fixture");
+        let addr = listener.local_addr().expect("fixture addr");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = stop.clone();
+        let handle = std::thread::spawn(move || {
+            while !stop_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut request = [0u8; 1024];
+                        let read = stream.read(&mut request).unwrap_or(0);
+                        let request = String::from_utf8_lossy(&request[..read]);
+                        let is_redirect = request
+                            .lines()
+                            .next()
+                            .is_some_and(|line| line.starts_with("GET /redirect "));
+                        if is_redirect {
+                            let response = format!(
+                                "HTTP/1.1 302 Found\r\nLocation: http://{addr}/final.mp4\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(response.as_bytes());
+                        } else {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                fixture.len()
+                            );
+                            let _ = stream.write_all(header.as_bytes());
+                            let _ = stream.write_all(&fixture);
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (format!("http://{addr}"), stop, handle)
+    }
+
+    /// expect: "A public media URL cannot redirect the decoder to another
+    /// destination" [P4]
+    ///
+    /// The control opens with plain `ffmpeg::format::input` and follows the
+    /// loopback redirect, proving the fixture is reachable. The production
+    /// helper must refuse the same URL: `max_redirects=0` makes FFmpeg's HTTP
+    /// protocol fail on the first 3xx instead of opening the target.
+    #[test]
+    #[cfg(feature = "video")]
+    fn ffmpeg_input_refuses_http_redirects() {
+        use std::sync::atomic::Ordering;
+
+        let fixture = std::fs::read(playback_fixture()).expect("read playback fixture");
+        let (base, stop, handle) = spawn_redirect_fixture(fixture);
+        let redirect_url = format!("{base}/redirect");
+        let redirect_path = std::path::Path::new(&redirect_url);
+
+        ffmpeg_next::init().expect("ffmpeg init");
+        let control = ffmpeg_next::format::input(redirect_path);
+        assert!(
+            control.is_ok(),
+            "control: plain FFmpeg should follow the loopback redirect: {:?}",
+            control.err()
+        );
+        drop(control);
+
+        let refused = ffmpeg_impl::open_input(redirect_path);
+        stop.store(true, Ordering::Relaxed);
+        handle.join().expect("fixture thread joins");
+        assert!(
+            refused.is_err(),
+            "the production input must refuse the redirect instead of opening the target"
+        );
     }
 
     /// Channel order regression: our decoded frame must match the ffmpeg
@@ -2352,6 +2540,142 @@ mod tests {
             "clock must freeze on pause (drifted {drift_after_pause:?} — rodio updates every 5ms)"
         );
         assert_ne!(player.state(), PlaybackState::Playing);
+    }
+
+    /// `set_speed` rebases the audio-master clock: the elapsed audio already
+    /// folded into `position_at_play` must not be added a second time.
+    #[test]
+    fn set_speed_keeps_audio_master_clock_continuous() {
+        let _device_lock = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let path = opus_fixture();
+        let mut player = VideoPlayer::new();
+        player.open(&path).expect("open");
+        player.play();
+
+        // Wait until the audio-master clock has real elapsed audio to fold.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while player.position() < Duration::from_millis(300) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "audio-master clock never reached 300ms — the device consumed no samples"
+            );
+            player.advance_and_decode().expect("advance");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let wall_start = std::time::Instant::now();
+        let before = player.position();
+        player.set_speed(1.5);
+        let after = player.position();
+        let wall_elapsed = wall_start.elapsed();
+        let jump = after.saturating_sub(before);
+        // The only legitimate advance between the two reads is real elapsed
+        // wall time at the new rate (plus scheduler slack). The bug added the
+        // whole elapsed-audio history a second time on top of that.
+        let allowed = media_elapsed(wall_elapsed, 1.5) + Duration::from_millis(100);
+        assert!(
+            jump <= allowed,
+            "set_speed must not re-add elapsed audio: {before:?} -> {after:?} \
+             (jump {jump:?}, allowed {allowed:?} over {wall_elapsed:?} wall)"
+        );
+
+        // The rebased clock must keep advancing, not freeze.
+        let resume_deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while player.position() <= after {
+            assert!(
+                std::time::Instant::now() < resume_deadline,
+                "clock froze after set_speed"
+            );
+            player.advance_and_decode().expect("advance");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// When the audio stream ends before the video, the audio-master clock
+    /// must hand the remaining tail to a rebased wall clock: position keeps
+    /// advancing, tail frames decode, and playback reaches Finished.
+    #[test]
+    fn audio_ending_before_video_falls_back_to_wall_clock_for_tail() {
+        let _device_lock = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("short-audio-long-video.mp4");
+        // Blocking spawn is acceptable in a test (bounded, no GPUI executor
+        // on this thread) — same justification as the BGRA ground-truth test.
+        #[allow(clippy::disallowed_methods)]
+        let output = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=64x64:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=1000:duration=0.4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .output()
+            .expect("ffmpeg CLI runs");
+        assert!(
+            output.status.success(),
+            "ffmpeg fixture generation failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let mut player = VideoPlayer::new();
+        player.open(&path).expect("open");
+        assert!(player.has_audio(), "fixture must carry an audio stream");
+        let duration = player.duration();
+        assert!(
+            duration >= Duration::from_millis(1_500),
+            "the video tail must outlast the 400ms audio: {duration:?}"
+        );
+        player.play();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let mut max_position = Duration::ZERO;
+        let mut saw_tail_frame = false;
+        while player.state() != PlaybackState::Finished && std::time::Instant::now() < deadline {
+            if let Some(frame) = player.advance_and_decode().expect("advance") {
+                if frame.presentation_time > Duration::from_millis(600) {
+                    saw_tail_frame = true;
+                }
+            }
+            max_position = max_position.max(player.position());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            player.state(),
+            PlaybackState::Finished,
+            "playback must reach Finished; position={:?} max={max_position:?}",
+            player.position()
+        );
+        assert!(
+            max_position > Duration::from_millis(800),
+            "the clock must advance past the 400ms audio into the video tail \
+             (max position {max_position:?})"
+        );
+        assert!(
+            saw_tail_frame,
+            "frames past the audio end must decode once the wall-clock tail takes over"
+        );
+        assert_eq!(
+            player.position(),
+            duration,
+            "finished playback reports the full media duration"
+        );
     }
 
     /// expect: Packet exhaustion finishes playback even when duration metadata

@@ -339,6 +339,32 @@ mod tests {
             matches!(leak, Err(GitNostrError::VisibilityLeakBlocked { .. })),
             "private connection must refuse publishing to configured public relay"
         );
+
+        // Canonical-spelling variants of the same public relay must not
+        // evade the gate (trailing root dot + explicit default port).
+        let canonical_spelling_leak = build_repo_announcement(
+            RepoAnnouncementInput {
+                repo_id: "my-local-repo".to_string(),
+                visibility: ConnectionVisibility::Private,
+                name: None,
+                description: None,
+                clone_urls: vec!["http://127.0.0.1:8080/repo.git".to_string()],
+                web_urls: vec![],
+                relays_override: vec!["wss://relay.ngit.dev.:443".to_string()],
+                earliest_unique_commit: None,
+                maintainers: vec![],
+                upstream_fork: None,
+                hashtags: vec![],
+            },
+            &cfg,
+        );
+        assert!(
+            matches!(
+                canonical_spelling_leak,
+                Err(GitNostrError::VisibilityLeakBlocked { .. })
+            ),
+            "a trailing-dot/default-port spelling of a public relay must still be blocked"
+        );
     }
 
     #[test]

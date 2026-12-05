@@ -479,6 +479,7 @@ fn materialized_spec(
         run_id: run_id.to_string(),
         expected_dimensions,
         expected_passage_count,
+        database_sha256: Some(sha256_file(receipt_database_path)?),
         bundle_key: bundle_key.to_string(),
         assets: vec![BundleAsset {
             name: "zk-ref-open-part-000".to_string(),
@@ -535,6 +536,139 @@ fn materialized_provenance_admits_without_the_sealed_byte_digest() -> anyhow::Re
     let source = ReadOnlyPassageSource::open(&spec, PASSPHRASE)?;
     assert_eq!(source.identity().source_id, SOURCE_ID);
     search_fixture(&source)?;
+    Ok(())
+}
+
+/// expect: "A materialized database whose bytes change after the bundle was
+/// sealed fails closed, even when model, dimensions and passage count are
+/// unchanged." [P8]
+#[test]
+fn materialized_database_byte_change_is_rejected() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let manifest_path = fixture(directory.path())?;
+    let spec = materialized_spec(
+        directory.path(),
+        &manifest_path,
+        &fixture_run_id(directory.path())?,
+        hkask_storage::embedding_dim(),
+        1,
+        &"a".repeat(64),
+        PASSPHRASE,
+        &directory.path().join("reference.db"),
+    )?;
+
+    // Same row count, same dimensions, different passage bytes.
+    mutate_fixture_database(
+        directory.path(),
+        "UPDATE embeddings SET passage_text = 'tampered passage';
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )?;
+
+    let error = ReadOnlyPassageSource::open(&spec, PASSPHRASE)
+        .err()
+        .expect("a mutated materialized database must fail closed");
+    assert!(
+        matches!(error, FederatedRecallError::DigestMismatch { .. }),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// A legacy bundle with one database part is still byte-verifiable: the part
+/// is the whole assembled database, so its hash is the whole-database pin.
+#[test]
+fn legacy_single_part_bundle_binds_the_whole_database() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let manifest_path = fixture(directory.path())?;
+    let spec = materialized_spec(
+        directory.path(),
+        &manifest_path,
+        &fixture_run_id(directory.path())?,
+        hkask_storage::embedding_dim(),
+        1,
+        &"a".repeat(64),
+        PASSPHRASE,
+        &directory.path().join("reference.db"),
+    )?;
+    let bundle_path = directory.path().join("bundle.json");
+    let mut bundle: serde_json::Value = serde_json::from_slice(&std::fs::read(&bundle_path)?)?;
+    let digest = sha256_file(&directory.path().join("reference.db"))?;
+    bundle
+        .as_object_mut()
+        .expect("object")
+        .remove("database_sha256");
+    bundle["assets"] = serde_json::json!([{
+        "name": format!("{SOURCE_ID}.db.part-000"),
+        "sha256": digest,
+    }]);
+    std::fs::write(&bundle_path, serde_json::to_vec_pretty(&bundle)?)?;
+    let receipt_path = directory.path().join("materialization-receipt.json");
+    let mut receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path)?)?;
+    receipt["asset_sha256"] = serde_json::json!([digest]);
+    std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt)?)?;
+
+    let source = ReadOnlyPassageSource::open(&spec, PASSPHRASE)?;
+    search_fixture(&source)?;
+
+    mutate_fixture_database(
+        directory.path(),
+        "UPDATE embeddings SET passage_text = 'tampered passage';
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )?;
+    let error = ReadOnlyPassageSource::open(&spec, PASSPHRASE)
+        .err()
+        .expect("the single-part legacy pin must still bind the live bytes");
+    assert!(
+        matches!(error, FederatedRecallError::DigestMismatch { .. }),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// A legacy multi-part bundle has no whole-database pin (part hashes cannot
+/// be combined into one), so admission fails closed instead of trusting
+/// path/count metadata.
+#[test]
+fn legacy_multipart_bundle_without_whole_digest_fails_closed() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let manifest_path = fixture(directory.path())?;
+    let spec = materialized_spec(
+        directory.path(),
+        &manifest_path,
+        &fixture_run_id(directory.path())?,
+        hkask_storage::embedding_dim(),
+        1,
+        &"a".repeat(64),
+        PASSPHRASE,
+        &directory.path().join("reference.db"),
+    )?;
+    let bundle_path = directory.path().join("bundle.json");
+    let mut bundle: serde_json::Value = serde_json::from_slice(&std::fs::read(&bundle_path)?)?;
+    bundle
+        .as_object_mut()
+        .expect("object")
+        .remove("database_sha256");
+    bundle["assets"] = serde_json::json!([
+        {"name": format!("{SOURCE_ID}.db.part-000"), "sha256": "a".repeat(64)},
+        {"name": format!("{SOURCE_ID}.db.part-001"), "sha256": "b".repeat(64)},
+    ]);
+    std::fs::write(&bundle_path, serde_json::to_vec_pretty(&bundle)?)?;
+    let receipt_path = directory.path().join("materialization-receipt.json");
+    let mut receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path)?)?;
+    receipt["asset_sha256"] = serde_json::json!(["a".repeat(64), "b".repeat(64)]);
+    std::fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt)?)?;
+
+    let error = ReadOnlyPassageSource::open(&spec, PASSPHRASE)
+        .err()
+        .expect("an unbound legacy multi-part bundle must fail closed");
+    assert!(
+        matches!(error, FederatedRecallError::InvalidManifest(_)),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("whole-database digest"),
+        "{error}"
+    );
     Ok(())
 }
 

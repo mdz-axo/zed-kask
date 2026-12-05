@@ -390,6 +390,7 @@ impl<'a> ConvertService<'a> {
         page_images: Vec<image::DynamicImage>,
         model: &str,
         include_structure: bool,
+        native_pages: Option<Vec<String>>,
     ) -> (
         usize,
         PipelineOutcome,
@@ -400,7 +401,22 @@ impl<'a> ConvertService<'a> {
     ) {
         let expected = page_images.len();
         let outcome = self.run_standard_pipeline(page_images, model).await;
-        let text = join_page_text(outcome.results.iter().map(|result| result.text.as_str()));
+        // Overwrite native text only where a replacement succeeded; a failed
+        // page keeps its native words (F066). Force-OCR has no native text
+        // and keeps the results-only assembly.
+        let text = if let Some(mut per_page) = native_pages {
+            if per_page.len() < expected {
+                per_page.resize(expected, String::new());
+            }
+            for result in &outcome.results {
+                if let Some(slot) = per_page.get_mut(result.page_index) {
+                    *slot = result.text.clone();
+                }
+            }
+            join_page_text(per_page.iter().map(String::as_str))
+        } else {
+            join_page_text(outcome.results.iter().map(|result| result.text.as_str()))
+        };
         let word_count = text.split_whitespace().count();
         let structure = markdown_pages_to_structure(
             outcome
@@ -699,8 +715,13 @@ impl<'a> ConvertService<'a> {
                             }
                         };
                         let (expected, outcome, text, word_count, block_count, structure_value) =
-                            self.whole_doc_pipeline_pieces(page_images, &model, include_structure)
-                                .await;
+                            self.whole_doc_pipeline_pieces(
+                                page_images,
+                                &model,
+                                include_structure,
+                                None,
+                            )
+                            .await;
                         let result = serde_json::json!({
                             "format": format, "path": path, "method": "ocr_pipeline",
                             "model": model, "text": text, "word_count": word_count,
@@ -787,31 +808,25 @@ impl<'a> ConvertService<'a> {
             // order. Avoids re-OCRing text-native pages.
             if let ExtractOutcome::PartialOcr {
                 ref page_texts,
-                ref ocr_pages,
+                ref ocr_plan,
                 ref verdicts,
                 ..
             } = quick_result
-                && !ocr_pages.is_empty()
+                && !ocr_plan.is_empty()
                 && self.has_ocr()
                 && let Ok(model) = self.resolve_ocr_model(None).await
             {
                 match decimation::pdf_to_images_for_pages(
                     std::path::Path::new(&path),
                     crate::ocr::OCR_IMAGE_LONG_EDGE,
-                    ocr_pages,
+                    &ocr_plan.source_indices(),
                 )
                 .await
                 {
                     Ok(page_images) if !page_images.is_empty() => {
                         let outcome = self.run_standard_pipeline(page_images, &model).await;
                         let mut per_page: Vec<String> = page_texts.clone();
-                        for (k, result) in outcome.results.iter().enumerate() {
-                            if let Some(&page_idx) = ocr_pages.get(k)
-                                && page_idx < per_page.len()
-                            {
-                                per_page[page_idx] = result.text.clone();
-                            }
-                        }
+                        apply_selective_ocr_results(&mut per_page, ocr_plan, &outcome.results);
                         let text = join_page_text(per_page.iter().map(String::as_str));
                         let word_count = text.split_whitespace().count();
                         let structure = markdown_pages_to_structure(
@@ -832,7 +847,7 @@ impl<'a> ConvertService<'a> {
                             "format": format, "path": path, "method": "selective_ocr",
                             "model": model, "text": text, "word_count": word_count,
                             "pages": page_texts.len(),
-                            "ocr_pages": ocr_pages.len(),
+                            "ocr_pages": ocr_plan.len(),
                             "block_count": block_count,
                             "structure": structure_value,
                             "triage": triage_summary,
@@ -859,12 +874,18 @@ impl<'a> ConvertService<'a> {
             if self.has_ocr()
                 && let Ok(model) = self.resolve_ocr_model(None).await
             {
+                let native_pages = native_pages_for_whole_doc(&quick_result, target_set.as_ref());
                 let imgs_res = render_whole_doc_pages(&resolved, target_set.as_ref()).await;
                 match imgs_res {
                     Ok(page_images) => {
                         let (expected, outcome, text, word_count, block_count, structure_value) =
-                            self.whole_doc_pipeline_pieces(page_images, &model, include_structure)
-                                .await;
+                            self.whole_doc_pipeline_pieces(
+                                page_images,
+                                &model,
+                                include_structure,
+                                native_pages,
+                            )
+                            .await;
                         let result = serde_json::json!({
                             "format": format, "path": path, "method": "ocr_pipeline",
                             "model": model, "text": text, "word_count": word_count,
@@ -956,7 +977,7 @@ impl<'a> ConvertService<'a> {
             ExtractOutcome::PartialOcr {
                 page_texts,
                 word_count,
-                ocr_pages,
+                ocr_plan,
                 verdicts: _,
             } => {
                 // Selective OCR was unavailable or decimation failed; OCR
@@ -972,7 +993,7 @@ impl<'a> ConvertService<'a> {
                     "text": native_text,
                     "word_count": word_count,
                     "pages": page_texts.len(),
-                    "ocr_pages_skipped": ocr_pages.len(),
+                    "ocr_pages_skipped": ocr_plan.len(),
                     "ocr_available": false,
                 }))
             }
@@ -1358,20 +1379,12 @@ pub(crate) async fn extract_text_with_order(
                                     structure: None,
                                 }
                             } else {
-                                // Mixed or scanned: keep per-page native text
-                                // (OCR pages emptied) so the caller can
-                                // interleave OCR results in page order.
-                                let page_texts: Vec<String> = per_page
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, t)| {
-                                        if ocr_pages.contains(&i) {
-                                            String::new()
-                                        } else {
-                                            t.clone()
-                                        }
-                                    })
-                                    .collect();
+                                // Mixed or scanned: retain every page's native
+                                // text. The selective OCR path overwrites a
+                                // page only when its replacement succeeds;
+                                // the no-OCR return serves this retained text
+                                // instead of blanking flagged pages (F066).
+                                let page_texts: Vec<String> = per_page.clone();
                                 let native_wc = page_texts
                                     .iter()
                                     .map(|t| t.split_whitespace().count())
@@ -1379,7 +1392,7 @@ pub(crate) async fn extract_text_with_order(
                                 ExtractOutcome::PartialOcr {
                                     page_texts,
                                     word_count: native_wc,
-                                    ocr_pages,
+                                    ocr_plan: OcrPagePlan::identity(ocr_pages),
                                     verdicts,
                                 }
                             }
@@ -1464,11 +1477,88 @@ pub(crate) async fn extract_text_with_order(
     Ok(extract_result)
 }
 
+/// Native page text aligned with the pages `render_whole_doc_pages` renders
+/// for the whole-document OCR fallback. `PartialOcr` is already
+/// target-filtered; `NeedsOcr`/`Success` carry raw pdftotext text that must
+/// be split and target-filtered here.
+fn native_pages_for_whole_doc(
+    outcome: &ExtractOutcome,
+    target: Option<&std::collections::HashSet<usize>>,
+) -> Option<Vec<String>> {
+    let select = |pages: Vec<String>| match target {
+        Some(target) if !target.is_empty() => pages
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| target.contains(&(index + 1)))
+            .map(|(_, page)| page)
+            .collect(),
+        _ => pages,
+    };
+    match outcome {
+        ExtractOutcome::PartialOcr { page_texts, .. } => Some(page_texts.clone()),
+        ExtractOutcome::NeedsOcr { partial_text, .. } if !partial_text.is_empty() => {
+            Some(select(crate::ocr::split_pdftotext_pages(partial_text)))
+        }
+        ExtractOutcome::Success { text, .. } if !text.is_empty() => {
+            Some(select(crate::ocr::split_pdftotext_pages(text)))
+        }
+        _ => None,
+    }
+}
+
+/// Overwrite native page text with successful selective-OCR results.
+///
+/// `plan` carries each OCR page's original 0-based PDF index and its write
+/// slot in `per_page` (the filtered text buffer). `results` contains only
+/// successful pages, each tagged with its 0-based position in the OCR request
+/// (`OcrResult::page_index`), so a failed first page never shifts a later
+/// result into the wrong slot (F065).
+fn apply_selective_ocr_results(
+    per_page: &mut [String],
+    plan: &OcrPagePlan,
+    results: &[crate::ocr::OcrResult],
+) {
+    for result in results {
+        let Some(source_index) = plan.source_index(result.page_index) else {
+            tracing::warn!(
+                target: "hkask.docproc",
+                page_index = result.page_index,
+                requested = plan.len(),
+                "selective OCR result index outside the request — dropping result"
+            );
+            continue;
+        };
+        let Some(position) = plan.output_position(result.page_index) else {
+            tracing::warn!(
+                target: "hkask.docproc",
+                page_index = result.page_index,
+                source_index,
+                "selective OCR result has no filtered write slot — dropping result"
+            );
+            continue;
+        };
+        if let Some(slot) = per_page.get_mut(position) {
+            *slot = result.text.clone();
+        } else {
+            tracing::warn!(
+                target: "hkask.docproc",
+                page_index = result.page_index,
+                source_index,
+                position,
+                pages = per_page.len(),
+                "selective OCR write slot outside the page buffer — dropping result"
+            );
+        }
+    }
+}
+
 /// Filter a PDF `ExtractOutcome` to a target page set (1-based).
 ///
 /// `Success`: split on form-feed, keep only target pages, rejoin.
-/// `PartialOcr`: filter `page_texts`, `ocr_pages`, and `verdicts` to target
-/// pages. `NeedsOcr`: returned unchanged (no per-page structure; the caller's
+/// `PartialOcr`: filter `page_texts` and `verdicts` to target pages; the
+/// `OcrPagePlan` keeps source PDF indices for the renderer and pairs each
+/// with its filtered write slot.
+/// `NeedsOcr`: returned unchanged (no per-page structure; the caller's
 /// decimation path handles page selection separately).
 pub(crate) fn filter_outcome_to_pages(
     outcome: ExtractOutcome,
@@ -1496,7 +1586,7 @@ pub(crate) fn filter_outcome_to_pages(
         }
         ExtractOutcome::PartialOcr {
             page_texts,
-            ocr_pages,
+            ocr_plan,
             verdicts,
             ..
         } => {
@@ -1510,14 +1600,10 @@ pub(crate) fn filter_outcome_to_pages(
                 .iter()
                 .map(|index| page_texts[*index].clone())
                 .collect();
-            let filtered_ocr: Vec<usize> = ocr_pages
-                .into_iter()
-                .filter_map(|source_index| {
-                    selected_source_indices
-                        .iter()
-                        .position(|selected| *selected == source_index)
-                })
-                .collect();
+            // The plan keeps source PDF indices for the renderer and pairs
+            // each with its filtered write slot (F067).
+            let filtered_plan =
+                OcrPagePlan::filtered(&ocr_plan.source_indices(), &selected_source_indices);
             let filtered_verdicts: Vec<crate::ocr::TriageVerdict> = verdicts
                 .into_iter()
                 .filter(|v| target.contains(&v.page_number))
@@ -1529,7 +1615,7 @@ pub(crate) fn filter_outcome_to_pages(
             ExtractOutcome::PartialOcr {
                 page_texts: filtered_texts,
                 word_count: wc,
-                ocr_pages: filtered_ocr,
+                ocr_plan: filtered_plan,
                 verdicts: filtered_verdicts,
             }
         }
@@ -1588,10 +1674,12 @@ pub(crate) enum ExtractOutcome {
     },
     /// Per-page triage found a mix of text-native and OCR-needing pages.
     ///
-    /// `native_text` is the text of the text-native pages only (OCR-needing
-    /// pages are omitted, to be filled in by the caller's selective OCR pass).
-    /// `ocr_pages` are 0-based page indices that must go through the OCR
-    /// pipeline. `verdicts` is the full per-page triage for reporting/Regulation.
+    /// `page_texts` retains every page's native text. OCR paths overwrite a
+    /// page only when a replacement succeeds; when OCR is unavailable the
+    /// retained native text is what the partial result serves.
+    /// `ocr_plan` owns the source-PDF → filtered-output page mapping; it is
+    /// the only place that knows the two index spaces.
+    /// `verdicts` is the full per-page triage for reporting/Regulation.
     ///
     /// This outcome replaces the former silent-loss path where a mixed PDF
     /// with ≥100 whole-doc words returned `Success` and dropped per-page
@@ -1599,9 +1687,76 @@ pub(crate) enum ExtractOutcome {
     PartialOcr {
         page_texts: Vec<String>,
         word_count: usize,
-        ocr_pages: Vec<usize>,
+        ocr_plan: OcrPagePlan,
         verdicts: Vec<crate::ocr::TriageVerdict>,
     },
+}
+
+/// The source-PDF → filtered-output page mapping for selective OCR.
+///
+/// `source_index` is the page's 0-based index in the original PDF (what the
+/// renderer needs); `output_position` is its slot in the filtered
+/// `page_texts` buffer (what the writer needs). Keeping the pairs together
+/// makes the two index spaces impossible to confuse — the F065/F067 defects
+/// were parallel vectors that could drift apart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OcrPagePlan {
+    pages: Vec<(usize, usize)>,
+}
+
+impl OcrPagePlan {
+    /// Identity plan: no target-page filtering has happened yet.
+    pub(crate) fn identity(source_indices: Vec<usize>) -> Self {
+        Self {
+            pages: source_indices
+                .into_iter()
+                .map(|source_index| (source_index, source_index))
+                .collect(),
+        }
+    }
+
+    /// Keep only OCR pages that survive a target-page filter, pairing each
+    /// with its position in the filtered buffer.
+    pub(crate) fn filtered(source_indices: &[usize], selected_source_indices: &[usize]) -> Self {
+        let pages = source_indices
+            .iter()
+            .filter_map(|source_index| {
+                selected_source_indices
+                    .iter()
+                    .position(|selected| selected == source_index)
+                    .map(|position| (*source_index, position))
+            })
+            .collect();
+        Self { pages }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Source PDF page indices in request order, for the renderer.
+    pub(crate) fn source_indices(&self) -> Vec<usize> {
+        self.pages
+            .iter()
+            .map(|(source_index, _)| *source_index)
+            .collect()
+    }
+
+    /// The filtered output slot for the OCR result at `request_index`.
+    pub(crate) fn output_position(&self, request_index: usize) -> Option<usize> {
+        self.pages.get(request_index).map(|(_, position)| *position)
+    }
+
+    /// The source PDF index for the OCR result at `request_index`.
+    pub(crate) fn source_index(&self, request_index: usize) -> Option<usize> {
+        self.pages
+            .get(request_index)
+            .map(|(source_index, _)| *source_index)
+    }
 }
 
 #[cfg(test)]
@@ -1633,26 +1788,185 @@ mod ocr_guards {
         );
     }
 
-    /// expect: Selected source-page indices are remapped into the window-local text buffer.
+    /// expect: the plan keeps source PDF indices for rendering and pairs each
+    /// with its filtered write slot.
     #[test]
     fn target_page_filter_remaps_ocr_indices() {
         let outcome = ExtractOutcome::PartialOcr {
             page_texts: vec!["p1".into(), "p2".into(), "p3".into(), "p4".into()],
             word_count: 4,
-            ocr_pages: vec![2, 3],
+            ocr_plan: OcrPagePlan::identity(vec![2, 3]),
             verdicts: Vec::new(),
         };
         let filtered = filter_outcome_to_pages(outcome, &std::collections::HashSet::from([3, 4]));
         let ExtractOutcome::PartialOcr {
             page_texts,
-            ocr_pages,
+            ocr_plan,
             ..
         } = filtered
         else {
             panic!("expected partial OCR");
         };
         assert_eq!(page_texts, ["p3", "p4"]);
-        assert_eq!(ocr_pages, [0, 1]);
+        assert_eq!(ocr_plan.source_indices(), [2, 3]);
+        assert_eq!(ocr_plan.output_position(0), Some(0));
+        assert_eq!(ocr_plan.output_position(1), Some(1));
+    }
+
+    /// expect: whole-document native fallback follows target-page selection.
+    #[test]
+    fn whole_doc_native_pages_follow_target_selection() {
+        let target = std::collections::HashSet::from([3, 4]);
+        let needs_ocr = ExtractOutcome::NeedsOcr {
+            partial_text: "p1\u{000c}p2\u{000c}p3\u{000c}p4".into(),
+            word_count: 4,
+        };
+        assert_eq!(
+            native_pages_for_whole_doc(&needs_ocr, Some(&target)).expect("native pages"),
+            ["p3", "p4"]
+        );
+        let partial = ExtractOutcome::PartialOcr {
+            page_texts: vec!["p3".into(), "p4".into()],
+            word_count: 2,
+            ocr_plan: OcrPagePlan::filtered(&[2, 3], &[2, 3]),
+            verdicts: Vec::new(),
+        };
+        assert_eq!(
+            native_pages_for_whole_doc(&partial, Some(&target)).expect("native pages"),
+            ["p3", "p4"]
+        );
+    }
+
+    fn scratch_dir() -> tempfile::TempDir {
+        let root = std::env::current_dir()
+            .expect("cwd")
+            .join("target/convert-test");
+        std::fs::create_dir_all(&root).expect("scratch root");
+        tempfile::tempdir_in(root).expect("scratch dir")
+    }
+
+    /// Scripted executor: consumes canned outcomes by call order, so a
+    /// first-page failure followed by a second-page success is deterministic.
+    struct ScriptedPageExecutor {
+        script: Vec<Result<String, OcrError>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl OcrExecutor for ScriptedPageExecutor {
+        async fn execute(
+            &self,
+            page_index: usize,
+            _model: &str,
+            _image: &image::DynamicImage,
+        ) -> Result<OcrResult, OcrError> {
+            let call = self
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match self.script.get(call) {
+                Some(Ok(text)) => Ok(OcrResult::new(page_index, "scripted", text.clone())),
+                Some(Err(error)) => Err(error.clone()),
+                None => Err(OcrError::BackendFailed {
+                    model: "scripted".into(),
+                    message: "script exhausted".into(),
+                }),
+            }
+        }
+    }
+
+    /// expect: a failed first OCR page does not shift the second page's
+    /// successful result into the first page's slot.
+    #[tokio::test]
+    async fn selective_ocr_failed_first_page_keeps_native_and_uses_second_slot() {
+        let executor = Arc::new(ScriptedPageExecutor {
+            script: vec![
+                Err(OcrError::BackendFailed {
+                    model: "scripted".into(),
+                    message: "first page fails".into(),
+                }),
+                Ok("second page ocr text".into()),
+            ],
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let pages = vec![crate::helpers::inked_page(), crate::helpers::inked_page()];
+        let outcome = pipeline::run_pipeline(pages, 2, executor, "scripted", None).await;
+        assert_eq!(outcome.results.len(), 1);
+        assert_eq!(outcome.results[0].page_index, 1);
+
+        // Source PDF pages [2,3] map to slots [0,1] in the filtered
+        // two-page buffer.
+        let mut per_page = vec!["native first".to_string(), "native second".to_string()];
+        let plan = OcrPagePlan::filtered(&[2, 3], &[2, 3]);
+        apply_selective_ocr_results(&mut per_page, &plan, &outcome.results);
+        assert_eq!(per_page, ["native first", "second page ocr text"]);
+    }
+
+    /// expect: with OCR unavailable, a short PDF still returns its native words.
+    #[tokio::test]
+    async fn no_ocr_short_pdf_retains_native_text() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch_dir();
+        let pdf = dir.path().join("short.pdf");
+        crate::helpers::write_text_pdf(
+            &pdf,
+            &["one two three four five six seven eight nine ten"],
+        )?;
+        let service = test_service(Arc::new(VisionMockPort {
+            vision_text: String::new(),
+        }));
+        let result = service
+            .convert(
+                pdf.to_string_lossy().into_owned(),
+                false,
+                None,
+                false,
+                crate::tools::document::PdfTextOrder::Layout,
+            )
+            .await?;
+        assert_eq!(result["method"], "text_extraction_partial");
+        assert_eq!(result["ocr_available"], false);
+        assert_eq!(result["ocr_pages_skipped"], 1);
+        assert_eq!(result["word_count"], 10);
+        let text = result["text"].as_str().expect("partial text");
+        assert!(
+            text.contains("one two three four five six seven eight nine ten"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    /// expect: with OCR unavailable, a mixed PDF keeps the flagged page's
+    /// native words alongside the text-native page.
+    #[tokio::test]
+    async fn no_ocr_mixed_pdf_retains_flagged_page_native_words()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch_dir();
+        let pdf = dir.path().join("mixed.pdf");
+        let native = "aardvark badger camel dolphin eagle\n\
+                       ferret giraffe herring impala jackal\n\
+                       koala lemur marmot newt otter\n\
+                       puffin quail rabbit salmon turtle";
+        let flagged = "retained native words on flagged pages";
+        crate::helpers::write_text_pdf(&pdf, &[native, flagged])?;
+        let service = test_service(Arc::new(VisionMockPort {
+            vision_text: String::new(),
+        }));
+        let result = service
+            .convert(
+                pdf.to_string_lossy().into_owned(),
+                false,
+                None,
+                false,
+                crate::tools::document::PdfTextOrder::Layout,
+            )
+            .await?;
+        assert_eq!(result["method"], "text_extraction_partial");
+        assert_eq!(result["ocr_available"], false);
+        assert_eq!(result["ocr_pages_skipped"], 1, "{result}");
+        assert_eq!(result["pages"], 2);
+        let text = result["text"].as_str().expect("partial text");
+        assert!(text.contains("aardvark badger"), "{text}");
+        assert!(text.contains(flagged), "{text}");
+        Ok(())
     }
 
     /// The `generate` refusal shared by the test vision ports: every mock here

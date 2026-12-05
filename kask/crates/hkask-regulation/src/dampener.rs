@@ -190,8 +190,17 @@ impl Dampener {
             .seen
             .retain(|_, last_seen| now.duration_since(*last_seen) < max_window);
 
+        // Metacognitive overrides dedup on their own longer window; the
+        // standard window only governs routine directives. Using self.window
+        // here let an override re-issue after the standard window, resetting
+        // its remaining calls before the configured metacognitive window.
+        let dedup_window = if directive.is_metacognitive() {
+            self.metacognitive_window
+        } else {
+            self.window
+        };
         if let Some(last_seen) = state.seen.get(&fingerprint)
-            && now.duration_since(*last_seen) < self.window
+            && now.duration_since(*last_seen) < dedup_window
         {
             return true;
         }
@@ -214,3 +223,6 @@ impl Default for Dampener {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -27,9 +27,9 @@ use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
 use hkask_wallet_core::{
-    LightningError, LightningRail, PaymentRail, PolicyRefusal, RollingSpendLedger, Satoshis,
-    SpendIntent, WalletNetwork, decode_bolt11, generate_session_hmac_key, mint_approval_receipt,
-    policy::APPROVAL_RECEIPT_TTL_SECS,
+    LightningError, LightningRail, Millisatoshis, PaymentRail, PolicyRefusal, RollingSpendLedger,
+    Satoshis, SpendIntent, WalletNetwork, decode_bolt11, generate_session_hmac_key,
+    mint_approval_receipt, policy::APPROVAL_RECEIPT_TTL_SECS,
 };
 use settings::Settings as _;
 use tokio::sync::oneshot;
@@ -496,16 +496,23 @@ async fn handle_with_state(
                     return;
                 }
             };
-            let outcome = cx
-                .background_executor()
-                .spawn(async move {
-                    let rail = crate::nwc_rail::NwcRail::new(nwc_uri);
-                    crate::nwc_rail::execute_nwc_query(&rail, &query)
-                        .await
-                        .map(WalletApprovalResponse::NwcResult)
-                        .map_err(lightning_err_to_ipc)
-                })
-                .await;
+            // NWC uses tokio timers/IO, so it must run on the Tokio runtime, not
+            // GPUI's background executor (which has no Tokio reactor).
+            let outcome = gpui_tokio::Tokio::spawn(&*cx, async move {
+                let rail = crate::nwc_rail::NwcRail::new(nwc_uri);
+                crate::nwc_rail::execute_nwc_query(&rail, &query)
+                    .await
+                    .map(WalletApprovalResponse::NwcResult)
+                    .map_err(lightning_err_to_ipc)
+            })
+            .await;
+            let outcome = match outcome {
+                Ok(outcome) => outcome,
+                Err(join_error) => Err(refusal(
+                    "Unavailable",
+                    format!("NWC query task failed: {join_error}"),
+                )),
+            };
             let _ = reply.send(outcome);
         }
         WalletApprovalOperation::SpendApprove(intent) => {
@@ -579,8 +586,25 @@ async fn handle_with_state(
                 return;
             }
 
-            // 4. Only AFTER explicit operator approval: verify mainnet consent belt (T10),
-            //    reserve budget atomically, and mint the short-lived HMAC receipt.
+            // 4. Only AFTER explicit operator approval: re-establish every
+            //    authorization input. The grant, policy and clock were
+            //    snapshotted before a modal that may have stayed open
+            //    arbitrarily long; a revocation, tightened cap, or the
+            //    passage of time must invalidate this in-flight payment.
+            if !crate::delegation_grants::grant_holds(
+                Some(&grant),
+                crate::delegation_grants::WALLET_SPEND_APPROVE,
+            ) {
+                let _ = reply.send(Err(refusal(
+                    "Auth",
+                    "the wallet_spend_approve grant was revoked while the approval dialog was open",
+                )));
+                return;
+            }
+            let policy = cx.update(|cx| KaskSettings::get_global(cx).wallet.to_spend_cap_policy());
+            let now_secs = current_unix_secs();
+            // verify mainnet consent belt (T10), reserve budget atomically,
+            // and mint the short-lived HMAC receipt.
             let outcome =
                 finalize_after_approval(&intent, &policy, ledger, hmac_key, now_secs, cx).await;
             let _ = reply.send(outcome);
@@ -784,13 +808,29 @@ async fn finalize_after_approval(
             }
         };
         let expected_hash = decoded.payment_hash;
-        let pay_res = cx
-            .background_executor()
-            .spawn(async move {
-                let rail = crate::nwc_rail::NwcRail::new(nwc_uri);
-                rail.pay_invoice(&bolt11, &expected_hash).await
-            })
-            .await;
+        // NWC uses tokio timers/IO; GPUI's background executor has no Tokio
+        // reactor, so dispatch on the shared Tokio runtime. The approved
+        // max fee travels with the request so the rail can refuse an
+        // over-cap settlement.
+        let max_fee_msat = Millisatoshis::new(intent.max_fee.as_u64().saturating_mul(1000));
+        let pay_res = gpui_tokio::Tokio::spawn(cx, async move {
+            let rail = crate::nwc_rail::NwcRail::new(nwc_uri);
+            rail.pay_invoice(&bolt11, &expected_hash, max_fee_msat)
+                .await
+        })
+        .await;
+        let pay_res = match pay_res {
+            Ok(result) => result,
+            Err(join_error) => {
+                // Unknown payment state: keep the reservation so the
+                // rolling 24h budget never under-counts an in-flight or
+                // possibly-settled spend.
+                return Err(refusal(
+                    "Unavailable",
+                    format!("NWC payment task failed: {join_error}"),
+                ));
+            }
+        };
         match pay_res {
             Ok(paid) => {
                 let fee_sats = paid
@@ -842,6 +882,10 @@ fn lightning_err_to_ipc(err: LightningError) -> InferenceErrorPayload {
         LightningError::InvalidPreimage | LightningError::MalformedResponse(_) => "InvalidResponse",
         LightningError::PaymentFailed(_) => "PaymentFailed",
         LightningError::Transport(_) => "Unavailable",
+        // The payment settled but its fee was not authorized. The engine
+        // must treat this as an uncertain outcome (reconciling), never as a
+        // decline: funds may already have moved.
+        LightningError::FeeCapExceeded { .. } => "FeeCapExceeded",
     };
     refusal(code, err.to_string())
 }

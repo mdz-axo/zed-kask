@@ -2070,6 +2070,8 @@ fn run_agent_thread_view_test(
         path: format!("{}/test-image.png", worktree_name),
         start_line: None,
         end_line: None,
+        start_byte: None,
+        end_byte: None,
     };
     let run_task = cx.update(|cx| {
         tool.clone()

@@ -774,6 +774,12 @@ impl NostrViewer {
                         let fetch_url = link.url.clone();
                         let is_video = is_platform_video_url(&url);
                         let video_widget = self.link_video_widgets.get(&url).cloned();
+                        if let Some(widget) = &video_widget {
+                            // Embedded in this render: arm the visibility
+                            // heartbeat so the watchdog suspends it once the
+                            // detail selection moves away (F023).
+                            widget.update(cx, |widget, cx| widget.mark_visible(cx));
+                        }
                         let video_req = self.link_video_requests.get(&url);
                         let video_loading =
                             video_req.is_some_and(|req| matches!(req.state, Load::Loading));

@@ -531,6 +531,17 @@ async fn download_audio_bytes(
                 "audio download URL must not contain embedded credentials".to_string(),
             ));
         }
+        // The connect-time DNS resolver only sees hostnames. Literal IPs
+        // (and local/internal names) must be rejected here, before reqwest
+        // connects to them directly; production callers pre-validate, but
+        // this helper must be safe on its own.
+        if let Some(host) = parsed.host()
+            && !hkask_types::net_guard::is_public_host(host.clone())
+        {
+            return Err(InferenceError::Connection(format!(
+                "audio download URL host is not public: {host}"
+            )));
+        }
         let safe_client = reqwest::Client::builder()
             .no_proxy()
             .redirect_policy(reqwest::redirect::Policy::none())
@@ -853,9 +864,27 @@ mod tests {
             .await
             .expect_err("loopback HTTP URL must be refused by SSRF-hardened audio downloader");
         assert!(
-            err.to_string().contains("audio download failed"),
+            err.to_string().contains("not public"),
             "unexpected error: {err}"
         );
+
+        // Literal non-public destinations must be refused by the host check
+        // itself, not by a downstream connection failure.
+        for url in [
+            "http://10.0.0.1/audio.wav",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[::1]/audio.wav",
+            "http://[::ffff:127.0.0.1]/audio.wav",
+            "http://metadata.internal/audio.wav",
+        ] {
+            let err = download_audio_bytes(&reqwest::Client::new(), url)
+                .await
+                .expect_err("non-public literal destination must be refused");
+            assert!(
+                err.to_string().contains("not public"),
+                "{url}: unexpected error: {err}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -873,7 +902,7 @@ mod tests {
             .await
             .expect_err("uppercase HTTP loopback must be refused by HTTP SSRF guard");
         assert!(
-            upper_err.to_string().contains("audio download failed"),
+            upper_err.to_string().contains("not public"),
             "expected HTTP SSRF refusal (not local file read), got: {upper_err}"
         );
 

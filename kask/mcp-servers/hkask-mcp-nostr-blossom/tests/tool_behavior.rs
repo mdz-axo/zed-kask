@@ -53,7 +53,11 @@ fn store_payload(
     owner: &[u8; 32],
 ) -> String {
     let sha = hex::encode(Sha256::digest(payload));
-    let staged = state.store.temp_path(state.next_nonce());
+    let (staged, staged_file) = state
+        .store
+        .create_staged_file()
+        .expect("creates staged blob");
+    drop(staged_file);
     std::fs::write(&staged, payload).expect("writes staged blob");
     state
         .store

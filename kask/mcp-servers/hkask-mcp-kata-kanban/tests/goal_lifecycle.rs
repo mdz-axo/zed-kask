@@ -65,7 +65,7 @@ fn reply(input: GoalAssessmentInput, status: CriterionEvidenceStatus) -> Assessm
             .into_iter()
             .map(|c| CriterionFinding {
                 criterion_id: c.id,
-                status: status.clone(),
+                status,
                 evidence_ids: vec!["file".into()],
                 note: "Only fetched file contents were checked".into(),
             })

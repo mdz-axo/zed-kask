@@ -25,6 +25,14 @@ use hkask_keystore::keychain_keys::{KEY_DB_PASSPHRASE, KEY_DB_PASSPHRASE_PENDING
 use hkask_storage::ConfirmedInventory;
 use std::path::{Path, PathBuf};
 
+mod state;
+
+pub use state::PendingRotationState;
+pub(crate) use state::{
+    ensure_pending_key_is_not_the_only_key, read_guardable_state, read_pending_record,
+    write_pending_record,
+};
+
 /// Location of the pending-rotation record, under the hKask data dir and
 /// beside the maintenance catalogue. Never holds the passphrase itself —
 /// only the confirmed rotate paths and the last application error.
@@ -47,6 +55,17 @@ pub enum PassphraseRotationError {
          schedule it again"
     )]
     Inconsistent { detail: String },
+    /// Rotation has begun and at least one database does not open with the
+    /// current main passphrase. Deleting or replacing the pending key now
+    /// would destroy the only key that opens it.
+    #[error(
+        "The scheduled passphrase change has already started rotating databases; \
+         {path} does not open with the current main passphrase. Cancelling or \
+         replacing the change now would discard the only key that may open it — \
+         start the editor to finish the rotation (or restore the database), then \
+         retry"
+    )]
+    RotationInProgress { path: PathBuf },
     /// The pending-rotation record could not be read or written.
     #[error("Pending-rotation record error: {0}")]
     PendingRecord(String),
@@ -63,14 +82,70 @@ pub enum PassphraseRotationError {
     RotationFailed { message: String },
 }
 
-/// The durable state of a scheduled, not-yet-applied rotation.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct PendingRotationState {
-    pub rotate_paths: Vec<PathBuf>,
-    /// The error from the last application attempt, if any — surfaced by
-    /// the Security page so a repeatedly-failing change cannot sit silent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
+/// The keychain operations the rotation flow needs. A trait so the
+/// crash-safety guard is testable without the OS keyring.
+pub(crate) trait RotationKeyStore {
+    fn retrieve(
+        &self,
+        key: &str,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, hkask_keystore::keychain::KeychainError>;
+    fn store(
+        &self,
+        key: &str,
+        secret: &[u8],
+    ) -> Result<(), hkask_keystore::keychain::KeychainError>;
+    fn delete(&self, key: &str) -> Result<(), hkask_keystore::keychain::KeychainError>;
+    /// The passphrase currently protecting the databases. The main keychain
+    /// slot wins; the canonical env/keychain resolver is the fallback.
+    fn main_passphrase(
+        &self,
+    ) -> Result<zeroize::Zeroizing<String>, hkask_keystore::keychain::KeychainError>;
+}
+
+/// Production key store: the OS keychain.
+struct OsRotationKeyStore;
+
+impl RotationKeyStore for OsRotationKeyStore {
+    fn retrieve(
+        &self,
+        key: &str,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, hkask_keystore::keychain::KeychainError> {
+        Keychain.retrieve_by_key(key)
+    }
+
+    fn store(
+        &self,
+        key: &str,
+        secret: &[u8],
+    ) -> Result<(), hkask_keystore::keychain::KeychainError> {
+        Keychain.store_by_key(key, secret)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), hkask_keystore::keychain::KeychainError> {
+        Keychain.delete_by_key(key)
+    }
+
+    fn main_passphrase(
+        &self,
+    ) -> Result<zeroize::Zeroizing<String>, hkask_keystore::keychain::KeychainError> {
+        use hkask_keystore::keychain::KeychainError;
+        match Keychain.retrieve_by_key(KEY_DB_PASSPHRASE) {
+            Ok(bytes) => passphrase_from_utf8(bytes),
+            Err(KeychainError::NotFound(_)) => resolve_db_passphrase_string(),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn passphrase_from_utf8(
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+) -> Result<zeroize::Zeroizing<String>, hkask_keystore::keychain::KeychainError> {
+    match std::str::from_utf8(&bytes) {
+        Ok(passphrase) => Ok(zeroize::Zeroizing::new(passphrase.to_string())),
+        Err(error) => Err(hkask_keystore::keychain::KeychainError::Platform(format!(
+            "DB passphrase is not valid UTF-8: {error}"
+        ))),
+    }
 }
 
 /// What `apply_db_rotation` did, for honest startup logging.
@@ -95,6 +170,20 @@ pub fn schedule_db_passphrase_rotation(
     new_passphrase: &str,
     receipt: &ConfirmedInventory,
 ) -> Result<(), PassphraseRotationError> {
+    schedule_db_passphrase_rotation_with(
+        &OsRotationKeyStore,
+        &pending_rotation_path(),
+        new_passphrase,
+        receipt.rotate_paths(),
+    )
+}
+
+fn schedule_db_passphrase_rotation_with(
+    store: &dyn RotationKeyStore,
+    record_path: &Path,
+    new_passphrase: &str,
+    rotate_paths: &[PathBuf],
+) -> Result<(), PassphraseRotationError> {
     let trimmed = new_passphrase.trim();
     if trimmed.is_empty() {
         return Err(PassphraseRotationError::InvalidNewPassphrase(
@@ -107,17 +196,24 @@ pub fn schedule_db_passphrase_rotation(
             new_passphrase.len()
         )));
     }
+    // Re-scheduling must not overwrite a pending key that is still the only
+    // key for a database a previous attempt already rotated.
+    if let Some(existing) = read_guardable_state(store, record_path)? {
+        ensure_pending_key_is_not_the_only_key(store, &existing)?;
+    }
     // The record is written first: a schedule that fails partway leaves a
     // record the strict reader surfaces for cancellation, never a phantom
     // pending slot.
     write_pending_record(
-        &pending_rotation_path(),
+        record_path,
         &PendingRotationState {
-            rotate_paths: receipt.rotate_paths().to_vec(),
+            rotate_paths: rotate_paths.to_vec(),
+            rotation_started: false,
+            rotated_paths: Vec::new(),
             last_error: None,
         },
     )?;
-    Keychain.store_by_key(KEY_DB_PASSPHRASE_PENDING, new_passphrase.as_bytes())?;
+    store.store(KEY_DB_PASSPHRASE_PENDING, new_passphrase.as_bytes())?;
     Ok(())
 }
 
@@ -126,8 +222,19 @@ pub fn schedule_db_passphrase_rotation(
 /// intent is surfaced as `Inconsistent` rather than guessed about.
 pub fn read_pending_rotation_state() -> Result<Option<PendingRotationState>, PassphraseRotationError>
 {
-    let record = read_pending_record(&pending_rotation_path())?;
-    let slot = pending_slot_present()?;
+    read_pending_rotation_state_with(&OsRotationKeyStore, &pending_rotation_path())
+}
+
+fn read_pending_rotation_state_with(
+    store: &dyn RotationKeyStore,
+    record_path: &Path,
+) -> Result<Option<PendingRotationState>, PassphraseRotationError> {
+    let record = read_pending_record(record_path)?;
+    let slot = match store.retrieve(KEY_DB_PASSPHRASE_PENDING) {
+        Ok(_) => true,
+        Err(hkask_keystore::keychain::KeychainError::NotFound(_)) => false,
+        Err(error) => return Err(error.into()),
+    };
     match (slot, record) {
         (false, None) => Ok(None),
         (true, Some(record)) => Ok(Some(record)),
@@ -142,12 +249,26 @@ pub fn read_pending_rotation_state() -> Result<Option<PendingRotationState>, Pas
 
 /// Cancel a scheduled change: delete both halves of the intent. Absent
 /// halves are not an error — cancelling twice must stay idempotent.
+///
+/// Once rotation has started, the pending key may be the only key that opens
+/// a rotated database. In that state cancellation is refused until every
+/// confirmed database opens with the main passphrase again.
 pub fn cancel_pending_db_rotation() -> Result<(), PassphraseRotationError> {
-    match Keychain.delete_by_key(KEY_DB_PASSPHRASE_PENDING) {
+    cancel_pending_db_rotation_with(&OsRotationKeyStore, &pending_rotation_path())
+}
+
+fn cancel_pending_db_rotation_with(
+    store: &dyn RotationKeyStore,
+    record_path: &Path,
+) -> Result<(), PassphraseRotationError> {
+    if let Some(state) = read_guardable_state(store, record_path)? {
+        ensure_pending_key_is_not_the_only_key(store, &state)?;
+    }
+    match store.delete(KEY_DB_PASSPHRASE_PENDING) {
         Ok(()) | Err(hkask_keystore::keychain::KeychainError::NotFound(_)) => {}
         Err(error) => return Err(error.into()),
     }
-    if let Err(error) = std::fs::remove_file(pending_rotation_path()) {
+    if let Err(error) = std::fs::remove_file(record_path) {
         if error.kind() != std::io::ErrorKind::NotFound {
             return Err(PassphraseRotationError::PendingRecord(format!(
                 "could not remove the pending-rotation record: {error}"
@@ -165,6 +286,7 @@ pub fn cancel_pending_db_rotation() -> Result<(), PassphraseRotationError> {
 /// databases and keychain keep the old passphrase, the pending intent
 /// survives with its recorded error, and the next startup retries.
 pub fn run_pending_db_passphrase_rotation() -> Result<bool, PassphraseRotationError> {
+    let record_path = pending_rotation_path();
     let Some(state) = read_pending_rotation_state()? else {
         return Ok(false);
     };
@@ -175,17 +297,35 @@ pub fn run_pending_db_passphrase_rotation() -> Result<bool, PassphraseRotationEr
         ))
     })?;
     let old_passphrase = resolve_db_passphrase_string()?;
-    let summary = match apply_db_rotation(&old_passphrase, new_passphrase, &state.rotate_paths) {
+
+    // Durable rotation-started marker, written BEFORE the first database is
+    // touched. A crash after this point leaves cancel/reschedule refusing to
+    // discard the pending key until every database opens with the main key.
+    let mut progress_state = state.clone();
+    if !progress_state.rotation_started {
+        progress_state.rotation_started = true;
+        write_pending_record(&record_path, &progress_state)?;
+    }
+
+    let summary = {
+        let mut on_rotated = |path: &Path| {
+            progress_state.rotated_paths.push(path.to_path_buf());
+            write_pending_record(&record_path, &progress_state)
+        };
+        apply_db_rotation_with_progress(
+            &old_passphrase,
+            new_passphrase,
+            &state.rotate_paths,
+            &mut on_rotated,
+        )
+    };
+    let summary = match summary {
         Ok(summary) => summary,
         Err(error) => {
             let detail = error.to_string();
-            if let Err(record_error) = write_pending_record(
-                &pending_rotation_path(),
-                &PendingRotationState {
-                    rotate_paths: state.rotate_paths.clone(),
-                    last_error: Some(detail),
-                },
-            ) {
+            let mut failed = progress_state.clone();
+            failed.last_error = Some(detail);
+            if let Err(record_error) = write_pending_record(&record_path, &failed) {
                 tracing::warn!(
                     target: "hkask.identity",
                     error = %record_error,
@@ -195,6 +335,14 @@ pub fn run_pending_db_passphrase_rotation() -> Result<bool, PassphraseRotationEr
             return Err(error);
         }
     };
+    // `already_new` databases were rotated by an earlier interrupted attempt;
+    // record them as progress too so the durable state is complete.
+    for path in &summary.already_new {
+        if !progress_state.rotated_paths.contains(path) {
+            progress_state.rotated_paths.push(path.clone());
+        }
+    }
+    write_pending_record(&record_path, &progress_state)?;
     // Rotation complete — NOW the keychain may carry the new passphrase.
     // Writing it before every database is consistent is the one state that
     // leaves databases unopenable; this ordering is the whole invariant.
@@ -214,11 +362,27 @@ pub fn run_pending_db_passphrase_rotation() -> Result<bool, PassphraseRotationEr
 /// Classify and rotate the confirmed databases from `old_passphrase` to
 /// `new_passphrase`. Pure core of the startup runner — explicit keys and
 /// paths keep it testable against disposable databases.
+#[cfg(test)]
 pub(crate) fn apply_db_rotation(
     old_passphrase: &str,
     new_passphrase: &str,
     paths: &[PathBuf],
 ) -> Result<RotationSummary, PassphraseRotationError> {
+    apply_db_rotation_with_progress(old_passphrase, new_passphrase, paths, |_| Ok(()))
+}
+
+/// `apply_db_rotation` with a per-database progress callback. The callback
+/// runs after each successful rotation so the caller can persist the
+/// rotation-started/per-database marker before the next database is touched.
+fn apply_db_rotation_with_progress<F>(
+    old_passphrase: &str,
+    new_passphrase: &str,
+    paths: &[PathBuf],
+    mut on_rotated: F,
+) -> Result<RotationSummary, PassphraseRotationError>
+where
+    F: FnMut(&Path) -> Result<(), PassphraseRotationError>,
+{
     if old_passphrase == new_passphrase {
         // Nothing to rotate — the scheduled value matches the current one.
         return Ok(RotationSummary {
@@ -254,36 +418,28 @@ pub(crate) fn apply_db_rotation(
         if let Err(error) =
             hkask_storage::rotate_passphrase(&path_str, old_passphrase, new_passphrase)
         {
-            // Roll back the databases this attempt already moved so the
-            // system is consistent on the old passphrase again. A rollback
-            // failure is named loudly — those databases stay on the NEW
-            // passphrase and the keychain must not follow them.
-            let mut rollback_failures = Vec::new();
-            for done in &rotated {
-                let done_str = done.to_string_lossy().into_owned();
-                if let Err(rollback_error) =
-                    hkask_storage::rotate_passphrase(&done_str, new_passphrase, old_passphrase)
-                {
-                    rollback_failures.push(format!("{}: {rollback_error}", done.display()));
-                }
-            }
-            let mut message = format!("rotation of {} failed: {error}", path.display());
-            if !rollback_failures.is_empty() {
-                message.push_str(&format!(
-                    " — ROLLBACK ALSO FAILED for {} (these databases remain on the \
-                     NEW passphrase; do not save it until they are manually \
-                     re-encrypted): {}",
-                    rotated
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    rollback_failures.join("; ")
-                ));
-            }
-            return Err(PassphraseRotationError::RotationFailed { message });
+            return Err(rollback_failed_rotation(
+                &rotated,
+                old_passphrase,
+                new_passphrase,
+                format!("rotation of {} failed: {error}", path.display()),
+            ));
         }
         rotated.push(path.clone());
+        if let Err(error) = on_rotated(path) {
+            // The database did rotate but its progress could not be made
+            // durable. Roll it (and its predecessors) back so the pending
+            // record never claims less than the databases actually need.
+            return Err(rollback_failed_rotation(
+                &rotated,
+                old_passphrase,
+                new_passphrase,
+                format!(
+                    "recording rotation progress for {} failed: {error}",
+                    path.display()
+                ),
+            ));
+        }
     }
     Ok(RotationSummary {
         rotated,
@@ -293,53 +449,39 @@ pub(crate) fn apply_db_rotation(
     })
 }
 
-fn write_pending_record(
-    record_path: &Path,
-    state: &PendingRotationState,
-) -> Result<(), PassphraseRotationError> {
-    if let Some(parent) = record_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            PassphraseRotationError::PendingRecord(format!(
-                "could not create {}: {error}",
-                parent.display()
-            ))
-        })?;
+/// Roll back the databases a failed attempt already moved so the system is
+/// consistent on the old passphrase again. A rollback failure is named
+/// loudly — those databases stay on the NEW passphrase and the keychain must
+/// not follow them.
+fn rollback_failed_rotation(
+    rotated: &[PathBuf],
+    old_passphrase: &str,
+    new_passphrase: &str,
+    mut message: String,
+) -> PassphraseRotationError {
+    let mut rollback_failures = Vec::new();
+    for done in rotated {
+        let done_str = done.to_string_lossy().into_owned();
+        if let Err(rollback_error) =
+            hkask_storage::rotate_passphrase(&done_str, new_passphrase, old_passphrase)
+        {
+            rollback_failures.push(format!("{}: {rollback_error}", done.display()));
+        }
     }
-    let body = serde_json::to_string_pretty(state).map_err(|error| {
-        PassphraseRotationError::PendingRecord(format!("could not encode: {error}"))
-    })?;
-    std::fs::write(record_path, body).map_err(|error| {
-        PassphraseRotationError::PendingRecord(format!(
-            "could not write {}: {error}",
-            record_path.display()
-        ))
-    })
-}
-
-fn read_pending_record(
-    record_path: &Path,
-) -> Result<Option<PendingRotationState>, PassphraseRotationError> {
-    match std::fs::read_to_string(record_path) {
-        Ok(body) => serde_json::from_str(&body).map(Some).map_err(|error| {
-            PassphraseRotationError::PendingRecord(format!(
-                "could not parse {}: {error}",
-                record_path.display()
-            ))
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(PassphraseRotationError::PendingRecord(format!(
-            "could not read {}: {error}",
-            record_path.display()
-        ))),
+    if !rollback_failures.is_empty() {
+        message.push_str(&format!(
+            " — ROLLBACK ALSO FAILED for {} (these databases remain on the \
+             NEW passphrase; do not save it until they are manually \
+             re-encrypted): {}",
+            rotated
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            rollback_failures.join("; ")
+        ));
     }
-}
-
-fn pending_slot_present() -> Result<bool, PassphraseRotationError> {
-    match Keychain.retrieve_by_key(KEY_DB_PASSPHRASE_PENDING) {
-        Ok(_) => Ok(true),
-        Err(hkask_keystore::keychain::KeychainError::NotFound(_)) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    PassphraseRotationError::RotationFailed { message }
 }
 
 #[cfg(test)]
@@ -511,6 +653,8 @@ mod tests {
         );
         let state = PendingRotationState {
             rotate_paths: vec![PathBuf::from("/tmp/example.db")],
+            rotation_started: true,
+            rotated_paths: vec![PathBuf::from("/tmp/example.db")],
             last_error: None,
         };
         write_pending_record(&record, &state).expect("write record");
@@ -518,6 +662,8 @@ mod tests {
             .expect("read record")
             .expect("present");
         assert_eq!(read.rotate_paths, state.rotate_paths);
+        assert!(read.rotation_started);
+        assert_eq!(read.rotated_paths, state.rotated_paths);
         assert!(read.last_error.is_none());
         std::fs::remove_file(&record).expect("remove record");
         assert!(
@@ -525,5 +671,219 @@ mod tests {
                 .expect("absent record")
                 .is_none()
         );
+    }
+
+    /// In-memory key store for the crash-safety guard. `main_passphrase` reads
+    /// the main slot, matching the production guard's keychain-first rule.
+    struct MemoryKeyStore {
+        entries: std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>,
+    }
+
+    impl MemoryKeyStore {
+        fn new() -> Self {
+            Self {
+                entries: std::cell::RefCell::new(std::collections::HashMap::new()),
+            }
+        }
+
+        fn with_secret(self, key: &str, secret: &[u8]) -> Self {
+            self.entries
+                .borrow_mut()
+                .insert(key.to_string(), secret.to_vec());
+            self
+        }
+
+        fn set(&self, key: &str, secret: &[u8]) {
+            self.entries
+                .borrow_mut()
+                .insert(key.to_string(), secret.to_vec());
+        }
+
+        fn secret(&self, key: &str) -> Option<Vec<u8>> {
+            self.entries.borrow().get(key).cloned()
+        }
+
+        fn missing(key: &str) -> hkask_keystore::keychain::KeychainError {
+            hkask_keystore::keychain::KeychainError::NotFound(hkask_types::NotFound {
+                entity_type: "secret".to_string(),
+                id: format!("keychain entry not found for {key}"),
+            })
+        }
+    }
+
+    impl RotationKeyStore for MemoryKeyStore {
+        fn retrieve(
+            &self,
+            key: &str,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, hkask_keystore::keychain::KeychainError> {
+            self.secret(key)
+                .map(zeroize::Zeroizing::new)
+                .ok_or_else(|| Self::missing(key))
+        }
+
+        fn store(
+            &self,
+            key: &str,
+            secret: &[u8],
+        ) -> Result<(), hkask_keystore::keychain::KeychainError> {
+            self.set(key, secret);
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), hkask_keystore::keychain::KeychainError> {
+            self.entries.borrow_mut().remove(key);
+            Ok(())
+        }
+
+        fn main_passphrase(
+            &self,
+        ) -> Result<zeroize::Zeroizing<String>, hkask_keystore::keychain::KeychainError> {
+            let bytes = self.retrieve(KEY_DB_PASSPHRASE)?;
+            passphrase_from_utf8(bytes)
+        }
+    }
+
+    /// expect: "Cancelling a half-applied passphrase change cannot strand my data"
+    /// [P1] Motivating: a crash after rotating a database but before the main
+    ///       keychain write leaves the pending key as the only key that opens
+    ///       it. Cancel/reschedule must refuse until the database is back on
+    ///       the main key.
+    #[test]
+    fn cancel_and_reschedule_refuse_after_a_simulated_mid_rotation_crash() {
+        let directory = tempfile::tempdir().expect("temporary databases");
+        let record = directory.path().join("pending-db-rotation.json");
+        let db = make_test_db(directory.path(), "rotated.db", "old-passphrase");
+        // Simulate the crash window: the database already carries the pending
+        // key, while the main keychain slot is still the old passphrase.
+        hkask_storage::rotate_passphrase(&db.to_string_lossy(), "old-passphrase", "new-passphrase")
+            .expect("rotate to the pending key");
+        let store = MemoryKeyStore::new()
+            .with_secret(KEY_DB_PASSPHRASE, b"old-passphrase")
+            .with_secret(KEY_DB_PASSPHRASE_PENDING, b"new-passphrase");
+        write_pending_record(
+            &record,
+            &PendingRotationState {
+                rotate_paths: vec![db.clone()],
+                rotation_started: true,
+                rotated_paths: vec![db.clone()],
+                last_error: None,
+            },
+        )
+        .expect("write started record");
+
+        let error = cancel_pending_db_rotation_with(&store, &record)
+            .expect_err("cancel must refuse while the pending key is the only key");
+        assert!(
+            matches!(error, PassphraseRotationError::RotationInProgress { .. }),
+            "unexpected error: {error}"
+        );
+        assert!(
+            store.secret(KEY_DB_PASSPHRASE_PENDING).is_some(),
+            "the pending key must survive the refused cancel"
+        );
+        assert!(record.is_file(), "the pending record must survive");
+
+        let error = schedule_db_passphrase_rotation_with(
+            &store,
+            &record,
+            "another-passphrase",
+            std::slice::from_ref(&db),
+        )
+        .expect_err("reschedule must refuse while the pending key is the only key");
+        assert!(
+            matches!(error, PassphraseRotationError::RotationInProgress { .. }),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            store.secret(KEY_DB_PASSPHRASE_PENDING).as_deref(),
+            Some(b"new-passphrase".as_slice()),
+            "the refused reschedule must not overwrite the pending key"
+        );
+
+        // Complete the rotation: the main key now opens every database, so
+        // the pending key is redundant and cancel succeeds.
+        store.set(KEY_DB_PASSPHRASE, b"new-passphrase");
+        cancel_pending_db_rotation_with(&store, &record).expect("cancel after completion");
+        assert!(store.secret(KEY_DB_PASSPHRASE_PENDING).is_none());
+        assert!(!record.exists());
+    }
+
+    /// A scheduled but never-started rotation has not put the pending key in
+    /// use, so cancellation stays idempotent and unconditional.
+    #[test]
+    fn cancel_before_rotation_starts_removes_the_pending_intent() {
+        let directory = tempfile::tempdir().expect("temporary databases");
+        let record = directory.path().join("pending-db-rotation.json");
+        let db = make_test_db(directory.path(), "untouched.db", "old-passphrase");
+        let store = MemoryKeyStore::new()
+            .with_secret(KEY_DB_PASSPHRASE, b"old-passphrase")
+            .with_secret(KEY_DB_PASSPHRASE_PENDING, b"new-passphrase");
+        write_pending_record(
+            &record,
+            &PendingRotationState {
+                rotate_paths: vec![db],
+                rotation_started: false,
+                rotated_paths: Vec::new(),
+                last_error: None,
+            },
+        )
+        .expect("write scheduled record");
+
+        cancel_pending_db_rotation_with(&store, &record).expect("cancel before start");
+        assert!(store.secret(KEY_DB_PASSPHRASE_PENDING).is_none());
+        assert!(!record.exists());
+    }
+
+    /// A record written before the `rotation_started` field existed must not
+    /// bypass the guard: it may describe a rotation that was already in
+    /// flight when the editor crashed.
+    #[test]
+    fn legacy_record_without_the_marker_is_treated_as_started() {
+        let directory = tempfile::tempdir().expect("temporary databases");
+        let record = directory.path().join("pending-db-rotation.json");
+        let db = make_test_db(directory.path(), "legacy.db", "old-passphrase");
+        hkask_storage::rotate_passphrase(&db.to_string_lossy(), "old-passphrase", "new-passphrase")
+            .expect("rotate to the pending key");
+        let store = MemoryKeyStore::new()
+            .with_secret(KEY_DB_PASSPHRASE, b"old-passphrase")
+            .with_secret(KEY_DB_PASSPHRASE_PENDING, b"new-passphrase");
+        let legacy = serde_json::json!({
+            "rotate_paths": [db],
+            "last_error": null,
+        });
+        std::fs::write(
+            &record,
+            serde_json::to_vec_pretty(&legacy).expect("encode legacy record"),
+        )
+        .expect("write legacy record");
+
+        let error = cancel_pending_db_rotation_with(&store, &record)
+            .expect_err("a legacy record must not bypass the only-key guard");
+        assert!(
+            matches!(error, PassphraseRotationError::RotationInProgress { .. }),
+            "unexpected error: {error}"
+        );
+        assert!(store.secret(KEY_DB_PASSPHRASE_PENDING).is_some());
+    }
+
+    /// The per-database progress callback fires after each successful
+    /// rotation, in order, so the durable marker can follow the key state.
+    #[test]
+    fn apply_reports_each_rotated_database_to_the_progress_callback() {
+        let directory = tempfile::tempdir().expect("temporary databases");
+        let first = make_test_db(directory.path(), "first.db", "old-passphrase");
+        let second = make_test_db(directory.path(), "second.db", "old-passphrase");
+        let mut seen = Vec::new();
+        apply_db_rotation_with_progress(
+            "old-passphrase",
+            "new-passphrase",
+            &[first.clone(), second.clone()],
+            |path| {
+                seen.push(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .expect("rotate both");
+        assert_eq!(seen, vec![first, second]);
     }
 }

@@ -743,10 +743,25 @@ impl KanbanPanel {
     /// Drop the selected board and everything derived from it.
     pub(crate) fn clear_board_selection(&mut self) {
         self.selected_board_id = None;
+        self.selection_generation.bump();
         self.board_name = None;
         self.tasks.clear();
         self.unreadable_tasks = 0;
         self.kanban_widget = None;
+        self.comments_fetched.clear();
+        self.task_comments.clear();
+        self.last_detail_open = None;
+        // The Steer conversation bakes the selected board into its system
+        // prompt; leaving it alive would steer against a board that is no
+        // longer selected.
+        self.steer.invalidate();
+        // Forms opened for the dropped board must not apply to whatever is
+        // selected next.
+        self.active_action = None;
+        self.create_task_form = None;
+        self.edit_task_form = None;
+        self.spawn_task_form = None;
+        self.rename_board_editor = None;
     }
 
     /// Export the selected board as mermaid kanban markdown and copy it to

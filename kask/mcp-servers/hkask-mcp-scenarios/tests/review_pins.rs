@@ -695,6 +695,41 @@ async fn a_damaged_journal_line_blocks_writes_and_an_unfinished_last_line_does_n
     assert_eq!(status["store_errors"], json!([]), "{status}");
 }
 
+// ── F091: a framed project id receives the quantified tree ─────────────
+
+#[tokio::test]
+async fn a_framed_project_id_receives_the_quantified_tree() {
+    let server = server();
+    wire!(
+        server,
+        scenario_frame_document,
+        json!({"subject": "ACME", "project_id": "investment-2027", "answers": {}})
+    )
+    .expect("frame");
+    let mut acme = event("a", 0.5, json!([]));
+    acme["subject"] = json!("ACME");
+    wire!(server, scenario_quantify, json!({"events": [acme]})).expect("quantify");
+
+    let project = wire!(
+        server,
+        scenario_project_get,
+        json!({"project_id": "investment-2027"})
+    )
+    .expect("framed project");
+    assert_eq!(project["subject"], "ACME");
+    assert_eq!(project["last_tree"]["subject"], "ACME", "{project}");
+    assert_eq!(project["last_tree"]["nodes"][0]["id"], "a", "{project}");
+
+    let list = wire!(server, scenario_project_list, json!({})).expect("list");
+    let ids: Vec<&str> = list["projects"]
+        .as_array()
+        .expect("projects")
+        .iter()
+        .map(|project| project["project_id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(ids, ["investment-2027"], "{list}");
+}
+
 // ── SC-15: records written before this change still read ───────────────
 
 #[tokio::test]
@@ -739,6 +774,54 @@ async fn records_written_before_this_change_still_read_and_score() {
     )
     .expect("an older declaration scores against the same event");
     assert!((scored["aggregate"]["brier_score"].as_f64().expect("score") - 0.04).abs() < 1e-12);
+}
+
+// ── F095: a record without a declaration is unscored history ───────────
+
+#[tokio::test]
+async fn a_record_without_a_declaration_loads_as_unscored_history() {
+    let dir = tempfile::tempdir().expect("dir");
+    let legacy = json!({"legacy:evt": {
+        "forecast_id": "legacy", "event_id": "evt", "event_name": "evt",
+        "subject": "pins", "probability": 0.7,
+        "created_at": "2026-10-19", "outcome": null, "resolved_at": null
+    }});
+    std::fs::write(dir.path().join("forecasts.json"), legacy.to_string()).expect("write");
+    let server = server_at(Some(dir.path()), after_cutoff);
+
+    let status = wire!(server, scenario_status, json!({})).expect("status");
+    assert_eq!(status["store_errors"], json!([]), "{status}");
+    assert_eq!(status["pipeline"]["forecast_count"], 1);
+    assert_eq!(
+        status["pipeline"]["recent_forecasts"][0]["scoring_eligible"],
+        false
+    );
+
+    let list = wire!(server, scenario_forecast_list, json!({})).expect("list");
+    let entry = &list["forecasts"][0];
+    assert_eq!(entry["is_prospective"], false, "{entry}");
+    assert_eq!(entry["is_overdue"], false, "{entry}");
+    assert!(entry["resolution_at"].is_null(), "{entry}");
+
+    let scored = wire!(
+        server,
+        scenario_score,
+        json!({"forecast_id": "legacy",
+               "outcomes": [{"event_id": "evt", "occurred": true}]})
+    )
+    .expect("legacy outcome is recorded but not scored");
+    assert_eq!(scored["scored_count"], 0, "{scored}");
+    assert_eq!(
+        scored["per_event"][0]["scoring_status"], "unscored",
+        "{scored}"
+    );
+    assert!(scored["aggregate"]["brier_score"].is_null(), "{scored}");
+
+    let calibration = wire!(server, scenario_calibration, json!({}));
+    assert!(
+        calibration.is_err(),
+        "legacy rows are not calibration evidence: {calibration:?}"
+    );
 }
 
 // ── SC-16: scenario_assess reads; equity records name what they did ────

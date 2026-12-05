@@ -43,7 +43,9 @@ use hkask_ipc_wire::wallet_wire::{
 use hkask_mcp_wallet::approval::{ApprovalError, ApprovalPort};
 use hkask_mcp_wallet::config::WalletConfig;
 use hkask_mcp_wallet::engine::{ConnectorFactory, WalletEngine, WalletError};
-use hkask_mcp_wallet::storage::{SqlcipherConfig, SqlcipherConnectionManager};
+use hkask_mcp_wallet::storage::{
+    LedgerRow, SqlcipherConfig, SqlcipherConnectionManager, WalletLedger,
+};
 use hkask_wallet_core::WalletNetwork;
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
@@ -874,4 +876,280 @@ async fn phase_b1_nip61_inbound_p2pk_nutzap_redemption_round_trip() {
             .any(|tx| tx.nostr_event_id.as_deref() == Some("ev-9321-b1") && tx.amount_sats == 125),
         "inbound nutzap redemption must be attributed to nostr_event_id in ledger"
     );
+}
+
+fn test_mint_url() -> cdk_common::mint_url::MintUrl {
+    TEST_MINT_URL.parse().expect("test mint url")
+}
+
+async fn open_reconcile_fixture(
+    dir: &std::path::Path,
+) -> (WalletEngine, WalletLedger, Arc<cdk::wallet::Wallet>) {
+    let mint = start_fake_mint().await;
+    let factory: Arc<dyn ConnectorFactory> = Arc::new(DirectConnectorFactory { mint });
+    let db_path = dir.join("wallet.db");
+    let passphrase = Zeroizing::new("7".repeat(64));
+    let engine = WalletEngine::open_encrypted(
+        test_config(db_path.clone()),
+        passphrase.clone(),
+        Zeroizing::new([7u8; 64]),
+        Arc::new(TestApprovalPort::new(true)),
+        factory,
+    )
+    .await
+    .expect("open reconcile engine");
+    let ledger = WalletLedger::open_encrypted(&db_path, &passphrase).expect("open ledger");
+    let wallet = engine.wallet_for_mint(None).await.expect("wallet");
+    (engine, ledger, wallet)
+}
+
+/// A crash after `prepare_melt` but before `confirm` leaves a `ProofsReserved`
+/// saga. Recovery compensates it (no payment occurred), and the ledger row
+/// must leave `reconciling` so the active payment_hash no longer blocks a
+/// retry.
+#[tokio::test]
+async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (engine, ledger, wallet) = open_reconcile_fixture(dir.path()).await;
+    let mint_url = test_mint_url();
+    let saga_id = uuid::Uuid::new_v4();
+    let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
+    let payment_hash = "cd".repeat(32);
+
+    wallet
+        .localstore
+        .add_melt_quote(cdk_common::wallet::MeltQuote {
+            id: quote_id.clone(),
+            mint_url: Some(mint_url.clone()),
+            unit: CurrencyUnit::Sat,
+            amount: Amount::from(100),
+            request: "lnbcrt1-test".to_string(),
+            fee_reserve: Amount::from(2),
+            state: cdk_common::MeltQuoteState::Unpaid,
+            expiry: 9_999_999_999,
+            payment_proof: None,
+            estimated_blocks: None,
+            fee_index: None,
+            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
+            used_by_operation: Some(saga_id.to_string()),
+            version: 0,
+        })
+        .await
+        .expect("add melt quote");
+    wallet
+        .localstore
+        .add_saga(cdk_common::wallet::WalletSaga::new(
+            saga_id,
+            cdk_common::wallet::WalletSagaState::Melt(
+                cdk_common::wallet::MeltSagaState::ProofsReserved,
+            ),
+            Amount::from(100),
+            mint_url,
+            CurrencyUnit::Sat,
+            cdk_common::wallet::OperationData::Melt(cdk_common::wallet::MeltOperationData {
+                quote_id: quote_id.clone(),
+                amount: Amount::from(100),
+                fee_reserve: Amount::from(2),
+                counter_start: None,
+                counter_end: None,
+                change_amount: None,
+                metadata: HashMap::new(),
+                final_proof_ys: None,
+                change_blinded_messages: None,
+            }),
+        ))
+        .await
+        .expect("add melt saga");
+
+    let row = LedgerRow {
+        id: "ledger-reconcile-comp".to_string(),
+        idempotency_key: "idem-reconcile-comp".to_string(),
+        direction: "outbound".to_string(),
+        rail: "cashu".to_string(),
+        network: "regtest".to_string(),
+        mint_url: Some(TEST_MINT_URL.to_string()),
+        payment_hash: Some(payment_hash.clone()),
+        amount_sats: 100,
+        fee_sats: 2,
+        status: "reconciling".to_string(),
+        target_summary: "reconcile compensation".to_string(),
+        nostr_event_id: None,
+        approval_id: None,
+        created_at: 1,
+        updated_at: 1,
+        saga_id: Some(saga_id.to_string()),
+        quote_id: Some(quote_id),
+        preimage: None,
+    };
+    ledger.insert(&row).expect("insert reconciling row");
+
+    engine.reconcile().await.expect("reconcile");
+
+    let recovered = ledger
+        .get_by_idempotency_key("idem-reconcile-comp")
+        .expect("read row")
+        .expect("row exists");
+    assert_eq!(recovered.status, "compensated");
+    assert_eq!(recovered.fee_sats, 0);
+    assert!(recovered.preimage.is_none());
+
+    // The active payment_hash partial unique index no longer includes the
+    // compensated row, so a retry with a new idempotency key is admitted.
+    let mut retry = row;
+    retry.id = "ledger-reconcile-retry".to_string();
+    retry.idempotency_key = "idem-reconcile-retry".to_string();
+    retry.status = "pending".to_string();
+    ledger
+        .insert(&retry)
+        .expect("compensation must release the active payment_hash");
+}
+
+/// A `pending` row with no saga reference may be an in-flight payment
+/// between its status write and `prepare_melt`. Reconcile must leave it
+/// alone rather than race the payment; only `reconciling` rows (or pending
+/// rows that provably reached `prepare_melt`) are resolved.
+#[tokio::test]
+async fn reconcile_leaves_pending_row_without_saga_refs_untouched() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (engine, ledger, wallet) = open_reconcile_fixture(dir.path()).await;
+    let mint_url = test_mint_url();
+    let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
+
+    wallet
+        .localstore
+        .add_melt_quote(cdk_common::wallet::MeltQuote {
+            id: quote_id.clone(),
+            mint_url: Some(mint_url),
+            unit: CurrencyUnit::Sat,
+            amount: Amount::from(100),
+            request: "lnbcrt1-test".to_string(),
+            fee_reserve: Amount::from(2),
+            state: cdk_common::MeltQuoteState::Unpaid,
+            expiry: 9_999_999_999,
+            payment_proof: None,
+            estimated_blocks: None,
+            fee_index: None,
+            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
+            used_by_operation: None,
+            version: 0,
+        })
+        .await
+        .expect("add melt quote");
+
+    let row = LedgerRow {
+        id: "ledger-pending-no-saga".to_string(),
+        idempotency_key: "idem-pending-no-saga".to_string(),
+        direction: "outbound".to_string(),
+        rail: "cashu".to_string(),
+        network: "regtest".to_string(),
+        mint_url: Some(TEST_MINT_URL.to_string()),
+        payment_hash: Some("ab".repeat(32)),
+        amount_sats: 100,
+        fee_sats: 2,
+        status: "pending".to_string(),
+        target_summary: "in-flight payment".to_string(),
+        nostr_event_id: None,
+        approval_id: None,
+        created_at: 1,
+        updated_at: 1,
+        saga_id: None,
+        quote_id: Some(quote_id),
+        preimage: None,
+    };
+    ledger.insert(&row).expect("insert pending row");
+
+    engine.reconcile().await.expect("reconcile");
+
+    let untouched = ledger
+        .get_by_idempotency_key("idem-pending-no-saga")
+        .expect("read row")
+        .expect("row exists");
+    assert_eq!(untouched.status, "pending");
+}
+
+/// A crash after the mint accepted the melt but before the ledger write
+/// leaves a Paid quote (and its transaction) with no saga. Reconcile must
+/// settle the row with the real fee and preimage.
+#[tokio::test]
+async fn reconcile_settles_reconciling_melt_row_from_paid_quote() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (engine, ledger, wallet) = open_reconcile_fixture(dir.path()).await;
+    let mint_url = test_mint_url();
+    let saga_id = uuid::Uuid::new_v4();
+    let quote_id = format!("melt-quote-{}", uuid::Uuid::new_v4());
+    let preimage = "11".repeat(32);
+
+    wallet
+        .localstore
+        .add_melt_quote(cdk_common::wallet::MeltQuote {
+            id: quote_id.clone(),
+            mint_url: Some(mint_url.clone()),
+            unit: CurrencyUnit::Sat,
+            amount: Amount::from(100),
+            request: "lnbcrt1-test".to_string(),
+            fee_reserve: Amount::from(2),
+            state: cdk_common::MeltQuoteState::Paid,
+            expiry: 9_999_999_999,
+            payment_proof: Some(preimage.clone()),
+            estimated_blocks: None,
+            fee_index: None,
+            payment_method: PaymentMethod::Known(KnownMethod::Bolt11),
+            used_by_operation: None,
+            version: 0,
+        })
+        .await
+        .expect("add paid melt quote");
+    wallet
+        .localstore
+        .add_transaction(cdk_common::wallet::Transaction {
+            mint_url,
+            direction: cdk_common::wallet::TransactionDirection::Outgoing,
+            amount: Amount::from(100),
+            fee: Amount::from(3),
+            unit: CurrencyUnit::Sat,
+            ys: Vec::new(),
+            timestamp: 1,
+            memo: None,
+            metadata: HashMap::new(),
+            quote_id: Some(quote_id.clone()),
+            payment_request: None,
+            payment_proof: Some(preimage.clone()),
+            payment_method: Some(PaymentMethod::Known(KnownMethod::Bolt11)),
+            saga_id: Some(saga_id),
+            status: cdk_common::wallet::TransactionStatus::Completed,
+        })
+        .await
+        .expect("add melt transaction");
+
+    let row = LedgerRow {
+        id: "ledger-reconcile-paid".to_string(),
+        idempotency_key: "idem-reconcile-paid".to_string(),
+        direction: "outbound".to_string(),
+        rail: "cashu".to_string(),
+        network: "regtest".to_string(),
+        mint_url: Some(TEST_MINT_URL.to_string()),
+        payment_hash: Some("ef".repeat(32)),
+        amount_sats: 100,
+        fee_sats: 2,
+        status: "reconciling".to_string(),
+        target_summary: "reconcile settled".to_string(),
+        nostr_event_id: None,
+        approval_id: None,
+        created_at: 1,
+        updated_at: 1,
+        saga_id: Some(saga_id.to_string()),
+        quote_id: Some(quote_id),
+        preimage: None,
+    };
+    ledger.insert(&row).expect("insert reconciling row");
+
+    engine.reconcile().await.expect("reconcile");
+
+    let settled = ledger
+        .get_by_idempotency_key("idem-reconcile-paid")
+        .expect("read row")
+        .expect("row exists");
+    assert_eq!(settled.status, "settled");
+    assert_eq!(settled.fee_sats, 3);
+    assert_eq!(settled.preimage.as_deref(), Some(preimage.as_str()));
 }

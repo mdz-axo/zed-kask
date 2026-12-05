@@ -380,6 +380,21 @@ mod tests {
         );
     }
 
+    /// expect: non-ASCII published labels resolve on their rungs. The
+    /// former ASCII-only normalizer made these labels unreachable.
+    #[test]
+    fn unicode_labels_resolve_on_their_rungs() {
+        for (label, concept) in [
+            ("互相", "sumo:ReciprocalFn"),
+            ("カレンダー", "sumo:CalendaringProgram"),
+            ("公", "sumo:MaleConnector"),
+        ] {
+            let resolved = resolve_term(label);
+            assert_eq!(resolved.tier, "upper", "{label}: {resolved:?}");
+            assert_eq!(resolved.concept, concept, "{label}: {resolved:?}");
+        }
+    }
+
     /// expect: terms the fragment lists missed now resolve on the full
     /// published vocabularies, carrying the source's own definition.
     #[test]

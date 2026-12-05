@@ -1428,6 +1428,11 @@ pub(crate) struct Feed {
     pub(crate) origin: FeedOrigin,
     pub(crate) rows: Vec<Row>,
     pub(crate) remarks: Vec<Remark>,
+    /// Whether the read that produced this feed heard every relay finish.
+    /// `false` means the rows are a partial set: mutable replaceable-list
+    /// state must not be derived from it (F024). Local-archive reads have no
+    /// relay fan-out, so they are complete by construction.
+    pub(crate) complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

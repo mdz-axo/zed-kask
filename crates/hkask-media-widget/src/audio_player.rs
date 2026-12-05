@@ -4,6 +4,7 @@
 //! `MixerDeviceSink::mixer()`, `Player::connect_new`, `Decoder`.
 
 use std::io::Cursor;
+use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -20,6 +21,12 @@ use symphonia_core::support_codec;
 
 use crate::transport::{media_elapsed, wall_deadline};
 
+/// Encoded source bytes shared with the decoder so `stop()` can re-park a
+/// fresh decoder at position zero without re-reading (or unloading) the
+/// media. `Arc` keeps the re-arm a refcount bump, not a second copy.
+type SharedAudioBytes = Arc<[u8]>;
+type AudioDecoder = Decoder<Cursor<SharedAudioBytes>>;
+
 /// Audio playback state and controls, backed by `rodio`.
 pub struct AudioPlayer {
     inner: Mutex<AudioInner>,
@@ -32,7 +39,11 @@ struct AudioInner {
     /// construction, so a machine with no audio hardware (headless
     /// sessions, CI runners) can still load and read positions (the
     /// eager device open failed the whole load on CI, 2026-11-07).
-    pending_source: Option<Decoder<Cursor<Vec<u8>>>>,
+    pending_source: Option<AudioDecoder>,
+    /// The encoded bytes behind `pending_source`/`player`, retained so
+    /// `stop()` can rewind by re-parking a fresh decoder instead of
+    /// unloading the source (after which `toggle()` had nothing to play).
+    source_bytes: Option<SharedAudioBytes>,
     /// A seek requested while no player exists — parked and reported by
     /// `position()` so the transport stays honest without a device, and
     /// applied when the deferred player is constructed.
@@ -98,7 +109,7 @@ impl SymphoniaDecoder for Mp4OpusDecoder {
     }
 }
 
-fn decode_bytes(bytes: Vec<u8>) -> anyhow::Result<Decoder<Cursor<Vec<u8>>>> {
+fn decode_shared(bytes: SharedAudioBytes) -> anyhow::Result<AudioDecoder> {
     let byte_len = bytes.len() as u64;
     Decoder::builder()
         .with_data(Cursor::new(bytes))
@@ -107,6 +118,11 @@ fn decode_bytes(bytes: Vec<u8>) -> anyhow::Result<Decoder<Cursor<Vec<u8>>>> {
         .with_symphonia_decoder::<Mp4OpusDecoder>()
         .build()
         .map_err(|error| anyhow::anyhow!("failed to decode audio: {error}"))
+}
+
+#[cfg(test)]
+fn decode_bytes(bytes: Vec<u8>) -> anyhow::Result<AudioDecoder> {
+    decode_shared(Arc::from(bytes))
 }
 
 impl AudioInner {
@@ -169,6 +185,7 @@ impl AudioPlayer {
             inner: Mutex::new(AudioInner {
                 device_sink: None,
                 pending_source: None,
+                source_bytes: None,
                 pending_seek: None,
                 player: None,
                 duration: Duration::ZERO,
@@ -190,7 +207,8 @@ impl AudioPlayer {
     pub fn load_bytes_paused(&self, bytes: Vec<u8>) -> anyhow::Result<()> {
         let mut inner = self.inner.lock();
 
-        let source = decode_bytes(bytes)?;
+        let bytes = SharedAudioBytes::from(bytes);
+        let source = decode_shared(bytes.clone())?;
 
         let duration = source.total_duration().unwrap_or(Duration::ZERO);
 
@@ -199,6 +217,7 @@ impl AudioPlayer {
         // player is constructed.
         inner.player = None;
         inner.pending_source = Some(source);
+        inner.source_bytes = Some(bytes);
         inner.pending_seek = None;
         inner.speed = 1.0;
         inner.duration = duration;
@@ -239,14 +258,34 @@ impl AudioPlayer {
         }
     }
 
+    /// Stop playback and rewind to zero. The encoded source and parsed
+    /// duration are retained and a fresh decoder is parked, so a following
+    /// `toggle()` replays from the start — Stop is a transport rewind, not an
+    /// eject (the old code dropped `pending_source` and zeroed `duration`,
+    /// leaving the next Play a silent no-op).
     pub fn stop(&self) {
         let mut inner = self.inner.lock();
         if let Some(player) = inner.player.take() {
             player.stop();
         }
-        inner.pending_source = None;
         inner.pending_seek = None;
-        inner.duration = Duration::ZERO;
+        // A source that was never handed to a player is already parked at
+        // zero; only re-decode after playback consumed it.
+        if inner.pending_source.is_none() {
+            inner.pending_source =
+                inner
+                    .source_bytes
+                    .as_ref()
+                    .and_then(|bytes| match decode_shared(bytes.clone()) {
+                        Ok(source) => Some(source),
+                        Err(error) => {
+                            log::warn!(
+                                "hkask-media-widget: failed to re-arm audio after stop: {error}"
+                            );
+                            None
+                        }
+                    });
+        }
     }
 
     pub fn seek(&self, position: Duration) {
@@ -303,7 +342,11 @@ impl Default for AudioPlayer {
 
 impl Drop for AudioPlayer {
     fn drop(&mut self) {
-        self.stop();
+        // Teardown must not re-decode: just stop the output. (The re-arm in
+        // `stop()` exists for the transport, not for destruction.)
+        if let Some(player) = self.inner.lock().player.take() {
+            player.stop();
+        }
     }
 }
 
@@ -392,5 +435,58 @@ mod tests {
             "a pre-play seek's position is reportable headless"
         );
         assert!(!player.is_playing());
+    }
+
+    /// Stop is a rewind, not an eject: the encoded source and parsed duration
+    /// survive so the next toggle replays from zero. Regression: `stop()` used
+    /// to drop `pending_source` and zero `duration`, leaving the following
+    /// Play a silent no-op.
+    #[test]
+    fn stop_rearms_source_and_replay_resumes() {
+        let _guard = crate::media_widget::tests::GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let player = AudioPlayer::new();
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-seek.wav"),
+        )
+        .expect("read the audio fixture");
+        player.load_bytes_paused(bytes).expect("the load decodes");
+        let duration = player.duration();
+        assert!(duration > Duration::ZERO);
+
+        player.toggle(); // play
+        player.stop();
+
+        assert_eq!(
+            player.duration(),
+            duration,
+            "stop keeps the parsed duration"
+        );
+        assert!(
+            player.inner.lock().pending_source.is_some(),
+            "stop re-parks a fresh decoder at zero"
+        );
+        assert!(
+            player.inner.lock().player.is_none(),
+            "stop drops the live player"
+        );
+
+        player.toggle(); // replay
+        assert_eq!(player.duration(), duration, "replay keeps the duration");
+        let inner = player.inner.lock();
+        if let Some(rodio_player) = &inner.player {
+            assert!(
+                !rodio_player.is_paused(),
+                "toggle after stop must resume playback"
+            );
+        } else {
+            // Headless: no output device. The re-armed source must survive
+            // the play attempt so a later device open can start it.
+            assert!(
+                inner.pending_source.is_some(),
+                "a device-less replay keeps the re-armed source pending"
+            );
+        }
     }
 }

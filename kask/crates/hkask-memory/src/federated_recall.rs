@@ -215,6 +215,18 @@ pub struct BundleManifest {
     pub run_id: String,
     pub expected_dimensions: usize,
     pub expected_passage_count: usize,
+    /// SHA-256 of the assembled, rekeyed database.
+    ///
+    /// The part hashes pin transport chunks, but a materialized database is
+    /// the concatenation of those parts, and the parts are deleted after
+    /// installation. Without this whole-database pin, admission can only
+    /// compare paths and metadata, so passage text or vectors could change
+    /// while model, dimensions and row count stayed constant. New exports
+    /// always set it. Legacy single-part bundles are still verifiable
+    /// because their one part hash is the whole-database hash; legacy
+    /// multi-part bundles fail closed at admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_sha256: Option<String>,
     /// The openly-known key the shipped database is locked with. The corpus
     /// is openly licensed — the encryption is a transport wrapper required
     /// by the database format, not secrecy — so the key is public data,
@@ -256,6 +268,13 @@ impl BundleManifest {
                     asset.name
                 )));
             }
+        }
+        if let Some(digest) = &manifest.database_sha256
+            && (digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(FederatedRecallError::InvalidManifest(
+                "bundle database_sha256 must be a 64-hex sha256".to_string(),
+            ));
         }
         Ok(manifest)
     }
@@ -563,6 +582,41 @@ impl ReadOnlyPassageSource {
                         receipt_db.display(),
                         spec_db.display()
                     )));
+                }
+                // Bind the live database bytes to the git-pinned bundle.
+                // The receipt proves which assets the installer verified, but
+                // it is local and mutable; only the bundle is the seal. New
+                // bundles carry the whole-database digest. A legacy
+                // single-part bundle is still provable because its only part
+                // is the whole database; a legacy multi-part bundle has no
+                // such binding and fails closed.
+                let expected_live_digest = match bundle.database_sha256.as_deref() {
+                    Some(digest) => digest.to_string(),
+                    None => {
+                        let part_prefix = format!("{}.db.part-", bundle.source_id);
+                        let db_parts: Vec<&BundleAsset> = bundle
+                            .assets
+                            .iter()
+                            .filter(|asset| asset.name.starts_with(&part_prefix))
+                            .collect();
+                        if let [only_part] = db_parts.as_slice() {
+                            only_part.sha256.clone()
+                        } else {
+                            return Err(FederatedRecallError::InvalidManifest(format!(
+                                "bundle for source '{}' has no whole-database digest and {} database parts; re-export it with the current exporter",
+                                bundle.source_id,
+                                db_parts.len()
+                            )));
+                        }
+                    }
+                };
+                let actual_live_digest = sha256_file(&spec.database_path)?;
+                if !expected_live_digest.eq_ignore_ascii_case(&actual_live_digest) {
+                    return Err(FederatedRecallError::DigestMismatch {
+                        source_id: spec.id.clone(),
+                        expected: expected_live_digest,
+                        actual: actual_live_digest,
+                    });
                 }
                 Some(bundle)
             }

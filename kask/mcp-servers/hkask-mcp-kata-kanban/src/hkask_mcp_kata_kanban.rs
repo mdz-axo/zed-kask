@@ -288,13 +288,31 @@ fn compact_goal(goal: &Goal) -> CompactGoalInfo {
             let choice = serde_json::to_value(closure.input.choice)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_string));
-            let outcome = closure
-                .input
-                .choice
-                .outcome()
-                .map(|achieved| if achieved { "achieved" } else { "not_achieved" }.to_string())
-                .unwrap_or_else(|| "unknown".to_string());
-            ("closed".to_string(), choice, Some(outcome))
+            // The original closure is immutable history; the latest human
+            // correction is the current outcome. A correction to explicit
+            // unknown is still a correction, so it overrides the closure
+            // rather than falling back to it (F074).
+            let outcome = match goal.human_corrections.last() {
+                Some(correction) => Some(
+                    match correction.outcome {
+                        Some(true) => "achieved",
+                        Some(false) => "not_achieved",
+                        None => "unknown",
+                    }
+                    .to_string(),
+                ),
+                None => Some(
+                    closure
+                        .input
+                        .choice
+                        .outcome()
+                        .map(|achieved| {
+                            if achieved { "achieved" } else { "not_achieved" }.to_string()
+                        })
+                        .unwrap_or_else(|| "unknown".to_string()),
+                ),
+            };
+            ("closed".to_string(), choice, outcome)
         }
     };
     let text: String = goal
@@ -2475,4 +2493,59 @@ fn compact_goal_reports_closed_outcome_and_assessment_state() {
     assert_eq!(compact.outcome.as_deref(), Some("achieved"));
     assert_eq!(compact.assessments, 1);
     assert_eq!(compact.latest_assessment, "ok");
+}
+
+/// F074: the compact listing reports the latest human correction, including
+/// an explicit unknown, while the original closure choice stays immutable.
+#[test]
+fn compact_goal_outcome_follows_latest_human_correction() {
+    let now = chrono::Utc::now();
+    let mut goal = fixture_goal("corrected goal");
+    goal.closure = Some(hkask_kata_kanban::GoalClosure {
+        input: hkask_kata_kanban::NativeGoalClosure {
+            event_id: "native-choice".into(),
+            expected_spec_digest: goal.spec_digest.clone(),
+            source: goal.source.clone(),
+            occurred_at: now,
+            choice: hkask_kata_kanban::HumanClosureChoice::AccomplishedAchieved,
+            evidence_manifest: vec![],
+            artifact_access: None,
+        },
+        recorded_at: now,
+    });
+    let correction = |event_id: &str, supersedes: &str, outcome| {
+        hkask_kata_kanban::NativeGoalOutcomeCorrection {
+            event_id: event_id.into(),
+            expected_spec_digest: goal.spec_digest.clone(),
+            source: goal.source.clone(),
+            occurred_at: now,
+            supersedes_event_id: supersedes.into(),
+            outcome,
+            reason: "human correction".into(),
+        }
+    };
+
+    goal.human_corrections
+        .push(correction("c1", "native-choice", Some(false)));
+    let compact = compact_goal(&goal);
+    assert_eq!(compact.outcome.as_deref(), Some("not_achieved"));
+    assert_eq!(
+        compact.closure.as_deref(),
+        Some("accomplished_achieved"),
+        "the original closure choice is immutable history"
+    );
+
+    goal.human_corrections.push(correction("c2", "c1", None));
+    let compact = compact_goal(&goal);
+    assert_eq!(
+        compact.outcome.as_deref(),
+        Some("unknown"),
+        "an explicit unknown correction overrides the closure"
+    );
+    assert_eq!(compact.human_corrections, 2);
+
+    goal.human_corrections
+        .push(correction("c3", "c2", Some(true)));
+    let compact = compact_goal(&goal);
+    assert_eq!(compact.outcome.as_deref(), Some("achieved"));
 }

@@ -154,6 +154,45 @@ pub fn is_private_or_reserved_ip(ip: IpAddr) -> bool {
     !is_public_ip(ip) && !is_loopback_ip(ip) && !is_unspecified_ip(ip)
 }
 
+/// Canonical comparison key for a `ws://` / `wss://` relay URL.
+///
+/// Relay identity is the scheme, canonical host (lowercase, no trailing
+/// root dot, IPv6 in brackets), effective port (explicit default ports
+/// collapse to the scheme default), and path. String comparison alone let
+/// `wss://relay.example.:443` evade a collision with `wss://relay.example`;
+/// both spellings name the same endpoint. Returns `None` for a non-ws(s)
+/// URL or one without a host, so callers never treat an unparseable value
+/// as equal to a valid relay.
+#[must_use]
+pub fn relay_url_key(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    let scheme = parsed.scheme();
+    if !matches!(scheme, "ws" | "wss") {
+        return None;
+    }
+    let host = match parsed.host()? {
+        Host::Domain(name) => normalize_host(name),
+        Host::Ipv4(ip) => ip.to_string(),
+        Host::Ipv6(ip) => format!("[{ip}]"),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let default_port = if scheme == "wss" { 443 } else { 80 };
+    let port = parsed.port_or_known_default()?;
+    let mut key = format!("{scheme}://{host}");
+    if port != default_port {
+        key.push_str(&format!(":{port}"));
+    }
+    let path = parsed.path().trim_end_matches('/');
+    key.push_str(path);
+    if let Some(query) = parsed.query() {
+        key.push('?');
+        key.push_str(query);
+    }
+    Some(key)
+}
+
 /// Normalize a hostname by trimming trailing dots, stripping optional IPv6
 /// brackets, and lowercasing ASCII.
 #[must_use]
@@ -315,6 +354,40 @@ mod tests {
         assert!(is_public_hostname("example.com"));
         assert!(is_public_fqdn("example.com"));
         assert!(!is_public_fqdn("intranet"));
+    }
+
+    #[test]
+    fn relay_url_keys_collapse_equivalent_spellings_only() {
+        let canonical = relay_url_key("wss://relay.example").expect("canonical");
+        for equivalent in [
+            "wss://relay.example",
+            "wss://relay.example/",
+            "WSS://Relay.Example",
+            "wss://relay.example.:443",
+            "wss://user:pass@relay.example:443",
+        ] {
+            assert_eq!(
+                relay_url_key(equivalent).as_deref(),
+                Some(canonical.as_str()),
+                "{equivalent} must name the same relay"
+            );
+        }
+        for different in [
+            "ws://relay.example",
+            "wss://relay.example:444",
+            "wss://other.example",
+            "wss://relay.example/path",
+            "https://relay.example",
+            "not a url",
+        ] {
+            assert_ne!(
+                relay_url_key(different).as_deref(),
+                Some(canonical.as_str()),
+                "{different} must not collide with the canonical relay"
+            );
+        }
+        assert_eq!(relay_url_key("https://relay.example"), None);
+        assert_eq!(relay_url_key("not a url"), None);
     }
 
     #[test]
@@ -550,6 +623,7 @@ mod tests {
         }
     }
 }
+
 /// Proof layer (kask/docs/reference/testing-protocol.md): the IP
 /// classification core is allocation-free and total, so Kani can exhaust
 /// every IPv4/IPv6 address. The String/URL helpers (`relay_url_key`,

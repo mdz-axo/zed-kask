@@ -969,6 +969,10 @@ impl ProviderPool {
     /// live-merged model (`live_merged_score`) — one feedback loop, two
     /// consumers.
     ///
+    /// Explicit-only providers (keyless Semantic Scholar, paid Google
+    /// Scholar/Books) are excluded: they run only when the caller names
+    /// them via `provider=`, which bypasses this ranking entirely (F088).
+    ///
     /// Scoring (lower is better):
     /// - Static: `cost_per_call_usd` + latency penalty (Fast=0, Medium=0.5, Slow=1.0)
     /// - Intent match: -0.5 bonus when the provider's `best_for` includes the intent
@@ -983,8 +987,19 @@ impl ProviderPool {
         _query: &str,
         intent: Option<&str>,
     ) -> Vec<ProviderRecommendation> {
-        let configured_kinds: std::collections::HashSet<&str> =
+        // F088: an explicit-only provider must never be auto-selected. The
+        // intent path picks the top `configured` entry, so keyless Semantic
+        // Scholar (explicit-only) would otherwise win academic intent on
+        // cost. Explicit `provider=` calls bypass this ranking, so they
+        // keep working.
+        let registered_kinds: std::collections::HashSet<&str> =
             self.search_providers.iter().map(|p| p.kind()).collect();
+        let configured_kinds: std::collections::HashSet<&str> = self
+            .search_providers
+            .iter()
+            .filter(|p| !p.explicit_only())
+            .map(|p| p.kind())
+            .collect();
 
         // Pool-global: the live channel's health is one lock state shared by
         // every provider's recommendation (loop-register L23, S4).
@@ -992,6 +1007,11 @@ impl ProviderPool {
 
         let mut recs: Vec<ProviderRecommendation> = PROVIDER_PROFILES
             .iter()
+            .filter(|profile| {
+                // A kind registered only as explicit-only is not an
+                // automatic candidate; `provider=` still reaches it.
+                !registered_kinds.contains(profile.kind) || configured_kinds.contains(profile.kind)
+            })
             .map(|profile| {
                 let configured = configured_kinds.contains(profile.kind);
                 // Live-merged base (C3): the single scoring model shared
@@ -2047,6 +2067,76 @@ mod tests {
             exa.score
         );
         assert_eq!(recs[0].kind, "arxiv");
+    }
+
+    /// F088: keyless Semantic Scholar is explicit-only, so automatic
+    /// intent routing must not recommend it — even when the other free
+    /// scholarly providers are failure-penalized and it would win on static
+    /// cost. The explicit `provider=` path still reaches it.
+    #[tokio::test]
+    async fn explicit_only_semantic_scholar_is_not_auto_recommended_but_stays_callable()
+    -> Result<(), WebError> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let pool = ProviderPool::new(
+            vec![
+                Box::new(StubProvider { kind: "arxiv" }),
+                Box::new(StubProvider { kind: "openalex" }),
+                Box::new(CountingStub {
+                    kind: "semantic_scholar",
+                    explicit: true,
+                    calls: calls.clone(),
+                }),
+            ],
+            Vec::new(),
+            None,
+            None,
+            None,
+        );
+        // Push the automatic scholarly candidates down so the explicit-only
+        // provider would top the ranking if it were eligible.
+        {
+            let mut agg = pool.performance.lock().unwrap();
+            for kind in ["arxiv", "openalex"] {
+                for _ in 0..4 {
+                    agg.record_outcome(
+                        kind,
+                        crate::research::performance::ProviderOutcome {
+                            latency_ms: 100,
+                            success: false,
+                        },
+                    );
+                }
+            }
+        }
+
+        let recs = pool.score_providers("graph neural networks", Some("academic"));
+        assert!(
+            !recs.iter().any(|r| r.kind == "semantic_scholar"),
+            "explicit-only provider must not be auto-recommended: {recs:?}"
+        );
+        assert_ne!(
+            recs.iter().find(|r| r.configured).map(|r| r.kind.as_str()),
+            Some("semantic_scholar"),
+            "the intent pick must not be the explicit-only provider"
+        );
+
+        let query = SearchQuery {
+            query: "graph neural networks".to_string(),
+            num_results: 5,
+            include_domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            freshness: None,
+            intent: Some("academic".to_string()),
+        };
+        pool.search(&query, SearchStrategy::Quick, Some("semantic_scholar"))
+            .await?;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "explicit provider= must still reach the explicit-only provider"
+        );
+        Ok(())
     }
 
     /// `score_static` must return a lower score for cheaper + faster providers.

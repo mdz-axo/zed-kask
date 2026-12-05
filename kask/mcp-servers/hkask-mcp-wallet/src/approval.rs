@@ -28,6 +28,8 @@ pub enum ApprovalError {
     InvalidResponse(String),
     #[error("payment failed: {0}")]
     PaymentFailed(String),
+    #[error("settled fee exceeded the approved cap: {0}")]
+    FeeCapExceeded(String),
     #[error("editor approval request failed: {0}")]
     Transport(String),
 }
@@ -90,6 +92,10 @@ fn map_ipc_err(err: hkask_types::InferenceError) -> ApprovalError {
         ApprovalError::InvalidResponse(msg)
     } else if msg.contains("PaymentFailed") {
         ApprovalError::PaymentFailed(msg)
+    } else if msg.contains("FeeCapExceeded") {
+        // The editor settled the payment but the fee exceeded the approved
+        // cap. Funds may have moved: the caller must reconcile, not decline.
+        ApprovalError::FeeCapExceeded(msg)
     } else {
         ApprovalError::Transport(msg)
     }

@@ -361,6 +361,19 @@ impl NostrViewer {
         cx.notify();
     }
 
+    /// Read the kind-3 fallback's follow set, refusing a relay fan-out that
+    /// did not finish: a partial read must not become the confirmed set a
+    /// follow toggle publishes from (F024).
+    pub(super) fn follows_from_relay_feed(feed: &Feed) -> Result<Follows, String> {
+        if !feed.complete {
+            return Err("kind-3 relay read incomplete: not every relay finished.".to_string());
+        }
+        Ok(match feed.rows.first() {
+            Some(row) => Follows::Authors(follows_of(&row.event)),
+            None => Follows::NoList,
+        })
+    }
+
     /// Fallback when the local archive has no kind 3 for the configured identity:
     /// fetch their kind 3 from the seed relays so Following works without a
     /// prior manual sync.
@@ -388,10 +401,7 @@ impl NostrViewer {
             let result =
                 content_of(FETCH_TOOL, task.await).and_then(|content| {
                     match parse_surfaced(&content, FeedOrigin::Conversation) {
-                        Some(Ok(Surfaced::Feed(feed))) => Ok(match feed.rows.first() {
-                            Some(row) => Follows::Authors(follows_of(&row.event)),
-                            None => Follows::NoList,
-                        }),
+                        Some(Ok(Surfaced::Feed(feed))) => Self::follows_from_relay_feed(&feed),
                         Some(Err(error)) => Err(error),
                         _ => Err(format!("{FETCH_TOOL} returned no list of events")),
                     }

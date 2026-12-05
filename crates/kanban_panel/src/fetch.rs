@@ -15,7 +15,8 @@ use crate::KanbanPanel;
 use crate::REFRESH_INTERVAL;
 use crate::{
     BOARD_LIST_TOOL, KANBAN_SERVER, TASK_LIST_TOOL, classify_kanban_fetch_error,
-    pending_board_to_select, refresh_target, selected_identity_from_boards,
+    pending_board_to_select, refresh_target, selected_identity_from_boards, selection_is_stale,
+    task_response_is_current,
 };
 use crate::{BoardListResponse, CommentsResponse, TaskListResponse};
 use crate::{RefreshTarget, tasks_should_refetch};
@@ -96,11 +97,11 @@ impl KanbanPanel {
                             // this, the panel shows the deleted board's stale
                             // widget forever while fetch_tasks loops on
                             // "board not found" errors.
-                            let selected_still_exists = this
-                                .selected_board_id
-                                .as_ref()
-                                .is_some_and(|id| this.boards.iter().any(|b| &b.board_id == id));
-                            if !selected_still_exists {
+                            // Only a previously selected board can become
+                            // stale. An already-empty selection must not be
+                            // "cleared" on every tick — that would invalidate
+                            // the Steer conversation every refresh.
+                            if selection_is_stale(this.selected_board_id.as_deref(), &this.boards) {
                                 this.clear_board_selection();
                             }
                             // Identity reconciliation (reference model R4/R6 —
@@ -142,11 +143,13 @@ impl KanbanPanel {
                                 return;
                             }
                             if this.selected_board_id.is_none() && !this.boards.is_empty() {
+                                // Route auto-select through `select_board` so
+                                // the Steer conversation is invalidated and
+                                // the selection generation advances; direct
+                                // assignment left a conversation bound to the
+                                // previously selected board.
                                 let first = this.boards[0].clone();
-                                this.selected_board_id = Some(first.board_id.clone());
-                                this.board_name = Some(first.name.into());
-                                this.columns = first.columns;
-                                this.fetch_tasks(cx);
+                                this.select_board(first.board_id, cx);
                                 fetched_tasks = true;
                             }
                             // P1: the counter-gated task fetch — steady state
@@ -192,6 +195,7 @@ impl KanbanPanel {
         let Some(board_id) = self.selected_board_id.clone() else {
             return;
         };
+        let generation = self.selection_generation.get();
 
         let Some(invoker) = shared_tool_invoker() else {
             self.error = Some(hkask_tool_invoker::NOT_WIRED_MESSAGE.into());
@@ -213,6 +217,16 @@ impl KanbanPanel {
                 if let Some(err) = parse_tool_error(&output) {
                     this.update(cx, |this, cx| {
                         this.fetching = false;
+                        // A response for a board that is no longer selected
+                        // must not clear or overwrite the current selection.
+                        if !task_response_is_current(
+                            &board_id,
+                            generation,
+                            this.selected_board_id.as_deref(),
+                            this.selection_generation.get(),
+                        ) {
+                            return;
+                        }
                         // If the board was deleted externally, the task
                         // fetch returns NotFound. Clear the selection so
                         // the stale widget is dropped and the board list
@@ -237,6 +251,16 @@ impl KanbanPanel {
                     .and_then(|content| serde_json::from_value::<TaskListResponse>(content).ok());
                 this.update(cx, |this, cx| {
                     this.fetching = false;
+                    // Drop a response captured under a previous selection
+                    // (or a previous incarnation of the same board id).
+                    if !task_response_is_current(
+                        &board_id,
+                        generation,
+                        this.selected_board_id.as_deref(),
+                        this.selection_generation.get(),
+                    ) {
+                        return;
+                    }
                     match parsed {
                         Some(response) => {
                             this.unreadable_tasks = response.undecodable_tasks.len();
@@ -256,6 +280,14 @@ impl KanbanPanel {
             Err(error) => {
                 this.update(cx, |this, cx| {
                     this.fetching = false;
+                    if !task_response_is_current(
+                        &board_id,
+                        generation,
+                        this.selected_board_id.as_deref(),
+                        this.selection_generation.get(),
+                    ) {
+                        return;
+                    }
                     // The refresh loop retries on its own cadence, so a transport
                     // loss reads as reconnecting rather than as a failed board.
                     this.error = Some(if error.is_retryable() {
@@ -314,6 +346,7 @@ impl KanbanPanel {
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
+        let generation = self.selection_generation.get();
 
         let args = json!({ "task_id": task_id, "since_index": 0 });
         let task = invoker.invoke_tool(KANBAN_SERVER, super::TASK_COMMENTS_SINCE_TOOL, args);
@@ -322,6 +355,11 @@ impl KanbanPanel {
                 let parsed = parse_tool_response(&output)
                     .and_then(|content| serde_json::from_value::<CommentsResponse>(content).ok());
                 this.update(cx, |this, cx| {
+                    // A comment response from a previously selected board
+                    // must not repopulate the cache after a switch.
+                    if !this.selection_generation.is_current(generation) {
+                        return;
+                    }
                     if let Some(response) = parsed {
                         let comments: Vec<hkask_kanban_widget::block::CommentBody> = response
                             .comments
@@ -332,6 +370,10 @@ impl KanbanPanel {
                                 created_at: c.created_at,
                             })
                             .collect();
+                        // Cache at panel level: the next task refresh rebuilds
+                        // every TaskBody, and `comments_fetched` would suppress
+                        // a refetch, so the widget copy alone is not durable.
+                        this.task_comments.insert(task_id.clone(), comments.clone());
                         if let Some(widget) = &this.kanban_widget {
                             widget.update(cx, |widget, cx| {
                                 widget.update_task_comments(&task_id, comments, cx);

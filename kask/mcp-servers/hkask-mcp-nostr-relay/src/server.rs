@@ -373,9 +373,15 @@ impl NostrRelayServer {
                     chosen
                 }
             };
-            let report = sync::run(&state.relay, &state.store, &state.gate, &relays)
-                .await
-                .map_err(sync_error)?;
+            let report = sync::run(
+                &state.relay,
+                &state.store,
+                &state.gate,
+                &relays,
+                &state.store_path,
+            )
+            .await
+            .map_err(sync_error)?;
             serde_json::to_value(&report)
                 .map_err(|error| McpToolError::internal(format!("encoding the sync report failed: {error}")))
         })

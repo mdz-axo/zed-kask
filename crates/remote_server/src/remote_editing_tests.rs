@@ -5491,6 +5491,8 @@ async fn test_remote_agent_fs_tool_calls(cx: &mut TestAppContext, server_cx: &mu
         path: "project/b.txt".into(),
         start_line: None,
         end_line: None,
+        start_byte: None,
+        end_byte: None,
     };
     let read_tool = Arc::new(ReadFileTool::new(project, action_log, true));
     let (event_stream, _) = ToolCallEventStream::test();
@@ -5510,6 +5512,8 @@ async fn test_remote_agent_fs_tool_calls(cx: &mut TestAppContext, server_cx: &mu
         path: "project/c.txt".into(),
         start_line: None,
         end_line: None,
+        start_byte: None,
+        end_byte: None,
     };
     let does_not_exist_result =
         cx.update(|cx| read_tool.run(ToolInput::resolved(input), event_stream, cx));
@@ -5985,6 +5989,8 @@ async fn test_agent_file_tools_reach_remote_global_skill_files(
             path: path.to_string(),
             start_line: None,
             end_line: None,
+            start_byte: None,
+            end_byte: None,
         };
         cx.update(|cx| {
             read_tool

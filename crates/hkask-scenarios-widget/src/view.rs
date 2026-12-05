@@ -12,10 +12,24 @@ use gpui::{
 use theme::ActiveTheme;
 use ui::{Color, Label, LabelCommon, LabelSize, prelude::*};
 
-/// Uncertainty above this colors the node as a warning.
-const UNCERTAINTY_WARNING_THRESHOLD: f64 = 0.3;
+/// Uncertainty above this colors the node as a warning. On the 0..1
+/// uncertainty scale (0 at certainty, 1 at even odds), 0.4 corresponds to
+/// `|p - 0.5| < 0.3` — the near-50% band the old distance metric intended
+/// to flag.
+const UNCERTAINTY_WARNING_THRESHOLD: f64 = 0.4;
 /// Probability above this colors the node as created/positive.
 const PROBABILITY_POSITIVE_THRESHOLD: f64 = 0.5;
+
+/// Uncertainty on a 0..1 scale: 0 at certainty (p = 0 or 1), 1 at even odds
+/// (p = 0.5). The previous `|p - 0.5|` metric was inverted — it reported
+/// 0% at maximum uncertainty and warned on near-certain events.
+fn uncertainty_metric(probability: f64) -> f64 {
+    (1.0 - 2.0 * (probability - 0.5).abs()).clamp(0.0, 1.0)
+}
+
+fn uncertainty_warns(probability: f64) -> bool {
+    uncertainty_metric(probability) > UNCERTAINTY_WARNING_THRESHOLD
+}
 
 use crate::block::{
     ANCHOR_BRIER_SCORE, ANCHOR_FORECAST_ID, ANCHOR_SCENARIO_PROBABILITY, CalibrationSummary,
@@ -271,8 +285,8 @@ impl ScenariosWidget {
             .iter()
             .map(|node| {
                 let prob = node.marginal_probability.or(node.probability);
-                let uncertainty = prob.map(|p| (p - 0.5).abs());
-                let color = if uncertainty.is_some_and(|u| u > UNCERTAINTY_WARNING_THRESHOLD) {
+                let uncertainty = prob.map(uncertainty_metric);
+                let color = if prob.is_some_and(uncertainty_warns) {
                     Color::Warning
                 } else if prob.is_some_and(|p| p > PROBABILITY_POSITIVE_THRESHOLD) {
                     Color::Created
@@ -638,6 +652,26 @@ mod tests {
         assert_eq!(probability_text(None), "unknown");
         assert_eq!(probability_text(Some(0.0)), "0%");
         assert_eq!(probability_text(Some(0.5)), "50%");
+    }
+
+    /// F099: uncertainty is 0 at certainty and 1 at even odds, and the
+    /// warning fires near 50% rather than at the extremes.
+    #[test]
+    fn uncertainty_metric_is_zero_at_certainty_and_one_at_even_odds() {
+        assert_eq!(uncertainty_metric(0.0), 0.0);
+        assert_eq!(uncertainty_metric(1.0), 0.0);
+        assert_eq!(uncertainty_metric(0.5), 1.0);
+        assert!((uncertainty_metric(0.95) - 0.1).abs() < 1e-12);
+        assert!((uncertainty_metric(0.05) - 0.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn uncertainty_warning_fires_near_even_odds_not_at_extremes() {
+        assert!(!uncertainty_warns(0.0));
+        assert!(!uncertainty_warns(1.0));
+        assert!(!uncertainty_warns(0.95));
+        assert!(uncertainty_warns(0.5));
+        assert!(uncertainty_warns(0.4));
     }
 
     #[test]

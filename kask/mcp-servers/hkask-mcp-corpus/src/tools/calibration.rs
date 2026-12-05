@@ -593,14 +593,26 @@ fn export_bundle_staged(
     let part_count = assets.len();
     let identity_asset = output_dir.join("run-identity.json");
     let representations_asset = output_dir.join("representations-manifest.json");
-    fs::copy(run_dir.join("run-identity.json"), &identity_asset).map_err(|error| {
+    // The output directory was contained, but a pre-existing child symlink
+    // must not redirect these writes outside it. Open each destination with
+    // the shared O_NOFOLLOW helper instead of `fs::copy`/`File::create`.
+    let mut identity_source =
+        fs::File::open(run_dir.join("run-identity.json")).map_err(|error| {
+            hkask_mcp_server::server::map_io_error(error, "Cannot read the run identity asset")
+        })?;
+    let mut identity_dest =
+        hkask_mcp_server::server::open_contained_for_write(&identity_asset.to_string_lossy())?;
+    std::io::copy(&mut identity_source, &mut identity_dest).map_err(|error| {
         hkask_mcp_server::server::map_io_error(error, "Cannot place the run identity asset")
     })?;
-    fs::copy(
-        run_dir.join("representations").join("manifest.json"),
-        &representations_asset,
-    )
-    .map_err(|error| {
+    let mut representations_source =
+        fs::File::open(run_dir.join("representations").join("manifest.json")).map_err(|error| {
+            hkask_mcp_server::server::map_io_error(error, "Cannot read the representations asset")
+        })?;
+    let mut representations_dest = hkask_mcp_server::server::open_contained_for_write(
+        &representations_asset.to_string_lossy(),
+    )?;
+    std::io::copy(&mut representations_source, &mut representations_dest).map_err(|error| {
         hkask_mcp_server::server::map_io_error(error, "Cannot place the representations asset")
     })?;
     assets.push(BundleAsset {
@@ -612,6 +624,10 @@ fn export_bundle_staged(
         sha256: sha256_file(&representations_asset)?,
     });
 
+    // Whole-database pin: the parts are transport chunks and are deleted after
+    // installation, so admission needs a digest of the assembled rekeyed
+    // database to bind the live file to this git-pinned manifest.
+    let database_sha256 = sha256_file(&work_database)?;
     let bundle = BundleManifest {
         schema_version: 1,
         source_id: request.source_id.clone(),
@@ -619,15 +635,14 @@ fn export_bundle_staged(
         run_id: run_id.to_string(),
         expected_dimensions: dimensions,
         expected_passage_count: passage_count,
+        database_sha256: Some(database_sha256),
         bundle_key: request.bundle_key.clone(),
         assets,
     };
     let bundle_path = output_dir.join("bundle.json");
     let serialized = serde_json::to_vec_pretty(&bundle)
         .map_err(|error| McpToolError::internal(format!("bundle serialization failed: {error}")))?;
-    fs::write(&bundle_path, serialized).map_err(|error| {
-        hkask_mcp_server::server::map_io_error(error, "Cannot write bundle.json")
-    })?;
+    hkask_mcp_server::server::write_contained(&bundle_path.to_string_lossy(), &serialized)?;
     // Round-trip through the production loader: the emitted file must
     // admit exactly as a later installation reads it.
     let reloaded = BundleManifest::load(&bundle_path).map_err(|error| {
@@ -751,12 +766,11 @@ fn split_into_parts(
         let mut remaining = &buffer[..read];
         while !remaining.is_empty() {
             if part.is_none() {
-                part = Some(
-                    fs::File::create(
-                        output_dir.join(format!("{source_id}.db.part-{part_index:03}")),
-                    )
-                    .map_err(|error| io(error, "Cannot create a bundle part"))?,
-                );
+                part = Some(hkask_mcp_server::server::open_contained_for_write(
+                    &output_dir
+                        .join(format!("{source_id}.db.part-{part_index:03}"))
+                        .to_string_lossy(),
+                )?);
                 hasher = Sha256::new();
                 written = 0;
             }
@@ -1878,6 +1892,34 @@ mod tests {
         // The sealed run is untouched and no work residue remains.
         assert_eq!(sha256_of(&run_dir.join("fine.db"))?, sealed_digest);
         assert!(!output_dir.join(".export-work").exists());
+        Ok(())
+    }
+
+    /// expect: "A pre-existing child symlink in the output directory cannot
+    /// redirect a bundle part outside the allowed roots." [P4]
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn export_bundle_refuses_symlinked_part_destination() -> anyhow::Result<()> {
+        let directory = export_fixture()?;
+        let run_dir = sealed_run(directory.path())?;
+        let output_dir = directory.path().join("package");
+        fs::create_dir_all(&output_dir)?;
+        let outside = tempfile::tempdir()?;
+        let escaped = outside.path().join("escaped.db");
+        std::os::unix::fs::symlink(&escaped, output_dir.join("test-corpus.db.part-000"))?;
+
+        let error = server()
+            .corpus_export_bundle(Parameters(export_request(&run_dir, &output_dir)))
+            .await
+            .expect_err("a symlinked part destination must be refused");
+        assert!(
+            error.to_string().contains("symlink") || error.to_string().contains("escapes"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !escaped.exists(),
+            "the export must not write through the symlinked part"
+        );
         Ok(())
     }
 

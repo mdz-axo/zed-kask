@@ -180,6 +180,13 @@ pub enum KanbanNostrError {
     MissingTag(&'static str),
     #[error("card belongs to board `{actual}`, expected `{expected}`")]
     BoardCoordinateMismatch { expected: String, actual: String },
+    #[error(
+        "wire event payload was truncated by the transport (content_truncated={content_truncated}, tags_truncated={tags_truncated}); refusing to verify a shortened payload"
+    )]
+    TruncatedWireEvent {
+        content_truncated: bool,
+        tags_truncated: bool,
+    },
 }
 
 /// Encode a `Board` into an unsigned NIP-100 `kind: 30301` event.
@@ -363,6 +370,16 @@ pub fn decode_card_wire_event(
 }
 
 fn verify_wire_event_id(event: &WireEvent) -> Result<(), KanbanNostrError> {
+    // The wire form is bounded: content and tags may have been cut while the
+    // original `id` was preserved. Hashing the shortened payload can never
+    // reproduce that id, so reject the truncation explicitly instead of
+    // reporting a misleading id mismatch.
+    if event.content_truncated || event.tags_truncated {
+        return Err(KanbanNostrError::TruncatedWireEvent {
+            content_truncated: event.content_truncated,
+            tags_truncated: event.tags_truncated,
+        });
+    }
     validate_hex_pubkey(&event.author)?;
     let mut pubkey_bytes = [0u8; 32];
     for i in 0..32 {
@@ -1008,5 +1025,63 @@ mod tests {
             );
         }
         assert!(sanitize_public_https_url("https://example.com/report").is_some());
+    }
+
+    /// A bounded `WireEvent` keeps the original id but may carry shortened
+    /// content/tags. Hashing that shortened payload can never reproduce the
+    /// id, so both wire decoders must reject the truncation explicitly
+    /// instead of reporting a misleading id mismatch.
+    #[test]
+    fn wire_decoders_reject_truncated_payloads_instead_of_hashing_them() {
+        use hkask_ipc_wire::nostr_wire::{MAX_CONTENT_CHARS, MAX_TAGS_PER_EVENT};
+
+        let content = "x".repeat(MAX_CONTENT_CHARS + 1);
+        let event = WireEvent::bounded(
+            "00".repeat(32),
+            SAMPLE_PUBKEY.to_string(),
+            1_700_000_000,
+            KIND_KANBAN_BOARD,
+            &content,
+            std::iter::empty(),
+        );
+        assert!(event.content_truncated);
+        assert!(matches!(
+            decode_board_wire_event(&event, ForeignColumnPolicy::Strict),
+            Err(KanbanNostrError::TruncatedWireEvent {
+                content_truncated: true,
+                tags_truncated: false
+            })
+        ));
+
+        let tags: Vec<Vec<String>> = (0..=MAX_TAGS_PER_EVENT)
+            .map(|index| vec!["t".to_string(), index.to_string()])
+            .collect();
+        let event = WireEvent::bounded(
+            "00".repeat(32),
+            SAMPLE_PUBKEY.to_string(),
+            1_700_000_000,
+            KIND_KANBAN_BOARD,
+            "",
+            tags.iter().map(Vec::as_slice),
+        );
+        assert!(event.tags_truncated);
+        assert!(matches!(
+            decode_card_wire_event(
+                &event,
+                &DecodedNip100Board {
+                    d_tag: "b1".into(),
+                    title: "External".into(),
+                    description: None,
+                    columns: vec![],
+                    maintainers: vec![],
+                    warnings: vec![],
+                },
+                &BoardCoordinate::new(SAMPLE_PUBKEY, "b1", None).expect("coord"),
+            ),
+            Err(KanbanNostrError::TruncatedWireEvent {
+                content_truncated: false,
+                tags_truncated: true
+            })
+        ));
     }
 }

@@ -394,11 +394,13 @@ const SETTINGS_BACKED_CONFIG_ENV_VARS: &[&str] = &[
     "HKASK_WALLET_DEFAULT_MINT",
     "HKASK_WALLET_NWC_LABEL",
     "HKASK_MEDIA_STT_MODEL",
+    "HKASK_MEDIA_CROSS_CHECK_STT_MODELS",
     "HKASK_MEDIA_VISION_MODEL",
     "HKASK_MEDIA_SOUND_ANNOTATION_MODEL",
     "HKASK_MEDIA_ALLOWED_GALLERY_ROOTS",
     "HKASK_DEFAULT_MODEL",
     "HKASK_CLASSIFIER_MODEL",
+    hkask_inference::model_constants::DECISION_MODEL_ENV,
     hkask_inference::model_constants::QA_GENERATION_MODEL_ENV,
     hkask_inference::model_constants::PRIVATE_EMBEDDING_MODEL_ENV,
     hkask_inference::model_constants::PRIVATE_RERANK_MODEL_ENV,
@@ -599,6 +601,82 @@ mod tests {
         assert!(
             !env.contains_key("HKASK_PREDICTION_MARKETS_DATA"),
             "HKASK_PREDICTION_MARKETS_DATA was retired with hkask-mcp-prediction-markets"
+        );
+    }
+
+    /// Restore the process environment after a test that mutates it. The two
+    /// keys under test are settings-backed, so once the fix is in place no
+    /// other test observes these inherited values.
+    struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl EnvRestore {
+        fn capture(keys: &[&'static str]) -> Self {
+            Self(
+                keys.iter()
+                    .map(|key| (*key, std::env::var_os(key)))
+                    .collect(),
+            )
+        }
+
+        fn set(key: &str, value: &str) {
+            // SAFETY: this test is the only writer of these two keys, and it
+            // restores them on drop. Both keys are settings-backed, so other
+            // tests' `mcp_env()` calls skip the inherited values.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in self.0.drain(..) {
+                // SAFETY: see `EnvRestore::set`.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    /// `HKASK_MEDIA_CROSS_CHECK_STT_MODELS` and `HKASK_DECISION_MODEL` are
+    /// governed by settings. Clearing the setting must not let an inherited
+    /// shell value reach the child through `emit_operator_override_env`, and
+    /// setting it must deliver the settings value.
+    #[test]
+    fn cleared_model_settings_do_not_resurrect_inherited_env() {
+        const CROSS_CHECK: &str = "HKASK_MEDIA_CROSS_CHECK_STT_MODELS";
+        const DECISION: &str = "HKASK_DECISION_MODEL";
+        let _restore = EnvRestore::capture(&[CROSS_CHECK, DECISION]);
+        EnvRestore::set(CROSS_CHECK, "inherited/whisper");
+        EnvRestore::set(DECISION, "inherited/decision");
+
+        let mut settings = KaskSettings::default();
+        settings.media.cross_check_stt_models.clear();
+        settings.models.decision_model.clear();
+        let env = settings.mcp_env();
+        assert!(
+            !env.contains_key(CROSS_CHECK),
+            "a cleared cross-check fleet must not inherit the editor environment"
+        );
+        assert!(
+            !env.contains_key(DECISION),
+            "a cleared decision model must not inherit the editor environment"
+        );
+
+        settings.media.cross_check_stt_models = vec!["openai/whisper-large-v3".to_string()];
+        settings.models.decision_model = "typesafe/jev-1.14".to_string();
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get(CROSS_CHECK).map(String::as_str),
+            Some("openai/whisper-large-v3"),
+            "the settings fleet must be delivered to the child"
+        );
+        assert_eq!(
+            env.get(DECISION).map(String::as_str),
+            Some("typesafe/jev-1.14"),
+            "the settings decision model must be delivered to the child"
         );
     }
 

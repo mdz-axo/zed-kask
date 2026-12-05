@@ -273,6 +273,66 @@ async fn large_pdf_converts_through_directory_without_ocr() -> anyhow::Result<()
     Ok(())
 }
 
+/// expect: a partial native extraction is not admitted as complete output and
+/// is reprocessed once OCR becomes available.
+#[tokio::test]
+async fn partial_extraction_is_not_accepted_or_sticky() -> anyhow::Result<()> {
+    let dir = fixture()?;
+    let sources = dir.path().join("sources");
+    let output = dir.path().join("extracted");
+    std::fs::create_dir(&sources)?;
+    let native = "aardvark badger camel dolphin eagle\n\
+                   ferret giraffe herring impala jackal\n\
+                   koala lemur marmot newt otter\n\
+                   puffin quail rabbit salmon turtle";
+    let flagged = "retained native words on flagged pages";
+    crate::helpers::write_text_pdf(&sources.join("mixed.pdf"), &[native, flagged])?;
+
+    // OCR unavailable: the partial extraction must not be accepted.
+    let first = server()
+        .corpus_convert(Parameters(request(&sources, &output)))
+        .await?;
+    let first = hkask_types::tool_response::unwrap_tool_envelope(serde_json::from_str(&first)?);
+    assert_eq!(first["extracted"], 0, "{first}");
+    assert_eq!(first["incomplete"], 1, "{first}");
+    assert_eq!(first["ocr_pages_skipped"], 1, "{first}");
+    assert_eq!(first["ocr_available"], false, "{first}");
+    assert_eq!(
+        first["incomplete_documents"][0]["ocr_pages_skipped"], 1,
+        "{first}"
+    );
+    assert!(
+        !output.join("mixed.pdf.txt").exists(),
+        "partial extraction must not be accepted output"
+    );
+    assert!(
+        output.join("mixed.pdf.incomplete.json").exists(),
+        "the incomplete marker must be recorded"
+    );
+
+    // OCR available: the same source is reprocessed, not skipped.
+    let ocr = ocr_response_server(format!(
+        "{PAGE_HEADER}OCR replacement text for the flagged page."
+    ));
+    let second = ocr
+        .corpus_convert(Parameters(request(&sources, &output)))
+        .await?;
+    let second = hkask_types::tool_response::unwrap_tool_envelope(serde_json::from_str(&second)?);
+    assert_eq!(second["skipped"], 0, "{second}");
+    assert_eq!(second["staged"], 1, "{second}");
+    assert!(
+        dir.path()
+            .join("extracted-ocr-staging/mixed.pdf.txt")
+            .exists(),
+        "OCR output must land in staging"
+    );
+    assert!(
+        !output.join("mixed.pdf.incomplete.json").exists(),
+        "a complete OCR result supersedes the incomplete marker"
+    );
+    Ok(())
+}
+
 const PAGE_HEADER: &str = "---\nprimary_language: en\nis_rotation_valid: true\nrotation_correction: 0\nis_table: false\nis_diagram: false\n---\n";
 
 struct VisionPort {

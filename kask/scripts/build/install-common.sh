@@ -959,6 +959,24 @@ install_corpus_bundle() {
         log_error "corpus '$corpus_id': bundle declares no '${source_id}.db.part-NNN' database parts"
         return 1
     fi
+    # Bind the assembled bytes to the git-pinned manifest. Part hashes prove
+    # transport; this proves the database the curator will open. Legacy
+    # single-part bundles need no extra check (their one part hash is the
+    # whole-database hash, verified above). A legacy multi-part bundle has no
+    # whole-database pin; admission fails it closed, so surface that here.
+    local expected_db_digest
+    expected_db_digest="$(jq -r '.database_sha256 // empty' "$bundle_json")"
+    if [ -n "$expected_db_digest" ]; then
+        local assembled_digest
+        assembled_digest="$(sha256sum "$assembling" | cut -d' ' -f1)"
+        if [ "$assembled_digest" != "$expected_db_digest" ]; then
+            rm -f "$assembling"
+            log_error "corpus '$corpus_id': assembled database sha256 $assembled_digest != bundle database_sha256 $expected_db_digest"
+            return 1
+        fi
+    elif [ "$part_count" -gt 1 ]; then
+        log_warning "corpus '$corpus_id': legacy multi-part bundle has no database_sha256; federated admission will refuse it until it is re-exported"
+    fi
     mv -f "$assembling" "$database"
 
     # Place the metadata assets and the git-pinned manifest.

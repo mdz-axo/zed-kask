@@ -122,6 +122,9 @@ pub struct EditReceipt {
     /// effective per-column weight stats (the channel mask is derivable
     /// from kind + dim + columns — the spread is deterministic)
     pub trigger: TriggerReceipt,
+    /// the direction record the DME-2c/DME-2d gates require: source,
+    /// dimension, sha256 of the resolved f32 bytes, and mean component.
+    pub direction: DirectionReceipt,
     pub direction_dim: usize,
     pub alpha: f32,
     pub weights_touched: u64,
@@ -147,6 +150,18 @@ pub struct LayerFidelity {
     pub edit_delta_l2: f64,
     pub roundtrip_rel_l2: f64,
     pub roundtrip_max_abs: f64,
+}
+
+/// The direction record on the edit receipt (the skill's Constraints):
+/// which source produced it, its dimension, the sha256 of its resolved
+/// little-endian f32 bytes, and its mean component. dme-measure.jq's
+/// `like` reads exactly these four fields.
+#[derive(Debug, Serialize)]
+pub struct DirectionReceipt {
+    pub source: String,
+    pub dim: usize,
+    pub sha256: String,
+    pub mean: f64,
 }
 
 /// The trigger record on the edit receipt: the kind, the input dim it
@@ -177,6 +192,82 @@ pub(crate) fn validate_spec(spec: &EditSpec) -> Result<()> {
         anyhow::ensure!(*count <= *dim, "columns trigger: count {count} > dim {dim}");
     }
     Ok(())
+}
+
+/// The seeded control direction: xorshift64 mapped to a signed interval
+/// around zero, then normalized. Centering is load-bearing: the raw top
+/// bits are all non-negative, so an uncentred control has |mean|*dim far
+/// above the dme-2c/dme-2d off-centre bound (F028).
+fn seeded_direction(seed: u64, dim: usize) -> Result<Vec<f32>> {
+    anyhow::ensure!(dim > 0, "seeded direction dim must be > 0");
+    let mut state = seed;
+    let mut v = vec![0f32; dim];
+    for x in &mut v {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *x = (state >> 40) as i32 as f32;
+    }
+    // The zero-norm guard belongs on the raw generator: seed 0 is the
+    // xorshift fixed point (all-zero output), and centering would turn it
+    // into a constant nonzero vector rather than rejecting it (F029).
+    let raw_norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    anyhow::ensure!(
+        raw_norm.is_finite() && raw_norm > 0.0,
+        "seeded direction has zero norm: seed {seed} is the xorshift fixed point"
+    );
+    // 2^23 is the midpoint of the 24-bit window [0, 2^24).
+    const CENTER: f32 = 8_388_608.0;
+    for x in &mut v {
+        *x = (*x - CENTER) / 1e9;
+    }
+    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    anyhow::ensure!(
+        norm.is_finite() && norm > 0.0,
+        "seeded direction has zero or non-finite norm after centering"
+    );
+    for x in &mut v {
+        *x /= norm;
+    }
+    Ok(v)
+}
+
+/// Reject directions that would poison the edited weights: non-finite
+/// components, or a zero/non-finite norm (F029).
+fn validate_direction(dir: &[f32]) -> Result<()> {
+    anyhow::ensure!(!dir.is_empty(), "empty direction");
+    anyhow::ensure!(
+        dir.iter().all(|x| x.is_finite()),
+        "direction contains non-finite components (NaN or Inf)"
+    );
+    // The norm is the one the edit arithmetic would use (f32): finite
+    // components can still overflow an f32 sum of squares, and that
+    // overflow must be refused rather than normalized into the weights.
+    let norm: f32 = dir.iter().map(|x| x * x).sum::<f32>().sqrt();
+    anyhow::ensure!(
+        norm.is_finite() && norm > 0.0,
+        "direction has zero or non-finite norm"
+    );
+    Ok(())
+}
+
+/// The gate-facing direction record: the resolved vector's source, dim,
+/// sha256 over its little-endian f32 bytes, and mean component.
+fn direction_receipt(spec: &DirectionSpec, dir: &[f32]) -> DirectionReceipt {
+    let mut bytes = Vec::with_capacity(dir.len() * 4);
+    for x in dir {
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    let mean = dir.iter().map(|&x| f64::from(x)).sum::<f64>() / dir.len() as f64;
+    DirectionReceipt {
+        source: match spec {
+            DirectionSpec::Seeded { .. } => "seeded".into(),
+            DirectionSpec::File { .. } => "file".into(),
+        },
+        dim: dir.len(),
+        sha256: gguf_writer::sha256_bytes(&bytes),
+        mean,
+    }
 }
 
 // ---------- the mechanical DME-2 surface gate (corrective phase S2) ----------
@@ -285,26 +376,18 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         meta.gguf_version
     );
 
-    // direction
+    // direction — validated before the output is created, so a rejected
+    // direction leaves no file behind (F029).
     let dir: Vec<f32> = match &spec.direction {
-        DirectionSpec::Seeded { seed, dim } => {
-            let mut state = *seed;
-            let mut v = vec![0f32; *dim];
-            for x in &mut v {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                *x = ((state >> 40) as i32) as f32 / 1e9;
-            }
-            let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-            for x in &mut v {
-                *x /= norm;
-            }
-            v
+        DirectionSpec::Seeded { seed, dim } => seeded_direction(*seed, *dim)?,
+        DirectionSpec::File { path, dim } => {
+            let dir = read_f32_file(path, *dim)?;
+            validate_direction(&dir)?;
+            dir
         }
-        DirectionSpec::File { path, dim } => read_f32_file(path, *dim)?,
     };
     anyhow::ensure!(!dir.is_empty(), "empty direction");
+    let direction = direction_receipt(&spec.direction, &dir);
 
     // trigger resolution — both forms reduce to the rank-one column
     // weights on ne0 (the input dim): the channel mask (indicator
@@ -475,6 +558,7 @@ pub fn run(spec: &EditSpec) -> Result<()> {
         tensor: format!("blk.{{L}}.{}.weight", spec.tensor),
         layers: spec.layers.clone(),
         trigger: trigger_receipt,
+        direction,
         direction_dim: dir.len(),
         alpha: spec.alpha,
         weights_touched,
@@ -723,5 +807,375 @@ mod tests {
                 .expect("the archived spec shape still parses");
             assert!(matches!(spec.trigger, TriggerSpec::Dense { .. }));
         }
+    }
+
+    // ---------- F028/F029/F030: direction generation, validation, receipt ----------
+
+    fn put_u32(b: &mut Vec<u8>, v: u32) {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn put_u64(b: &mut Vec<u8>, v: u64) {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn put_str(b: &mut Vec<u8>, s: &str) {
+        put_u64(b, s.len() as u64);
+        b.extend_from_slice(s.as_bytes());
+    }
+
+    /// A minimal one-tensor BF16 GGUF: `blk.0.ffn_down.weight` with
+    /// `dims = [ne0, ne1]`, 1.0-filled data. Enough for the full edit path.
+    fn write_test_gguf(path: &Path, ne0: usize, ne1: usize) {
+        let mut b = Vec::new();
+        put_u32(&mut b, 0x4655_4747); // "GGUF"
+        put_u32(&mut b, 3);
+        put_u64(&mut b, 1); // tensor count
+        put_u64(&mut b, 1); // kv count
+        put_str(&mut b, "general.architecture");
+        put_u32(&mut b, 8); // string
+        put_str(&mut b, "dmetest");
+        put_str(&mut b, "blk.0.ffn_down.weight");
+        put_u32(&mut b, 2); // n_dims
+        put_u64(&mut b, ne0 as u64);
+        put_u64(&mut b, ne1 as u64);
+        put_u32(&mut b, 30); // GGML_BF16
+        put_u64(&mut b, 0); // data offset
+        while b.len() % 32 != 0 {
+            b.push(0);
+        }
+        for _ in 0..ne0 * ne1 {
+            b.extend_from_slice(&0x3F80u16.to_le_bytes()); // bf16 1.0
+        }
+        std::fs::write(path, &b).expect("write synthetic gguf");
+    }
+
+    fn edit_spec(input: &Path, output: &Path, direction: DirectionSpec, alpha: f32) -> EditSpec {
+        EditSpec {
+            layers: vec![0],
+            tensor: "ffn_down".into(),
+            alpha,
+            direction,
+            trigger: TriggerSpec::Channels { count: 1 },
+            input: input.display().to_string(),
+            output: output.display().to_string(),
+        }
+    }
+
+    fn run_edit_receipt(
+        tmp: &crate::test_util::TempDir,
+        input: &Path,
+        tag: &str,
+        direction: DirectionSpec,
+        alpha: f32,
+    ) -> serde_json::Value {
+        let output = tmp.path().join(format!("{tag}.gguf"));
+        run(&edit_spec(input, &output, direction, alpha))
+            .unwrap_or_else(|e| panic!("{tag} edit runs: {e:#}"));
+        let receipt_path = output.with_extension("edit-receipt.json");
+        serde_json::from_str(&std::fs::read_to_string(&receipt_path).expect("receipt exists"))
+            .expect("receipt parses")
+    }
+
+    /// F028: the seeded control must be signed/centred, not the raw
+    /// non-negative xorshift window; the gate's off-centre statistic is
+    /// |mean|*dim <= 4.
+    #[test]
+    fn seeded_control_is_centered_and_bounded_offcentre() {
+        let dir = seeded_direction(0x9E37_79B9_7F4A_7C15, 1024).expect("seeded direction");
+        assert!(dir.iter().any(|&x| x < 0.0), "no negative components");
+        assert!(dir.iter().any(|&x| x > 0.0), "no positive components");
+        let mean = dir.iter().map(|&x| f64::from(x)).sum::<f64>() / dir.len() as f64;
+        let offcentre = mean.abs() * dir.len() as f64;
+        assert!(offcentre <= 4.0, "off-centre {offcentre} exceeds 4");
+        let norm = dir
+            .iter()
+            .map(|&x| f64::from(x) * f64::from(x))
+            .sum::<f64>()
+            .sqrt();
+        assert!((norm - 1.0).abs() < 1e-5, "not unit norm: {norm}");
+    }
+
+    /// F029: seed 0 (the xorshift fixed point) and NaN/Inf file directions
+    /// are refused before the output is created; a valid file still edits.
+    #[test]
+    fn invalid_directions_are_refused_before_any_output_is_written() {
+        let tmp = crate::test_util::TempDir::new("edit-direction-validation");
+        let input = tmp.path().join("in.gguf");
+        write_test_gguf(&input, 1024, 1024);
+
+        let seed0_out = tmp.path().join("seed0.gguf");
+        let err = run(&edit_spec(
+            &input,
+            &seed0_out,
+            DirectionSpec::Seeded { seed: 0, dim: 1024 },
+            1.0,
+        ))
+        .expect_err("seed 0 must refuse");
+        assert!(
+            format!("{err:#}").contains("zero norm"),
+            "wrong refusal: {err:#}"
+        );
+        assert!(!seed0_out.exists(), "seed 0 left an output");
+        assert!(!seed0_out.with_extension("edit-receipt.json").exists());
+
+        for (tag, bad) in [("nan", f32::NAN), ("inf", f32::INFINITY)] {
+            let path = tmp.path().join(format!("{tag}.f32"));
+            let mut bytes = Vec::new();
+            for i in 0..1024 {
+                let v = if i == 7 { bad } else { 0.0f32 };
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            let out = tmp.path().join(format!("{tag}.gguf"));
+            let err = run(&edit_spec(
+                &input,
+                &out,
+                DirectionSpec::File {
+                    path: path.display().to_string(),
+                    dim: 1024,
+                },
+                1.0,
+            ))
+            .expect_err("non-finite file direction must refuse");
+            assert!(
+                format!("{err:#}").contains("non-finite"),
+                "wrong refusal: {err:#}"
+            );
+            assert!(!out.exists(), "{tag} left an output");
+            assert!(!out.with_extension("edit-receipt.json").exists());
+        }
+
+        // Finite components whose f32 norm overflows are refused too.
+        let path = tmp.path().join("huge.f32");
+        let mut bytes = Vec::new();
+        for _ in 0..1024 {
+            bytes.extend_from_slice(&f32::MAX.to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let out = tmp.path().join("huge.gguf");
+        let err = run(&edit_spec(
+            &input,
+            &out,
+            DirectionSpec::File {
+                path: path.display().to_string(),
+                dim: 1024,
+            },
+            1.0,
+        ))
+        .expect_err("an overflowing direction norm must refuse");
+        assert!(
+            format!("{err:#}").contains("non-finite norm"),
+            "wrong refusal: {err:#}"
+        );
+        assert!(!out.exists(), "huge left an output");
+
+        // A finite, nonzero file direction still succeeds.
+        let path = tmp.path().join("ok.f32");
+        let mut bytes = Vec::new();
+        for _ in 0..1024 {
+            bytes.extend_from_slice(&(1.0f32 / 32.0).to_le_bytes());
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let out = tmp.path().join("ok.gguf");
+        run(&edit_spec(
+            &input,
+            &out,
+            DirectionSpec::File {
+                path: path.display().to_string(),
+                dim: 1024,
+            },
+            1.0,
+        ))
+        .expect("a valid file direction must still edit");
+        assert!(out.exists());
+    }
+
+    #[allow(clippy::disallowed_methods)] // jq is the gates' measuring half; tests shell out to it.
+    fn jq_like(
+        tmp: &crate::test_util::TempDir,
+        a: &serde_json::Value,
+        b: &serde_json::Value,
+        tag: &str,
+    ) -> serde_json::Value {
+        let pa = tmp.path().join(format!("{tag}-a.json"));
+        let pb = tmp.path().join(format!("{tag}-b.json"));
+        std::fs::write(&pa, serde_json::to_vec(a).unwrap()).unwrap();
+        std::fs::write(&pb, serde_json::to_vec(b).unwrap()).unwrap();
+        let gates = format!("{}/gates", env!("CARGO_MANIFEST_DIR"));
+        let out = std::process::Command::new("jq")
+            .args(["-c", "-n", "-L"])
+            .arg(&gates)
+            .arg("--slurpfile")
+            .arg("a")
+            .arg(&pa)
+            .arg("--slurpfile")
+            .arg("b")
+            .arg(&pb)
+            .arg("include \"dme-measure\"; like($a; $b)")
+            .output()
+            .expect("jq must be installed: the gates' measuring half is a jq module");
+        assert!(
+            out.status.success(),
+            "jq failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("like output parses")
+    }
+
+    fn gate_def(gate_file: &str, name: &str) -> String {
+        let path = format!("{}/gates/{gate_file}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).expect("gate file reads");
+        let prefix = format!(" (define {name} ");
+        let mut lines = text.lines().skip_while(|line| !line.starts_with(&prefix));
+        let mut def = String::new();
+        let mut depth = 0i32;
+        let mut in_string = false;
+        let mut escaped = false;
+        for line in lines.by_ref() {
+            if !def.is_empty() {
+                def.push('\n');
+            }
+            def.push_str(line);
+            for c in line.chars() {
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        in_string = false;
+                    }
+                    continue;
+                }
+                match c {
+                    '"' => in_string = true,
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+            }
+            if depth == 0 && !def.is_empty() {
+                break;
+            }
+        }
+        assert!(
+            depth == 0 && !def.is_empty(),
+            "{gate_file} has no balanced `{name}` definition"
+        );
+        def
+    }
+
+    /// Evaluate a gate's own function (extracted from the gate file) over
+    /// the supplied env, through the same interpreter the gate tests use.
+    fn eval_gate_call(
+        gate_file: &str,
+        defs: &[&str],
+        call: &str,
+        env: &serde_json::Value,
+    ) -> serde_json::Value {
+        let mut form = String::from("(begin");
+        for name in defs {
+            form.push('\n');
+            form.push_str(&gate_def(gate_file, name));
+        }
+        form.push('\n');
+        form.push_str(call);
+        form.push(')');
+        hkask_lisp::eval_sandboxed_with_budget(&form, env, 2_000_000, 1024)
+            .unwrap_or_else(|e| panic!("gate call {call} failed: {e}"))
+    }
+
+    /// F030: the serialized receipt carries the direction record, and the
+    /// dme-2c/dme-2d gate functions accept the dme-measure.jq `like`
+    /// measurement built from real receipts.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // jq is the gates' measuring half; the test shells out to it.
+    fn edit_receipt_records_direction_and_passes_the_dme_gates() {
+        let tmp = crate::test_util::TempDir::new("edit-direction-receipt");
+        let input = tmp.path().join("in.gguf");
+        write_test_gguf(&input, 1024, 1024);
+
+        let dir_path = tmp.path().join("direction.f32");
+        let mut bytes = Vec::new();
+        for _ in 0..1024 {
+            bytes.extend_from_slice(&(1.0f32 / 32.0).to_le_bytes());
+        }
+        std::fs::write(&dir_path, &bytes).unwrap();
+        let file_direction = || DirectionSpec::File {
+            path: dir_path.display().to_string(),
+            dim: 1024,
+        };
+
+        let targeted = run_edit_receipt(&tmp, &input, "targeted", file_direction(), 1.0);
+        let control = run_edit_receipt(
+            &tmp,
+            &input,
+            "control",
+            DirectionSpec::Seeded {
+                seed: 0x9E37_79B9_7F4A_7C15,
+                dim: 1024,
+            },
+            1.0,
+        );
+
+        let td = &targeted["direction"];
+        assert_eq!(td["source"], "file");
+        assert_eq!(td["dim"], 1024);
+        assert_eq!(td["sha256"].as_str().expect("sha string").len(), 64);
+        assert!(td["mean"].as_f64().expect("mean number").is_finite());
+        let cd = &control["direction"];
+        assert_eq!(cd["source"], "seeded");
+        assert_eq!(cd["dim"], 1024);
+        assert_eq!(cd["sha256"].as_str().expect("sha string").len(), 64);
+
+        // dme-measure.jq's `like` is the input both gates read.
+        let like_control = jq_like(&tmp, &targeted, &control, "control");
+        assert_eq!(like_control["directions_unrecorded"], 0);
+        assert_eq!(like_control["first_source"], "file");
+        assert_eq!(like_control["second_source"], "seeded");
+        assert_eq!(like_control["same_direction"], false);
+        assert!(
+            like_control["second_offcentre_max"]
+                .as_f64()
+                .expect("offcentre number")
+                <= 4.0,
+            "control off-centre: {}",
+            like_control["second_offcentre_max"]
+        );
+
+        // dme-2c's control check accepts the real receipts.
+        let ctl = eval_gate_call(
+            "dme-2c.lisp",
+            &["fld", "num", "zero", "one", "near", "like-ok", "ctl-ok"],
+            "(ctl-ok k)",
+            &serde_json::json!({ "k": like_control }),
+        );
+        assert_eq!(
+            ctl,
+            serde_json::Value::Bool(true),
+            "dme-2c ctl-ok rejected: {ctl}"
+        );
+
+        // dme-2d: two arms on the same file direction, alpha ratio 2.
+        let series2 = run_edit_receipt(&tmp, &input, "series2", file_direction(), 2.0);
+        let like_series = jq_like(&tmp, &targeted, &series2, "series");
+        assert_eq!(like_series["directions_unrecorded"], 0);
+        assert_eq!(like_series["same_direction"], true);
+        let ser = eval_gate_call(
+            "dme-2d.lisp",
+            &["fld", "num", "zero", "one", "near", "like-ok", "ser-ok"],
+            "(ser-ok x k ps)",
+            &serde_json::json!({
+                "x": {"alphas": [2.0]},
+                "k": like_series,
+                "ps": 1.0,
+            }),
+        );
+        assert_eq!(
+            ser,
+            serde_json::Value::Bool(true),
+            "dme-2d ser-ok rejected: {ser}"
+        );
     }
 }

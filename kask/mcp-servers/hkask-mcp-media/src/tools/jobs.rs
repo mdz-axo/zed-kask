@@ -14,6 +14,63 @@ pub use hkask_media::jobs_contract::{
     JOB_HISTORY_SCOPE, JOB_RESTART_BEHAVIOR, JobListParseError, parse_job_list_response,
 };
 
+/// Test seam: pauses a transcription job after its transcript row is
+/// stored but before the completion/cancellation decision, so a test can
+/// land a cancel in the exact window that used to orphan the transcript.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TranscriptPersistGate {
+    pub(crate) entered: Arc<tokio::sync::Notify>,
+    pub(crate) resume: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(test)]
+static TRANSCRIPT_PERSIST_GATE: std::sync::LazyLock<
+    std::sync::Mutex<Option<TranscriptPersistGate>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(None));
+
+#[cfg(test)]
+pub(crate) struct TranscriptPersistGateGuard;
+
+#[cfg(test)]
+impl Drop for TranscriptPersistGateGuard {
+    fn drop(&mut self) {
+        match TRANSCRIPT_PERSIST_GATE.lock() {
+            Ok(mut gate) => *gate = None,
+            Err(error) => tracing::warn!(
+                target: "hkask.mcp.media.jobs",
+                %error,
+                "Failed to clear transcript persist test gate"
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_transcript_persist_gate(
+    gate: TranscriptPersistGate,
+) -> Result<TranscriptPersistGateGuard, MediaError> {
+    let mut installed = TRANSCRIPT_PERSIST_GATE
+        .lock()
+        .map_err(|error| MediaError::Io(format!("transcript persist gate lock: {error}")))?;
+    *installed = Some(gate);
+    Ok(TranscriptPersistGateGuard)
+}
+
+#[cfg(test)]
+async fn pause_after_transcript_persist() -> Result<(), McpToolError> {
+    let gate = TRANSCRIPT_PERSIST_GATE
+        .lock()
+        .map_err(|error| McpToolError::internal(format!("transcript persist gate lock: {error}")))?
+        .clone();
+    let Some(gate) = gate else {
+        return Ok(());
+    };
+    gate.entered.notify_one();
+    gate.resume.notified().await;
+    Ok(())
+}
+
 fn map_job_store_error(error: crate::jobs::JobStoreError) -> McpToolError {
     match error {
         crate::jobs::JobStoreError::Overloaded { .. } => {
@@ -121,6 +178,7 @@ impl ResearchJob {
         self,
         port: &Arc<dyn InferencePort>,
         ffmpeg: Option<&FfmpegRunner>,
+        gallery_store: &Arc<GalleryStore>,
     ) -> Result<ResearchOutput, McpToolError> {
         use crate::assets::LocalMediaFormat;
         // The transcribe arm needs the raw runner (the STT precondition);
@@ -149,23 +207,49 @@ impl ResearchJob {
                         McpToolError::internal(format!("encode job transcript: {error}"))
                     });
             }
-            Self::AudioTrim(request) => (
-                ffmpeg()?
-                    .audio_trim(&request.audio_url, request.start_sec, request.end_sec)
-                    .await,
-                LocalMediaFormat::Wav,
-                serde_json::json!({"source": request.audio_url, "start_sec": request.start_sec, "end_sec": request.end_sec, "duration_sec": request.end_sec - request.start_sec}),
-            ),
-            Self::AudioConcat(request) => (
-                ffmpeg()?.audio_concat(&request.audio_urls).await,
-                LocalMediaFormat::Wav,
-                serde_json::json!({"sources": request.audio_urls}),
-            ),
+            Self::AudioTrim(request) => {
+                let snapshot = super::processing::capture_remote_ffmpeg_input(
+                    gallery_store,
+                    &request.audio_url,
+                )
+                .await?;
+                let input_path =
+                    super::processing::ffmpeg_input_path(&request.audio_url, &snapshot);
+                (
+                    ffmpeg()?
+                        .audio_trim(&input_path, request.start_sec, request.end_sec)
+                        .await,
+                    LocalMediaFormat::Wav,
+                    serde_json::json!({"source": request.audio_url, "start_sec": request.start_sec, "end_sec": request.end_sec, "duration_sec": request.end_sec - request.start_sec}),
+                )
+            }
+            Self::AudioConcat(request) => {
+                let mut snapshots = Vec::with_capacity(request.audio_urls.len());
+                let mut input_paths = Vec::with_capacity(request.audio_urls.len());
+                for url in &request.audio_urls {
+                    let snapshot =
+                        super::processing::capture_remote_ffmpeg_input(gallery_store, url).await?;
+                    input_paths.push(super::processing::ffmpeg_input_path(url, &snapshot));
+                    snapshots.push(snapshot);
+                }
+                (
+                    ffmpeg()?.audio_concat(&input_paths).await,
+                    LocalMediaFormat::Wav,
+                    serde_json::json!({"sources": request.audio_urls}),
+                )
+            }
             Self::VideoClip(request) => {
                 // The same cut, and the same account of it, as the direct
                 // video_clip tool: the end reported is the end that was cut.
+                let snapshot = super::processing::capture_remote_ffmpeg_input(
+                    gallery_store,
+                    &request.video_url,
+                )
+                .await?;
+                let input_path =
+                    super::processing::ffmpeg_input_path(&request.video_url, &snapshot);
                 let (output, end_sec) = ffmpeg()?
-                    .clip_bounded(&request.video_url, request.start_sec, request.end_sec)
+                    .clip_bounded(&input_path, request.start_sec, request.end_sec)
                     .await
                     .map_err(map_media_error)?;
                 (
@@ -174,11 +258,21 @@ impl ResearchJob {
                     serde_json::json!({"source": request.video_url, "start_sec": request.start_sec, "end_sec": end_sec, "duration_sec": end_sec - request.start_sec}),
                 )
             }
-            Self::VideoConcat(request) => (
-                ffmpeg()?.concat_clips(&request.video_urls).await,
-                LocalMediaFormat::Mp4,
-                serde_json::json!({"sources": request.video_urls}),
-            ),
+            Self::VideoConcat(request) => {
+                let mut snapshots = Vec::with_capacity(request.video_urls.len());
+                let mut input_paths = Vec::with_capacity(request.video_urls.len());
+                for url in &request.video_urls {
+                    let snapshot =
+                        super::processing::capture_remote_ffmpeg_input(gallery_store, url).await?;
+                    input_paths.push(super::processing::ffmpeg_input_path(url, &snapshot));
+                    snapshots.push(snapshot);
+                }
+                (
+                    ffmpeg()?.concat_clips(&input_paths).await,
+                    LocalMediaFormat::Mp4,
+                    serde_json::json!({"sources": request.video_urls}),
+                )
+            }
         };
         let output = output.map_err(map_media_error)?;
         // A clip's output kind follows its input (audio decodes to wav) —
@@ -290,11 +384,14 @@ impl MediaServer {
             // Each worker owns its scratch directory. Cloning the server runner
             // would share a directory whose Drop cleanup can delete sibling work;
             // re-detecting would re-spawn `ffmpeg -version` on the async runtime.
-            let ffmpeg = if matches!(operation, ResearchJob::Transcribe(_)) {
-                None
-            } else {
-                Some(self.ffmpeg.with_fresh_temp_dir())
-            };
+            // Transcription needs the runner too: a local input above the STT
+            // precondition threshold has its speech track extracted, and a
+            // queued job must not fail with "install ffmpeg" when it is
+            // installed. `None` only when ffmpeg is genuinely unavailable.
+            let ffmpeg = self
+                .ffmpeg
+                .available
+                .then(|| self.ffmpeg.with_fresh_temp_dir());
 
             tokio::spawn(async move {
                 let mut lease = lease;
@@ -319,7 +416,7 @@ impl MediaServer {
                 let result = tokio::select! {
                     biased;
                     () = token.cancelled() => None,
-                    result = operation.run(&vision_port, ffmpeg.as_ref()) => Some(result),
+                    result = operation.run(&vision_port, ffmpeg.as_ref(), &gallery_store) => Some(result),
                 };
                 let value = match result {
                     None => {
@@ -346,6 +443,7 @@ impl MediaServer {
                         // end-to-end. Without an asset id the job returns
                         // the raw bundle — the chat flow stores it itself
                         // through educt_store_transcript.
+                        let mut persisted_transcript_id = None;
                         let outcome = match gallery_asset_id_for_task.as_deref() {
                             None => crate::jobs::JobOutcome::Completed(bundle),
                             Some(asset_id) => {
@@ -364,6 +462,10 @@ impl MediaServer {
                                             Some(asset_id),
                                         ) {
                                             Ok(summary) => {
+                                                persisted_transcript_id = summary
+                                                    .get("id")
+                                                    .and_then(serde_json::Value::as_str)
+                                                    .map(str::to_string);
                                                 crate::jobs::JobOutcome::Completed(summary)
                                             }
                                             Err(error) => crate::jobs::JobOutcome::Failed(
@@ -374,7 +476,31 @@ impl MediaServer {
                                 }
                             }
                         };
-                        if let Err(error) = lease.finish(outcome) {
+                        if let Some(transcript_id) = persisted_transcript_id {
+                            // The transcript row is durable before the
+                            // completion decision. If cancellation wins,
+                            // finish_persisted deletes it under the job
+                            // locks instead of leaving an orphan behind a
+                            // cancelled job.
+                            #[cfg(test)]
+                            if let Err(error) = pause_after_transcript_persist().await {
+                                tracing::warn!(target: "hkask.mcp.media.jobs", job_id = %job_id_for_task, %error, "Transcript persist test gate failed");
+                            }
+                            let driver = &**gallery_store.driver();
+                            let rollback = || {
+                                crate::transcript_store::delete_transcript(
+                                    driver,
+                                    &transcript_id,
+                                )
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                            };
+                            if let Err(error) =
+                                lease.finish_persisted(outcome, rollback)
+                            {
+                                tracing::warn!(target: "hkask.mcp.media.jobs", job_id = %job_id_for_task, %error, "Failed to record transcript completion");
+                            }
+                        } else if let Err(error) = lease.finish(outcome) {
                             tracing::warn!(target: "hkask.mcp.media.jobs", job_id = %job_id_for_task, %error, "Failed to record transcript completion");
                         }
                         return;
@@ -596,7 +722,10 @@ mod tests {
         }
     }
 
-    fn server(port: TestStt) -> Result<MediaServer, Box<dyn std::error::Error>> {
+    fn server_with_ffmpeg(
+        port: TestStt,
+        ffmpeg: FfmpegRunner,
+    ) -> Result<MediaServer, Box<dyn std::error::Error>> {
         let driver = hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
         Ok(MediaServer::new(
             hkask_types::WebID::new(),
@@ -604,12 +733,16 @@ mod tests {
             Arc::new(Mutex::new(None)),
             Arc::new(GalleryStore::from_driver(driver)?),
             crate::templates::create_env()?,
-            FfmpegRunner::detect(),
+            ffmpeg,
             YtDlpRunner::detect(),
             crate::jobs::new_job_store(),
             None,
             Default::default(),
         ))
+    }
+
+    fn server(port: TestStt) -> Result<MediaServer, Box<dyn std::error::Error>> {
+        server_with_ffmpeg(port, FfmpegRunner::detect())
     }
 
     fn stt() -> TestStt {
@@ -804,6 +937,131 @@ mod tests {
         Ok(())
     }
 
+    /// expect: A queued transcription of a local input above the STT
+    /// precondition threshold receives the worker's ffmpeg runner and
+    /// completes, rather than failing with "install ffmpeg" when ffmpeg is
+    /// installed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn transcription_job_preconditions_large_local_input_with_worker_ffmpeg()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = crate::test_support::contained_tempdir()?;
+        let marker = root.path().join("ffmpeg-called");
+        let binary = root.path().join("fake-ffmpeg");
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nfor arg do output=$arg; done\nprintf audio > \"$output\"\nprintf called >> \"{}\"\n",
+                marker.display()
+            ),
+        )?;
+        let mut permissions = std::fs::metadata(&binary)?.permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&binary, permissions)?;
+        let runner = FfmpegRunner::with_binary(
+            binary.to_string_lossy().into_owned(),
+            root.path().join("scratch"),
+        );
+        let server = server_with_ffmpeg(stt(), runner)?;
+        let input = root.path().join("large.wav");
+        let file = std::fs::File::create(&input)?;
+        file.set_len(40 * 1024 * 1024 + 1)?;
+        drop(file);
+
+        let id = submit(&server, &input).await?;
+        wait_until(|| server.job_store.active_count().expect("active count") == 0).await;
+        let job = server.job_store.get(&id)?.expect("completed job");
+        assert_eq!(job.status, "completed", "{:?}", job.error);
+        assert!(
+            marker.is_file(),
+            "the worker's ffmpeg runner was not invoked for the large input"
+        );
+        Ok(())
+    }
+
+    /// expect: A cancel landing after the transcript row is stored but
+    /// before the completion decision leaves a cancelled job and no
+    /// transcript row.
+    #[tokio::test]
+    async fn cancellation_after_transcript_store_removes_the_transcript()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = server(stt())?;
+        let input = crate::test_support::contained_tempfile()?;
+        let root = crate::test_support::contained_tempdir()?;
+        let gallery = server.gallery_store.open(
+            &root.path().to_string_lossy(),
+            crate::gallery::GalleryMode::ReadOnly,
+        )?;
+        let asset = server.gallery_store.add_media(
+            &gallery.id,
+            &input.path().to_string_lossy(),
+            "hash-talk",
+            0,
+            0,
+            "wav",
+            1000,
+            "audio",
+        )?;
+        let gate = TranscriptPersistGate {
+            entered: Arc::new(tokio::sync::Notify::new()),
+            resume: Arc::new(tokio::sync::Notify::new()),
+        };
+        let _gate_guard = install_transcript_persist_gate(gate.clone())?;
+        let response = server
+            .job_submit(Parameters(JobSubmitRequest {
+                op: "transcribe".into(),
+                params: serde_json::json!({
+                    "audio_url": input.path().to_string_lossy(),
+                    "language": "en",
+                    "gallery_asset_id": asset.id,
+                })
+                .to_string(),
+            }))
+            .await?;
+        let id = payload(&response)["job_id"]
+            .as_str()
+            .expect("submitted job ID")
+            .to_string();
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), gate.entered.notified()).await?;
+        let driver = &**server.gallery_store.driver();
+        let filter = crate::transcript_store::TranscriptFilter {
+            gallery_asset_id: Some(asset.id.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::transcript_store::list_transcripts(driver, &filter)?.len(),
+            1,
+            "the transcript is stored before the completion decision"
+        );
+
+        let store = server.job_store.clone();
+        let cancel_id = id.clone();
+        let cancel = tokio::spawn(async move { store.cancel(&cancel_id).await });
+        wait_until(|| {
+            server
+                .job_store
+                .get(&id)
+                .ok()
+                .flatten()
+                .is_some_and(|job| job.status == "cancelling")
+        })
+        .await;
+        gate.resume.notify_one();
+        cancel.await??;
+
+        let job = server.job_store.get(&id)?.expect("cancelled job");
+        assert_eq!(job.status, "cancelled");
+        assert!(
+            crate::transcript_store::list_transcripts(driver, &filter)?.is_empty(),
+            "cancellation must remove the transcript stored before the decision"
+        );
+        assert_eq!(server.job_store.active_count()?, 0);
+        Ok(())
+    }
+
     /// expect: A transcription submitted against a stale recording id fails
     /// at submit — before any STT spend — and admits no job.
     /// [P1] Motivating: fail-fast beats spending transcription on a stale id.
@@ -926,7 +1184,10 @@ mod tests {
         ] {
             let operation = ResearchJob::parse(op, &params.to_string())?;
             operation.validate().await?;
-            let Err(error) = operation.run(&server.vision_port, Some(&runner)).await else {
+            let Err(error) = operation
+                .run(&server.vision_port, Some(&runner), &server.gallery_store)
+                .await
+            else {
                 panic!("{op} {params} was run");
             };
             assert_eq!(
@@ -944,7 +1205,9 @@ mod tests {
             mut publication,
             args,
             ..
-        } = operation.run(&server.vision_port, Some(&runner)).await?
+        } = operation
+            .run(&server.vision_port, Some(&runner), &server.gallery_store)
+            .await?
         else {
             panic!("a clip stages a media publication");
         };
@@ -1019,7 +1282,9 @@ mod tests {
                 mut publication,
                 args,
                 kind,
-            } = operation.run(&server.vision_port, Some(&runner)).await?
+            } = operation
+                .run(&server.vision_port, Some(&runner), &server.gallery_store)
+                .await?
             else {
                 panic!("source editing must stage a media publication");
             };

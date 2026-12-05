@@ -352,6 +352,44 @@ async fn the_publish_tool_refuses_bad_notes_and_no_targets_by_name() {
     );
 }
 
+/// expect: caller fields that reject the note (quote pair, pow_bits) are
+/// validated before any upload approval or Blossom transfer, so a rejected
+/// request leaves no blobs behind.
+#[tokio::test]
+async fn publish_rejects_bad_quote_and_pow_before_side_effects() {
+    let server = server(None, None);
+
+    let bad_quote = server
+        .nostr_publish_note(Parameters(PublishNoteRequest {
+            content: "hello".to_string(),
+            created_at: 100,
+            media_paths: None,
+            quote_event_id: Some("not-an-event".to_string()),
+            quote_pubkey: None,
+            ..Default::default()
+        }))
+        .await
+        .expect_err("an unpaired quote field must be refused");
+    assert_eq!(bad_quote.kind, McpErrorKind::InvalidArgument, "{bad_quote}");
+    assert!(
+        bad_quote.to_string().contains("both be provided"),
+        "{bad_quote}"
+    );
+
+    let bad_pow = server
+        .nostr_publish_note(Parameters(PublishNoteRequest {
+            content: "hello".to_string(),
+            created_at: 100,
+            media_paths: None,
+            pow_bits: Some(0),
+            ..Default::default()
+        }))
+        .await
+        .expect_err("pow_bits 0 must be refused");
+    assert_eq!(bad_pow.kind, McpErrorKind::InvalidArgument, "{bad_pow}");
+    assert!(bad_pow.to_string().contains("pow_bits"), "{bad_pow}");
+}
+
 /// expect: when the editor's inference socket is not available, the refusal
 /// produced by the publish path is `FailedPrecondition` naming both the
 /// editor's absence and that only the editor holds the key.

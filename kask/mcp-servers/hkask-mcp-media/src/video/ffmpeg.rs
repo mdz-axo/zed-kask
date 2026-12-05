@@ -293,13 +293,15 @@ fn plan_clip_segments(keyframe_times: &[f64], start: f64, end: f64) -> Vec<ClipP
 /// so the concat demuxer's uniform-stream contract holds (the S3 pin: a
 /// mixed-codec concat misdecodes the re-encoded segments entirely), with
 /// the h264 arm repeating in-band parameter sets so a concatenated output
-/// re-inits the decoder where a re-encoded segment begins. An unmapped
-/// codec transcodes to h264 — one segment, one family, never a silent
-/// mixed-codec concat.
-fn clip_reencode_video_args(codec: &str) -> &'static [&'static str] {
+/// re-inits the decoder where a re-encoded segment begins.
+///
+/// `None` when the source codec has no mapped in-family encoder: a
+/// stream-copied HEVC/VP9/AV1 segment cannot be concatenated with an
+/// H.264 boundary segment, so the caller must degrade the whole clip to
+/// the standalone seek re-encode instead of shipping a mixed-codec file.
+fn clip_reencode_video_args(codec: &str) -> Option<&'static [&'static str]> {
     match codec {
-        "mpeg4" => &["-c:v", "mpeg4"],
-        _ => &[
+        "h264" => Some(&[
             "-c:v",
             "libx264",
             "-preset",
@@ -308,7 +310,9 @@ fn clip_reencode_video_args(codec: &str) -> &'static [&'static str] {
             "18",
             "-x264-params",
             "repeat-headers=1",
-        ],
+        ]),
+        "mpeg4" => Some(&["-c:v", "mpeg4"]),
+        _ => None,
     }
 }
 
@@ -337,6 +341,34 @@ fn clip_seek_reencode_video_args(codec: &str) -> &'static [&'static str] {
     match codec {
         "mpeg4" => &["-c:v", "mpeg4"],
         _ => &["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"],
+    }
+}
+
+/// Resolve the clip route for a successful probe and keyframe enumeration.
+/// The planned route is valid only when both the boundary video encoder and
+/// the boundary audio encoder can produce the same codec the stream-copied
+/// segments carry; otherwise the whole clip degrades to one standalone
+/// seek re-encode.
+fn clip_route_for_probe(
+    probe: &VideoProbeInfo,
+    keyframes: Vec<f64>,
+    start: f64,
+    end: f64,
+) -> ClipRoute {
+    let plan = plan_clip_segments(&keyframes, start, end);
+    match (
+        clip_reencode_video_args(&probe.codec),
+        clip_reencode_audio_args(probe.has_audio_stream, &probe.audio_codec),
+    ) {
+        (Some(video_args), Some(audio_args)) => ClipRoute::Planned {
+            plan,
+            keyframes,
+            video_args,
+            audio_args,
+        },
+        _ => ClipRoute::SeekReencode {
+            video_args: clip_seek_reencode_video_args(&probe.codec),
+        },
     }
 }
 
@@ -884,32 +916,7 @@ impl FfmpegRunner {
         let end = f64::from(end_sec);
         let route = match probe.as_ref() {
             Ok(probe) => match self.video_keyframe_times(input).await {
-                Ok(keyframes) => {
-                    let plan = plan_clip_segments(&keyframes, start, end);
-                    // Every span needs the in-family audio encoder when
-                    // the input carries audio: boundary spans re-encode
-                    // through atrim, and copy spans re-cut their audio
-                    // exactly (the muxer part's audio track is stored at
-                    // a negative raw offset that surfaces as the
-                    // composition's timeline baseline; see
-                    // [`FfmpegRunner::clip_span_exact_audio`]). An
-                    // unmapped audio codec degrades the whole clip to the
-                    // seek re-encode rather than shipping that artifact.
-                    let audio_args =
-                        clip_reencode_audio_args(probe.has_audio_stream, &probe.audio_codec);
-                    if let Some(audio_args) = audio_args {
-                        ClipRoute::Planned {
-                            plan,
-                            keyframes,
-                            video_args: clip_reencode_video_args(&probe.codec),
-                            audio_args,
-                        }
-                    } else {
-                        ClipRoute::SeekReencode {
-                            video_args: clip_seek_reencode_video_args(&probe.codec),
-                        }
-                    }
-                }
+                Ok(keyframes) => clip_route_for_probe(probe, keyframes, start, end),
                 Err(_) => ClipRoute::SeekReencode {
                     video_args: clip_seek_reencode_video_args(&probe.codec),
                 },
@@ -2154,6 +2161,108 @@ mod tests {
             vec![("reencode", 1.0, 1.9994)],
             "an end bound below a keyframe is unaligned; no copy span ends there"
         );
+    }
+
+    fn probe_with_codec(codec: &str) -> VideoProbeInfo {
+        VideoProbeInfo {
+            duration_secs: 10.0,
+            width: 64,
+            height: 48,
+            codec: codec.to_string(),
+            audio_codec: "aac".to_string(),
+            fps: 30.0,
+            bit_rate: 1_000,
+            has_video_stream: true,
+            has_audio_stream: true,
+        }
+    }
+
+    /// The planned route requires the boundary encoder to match the codec
+    /// the stream-copied segments carry. HEVC/VP9/AV1 have no mapped
+    /// in-family encoder here, so they must degrade to the standalone
+    /// seek re-encode rather than concatenate HEVC copies with H.264
+    /// boundaries.
+    #[test]
+    fn clip_route_requires_copy_and_boundary_codecs_to_match() {
+        let keyframes = vec![0.0, 1.0, 2.0, 3.0];
+        for codec in ["h264", "mpeg4"] {
+            assert!(
+                matches!(
+                    clip_route_for_probe(&probe_with_codec(codec), keyframes.clone(), 0.2, 2.5),
+                    ClipRoute::Planned { .. }
+                ),
+                "{codec} should keep the planned route"
+            );
+        }
+        for codec in ["hevc", "vp9", "av1"] {
+            assert!(
+                matches!(
+                    clip_route_for_probe(&probe_with_codec(codec), keyframes.clone(), 0.2, 2.5),
+                    ClipRoute::SeekReencode { .. }
+                ),
+                "{codec} must degrade to the seek re-encode"
+            );
+        }
+    }
+
+    /// An HEVC source clipped through the seek re-encode produces one
+    /// H.264 stream that decodes cleanly — the mixed-codec concat the
+    /// planned route would have produced is never built.
+    #[tokio::test]
+    #[allow(clippy::disallowed_methods)] // local ffmpeg probe; the test skips when libx265 is absent.
+    async fn hevc_clip_uses_seek_reencode_and_decodes() -> Result<(), Box<dyn std::error::Error>> {
+        let encoders = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()?;
+        if !String::from_utf8_lossy(&encoders.stdout).contains("libx265") {
+            // Fixture encoder unavailable: the route unit test still pins
+            // the decision; skip the decode check.
+            return Ok(());
+        }
+        let root = tempfile::tempdir()?;
+        let source = root.path().join("source-hevc.mp4");
+        let encoded = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=64x48:rate=10",
+                "-c:v",
+                "libx265",
+                "-pix_fmt",
+                "yuv420p",
+                "-x265-params",
+                "keyint=10",
+            ])
+            .arg(&source)
+            .output()
+            .await?;
+        if !encoded.status.success() {
+            // The encoder is listed but cannot produce a fixture here.
+            return Ok(());
+        }
+        let runner = FfmpegRunner::detect();
+        assert!(runner.available, "ffmpeg is required for the HEVC check");
+        let output = runner
+            .clip(source.to_string_lossy().as_ref(), 0.2, 1.5)
+            .await?;
+        let probe = runner.probe(output.to_string_lossy().as_ref()).await?;
+        assert_eq!(probe.codec, "h264", "the seek re-encode is standalone");
+        let decoded = tokio::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&output)
+            .args(["-f", "null", "-"])
+            .output()
+            .await?;
+        assert!(
+            decoded.status.success(),
+            "HEVC clip must decode cleanly: {}",
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+        Ok(())
     }
 
     #[test]

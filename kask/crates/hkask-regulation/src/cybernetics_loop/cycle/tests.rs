@@ -1297,12 +1297,12 @@ async fn circuit_close_receipt_records_observed_recovery() {
     );
 }
 
-/// expect: "Initial circuit opening corrects locally without creating an operator alert"
+/// expect: "An open circuit is a degraded state from its first observation"
 /// [P9] Motivating: Homeostatic Self-Regulation
 /// pre: the resilience boundary reports its first circuit-open transition
-/// post: regulation records the transition but does not escalate before recovery is attempted
+/// post: regulation senses CircuitBreakerState 1.0 and escalates the degraded state
 #[tokio::test]
-async fn initial_inference_circuit_open_does_not_escalate() {
+async fn initial_inference_circuit_open_is_sensed_as_degraded() {
     let now = chrono::Utc::now();
     let source = Arc::new(StubResilienceSource {
         observation: circuit_intervention_observation(
@@ -1314,14 +1314,25 @@ async fn initial_inference_circuit_open_does_not_escalate() {
     });
     let (escalation, regulation) = circuit_loop(source);
 
+    let signals = regulation.sense().await;
+    let signal = signals
+        .iter()
+        .find(|s| s.metric == SignalMetric::CircuitBreakerState)
+        .expect("circuit-breaker signal");
+    assert_eq!(
+        signal.value, 1.0,
+        "an open circuit is a degraded state from the first observation"
+    );
+
     regulation.tick().await;
 
     assert!(
-        escalation
+        !escalation
             .persisted
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .is_empty()
+            .is_empty(),
+        "the degraded circuit state must reach the operator"
     );
 }
 
@@ -1378,6 +1389,112 @@ async fn reopened_inference_circuit_routes_native_escalation() {
         Some(1),
         "the deduplicated policy disposition must remain visible in loop-quality telemetry"
     );
+}
+
+/// expect: "An open circuit keeps the recovery signal active until the snapshot closes" [P9]
+/// pre: a reopened receipt is observed, then the cursor advances while the snapshot stays Open
+/// post: the circuit-breaker signal stays 1.0 with no new receipts and drops only on Closed
+#[tokio::test]
+async fn open_circuit_snapshot_holds_recovery_signal_without_new_receipts() {
+    struct MutableResilienceSource {
+        observation: Mutex<crate::InferenceObservation>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::InferenceResilienceSource for MutableResilienceSource {
+        async fn observe_since(
+            &self,
+            cursor: u64,
+        ) -> Result<crate::InferenceObservation, crate::InferenceObservationError> {
+            let observation = self
+                .observation
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            Ok(observe_since_filtered(&observation, cursor))
+        }
+    }
+
+    let now = chrono::Utc::now();
+    let source = Arc::new(MutableResilienceSource {
+        observation: Mutex::new(circuit_intervention_observation(
+            now,
+            1,
+            crate::InferenceCircuitState::Closed,
+            crate::InferenceInterventionKind::CircuitReopened,
+        )),
+    });
+    let event_sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
+    let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())))
+        .with_event_sink(Arc::clone(&event_sink) as Arc<dyn hkask_types::RegulationSink>);
+    regulation.set_inference_resilience_source(Arc::clone(&source) as Arc<_>);
+
+    // Receipt path: a reopened receipt is a recovery failure even though the
+    // snapshot is already Closed.
+    let signals = regulation.sense().await;
+    let trigger = signals
+        .iter()
+        .find(|s| s.metric == SignalMetric::CircuitBreakerState)
+        .expect("circuit-breaker signal")
+        .clone();
+    assert_eq!(
+        trigger.value, 1.0,
+        "the reopened receipt must latch the signal"
+    );
+
+    // No new receipts, but the snapshot is Open: the signal must stay 1.0.
+    *source
+        .observation
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = crate::InferenceObservation {
+        snapshot: crate::InferenceSnapshot {
+            observed_at: now,
+            in_flight: 0,
+            max_concurrency: 2,
+            recent_timeout_count: 1,
+            circuit_state: crate::InferenceCircuitState::Open,
+        },
+        interventions: Vec::new(),
+        permanent_failures: Vec::new(),
+        next_cursor: 1,
+    };
+    let signals = regulation.sense().await;
+    let signal = signals
+        .iter()
+        .find(|s| s.metric == SignalMetric::CircuitBreakerState)
+        .expect("circuit-breaker signal");
+    assert_eq!(
+        signal.value, 1.0,
+        "an open circuit with no new receipt must not read as recovered"
+    );
+    assert!(
+        !trigger.recovered_by(signal),
+        "reconcile must not treat the open circuit as recovered"
+    );
+
+    // The snapshot closes with no receipt: the signal drops and recovery is real.
+    *source
+        .observation
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = crate::InferenceObservation {
+        snapshot: crate::InferenceSnapshot {
+            observed_at: now,
+            in_flight: 0,
+            max_concurrency: 2,
+            recent_timeout_count: 0,
+            circuit_state: crate::InferenceCircuitState::Closed,
+        },
+        interventions: Vec::new(),
+        permanent_failures: Vec::new(),
+        next_cursor: 1,
+    };
+    let signals = regulation.sense().await;
+    let signal = signals
+        .iter()
+        .find(|s| s.metric == SignalMetric::CircuitBreakerState)
+        .expect("circuit-breaker signal");
+    assert_eq!(signal.value, 0.0, "a closed circuit reads as recovered");
+    assert!(trigger.recovered_by(signal));
 }
 
 /// expect: "An escalation whose stored trigger can never be recovered-by is manual-review-only, not a permanently unmeasurable row"

@@ -255,6 +255,9 @@ pub struct NostrViewer {
     article_markdowns: BTreeMap<String, Entity<Markdown>>,
     /// Embedded MediaWidget views for platform video links fetched via `video_fetch`.
     link_video_widgets: BTreeMap<String, Entity<MediaWidget>>,
+    /// The detail selection whose link video was last marked visible; a
+    /// change means the previous detail's retained player must suspend (F023).
+    media_detail_selection: Option<String>,
     /// In-flight / failed state for `video_fetch` requests, keyed by link URL.
     link_video_requests: BTreeMap<String, Request>,
     /// Names asked for through the detail pane's labelled Look up
@@ -471,6 +474,7 @@ pub(crate) fn parse_surfaced(
             origin,
             rows,
             remarks: remarks_of(content),
+            complete: content.get("every_relay_finished") != Some(&Value::Bool(false)),
         })
     }))
 }
@@ -574,6 +578,7 @@ impl NostrViewer {
             video_widgets: BTreeMap::new(),
             article_markdowns: BTreeMap::new(),
             link_video_widgets: BTreeMap::new(),
+            media_detail_selection: None,
             link_video_requests: BTreeMap::new(),
             profile_lookups: BTreeMap::new(),
             conversation_back: Vec::new(),
@@ -621,8 +626,23 @@ impl NostrViewer {
         view
     }
 
+    /// Suspend every retained embedded player. Called when the surface that
+    /// hosts them goes away (tab change) so hidden media stops immediately
+    /// rather than waiting for the visibility watchdog (F023).
+    fn suspend_retained_players(&mut self, cx: &mut Context<Self>) {
+        for widget in self
+            .video_widgets
+            .values()
+            .chain(self.link_video_widgets.values())
+        {
+            widget.update(cx, |widget, cx| widget.suspend(cx));
+        }
+    }
+
     fn activate_tab(&mut self, tab: ViewerTab, cx: &mut Context<Self>) {
         if self.tab != tab {
+            self.suspend_retained_players(cx);
+            self.media_detail_selection = None;
             self.tab = tab;
             self.selected = None;
         }
@@ -2340,6 +2360,16 @@ impl NostrViewer {
 impl Render for NostrViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let composer_view = self.composer_view.clone();
+
+        // A detail selection change hides the previous detail's retained
+        // link player; suspend it before the new detail marks its own
+        // visible (F023).
+        if self.media_detail_selection != self.selected {
+            self.media_detail_selection = self.selected.clone();
+            for widget in self.link_video_widgets.values() {
+                widget.update(cx, |widget, cx| widget.suspend(cx));
+            }
+        }
 
         let body = match self.tab {
             ViewerTab::Timeline => self.render_timeline(window, cx),

@@ -4,7 +4,7 @@ use hkask_mcp_server::server::{McpToolError, map_memory_store_error};
 use hkask_types::regulation::RegulationSpan;
 use serde_json::json;
 
-use crate::{curator_embedding_model, distillation, embed_for_semantic_recall, thread_turns};
+use crate::{curator_embedding_model, distillation, embed_for_semantic_recall};
 
 /// The sweep's two modes: restore missing passages, or re-embed rows the
 /// search model gate excludes.
@@ -71,10 +71,12 @@ pub(crate) async fn backfill_missing_passages(
         .map_err(|e| map_memory_store_error(e, "Failed to scan active h_mems"))?;
     active.sort_by_key(|row| std::cmp::Reverse(row.observed_at));
 
+    // Thread turns are recoverable here: ingest embeds them, and a lost
+    // vector must not leave a turn permanently absent from semantic recall
+    // (F071). Watermarks and goal rows stay excluded — they are control
+    // records, not recall content.
     let is_excluded = |entity: &str| {
-        entity.starts_with(thread_turns::SHARED_TURN_PREFIX)
-            || entity.starts_with(distillation::WATERMARK_PREFIX)
-            || entity.starts_with("curator:goal:")
+        entity.starts_with(distillation::WATERMARK_PREFIX) || entity.starts_with("curator:goal:")
     };
 
     let mut candidates: Vec<(&hkask_storage::HMem, String)> = Vec::new();
@@ -153,7 +155,7 @@ pub(crate) async fn backfill_missing_passages(
         "backfilled": embedded_count,
         "failed": failed_count,
         "results": results,
-        "guidance": "Embeddings are backfilled per exact canonical passage. Goal rows are excluded. Failed candidates remain candidates on re-run."
+        "guidance": "Embeddings are backfilled per exact canonical passage, including thread turns. Goal rows and distillation watermarks are excluded. Failed candidates remain candidates on re-run."
     });
     if excluded_private > 0 {
         out["excluded_private_rows"] = json!(excluded_private);
@@ -307,28 +309,109 @@ pub(crate) async fn backfill_model_mismatched_rows(
         }));
     }
 
-    // A real sweep reaches here only with an answered probe.
+    // A real sweep reaches here only with an answered probe. Index the
+    // stored rows by (entity, passage) so a replacement can retire exactly
+    // the old rows after the new vector is durable — `all_embeddings_with_text`
+    // carries no ids, and deleting by passage would also delete the new row.
+    let mut passage_row_ids: std::collections::HashMap<(String, Option<String>), Vec<String>> =
+        std::collections::HashMap::new();
+    for row in memory.embedding_store().list_passage_rows().map_err(|e| {
+        map_memory_store_error(
+            hkask_memory::MemoryStoreError::Embedding(e),
+            "Failed to index stored embedding rows",
+        )
+    })? {
+        passage_row_ids
+            .entry((row.entity_ref.to_string(), row.passage_text))
+            .or_default()
+            .push(row.id);
+    }
+
     let candidate_count = candidates.len();
     let mut results = Vec::with_capacity(candidate_count);
     let mut re_embedded = 0usize;
     let mut failed = 0usize;
     for (entity, passage, stored_model) in candidates {
-        let retired = memory
-            .delete_embedding_by_entity_ref_and_passage(&entity, &passage)
-            .map_err(|e| map_memory_store_error(e, "Failed to retire the stale-model row"))?;
-        let embedded = if retired == 0 {
-            false
-        } else {
-            // Phase 2: the private-marked candidates were skipped above —
-            // this sweep's remaining constituency is the public lane.
-            embed_for_semantic_recall(
-                inference_port,
-                memory,
-                &entity,
-                &passage,
-                hkask_types::InferenceProvenance::PublicProvider,
-            )
-            .await
+        // F071: generate the replacement BEFORE touching the stored row.
+        // The old code deleted first, so a failed embed lost the passage's
+        // only vector; now a failed embed leaves the stale row searchable.
+        // Phase 2: the private-marked candidates were skipped above — this
+        // sweep's remaining constituency is the public lane.
+        let replacement = match crate::semantic_embedding(
+            inference_port,
+            &passage,
+            hkask_types::InferenceProvenance::PublicProvider,
+        )
+        .await
+        {
+            Ok((vector, model)) => Some((vector, model)),
+            Err(error) => {
+                tracing::warn!(
+                    target: "hkask.mcp.curator",
+                    %error,
+                    entity,
+                    "Replacement embedding failed — the stale-model row is retained"
+                );
+                None
+            }
+        };
+        let embedded = match replacement {
+            None => false,
+            Some((vector, model)) => {
+                // Store first: the stale row is not deleted until the new
+                // vector is durable. A failed store leaves it untouched.
+                match memory.store_embedding(&entity, &vector, &model, Some(&passage)) {
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "hkask.mcp.curator",
+                            %error,
+                            entity,
+                            "Replacement store failed — the stale-model row is retained"
+                        );
+                        false
+                    }
+                    Ok(new_id) => {
+                        // Retire the old rows by id, never by passage: the
+                        // new row shares the passage and must survive.
+                        let key = (entity.clone(), Some(passage.clone()));
+                        let old_ids = passage_row_ids.get(&key).cloned().unwrap_or_default();
+                        let mut retire_failed = false;
+                        for old_id in old_ids {
+                            if let Err(error) = memory.embedding_store().delete_by_id(&old_id) {
+                                // A concurrent sweep may have retired it
+                                // already — that is the desired end state.
+                                if matches!(error, hkask_storage::EmbeddingError::NotFound(_)) {
+                                    continue;
+                                }
+                                retire_failed = true;
+                                tracing::warn!(
+                                    target: "hkask.mcp.curator",
+                                    %error,
+                                    entity,
+                                    "Failed to retire the stale-model row after storing its replacement"
+                                );
+                            }
+                        }
+                        if retire_failed {
+                            // Roll back the new row so the stale row remains
+                            // the passage's only vector.
+                            if let Err(rollback_error) =
+                                memory.embedding_store().delete_by_id(&new_id)
+                            {
+                                tracing::error!(
+                                    target: "hkask.mcp.curator",
+                                    %rollback_error,
+                                    entity,
+                                    "Could not roll back the replacement after a failed retire"
+                                );
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                }
+            }
         };
         if embedded {
             re_embedded += 1;
@@ -356,10 +439,10 @@ pub(crate) async fn backfill_model_mismatched_rows(
         "unsupported": unsupported,
         "results": results,
         "guidance": "Stale-model rows are re-embedded under the current model \
-                     (delete-then-store per exact passage; siblings survive). A row \
-                     that fails between delete and store becomes a missing passage \
-                     the missing-mode backfill recovers. Private-marked rows are \
-                     skipped (their target is the private leg's \
+                     (generate, store, then retire the old row by id; siblings \
+                     survive). A row whose replacement embed or store fails \
+                     keeps its stale vector. Private-marked rows are skipped \
+                     (their target is the private leg's \
                      kask.private_inference.embedding_model, never the configured \
                      cloud model) — the skipped_private count is the surfaced \
                      boundary."
@@ -374,8 +457,9 @@ mod tests {
 
     use hkask_storage::{EmbeddingStore, HMem, HMemStore, SqliteDriver};
     use hkask_types::{
-        ChatToolDefinition, EmbedFuture, EmbedWithIdentityFuture, EmbeddingBatch, InferenceError,
-        InferencePort, InferenceProvenance, InferenceResult, InferenceUsage, LLMParameters, WebID,
+        ChatToolDefinition, EmbedFuture, EmbedWithIdentityFuture, EmbeddingBatch,
+        EmbeddingGenerationError, InferenceError, InferencePort, InferenceProvenance,
+        InferenceResult, InferenceUsage, LLMParameters, WebID,
     };
 
     use super::*;
@@ -524,6 +608,148 @@ mod tests {
         assert!(
             all_texts.iter().any(|t| t == "PUBLIC_MIGRATION_PASSAGE"),
             "stale public passage must still be re-embedded: {all_texts:?}"
+        );
+    }
+
+    /// F071 fake port: answers the model-mismatch identity probe, fails
+    /// every passage embed. The old code deleted the stale vector before
+    /// this failure, losing the passage's only search data.
+    #[derive(Default)]
+    struct ProbeOnlyPort {
+        calls: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl InferencePort for ProbeOnlyPort {
+        fn generate(
+            &self,
+            _prompt: &str,
+            _params: &LLMParameters,
+            _tools: Option<&[ChatToolDefinition]>,
+        ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>>
+        {
+            Box::pin(async { Err(InferenceError::Timeout("unused".to_string())) })
+        }
+
+        fn embed<'a>(&'a self, model: &str, texts: &[String]) -> EmbedFuture<'a> {
+            self.embed_with_identity(model, texts)
+        }
+
+        fn embed_with_identity<'a>(
+            &'a self,
+            model: &str,
+            texts: &[String],
+        ) -> EmbedWithIdentityFuture<'a> {
+            let model_owned = model.to_string();
+            let texts_owned = texts.to_vec();
+            self.calls.lock().expect("lock").push(texts_owned.clone());
+            let dim = hkask_storage::embedding_dim();
+            let mut vec = vec![0.0_f32; dim];
+            vec[0] = 1.0;
+            Box::pin(async move {
+                if texts_owned
+                    .iter()
+                    .any(|text| text == "model-mismatch sweep identity probe")
+                {
+                    Ok(EmbeddingBatch {
+                        vectors: texts_owned.iter().map(|_| vec.clone()).collect(),
+                        requested_model: model_owned.clone(),
+                        actual_model: Some(model_owned),
+                        usage: InferenceUsage {
+                            prompt_tokens: 0,
+                            completion_tokens: 0,
+                            total_tokens: 0,
+                            reported: false,
+                        },
+                    })
+                } else {
+                    Err(EmbeddingGenerationError::Connection(
+                        "injected replacement-embed failure".to_string(),
+                    ))
+                }
+            })
+        }
+
+        fn embed_with_dimensions<'a>(
+            &'a self,
+            model: &str,
+            texts: &[String],
+            _dimensions: Option<u32>,
+        ) -> EmbedWithIdentityFuture<'a> {
+            self.embed_with_identity(model, texts)
+        }
+    }
+
+    /// expect: "A failed replacement embed leaves the stored vector in
+    /// place, and missing mode recovers thread passages." [P2]
+    /// pre: a thread turn has a stale-model embedding; the fake port answers
+    /// the identity probe but fails the replacement embed.
+    /// post: the stale vector survives the failed sweep; once it is removed,
+    /// missing mode re-embeds the thread passage.
+    #[tokio::test]
+    async fn failed_replacement_keeps_the_stale_vector_and_missing_mode_recovers_thread_turns() {
+        crate::distillation::tests::ensure_embedding_model_env();
+        let driver = SqliteDriver::in_memory_driver();
+        let memory = hkask_memory::MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver)).expect("hmem"),
+            EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
+                .expect("embed"),
+        );
+        let dim = hkask_storage::embedding_dim();
+        let mut unit = vec![0.0_f32; dim];
+        unit[0] = 1.0;
+
+        let turn = HMem::new(
+            "curator:thread:t-recover",
+            "turn",
+            serde_json::Value::String("thread passage text".to_string()),
+            WebID::new(),
+        );
+        memory.store(turn).expect("store turn");
+        memory
+            .store_embedding(
+                "curator:thread:t-recover",
+                &unit,
+                "stale/local-v0",
+                Some("thread passage text"),
+            )
+            .expect("seed stale embedding");
+
+        let port = ProbeOnlyPort::default();
+        let out = backfill_model_mismatched_rows(&port, &memory, false)
+            .await
+            .expect("sweep ok");
+        assert_eq!(out["re_embedded"].as_u64(), Some(0), "{out}");
+        assert_eq!(out["failed"].as_u64(), Some(1), "{out}");
+        assert!(
+            memory
+                .has_embedding_for_passage("curator:thread:t-recover", "thread passage text")
+                .expect("coverage"),
+            "a failed replacement must leave the stale vector searchable"
+        );
+
+        // Missing mode now includes thread turns: with the vector gone, a
+        // working port restores the passage.
+        memory
+            .delete_embedding_by_entity_ref_and_passage(
+                "curator:thread:t-recover",
+                "thread passage text",
+            )
+            .expect("delete stale vector");
+        assert!(
+            !memory
+                .has_embedding_for_passage("curator:thread:t-recover", "thread passage text")
+                .expect("coverage")
+        );
+        let port = RecordingPort::default();
+        let out = backfill_missing_passages(&port, &memory, false)
+            .await
+            .expect("missing sweep");
+        assert_eq!(out["backfilled"].as_u64(), Some(1), "{out}");
+        assert!(
+            memory
+                .has_embedding_for_passage("curator:thread:t-recover", "thread passage text")
+                .expect("coverage"),
+            "missing mode must recover a thread passage"
         );
     }
 }

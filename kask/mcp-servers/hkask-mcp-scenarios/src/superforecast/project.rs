@@ -87,12 +87,17 @@ impl ProjectStore {
     }
 
     /// Insert or update a project and publish the snapshot atomically.
+    ///
+    /// The candidate map is published first and swapped into memory only after
+    /// the snapshot succeeds, so a rejected project never becomes readable.
     pub(crate) fn upsert(&mut self, project: ScenarioProject) -> io::Result<()> {
         if let Some(reason) = &self.load_error {
             return Err(unloaded_error(reason));
         }
-        self.projects.insert(project.project_id.clone(), project);
-        self.persist()?;
+        let mut candidate = self.projects.clone();
+        candidate.insert(project.project_id.clone(), project);
+        self.persist(&candidate)?;
+        self.projects = candidate;
         self.changes = self.changes.saturating_add(1);
         Ok(())
     }
@@ -106,7 +111,7 @@ impl ProjectStore {
         let Some(removed) = self.projects.remove(project_id) else {
             return Ok(None);
         };
-        if let Err(err) = self.persist() {
+        if let Err(err) = self.persist(&self.projects) {
             // Restore in-memory state if disk publication fails so memory never
             // diverges from the last published snapshot.
             self.projects.insert(removed.project_id.clone(), removed);
@@ -137,7 +142,7 @@ impl ProjectStore {
     /// Publish the full snapshot: synced same-directory tempfile, atomic
     /// rename, then directory sync on Unix — the `ForecastStore::compact`
     /// ordering. A failed write leaves the previous snapshot readable.
-    fn persist(&self) -> io::Result<()> {
+    fn persist(&self, projects: &HashMap<String, ScenarioProject>) -> io::Result<()> {
         let Some(path) = &self.snapshot_path else {
             return Ok(());
         };
@@ -146,7 +151,7 @@ impl ProjectStore {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(parent)?;
-        let data = serde_json::to_vec_pretty(&self.projects)?;
+        let data = serde_json::to_vec_pretty(projects)?;
         let mut snapshot = tempfile::NamedTempFile::new_in(parent)?;
         snapshot.write_all(&data)?;
         snapshot.as_file().sync_all()?;
@@ -154,5 +159,64 @@ impl ProjectStore {
         #[cfg(unix)]
         fs::File::open(parent)?.sync_all()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::ScenarioProject;
+    use chrono::NaiveDate;
+
+    fn project(project_id: &str) -> ScenarioProject {
+        let today = NaiveDate::from_ymd_opt(2026, 10, 20).expect("date");
+        ScenarioProject {
+            project_id: project_id.to_string(),
+            subject: project_id.to_string(),
+            framing_document: None,
+            last_tree: None,
+            last_tree_at: None,
+            linked_board_id: None,
+            linked_goal_id: None,
+            indicators: Vec::new(),
+            update_history: Vec::new(),
+            created_at: today,
+            updated_at: today,
+        }
+    }
+
+    /// A snapshot that cannot be published must not leave the rejected
+    /// project readable, and must not advance the change counter.
+    #[test]
+    fn failed_upsert_leaves_the_previous_project_and_changes_intact() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snapshot = dir.path().join("projects.json");
+        let mut store = ProjectStore::new(Some(snapshot.clone()));
+        store.upsert(project("kept")).expect("initial upsert");
+        assert_eq!(store.changes(), 1);
+
+        // A regular file where the snapshot's parent directory must be makes
+        // create_dir_all fail deterministically, without permission games.
+        let blocker = dir.path().join("blocker");
+        fs::write(&blocker, b"not a directory").expect("blocker");
+        store.snapshot_path = Some(blocker.join("projects.json"));
+
+        store
+            .upsert(project("rejected"))
+            .expect_err("unwritable snapshot path");
+        assert!(
+            store.get("rejected").is_none(),
+            "rejected project is visible"
+        );
+        assert!(store.get("kept").is_some(), "prior project was lost");
+        assert_eq!(store.changes(), 1, "failed upsert advanced changes");
+
+        // Restore writability: the rejected project must never reach disk.
+        store.snapshot_path = Some(snapshot.clone());
+        store.upsert(project("after")).expect("upsert after repair");
+        let reloaded = ProjectStore::new(Some(snapshot));
+        assert!(reloaded.get("rejected").is_none());
+        assert!(reloaded.get("kept").is_some());
+        assert!(reloaded.get("after").is_some());
     }
 }

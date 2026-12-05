@@ -234,7 +234,12 @@ impl CallCapManager {
             Some(rec) => rec.original_ceiling, // already overridden — keep the true original
             None => {
                 let caps = self.caps.read().await;
-                caps.get(&agent).map_or(ceiling, CallCap::ceiling)
+                // An unknown agent has no registered ceiling. Its cap will be
+                // auto-created at the override ceiling below, so the ceiling
+                // to restore on clear is the auto-registration default — not
+                // the override value itself.
+                caps.get(&agent)
+                    .map_or(DEFAULT_RUNAWAY_CALL_CEILING, CallCap::ceiling)
             }
         };
         overrides.insert(
@@ -249,6 +254,11 @@ impl CallCapManager {
         if let Some(cap) = caps.get_mut(&agent) {
             cap.set_ceiling(ceiling);
             cap.reset();
+        } else {
+            // The agent has no cap yet: create it at the override ceiling so
+            // metered dispatch enforces the override immediately instead of
+            // auto-registering at DEFAULT_RUNAWAY_CALL_CEILING.
+            caps.insert(agent, CallCap::new(ceiling));
         }
     }
 
@@ -265,3 +275,6 @@ impl CallCapManager {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

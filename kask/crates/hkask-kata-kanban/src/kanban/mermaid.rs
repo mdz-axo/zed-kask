@@ -190,6 +190,20 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
             continue;
         }
         let trimmed = line.trim_start();
+        let leading_ws = line.len() - trimmed.len();
+
+        // Task lines are recognized by indentation before any directive
+        // check. Export writes tasks at four spaces and directives/sections
+        // at zero/two, so a title that equals `kanban`, starts with `%%`, or
+        // starts with `section ` is still a task — the previous order parsed
+        // it as a directive and lost or rejected the title (F039).
+        if let Some(idx) = current_column
+            && leading_ws >= 4
+        {
+            let title = unescape_title(trimmed);
+            columns[idx].tasks.push(title);
+            continue;
+        }
 
         if let Some(rest) = trimmed.strip_prefix("%%") {
             let rest = rest.trim();
@@ -264,18 +278,8 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
             continue;
         }
 
-        // Any other non-empty, indented line under a section is a task title.
-        // Lines before the first section are ignored.
-        if let Some(idx) = current_column {
-            // The line must be indented relative to the section (i.e., it
-            // has more leading whitespace than `  section`). We accept any
-            // line that is indented at all and isn't a section/directive.
-            let leading_ws = line.len() - trimmed.len();
-            if leading_ws >= 4 {
-                let title = unescape_title(trimmed);
-                columns[idx].tasks.push(title);
-            }
-        }
+        // Any other non-empty line under a section is ignored: task lines
+        // were already claimed by the indentation check above.
     }
 
     if !saw_kanban_directive {
@@ -355,7 +359,7 @@ mod tests {
         MermaidParseError, TaskStatus, columns_from_parsed, export_board_to_mermaid,
         parse_mermaid_kanban,
     };
-    use crate::kanban::{Board, KanbanService};
+    use crate::kanban::{Board, KanbanService, Task, TaskSpec};
     use hkask_types::WebID;
 
     /// The structural Done-gate policy round-trips through the mermaid
@@ -439,6 +443,37 @@ mod tests {
         let columns = columns_from_parsed(&parsed).expect("columns map");
         assert_eq!(columns[0].wip_limit, Some(2));
         assert_eq!(columns[1].wip_limit, None);
+    }
+
+    /// expect: "Titles that collide with directive syntax survive export/import."
+    /// pre: tasks are titled `kanban`, `%% note`, and `section work`
+    /// post: the exported markdown parses and every title is recovered
+    #[test]
+    fn directive_like_task_titles_round_trip() {
+        let owner = WebID::new();
+        let board = Board::new(
+            "Directive Titles".to_string(),
+            owner,
+            KanbanService::standard_columns(),
+        );
+        let titles = ["kanban", "%% note", "section work"];
+        let tasks: Vec<Task> = titles
+            .iter()
+            .map(|title| Task::new(board.id, TaskSpec::new((*title).to_string()), owner))
+            .collect();
+
+        let markdown = export_board_to_mermaid(&board, &tasks);
+        let parsed = parse_mermaid_kanban(&markdown)
+            .expect("directive-like titles must not break the parse");
+        let mut recovered: Vec<String> = parsed
+            .columns
+            .iter()
+            .flat_map(|column| column.tasks.clone())
+            .collect();
+        recovered.sort();
+        let mut expected = titles.to_vec();
+        expected.sort();
+        assert_eq!(recovered, expected, "markdown was:\n{markdown}");
     }
 
     /// expect: "A malformed WIP limit is refused visibly, not silently dropped."

@@ -323,10 +323,24 @@ impl super::CyberneticsLoop {
         self.inference_intervention_cursor
             .store(acknowledged_cursor, std::sync::atomic::Ordering::Relaxed);
 
+        // A receipt processed this tick is not the only evidence of a failed
+        // recovery: an open circuit with no new receipt (the cursor already
+        // advanced past the reopen) is still failed. Derive the signal from
+        // both, or `recovered_by` treats the stale 0.0 as recovery and
+        // reconcile_conditions can move the card to Review while the circuit
+        // is still open.
+        let circuit_open = !matches!(
+            observation.snapshot.circuit_state,
+            crate::InferenceCircuitState::Closed
+        );
         vec![Signal::new(
             LoopId::Inference,
             SignalMetric::CircuitBreakerState,
-            if recovery_failed { 1.0 } else { 0.0 },
+            if recovery_failed || circuit_open {
+                1.0
+            } else {
+                0.0
+            },
             0.0,
         )]
     }

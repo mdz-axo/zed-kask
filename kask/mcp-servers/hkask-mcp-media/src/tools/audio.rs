@@ -569,6 +569,10 @@ impl MediaServer {
                 validate_tool_url_with_dns(&audio_url).await?;
             }
             self.require_ffmpeg()?;
+            let snapshot =
+                super::processing::capture_remote_ffmpeg_input(&self.gallery_store, &audio_url)
+                    .await?;
+            let input_path = super::processing::ffmpeg_input_path(&audio_url, &snapshot);
             let effective_params = AudioTrimEffectiveParams {
                 source: &audio_url,
                 start_sec,
@@ -578,7 +582,7 @@ impl MediaServer {
             let output = self
                 .ffmpeg
                 .audio_trim(
-                    effective_params.source,
+                    &input_path,
                     effective_params.start_sec,
                     effective_params.end_sec,
                 )
@@ -622,12 +626,21 @@ impl MediaServer {
                 }
             }
             self.require_ffmpeg()?;
+            let mut snapshots = Vec::with_capacity(audio_urls.len());
+            let mut input_paths = Vec::with_capacity(audio_urls.len());
+            for url in &audio_urls {
+                let snapshot =
+                    super::processing::capture_remote_ffmpeg_input(&self.gallery_store, url)
+                        .await?;
+                input_paths.push(super::processing::ffmpeg_input_path(url, &snapshot));
+                snapshots.push(snapshot);
+            }
             let effective_params = AudioConcatEffectiveParams {
                 sources: &audio_urls,
             };
             let output = self
                 .ffmpeg
-                .audio_concat(effective_params.sources)
+                .audio_concat(&input_paths)
                 .await
                 .map_err(map_media_error)?;
             crate::assets::publish_local_media(

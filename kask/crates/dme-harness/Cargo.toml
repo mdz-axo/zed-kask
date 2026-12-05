@@ -18,6 +18,11 @@ reqwest = { workspace = true, features = ["blocking", "json"] }
 # The GGUF reader/writer (src/gguf.rs, src/gguf_writer.rs): typed parse errors.
 thiserror = { workspace = true }
 
+[dev-dependencies]
+# The F030 gate-acceptance test evaluates the dme-2c/dme-2d gate functions
+# over the real receipt's dme-measure.jq `like` measurement.
+hkask-lisp.workspace = true
+
 [[bin]]
 name = "dme-harness"
 path = "src/main.rs"

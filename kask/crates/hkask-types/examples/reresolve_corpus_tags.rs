@@ -36,6 +36,23 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    run(&args)
+}
+
+/// True when both paths resolve to the same file. Canonicalization covers
+/// `./` segments and symlink aliases; an output that does not exist yet
+/// cannot alias the (already opened) input.
+fn same_file(a: &str, b: &str) -> bool {
+    match (
+        std::path::Path::new(a).canonicalize(),
+        std::path::Path::new(b).canonicalize(),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn run(args: &[String]) -> ExitCode {
     let force = args.iter().any(|a| a == "--force");
     let paths: Vec<&String> = args.iter().filter(|a| *a != "--force").collect();
     if paths.len() != 2 {
@@ -51,6 +68,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if same_file(input_path, output_path) {
+        eprintln!("input and output are the same file — refusing to truncate the input");
+        return ExitCode::from(2);
+    }
     if std::path::Path::new(output_path).exists() && !force {
         eprintln!("output {output_path} exists — pass --force to replace it");
         return ExitCode::from(2);
@@ -203,4 +224,45 @@ fn main() -> ExitCode {
     println!("namespaces before:      {ns_before:?}");
     println!("namespaces after:       {ns_after:?}");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run;
+    use std::process::ExitCode;
+
+    /// Regression: `reresolve_corpus_tags corpus.jsonl corpus.jsonl --force`
+    /// used to truncate the input before reading it and exit successfully
+    /// with an empty output. The same file must be rejected (including `./`
+    /// aliases) and the original bytes left intact.
+    #[test]
+    fn same_input_and_output_path_is_rejected_without_truncating() {
+        let dir = std::env::temp_dir().join(format!(
+            "reresolve-corpus-tags-same-path-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("corpus.jsonl");
+        let original =
+            b"{\"classification\":{\"status\":\"classified\"},\"candidate_terms\":[\"x\"]}\n";
+        std::fs::write(&path, original).expect("write input");
+
+        let plain = path.display().to_string();
+        let aliased = dir.join(".").join("corpus.jsonl").display().to_string();
+        for output in [plain.clone(), aliased] {
+            let args = vec![plain.clone(), output, "--force".to_string()];
+            assert_ne!(
+                run(&args),
+                ExitCode::SUCCESS,
+                "same-file invocation must fail"
+            );
+            assert_eq!(
+                std::fs::read(&path).expect("read input"),
+                original,
+                "the input must be byte-identical after the refused run"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

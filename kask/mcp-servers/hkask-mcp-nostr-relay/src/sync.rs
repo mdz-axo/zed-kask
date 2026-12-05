@@ -11,11 +11,16 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::IpAddr;
+use std::path::Path;
 use std::time::Duration;
 
 use nostr_lmdb::NostrLmdb;
 use nostr_sdk::prelude::*;
 use serde::Serialize;
+
+mod state;
+
+pub use state::{AuthorSyncState, SyncState, state_path};
 
 use crate::admission::{Gate, PATH_SYNC};
 
@@ -28,6 +33,40 @@ pub const MAX_EVENTS_PER_SYNC: usize = 5_000;
 /// Overlap window subtracted from an author's newest archived timestamp during
 /// incremental sync, absorbing minor clock skew and delayed relay propagation.
 pub const SYNC_OVERLAP_SECS: u64 = 300;
+/// How one author is synced this run.
+#[derive(Debug, Clone, Copy)]
+enum AuthorSyncMode {
+    /// Backfill complete: fetch only events newer than the newest archived
+    /// event (minus [`SYNC_OVERLAP_SECS`]).
+    Incremental,
+    /// Backfill incomplete: fetch the page at or before `cursor` (or the
+    /// newest page when `cursor` is `None`).
+    Backfill { cursor: Option<u64> },
+}
+
+/// Per-author shape of the events one fetch returned.
+#[derive(Debug, Clone, Copy, Default)]
+struct PageStat {
+    count: usize,
+    oldest: Option<u64>,
+}
+
+/// Knobs for one sync run.
+#[derive(Debug, Clone, Copy)]
+pub struct SyncOptions {
+    pub timeouts: Timeouts,
+    /// The most events one author page asks for.
+    pub max_events_per_sync: usize,
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        Self {
+            timeouts: Timeouts::default(),
+            max_events_per_sync: MAX_EVENTS_PER_SYNC,
+        }
+    }
+}
 
 /// Why a sync could not run at all.
 #[derive(Debug, thiserror::Error)]
@@ -60,13 +99,15 @@ pub struct SyncReport {
     pub not_stored: usize,
     /// Events that failed id or signature verification.
     pub invalid: usize,
-    /// True when the fetch hit [`MAX_EVENTS_PER_SYNC`]; older events may
+    /// True when any author's page hit the per-sync limit; older events may
     /// remain on the relays.
     pub truncated: bool,
-    /// Allowlisted authors synced incrementally using a `since` cursor derived
-    /// from their newest already-archived event (minus [`SYNC_OVERLAP_SECS`]).
+    /// Allowlisted authors whose backfill is complete, synced incrementally
+    /// using a `since` cursor derived from their newest already-archived event
+    /// (minus [`SYNC_OVERLAP_SECS`]).
     pub incremental_authors: usize,
-    /// Allowlisted authors with no archived events yet, synced via full backfill.
+    /// Allowlisted authors still backfilling (including those with no archived
+    /// events yet), synced by paging backward with `until`.
     pub backfill_authors: usize,
 }
 
@@ -90,13 +131,18 @@ impl Default for Timeouts {
 
 /// Fetch the allowlisted authors' events from `relays` and store the
 /// admitted ones through `relay`.
+///
+/// `store_path` is the relay's store directory; per-author backfill cursors
+/// are persisted in [`SYNC_STATE_FILE`] there so a truncated backfill resumes
+/// where it stopped on the next run.
 pub async fn run(
     relay: &LocalRelay,
     store: &NostrLmdb,
     gate: &Gate,
     relays: &[RelayUrl],
+    store_path: &Path,
 ) -> Result<SyncReport, SyncError> {
-    run_with(relay, store, gate, relays, Timeouts::default()).await
+    run_with(relay, store, gate, relays, store_path, Timeouts::default()).await
 }
 
 fn is_public_sync_ip(ip: IpAddr) -> bool {
@@ -191,8 +237,33 @@ pub async fn run_with(
     store: &NostrLmdb,
     gate: &Gate,
     relays: &[RelayUrl],
+    store_path: &Path,
     timeouts: Timeouts,
 ) -> Result<SyncReport, SyncError> {
+    run_with_options(
+        relay,
+        store,
+        gate,
+        relays,
+        store_path,
+        SyncOptions {
+            timeouts,
+            ..SyncOptions::default()
+        },
+    )
+    .await
+}
+
+/// [`run`] with explicit timeouts and per-author page size.
+pub async fn run_with_options(
+    relay: &LocalRelay,
+    store: &NostrLmdb,
+    gate: &Gate,
+    relays: &[RelayUrl],
+    store_path: &Path,
+    options: SyncOptions,
+) -> Result<SyncReport, SyncError> {
+    let timeouts = options.timeouts;
     if gate.authors().is_empty() {
         return Err(SyncError::NoAuthors);
     }
@@ -252,11 +323,16 @@ pub async fn run_with(
         return Err(SyncError::NoRelayReachable(detail));
     }
 
-    // Build per-author filters: authors already present in the archive sync
-    // incrementally from their newest stored timestamp (minus SYNC_OVERLAP_SECS);
-    // authors with no archived events yet run a full backfill.
+    // Build per-author filters. An author whose backfill is complete syncs
+    // incrementally from their newest archived event (minus
+    // SYNC_OVERLAP_SECS). An author whose backfill is incomplete pages
+    // backward with `until` from the persisted oldest-fetched cursor, so a
+    // truncated first sync resumes instead of skipping older history.
     // The filter limits what is transferred. It is not the control: a relay
     // can answer with anything, so every event goes through the gate below.
+    let state_file = state_path(store_path);
+    let mut sync_state = SyncState::load(&state_file);
+    let mut modes: BTreeMap<PublicKey, AuthorSyncMode> = BTreeMap::new();
     let mut filters = Vec::with_capacity(gate.authors().len());
     for &author in gate.authors() {
         let newest = store
@@ -264,19 +340,43 @@ pub async fn run_with(
             .await
             .ok()
             .and_then(|events| events.first().map(|event| event.created_at.as_secs()));
-        let filter = match newest {
-            Some(ts) => {
-                report.incremental_authors += 1;
+        let entry = sync_state.authors.entry(author.to_hex()).or_default();
+        let mode = if entry.complete {
+            match newest {
+                Some(_) => {
+                    report.incremental_authors += 1;
+                    AuthorSyncMode::Incremental
+                }
+                None => {
+                    // Backfill completed but the archive holds nothing (e.g.
+                    // every event was deleted). Re-run a full backfill.
+                    report.backfill_authors += 1;
+                    AuthorSyncMode::Backfill { cursor: None }
+                }
+            }
+        } else {
+            report.backfill_authors += 1;
+            AuthorSyncMode::Backfill {
+                cursor: entry.oldest_fetched,
+            }
+        };
+        let filter = match mode {
+            AuthorSyncMode::Incremental => {
+                let ts = newest.unwrap_or(0);
                 Filter::new()
                     .author(author)
                     .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
-                    .limit(MAX_EVENTS_PER_SYNC)
+                    .limit(options.max_events_per_sync)
             }
-            None => {
-                report.backfill_authors += 1;
-                Filter::new().author(author).limit(MAX_EVENTS_PER_SYNC)
-            }
+            AuthorSyncMode::Backfill { cursor: Some(ts) } => Filter::new()
+                .author(author)
+                .until(Timestamp::from(ts))
+                .limit(options.max_events_per_sync),
+            AuthorSyncMode::Backfill { cursor: None } => Filter::new()
+                .author(author)
+                .limit(options.max_events_per_sync),
         };
+        modes.insert(author, mode);
         filters.push(filter);
     }
     // Ask only the relays that connected. A fetch addressed to the whole
@@ -293,7 +393,33 @@ pub async fn run_with(
     let events = fetched.map_err(|error| SyncError::Fetch(error.to_string()))?;
 
     report.fetched = events.len();
-    report.truncated = events.len() >= MAX_EVENTS_PER_SYNC;
+
+    // Per-author page shape, used to advance backfill cursors. Only
+    // allowlisted authors count: a relay can answer with anything, and a
+    // stranger's events must not make an author's page look full.
+    let mut pages: BTreeMap<PublicKey, PageStat> = BTreeMap::new();
+    for event in &events {
+        if !gate.authors().contains(&event.pubkey) {
+            continue;
+        }
+        let page = pages.entry(event.pubkey).or_default();
+        page.count += 1;
+        let ts = event.created_at.as_secs();
+        page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
+    }
+    report.truncated = pages
+        .values()
+        .any(|page| page.count >= options.max_events_per_sync);
+
+    // Advance persisted backfill state for authors that paged this run.
+    for (&author, mode) in &modes {
+        let AuthorSyncMode::Backfill { cursor } = *mode else {
+            continue;
+        };
+        let entry = sync_state.authors.entry(author.to_hex()).or_default();
+        let page = pages.get(&author).copied().unwrap_or_default();
+        entry.advance_backfill(cursor, page.count, page.oldest, options.max_events_per_sync);
+    }
     for event in events {
         if gate.admit(PATH_SYNC, &event).is_err() {
             report.refused += 1;
@@ -305,6 +431,13 @@ pub async fn run_with(
             Ok(_) => report.not_stored += 1,
             Err(_) => report.invalid += 1,
         }
+    }
+
+    // Persist only after the page's events are stored: a crash mid-store must
+    // leave the cursor on this page so the next run re-fetches it (storing is
+    // idempotent), not skip ahead to older history.
+    if let Err(err) = sync_state.save(&state_file) {
+        tracing::warn!(path = %state_file.display(), %err, "failed to persist sync state");
     }
     Ok(report)
 }

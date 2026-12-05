@@ -1261,6 +1261,37 @@ fn interleave_task_writes<T: Send>(
     })
 }
 
+/// Pause exactly one board operation before its write, commit a competing
+/// board operation, then release it. On the old read-modify-write path the
+/// paused operation writes its stale snapshot; on the repaired path its
+/// mutation applies to the competing commit.
+fn interleave_board_writes<T: Send>(
+    svc: &KanbanService,
+    paused: impl FnOnce() -> T + Send,
+    competing: impl FnOnce(),
+) -> T {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let timeout = std::time::Duration::from_secs(10);
+    *svc.before_board_write
+        .lock()
+        .expect("board scheduling hook lock") = Some(Box::new(move || {
+        entered_tx.send(()).expect("announce board write boundary");
+        release_rx
+            .recv_timeout(timeout)
+            .expect("release paused board writer");
+    }));
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(paused);
+        entered_rx
+            .recv_timeout(timeout)
+            .expect("writer reached board boundary");
+        competing();
+        release_tx.send(()).expect("release board writer");
+        writer.join().expect("writer thread completed")
+    })
+}
+
 #[test]
 fn interleaved_comments_moves_and_deliverables_preserve_each_other() {
     // Both write orders for comment/move and comment/deliverable, plus two
@@ -2236,6 +2267,37 @@ fn board_isolation() {
 }
 
 #[test]
+fn board_delete_refuses_non_owner_at_the_service_boundary() {
+    let store = make_store();
+    let service = KanbanService::new(store);
+    let owner = WebID::new();
+    let other = WebID::new();
+    let board = service
+        .board_create(owner, "Board", &make_default_columns())
+        .expect("board");
+    service
+        .task_create(board.id, TaskSpec::new("T1".into()), owner)
+        .expect("task");
+
+    let error = service
+        .board_delete(board.id, other)
+        .expect_err("a non-owner must not delete the board");
+    assert!(
+        matches!(error, KanbanError::PermissionDenied(_)),
+        "unexpected error: {error}"
+    );
+    assert!(service.board_get(board.id).expect("query board").is_some());
+    assert_eq!(
+        service
+            .task_list(board.id, None)
+            .expect("task list")
+            .tasks
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn board_delete_removes_board_and_tasks() {
     let store = make_store();
     let service = KanbanService::new(store.clone());
@@ -2978,6 +3040,223 @@ fn task_criteria_store_only_their_description_and_older_rows_still_read() -> any
     let listed = svc.task_list(board.id, None)?;
     assert_eq!(listed.tasks.len(), 1);
     assert!(listed.undecodable.is_empty(), "{:?}", listed.undecodable);
+    Ok(())
+}
+
+/// F040: a rename and a Nostr-link update that overlap must both survive.
+/// The paused operation's field change applies to the value the competing
+/// operation committed, not to a stale snapshot taken before the lock.
+#[test]
+fn interleaved_board_rename_and_nostr_link_preserve_each_other() {
+    // Paused rename, competing link update: the rename must mark the
+    // concurrently-installed link dirty rather than overwrite it.
+    let (svc, board, _owner) = make_service_with_board();
+    let d_tag = board.id.to_string();
+    let link = NostrBoardLink {
+        d_tag: d_tag.clone(),
+        creator_pubkey_hex: None,
+        relays: vec![],
+        dirty: false,
+        last_synced_at: None,
+    };
+    let renamed = interleave_board_writes(
+        &svc,
+        || svc.board_rename(board.id, "Renamed while linking"),
+        || {
+            svc.board_set_nostr_link(board.id, BoardMode::NostrPublic, Some(link.clone()))
+                .expect("competing link update");
+        },
+    )
+    .expect("paused rename");
+    assert_eq!(renamed.name, "Renamed while linking");
+    assert_eq!(renamed.mode, BoardMode::NostrPublic);
+    let renamed_link = renamed.nostr_publication.expect("link survives");
+    assert_eq!(renamed_link.d_tag, d_tag);
+    assert!(
+        renamed_link.dirty,
+        "the rename marks the concurrently-set link dirty"
+    );
+
+    // Paused link update, competing rename: the link applies to the renamed
+    // board, so both the new name and the link survive.
+    let (svc, board, _owner) = make_service_with_board();
+    let d_tag = board.id.to_string();
+    let link = NostrBoardLink {
+        d_tag: d_tag.clone(),
+        creator_pubkey_hex: None,
+        relays: vec![],
+        dirty: false,
+        last_synced_at: None,
+    };
+    let linked = interleave_board_writes(
+        &svc,
+        || svc.board_set_nostr_link(board.id, BoardMode::NostrPublic, Some(link.clone())),
+        || {
+            svc.board_rename(board.id, "Renamed first")
+                .expect("competing rename");
+        },
+    )
+    .expect("paused link update");
+    assert_eq!(linked.name, "Renamed first");
+    assert_eq!(linked.mode, BoardMode::NostrPublic);
+    assert_eq!(linked.nostr_publication.expect("link set").d_tag, d_tag);
+    let stored = svc
+        .board_get(board.id)
+        .expect("board read")
+        .expect("board exists");
+    assert_eq!(stored.name, "Renamed first");
+    assert_eq!(stored.mode, BoardMode::NostrPublic);
+    assert_eq!(stored.nostr_publication.expect("stored link").d_tag, d_tag);
+}
+
+/// F041: every task write path refuses an imported read-only mirror card.
+/// The refusal is centralized in the task mutation spine (plus explicit
+/// checks in delete/spawn), and each refused operation leaves the card
+/// byte-for-byte unchanged.
+#[test]
+fn read_only_mirror_refuses_every_task_write_path() -> anyhow::Result<()> {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let cards = vec![
+        ImportedCard {
+            title: "Backlog card".into(),
+            description: Some("keep".into()),
+            status: TaskStatus::Backlog,
+            labels: vec!["keep".into()],
+            deliverables: vec!["keep.txt".into()],
+            kata_state: None,
+        },
+        ImportedCard {
+            title: "Review card".into(),
+            description: None,
+            status: TaskStatus::Review,
+            labels: vec![],
+            deliverables: vec![],
+            kata_state: None,
+        },
+        ImportedCard {
+            title: "Done card".into(),
+            description: None,
+            status: TaskStatus::Done,
+            labels: vec![],
+            deliverables: vec![],
+            kata_state: None,
+        },
+    ];
+    let (board, _) = svc.board_import_cards(
+        owner,
+        "Mirror",
+        &make_default_columns(),
+        &cards,
+        Some(false),
+        BoardMode::ReadOnlyMirror,
+        None,
+    )?;
+    let tasks = svc.task_list(board.id, None)?.tasks;
+    let task = |title: &str| {
+        tasks
+            .iter()
+            .find(|task| task.title == title)
+            .unwrap_or_else(|| panic!("imported {title}"))
+            .clone()
+    };
+    let backlog = task("Backlog card");
+    let review = task("Review card");
+    let done = task("Done card");
+    let snapshot = |svc: &KanbanService, id: hkask_types::id::TaskId| {
+        let task = svc
+            .task_get(id)
+            .expect("task read")
+            .expect("task exists after refused mutation");
+        serde_json::to_value(task).expect("serialize task")
+    };
+    let before = tasks
+        .iter()
+        .map(|task| snapshot(&svc, task.id))
+        .collect::<Vec<_>>();
+
+    assert!(
+        matches!(
+            svc.task_claim(backlog.id, owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "claim"
+    );
+    assert!(
+        matches!(
+            svc.task_comment(backlog.id, owner, "mirror comment"),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "comment"
+    );
+    assert!(
+        matches!(
+            svc.task_update(
+                backlog.id,
+                owner,
+                Some("Changed".into()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "update"
+    );
+    assert!(
+        matches!(
+            svc.task_verify(review.id, "evidence", owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "verify"
+    );
+    assert!(
+        matches!(
+            svc.task_delete(backlog.id, owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "delete"
+    );
+    assert!(
+        matches!(
+            svc.task_unassign(backlog.id, owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "unassign"
+    );
+    assert!(
+        matches!(
+            svc.task_reopen(done.id, owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "reopen"
+    );
+    assert!(
+        matches!(
+            svc.task_add_deliverable(backlog.id, "new.txt", owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "deliverable"
+    );
+    assert!(
+        matches!(
+            svc.task_for_spawn(backlog.id, owner),
+            Err(KanbanError::PermissionDenied(_))
+        ),
+        "spawn"
+    );
+
+    let after = tasks
+        .iter()
+        .map(|task| snapshot(&svc, task.id))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        before, after,
+        "refused operations leave every card unchanged"
+    );
     Ok(())
 }
 

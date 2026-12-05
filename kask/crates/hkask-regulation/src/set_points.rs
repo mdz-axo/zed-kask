@@ -345,9 +345,12 @@ impl SetPoints {
                 self.outcome_critical_threshold
             ));
         }
-        if self.variety_max_deficit <= 0.0 {
+        // NaN and +infinity both pass a bare `<= 0.0` check, yet
+        // `Deviation::from_signal` discards non-finite set-points — every
+        // variety reading would be silently dropped and the alert disabled.
+        if !self.variety_max_deficit.is_finite() || self.variety_max_deficit <= 0.0 {
             return Err(anyhow::anyhow!(
-                "variety_max_deficit must be > 0, got {}",
+                "variety_max_deficit must be finite and > 0, got {}",
                 self.variety_max_deficit
             ));
         }

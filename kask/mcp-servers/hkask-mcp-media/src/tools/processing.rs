@@ -438,6 +438,28 @@ impl SourceSnapshot {
     }
 }
 
+/// Capture a remote ffmpeg input through the guarded downloader so the
+/// local-only `file,pipe` protocol whitelist sees a private snapshot path.
+/// Local inputs are already admitted and read in place; they need no copy.
+pub(crate) async fn capture_remote_ffmpeg_input(
+    store: &GalleryStore,
+    source: &str,
+) -> Result<Option<SourceSnapshot>, McpToolError> {
+    if crate::is_local_media_path(source) {
+        Ok(None)
+    } else {
+        SourceSnapshot::capture(store, source).await.map(Some)
+    }
+}
+
+/// The path ffmpeg should open for `source`: the private snapshot when the
+/// input was remote, otherwise the caller's local path unchanged.
+pub(crate) fn ffmpeg_input_path(source: &str, snapshot: &Option<SourceSnapshot>) -> String {
+    snapshot
+        .as_ref()
+        .map_or_else(|| source.to_string(), SourceSnapshot::path)
+}
+
 fn sampled_coverage(interval_sec: f32, max_frames: u32, timestamps: &[f64]) -> serde_json::Value {
     serde_json::json!({
         "method": "original_frames_minimum_interval_showinfo_pts",
@@ -677,10 +699,12 @@ impl MediaServer {
             crate::tools::jobs::validate_trim(start_sec, end_sec)?;
             self.admit_local_media_inputs(std::slice::from_ref(&video_url))
                 .await?;
+            let snapshot = capture_remote_ffmpeg_input(&self.gallery_store, &video_url).await?;
+            let input_path = ffmpeg_input_path(&video_url, &snapshot);
 
             let (output, cut_end_sec) = self
                 .ffmpeg
-                .clip_bounded(&video_url, start_sec, end_sec)
+                .clip_bounded(&input_path, start_sec, end_sec)
                 .await
                 .map_err(map_media_error)?;
             let effective_params = LocalVideoEffectiveParams::Clip(ClipEffectiveParams {
@@ -697,14 +721,24 @@ impl MediaServer {
             } else {
                 effective_params.format()
             };
-            crate::assets::publish_local_media(
+            let mut result = crate::assets::publish_local_media(
                 &self.gallery_store,
                 &output,
                 effective_params.op(),
                 effective_params.status(),
                 format,
                 &effective_params,
-            )
+            )?;
+            // The URL stays in effective_params as provenance; the bytes
+            // ffmpeg actually read are identified by the snapshot digest.
+            if let Some(hash) = snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.identity.get("source_sha256"))
+                .cloned()
+            {
+                result["source_sha256"] = hash;
+            }
+            Ok(result)
         })
         .await
     }
@@ -748,8 +782,10 @@ impl MediaServer {
             }
             self.admit_local_media_inputs(std::slice::from_ref(&video_url))
                 .await?;
+            let snapshot = capture_remote_ffmpeg_input(&self.gallery_store, &video_url).await?;
+            let input_path = ffmpeg_input_path(&video_url, &snapshot);
             let probe =
-                require_video_stream(&self.ffmpeg, &video_url, &video_url, "GIF conversion")
+                require_video_stream(&self.ffmpeg, &video_url, &input_path, "GIF conversion")
                     .await?;
             if start >= probe.duration_secs {
                 return Err(map_media_error(MediaError::RangeOutsideMedia {
@@ -768,7 +804,7 @@ impl MediaServer {
             let output = self
                 .ffmpeg
                 .to_gif(
-                    params.source,
+                    &input_path,
                     params.start_sec,
                     params.duration_sec,
                     params.width,
@@ -822,7 +858,9 @@ impl MediaServer {
             }
             self.admit_local_media_inputs(std::slice::from_ref(&video_url))
                 .await?;
-            require_video_stream(&self.ffmpeg, &video_url, &video_url, "a caption").await?;
+            let snapshot = capture_remote_ffmpeg_input(&self.gallery_store, &video_url).await?;
+            let input_path = ffmpeg_input_path(&video_url, &snapshot);
+            require_video_stream(&self.ffmpeg, &video_url, &input_path, "a caption").await?;
             let params = CaptionEffectiveParams {
                 source: &video_url,
                 text: &text,
@@ -831,12 +869,7 @@ impl MediaServer {
             };
             let output = self
                 .ffmpeg
-                .add_caption(
-                    params.source,
-                    params.text,
-                    params.position,
-                    params.font_size,
-                )
+                .add_caption(&input_path, params.text, params.position, params.font_size)
                 .await
                 .map_err(map_media_error)?;
             let effective_params = LocalVideoEffectiveParams::Caption(params);
@@ -869,12 +902,19 @@ impl MediaServer {
             )?;
             self.admit_local_media_inputs(&video_urls).await?;
 
+            let mut snapshots = Vec::with_capacity(video_urls.len());
+            let mut input_paths = Vec::with_capacity(video_urls.len());
+            for url in &video_urls {
+                let snapshot = capture_remote_ffmpeg_input(&self.gallery_store, url).await?;
+                input_paths.push(ffmpeg_input_path(url, &snapshot));
+                snapshots.push(snapshot);
+            }
             let params = ConcatEffectiveParams {
                 sources: &video_urls,
             };
             let output = self
                 .ffmpeg
-                .concat_clips(params.sources)
+                .concat_clips(&input_paths)
                 .await
                 .map_err(map_media_error)?;
             let effective_params = LocalVideoEffectiveParams::Concat(params);
@@ -1101,9 +1141,12 @@ impl MediaServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "video_info", async {
             let _admission = self.admit_heavy_operation()?;
-            crate::admit_media_source(&video_url).await?;
+            self.admit_local_media_inputs(std::slice::from_ref(&video_url))
+                .await?;
             let ffmpeg = self.require_ffmpeg()?;
-            let info = ffmpeg.probe(&video_url).await.map_err(map_media_error)?;
+            let snapshot = capture_remote_ffmpeg_input(&self.gallery_store, &video_url).await?;
+            let input_path = ffmpeg_input_path(&video_url, &snapshot);
+            let info = ffmpeg.probe(&input_path).await.map_err(map_media_error)?;
             serde_json::to_value(&info)
                 .map_err(|e| McpToolError::internal(format!("encode video info: {e}")))
         })

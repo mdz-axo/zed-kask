@@ -48,11 +48,11 @@ struct Index {
     by_key: HashMap<String, Vec<usize>>,
 }
 
-/// The lookup key shared with the resolver: lowercase ASCII alphanumerics.
+/// The lookup key shared with the resolver: lowercase Unicode alphanumerics.
 pub fn normalize(term: &str) -> String {
     term.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|character| character.to_ascii_lowercase())
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(|character| character.to_lowercase())
         .collect()
 }
 
@@ -245,5 +245,26 @@ mod tests {
         assert!(lookup("SUMO", "zephyr coefficient").is_empty());
         let senses = lookup("schema.org", "haspart");
         assert!(senses.iter().any(|term| term.concept == "schema:hasPart"));
+    }
+
+    /// expect: Unicode labels are lookup keys too. The former ASCII-only
+    /// normalizer dropped every non-ASCII character, so these published
+    /// labels were present in the index but unreachable by their own text.
+    #[test]
+    fn unicode_labels_are_lookup_keys() {
+        for (label, concept) in [
+            ("互相", "sumo:ReciprocalFn"),
+            ("カレンダー", "sumo:CalendaringProgram"),
+            ("公", "sumo:MaleConnector"),
+        ] {
+            let senses = lookup("SUMO", label);
+            assert!(
+                senses.iter().any(|term| term.concept == concept),
+                "{label} must resolve to {concept}: {senses:?}"
+            );
+        }
+        assert_eq!(normalize("互相"), "互相");
+        assert_eq!(normalize("カレンダー"), "カレンダー");
+        assert_eq!(normalize("公"), "公");
     }
 }

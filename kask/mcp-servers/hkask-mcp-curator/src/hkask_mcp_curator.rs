@@ -1913,7 +1913,27 @@ async fn publish_provenance_upgraded_revision(
         let write = target_memory
             .prepare_semantic_write(upgraded)
             .map_err(|e| map_memory_store_error(e, "Failed to prepare private memory revision"))?;
-        return publish_semantic_write(inference_port, write).await;
+        let written_id = publish_semantic_write(inference_port, write).await?;
+        // F073: the revision now lives in the target store, so consume the
+        // source row — otherwise a private resolution of a public incident
+        // leaves the public row open and the logical incident exists twice.
+        // If the source delete fails, compensate by removing the target
+        // write so the stores cannot disagree about which row is current.
+        if let Err(error) = source_memory.delete_h_mem(previous_id) {
+            if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
+                tracing::error!(
+                    target: "hkask.mcp.curator",
+                    %error,
+                    %compensation_error,
+                    "Cross-store revision could not consume the source row or roll back the target write"
+                );
+            }
+            return Err(map_memory_store_error(
+                error,
+                "Failed to consume the source memory revision",
+            ));
+        }
+        return Ok(written_id);
     }
 
     let passage = hkask_memory::semantic_passage_for_h_mem(&upgraded).unwrap_or_else(|| {

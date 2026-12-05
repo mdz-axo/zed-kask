@@ -759,7 +759,7 @@ impl MediaViewer {
         let running = self
             .live_jobs
             .iter()
-            .any(|job| job.source.as_deref() == Some(asset.src.as_str()));
+            .any(|job| job.op == "transcribe" && job.source.as_deref() == Some(asset.src.as_str()));
         if running {
             return RecordingTranscriptionStatus::Transcribing;
         }

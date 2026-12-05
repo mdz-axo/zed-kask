@@ -579,7 +579,7 @@ impl CorpusServer {
                     }
                     ExtractOutcome::PartialOcr {
                         page_texts,
-                        ocr_pages,
+                        ocr_plan,
                         ..
                     } => {
                         // Mixed PDF: some pages text-native, some need OCR.
@@ -588,7 +588,7 @@ impl CorpusServer {
                         // page is silently lost. The joined native text is the
                         // fallback when the pipeline is unavailable or fails.
                         let partial = page_texts.join("\n\x0c");
-                        source_text = if ocr_pages.is_empty() {
+                        source_text = if ocr_plan.is_empty() {
                             partial
                         } else {
                             ocr_fallback_text(&service, file_path, partial, "joined native text")
@@ -781,6 +781,10 @@ impl CorpusServer {
             let mut skipped = 0usize;
             let mut skipped_staged = 0usize;
             let mut healed = 0usize;
+            let mut incomplete = 0usize;
+            let mut incomplete_documents = Vec::new();
+            let mut ocr_pages_skipped_total = 0usize;
+            let mut ocr_available = true;
             let mut failures = Vec::new();
             let mut document_reports = Vec::new();
 
@@ -823,6 +827,11 @@ impl CorpusServer {
                 // alongside extracted and staged outputs.
                 let origin_sidecar = crate::services::convert::inspect_origin_sidecar(source)?;
                 let output_path = output_dir.join(format!("{file_name}.txt"));
+                // A partial extraction is never accepted output. Its marker
+                // keeps a stale/buggy .txt from being resumed as complete.
+                let incomplete_marker = output_path.with_extension("incomplete.json");
+                let has_incomplete_marker =
+                    std::fs::symlink_metadata(&incomplete_marker).is_ok();
                 // Skip only outputs that would PASS the Stage-1 word-count
                 // floor AND the deterministic quality gates, using contained,
                 // capped, symlink-rejecting reads (S040-F01).
@@ -847,7 +856,8 @@ impl CorpusServer {
                         "existing extracted output",
                     ) {
                         Ok(existing) => {
-                            if existing.split_whitespace().count() >= 50
+                            if !has_incomplete_marker
+                                && existing.split_whitespace().count() >= 50
                                 && crate::ocr::quality::passes_gates(&existing)
                             {
                                 if let crate::services::convert::OriginSidecar::Recorded {
@@ -995,6 +1005,63 @@ impl CorpusServer {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("");
 
+                // A partial native extraction is incomplete, not accepted
+                // output: OCR-flagged pages were never processed. Record the
+                // gap, keep it out of the extraction set, and leave a marker
+                // so the skip-existing shortcut cannot make it sticky (F069).
+                if method == "text_extraction_partial" {
+                    let ocr_pages_skipped = content
+                        .as_ref()
+                        .and_then(|value| value.get("ocr_pages_skipped"))
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    let file_ocr_available = content
+                        .as_ref()
+                        .and_then(|value| value.get("ocr_available"))
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    let word_count = content
+                        .as_ref()
+                        .and_then(|value| value.get("word_count"))
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    let record = json!({
+                        "path": source,
+                        "method": method,
+                        "word_count": word_count,
+                        "ocr_pages_skipped": ocr_pages_skipped,
+                        "ocr_available": file_ocr_available,
+                        "warning": "native text extraction is incomplete: OCR-flagged pages were not processed; not admitted as accepted output",
+                    });
+                    let marker_body = serde_json::to_vec(&record).map_err(|e| {
+                        McpToolError::internal(format!(
+                            "Cannot serialize incomplete-extraction marker: {e}"
+                        ))
+                    })?;
+                    if let Err(e) = hkask_mcp_server::server::write_contained(
+                        &incomplete_marker.to_string_lossy(),
+                        &marker_body,
+                    ) {
+                        failures.push(json!({
+                            "path": source,
+                            "error": format!(
+                                "Failed to write incomplete-extraction marker '{}': {e}",
+                                incomplete_marker.display()
+                            ),
+                        }));
+                    }
+                    // A stale accepted .txt for this source is known-incomplete
+                    // now; remove it so downstream consumers cannot treat it
+                    // as a complete extraction.
+                    let _ = std::fs::remove_file(&output_path);
+                    incomplete += 1;
+                    ocr_pages_skipped_total =
+                        ocr_pages_skipped_total.saturating_add(ocr_pages_skipped);
+                    ocr_available &= file_ocr_available;
+                    incomplete_documents.push(record);
+                    continue;
+                }
+
                 match text {
                     Some(text) if !text.trim().is_empty() => {
                         // OCR-sourced text → staging; deterministic text
@@ -1064,40 +1131,45 @@ impl CorpusServer {
                                 "path": source,
                                 "error": format!("Failed to write '{}': {}", destination.display(), e),
                             }));
-                        } else if is_ocr_sourced {
-                            let report_candidate =
-                                destination.with_file_name(format!("{file_name}.report.json"));
-                            let report_path = match crate::path_safety::contain_for_write(
-                                &report_candidate.to_string_lossy(),
-                            ) {
-                                Ok(contained) => contained,
-                                Err(e) => {
-                                    failures.push(json!({
-                                        "path": source,
-                                        "error": format!("OCR report path '{}' failed write containment: {e}", report_candidate.display()),
-                                    }));
+                        } else {
+                            // A complete extraction supersedes any earlier
+                            // incomplete marker for this source.
+                            let _ = std::fs::remove_file(&incomplete_marker);
+                            if is_ocr_sourced {
+                                let report_candidate =
+                                    destination.with_file_name(format!("{file_name}.report.json"));
+                                let report_path = match crate::path_safety::contain_for_write(
+                                    &report_candidate.to_string_lossy(),
+                                ) {
+                                    Ok(contained) => contained,
+                                    Err(e) => {
+                                        failures.push(json!({
+                                            "path": source,
+                                            "error": format!("OCR report path '{}' failed write containment: {e}", report_candidate.display()),
+                                        }));
+                                        continue;
+                                    }
+                                };
+                                let result = content.as_ref().ok_or_else(|| McpToolError::internal("Missing parsed conversion result"))?;
+                                let serialized = serde_json::to_vec(result)
+                                    .map_err(|e| McpToolError::internal(format!("Cannot serialize OCR verification report: {e}")))?;
+                                if let Err(e) = hkask_mcp_server::server::write_contained(
+                                    &report_path.to_string_lossy(),
+                                    &serialized,
+                                ) {
+                                    failures.push(json!({"path":source,"error":format!("Cannot persist OCR verification report '{}': {e}", report_path.display())}));
                                     continue;
                                 }
-                            };
-                            let result = content.as_ref().ok_or_else(|| McpToolError::internal("Missing parsed conversion result"))?;
-                            let serialized = serde_json::to_vec(result)
-                                .map_err(|e| McpToolError::internal(format!("Cannot serialize OCR verification report: {e}")))?;
-                            if let Err(e) = hkask_mcp_server::server::write_contained(
-                                &report_path.to_string_lossy(),
-                                &serialized,
-                            ) {
-                                failures.push(json!({"path":source,"error":format!("Cannot persist OCR verification report '{}': {e}", report_path.display())}));
-                                continue;
+                                let mut report = result.clone();
+                                if let Some(map) = report.as_object_mut() {
+                                    map.remove("text");
+                                    map.remove("structure");
+                                }
+                                document_reports.push(report);
+                                staged += 1;
+                            } else {
+                                extracted += 1;
                             }
-                            let mut report = result.clone();
-                            if let Some(map) = report.as_object_mut() {
-                                map.remove("text");
-                                map.remove("structure");
-                            }
-                            document_reports.push(report);
-                            staged += 1;
-                        } else {
-                            extracted += 1;
                         }
                     }
                     _ => failures.push(json!({
@@ -1113,11 +1185,15 @@ impl CorpusServer {
                 "output": output,
                 "staging_dir": staging_dir.as_ref().map(|p| p.display().to_string()),
                 "source_documents": sources.len(),
-                "total_documents": extracted + skipped + staged + skipped_staged,
+                "total_documents": extracted + skipped + staged + skipped_staged + incomplete,
                 "extracted": extracted,
                 "staged": staged,
                 "skipped": skipped,
                 "skipped_staged": skipped_staged,
+                "incomplete": incomplete,
+                "incomplete_documents": incomplete_documents,
+                "ocr_pages_skipped": ocr_pages_skipped_total,
+                "ocr_available": ocr_available,
                 "healed": healed,
                 "verification_failed": document_reports.iter().filter(|r| r.get("verification_passed").and_then(serde_json::Value::as_bool) == Some(false)).count(),
                 "document_reports": document_reports,

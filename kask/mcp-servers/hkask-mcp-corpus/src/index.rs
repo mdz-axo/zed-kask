@@ -103,6 +103,9 @@ pub struct DurableBatchItem<'a> {
     pub embedding: &'a [f32],
     pub model: &'a str,
     pub origin_provider: Option<&'a str>,
+    /// Raw corpus source (the JSONL `source`), preserved as `dc_source`
+    /// provenance. `None` falls back to `entity_ref`.
+    pub source: Option<&'a str>,
 }
 
 impl PassageIndex {
@@ -194,11 +197,18 @@ impl PassageIndex {
                             ))
                         })?;
 
+                // Preserve the raw corpus source as dc_source provenance;
+                // entity_ref is only the fallback when no source was supplied.
+                let dc_source = item
+                    .source
+                    .map(str::trim)
+                    .filter(|source| !source.is_empty())
+                    .unwrap_or_else(|| item.entity_ref.as_str());
                 let make_ontology = |proc_name: &str| {
                     let mut ontology = hkask_types::HMemOntology::state(
                         hkask_bridge_ontology::dc_bibo::DOCUMENT,
                         Vec::new(),
-                        item.entity_ref.as_str(),
+                        dc_source,
                     );
                     ontology.pko_procedure = Some(proc_name.to_string());
                     ontology.pko_step = Some(item.entity_ref.to_string());
@@ -603,6 +613,7 @@ mod tests {
                     embedding: emb,
                     model: "test-model",
                     origin_provider: None,
+                    source: None,
                 }],
                 true,
             )

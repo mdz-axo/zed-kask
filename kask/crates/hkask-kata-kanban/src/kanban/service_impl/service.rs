@@ -72,6 +72,11 @@ pub struct KanbanService {
     #[cfg(test)]
     pub(super) before_task_write:
         std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot scheduling boundary for deterministic board-write
+    /// interleavings (F040).
+    #[cfg(test)]
+    pub(super) before_board_write:
+        std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>,
 }
 
 // HMem entity prefixes
@@ -103,6 +108,8 @@ impl KanbanService {
             comment_faults: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             before_task_write: Default::default(),
+            #[cfg(test)]
+            before_board_write: Default::default(),
         }
     }
 
@@ -594,6 +601,47 @@ impl KanbanService {
         Ok(())
     }
 
+    /// Read the task's board through the caller's write transaction and
+    /// refuse the mutation when it is a read-only Nostr mirror. Centralizing
+    /// the check here makes every task write path inherit it; the
+    /// per-operation paths previously had to remember it, and most did not
+    /// (F041). The lookup shares the mutation's `IMMEDIATE` transaction, so
+    /// the mode it enforces is the mode the commit is serialized against.
+    fn require_mutable_task_board(
+        reads: &TxnReads<'_, '_>,
+        board_id: BoardId,
+    ) -> Result<(), TaskWriteError> {
+        let value = reads
+            .value_by_key(&eref(BOARD_ENTITY), &board_id.to_string())?
+            .ok_or_else(|| {
+                TaskWriteError(KanbanError::NotFound(NotFound {
+                    entity_type: "board".to_string(),
+                    id: board_id.to_string(),
+                }))
+            })?;
+        let board: Board = serde_json::from_value(value).map_err(|error| {
+            TaskWriteError(KanbanError::Internal(format!(
+                "deserialization failed: {error}"
+            )))
+        })?;
+        Self::require_mutable_board(&board).map_err(TaskWriteError)
+    }
+
+    /// Snapshot variant for task write paths that do not transform the task
+    /// through `mutate_task`/`mutate_task_scanning` (delete, spawn).
+    pub(super) fn require_mutable_task_board_snapshot(
+        &self,
+        task: &Task,
+    ) -> Result<(), KanbanError> {
+        let board = self.board_get(task.board_id)?.ok_or_else(|| {
+            KanbanError::NotFound(NotFound {
+                entity_type: "board".to_string(),
+                id: task.board_id.to_string(),
+            })
+        })?;
+        Self::require_mutable_board(&board)
+    }
+
     /// Update a board's Nostr visibility mode and publication/mirror link.
     ///
     /// Refuses promoting `"Algedonic review"` or `done_requires_verification`
@@ -606,35 +654,48 @@ impl KanbanService {
         mode: BoardMode,
         link: Option<NostrBoardLink>,
     ) -> Result<Board, KanbanError> {
-        let mut board = self.board_get(board_id)?.ok_or_else(|| {
-            KanbanError::NotFound(NotFound {
-                entity_type: "board".to_string(),
-                id: board_id.to_string(),
-            })
-        })?;
-        if mode == BoardMode::NostrPublic
-            && (board.done_requires_verification
-                || board.name.trim().eq_ignore_ascii_case(ALGEDONIC_BOARD_NAME))
-        {
-            return Err(KanbanError::PermissionDenied(
-                "Algedonic review and verification-gated boards are permanently local-only"
-                    .to_string(),
-            ));
-        }
-        board.mode = mode;
-        board.nostr_publication = link;
-        let value = serde_json::to_value(&board)
-            .map_err(|e| KanbanError::Internal(format!("serialization failed: {e}")))?;
-        let updated = self.store.update_value_atomic::<(), TaskWriteError>(
-            &eref(BOARD_ENTITY),
-            &board_id.to_string(),
-            |_| Ok((Some(value), ())),
-        )?;
-        if updated.is_none() {
-            return Err(KanbanError::Internal(format!(
-                "board {board_id} has no h_mem row to update"
-            )));
-        }
+        // The mode/link mutation applies to the value the transaction reads,
+        // not a snapshot taken before the write lock: a concurrent rename
+        // that commits between the old read and write would otherwise be
+        // overwritten by this call's stale board (F040).
+        #[cfg(test)]
+        self.pause_before_board_write();
+        let board = self
+            .store
+            .update_value_atomic::<Board, TaskWriteError>(
+                &eref(BOARD_ENTITY),
+                &board_id.to_string(),
+                |current| {
+                    let mut board: Board = serde_json::from_value(current).map_err(|error| {
+                        TaskWriteError(KanbanError::Internal(format!(
+                            "deserialization failed: {error}"
+                        )))
+                    })?;
+                    if mode == BoardMode::NostrPublic
+                        && (board.done_requires_verification
+                            || board.name.trim().eq_ignore_ascii_case(ALGEDONIC_BOARD_NAME))
+                    {
+                        return Err(TaskWriteError(KanbanError::PermissionDenied(
+                            "Algedonic review and verification-gated boards are permanently local-only"
+                                .to_string(),
+                        )));
+                    }
+                    board.mode = mode;
+                    board.nostr_publication = link;
+                    let value = serde_json::to_value(&board).map_err(|error| {
+                        TaskWriteError(KanbanError::Internal(format!(
+                            "serialization failed: {error}"
+                        )))
+                    })?;
+                    Ok((Some(value), board))
+                },
+            )?
+            .ok_or_else(|| {
+                KanbanError::NotFound(NotFound {
+                    entity_type: "board".to_string(),
+                    id: board_id.to_string(),
+                })
+            })?;
         self.bump_changes(board.owner);
         Ok(board)
     }
@@ -642,37 +703,45 @@ impl KanbanService {
     #[must_use = "result must be used"]
     pub fn board_rename(&self, board_id: BoardId, new_name: &str) -> Result<Board, KanbanError> {
         let new_name = Self::validate_board_name(new_name)?;
-        let mut board = self.board_get(board_id)?.ok_or_else(|| {
-            KanbanError::NotFound(NotFound {
-                entity_type: "board".to_string(),
-                id: board_id.to_string(),
-            })
-        })?;
-        Self::require_mutable_board(&board)?;
-        board.name = new_name.to_string();
-        if let Some(ref mut link) = board.nostr_publication {
-            link.dirty = true;
-        }
-        let value = serde_json::to_value(&board)
-            .map_err(|e| KanbanError::Internal(format!("serialization failed: {e}")))?;
         // Atomic stable-key write — the same h_mem row (ID and confidence
         // preserved), so the PKO procedure anchoring (and the h_mem id
         // `board_get` resolves) genuinely survives the rename, per this
-        // method's contract. The prior resolve-then-`HMemStore::update`
-        // form re-keyed the row (delete + reinsert, new ID) on every
-        // rename — it never delivered the same-row contract, and it
-        // carried the same resolve→write race as the task path
-        // (card 84c7e7b8).
-        let renamed = self.store.update_value_atomic::<(), TaskWriteError>(
-            &eref(BOARD_ENTITY),
-            &board_id.to_string(),
-            |_| Ok((Some(value), ())),
-        )?;
-        if renamed.is_none() {
-            return Err(KanbanError::Internal(format!(
-                "board {board_id} has no h_mem row to rename"
-            )));
-        }
+        // method's contract. The mutation applies to the current value
+        // inside the transaction: a concurrent link update that commits
+        // between the old read and write would otherwise be overwritten by
+        // this call's stale board (F040).
+        #[cfg(test)]
+        self.pause_before_board_write();
+        let board = self
+            .store
+            .update_value_atomic::<Board, TaskWriteError>(
+                &eref(BOARD_ENTITY),
+                &board_id.to_string(),
+                |current| {
+                    let mut board: Board = serde_json::from_value(current).map_err(|error| {
+                        TaskWriteError(KanbanError::Internal(format!(
+                            "deserialization failed: {error}"
+                        )))
+                    })?;
+                    Self::require_mutable_board(&board).map_err(TaskWriteError)?;
+                    board.name = new_name.to_string();
+                    if let Some(ref mut link) = board.nostr_publication {
+                        link.dirty = true;
+                    }
+                    let value = serde_json::to_value(&board).map_err(|error| {
+                        TaskWriteError(KanbanError::Internal(format!(
+                            "serialization failed: {error}"
+                        )))
+                    })?;
+                    Ok((Some(value), board))
+                },
+            )?
+            .ok_or_else(|| {
+                KanbanError::NotFound(NotFound {
+                    entity_type: "board".to_string(),
+                    id: board_id.to_string(),
+                })
+            })?;
 
         // P9: Regulation span
         tracing::info!(
@@ -1319,6 +1388,7 @@ impl KanbanService {
     pub fn task_delete(&self, task_id: TaskId, actor: WebID) -> Result<(), KanbanError> {
         let task = self.require_task(task_id)?;
         Self::require_task_owner(&task, actor)?;
+        self.require_mutable_task_board_snapshot(&task)?;
 
         let index_entity = format!("{BOARD_TASKS_PREFIX}{}", task.board_id);
         let deleted = self
@@ -1489,6 +1559,20 @@ impl KanbanService {
     #[must_use = "result must be used"]
     pub fn board_delete(&self, board_id: BoardId, actor: WebID) -> Result<usize, KanbanError> {
         let board_id_text = board_id.to_string();
+        // Service-boundary authorization: the MCP tool checks ownership, but
+        // every other caller must get the same guarantee. The actor is not
+        // decorative on a destructive operation.
+        let board = self.board_get(board_id)?.ok_or_else(|| {
+            KanbanError::NotFound(NotFound {
+                entity_type: "board".to_string(),
+                id: board_id_text.clone(),
+            })
+        })?;
+        if board.owner != actor {
+            return Err(KanbanError::PermissionDenied(format!(
+                "actor {actor} does not own board {board_id}"
+            )));
+        }
         let deleted = self
             .store
             .delete_by_pko_procedure_if_key_exists_atomic(
@@ -1531,6 +1615,18 @@ impl KanbanService {
         }
     }
 
+    #[cfg(test)]
+    fn pause_before_board_write(&self) {
+        let pause = self
+            .before_board_write
+            .lock()
+            .expect("board scheduling hook lock")
+            .take();
+        if let Some(pause) = pause {
+            pause();
+        }
+    }
+
     /// Transform the latest task under the existing storage write lock. Callers
     /// must validate task-dependent authority/state here, not on a snapshot.
     /// Do not query the store in `change`: it already holds a pooled connection.
@@ -1543,15 +1639,16 @@ impl KanbanService {
         self.pause_before_task_write();
         let (task, result) = self
             .store
-            .update_value_atomic::<_, TaskWriteError>(
+            .update_value_atomic_with_reads::<_, TaskWriteError>(
                 &eref(TASK_ENTITY),
                 &task_id.to_string(),
-                |current| {
+                |current, reads| {
                     let mut task: Task = serde_json::from_value(current).map_err(|error| {
                         TaskWriteError(KanbanError::Internal(format!(
                             "deserialization failed: {error}"
                         )))
                     })?;
+                    Self::require_mutable_task_board(reads, task.board_id)?;
                     let result = change(&mut task).map_err(TaskWriteError)?;
                     task.updated_at = chrono::Utc::now();
                     let value = serde_json::to_value(&task).map_err(|error| {
@@ -1602,6 +1699,7 @@ impl KanbanService {
                             "deserialization failed: {error}"
                         )))
                     })?;
+                    Self::require_mutable_task_board(reads, task.board_id)?;
                     let result = change(&mut task, reads).map_err(TaskWriteError)?;
                     task.updated_at = chrono::Utc::now();
                     let value = serde_json::to_value(&task).map_err(|error| {

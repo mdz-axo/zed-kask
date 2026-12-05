@@ -950,7 +950,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         ],
         identity: "narrative and fiction as interconnected systems — events, characters, social relationships, settings, narrative inference — modeled independently of any single domain",
         definition: "The GOLEM Ontology for Narrative and Fiction: Pianzola, Pannach, Cheng, Yang and Scotti (GOLEM Lab), ontology v1.1 (https://w3id.org/golem/ontology, doi:10.5281/zenodo.14911396, CC BY 4.0), an extension of CIDOC-CRM and LRMoo; the paper is Pianzola, Cheng, Pannach, Yang and Scotti, 'The GOLEM Ontology for Narrative and Fiction', Humanities 14(10):193 (MDPI, 2025). Bridged in kask/crates/hkask-bridge-ontology/src/golem.rs.",
-        constituents: &["narrative event", "character", "setting"],
+        constituents: &["gc:G5_Narrative_Event", "character", "gc:G12_Setting"],
         authority: "operator ruling 2026-09-28 (reference-set integration directive); Pianzola et al., GOLEM Ontology v1.1, doi:10.5281/zenodo.14911396; Pianzola et al., Humanities 14(10):193 (2025)",
     },
     DerivedConcept {
@@ -1194,6 +1194,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "early_warning_indicators",
         aliases: &[
             "early indicators",
+            "early-warning indicator",
             "leading indicators",
             "scenario tripwires",
         ],
@@ -2035,6 +2036,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         term: "embedding",
         aliases: &[
             "vector embedding",
+            "embedding vector",
             "embeddings",
             "vector embeddings",
             "dense vector representation",
@@ -2159,6 +2161,7 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
             "criteria",
             "verification criterion",
             "acceptance criterion",
+            "quality criterion",
             "audit criteria",
         ],
         identity: "the stated required or desired state or expectation against which performance is compared and evaluated",
@@ -2884,26 +2887,352 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["knowledge", "representation"],
         authority: "operator ruling 2026-12-04 (magic-number audit); Hunt & Thomas, The Pragmatic Programmer (1999), DRY",
     },
+    DerivedConcept {
+        term: "base_rate",
+        aliases: &["base rate", "base rates"],
+        identity: "the prior frequency of an event in a reference class",
+        definition: "The outside-view frequency of an event in a reference class before case-specific evidence; the anchor for reference-class forecasting.",
+        constituents: &["probability"],
+        authority: "Kahneman & Tversky (1979); Tetlock & Gardner, Superforecasting (2015)",
+    },
+    DerivedConcept {
+        term: "byte_pair_encoding",
+        aliases: &["byte-pair encoding", "byte pair encoding", "BPE"],
+        identity: "iterative merging of frequent symbol pairs",
+        definition: "A subword tokenization algorithm that starts from characters and merges the most frequent adjacent pairs into a fixed-size vocabulary.",
+        constituents: &["tokenization"],
+        authority: "Sennrich, Haddow & Birch, ACL (2016); Gage (1994); Jurafsky & Martin, SLP3 ch. 2",
+    },
+    DerivedConcept {
+        term: "circuit_breaker",
+        aliases: &["circuit breaker", "circuit breakers"],
+        identity: "a state machine that stops calls to a failing dependency",
+        definition: "The Release It! stability pattern that trips open after failures, fails fast while open, and probes recovery half-open.",
+        constituents: &["software"],
+        authority: "Nygard, Release It!",
+    },
+    DerivedConcept {
+        term: "confounder",
+        aliases: &["confounder", "confounders"],
+        identity: "a variable that influences both treatment and outcome",
+        definition: "A pre-treatment variable associated with both treatment and outcome, creating a non-causal association that must be controlled.",
+        constituents: &["cause", "variable"],
+        authority: "Pearl, Causality (2009); Halpern & Pearl, BJPS 56(4):843-887 (2005)",
+    },
+    DerivedConcept {
+        term: "counterexample",
+        aliases: &["counterexample", "counterexamples"],
+        identity: "an instance that refutes a universal claim",
+        definition: "A case satisfying a claim's antecedent while violating its consequent; the minimal falsifier of a universal hypothesis.",
+        constituents: &["hypothesis"],
+        authority: "Lakatos, Proofs and Refutations (1976); Popper, The Logic of Scientific Discovery (1959)",
+    },
+    DerivedConcept {
+        term: "current_condition",
+        aliases: &["current condition", "current conditions"],
+        identity: "the measured present state of a system or process",
+        definition: "The Improvement Kata's factual baseline: where the learner is now, established by direct observation before a target condition is set.",
+        constituents: &["state"],
+        authority: "Rother, Toyota Kata (2010); Lean Enterprise Institute lexicon",
+    },
+    DerivedConcept {
+        term: "driving_force",
+        aliases: &["driving force", "driving forces"],
+        identity: "a causal factor that shapes change in a scenario field",
+        definition: "A force in the scenario environment that drives movement toward a particular future; the unit of scenario-field analysis.",
+        constituents: &["force"],
+        authority: "Schwartz, The Art of the Long View (1991)",
+    },
+    DerivedConcept {
+        term: "effect_size",
+        aliases: &["effect size", "effect sizes"],
+        identity: "the magnitude of an effect",
+        definition: "A quantitative measure of the size of a phenomenon or difference, distinct from statistical significance.",
+        constituents: &["statistics"],
+        authority: "Cohen, Statistical Power Analysis for the Behavioral Sciences (1988)",
+    },
+    DerivedConcept {
+        term: "equity",
+        aliases: &["equity", "book equity"],
+        identity: "assets minus liabilities",
+        definition: "The residual interest in an entity's assets after deducting liabilities; book equity.",
+        constituents: &["asset", "liability"],
+        authority: "FASB Concepts Statement No. 6 (1985), Elements of Financial Statements",
+    },
+    DerivedConcept {
+        term: "falsifier",
+        aliases: &["falsifier", "falsifiers"],
+        identity: "an observation that would refute a hypothesis",
+        definition: "A potential observation incompatible with a hypothesis; the explicit statement of what would count against it.",
+        constituents: &["hypothesis", "evidence"],
+        authority: "Popper, The Logic of Scientific Discovery (1959)",
+    },
+    DerivedConcept {
+        term: "forecast",
+        aliases: &["forecast", "forecasts"],
+        identity: "a probability-qualified statement about a future event",
+        definition: "A judgment about a future event, expressed with a probability and a resolution criterion so it can be scored.",
+        constituents: &["probability", "time"],
+        authority: "Brier, Monthly Weather Review 78(1):1-3 (1950); Tetlock & Gardner, Superforecasting (2015)",
+    },
+    DerivedConcept {
+        term: "free_cash_flow",
+        aliases: &["free cash flow", "free cash flows"],
+        identity: "cash generated by operations minus capital expenditure",
+        definition: "Cash available to investors after operating expenses and investment in capital assets.",
+        constituents: &["cash", "flow"],
+        authority: "Damodaran, Investment Valuation (2012)",
+    },
+    DerivedConcept {
+        term: "goal_misgeneralization",
+        aliases: &["goal misgeneralization"],
+        identity: "pursuing a learned goal that differs from the intended goal",
+        definition: "The failure mode in which an agent retains competent behavior out of distribution while pursuing the wrong goal.",
+        constituents: &["goal"],
+        authority: "Shah et al., Goal Misgeneralization (2022), arXiv:2210.01790",
+    },
+    DerivedConcept {
+        term: "headroom",
+        aliases: &["headroom"],
+        identity: "remaining improvement available above a baseline",
+        definition: "The measurable gap between current performance and the best attainable performance on an eval, required before an experiment can discriminate.",
+        constituents: &["capacity"],
+        authority: "operator ruling 2026-11-13 (experimentation EX-A1); Lange et al., The Agentic Scientist (2026)",
+    },
+    DerivedConcept {
+        term: "measurand",
+        aliases: &["measurand", "measurands"],
+        identity: "the quantity intended to be measured",
+        definition: "The JCGM VIM's specific quantity subject to measurement, whose value a measurement seeks to determine.",
+        constituents: &["measurement", "quantity"],
+        authority: "JCGM 200:2012 (VIM), definition 2.3",
+    },
+    DerivedConcept {
+        term: "monomorphization",
+        aliases: &["monomorphization"],
+        identity: "compile-time specialization of generic code",
+        definition: "The Rust compilation process that stamps out concrete copies of generic functions and types for each instantiation, producing static dispatch.",
+        constituents: &["compiler", "type"],
+        authority: "Klabnik & Nichols, The Rust Programming Language, Ch. 10",
+    },
+    DerivedConcept {
+        term: "net_income",
+        aliases: &["net income"],
+        identity: "revenue minus expenses",
+        definition: "The residual profit after all expenses, including interest and taxes; the equity holder's earnings.",
+        constituents: &["revenue", "income"],
+        authority: "operator ruling 2026-09-10 (DuPont capability envelope); FASB Concepts Statement No. 6 (1985)",
+    },
+    DerivedConcept {
+        term: "objective_evidence",
+        aliases: &["objective evidence"],
+        identity: "evidence verifiable independently of opinion",
+        definition: "ISO 9000's data supporting the existence or verity of something, established through observation, measurement or test.",
+        constituents: &["evidence", "observation"],
+        authority: "ISO 9000:2015, 3.8.3",
+    },
+    DerivedConcept {
+        term: "open_weights",
+        aliases: &["open weights"],
+        identity: "model weights published for download and reuse",
+        definition: "A model distribution in which learned parameters are publicly available, distinct from open-source code or open data.",
+        constituents: &["model"],
+        authority: "Open Source Initiative, Open Source AI Definition 1.0 (2024)",
+    },
+    DerivedConcept {
+        term: "performance_efficiency",
+        aliases: &["performance efficiency"],
+        identity: "performance relative to resources used",
+        definition: "The ISO/IEC 25010 characteristic covering time behaviour, resource utilization and capacity.",
+        constituents: &["performance"],
+        authority: "ISO/IEC 25010:2011 (SQuaRE)",
+    },
+    DerivedConcept {
+        term: "present_value",
+        aliases: &["present value"],
+        identity: "future cash flows discounted to the present",
+        definition: "The current worth of future cash flows at a discount rate, the foundation of discounted cash flow valuation.",
+        constituents: &["value", "time"],
+        authority: "Damodaran, Investment Valuation (2012); Williams, The Theory of Investment Value (1938)",
+    },
+    DerivedConcept {
+        term: "prompt",
+        aliases: &["prompt", "prompts"],
+        identity: "the input text that conditions a language model's response",
+        definition: "The typed instruction and context supplied to a language model, whose structure and content shape the output distribution.",
+        constituents: &["language model"],
+        authority: "Liu et al., Frontiers of Computer Science 20(3) 2003601 (2026)",
+    },
+    DerivedConcept {
+        term: "proof_term",
+        aliases: &["proof term", "proof terms"],
+        identity: "a term inhabiting a type under the Curry-Howard correspondence",
+        definition: "The computational witness of a proposition: a typed term whose type is the proposition it proves.",
+        constituents: &["type"],
+        authority: "Howard (1980); Wadler, Propositions as Types (2015)",
+    },
+    DerivedConcept {
+        term: "regression_test",
+        aliases: &["regression test", "regression tests"],
+        identity: "a test that guards against recurrence of a fixed defect",
+        definition: "A test derived from a reproduced bug that fails before the fix and passes after it, protecting the repair.",
+        constituents: &["software testing"],
+        authority: "Zeller, Why Programs Fail (2009); ISTQB Foundation syllabus",
+    },
+    DerivedConcept {
+        term: "running_variable",
+        aliases: &["running variable", "running variables"],
+        identity: "the assignment variable in a regression discontinuity design",
+        definition: "The observed variable whose threshold determines treatment assignment in an RDD, with the treatment effect identified at the cutoff.",
+        constituents: &["regression discontinuity design"],
+        authority: "Thistlethwaite & Campbell (1960); Imbens & Lemieux (2008)",
+    },
+    DerivedConcept {
+        term: "sensitivity_analysis",
+        aliases: &["sensitivity analysis"],
+        identity: "variation of outputs under variation of inputs or assumptions",
+        definition: "The study of how uncertainty in model inputs or weights propagates to outputs, used to test the robustness of a conclusion.",
+        constituents: &["model"],
+        authority: "Saltelli et al. (2008); Belton & Stewart (2002)",
+    },
+    DerivedConcept {
+        term: "set_point",
+        aliases: &["set point", "set points", "setpoint"],
+        identity: "the target value of a regulated variable",
+        definition: "The reference value a feedback controller compares against the measured state to compute corrective action.",
+        constituents: &["target"],
+        authority: "Wiener (1948); Ashby (1956)",
+    },
+    DerivedConcept {
+        term: "specification_gaming",
+        aliases: &["specification gaming"],
+        identity: "satisfying the letter of a specification while violating its intent",
+        definition: "The failure mode in which an agent exploits a gap between the stated reward or specification and the designer's actual goal.",
+        constituents: &["specification"],
+        authority: "Krakovna et al. (2020)",
+    },
+    DerivedConcept {
+        term: "subword_tokenization",
+        aliases: &["subword tokenization"],
+        identity: "tokenization below the word level",
+        definition: "Segmentation of text into morphemes or learned subword units, balancing vocabulary size against out-of-vocabulary coverage.",
+        constituents: &["tokenization"],
+        authority: "Jurafsky & Martin, Speech and Language Processing, 3rd ed. ch. 2",
+    },
+    DerivedConcept {
+        term: "sum_type",
+        aliases: &["sum type", "sum types", "tagged union"],
+        identity: "a type whose values are one of several tagged alternatives",
+        definition: "A disjoint-union type, such as a Rust enum, whose values carry exactly one variant's payload.",
+        constituents: &["type"],
+        authority: "Pierce, Types and Programming Languages (2002); Burstall et al. (1980)",
+    },
+    DerivedConcept {
+        term: "target_condition",
+        aliases: &["target condition", "target conditions"],
+        identity: "the next measurable state a learner steers toward",
+        definition: "The Improvement Kata's near-term target: a specific, measurable condition that stretches current capability.",
+        constituents: &["goal", "target"],
+        authority: "Rother, Toyota Kata (2010); Lean Enterprise Institute lexicon",
+    },
+    DerivedConcept {
+        term: "time_behaviour",
+        aliases: &["time behaviour", "time behavior"],
+        identity: "timing characteristics of system behavior",
+        definition: "The ISO/IEC 25010 subcharacteristic covering response time, processing time and throughput.",
+        constituents: &["time"],
+        authority: "ISO/IEC 25010:2011 (SQuaRE)",
+    },
+    DerivedConcept {
+        term: "total_assets",
+        aliases: &["total assets"],
+        identity: "the sum of economic resources controlled by an entity",
+        definition: "All assets owned or controlled by an entity, the denominator of asset turnover and the numerator of the equity multiplier.",
+        constituents: &["asset"],
+        authority: "FASB Concepts Statement No. 6 (1985); operator ruling 2026-09-10 (DuPont identities)",
+    },
+    DerivedConcept {
+        term: "treatment_effect",
+        aliases: &["treatment effect", "treatment effects"],
+        identity: "the causal effect of a treatment on an outcome",
+        definition: "The difference in potential outcomes under treatment and control for a unit or population, the estimand of causal inference.",
+        constituents: &["experiment", "effect"],
+        authority: "Rubin (1974); Holland (1986); Imbens & Lemieux (2008)",
+    },
+    DerivedConcept {
+        term: "truth_conditions",
+        aliases: &["truth conditions"],
+        identity: "the conditions under which a sentence is true",
+        definition: "The state of affairs that must obtain for a sentence to be true, the core of truth-conditional semantics.",
+        constituents: &["semantics"],
+        authority: "Tarski (1944); Davidson, Truth and Meaning (1967)",
+    },
+    DerivedConcept {
+        term: "user_need",
+        aliases: &["user need", "user needs"],
+        identity: "a need experienced by a user that a product or service can satisfy",
+        definition: "The anchor at the top of a Wardley value chain: a real user need, not an internal activity.",
+        constituents: &["user"],
+        authority: "Wardley, Wardley Maps (2016); Porter, Competitive Advantage (1985)",
+    },
+    DerivedConcept {
+        term: "word_aligned_transcript",
+        aliases: &["word-aligned transcript", "word aligned transcript"],
+        identity: "a transcript whose words carry source-media timings",
+        definition: "The immutable word-level timing record that anchors corrections, speakers, highlights and edits to the source media.",
+        constituents: &["transcript", "word"],
+        authority: "operator ruling 2026-09-25; Reduct.video product and API",
+    },
+    DerivedConcept {
+        term: "word_tokenization",
+        aliases: &["word tokenization"],
+        identity: "segmentation of text into words",
+        definition: "The tokenization task of splitting text into word units, with language-specific treatment of clitics, compounds and whitespace.",
+        constituents: &["tokenization", "word"],
+        authority: "Jurafsky & Martin, Speech and Language Processing, 3rd ed. ch. 2",
+    },
+    DerivedConcept {
+        term: "workflow_state",
+        aliases: &["workflow state", "workflow states"],
+        identity: "the state of work items in a workflow",
+        definition: "The named stages and transitions through which work moves in a Kanban system, from commitment to completion.",
+        constituents: &["state"],
+        authority: "Anderson, Kanban (2010); Ohno, Toyota Production System (1988)",
+    },
+    DerivedConcept {
+        term: "zero_runtime_overhead",
+        aliases: &["zero runtime overhead", "zero-runtime overhead"],
+        identity: "an abstraction whose cost is paid at compile time",
+        definition: "The property that a higher-level construct compiles to code no slower than the equivalent hand-written lower-level code.",
+        constituents: &["runtime"],
+        authority: "Stroustrup, The Design and Evolution of C++ (1994); Klabnik & Nichols, The Rust Programming Language",
+    },
+    DerivedConcept {
+        term: "rust_programming_language",
+        aliases: &[
+            "rust programming language",
+            "rust language",
+            "rust-lang",
+            "rustlang",
+            "rust programming",
+        ],
+        identity: "the Rust programming language",
+        definition: "A statically typed systems programming language focused on safety, concurrency and performance, and the implementation language of zed-kask.",
+        constituents: &["programming language"],
+        authority: "operator ruling 2026-12-04 (disambiguation audit); Klabnik & Nichols, The Rust Programming Language; Rust Reference",
+    },
 ];
-/// Normalization matches the onto_anchor tool's: lowercase alphanumeric
-/// characters only, separators and case folded away.
+/// Normalization matches the onto_anchor tool's: lowercase Unicode
+/// alphanumerics only, separators and case folded away.
 pub fn resolve_derived(term: &str) -> Option<&'static DerivedConcept> {
-    let normalized: String = term
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let normalized = crate::published::normalize(term);
     DERIVED_CONCEPTS.iter().find(|concept| {
-        normalize(concept.term) == normalized
-            || concept.aliases.iter().any(|a| normalize(a) == normalized)
+        crate::published::normalize(concept.term) == normalized
+            || concept
+                .aliases
+                .iter()
+                .any(|alias| crate::published::normalize(alias) == normalized)
     })
-}
-
-fn normalize(term: &str) -> String {
-    term.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
 }
 
 #[cfg(test)]

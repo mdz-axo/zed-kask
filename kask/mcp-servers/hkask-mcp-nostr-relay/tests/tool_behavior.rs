@@ -78,6 +78,12 @@ fn note(keys: &Keys, kind: Kind, text: &str) -> Event {
         .expect("event signs")
 }
 
+fn read_sync_state(store_path: &std::path::Path) -> sync::SyncState {
+    let path = sync::state_path(store_path);
+    let bytes = std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    serde_json::from_slice(&bytes).expect("sync state parses")
+}
+
 /// Publish one event over the websocket with the SDK's own client and
 /// return `(relays that accepted, failure messages)`.
 async fn publish(url: &str, event: &Event) -> (usize, Vec<String>) {
@@ -575,6 +581,7 @@ async fn sync_stores_only_what_the_admission_rule_accepts() {
         &fx.state.store,
         &fx.state.gate,
         &[source_url],
+        &fx.state.store_path,
     )
     .await
     .expect("sync runs");
@@ -594,6 +601,7 @@ async fn sync_stores_only_what_the_admission_rule_accepts() {
         &fx.state.store,
         &fx.state.gate,
         &[source_url],
+        &fx.state.store_path,
     )
     .await
     .expect("second sync runs");
@@ -646,6 +654,7 @@ async fn sync_does_not_wait_the_fetch_limit_on_a_relay_that_never_connected() {
         &fx.state.store,
         &fx.state.gate,
         &[live.clone(), dead.clone()],
+        &fx.state.store_path,
         timeouts,
     )
     .await
@@ -767,6 +776,7 @@ async fn sync_uses_per_author_incremental_since_cursor_on_subsequent_runs() {
         &fx.state.store,
         &fx.state.gate,
         std::slice::from_ref(&source_url),
+        &fx.state.store_path,
     )
     .await
     .expect("first sync succeeds");
@@ -789,6 +799,7 @@ async fn sync_uses_per_author_incremental_since_cursor_on_subsequent_runs() {
         &fx.state.store,
         &fx.state.gate,
         &[source_url],
+        &fx.state.store_path,
     )
     .await
     .expect("second sync succeeds");
@@ -800,6 +811,138 @@ async fn sync_uses_per_author_incremental_since_cursor_on_subsequent_runs() {
     );
     assert_eq!(second.stored, 1, "only newest_note is new");
     assert_eq!(second.not_stored, 1, "recent_note was already archived");
+}
+
+/// A first sync truncated at the per-author page limit must persist its
+/// oldest-fetched cursor and resume paging backward on later runs, instead of
+/// switching to `since=newest-300` and never fetching the older history.
+#[tokio::test]
+async fn sync_resumes_a_truncated_backfill_from_the_persisted_cursor() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let stamps = [
+        now.saturating_sub(7_200),
+        now.saturating_sub(3_600),
+        now.saturating_sub(1_800),
+        now.saturating_sub(600),
+        now.saturating_sub(10),
+    ];
+    for (index, ts) in stamps.iter().enumerate() {
+        let event = EventBuilder::new(Kind::TextNote, format!("note {index}"))
+            .custom_created_at(Timestamp::from(*ts))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 2,
+    };
+    let author_hex = author.public_key().to_hex();
+
+    // First sync: no persisted state, so the newest page of 2 is fetched and
+    // the author is left mid-backfill with the oldest fetched timestamp.
+    let first = sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        std::slice::from_ref(&source_url),
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("first sync succeeds");
+    assert_eq!(first.backfill_authors, 1, "{first:?}");
+    assert_eq!(first.incremental_authors, 0, "{first:?}");
+    assert_eq!(first.fetched, 2, "{first:?}");
+    assert_eq!(first.stored, 2, "{first:?}");
+    assert!(first.truncated, "{first:?}");
+
+    let state = read_sync_state(&fx.state.store_path);
+    let entry = state.authors.get(&author_hex).expect("author state saved");
+    assert!(
+        !entry.complete,
+        "backfill must remain incomplete: {entry:?}"
+    );
+    assert_eq!(entry.oldest_fetched, Some(stamps[3]), "{entry:?}");
+
+    // Subsequent syncs page backward with `until` until a short page proves
+    // the relay has no older history.
+    let mut runs = 1;
+    loop {
+        let report = sync::run_with_options(
+            &fx.state.relay,
+            &fx.state.store,
+            &fx.state.gate,
+            std::slice::from_ref(&source_url),
+            &fx.state.store_path,
+            options,
+        )
+        .await
+        .expect("paged sync succeeds");
+        runs += 1;
+        assert_eq!(report.backfill_authors, 1, "{report:?}");
+        assert_eq!(report.incremental_authors, 0, "{report:?}");
+        let state = read_sync_state(&fx.state.store_path);
+        let entry = state.authors.get(&author_hex).expect("author state saved");
+        if entry.complete {
+            break;
+        }
+        assert!(runs < 8, "backfill did not complete: {report:?}");
+    }
+    assert_eq!(runs, 5, "one page per two events, oldest page short");
+
+    let state = read_sync_state(&fx.state.store_path);
+    let entry = state.authors.get(&author_hex).expect("author state saved");
+    assert!(entry.complete, "{entry:?}");
+    assert_eq!(entry.oldest_fetched, Some(stamps[0]), "{entry:?}");
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(listing["returned"], 5, "{listing}");
+
+    // Once complete, a newer event is picked up by the incremental
+    // `since=newest-300` cursor, not by another backfill.
+    let newest_note = EventBuilder::new(Kind::TextNote, "just now")
+        .custom_created_at(Timestamp::from(now))
+        .finalize(&author)
+        .expect("signs");
+    source.add_event(newest_note.clone()).await.expect("stores");
+
+    let incremental = sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[source_url],
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("incremental sync succeeds");
+    assert_eq!(incremental.backfill_authors, 0, "{incremental:?}");
+    assert_eq!(incremental.incremental_authors, 1, "{incremental:?}");
+    assert_eq!(
+        incremental.fetched, 2,
+        "only the two events within the overlap window: {incremental:?}"
+    );
+    assert_eq!(incremental.stored, 1, "{incremental:?}");
+    assert_eq!(incremental.not_stored, 1, "{incremental:?}");
+    source.shutdown();
 }
 
 // ── nostr_relay_log ─────────────────────────────────────────────────

@@ -404,6 +404,13 @@ impl MediaServer {
     ) -> Result<serde_json::Value, McpToolError> {
         const IMG_EXTS: &[&str] = crate::IMAGE_EXTENSIONS;
 
+        // Read-root enforcement for every caller (the `face_scan_folder` tool
+        // and `gallery_refresh`). Canonicalizing alone admitted any folder;
+        // portraits and sidecars must come from the same roots as every other
+        // media read (project/data/artifacts or configured gallery roots).
+        let folder = crate::admit_local_media_read(&folder.to_string_lossy())?;
+        let folder = folder.as_path();
+
         let mut scanned = 0u32;
         let mut registered = 0u32;
         let mut skipped = 0u32;
@@ -579,6 +586,42 @@ mod tests {
                 })
             })
         }
+    }
+
+    #[tokio::test]
+    async fn face_scan_refuses_folders_outside_media_read_roots() {
+        let port = Arc::new(CountingMatchPort::new(vec![]));
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(GalleryStore::from_driver(driver).expect("store"));
+        let server = MediaServer::new(
+            hkask_types::WebID::new(),
+            port,
+            Arc::new(Mutex::new(None)),
+            store,
+            crate::templates::create_env().expect("templates"),
+            crate::video::FfmpegRunner::detect(),
+            crate::video::YtDlpRunner::detect(),
+            crate::jobs::new_job_store(),
+            None,
+            Default::default(),
+        );
+
+        let outside = tempfile::tempdir().expect("outside tempdir");
+        let error = server
+            .run_face_scan_folder(outside.path(), true)
+            .await
+            .expect_err("a folder outside the media read roots must be refused");
+        assert!(
+            error.to_string().contains("outside allowed roots"),
+            "unexpected error: {error}"
+        );
+
+        let inside = crate::test_support::contained_tempdir().expect("contained tempdir");
+        let result = server
+            .run_face_scan_folder(inside.path(), true)
+            .await
+            .expect("a contained folder scans");
+        assert_eq!(result["scanned"], 0);
     }
 
     #[tokio::test]

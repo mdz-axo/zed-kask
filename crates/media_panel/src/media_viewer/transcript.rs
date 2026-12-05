@@ -6,11 +6,16 @@ use super::*;
 impl MediaViewer {
     /// Reset all transient transcript, visual-events, and redaction workspace
     /// state — shared by `open_transcript` and `close_transcript_workspace`.
-    fn reset_transcript_workspace_state(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reset_transcript_workspace_state(&mut self, cx: &mut Context<Self>) {
         self.transcript = None;
         self.transcript_request.invalidate();
         self.export_result = None;
         self.export_request.invalidate();
+        // An annotation edit in flight belongs to the transcript that was
+        // open when it started. Invalidate it so a late result cannot reload
+        // the closed/old transcript over the current workspace (F017).
+        self.edit_request.invalidate();
+        self.edit_progress = None;
         self.current_word = None;
         self.selection_mode = false;
         self.selection_anchor = None;
@@ -877,6 +882,16 @@ impl MediaViewer {
         end_word: usize,
         cx: &mut Context<Self>,
     ) {
+        // Every entry point (selection popover, context menu, label editor)
+        // sends source-word indices, so every entry point must refuse a
+        // re-anchored working view (F018). The context menu used to call
+        // this directly and bypass the popover's guard.
+        if self.selection_tray_is_correct_only() {
+            self.status =
+                Some("Cut needs an index-identical view — Suggest correction instead.".into());
+            cx.notify();
+            return;
+        }
         if self.edit_request.state == ResourceState::Loading {
             self.status =
                 Some("Another media edit is already in progress; wait for it to finish.".into());
@@ -1760,12 +1775,6 @@ impl MediaViewer {
         let Some((start_word, end_word)) = self.selection_popover.take() else {
             return;
         };
-        if self.selection_tray_is_correct_only() {
-            self.status =
-                Some("Cut needs an index-identical view — Suggest correction instead.".into());
-            cx.notify();
-            return;
-        }
         self.strike_selected_range(start_word, end_word, cx);
     }
 

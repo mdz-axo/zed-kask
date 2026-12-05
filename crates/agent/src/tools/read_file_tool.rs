@@ -194,12 +194,38 @@ fn read_spillover_slice(
     let privacy = crate::kask_thread_state::provenance_to_spillover_privacy(
         event_stream.calling_provenance(),
     );
-    let slice = event_stream
-        .spillover_vault()
-        .read_slice(&input.path, input.start_line, input.end_line, privacy)
-        .map_err(tool_content_err)?;
+    let byte_mode = input.start_byte.is_some() || input.end_byte.is_some();
+    let vault = event_stream.spillover_vault();
+    let slice = if byte_mode {
+        let start = usize::try_from(input.start_byte.unwrap_or(0)).unwrap_or(usize::MAX);
+        let end = input
+            .end_byte
+            .map(|value| usize::try_from(value).unwrap_or(usize::MAX));
+        vault
+            .read_slice_bytes(&input.path, start, end, privacy)
+            .map_err(tool_content_err)?
+    } else {
+        vault
+            .read_slice(&input.path, input.start_line, input.end_line, privacy)
+            .map_err(tool_content_err)?
+    };
 
-    let mut result_text = if slice.text.is_empty() {
+    let mut result_text = if byte_mode {
+        if slice.text.is_empty() {
+            format!(
+                "[Requested start_byte={} is past the end of the stored slice ({} bytes) for `{}` (tool `{}`).]",
+                input.start_byte.unwrap_or(0),
+                slice.raw_bytes,
+                slice.uri,
+                slice.tool_name
+            )
+        } else {
+            // Byte chunks may begin and end mid-line, so line numbering and
+            // the 2000-char display cap do not apply: this is the recovery
+            // path for a line longer than MAX_SLICE_BYTES.
+            slice.text.clone()
+        }
+    } else if slice.text.is_empty() {
         format!(
             "[Requested start_line={} exceeds total_lines={} for `{}` (tool `{}`).]",
             slice.start_line, slice.total_lines, slice.uri, slice.tool_name
@@ -208,25 +234,59 @@ fn read_spillover_slice(
         format_with_line_numbers(&slice.text, slice.start_line)
     };
 
-    if slice.has_more_lines {
-        let next_start = slice.end_line.saturating_add(1);
-        let next_end = next_start
-            .saturating_add(hkask_condenser::spillover::DEFAULT_SLICE_LINES - 1)
-            .min(slice.total_lines as u32);
-        if !result_text.ends_with('\n') {
-            result_text.push('\n');
+    if byte_mode {
+        if slice.has_more_bytes {
+            let next_start = slice.end_byte;
+            let next_end = next_start.saturating_add(hkask_condenser::spillover::MAX_SLICE_BYTES);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Showing bytes {}-{} of the stored slice from `{}` (line {}, tool `{}`). Call `read_file` with `start_byte: {}` and `end_byte: {}` to inspect further.]",
+                slice.start_byte,
+                slice.end_byte,
+                slice.uri,
+                slice.start_line,
+                slice.tool_name,
+                next_start,
+                next_end,
+            ));
         }
-        result_text.push_str(&format!(
-            "[Showing lines {}-{} of {} from `{}` ({} raw bytes, tool `{}`). Call `read_file` with `start_line: {}` and `end_line: {}` to inspect further.]",
-            slice.start_line,
-            slice.end_line,
-            slice.total_lines,
-            slice.uri,
-            slice.raw_bytes,
-            slice.tool_name,
-            next_start,
-            next_end,
-        ));
+    } else {
+        if slice.has_more_bytes {
+            let next_start = slice.end_byte;
+            let next_end = next_start.saturating_add(hkask_condenser::spillover::MAX_SLICE_BYTES);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Line {} exceeds the {}-byte slice cap. Call `read_file` with `start_byte: {}` and `end_byte: {}` to read the full line in byte chunks.]",
+                slice.start_line,
+                hkask_condenser::spillover::MAX_SLICE_BYTES,
+                next_start,
+                next_end,
+            ));
+        }
+        if slice.has_more_lines {
+            let next_start = slice.end_line.saturating_add(1);
+            let next_end = next_start
+                .saturating_add(hkask_condenser::spillover::DEFAULT_SLICE_LINES - 1)
+                .min(slice.total_lines as u32);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Showing lines {}-{} of {} from `{}` ({} raw bytes, tool `{}`). Call `read_file` with `start_line: {}` and `end_line: {}` to inspect further.]",
+                slice.start_line,
+                slice.end_line,
+                slice.total_lines,
+                slice.uri,
+                slice.raw_bytes,
+                slice.tool_name,
+                next_start,
+                next_end,
+            ));
+        }
     }
 
     let markdown = MarkdownCodeBlock {
@@ -245,7 +305,9 @@ use super::tool_permissions::{
 };
 use crate::{AgentTool, GlobalSkillFiles, ToolCallEventStream, ToolInput, outline};
 // zed-kask: D28 — shared maybe-string line-number deserialization.
-use hkask_types::maybe_string::deserialize_optional_u32_from_maybe_string;
+use hkask_types::maybe_string::{
+    deserialize_optional_u32_from_maybe_string, deserialize_optional_u64_from_maybe_string,
+};
 
 /// Reads the content of the given file in the project.
 ///
@@ -254,7 +316,8 @@ use hkask_types::maybe_string::deserialize_optional_u32_from_maybe_string;
 ///   This outline IS a successful response - use the line numbers to read specific sections with start_line/end_line.
 ///   Do NOT retry reading the same file without line numbers if you receive an outline.
 /// - Lines longer than 2000 characters are truncated with `... (line truncated to 2000 chars)`.
-///   Use `grep` or `terminal` to inspect the full content of very long lines.
+///   For `kask://spillover/...` handles, a line that also exceeds the byte-slice cap
+///   can be read in full with `start_byte`/`end_byte` (0-based, end-exclusive).
 /// - This tool supports reading image files. Supported formats: PNG, JPEG, WebP, GIF, BMP, TIFF.
 ///   Image files are returned as visual content that you can analyze directly.
 /// - A skill's `SKILL.md` cannot be read: it is a discovery-only catalog entry, and this tool
@@ -293,6 +356,20 @@ pub struct ReadFileToolInput {
         deserialize_with = "deserialize_optional_u32_from_maybe_string"
     )]
     pub end_line: Option<u32>,
+    /// Optional 0-based byte offset to start reading a `kask://spillover/...`
+    /// slice. Use this to continue a line that exceeded the byte-slice cap;
+    /// pair with `end_byte` (exclusive) or omit it to read to the cap.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u64_from_maybe_string"
+    )]
+    pub start_byte: Option<u64>,
+    /// Optional 0-based exclusive byte offset for a spillover slice.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u64_from_maybe_string"
+    )]
+    pub end_byte: Option<u64>,
 }
 
 pub struct ReadFileTool {
@@ -390,6 +467,11 @@ impl AgentTool for ReadFileTool {
             }
             if hkask_condenser::spillover::is_spillover_uri(&input.path) {
                 return read_spillover_slice(&input, &event_stream);
+            }
+            if input.start_byte.is_some() || input.end_byte.is_some() {
+                return Err(tool_content_err(
+                    "start_byte/end_byte are only supported for `kask://spillover/...` handles; use start_line/end_line for files",
+                ));
             }
             let fs = project.read_with(cx, |project, _cx| project.fs().clone());
 
@@ -730,6 +812,8 @@ mod test {
                     path: "root/some_dir".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -757,6 +841,8 @@ mod test {
                     path: "root/nonexistent_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -788,6 +874,8 @@ mod test {
                     path: "root/small_file.txt".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -825,6 +913,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -854,6 +944,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -913,6 +1005,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone()
                     .run(ToolInput::resolved(input), event_stream, cx)
@@ -984,6 +1078,8 @@ mod test {
                 path: "root/small_file.rs".into(),
                 start_line: None,
                 end_line: None,
+                start_byte: None,
+                end_byte: None,
             };
             tool.clone()
                 .run(ToolInput::resolved(input), event_stream, cx)
@@ -1044,6 +1140,8 @@ mod test {
                     path: "foo/test.txt".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1077,6 +1175,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(2),
                     end_line: Some(4),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1181,6 +1281,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(0),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1198,6 +1300,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(1),
                     end_line: Some(0),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1215,6 +1319,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(3),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1311,6 +1417,8 @@ mod test {
                     path: "/outside_project/sensitive_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1331,6 +1439,8 @@ mod test {
                     path: "project_root/allowed_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1351,6 +1461,8 @@ mod test {
                     path: "project_root/.secretdir/config".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1370,6 +1482,8 @@ mod test {
                     path: "project_root/.mymetadata".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1390,6 +1504,8 @@ mod test {
                     path: "project_root/.mysecrets".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1409,6 +1525,8 @@ mod test {
                     path: "project_root/subdir/special.privatekey".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1428,6 +1546,8 @@ mod test {
                     path: "project_root/subdir/data.mysensitive".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1448,6 +1568,8 @@ mod test {
                     path: "project_root/subdir/normal_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1466,6 +1588,8 @@ mod test {
                     path: "project_root/../outside_project/sensitive_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1506,6 +1630,8 @@ mod test {
                     path: "root/secret.png".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1616,6 +1742,8 @@ mod test {
                     path: "worktree1/src/main.rs".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1638,6 +1766,8 @@ mod test {
                     path: "worktree1/src/secret.rs".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1660,6 +1790,8 @@ mod test {
                     path: "worktree1/tests/fixture.sql".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1682,6 +1814,8 @@ mod test {
                     path: "worktree2/lib/public.js".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1704,6 +1838,8 @@ mod test {
                     path: "worktree2/lib/private.js".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1726,6 +1862,8 @@ mod test {
                     path: "worktree2/docs/internal.md".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1749,6 +1887,8 @@ mod test {
                     path: "worktree1/src/config.toml".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1782,6 +1922,8 @@ mod test {
                         path: "root/track.mp3".to_string(),
                         start_line: None,
                         end_line: None,
+                        start_byte: None,
+                        end_byte: None,
                     }),
                     ToolCallEventStream::test().0,
                     cx,
@@ -1834,6 +1976,8 @@ mod test {
                     path: "project/secret_link.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1900,6 +2044,8 @@ mod test {
                     path: "project/secret_link.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1964,6 +2110,8 @@ mod test {
                         path: "project/secret_link.txt".to_string(),
                         start_line: None,
                         end_line: None,
+                        start_byte: None,
+                        end_byte: None,
                     }),
                     event_stream,
                     cx,
@@ -2026,6 +2174,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2074,6 +2224,8 @@ mod test {
                     path: catalog_path.to_string_lossy().into_owned(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2117,6 +2269,8 @@ mod test {
                         path: mcp_output.to_string_lossy().into_owned(),
                         start_line: None,
                         end_line: None,
+                        start_byte: None,
+                        end_byte: None,
                     }),
                     ToolCallEventStream::test().0,
                     cx,
@@ -2162,6 +2316,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(2),
                     end_line: Some(3),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2209,6 +2365,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(0),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2254,6 +2412,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(1),
                     end_line: Some(0),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2299,6 +2459,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(3),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2344,6 +2506,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(1),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2382,6 +2546,8 @@ mod test {
                     path: path!("/etc/secret").to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2478,6 +2644,8 @@ mod test {
                     path: "root/long.txt".to_string(),
                     start_line: Some(1),
                     end_line: Some(3),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -2492,5 +2660,68 @@ mod test {
         assert!(text.contains(LINE_TRUNCATION_MARKER));
         assert!(text.contains("     3\tline 3\n"));
         assert!(!text.contains(&"x".repeat(2500)));
+    }
+
+    #[test]
+    fn spillover_byte_cursor_reads_a_line_past_the_slice_cap() {
+        use hkask_condenser::spillover::{MAX_SLICE_BYTES, SpilloverPrivacy, SpilloverVault};
+
+        let vault = SpilloverVault::new();
+        let long_line = "x".repeat(MAX_SLICE_BYTES + 1000);
+        let receipt = vault.put("test", &long_line, SpilloverPrivacy::Private);
+        let actor = hkask_types::WebID::for_agent_name("byte-cursor-test");
+        let (stream, _rx) = ToolCallEventStream::test_for_actor_with_provenance(
+            actor,
+            hkask_types::InferenceProvenance::PrivateInference,
+        );
+        let stream = stream.with_spillover_vault(vault);
+
+        // The line-based read advertises the byte continuation.
+        let line_input = ReadFileToolInput {
+            path: receipt.uri.clone(),
+            start_line: Some(1),
+            end_line: Some(1),
+            start_byte: None,
+            end_byte: None,
+        };
+        let line_result = read_spillover_slice(&line_input, &stream).expect("line slice");
+        let line_text = match line_result {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(
+            line_text.contains("exceeds the") && line_text.contains("start_byte:"),
+            "line-mode read must advertise the byte cursor: {line_text}"
+        );
+
+        let first_input = ReadFileToolInput {
+            path: receipt.uri.clone(),
+            start_line: None,
+            end_line: None,
+            start_byte: Some(0),
+            end_byte: None,
+        };
+        let first = read_spillover_slice(&first_input, &stream).expect("first byte chunk");
+        let first_text = match first {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(first_text.contains(&"x".repeat(1000)));
+        assert!(first_text.contains("start_byte:"));
+
+        let second_input = ReadFileToolInput {
+            path: receipt.uri,
+            start_line: None,
+            end_line: None,
+            start_byte: Some(MAX_SLICE_BYTES as u64),
+            end_byte: None,
+        };
+        let second = read_spillover_slice(&second_input, &stream).expect("second byte chunk");
+        let second_text = match second {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(second_text.starts_with("xxx"));
+        assert!(!second_text.contains("start_byte:"));
     }
 }

@@ -1991,6 +1991,80 @@ async fn video_clip_publishes_durable_asset_and_lineage_across_store_reopen()
     Ok(())
 }
 
+/// dcterms:identifier: `MediaServer::video_info`, `MediaServer::video_clip`
+/// expect: An admitted public media URL is downloaded through the guarded
+/// snapshot and read from the private local path, so the local-only ffmpeg
+/// protocol whitelist does not reject it.
+/// pre: a loopback HTTP fixture (admitted by the test-only loopback rule)
+/// serving a real MP4.
+/// post: video_info reports the served codec; video_clip succeeds and
+/// records the served bytes' SHA-256 as its source hash.
+#[tokio::test]
+async fn remote_video_url_is_snapshotted_for_probe_and_clip()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sha2::Digest;
+    use std::io::{Read, Write};
+
+    let env = video_server_env().await?;
+    // The loopback fixture is admitted through the same test gate the
+    // other remote-video tests use; production DNS validation is unchanged.
+    let gate = crate::tools::processing::LocalVideoValidationGate {
+        entered: Arc::new(tokio::sync::Notify::new()),
+        resume: Arc::new(tokio::sync::Notify::new()),
+        bypass_dns: true,
+    };
+    let _gate = crate::tools::processing::install_local_video_validation_gate(gate.clone())?;
+    let bytes = std::fs::read(&env.source)?;
+    let expected_sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let served = bytes.clone();
+    let peer = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("accept media request");
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                served.len()
+            );
+            stream.write_all(header.as_bytes()).expect("write header");
+            stream.write_all(&served).expect("write body");
+        }
+    });
+    let url = format!("http://{addr}/source.mp4");
+
+    let info_call = env.server.video_info(Parameters(VideoInfoRequest {
+        video_url: url.clone(),
+    }));
+    let (info, ()) = tokio::join!(info_call, async {
+        gate.entered.notified().await;
+        gate.resume.notify_one();
+    });
+    let info = hkask_mcp_test_support::parse_envelope(&info?);
+    assert_eq!(info["codec"], "mpeg4", "{info}");
+
+    let clip_call = env.server.video_clip(Parameters(VideoClipRequest {
+        video_url: url,
+        start_sec: 0.0,
+        end_sec: 1.0,
+    }));
+    let (clipped, ()) = tokio::join!(clip_call, async {
+        gate.entered.notified().await;
+        gate.resume.notify_one();
+    });
+    let clipped = hkask_mcp_test_support::parse_envelope(&clipped?);
+    let output = std::path::PathBuf::from(clipped["output"].as_str().ok_or("missing clip output")?);
+    assert!(output.is_file(), "the remote clip was published");
+    assert_eq!(
+        clipped["source_sha256"],
+        serde_json::json!(expected_sha),
+        "the clip identifies the served bytes"
+    );
+    peer.join().expect("media fixture thread");
+    Ok(())
+}
+
 /// dcterms:identifier: `MediaServer::video_clip` (audio inputs)
 /// expect: Trimming an audio input decodes to wav and publishes an
 /// AUDIO-kind asset with an audio display hint — the one Media-tab
@@ -2538,12 +2612,33 @@ async fn local_video_output_files_under_the_generated_gallery()
             bypass_dns: true,
         },
     )?;
+    // The remote input is captured through the guarded downloader now, so
+    // serve a real media file the snapshot's probe can read.
+    let fixture_dir = tempfile::tempdir()?;
+    let fixture = fixture_dir.path().join("source.wav");
+    create_real_audio(&fixture).await?;
+    let served = std::fs::read(&fixture)?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let peer = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().expect("accept media request");
+        let mut request = [0_u8; 1024];
+        let _ = stream.read(&mut request);
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            served.len()
+        );
+        stream.write_all(header.as_bytes()).expect("write header");
+        stream.write_all(&served).expect("write body");
+    });
+    let url = format!("http://{addr}/source.mp4");
     let operation = {
         let server = arms.server.clone();
         tokio::spawn(async move {
             server
                 .video_clip(Parameters(VideoClipRequest {
-                    video_url: "https://example.com/source.mp4".to_string(),
+                    video_url: url,
                     start_sec: 0.0,
                     end_sec: 1.0,
                 }))
@@ -2566,6 +2661,7 @@ async fn local_video_output_files_under_the_generated_gallery()
     );
     assert_eq!(arms.store.count_assets(&arms.gallery_a.id)?, 0);
     assert_eq!(arms.store.count_assets(&arms.gallery_b.id)?, 0);
+    peer.join().expect("media fixture thread");
     Ok(())
 }
 

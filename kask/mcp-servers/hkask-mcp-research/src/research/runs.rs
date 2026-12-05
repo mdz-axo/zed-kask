@@ -56,11 +56,14 @@ pub(crate) struct RunSourceRecord {
     pub excerpt: Option<String>,
 }
 
-/// Append server-observed sources (`recorded_by='server'`). First
-/// observation wins — `INSERT OR IGNORE` — so a re-serve in the same run
-/// never clobbers the audit copy or an agent annotation (Commit 3's upsert
-/// owns those fields). Returns the number of rows actually inserted.
-/// A nonexistent `run_id` fails the foreign key and surfaces to the caller.
+/// Append server-observed sources (`recorded_by='server'`). An existing
+/// server row wins outright — first observation wins — so a re-serve in
+/// the same run never clobbers the audit copy. An agent-declared row is
+/// upgraded: the server-observed fields and `recorded_by` replace the
+/// agent's empty placeholders while its verification annotations and
+/// original `recorded_at` are preserved (F089). Returns the number of rows
+/// inserted or upgraded. A nonexistent `run_id` fails the foreign key and
+/// surfaces to the caller.
 ///
 /// One transaction: the records of one tool call are recorded together or
 /// not at all. They were separate statements, so a failure partway left
@@ -83,11 +86,27 @@ pub(crate) fn append_run_sources(
                 text.to_string()
             }
         });
+        // F089: `INSERT OR IGNORE` discarded the server observation when
+        // an agent annotation had already created the (run_id, url) row,
+        // leaving recorded_by='agent' and blocking completed/partial
+        // finishes. Upgrade agent-only rows with the server-observed
+        // fields; the WHERE clause keeps first-observation-wins for rows
+        // the server already recorded. Verification fields, corpus_ref and
+        // recorded_at are deliberately absent from the SET list — the
+        // agent's annotations and the row's original timestamp survive.
         inserted += transaction.execute(
-            "INSERT OR IGNORE INTO run_sources \
+            "INSERT INTO run_sources \
              (run_id, url, provider, title, published, source, excerpt, \
               corpus_ref, recorded_by, verification_state, verification_basis, recorded_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, 'server', NULL, NULL, ?8)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, 'server', NULL, NULL, ?8) \
+             ON CONFLICT(run_id, url) DO UPDATE SET \
+               provider = excluded.provider, \
+               title = excluded.title, \
+               published = excluded.published, \
+               source = excluded.source, \
+               excerpt = excluded.excerpt, \
+               recorded_by = 'server' \
+             WHERE run_sources.recorded_by = 'agent'",
             rusqlite::params![
                 run_id,
                 record.url,
@@ -894,5 +913,123 @@ mod ledger_atomicity_tests {
         let inserted = append_run_sources(&connection, &run.run_id, &records).expect("appends");
         assert_eq!(inserted, 3);
         assert_eq!(count(&connection), 3);
+    }
+
+    /// F089: an agent annotation may precede the server observation. The
+    /// server append must upgrade the agent-only row (recorded_by='server',
+    /// observed fields) while preserving the verification annotation, so
+    /// `verified` and a completed finish become possible. Existing server
+    /// rows keep first-observation-wins.
+    #[test]
+    fn server_observation_upgrades_an_agent_declared_row() {
+        let manager = hkask_storage::SqliteConnectionManager::memory();
+        let pool = r2d2::Pool::builder()
+            .max_size(1)
+            .build(manager)
+            .expect("r2d2 pool build");
+        let connection = pool.get().expect("r2d2 pool get");
+        connection
+            .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
+            .expect("research schema init");
+        let run = begin_research_run(&connection, "agent first").expect("begin run");
+        let url = "https://a.example/1";
+
+        annotate_run_source(
+            &connection,
+            &run.run_id,
+            url,
+            "inferred",
+            Some("agent saw it"),
+        )
+        .expect("agent annotation");
+
+        let records = vec![RunSourceRecord {
+            url: url.to_string(),
+            provider: Some("stub".to_string()),
+            title: Some("server title".to_string()),
+            published: Some("2026-01-01".to_string()),
+            source: Some("example".to_string()),
+            excerpt: Some("server excerpt".to_string()),
+        }];
+        let written = append_run_sources(&connection, &run.run_id, &records).expect("append");
+        assert_eq!(written, 1, "the agent row is upgraded");
+
+        let (recorded_by, title, excerpt, state, basis): (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = connection
+            .query_row(
+                "SELECT recorded_by, title, excerpt, verification_state, verification_basis \
+                 FROM run_sources WHERE run_id = ?1 AND url = ?2",
+                rusqlite::params![run.run_id, url],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .expect("row");
+        assert_eq!(recorded_by, "server");
+        assert_eq!(title.as_deref(), Some("server title"));
+        assert_eq!(excerpt.as_deref(), Some("server excerpt"));
+        assert_eq!(state.as_deref(), Some("inferred"), "annotation preserved");
+        assert_eq!(basis.as_deref(), Some("agent saw it"), "basis preserved");
+
+        // `verified` is now accepted and the run can finish completed.
+        annotate_run_source(
+            &connection,
+            &run.run_id,
+            url,
+            "verified",
+            Some("cross-checked"),
+        )
+        .expect("verified annotation");
+        let finished = finish_research_run(&connection, &run.run_id, "completed", None)
+            .expect("finish")
+            .expect("run exists");
+        assert_eq!(finished["status"], "completed");
+
+        // First observation wins for an existing server row.
+        let run2 = begin_research_run(&connection, "server first").expect("begin run");
+        let first = vec![RunSourceRecord {
+            url: "https://b.example/1".to_string(),
+            provider: Some("stub".to_string()),
+            title: Some("first title".to_string()),
+            published: None,
+            source: None,
+            excerpt: None,
+        }];
+        assert_eq!(
+            append_run_sources(&connection, &run2.run_id, &first).expect("first append"),
+            1
+        );
+        let second = vec![RunSourceRecord {
+            url: "https://b.example/1".to_string(),
+            provider: Some("other".to_string()),
+            title: Some("second title".to_string()),
+            published: None,
+            source: None,
+            excerpt: None,
+        }];
+        assert_eq!(
+            append_run_sources(&connection, &run2.run_id, &second).expect("second append"),
+            0,
+            "an existing server row is not rewritten"
+        );
+        let title: Option<String> = connection
+            .query_row(
+                "SELECT title FROM run_sources WHERE run_id = ?1 AND url = ?2",
+                rusqlite::params![run2.run_id, "https://b.example/1"],
+                |row| row.get(0),
+            )
+            .expect("title");
+        assert_eq!(title.as_deref(), Some("first title"));
     }
 }

@@ -184,8 +184,22 @@ pub struct GalleryRefreshRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GalleryNameFaceRequest {
-    /// The face group number (from analyze results).
+    /// The image-local face index (from analyze results) within the named
+    /// image. Face indices are per-image, not gallery-wide person groups.
     pub face_group: usize,
+    /// Stable gallery image index whose face is being named. Required unless
+    /// `face_tag_id` is supplied.
+    pub image_index: Option<usize>,
+    /// Stable gallery image id whose face is being named. Alternative to
+    /// `image_index`.
+    pub image_id: Option<String>,
+    /// Stable face tag id; names exactly that tag. Alternative to image
+    /// identity plus `face_group`.
+    pub face_tag_id: Option<String>,
+    /// Overwrite a face tag that already carries a name. Default false:
+    /// already-named faces are skipped.
+    #[serde(default)]
+    pub rename: bool,
     /// Human-readable name for this person.
     /// If face_id is provided, this is ignored — the name is pulled from the registry.
     pub name: Option<String>,

@@ -82,6 +82,9 @@ pub struct SpilloverReceipt {
     pub blake3_hex: String,
     /// Byte length of the unmodified raw output.
     pub raw_bytes: usize,
+    /// Byte length of the stored sliceable view. When `truncated_entry` is
+    /// true this is the retained prefix; the tail beyond it is unrecoverable.
+    pub stored_bytes: usize,
     /// Total 1-based lines available in the sliceable view.
     pub total_lines: usize,
     /// Whether single-line/long-line JSON was pretty-projected into multi-line JSON.
@@ -111,6 +114,15 @@ pub struct SpilloverSlice {
     pub text: String,
     /// Whether additional lines exist after `end_line`.
     pub has_more_lines: bool,
+    /// 0-based byte offset of `text` within the stored sliceable view.
+    pub start_byte: usize,
+    /// 0-based exclusive byte offset of `text` within the stored sliceable view.
+    pub end_byte: usize,
+    /// Whether additional bytes exist after `end_byte` in the stored
+    /// sliceable view. This is the continuation signal for a line longer
+    /// than `MAX_SLICE_BYTES`; pass `end_byte` to
+    /// [`SpilloverStore::read_slice_bytes`] to fetch the next chunk.
+    pub has_more_bytes: bool,
 }
 
 /// Typed errors returned by spillover URI parsing and slice retrieval.
@@ -231,6 +243,7 @@ impl SpilloverStore {
                 uri,
                 blake3_hex: blake3_hex.clone(),
                 raw_bytes: existing.raw_bytes,
+                stored_bytes: existing.sliceable_text.len(),
                 total_lines: existing.line_offsets.len().max(1),
                 pretty_projected_json: existing.pretty_projected_json,
                 truncated_entry: existing.truncated_entry,
@@ -270,6 +283,7 @@ impl SpilloverStore {
             uri,
             blake3_hex,
             raw_bytes: raw_text.len(),
+            stored_bytes: entry_bytes,
             total_lines,
             pretty_projected_json,
             truncated_entry,
@@ -317,6 +331,7 @@ impl SpilloverStore {
             uri: format!("{SPILLOVER_URI_PREFIX}{hash}"),
             blake3_hex: entry.blake3_hex.clone(),
             raw_bytes: entry.raw_bytes,
+            stored_bytes: entry.sliceable_text.len(),
             total_lines: entry.line_offsets.len().max(1),
             pretty_projected_json: entry.pretty_projected_json,
             truncated_entry: entry.truncated_entry,
@@ -335,7 +350,19 @@ impl SpilloverStore {
         let hash = parse_spillover_hash(uri)?;
         let canonical_uri = format!("{SPILLOVER_URI_PREFIX}{hash}");
 
-        let (tool_name, blake3_hex, raw_bytes, total_lines, start, actual_end, text, has_more) = {
+        let (
+            tool_name,
+            blake3_hex,
+            raw_bytes,
+            total_lines,
+            start,
+            actual_end,
+            text,
+            has_more,
+            start_byte,
+            end_byte,
+            has_more_bytes,
+        ) = {
             let Some(entry) = self.entries.get(&hash) else {
                 return Err(SpilloverError::NotFound {
                     uri: uri.trim().to_string(),
@@ -356,6 +383,9 @@ impl SpilloverStore {
                     start,
                     0u32,
                     String::new(),
+                    false,
+                    0,
+                    0,
                     false,
                 )
             } else {
@@ -398,6 +428,7 @@ impl SpilloverStore {
 
                 let actual_end = (chosen_end_idx + 1) as u32;
                 let has_more = (actual_end as usize) < total_lines || bounded_end < raw_slice_end;
+                let has_more_bytes = bounded_end < entry.sliceable_text.len();
                 (
                     entry.tool_name.clone(),
                     entry.blake3_hex.clone(),
@@ -407,6 +438,9 @@ impl SpilloverStore {
                     actual_end,
                     entry.sliceable_text[byte_start..bounded_end].to_string(),
                     has_more,
+                    byte_start,
+                    bounded_end,
+                    has_more_bytes,
                 )
             }
         };
@@ -422,6 +456,96 @@ impl SpilloverStore {
             end_line: actual_end,
             text,
             has_more_lines: has_more,
+            start_byte,
+            end_byte,
+            has_more_bytes,
+        })
+    }
+
+    /// Read a bounded byte range from the stored sliceable view of `uri`.
+    ///
+    /// This is the continuation path for a line longer than
+    /// [`MAX_SLICE_BYTES`]: a line-based [`Self::read_slice`] returns at
+    /// most `MAX_SLICE_BYTES` and sets `has_more_bytes`; pass its
+    /// `end_byte` here to fetch the next chunk. Chunks are capped at
+    /// `MAX_SLICE_BYTES` and never split a UTF-8 code point, so
+    /// concatenating successive `text` values reproduces the stored view.
+    pub fn read_slice_bytes(
+        &mut self,
+        uri: &str,
+        start_byte: usize,
+        end_byte: Option<usize>,
+        caller_privacy: SpilloverPrivacy,
+    ) -> Result<SpilloverSlice, SpilloverError> {
+        let hash = parse_spillover_hash(uri)?;
+        let canonical_uri = format!("{SPILLOVER_URI_PREFIX}{hash}");
+
+        let (
+            tool_name,
+            blake3_hex,
+            raw_bytes,
+            total_lines,
+            start_line,
+            end_line,
+            text,
+            has_more_lines,
+            start_byte,
+            end_byte,
+            has_more_bytes,
+        ) = {
+            let Some(entry) = self.entries.get(&hash) else {
+                return Err(SpilloverError::NotFound {
+                    uri: uri.trim().to_string(),
+                });
+            };
+            if caller_privacy == SpilloverPrivacy::Public && !entry.public_seen {
+                return Err(SpilloverError::PrivateBoundaryRefused { uri: canonical_uri });
+            }
+
+            let total_lines = entry.line_offsets.len().max(1);
+            let len = entry.sliceable_text.len();
+            let start = floor_utf8_boundary(&entry.sliceable_text, start_byte.min(len));
+            let requested_end = end_byte.unwrap_or(len).min(len);
+            let capped_end = start.saturating_add(MAX_SLICE_BYTES).min(requested_end);
+            let end = floor_utf8_boundary(&entry.sliceable_text, capped_end).max(start);
+            let text = entry.sliceable_text[start..end].to_string();
+            let has_more_bytes = end < len;
+            let start_line = line_number_at(&entry.line_offsets, start);
+            let end_line = if end == 0 {
+                0
+            } else {
+                line_number_at(&entry.line_offsets, end - 1)
+            };
+            let has_more_lines = (end_line as usize) < total_lines;
+            (
+                entry.tool_name.clone(),
+                entry.blake3_hex.clone(),
+                entry.raw_bytes,
+                total_lines,
+                start_line,
+                end_line,
+                text,
+                has_more_lines,
+                start,
+                end,
+                has_more_bytes,
+            )
+        };
+
+        self.touch_lru(&hash);
+        Ok(SpilloverSlice {
+            uri: canonical_uri,
+            tool_name,
+            blake3_hex,
+            raw_bytes,
+            total_lines,
+            start_line,
+            end_line,
+            text,
+            has_more_lines,
+            start_byte,
+            end_byte,
+            has_more_bytes,
         })
     }
 
@@ -518,6 +642,19 @@ impl SpilloverVault {
             .read_slice(uri, start_line, end_line, caller_privacy)
     }
 
+    /// Read a bounded byte range from `uri` under `caller_privacy` — the
+    /// continuation path for a line longer than [`MAX_SLICE_BYTES`].
+    pub fn read_slice_bytes(
+        &self,
+        uri: &str,
+        start_byte: usize,
+        end_byte: Option<usize>,
+        caller_privacy: SpilloverPrivacy,
+    ) -> Result<SpilloverSlice, SpilloverError> {
+        self.lock()
+            .read_slice_bytes(uri, start_byte, end_byte, caller_privacy)
+    }
+
     /// Current resident entry count and stored byte total `(entries, bytes)`.
     #[must_use]
     pub fn stats(&self) -> (usize, usize) {
@@ -592,6 +729,12 @@ pub fn format_condensed_spillover_notice(
     compressed_bytes: usize,
     receipt: &SpilloverReceipt,
 ) -> String {
+    if receipt.truncated_entry {
+        return format!(
+            "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Stored output is TRUNCATED to the first {} bytes ({} lines); the remaining tail is unrecoverable. Partial output retained at {}; call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect the stored prefix.]",
+            receipt.stored_bytes, receipt.total_lines, receipt.uri, receipt.uri
+        );
+    }
     format!(
         "\n\n[Condensed tool output: {raw_bytes} -> {compressed_bytes} bytes. Full output ({} lines) retained at {}; call `read_file` with `path: \"{}\"` and `start_line`/`end_line` to inspect elided sections.]",
         receipt.total_lines, receipt.uri, receipt.uri
@@ -717,6 +860,13 @@ fn floor_utf8_boundary(s: &str, index: usize) -> usize {
         i -= 1;
     }
     i
+}
+
+/// 1-based line number containing `byte` (the last line start at or before it).
+fn line_number_at(line_offsets: &[usize], byte: usize) -> u32 {
+    line_offsets
+        .partition_point(|&offset| offset <= byte)
+        .max(1) as u32
 }
 
 #[cfg(test)]
@@ -857,6 +1007,66 @@ mod tests {
         let combined_len = primary2.len() + notice2.as_deref().map_or(0, str::len);
         assert!(combined_len < preview_with_uri.len());
         assert!(notice2.unwrap().contains(&full_receipt.uri));
+    }
+
+    /// F034: a single line larger than `MAX_SLICE_BYTES` must be readable in
+    /// successive chunks whose concatenation is the original line.
+    #[test]
+    fn long_single_line_continues_by_byte_cursor_to_the_original() {
+        let vault = SpilloverVault::new();
+        let line = "x".repeat(40 * 1024);
+        let receipt = vault.put("terminal", &line, SpilloverPrivacy::Public);
+        assert_eq!(receipt.total_lines, 1);
+
+        let first = vault
+            .read_slice(&receipt.uri, Some(1), Some(1), SpilloverPrivacy::Public)
+            .expect("first chunk");
+        assert_eq!(first.start_byte, 0);
+        assert_eq!(first.end_byte, MAX_SLICE_BYTES);
+        assert_eq!(first.text.len(), MAX_SLICE_BYTES);
+        assert!(first.has_more_lines);
+        assert!(first.has_more_bytes);
+
+        let mut text = first.text.clone();
+        let mut cursor = first.end_byte;
+        let mut chunks = 1;
+        while cursor < line.len() {
+            let next = vault
+                .read_slice_bytes(&receipt.uri, cursor, None, SpilloverPrivacy::Public)
+                .expect("continuation chunk");
+            assert!(next.text.len() <= MAX_SLICE_BYTES);
+            assert_eq!(next.start_byte, cursor);
+            text.push_str(&next.text);
+            cursor = next.end_byte;
+            chunks += 1;
+            assert!(chunks <= 2, "40 KiB must need at most two chunks");
+            if !next.has_more_bytes {
+                break;
+            }
+        }
+        assert_eq!(chunks, 2);
+        assert_eq!(text, line);
+    }
+
+    /// F106: the notice must not promise full retention when the stored
+    /// entry is only a prefix.
+    #[test]
+    fn spillover_notice_discloses_truncation_instead_of_full_retention() {
+        let vault = SpilloverVault::with_limits(4, 1024 * 1024, 256);
+        let raw = "a".repeat(4096);
+        let receipt = vault.put("terminal", &raw, SpilloverPrivacy::Public);
+        assert!(receipt.truncated_entry);
+        assert_eq!(receipt.stored_bytes, 256);
+        let notice = format_condensed_spillover_notice(raw.len(), 100, &receipt);
+        assert!(notice.contains("TRUNCATED"), "notice: {notice}");
+        assert!(notice.contains("256"), "notice: {notice}");
+        assert!(!notice.contains("Full output"), "notice: {notice}");
+
+        let full = vault.put("terminal", "line\n", SpilloverPrivacy::Public);
+        assert!(!full.truncated_entry);
+        let full_notice = format_condensed_spillover_notice(5, 3, &full);
+        assert!(full_notice.contains("Full output"), "notice: {full_notice}");
+        assert!(!full_notice.contains("TRUNCATED"), "notice: {full_notice}");
     }
 
     proptest! {

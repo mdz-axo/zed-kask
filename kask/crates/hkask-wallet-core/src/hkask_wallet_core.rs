@@ -26,7 +26,8 @@ pub use amount::{AmountError, Millisatoshis, Satoshis};
 pub use bolt11::{Bolt11Error, DecodedBolt11, decode_bolt11, validate_bolt11_for_payment};
 pub use lightning::{
     CreatedLightningInvoice, LightningError, LightningInvoiceLookup, LightningInvoiceState,
-    LightningPaymentResult, LightningRail, verify_preimage_matches_payment_hash,
+    LightningPaymentResult, LightningRail, ensure_fee_within_cap,
+    verify_preimage_matches_payment_hash,
 };
 pub use network::{PaymentRail, WalletNetwork};
 pub use policy::{

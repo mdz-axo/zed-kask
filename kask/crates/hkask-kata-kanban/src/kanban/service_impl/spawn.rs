@@ -7,6 +7,9 @@ impl KanbanService {
     pub fn task_for_spawn(&self, task_id: TaskId, actor: WebID) -> Result<Task, KanbanError> {
         let task = self.require_task(task_id)?;
         Self::require_task_owner(&task, actor)?;
+        // Spawn delegates work off the task; a read-only mirror must refuse
+        // it like every other task write path (F041).
+        self.require_mutable_task_board_snapshot(&task)?;
         Ok(task)
     }
 }

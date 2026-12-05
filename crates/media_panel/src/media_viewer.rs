@@ -1116,10 +1116,11 @@ impl MediaViewer {
     }
 
     fn set_selection(&mut self, selected: Option<usize>, cx: &mut Context<Self>) {
-        let next_body = selected
-            .and_then(|index| self.assets.get(index))
-            .map(|asset| asset.body.as_str());
-        if self.media_widget_body.as_deref() != next_body {
+        let next_asset = selected.and_then(|index| self.assets.get(index));
+        let next_body = next_asset.map(|asset| asset.body.clone());
+        let next_recording = next_asset.and_then(|asset| asset.gallery_asset_id.clone());
+        let next_src = next_asset.map(|asset| asset.src.clone());
+        if self.media_widget_body.as_deref() != next_body.as_deref() {
             self.clear_media_widget(cx);
         }
         self.selected = selected;
@@ -1130,6 +1131,22 @@ impl MediaViewer {
         self.detail_annotations = None;
         self.detail_annotations_request.invalidate();
         self.annotation_edit = None;
+        // The transcript sub-surface belongs to the recording it was opened
+        // against. Selecting a different recording must not leave the old
+        // transcript on screen (F015); re-selecting the same recording keeps
+        // it, so the workspace resumes without a refetch.
+        let same_recording = match (self.transcript.as_ref(), next_src.as_deref()) {
+            (Some(transcript), Some(next_src)) => {
+                match (&transcript.gallery_asset_id, &next_recording) {
+                    (Some(open_id), Some(next_id)) => open_id == next_id,
+                    _ => transcript.media_path == next_src,
+                }
+            }
+            _ => false,
+        };
+        if self.transcript.is_some() && !same_recording {
+            self.reset_transcript_workspace_state(cx);
+        }
         if self.inspector_should_load() {
             self.load_inspector(cx);
         }

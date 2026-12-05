@@ -27,7 +27,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
@@ -492,6 +492,26 @@ fn handle_head_upload(
     resp
 }
 
+/// Hash a staged upload from disk, returning `(sha256_hex, length)`.
+///
+/// This is the commit-time integrity check: the staged file, not the request
+/// body stream, is what `commit_blob_with_outcome` renames into place.
+async fn hash_staged_file(path: &std::path::Path) -> std::io::Result<(String, u64)> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut len: u64 = 0;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        len = len.saturating_add(read as u64);
+    }
+    Ok((hex::encode(hasher.finalize()), len))
+}
+
 async fn handle_put_upload(
     state: Arc<BlossomState>,
     req: Request<Incoming>,
@@ -586,9 +606,11 @@ async fn handle_put_upload(
         );
     };
 
-    let temp_path = state.store.temp_path(state.next_nonce());
-    let mut temp_file = match tokio::fs::File::create(&temp_path).await {
-        Ok(f) => f,
+    // Stage under a per-upload unique name opened with create_new(true), so
+    // another process sharing this store cannot truncate or interleave with
+    // this upload's bytes.
+    let (temp_path, staged_file) = match state.store.create_staged_file() {
+        Ok(staged) => staged,
         Err(err) => {
             return error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -596,6 +618,7 @@ async fn handle_put_upload(
             );
         }
     };
+    let mut temp_file = tokio::fs::File::from_std(staged_file);
 
     let mut body = req.into_body();
     let mut hasher = Sha256::new();
@@ -726,6 +749,35 @@ async fn handle_put_upload(
             msg.to_string(),
         );
         return error_response(StatusCode::FORBIDDEN, msg);
+    }
+
+    // Re-hash the staged file before commit: the bytes that will be renamed
+    // into place must be exactly the bytes the body-derived hash and length
+    // describe. A mismatch means the staging path was tampered with or
+    // collided, so refuse rather than commit bytes under a false hash.
+    let (staged_sha, staged_len) = match hash_staged_file(&temp_path).await {
+        Ok(verified) => verified,
+        Err(err) => {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("failed to verify staged upload: {err}"),
+            );
+        }
+    };
+    if staged_len != written || staged_sha != computed_sha {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        let msg = format!(
+            "staged upload verification failed: expected sha256 {computed_sha} length {written}, found {staged_sha} length {staged_len}"
+        );
+        state.record_decision(
+            "upload",
+            Some(computed_sha),
+            Some(auth.pubkey_hex),
+            false,
+            msg.clone(),
+        );
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, &msg);
     }
 
     match state.store.commit_blob_with_outcome(

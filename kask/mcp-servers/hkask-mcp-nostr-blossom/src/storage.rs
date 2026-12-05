@@ -4,8 +4,11 @@
 //! Blobs live at `<store_dir>/blobs/<aa>/<sha256>` and are always written via a
 //! staging temp file under `<store_dir>/tmp/` before atomic rename.
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -82,6 +85,13 @@ pub struct BlobStore {
     conn: Mutex<Connection>,
 }
 
+/// Per-process random key and counter for staging names. `RandomState` is
+/// seeded from the OS RNG, so two processes sharing one store do not generate
+/// the same sequence; the counter and nanosecond clock keep names distinct
+/// within this process.
+static STAGING_RANDOM: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 impl std::fmt::Debug for BlobStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BlobStore")
@@ -131,8 +141,52 @@ impl BlobStore {
         self.root.join("blobs").join(prefix).join(sha256)
     }
 
-    pub fn temp_path(&self, nonce: u64) -> PathBuf {
-        self.root.join("tmp").join(format!("upload-{nonce}.part"))
+    /// Create a uniquely named staging file under `<root>/tmp/` for one
+    /// upload, returning its path and the exclusively owned open file.
+    ///
+    /// The name carries the pid, a per-process random key, a counter, and the
+    /// nanosecond clock, and is opened with `create_new(true)`, so two
+    /// processes sharing one store can never stage to the same path (the old
+    /// per-process nonce made every process use `upload-1.part`, and
+    /// `File::create` truncated the other writer's bytes). A name collision is
+    /// retried rather than truncating.
+    pub fn create_staged_file(&self) -> Result<(PathBuf, std::fs::File), StorageError> {
+        const MAX_ATTEMPTS: usize = 16;
+        for _ in 0..MAX_ATTEMPTS {
+            let mut hasher = STAGING_RANDOM.build_hasher();
+            hasher.write_u64(std::process::id() as u64);
+            hasher.write_u64(STAGING_COUNTER.fetch_add(1, Ordering::Relaxed));
+            hasher.write_u128(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0),
+            );
+            let name = format!(
+                "upload-{}-{:016x}.part",
+                std::process::id(),
+                hasher.finish()
+            );
+            let path = self.root.join("tmp").join(name);
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => return Ok((path, file)),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(StorageError::io("failed to create staged upload")(err));
+                }
+            }
+        }
+        Err(StorageError::Io {
+            context: "failed to create a unique staged upload",
+            source: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "staging name collisions exhausted",
+            ),
+        })
     }
 
     pub fn stats(&self) -> Result<StorageStats, StorageError> {
@@ -444,6 +498,74 @@ impl BlobStore {
 }
 
 #[cfg(test)]
+mod staging_tests {
+    use super::*;
+    use sha2::{Digest as _, Sha256};
+    use std::io::Write as _;
+
+    /// Two writers sharing one store must stage to distinct files and commit
+    /// their own bytes. Two `BlobStore` handles on one directory stand in for
+    /// two processes: with the old per-process nonce both used
+    /// `upload-1.part`, and the second `File::create` truncated the first's
+    /// staged bytes.
+    #[test]
+    fn two_writers_stage_to_distinct_files_and_commit_their_own_bytes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store_a = BlobStore::open(dir.path().to_path_buf()).expect("open store A");
+        let store_b = BlobStore::open(dir.path().to_path_buf()).expect("open store B");
+
+        let (path_a, mut file_a) = store_a.create_staged_file().expect("writer A stages");
+        let (path_b, mut file_b) = store_b.create_staged_file().expect("writer B stages");
+        assert_ne!(path_a, path_b, "writers must not share a staging path");
+
+        let bytes_a = b"writer A payload";
+        let bytes_b = b"writer B payload, different length";
+        file_a.write_all(bytes_a).expect("A writes");
+        file_b.write_all(bytes_b).expect("B writes");
+        file_a.flush().expect("A flushes");
+        file_b.flush().expect("B flushes");
+        drop(file_a);
+        drop(file_b);
+
+        let sha_a = hex::encode(Sha256::digest(bytes_a));
+        let sha_b = hex::encode(Sha256::digest(bytes_b));
+        store_a
+            .commit_blob(
+                &path_a,
+                &sha_a,
+                "application/octet-stream",
+                bytes_a.len() as u64,
+                &"a".repeat(64),
+                0,
+            )
+            .expect("A commits");
+        store_b
+            .commit_blob(
+                &path_b,
+                &sha_b,
+                "application/octet-stream",
+                bytes_b.len() as u64,
+                &"b".repeat(64),
+                0,
+            )
+            .expect("B commits");
+
+        assert_eq!(
+            std::fs::read(store_a.blob_path(&sha_a))
+                .expect("A blob")
+                .as_slice(),
+            bytes_a.as_slice()
+        );
+        assert_eq!(
+            std::fs::read(store_b.blob_path(&sha_b))
+                .expect("B blob")
+                .as_slice(),
+            bytes_b.as_slice()
+        );
+    }
+}
+
+#[cfg(test)]
 mod prop_tests {
     use super::*;
     use proptest::prelude::*;
@@ -483,7 +605,7 @@ mod prop_tests {
             // Ground-truth model: sha256 -> (size, set of owners)
             let mut model: BTreeMap<String, (u64, BTreeSet<String>)> = BTreeMap::new();
 
-            for (step, (is_commit, owner_idx, payload_bucket, raw_len)) in
+            for (_step, (is_commit, owner_idx, payload_bucket, raw_len)) in
                 ops.into_iter().enumerate()
             {
                 let owner = &owners[(owner_idx as usize) % owners.len()];
@@ -500,8 +622,9 @@ mod prop_tests {
                 let size = bytes.len() as u64;
 
                 if is_commit {
-                    let temp = store.temp_path(step as u64);
-                    std::fs::write(&temp, &bytes).expect("stage temp");
+                    let (temp, staged_file) = store.create_staged_file().expect("stage temp");
+                    drop(staged_file);
+                    std::fs::write(&temp, &bytes).expect("write staged bytes");
                     let already_present = model.contains_key(&sha256);
                     let current_bytes: u64 = model.values().map(|(s, _)| *s).sum();
                     let exceeds_quota = !already_present && current_bytes + size > quota;

@@ -20,13 +20,14 @@ use serde::{Deserialize, Serialize};
 
 /// TaskStatus — lifecycle state of a kanban task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     /// Task is queued, not yet ready for work.
     Backlog,
     /// Task is ready to be picked up.
     Ready,
     /// Task is actively being worked on.
+    #[serde(alias = "inprogress", alias = "in-progress")]
     InProgress,
     /// Task is complete and awaiting review/verification.
     Review,
@@ -116,5 +117,22 @@ mod tests {
         );
         assert_eq!(TaskStatus::parse_str("backlog"), Some(TaskStatus::Backlog));
         assert_eq!(TaskStatus::parse_str("nonsense"), None);
+    }
+
+    /// The Serde wire form must agree with `as_str` (`in_progress`), while
+    /// legacy `inprogress` / `in-progress` payloads keep deserializing.
+    #[test]
+    fn serde_wire_form_matches_as_str_and_reads_legacy_aliases() {
+        for status in TaskStatus::STANDARD_ORDER {
+            let wire = serde_json::to_string(&status).expect("serialize");
+            assert_eq!(wire, format!("\"{}\"", status.as_str()));
+            let back: TaskStatus = serde_json::from_str(&wire).expect("deserialize");
+            assert_eq!(back, status);
+        }
+        for legacy in ["\"inprogress\"", "\"in-progress\""] {
+            let parsed: TaskStatus =
+                serde_json::from_str(legacy).expect("legacy alias deserializes");
+            assert_eq!(parsed, TaskStatus::InProgress);
+        }
     }
 }

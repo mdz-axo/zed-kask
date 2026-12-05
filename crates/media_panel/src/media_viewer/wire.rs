@@ -867,6 +867,13 @@ pub(super) fn block_word_char_range(
     Some(first.start..last.end)
 }
 
+/// Map a paragraph-local word position (the index into a block's
+/// `word_char_ranges`) to the transcript-global word index that the
+/// selection/drag state and annotation requests consume.
+pub(super) fn global_word_at(word_starts: &[(usize, u64)], local: usize) -> Option<usize> {
+    word_starts.get(local).map(|(global, _)| *global)
+}
+
 /// The exact `educt_annotation_update` request for a pane rename (S4-3):
 /// stable identity plus the replacement label over the unchanged range
 /// and note.
@@ -1540,20 +1547,21 @@ pub(super) fn build_pane_blocks(state: &TranscriptPaneState) -> Vec<PaneBlock> {
         .map(|range| {
             let block_start = range.start;
             let mut text = String::new();
-            let mut cursor = 0usize;
             let mut word_char_ranges = Vec::with_capacity(range.len());
             let mut word_starts = Vec::with_capacity(range.len());
             for global_index in range {
                 let word = &words[global_index];
                 if !text.is_empty() {
                     text.push(' ');
-                    cursor += 1;
                 }
-                let char_count = word.word.chars().count();
-                word_char_ranges.push(cursor..cursor + char_count);
-                word_starts.push((global_index, word.start_ms));
+                // GPUI text ranges are byte offsets, not char indices: a
+                // multibyte word ("café") must advance by its UTF-8 length
+                // or every later range shifts and can split a boundary
+                // (F020).
+                let start = text.len();
                 text.push_str(&word.word);
-                cursor += char_count;
+                word_char_ranges.push(start..text.len());
+                word_starts.push((global_index, word.start_ms));
             }
             PaneBlock {
                 speaker: speaker_at_word(state.speaker_spans.as_deref(), block_start),

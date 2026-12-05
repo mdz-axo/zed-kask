@@ -151,27 +151,12 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
         events.iter().map(|e| (e.id.as_str(), e)).collect();
 
     let mut nodes: Vec<EventTreeNode> = Vec::new();
-    let mut joint_prob = 1.0;
 
     for id in &toposort {
         let event = event_map
             .get(id.as_str())
             .ok_or_else(|| ScenarioError::EventNotFound(id.clone()))?;
         let marginal = marginals.get(id).copied().unwrap_or(event.probability);
-        let joint_factor = if event.depends_on.is_empty() {
-            marginal
-        } else {
-            // All-parents-true conditional per group: conditionals[last] =
-            // P_g(E | all of group g's parents true). With multiple groups,
-            // combine by the same noisy-OR rule as the marginal computation
-            // so the joint factor is P(E | every parent in every group true).
-            let all_parents_true: Vec<f64> = event
-                .depends_on
-                .iter()
-                .map(|dep| dep.conditionals.last().copied().unwrap_or(0.0))
-                .collect();
-            hkask_forecast::combine_independent_channels(&all_parents_true)
-        };
 
         // Certainty distance: |P - 0.5| × 2 — how far from coin-flip
         // (1 = most certain, 0 = coin-flip). The sensitivity ranking
@@ -183,11 +168,9 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
             marginal_probability: marginal,
             certainty_distance,
         });
-
-        // For dependent events, the all-events-occur joint factor is
-        // P(E | all parents true), drawn from the conditional table.
-        joint_prob *= joint_factor;
     }
+
+    let joint_prob = joint_probability(&nodes);
 
     let subject = events
         .first()
@@ -211,6 +194,35 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
         topo_order: toposort,
         joint_probability: joint_prob,
     })
+}
+
+/// Probability that every event occurs, from resolved nodes in topological
+/// order: each root contributes its marginal, and each dependent node
+/// contributes its all-parents-true conditional (groups combined by the same
+/// noisy-OR rule as the marginal computation). Shared by tree construction
+/// and by posterior recomputation, which must refresh the joint after
+/// updating node marginals.
+pub(crate) fn joint_probability(nodes: &[EventTreeNode]) -> f64 {
+    nodes
+        .iter()
+        .map(|node| {
+            if node.event.depends_on.is_empty() {
+                node.marginal_probability
+            } else {
+                // All-parents-true conditional per group:
+                // conditionals[last] = P_g(E | all of group g's parents
+                // true). With multiple groups, combine by noisy-OR so the
+                // factor is P(E | every parent in every group true).
+                let all_parents_true: Vec<f64> = node
+                    .event
+                    .depends_on
+                    .iter()
+                    .map(|dep| dep.conditionals.last().copied().unwrap_or(0.0))
+                    .collect();
+                forecast::combine_independent_channels(&all_parents_true)
+            }
+        })
+        .product()
 }
 
 /// Kahn's algorithm for topological sort of events by dependency graph.

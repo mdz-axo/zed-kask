@@ -480,7 +480,13 @@ mod tests {
             ),
             (
                 "return on equity",
-                &["asset_turnover", "equity_multiplier", "net_margin"][..],
+                &[
+                    "asset_turnover",
+                    "equity",
+                    "equity_multiplier",
+                    "net_income",
+                    "net_margin",
+                ][..],
             ),
         ] {
             let actual: Vec<_> = graph()

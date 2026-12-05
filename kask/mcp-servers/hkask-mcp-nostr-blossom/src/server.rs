@@ -48,7 +48,6 @@ pub struct BlossomState {
     decisions: Mutex<VecDeque<BlossomDecision>>,
     admitted: AtomicU64,
     refused: AtomicU64,
-    nonce: AtomicU64,
 }
 
 impl std::fmt::Debug for BlossomState {
@@ -75,12 +74,7 @@ impl BlossomState {
             decisions: Mutex::new(VecDeque::with_capacity(DECISION_LOG_CAPACITY)),
             admitted: AtomicU64::new(0),
             refused: AtomicU64::new(0),
-            nonce: AtomicU64::new(1),
         }
-    }
-
-    pub fn next_nonce(&self) -> u64 {
-        self.nonce.fetch_add(1, Ordering::Relaxed)
     }
 
     pub fn record_decision(

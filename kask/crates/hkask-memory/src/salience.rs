@@ -151,23 +151,35 @@ pub fn compute_method_signals(text: &str) -> MethodSignals {
     // becomes NaN and serializes as null, making stored signals unreadable.
     let passive_voice_ratio = passive_count as f32 / (word_count / 10).max(1) as f32;
 
-    // Dialogue ratio: words inside double quotes
+    // Dialogue ratio: words inside double quotes. Scan each word's
+    // characters in order so a straight quote toggles state (a word like
+    // `"one` opens; `two"` closes) and a word is counted when it was inside
+    // at any point or itself carries a quote. The old test used the same
+    // `contains('"')` predicate for both open and close, so every quoted
+    // endpoint set both flags and interior words were never counted.
     let in_quotes = {
         let mut inside = false;
         let mut quote_words = 0usize;
         for word in &words {
-            let has_open = word.contains('"') || word.contains('\u{201c}');
-            let has_close = word.contains('"') || word.contains('\u{201d}');
-            if inside {
-                quote_words += 1;
+            let mut word_in_quote = inside;
+            for ch in word.chars() {
+                match ch {
+                    '\u{201c}' => {
+                        inside = true;
+                        word_in_quote = true;
+                    }
+                    '\u{201d}' => {
+                        inside = false;
+                        word_in_quote = true;
+                    }
+                    '"' => {
+                        inside = !inside;
+                        word_in_quote = true;
+                    }
+                    _ => {}
+                }
             }
-            if has_open && !has_close {
-                inside = true;
-                quote_words += 1;
-            } else if has_close && !has_open {
-                inside = false;
-            } else if has_open && has_close {
-                // Single-word quote
+            if word_in_quote {
                 quote_words += 1;
             }
         }
@@ -725,5 +737,31 @@ mod tests {
                 serde_json::from_value(encoded).expect("deserialize finite signals");
             assert_eq!(signals, decoded, "passage: {text}");
         }
+    }
+
+    /// expect: "Every word inside a quoted span counts toward the dialogue
+    /// ratio, not just the words carrying a quote character." [P3]
+    #[test]
+    fn dialogue_ratio_counts_words_inside_quotes() {
+        let straight = compute_method_signals("\"one two three four\"");
+        assert!(
+            (straight.dialogue_ratio - 1.0).abs() < f32::EPSILON,
+            "all four words are inside the quotes, got {}",
+            straight.dialogue_ratio
+        );
+
+        let mixed = compute_method_signals("He said \"one two\"");
+        assert!(
+            (mixed.dialogue_ratio - 0.5).abs() < f32::EPSILON,
+            "two of four words are inside the quotes, got {}",
+            mixed.dialogue_ratio
+        );
+
+        let curly = compute_method_signals("\u{201c}one two\u{201d}");
+        assert!(
+            (curly.dialogue_ratio - 1.0).abs() < f32::EPSILON,
+            "curly quotes delimit the span, got {}",
+            curly.dialogue_ratio
+        );
     }
 }

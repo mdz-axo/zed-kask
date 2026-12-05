@@ -1344,6 +1344,54 @@ impl HMemStore {
         Ok(rows)
     }
 
+    /// Query h_mems older than `cutoff` whose entity starts with one of
+    /// `prefixes`, oldest first.
+    ///
+    /// The prefix predicate is part of the SQL `WHERE` clause, so it is
+    /// applied before `ORDER BY ... LIMIT`. Filtering prefixes in Rust
+    /// after a capped read let a large aged out-of-prefix population fill
+    /// the page and starve the in-prefix rows the caller asked for.
+    ///
+    /// pre:  cutoff is a valid RFC 3339 timestamp; limit > 0
+    /// post: returns up to `limit` h_mems with `valid_from < cutoff` and an
+    ///       entity matching at least one prefix, ordered oldest first; a
+    ///       full page warns — the cap is visible, never silent
+    #[must_use = "result must be used"]
+    pub fn query_older_than_in_prefixes(
+        &self,
+        cutoff: &chrono::DateTime<chrono::Utc>,
+        prefixes: &[&str],
+        limit: usize,
+    ) -> Result<Vec<HMem>, HMemError> {
+        if prefixes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut predicates = Vec::with_capacity(prefixes.len());
+        let mut params: Vec<DbValue> = vec![DbValue::Text(cutoff.to_rfc3339())];
+        for prefix in prefixes {
+            let (predicate, bounds) = Self::prefix_predicate(prefix);
+            predicates.push(format!("({predicate})"));
+            params.extend(bounds.into_iter().map(DbValue::Text));
+        }
+        params.push(DbValue::Integer(limit as i64));
+        let rows = self.query_rows(
+            &format!(
+                "SELECT {HMEM_COLUMNS} FROM hmems \
+                 WHERE valid_from < ? AND ({}) \
+                 ORDER BY valid_from ASC LIMIT ?",
+                predicates.join(" OR ")
+            ),
+            &params,
+        )?;
+        self.warn_on_cap(
+            "query_older_than_in_prefixes",
+            "prefix-scoped",
+            rows.len(),
+            limit,
+        );
+        Ok(rows)
+    }
+
     /// Query all h_mems, without decay or dedup. Used by the dedup
     /// tool to scan the full memory set for near-duplicate values.
     ///

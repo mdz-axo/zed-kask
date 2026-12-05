@@ -1678,3 +1678,98 @@ async fn goal_list_defaults_to_compact_view_and_full_view_carries_no_artifact_by
         "no elision markers expected when no artifacts exist"
     );
 }
+
+/// F074: `kanban_goal_list` compact must report the latest human outcome
+/// correction (including explicit unknown), not the original closure.
+#[tokio::test]
+async fn compact_goal_list_reflects_human_outcome_corrections() {
+    let server = make_server();
+    let created = create_goal(&server, "corrected outcome", None).await;
+    let goal_id: hkask_types::GoalID = created["id"]
+        .as_str()
+        .expect("goal id")
+        .parse()
+        .expect("goal id parses");
+    let goal = server
+        .service
+        .goal_get(goal_id, server.webid)
+        .expect("goal get")
+        .expect("goal exists");
+    let now = chrono::Utc::now();
+    server
+        .service
+        .goal_close_native(
+            goal_id,
+            server.webid,
+            hkask_mcp_kata_kanban::NativeGoalClosure {
+                event_id: "native-choice".into(),
+                expected_spec_digest: goal.spec_digest.clone(),
+                source: goal.source.clone(),
+                occurred_at: now,
+                choice: hkask_mcp_kata_kanban::HumanClosureChoice::AccomplishedAchieved,
+                evidence_manifest: vec![],
+                artifact_access: Some(
+                    hkask_mcp_kata_kanban::LocalArtifactAccessApproval::BoundedUtf8V1,
+                ),
+            },
+        )
+        .expect("close");
+
+    let list = || async {
+        parse(
+            &server
+                .kanban_goal_list(Parameters(GoalListRequest {
+                    view: None,
+                    status: None,
+                    limit: None,
+                }))
+                .await
+                .expect("compact list"),
+        )
+    };
+    let outcome = |out: &serde_json::Value| {
+        out["compact_goals"][0]["outcome"]
+            .as_str()
+            .map(str::to_string)
+    };
+
+    let out = list().await;
+    assert_eq!(outcome(&out).as_deref(), Some("achieved"));
+
+    let correction = |event_id: &str, supersedes: &str, outcome| {
+        hkask_mcp_kata_kanban::NativeGoalOutcomeCorrection {
+            event_id: event_id.into(),
+            expected_spec_digest: goal.spec_digest.clone(),
+            source: goal.source.clone(),
+            occurred_at: now,
+            supersedes_event_id: supersedes.into(),
+            outcome,
+            reason: "human correction".into(),
+        }
+    };
+    server
+        .service
+        .goal_correct_human_outcome(
+            goal_id,
+            server.webid,
+            correction("c1", "native-choice", Some(false)),
+        )
+        .expect("correct to not achieved");
+    let out = list().await;
+    assert_eq!(outcome(&out).as_deref(), Some("not_achieved"));
+    assert_eq!(
+        out["compact_goals"][0]["closure"], "accomplished_achieved",
+        "the original closure choice is immutable history"
+    );
+
+    server
+        .service
+        .goal_correct_human_outcome(goal_id, server.webid, correction("c2", "c1", None))
+        .expect("correct to unknown");
+    let out = list().await;
+    assert_eq!(
+        outcome(&out).as_deref(),
+        Some("unknown"),
+        "an explicit unknown correction overrides the closure"
+    );
+}

@@ -1847,3 +1847,154 @@ fn zap_receipt_totals_sums_valid_nip57_receipts_and_skips_malformed() {
     assert_eq!(zap_totals_text(2, 121), "⚡ 121 sats (2)");
     assert_eq!(zap_totals_text(1, 1_000), "⚡ 1000 sats");
 }
+
+/// expect: a relay read that did not hear every relay finish is carried on
+/// the feed as incomplete (F024), while a local archive read is complete by
+/// construction.
+#[test]
+fn relay_read_completeness_is_carried_on_the_feed() {
+    let archive = json!({ "returned": 1, "limit": 20, "events": [event("e1", 100, "hello")] });
+    let Some(Ok(Surfaced::Feed(feed))) = parse_surfaced(&archive, FeedOrigin::Archive) else {
+        panic!("the archive result is a feed");
+    };
+    assert!(feed.complete, "a local archive read has no relay fan-out");
+
+    let read = json!({
+        "events": [],
+        "relays": [
+            { "address": "wss://relay.example.com/", "state": "complete" },
+            { "address": "wss://down.example.com/", "state": "unreachable" },
+        ],
+        "every_relay_finished": false,
+        "more_may_exist": true,
+    });
+    let Some(Ok(Surfaced::Feed(feed))) = parse_surfaced(&read, FeedOrigin::Conversation) else {
+        panic!("a read of relays is a feed");
+    };
+    assert!(!feed.complete, "an unfinished relay fan-out is incomplete");
+}
+
+/// expect: an incomplete relay read leaves the NIP-51 mute/bookmark states
+/// non-mutable, so a toggle cannot publish a replacement from a partial
+/// set; a complete empty read is still ConfirmedEmpty (F024).
+#[test]
+fn incomplete_relay_read_cannot_make_nip51_lists_mutable() {
+    let mut viewer = NostrViewer::new();
+    viewer.mutes_state = ReplaceableListState::LoadingRelays;
+    viewer.bookmarks_state = ReplaceableListState::LoadingRelays;
+    let incomplete = Feed {
+        name: "Read from relays".into(),
+        origin: FeedOrigin::Conversation,
+        rows: Vec::new(),
+        remarks: Vec::new(),
+        complete: false,
+    };
+    viewer.apply_nip51_relay_feed(&incomplete, true, true);
+    assert!(!viewer.mutes_state.is_mutable());
+    assert!(!viewer.bookmarks_state.is_mutable());
+    assert!(
+        viewer
+            .mutes_state
+            .clone_for_mutation("mute list (kind:10000)")
+            .is_err(),
+        "a toggle refuses to publish from an incomplete read"
+    );
+
+    let complete_empty = Feed {
+        complete: true,
+        ..incomplete
+    };
+    viewer.apply_nip51_relay_feed(&complete_empty, true, true);
+    assert!(matches!(
+        viewer.mutes_state,
+        ReplaceableListState::ConfirmedEmpty
+    ));
+    assert!(matches!(
+        viewer.bookmarks_state,
+        ReplaceableListState::ConfirmedEmpty
+    ));
+}
+
+/// expect: the kind-3 relay fallback refuses an incomplete read and accepts
+/// a complete one (F024).
+#[test]
+fn kind3_fallback_refuses_an_incomplete_relay_read() {
+    let author = "b".repeat(64);
+    let row = wire_row(&kind_event(3, "f1", 100, "", &[&["p", author.as_str()]]));
+    let incomplete = Feed {
+        name: "Read from relays".into(),
+        origin: FeedOrigin::Conversation,
+        rows: vec![row],
+        remarks: Vec::new(),
+        complete: false,
+    };
+    assert!(matches!(
+        NostrViewer::follows_from_relay_feed(&incomplete),
+        Err(_)
+    ));
+
+    let complete = Feed {
+        complete: true,
+        ..incomplete
+    };
+    match NostrViewer::follows_from_relay_feed(&complete) {
+        Ok(Follows::Authors(set)) => assert!(set.contains(&author)),
+        other => panic!("a complete kind-3 read yields its follow set: {other:?}"),
+    }
+}
+
+/// expect: switching tabs suspends retained embedded players (F023).
+#[gpui::test]
+fn tab_change_suspends_retained_video_players(cx: &mut TestAppContext) {
+    let viewer = cx.new(|_| NostrViewer::new());
+    let widget = cx.new(|cx| {
+        MediaWidget::new(
+            MediaRef::new("/definitely/missing.png".into(), MediaKind::Image),
+            cx,
+        )
+    });
+    viewer.update(cx, |viewer, _cx| {
+        viewer.video_widgets.insert("note-1".into(), widget.clone());
+        viewer
+            .link_video_widgets
+            .insert("https://example.com/v".into(), widget.clone());
+        viewer.tab = ViewerTab::Timeline;
+    });
+    viewer.update(cx, |viewer, cx| {
+        viewer.activate_tab(ViewerTab::Conversation, cx)
+    });
+    assert!(
+        widget.read_with(cx, |widget, _cx| widget.is_suspended()),
+        "the retained player is suspended when its tab goes away"
+    );
+}
+
+/// expect: the timeline embedding path marks a retained widget visible, so
+/// a suspended player reactivates when it is rendered again (F023).
+#[gpui::test]
+fn embedded_video_marks_the_retained_widget_visible(cx: &mut TestAppContext) {
+    let viewer = cx.new(|_| NostrViewer::new());
+    let widget = cx.new(|cx| {
+        MediaWidget::new(
+            MediaRef::new("/definitely/missing.png".into(), MediaKind::Image),
+            cx,
+        )
+    });
+    widget.update(cx, |widget, cx| widget.suspend(cx));
+    assert!(widget.read_with(cx, |widget, _cx| widget.is_suspended()));
+
+    viewer.update(cx, |viewer, cx| {
+        viewer.video_widgets.insert("note-1".into(), widget.clone());
+        let meta = MediaAttachment {
+            url: "https://example.com/v.mp4".into(),
+            kind: MediaAttachmentKind::Video,
+            blurhash: None,
+            dimensions: None,
+        };
+        let _ = viewer.media_block(0, "note-1", None, meta, cx);
+    });
+    assert!(
+        !widget.read_with(cx, |widget, _cx| widget.is_suspended()),
+        "the embedding path re-marked the widget visible"
+    );
+}

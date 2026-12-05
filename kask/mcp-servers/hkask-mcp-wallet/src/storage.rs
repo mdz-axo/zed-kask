@@ -435,6 +435,16 @@ pub struct LedgerRow {
     pub approval_id: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
+    /// CDK saga/operation id for a Cashu spend. Persisted before the
+    /// operation is confirmed so recovery can map the saga back to this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saga_id: Option<String>,
+    /// CDK melt quote id for a Cashu payment. Persisted at draft time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_id: Option<String>,
+    /// Settlement proof (Lightning preimage) once known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preimage: Option<String>,
 }
 
 /// Local SQLCipher-backed append-only audit ledger (`wallet_ledger`).
@@ -477,7 +487,10 @@ impl WalletLedger {
                 nostr_event_id TEXT,
                 approval_id TEXT,
                 created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                saga_id TEXT,
+                quote_id TEXT,
+                preimage TEXT
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_ledger_outbound_payment_hash
                 ON wallet_ledger(payment_hash)
@@ -488,6 +501,34 @@ impl WalletLedger {
                 ON wallet_ledger(status, created_at DESC);
             "#,
         )?;
+        // Existing databases predate the recovery columns. `CREATE TABLE IF
+        // NOT EXISTS` cannot add them, so migrate in place; each ALTER is
+        // guarded by a PRAGMA table_info check and is therefore idempotent.
+        Self::ensure_column(conn, "saga_id", "TEXT")?;
+        Self::ensure_column(conn, "quote_id", "TEXT")?;
+        Self::ensure_column(conn, "preimage", "TEXT")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_wallet_ledger_saga ON wallet_ledger(saga_id);",
+        )?;
+        Ok(())
+    }
+
+    fn ensure_column(
+        conn: &Connection,
+        column: &str,
+        declaration: &str,
+    ) -> Result<(), LedgerError> {
+        let mut stmt = conn.prepare("PRAGMA table_info(wallet_ledger)")?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        if names.iter().any(|name| name == column) {
+            return Ok(());
+        }
+        conn.execute_batch(&format!(
+            "ALTER TABLE wallet_ledger ADD COLUMN {column} {declaration}"
+        ))?;
         Ok(())
     }
 
@@ -498,8 +539,9 @@ impl WalletLedger {
             INSERT INTO wallet_ledger (
                 id, idempotency_key, direction, rail, network, mint_url,
                 payment_hash, amount_sats, fee_sats, status, target_summary,
-                nostr_event_id, approval_id, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                nostr_event_id, approval_id, created_at, updated_at,
+                saga_id, quote_id, preimage
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             "#,
             params![
                 row.id,
@@ -517,6 +559,9 @@ impl WalletLedger {
                 row.approval_id,
                 row.created_at as i64,
                 row.updated_at as i64,
+                row.saga_id,
+                row.quote_id,
+                row.preimage,
             ],
         );
         match res {
@@ -561,13 +606,69 @@ impl WalletLedger {
         Ok(())
     }
 
+    /// Attach the CDK saga/quote identifiers that let `wallet_reconcile` map
+    /// an incomplete saga back to this ledger row.
+    pub fn set_recovery_refs(
+        &self,
+        id: &str,
+        saga_id: Option<&str>,
+        quote_id: Option<&str>,
+        updated_at: u64,
+    ) -> Result<(), LedgerError> {
+        let conn = self.conn.lock().map_err(|_| SqliteError::InvalidQuery)?;
+        conn.execute(
+            r#"
+            UPDATE wallet_ledger
+            SET saga_id = COALESCE(?2, saga_id),
+                quote_id = COALESCE(?3, quote_id),
+                updated_at = ?4
+            WHERE id = ?1
+            "#,
+            params![id, saga_id, quote_id, updated_at as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Apply a recovery outcome: status, actual fee, and (when known) the
+    /// settlement preimage. A status outside the active-payment-hash set
+    /// releases a retry with the same payment hash.
+    pub fn update_recovery(
+        &self,
+        id: &str,
+        status: &str,
+        fee_sats: Option<u64>,
+        preimage: Option<&str>,
+        updated_at: u64,
+    ) -> Result<(), LedgerError> {
+        let conn = self.conn.lock().map_err(|_| SqliteError::InvalidQuery)?;
+        conn.execute(
+            r#"
+            UPDATE wallet_ledger
+            SET status = ?2,
+                fee_sats = COALESCE(?3, fee_sats),
+                preimage = COALESCE(?4, preimage),
+                updated_at = ?5
+            WHERE id = ?1
+            "#,
+            params![
+                id,
+                status,
+                fee_sats.map(|f| f as i64),
+                preimage,
+                updated_at as i64,
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn get_by_idempotency_key(&self, key: &str) -> Result<Option<LedgerRow>, LedgerError> {
         let conn = self.conn.lock().map_err(|_| SqliteError::InvalidQuery)?;
         let mut stmt = conn.prepare(
             r#"
             SELECT id, idempotency_key, direction, rail, network, mint_url,
                    payment_hash, amount_sats, fee_sats, status, target_summary,
-                   nostr_event_id, approval_id, created_at, updated_at
+                   nostr_event_id, approval_id, created_at, updated_at,
+                   saga_id, quote_id, preimage
             FROM wallet_ledger
             WHERE idempotency_key = ?1
             "#,
@@ -603,7 +704,8 @@ impl WalletLedger {
             r#"
             SELECT id, idempotency_key, direction, rail, network, mint_url,
                    payment_hash, amount_sats, fee_sats, status, target_summary,
-                   nostr_event_id, approval_id, created_at, updated_at
+                   nostr_event_id, approval_id, created_at, updated_at,
+                   saga_id, quote_id, preimage
             FROM wallet_ledger
             WHERE (?1 IS NULL OR rail = ?1)
               AND (?2 IS NULL OR status = ?2)
@@ -647,6 +749,9 @@ fn row_to_ledger(row: &rusqlite::Row<'_>) -> Result<LedgerRow, SqliteError> {
         approval_id: row.get(12)?,
         created_at: row.get::<_, i64>(13)?.max(0) as u64,
         updated_at: row.get::<_, i64>(14)?.max(0) as u64,
+        saga_id: row.get(15)?,
+        quote_id: row.get(16)?,
+        preimage: row.get(17)?,
     })
 }
 
@@ -701,6 +806,9 @@ mod tests {
             approval_id: Some("appr-1".into()),
             created_at: 1_700_000_000,
             updated_at: 1_700_000_000,
+            saga_id: Some("saga-1".into()),
+            quote_id: Some("quote-1".into()),
+            preimage: None,
         };
         ledger.insert(&row).expect("insert ledger row");
 
@@ -806,6 +914,9 @@ mod tests {
                             approval_id: None,
                             created_at: 1_700_000_000 + step as u64,
                             updated_at: 1_700_000_000 + step as u64,
+                            saga_id: None,
+                            quote_id: None,
+                            preimage: None,
                         };
                         let res = ledger.insert(&row);
                         if let std::collections::hash_map::Entry::Vacant(e) = model.entry(key) {

@@ -787,6 +787,76 @@ async fn stale_image_analysis(
     Ok((fixture, server, image, (count, errors)))
 }
 
+/// expect: Refresh retries an unchanged image whose metadata is still
+/// stale — organize's auto_analyze=false leaves it stale, a failing
+/// provider keeps it stale, and the next refresh selects it again.
+/// pre: one organized image, no scan changes between refreshes.
+/// post: images_requested > 0 on both refreshes; staleness clears only
+/// after a complete analysis.
+#[tokio::test]
+async fn refresh_retries_unchanged_stale_metadata() -> TestResult {
+    let fixture = crate::test_support::contained_tempdir()?;
+    let root = fixture.path().join("root");
+    std::fs::create_dir(&root)?;
+    png(&root.join("a.png"), 1);
+    let database = fixture.path().join("gallery.sqlite");
+
+    let failing = server(
+        &database,
+        Arc::new(StubVisionPort::new(invalid_analysis_vision_text)),
+    );
+    organize(&failing, &root, true).await?;
+    let gallery = failing.access_gallery()?;
+    let image = failing
+        .gallery_store
+        .get_image(&gallery.gallery_id, Some(0), None)?;
+    assert!(image.metadata_stale, "organize left the image stale");
+
+    let response = failing
+        .gallery_refresh(Parameters(GalleryRefreshRequest {
+            recursive: true,
+            include_faces: false,
+            max_images: 50,
+        }))
+        .await?;
+    let value: serde_json::Value = serde_json::from_str(&response)?;
+    assert!(
+        value["content"]["analysis"]["images_requested"]
+            .as_u64()
+            .is_some_and(|requested| requested > 0),
+        "the unchanged stale image must be selected: {value}"
+    );
+    assert!(
+        failing.gallery_store.get_by_id(&image.id)?.metadata_stale,
+        "a failed analysis must not certify freshness"
+    );
+
+    let working = server(
+        &database,
+        Arc::new(StubVisionPort::new(analysis_vision_text)),
+    );
+    organize(&working, &root, true).await?;
+    let response = working
+        .gallery_refresh(Parameters(GalleryRefreshRequest {
+            recursive: true,
+            include_faces: false,
+            max_images: 50,
+        }))
+        .await?;
+    let value: serde_json::Value = serde_json::from_str(&response)?;
+    assert!(
+        value["content"]["analysis"]["images_requested"]
+            .as_u64()
+            .is_some_and(|requested| requested > 0),
+        "the still-stale image must be retried: {value}"
+    );
+    assert!(
+        !working.gallery_store.get_by_id(&image.id)?.metadata_stale,
+        "a complete analysis clears staleness"
+    );
+    Ok(())
+}
+
 /// expect: Successful complete reanalysis clears staleness only for the analyzed revision. [P1]
 #[tokio::test]
 async fn complete_reanalysis_refreshes_matching_revision() -> TestResult {

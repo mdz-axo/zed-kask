@@ -187,13 +187,20 @@ mod tests {
 
     #[test]
     fn verify_warns_on_unknown_tool() {
-        // Exercises the log::warn branch; the debug_assert is compiled out
-        // under `--release` but this test runs in dev, so we only call it
-        // through a catch to keep the test itself from asserting.
+        // Exercises the log::warn branch and the debug_assert contract in
+        // both build modes: dev builds panic on the unknown tool, release
+        // builds compile the assertion out and must return normally.
         let result = std::panic::catch_unwind(|| {
             verify_tool_advertisement("Use `kanban_nope`.", &["kanban_task_move"], &["kanban_"]);
         });
-        assert!(result.is_err(), "debug_assert must fire on unknown tool");
+        if cfg!(debug_assertions) {
+            assert!(result.is_err(), "debug_assert must fire on unknown tool");
+        } else {
+            assert!(
+                result.is_ok(),
+                "debug_assert is compiled out in release builds"
+            );
+        }
     }
 
     #[test]

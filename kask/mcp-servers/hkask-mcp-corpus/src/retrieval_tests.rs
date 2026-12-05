@@ -1352,6 +1352,89 @@ async fn corpus_embed_skip_existing_and_contextual_source_prefix() {
     assert_eq!(port.inputs.lock().expect("inputs").len(), 1);
 }
 
+/// expect: corpus_embed preserves the raw JSONL source as dc_source, so
+/// context_k>0 resolves the primary and its same-source neighbor.
+#[tokio::test]
+async fn corpus_embed_source_provenance_feeds_context_prompts() -> anyhow::Result<()> {
+    use crate::tools::corpus::BuildPromptsRequest;
+
+    let directory = fixture();
+    let server = server(Arc::new(RecordingPort::default()));
+    let doc1 =
+        "The Cinderella curve describes firms with high returns on capital that fade over time.";
+    let doc2 = "A passage about capital returns and their durability.";
+    let chunks_path = directory.path().join("chunks.jsonl");
+    std::fs::write(
+        &chunks_path,
+        format!(
+            "{}\n{}\n",
+            json!({"entity_ref":"corpus:test:doc1","source":"doc.txt","text":doc1,"word_count":14}),
+            json!({"entity_ref":"corpus:test:doc2","source":"doc.txt","text":doc2,"word_count":9}),
+        ),
+    )?;
+    let db_path = directory.path().join("memory.db");
+    let summary = content(
+        server
+            .corpus_embed(Parameters(EmbedRequest {
+                chunks_jsonl: chunks_path.to_string_lossy().into(),
+                tagged_jsonl: None,
+                db_path: db_path.to_string_lossy().into(),
+                model: Some("offline".into()),
+                batch_size: 10,
+                skip_existing: false,
+                write_hmems: true,
+            }))
+            .await,
+    );
+    assert_eq!(summary["embedded"], 2, "{summary}");
+
+    let tagged_path = directory.path().join("tagged.jsonl");
+    let tagged = |entity_ref: &str, text: &str| {
+        json!({
+            "entity_ref": entity_ref,
+            "classification": {"status": "classified", "ontology_protocol": hkask_bridge_ontology::term_resolution::TERM_RESOLUTION_PROTOCOL},
+            "source": "doc.txt",
+            "text": text,
+            "dimensions": ["what"],
+            "candidate_terms": ["corporation"],
+            "ontology_tags": {"sumo": [hkask_bridge_ontology::sumo::CORPORATION]},
+            "concepts": [hkask_bridge_ontology::sumo::CORPORATION],
+        })
+    };
+    std::fs::write(
+        &tagged_path,
+        format!(
+            "{}\n{}\n",
+            tagged("corpus:test:doc1", doc1),
+            tagged("corpus:test:doc2", doc2)
+        ),
+    )?;
+    let prompts_path = directory.path().join("prompts.jsonl");
+    let output = server
+        .corpus_build_prompts(Parameters(BuildPromptsRequest {
+            tagged_jsonl: tagged_path.to_string_lossy().into(),
+            output: prompts_path.to_string_lossy().into(),
+            db_path: Some(db_path.to_string_lossy().into()),
+            prefix: Some("corpus:test:".into()),
+            context_k: 1,
+            qa_pairs_per_chunk: 1,
+            type_distribution: "1,0,0,0,0".into(),
+            max_pairs: 0,
+        }))
+        .await
+        .expect("build_prompts ok");
+    let summary = hkask_types::tool_response::unwrap_tool_envelope(serde_json::from_str(&output)?);
+    assert_eq!(summary["prompts_written"], 2, "{summary}");
+    assert!(
+        summary["context_links"].as_u64().unwrap_or(0) >= 1,
+        "{summary}"
+    );
+    let prompts = std::fs::read_to_string(&prompts_path)?;
+    assert!(prompts.contains("\"local_id\":\"p1\""), "{prompts}");
+    assert!(prompts.contains("Cinderella"), "{prompts}");
+    Ok(())
+}
+
 /// expect: An explicitly empty prefix is REFUSED (it would match every
 /// entity in the named DB — CO2-13, operator ruling 2026-11-14), while a
 /// scoped prefix works and the other prefix's rows survive untouched.

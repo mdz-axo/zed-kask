@@ -42,6 +42,8 @@ use crate::approval::{ApprovalError, ApprovalPort};
 use crate::config::WalletConfig;
 use crate::storage::{LedgerError, LedgerRow, SqlcipherConfig, WalletLedger, WalletSqlcipherDb};
 
+mod recovery;
+
 /// Factory for `MintConnector`s so production uses SSRF-validated HTTP while
 /// tests inject an in-process `cdk::mint::Mint` backed by `cdk-fake-wallet`.
 #[async_trait::async_trait]
@@ -539,11 +541,28 @@ impl WalletEngine {
         for allowed in &self.config.allowed_mints {
             let wallet = self.wallet_for_mint(Some(allowed)).await?;
 
-            // 1. Recover any incomplete send/melt/swap sagas persisted before a crash
-            let saga_report = wallet
-                .recover_incomplete_sagas()
+            // Snapshot incomplete sagas before recovery so a ledger row can
+            // still be matched by quote id if it was written before the
+            // saga id was persisted.
+            let incomplete_before = wallet
+                .localstore
+                .get_incomplete_sagas()
                 .await
-                .map_err(|e| WalletError::Cashu(format!("saga recovery failed: {e}")))?;
+                .map_err(|e| WalletError::Cashu(format!("incomplete saga query failed: {e}")))?;
+            let mut saga_by_quote: HashMap<String, uuid::Uuid> = HashMap::new();
+            for saga in &incomplete_before {
+                if saga.mint_url == wallet.mint_url
+                    && saga.unit == wallet.unit
+                    && let Some(quote_id) = saga.quote_id.as_deref()
+                {
+                    saga_by_quote.insert(quote_id.to_string(), saga.id);
+                }
+            }
+
+            // 1. Recover incomplete send/melt/swap sagas and reconcile their
+            // wallet_ledger rows (the mapping lives in `recovery`).
+            let recovered_sagas =
+                recovery::reconcile_cashu_sagas(wallet.as_ref(), &self.ledger, allowed).await?;
 
             // 2. Check all pending proofs via NUT-07 and reclaim unspent
             let checked = wallet
@@ -573,7 +592,7 @@ impl WalletEngine {
 
             mint_reports.push(ReconcileMintReport {
                 mint_url: allowed.clone(),
-                recovered_sagas: saga_report.recovered + saga_report.compensated,
+                recovered_sagas,
                 pending_proofs_checked_sats: u64::from(checked),
                 minted_paid_quotes: minted_count,
             });
@@ -784,6 +803,9 @@ impl WalletEngine {
             approval_id: None,
             created_at: now,
             updated_at: now,
+            saga_id: None,
+            quote_id: None,
+            preimage: None,
         };
         warn_ledger_err("receive_ecash_insert", &ledger_id, self.ledger.insert(&row));
 
@@ -866,6 +888,9 @@ impl WalletEngine {
             approval_id: None,
             created_at: now,
             updated_at: now,
+            saga_id: None,
+            quote_id: None,
+            preimage: None,
         };
         warn_ledger_err(
             "receive_nutzap_insert",
@@ -972,6 +997,9 @@ impl WalletEngine {
                     approval_id: None,
                     created_at: now,
                     updated_at: now,
+                    saga_id: None,
+                    quote_id: Some(quote.id.clone()),
+                    preimage: None,
                 };
                 self.ledger.insert(&ledger_row).map_err(|e| match e {
                     LedgerError::Duplicate(k) => WalletError::Duplicate(format!(
@@ -1040,6 +1068,22 @@ impl WalletEngine {
                     }
                 };
 
+                // Persist the CDK operation id before confirming: a crash
+                // during confirm leaves a `reconciling` row that
+                // `wallet_reconcile` can map back to this saga.
+                let saga_id = prepared.operation_id().to_string();
+                if let Err(error) = self.ledger.set_recovery_refs(
+                    &intent_id,
+                    Some(&saga_id),
+                    Some(&quote.id),
+                    now_unix_secs(),
+                ) {
+                    // Never confirm a payment whose recovery mapping could
+                    // not be made durable.
+                    let _ = prepared.cancel().await;
+                    return Err(WalletError::Ledger(error));
+                }
+
                 match prepared.confirm().await {
                     Ok(finalized) => {
                         let fee_paid = u64::from(finalized.fee_paid());
@@ -1051,6 +1095,17 @@ impl WalletEngine {
                             Some(&approval.approval_id),
                             now_unix_secs(),
                         )?;
+                        warn_ledger_err(
+                            "pay_cashu_preimage",
+                            &intent_id,
+                            self.ledger.update_recovery(
+                                &intent_id,
+                                "settled",
+                                Some(fee_paid),
+                                preimage.as_deref(),
+                                now_unix_secs(),
+                            ),
+                        );
                         Ok(PayInvoiceReport {
                             ledger_id: intent_id,
                             approval_id: approval.approval_id,
@@ -1103,6 +1158,9 @@ impl WalletEngine {
                     approval_id: None,
                     created_at: now,
                     updated_at: now,
+                    saga_id: None,
+                    quote_id: None,
+                    preimage: None,
                 };
                 self.ledger.insert(&ledger_row).map_err(|e| match e {
                     LedgerError::Duplicate(k) => WalletError::Duplicate(format!(
@@ -1165,6 +1223,29 @@ impl WalletEngine {
                             )));
                         }
                         let fee_paid = appr.nwc_fee_paid_sats.unwrap_or(0);
+                        // Trust-boundary check: the editor is the approval
+                        // authority, but a settled fee above the approved cap
+                        // is never a normal settlement. Keep the row
+                        // reconcilable so the outcome is resolved by
+                        // lookup_invoice, not reported as settled.
+                        if fee_paid > max_fee_sats {
+                            warn_ledger_err(
+                                "pay_nwc_fee_cap_exceeded",
+                                &intent_id,
+                                self.ledger.update_status(
+                                    &intent_id,
+                                    "reconciling",
+                                    Some(fee_paid),
+                                    Some(&appr.approval_id),
+                                    now_unix_secs(),
+                                ),
+                            );
+                            return Err(WalletError::Approval(ApprovalError::FeeCapExceeded(
+                                format!(
+                                    "settled fee {fee_paid} sats exceeds approved max_fee_sats {max_fee_sats}; marked reconciling"
+                                ),
+                            )));
+                        }
                         self.ledger.update_status(
                             &intent_id,
                             "settled",
@@ -1211,6 +1292,28 @@ impl WalletEngine {
                             ),
                         );
                         Err(WalletError::Approval(ApprovalError::PaymentFailed(msg)))
+                    }
+                    // Uncertain outcomes: the editor may already have paid.
+                    // Never mark these `declined` — reconciliation must resolve
+                    // them via lookup_invoice, and the active payment_hash
+                    // must stay reserved so a retry cannot double-pay.
+                    Err(
+                        err @ (ApprovalError::FeeCapExceeded(_)
+                        | ApprovalError::InvalidResponse(_)
+                        | ApprovalError::Transport(_)),
+                    ) => {
+                        warn_ledger_err(
+                            "pay_nwc_uncertain",
+                            &intent_id,
+                            self.ledger.update_status(
+                                &intent_id,
+                                "reconciling",
+                                None,
+                                None,
+                                now_unix_secs(),
+                            ),
+                        );
+                        Err(WalletError::Approval(err))
                     }
                     Err(err) => {
                         warn_ledger_err(
@@ -1333,6 +1436,9 @@ impl WalletEngine {
             approval_id: None,
             created_at: now,
             updated_at: now,
+            saga_id: None,
+            quote_id: None,
+            preimage: None,
         };
         self.ledger.insert(&ledger_row)?;
 

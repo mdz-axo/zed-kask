@@ -144,12 +144,43 @@ pub struct EventTreeView {
     pub nodes: Vec<EventNodeView>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct DependencyView {
     #[serde(default)]
     pub parent_event_ids: Vec<String>,
     #[serde(default)]
     pub conditionals: Vec<f64>,
+}
+
+/// The exact description marker written when a scenario event is linked to a
+/// kata-kanban task (`create_linked_kanban_task`).
+pub const LINKED_EVENT_MARKER: &str = "Linked scenario event:";
+
+/// Extract the event id from a linked task's description. Only the exact
+/// marker line counts; substring matching would confuse `e1` with `e10`.
+pub fn linked_event_id_from_description(description: &str) -> Option<&str> {
+    description.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix(LINKED_EVENT_MARKER)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+    })
+}
+
+/// Snapshot of the values an edit-event form was opened with. Submit uses
+/// this to distinguish "field untouched" from "field edited", so a
+/// name-only save preserves probabilities and dependency groups exactly
+/// instead of round-tripping them through display strings.
+#[derive(Debug, Clone)]
+pub struct EditEventOriginals {
+    pub probability: f64,
+    pub probability_text: String,
+    pub depends_on: Vec<DependencyView>,
+    pub parent_text: String,
+    pub p_no_text: String,
+    pub p_yes_text: String,
+    pub p_no_value: Option<f64>,
+    pub p_yes_value: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -629,8 +660,8 @@ impl DriftKind {
 }
 
 /// Detect divergence between a `ScenarioProject`'s events/forecasts and its
-/// linked `kata-kanban` board's tasks. Matches tasks by event question or
-/// `event_id` mention in title/description.
+/// linked `kata-kanban` board's tasks. Matches tasks by exact event question
+/// or by the exact `Linked scenario event: <id>` marker in the description.
 pub fn detect_linked_board_drift(
     detail: &ProjectDetail,
     tasks: &[LinkedKanbanTask],
@@ -649,10 +680,10 @@ pub fn detect_linked_board_drift(
     for node in &tree.nodes {
         let matched = tasks.iter().find(|t| {
             t.title == node.question
-                || t.title.contains(&node.id)
                 || t.description
                     .as_deref()
-                    .is_some_and(|d| d.contains(&node.id))
+                    .and_then(linked_event_id_from_description)
+                    == Some(node.id.as_str())
         });
         let is_resolved = resolved_events.contains(node.id.as_str());
         match matched {
@@ -708,6 +739,83 @@ pub fn tree_fingerprint(detail: &ProjectDetail) -> Option<u64> {
         }
     }
     Some(hasher.finish())
+}
+
+/// Format a probability as a percent string for an edit field. Six decimal
+/// places keep the displayed value faithful; an untouched field is detected
+/// by string equality and the original `f64` is reused, so the display
+/// precision never reaches the wire.
+pub fn format_probability_input(probability: f64) -> String {
+    let pct = probability * 100.0;
+    let mut text = format!("{pct:.6}");
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    text.push('%');
+    text
+}
+
+/// Resolve the probability to persist: reuse the original value when the
+/// field text is untouched, otherwise parse the edited text.
+pub fn resolve_edited_probability(
+    original: &EditEventOriginals,
+    prob_raw: &str,
+) -> Result<f64, String> {
+    if prob_raw == original.probability_text {
+        Ok(original.probability)
+    } else {
+        parse_probability_input(prob_raw)
+    }
+}
+
+/// Resolve the dependency vector to persist. Untouched dependency fields
+/// preserve the original vector verbatim (including multi-parent and
+/// multi-group CPTs the form cannot represent). Editing the parent replaces
+/// it with one single-parent group; clearing the parent only removes a lone
+/// single-parent group, matching the previous guard.
+pub fn resolve_edited_depends_on(
+    original: &EditEventOriginals,
+    parent_raw: &str,
+    p_no_raw: &str,
+    p_yes_raw: &str,
+) -> Result<Vec<DependencyView>, String> {
+    let unchanged = parent_raw == original.parent_text
+        && p_no_raw == original.p_no_text
+        && p_yes_raw == original.p_yes_text;
+    if unchanged {
+        return Ok(original.depends_on.clone());
+    }
+    if parent_raw.is_empty() {
+        let representable = original.depends_on.len() <= 1
+            && original
+                .depends_on
+                .first()
+                .is_none_or(|d| d.parent_event_ids.len() <= 1);
+        return Ok(if representable {
+            Vec::new()
+        } else {
+            original.depends_on.clone()
+        });
+    }
+    let p_no = match original.p_no_value {
+        Some(value) if p_no_raw == original.p_no_text => value,
+        _ => parse_probability_input(p_no_raw)
+            .map_err(|msg| format!("P(event | parent NO): {msg}"))?,
+    };
+    let p_yes = match original.p_yes_value {
+        Some(value) if p_yes_raw == original.p_yes_text => value,
+        _ => parse_probability_input(p_yes_raw)
+            .map_err(|msg| format!("P(event | parent YES): {msg}"))?,
+    };
+    Ok(vec![DependencyView {
+        parent_event_ids: vec![parent_raw.to_string()],
+        conditionals: vec![p_no, p_yes],
+    }])
 }
 
 /// Parse user-entered probability: accepts `"0.65"`, `"65%"`, or `"65"` (for 2..=100).
@@ -918,7 +1026,7 @@ mod tests {
             task_id: "t1".into(),
             title: "Is supplier ready by Nov?".into(),
             status: "done".into(),
-            description: Some("e1".into()),
+            description: Some("Linked scenario event: e1".into()),
         }];
         let drifts = detect_linked_board_drift(&detail, &tasks);
         assert_eq!(drifts.len(), 2);
@@ -927,6 +1035,145 @@ mod tests {
             DriftKind::TaskDoneButEventUnresolved { .. }
         ));
         assert!(matches!(drifts[1], DriftKind::MissingKanbanTask { .. }));
+    }
+
+    /// F103: `e1` must not match a task linked to `e10` (or vice versa).
+    #[test]
+    fn drift_matches_exact_linked_event_id_not_substring() {
+        let mut detail = sample_detail();
+        let mut e10 = detail.last_tree.as_ref().unwrap().nodes[0].clone();
+        e10.id = "e10".into();
+        e10.question = "A different question?".into();
+        detail.last_tree.as_mut().unwrap().nodes.push(e10);
+
+        let tasks = vec![LinkedKanbanTask {
+            task_id: "t10".into(),
+            title: "Unrelated task title".into(),
+            status: "in_progress".into(),
+            description: Some("Linked scenario event: e10".into()),
+        }];
+        let drifts = detect_linked_board_drift(&detail, &tasks);
+        assert!(
+            drifts.iter().any(|d| matches!(
+                d,
+                DriftKind::MissingKanbanTask { event_id, .. } if event_id == "e1"
+            )),
+            "e1 must not match the e10 task: {drifts:?}"
+        );
+        assert!(
+            !drifts.iter().any(|d| matches!(
+                d,
+                DriftKind::MissingKanbanTask { event_id, .. } if event_id == "e10"
+            )),
+            "e10 must match its own linked task: {drifts:?}"
+        );
+        assert_eq!(
+            linked_event_id_from_description("Linked scenario event: e10"),
+            Some("e10")
+        );
+        assert_eq!(
+            linked_event_id_from_description("prefix Linked scenario event: e10"),
+            None,
+            "the marker must start the line"
+        );
+    }
+
+    /// F025/F104: a name-only save must preserve the original probability
+    /// and the full dependency vector, including groups the form cannot
+    /// represent.
+    #[test]
+    fn edit_form_untouched_fields_preserve_original_values() {
+        let original = EditEventOriginals {
+            probability: 0.6543,
+            probability_text: format_probability_input(0.6543),
+            depends_on: vec![
+                DependencyView {
+                    parent_event_ids: vec!["e1".into()],
+                    conditionals: vec![0.1234, 0.9876],
+                },
+                DependencyView {
+                    parent_event_ids: vec!["e2".into(), "e3".into()],
+                    conditionals: vec![0.1, 0.2, 0.3, 0.4],
+                },
+            ],
+            parent_text: "e1".into(),
+            p_no_text: format_probability_input(0.1234),
+            p_yes_text: format_probability_input(0.9876),
+            p_no_value: Some(0.1234),
+            p_yes_value: Some(0.9876),
+        };
+        assert_eq!(
+            resolve_edited_probability(&original, &original.probability_text).unwrap(),
+            0.6543
+        );
+        assert_eq!(
+            resolve_edited_depends_on(
+                &original,
+                &original.parent_text,
+                &original.p_no_text,
+                &original.p_yes_text,
+            )
+            .unwrap(),
+            original.depends_on
+        );
+    }
+
+    #[test]
+    fn edit_form_replaces_dependencies_only_when_dependency_fields_change() {
+        let original = EditEventOriginals {
+            probability: 0.5,
+            probability_text: format_probability_input(0.5),
+            depends_on: vec![DependencyView {
+                parent_event_ids: vec!["e1".into()],
+                conditionals: vec![0.2, 0.8],
+            }],
+            parent_text: "e1".into(),
+            p_no_text: format_probability_input(0.2),
+            p_yes_text: format_probability_input(0.8),
+            p_no_value: Some(0.2),
+            p_yes_value: Some(0.8),
+        };
+        // Editing only the parent keeps untouched conditional values.
+        let edited =
+            resolve_edited_depends_on(&original, "e9", &original.p_no_text, &original.p_yes_text)
+                .unwrap();
+        assert_eq!(edited.len(), 1);
+        assert_eq!(edited[0].parent_event_ids, vec!["e9".to_string()]);
+        assert_eq!(edited[0].conditionals, vec![0.2, 0.8]);
+
+        // Clearing the parent removes a lone single-parent group.
+        assert!(
+            resolve_edited_depends_on(&original, "", "", "")
+                .unwrap()
+                .is_empty()
+        );
+
+        // A multi-group CPT survives an empty parent field (the form cannot
+        // represent it, so it must not be silently dropped).
+        let mut multi = original;
+        multi.depends_on.push(DependencyView {
+            parent_event_ids: vec!["e2".into(), "e3".into()],
+            conditionals: vec![0.1, 0.2, 0.3, 0.4],
+        });
+        assert_eq!(
+            resolve_edited_depends_on(&multi, "", "", "").unwrap(),
+            multi.depends_on
+        );
+    }
+
+    #[test]
+    fn probability_format_is_precise_and_parseable() {
+        assert_eq!(format_probability_input(0.6543), "65.43%");
+        assert_eq!(format_probability_input(0.6), "60%");
+        assert_eq!(format_probability_input(0.1234), "12.34%");
+        for value in [0.0, 0.5, 0.6543, 0.9876, 1.0] {
+            let text = format_probability_input(value);
+            let parsed = parse_probability_input(&text).unwrap();
+            assert!(
+                (parsed - value).abs() < 1e-9,
+                "{value} -> {text} -> {parsed}"
+            );
+        }
     }
 
     #[test]

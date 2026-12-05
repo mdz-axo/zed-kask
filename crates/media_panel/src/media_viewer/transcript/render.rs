@@ -964,6 +964,7 @@ impl MediaViewer {
         // repaint fires only while a drag is pending.
         let hover_entity = entity.clone();
         let hover_ranges = block.word_char_ranges.clone();
+        let hover_word_starts = word_starts.clone();
         let interactive = InteractiveText::new(
             SharedString::from(format!("media-transcript-paragraph-{block_index}")),
             StyledText::new(block.text.clone())
@@ -974,6 +975,7 @@ impl MediaViewer {
                 hover_ranges
                     .iter()
                     .position(|range| range.contains(&char_ix))
+                    .and_then(|local| global_word_at(&hover_word_starts, local))
             });
             hover_entity
                 .update(cx, |viewer, cx| {

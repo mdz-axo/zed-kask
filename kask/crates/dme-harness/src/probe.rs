@@ -144,7 +144,6 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     );
 
     let t_start = Instant::now();
-    let mut counts = Counts::default();
     let mut out = std::io::BufWriter::new(open_rows_file(&args.out_jsonl, args.append)?);
     let mut first_ids: Vec<String> = Vec::new();
     let mut n_ok = 0u32;
@@ -195,35 +194,17 @@ pub fn run(args: ProbeArgs) -> Result<()> {
             row.new_tokens,
             row.tok_per_sec
         );
-        match row.label.as_str() {
-            "correct_complete" => counts.correct_complete += 1,
-            "wrong_complete" => counts.wrong_complete += 1,
-            "hit_limit" => counts.hit_limit += 1,
-            _ => {}
-        }
         serde_json::to_writer(&mut out, &row)?;
         out.write_all(b"\n")?;
         out.flush()?;
         n_ok += 1;
     }
 
-    let n = n_ok;
-    let mut mean_wall = 0.0;
-    let mut mean_tps = 0.0;
-    // recompute means from the rows we wrote (the honest way: reread)
-    for line in std::io::BufReader::new(std::fs::File::open(&args.out_jsonl)?).lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let v: serde_json::Value = serde_json::from_str(&line)?;
-        mean_wall += v["wall_secs"].as_f64().unwrap_or(0.0);
-        mean_tps += v["tok_per_sec"].as_f64().unwrap_or(0.0);
-    }
-    if n > 0 {
-        mean_wall /= f64::from(n);
-        mean_tps /= f64::from(n);
-    }
+    // The summary population is the whole rows file, not just the rows this
+    // invocation appended: dme-measure.jq's `summary_agrees` compares `n`
+    // and the class counts against every row in the file, so counts and
+    // means must cover that same population (F105).
+    let (n, counts, mean_wall, mean_tps) = summarize_row_population(&args.out_jsonl)?;
     let summary = StageSummary {
         ts: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -253,7 +234,7 @@ pub fn run(args: ProbeArgs) -> Result<()> {
     eprintln!("summary: {json}");
     if budget_stopped {
         eprintln!(
-            "[budget] the leg stopped at {n}/{} rows — a transitional record, never resumed as-is",
+            "[budget] the leg stopped at {n_ok}/{} rows — a transitional record, never resumed as-is",
             args.count
         );
     }
@@ -271,6 +252,36 @@ struct RunFacts {
     param_count: u64,
     engine_version: String,
     config_file: serde_json::Value,
+}
+
+/// Aggregate the summary population of a rows file: `n`, the class
+/// counts, and the wall/throughput means all cover every non-empty row.
+fn summarize_row_population(path: &Path) -> Result<(u32, Counts, f64, f64)> {
+    let mut counts = Counts::default();
+    let mut n = 0u32;
+    let mut mean_wall = 0.0;
+    let mut mean_tps = 0.0;
+    for line in std::io::BufReader::new(std::fs::File::open(path)?).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: serde_json::Value = serde_json::from_str(&line)?;
+        n += 1;
+        mean_wall += v["wall_secs"].as_f64().unwrap_or(0.0);
+        mean_tps += v["tok_per_sec"].as_f64().unwrap_or(0.0);
+        match v["label"].as_str().unwrap_or("") {
+            "correct_complete" => counts.correct_complete += 1,
+            "wrong_complete" => counts.wrong_complete += 1,
+            "hit_limit" => counts.hit_limit += 1,
+            _ => {}
+        }
+    }
+    if n > 0 {
+        mean_wall /= f64::from(n);
+        mean_tps /= f64::from(n);
+    }
+    Ok((n, counts, mean_wall, mean_tps))
 }
 
 /// One probe row: render, complete (parity-verified), classify, receipt.
@@ -443,4 +454,62 @@ pub fn summarize(rows: &Path, out: Option<&Path>) -> Result<()> {
     }
     println!("{json}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::TempDir;
+
+    fn row(label: &str, wall_secs: f64, tok_per_sec: f64) -> String {
+        serde_json::json!({
+            "label": label,
+            "wall_secs": wall_secs,
+            "tok_per_sec": tok_per_sec,
+        })
+        .to_string()
+    }
+
+    /// F105: after an append, `n`, the class counts, and the means must all
+    /// describe the whole file. Equal-timing appended rows leave the means
+    /// unchanged while the counts grow to the full population.
+    #[test]
+    fn append_summary_counts_and_means_cover_the_same_population() {
+        let tmp = TempDir::new("probe-summary-population");
+        let path = tmp.path().join("rows.jsonl");
+        let mut initial = String::new();
+        for _ in 0..8 {
+            initial.push_str(&row("correct_complete", 2.0, 10.0));
+            initial.push('\n');
+        }
+        std::fs::write(&path, &initial).unwrap();
+
+        let (n, counts, mean_wall, mean_tps) = summarize_row_population(&path).unwrap();
+        assert_eq!(n, 8);
+        assert_eq!(counts.correct_complete, 8);
+        assert_eq!(counts.wrong_complete, 0);
+        assert_eq!(counts.hit_limit, 0);
+
+        let mut appended = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        for _ in 0..8 {
+            writeln!(appended, "{}", row("wrong_complete", 2.0, 10.0)).unwrap();
+        }
+        drop(appended);
+
+        let (n, counts, appended_wall, appended_tps) = summarize_row_population(&path).unwrap();
+        assert_eq!(n, 16, "n must cover the whole file");
+        assert_eq!(counts.correct_complete, 8);
+        assert_eq!(counts.wrong_complete, 8);
+        assert_eq!(counts.hit_limit, 0);
+        assert_eq!(
+            counts.correct_complete + counts.wrong_complete + counts.hit_limit,
+            n,
+            "counts and n must cover the same population"
+        );
+        assert_eq!(mean_wall, appended_wall, "equal timings keep the mean");
+        assert_eq!(mean_tps, appended_tps, "equal timings keep the mean");
+    }
 }

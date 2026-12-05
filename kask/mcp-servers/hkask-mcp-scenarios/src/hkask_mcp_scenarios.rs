@@ -186,29 +186,52 @@ impl ScenariosServer {
     }
 
     /// Persist a tree into the project record (PR-07): upsert the project
-    /// (created when absent, keyed by the tree's subject) with the tree as
-    /// its last quantified state. `scenario_status` reads the most recently
-    /// stored tree from here, so there is no separate in-memory copy to
-    /// lose at a restart. Persistence failures surface as tool errors.
-    fn persist_tree(&self, tree: &types::EventTree) -> Result<(), McpToolError> {
-        self.persist_tree_with_updates(tree, Vec::new())
+    /// with the tree as its last quantified state. `scenario_status` reads the
+    /// most recently stored tree from here, so there is no separate in-memory
+    /// copy to lose at a restart. Persistence failures surface as tool errors.
+    ///
+    /// `project_id` names the target project. When omitted, the tree goes to
+    /// the unique project whose subject matches the tree's subject; if no
+    /// project or several projects match, it falls back to the subject (the
+    /// historical default), so a framed project whose id differs from its
+    /// subject still receives its own tree.
+    fn persist_tree(
+        &self,
+        tree: &types::EventTree,
+        project_id: Option<&str>,
+    ) -> Result<(), McpToolError> {
+        self.persist_tree_with_updates(tree, Vec::new(), project_id)
     }
 
     fn persist_tree_with_updates(
         &self,
         tree: &types::EventTree,
         updates: Vec<types::BeliefUpdateEntry>,
+        project_id: Option<&str>,
     ) -> Result<(), McpToolError> {
         let now = chrono::Utc::now();
         let today = now.date_naive();
         let mut store = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
         require_loaded(store.load_error())?;
+        let project_id = match project_id {
+            Some(project_id) => project_id.to_owned(),
+            None => {
+                let mut matching = store
+                    .values()
+                    .filter(|project| project.subject == tree.subject);
+                let first = matching.next();
+                let unique = first.filter(|_| matching.next().is_none());
+                unique
+                    .map(|project| project.project_id.clone())
+                    .unwrap_or_else(|| tree.subject.clone())
+            }
+        };
         let mut project =
             store
-                .get(&tree.subject)
+                .get(&project_id)
                 .cloned()
                 .unwrap_or_else(|| types::ScenarioProject {
-                    project_id: tree.subject.clone(),
+                    project_id: project_id.clone(),
                     subject: tree.subject.clone(),
                     framing_document: None,
                     last_tree: None,
@@ -288,20 +311,22 @@ fn forecast_entry_json(
     r: &types::StoredForecastRecord,
     now: chrono::DateTime<chrono::Utc>,
 ) -> serde_json::Value {
-    let is_overdue = r.outcome.is_none() && now >= r.declaration.resolution_at;
+    // Legacy rows have no declaration: they are non-prospective, unscored
+    // history with no cutoff, so they are never overdue.
+    let is_overdue = r.outcome.is_none() && r.resolution_at().is_some_and(|at| now >= at);
     serde_json::json!({
         "forecast_id": r.forecast_id,
         "event_id": r.event_id,
         "event_name": r.event_name,
         "subject": r.subject,
         "probability": r.probability,
-        "deadline": r.declaration.event.deadline.to_string(),
-        "declared_at": r.declaration.declared_at,
-        "resolution_at": r.declaration.resolution_at.to_rfc3339(),
-        "resolver": r.declaration.resolver,
+        "deadline": r.deadline().map(|d| d.to_string()),
+        "declared_at": r.declared_at(),
+        "resolution_at": r.resolution_at().map(|d| d.to_rfc3339()),
+        "resolver": r.resolver(),
         "outcome": r.outcome,
         "resolved_at": r.resolved_at.map(|d| d.to_string()),
-        "is_prospective": r.declaration.is_prospective(),
+        "is_prospective": r.is_prospective(),
         "is_overdue": is_overdue,
     })
 }
@@ -361,21 +386,31 @@ impl ScenariosServer {
                 // Newest declaration first; undeclared history sorts last.
                 let mut by_recency: Vec<_> = store.values().collect();
                 by_recency.sort_by(|a, b| {
-                    (b.declaration.declared_at.as_str(), b.created_at)
-                        .cmp(&(a.declaration.declared_at.as_str(), a.created_at))
+                    (b.declared_at(), b.created_at)
+                        .cmp(&(a.declared_at(), a.created_at))
                         .then_with(|| (&a.forecast_id, &a.event_id).cmp(&(&b.forecast_id, &b.event_id)))
                 });
-                let recent: Vec<_> = by_recency.into_iter().take(20).map(|r| serde_json::json!({
-                "forecast_id": r.forecast_id,
-                "event_id": r.event_id,
-                "event_name": r.event_name,
-                "subject": r.subject,
-                "probability": r.probability,
-                "created_at": r.created_at.to_string(),
-                "scoring_eligible": r.declaration.is_prospective(),
-                "eligibility_note": if r.declaration.is_prospective() { "precise prospective declaration" } else { "non-prospective declaration" },
-                "outcome": r.outcome,
-                })).collect();
+                let recent: Vec<_> = by_recency.into_iter().take(20).map(|r| {
+                    let prospective = r.is_prospective();
+                    let eligibility_note = if !r.has_declaration() {
+                        "legacy record without a declaration"
+                    } else if prospective {
+                        "precise prospective declaration"
+                    } else {
+                        "non-prospective declaration"
+                    };
+                    serde_json::json!({
+                        "forecast_id": r.forecast_id,
+                        "event_id": r.event_id,
+                        "event_name": r.event_name,
+                        "subject": r.subject,
+                        "probability": r.probability,
+                        "created_at": r.created_at.to_string(),
+                        "scoring_eligible": prospective,
+                        "eligibility_note": eligibility_note,
+                        "outcome": r.outcome,
+                    })
+                }).collect();
                 (
                     total,
                     resolved_count,
@@ -497,7 +532,7 @@ impl ScenariosServer {
                             resolved += 1;
                         } else {
                             pending += 1;
-                            if now >= f.declaration.resolution_at {
+                            if f.resolution_at().is_some_and(|at| now >= at) {
                                 overdue += 1;
                             }
                         }
@@ -579,8 +614,8 @@ impl ScenariosServer {
                 .filter(|f| f.subject == project.subject)
                 .collect();
             forecasts.sort_by(|a, b| {
-                (a.declaration.resolution_at, &a.event_id, &a.forecast_id).cmp(&(
-                    b.declaration.resolution_at,
+                (a.resolution_at(), &a.event_id, &a.forecast_id).cmp(&(
+                    b.resolution_at(),
                     &b.event_id,
                     &b.forecast_id,
                 ))
@@ -709,8 +744,8 @@ impl ScenariosServer {
                 .filter(|r| include_resolved || r.outcome.is_none())
                 .collect();
             records.sort_by(|a, b| {
-                (a.declaration.resolution_at, &a.event_id, &a.forecast_id).cmp(&(
-                    b.declaration.resolution_at,
+                (a.resolution_at(), &a.event_id, &a.forecast_id).cmp(&(
+                    b.resolution_at(),
                     &b.event_id,
                     &b.forecast_id,
                 ))
@@ -1372,7 +1407,7 @@ impl ScenariosServer {
     /// Quantify an event tree: compute marginal probabilities, joint probability,
     /// and build the full resolved tree with sensitivity rankings.
     #[tool(
-        description = "Quantify a scenario event tree. Takes an array of ScenarioEvent objects with conditional dependencies and computes: (1) topological sort of dependency graph, (2) marginal probabilities for each event via conditional probability propagation, treating each event's parents as independent, (3) joint probability of the full event chain, (4) certainty distance per event, (5) sensitivity ranking. Rejects cycles, blank or repeated event ids, missing parent references, wrong-length conditional tables and more than 20 parents in one group. approximation_note is set when an event's parents share an ancestor, where its marginal is approximate. Stores the tree in the project record named by the first event's subject. Returns the full resolved EventTree. To render this tree inline for the user, emit a fenced `graph` code block whose body is a JSON object: {\"viz\":\"event_tree\", \"subject\":..., \"joint_probability\":..., \"nodes\":[{\"id\",\"name\",\"question\",\"marginal_probability\",\"certainty_tier\",\"depends_on\":[{\"parent_event_ids\":[...],\"conditionals\":[...]}]}]} — the conversation view renders it as an interactive event-tree DAG (pan/zoom; click a node to set evidence and re-propagate). Pass through the fields this tool returns; keep `depends_on[].conditionals` intact so the DAG can re-propagate when evidence is set."
+        description = "Quantify a scenario event tree. Takes an array of ScenarioEvent objects with conditional dependencies and computes: (1) topological sort of dependency graph, (2) marginal probabilities for each event via conditional probability propagation, treating each event's parents as independent, (3) joint probability of the full event chain, (4) certainty distance per event, (5) sensitivity ranking. Rejects cycles, blank or repeated event ids, missing parent references, wrong-length conditional tables and more than 20 parents in one group. approximation_note is set when an event's parents share an ancestor, where its marginal is approximate. Stores the tree in the project record named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Returns the full resolved EventTree. To render this tree inline for the user, emit a fenced `graph` code block whose body is a JSON object: {\"viz\":\"event_tree\", \"subject\":..., \"joint_probability\":..., \"nodes\":[{\"id\",\"name\",\"question\",\"marginal_probability\",\"certainty_tier\",\"depends_on\":[{\"parent_event_ids\":[...],\"conditionals\":[...]}]}]} — the conversation view renders it as an interactive event-tree DAG (pan/zoom; click a node to set evidence and re-propagate). Pass through the fields this tool returns; keep `depends_on[].conditionals` intact so the DAG can re-propagate when evidence is set."
     )]
     pub async fn scenario_quantify(
         &self,
@@ -1384,7 +1419,7 @@ impl ScenariosServer {
 
             // Persist into the project record: scenario_status reads the
             // most recently stored tree from there.
-            self.persist_tree(&tree)?;
+            self.persist_tree(&tree, req.project_id.as_deref())?;
 
             let sensitivity = superforecast::sensitivity_ranking(&tree);
             let most_uncertain = sensitivity.first().map(|(id, _)| format!("Event '{}' contributes the most uncertainty", id));
@@ -1437,7 +1472,7 @@ impl ScenariosServer {
     /// recompute every descendant marginal and the joint. The propagation
     /// journal is the tâtonnement record (Bhattacharya Prop. 6).
     #[tool(
-        description = "Update one root event's prior probability and propagate through the event tree: all descendant marginals and the joint probability are recomputed. Only a root event (no depends_on) has a prior; an event with parents is refused, because its probability comes from its conditional table. Returns the updated tree plus a propagation journal (per-node before/after deltas) — the tâtonnement record of the update round. Conditional tables are untouched. Stores the updated tree in the project record."
+        description = "Update one root event's prior probability and propagate through the event tree: all descendant marginals and the joint probability are recomputed. Only a root event (no depends_on) has a prior; an event with parents is refused, because its probability comes from its conditional table. Returns the updated tree plus a propagation journal (per-node before/after deltas) — the tâtonnement record of the update round. Conditional tables are untouched. Stores the updated tree in the project record named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself."
     )]
     pub async fn scenario_propagate(
         &self,
@@ -1468,7 +1503,7 @@ impl ScenariosServer {
                     note: Some(format!("root prior updated on '{}'", req.event_id)),
                 })
                 .collect();
-            self.persist_tree_with_updates(&result.tree, updates)?;
+            self.persist_tree_with_updates(&result.tree, updates, req.project_id.as_deref())?;
 
             let nodes: Vec<serde_json::Value> = result
                 .tree
@@ -1512,7 +1547,7 @@ impl ScenariosServer {
     /// (diagnostic) — answering "given the leaf was observed, what is the
     /// posterior on the root?", which forward-only propagation cannot.
     #[tool(
-        description = "Recompute event-tree posterior probabilities under evidence, in BOTH directions: forward to descendants (causal) and backward to ancestors (diagnostic) — answering 'given the leaf was observed, what is the posterior on the root?', which forward-only propagation cannot. Takes the same valid event tree scenario_quantify accepts plus evidence entries (exactly one of observed_probability, occurred, or likelihood_ratio per entry, and at most one entry per event). Hard evidence clamps the node's marginal; soft evidence (a likelihood ratio) applies a Bayesian update. Uses edge-excluding tree messages on polytrees (singly-connected DAGs). Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible or unsatisfied evidence returns an explicit error, not an estimate. On multiply-connected DAGs it degrades to forward-only marginalization with a note naming the limitation — never silently. Returns per-node prior marginal, posterior, certainty tier, and the method used. Shares its engine (hkask_forecast::posterior) with the graph widget's interactive re-propagation — one implementation."
+        description = "Recompute event-tree posterior probabilities under evidence, in BOTH directions: forward to descendants (causal) and backward to ancestors (diagnostic) — answering 'given the leaf was observed, what is the posterior on the root?', which forward-only propagation cannot. Takes the same valid event tree scenario_quantify accepts plus evidence entries (exactly one of observed_probability, occurred, or likelihood_ratio per entry, and at most one entry per event). Hard evidence clamps the node's marginal; soft evidence (a likelihood ratio) applies a Bayesian update. Uses edge-excluding tree messages on polytrees (singly-connected DAGs). Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible or unsatisfied evidence returns an explicit error, not an estimate. On multiply-connected DAGs it degrades to forward-only marginalization with a note naming the limitation — never silently. Returns per-node prior marginal, posterior, certainty tier, and the method used. When persist is true, stores the recomputed tree (with its refreshed joint probability) in the project named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Shares its engine (hkask_forecast::posterior) with the graph widget's interactive re-propagation — one implementation."
     )]
     pub async fn scenario_recompute_posteriors(
         &self,
@@ -1665,7 +1700,15 @@ impl ScenariosServer {
                         });
                     }
                 }
-                self.persist_tree_with_updates(&updated_tree, updates)?;
+                // The marginals moved; the joint is derived state and must
+                // move with them before the tree is persisted.
+                updated_tree.joint_probability =
+                    superforecast::joint_probability(&updated_tree.nodes);
+                self.persist_tree_with_updates(
+                    &updated_tree,
+                    updates,
+                    req.project_id.as_deref(),
+                )?;
                 true
             } else {
                 false
@@ -1792,7 +1835,8 @@ impl ScenariosServer {
                 for node in &tree.nodes {
                     let record = existing.iter().find(|r| r.event_id == node.event.id)
                         .ok_or_else(|| McpToolError::invalid_argument("declaration replay conflicts with frozen event IDs"))?;
-                    let declaration = &record.declaration;
+                    let declaration = record.declaration.as_ref()
+                        .ok_or_else(|| McpToolError::invalid_argument("declaration replay conflicts with legacy history lacking a declaration"))?;
                     if !declaration.is_prospective() || declaration.resolver != req.resolver
                         || declaration.resolution_at != req.resolution_at[&node.event.id]
                         || record.probability != node.marginal_probability
@@ -1833,12 +1877,12 @@ impl ScenariosServer {
                     created_at: today,
                     outcome: None,
                     resolved_at: None,
-                    declaration: types::ScenarioDeclaration {
+                    declaration: Some(types::ScenarioDeclaration {
                         event: event.clone(),
                         resolver: req.resolver.clone(),
                         declared_at: now.to_rfc3339(),
                         resolution_at: req.resolution_at[&event.id],
-                    },
+                    }),
                 })
             }).collect();
             store.insert_batch(records).map_err(|e| McpToolError::internal(format!("declaration persistence failed; if the journal synced, the complete declaration is recoverable by identical retry: {e}")))?;
@@ -1873,8 +1917,17 @@ impl ScenariosServer {
             // The stored declaration is authoritative: the caller no longer
             // resends events or resolver, so there is nothing to compare.
             for record in &records {
-                let declaration = &record.declaration;
-                if !declaration.is_prospective() {
+                if let Some(outcome) = req.outcomes.iter().find(|o| o.event_id == record.event_id)
+                    && record.outcome.is_some_and(|old| old != outcome.occurred)
+                {
+                    return Err(McpToolError::invalid_argument("conflicting outcome replay; corrections require a separately sourced version"));
+                }
+                // Legacy rows carry no declaration: they stay unscored
+                // history and cannot block scoring of declared siblings.
+                let Some(declaration) = &record.declaration else {
+                    continue;
+                };
+                if !record.is_prospective() {
                     return Err(McpToolError::invalid_argument("stored declared_at must precede resolution_at; hindsight declarations cannot be scored"));
                 }
                 if req.outcomes.iter().any(|o| o.event_id == record.event_id)
@@ -1882,20 +1935,20 @@ impl ScenariosServer {
                 {
                     return Err(McpToolError::invalid_argument("outcome cannot resolve before the declared resolution_at deadline"));
                 }
-                if let Some(outcome) = req.outcomes.iter().find(|o| o.event_id == record.event_id)
-                    && record.outcome.is_some_and(|old| old != outcome.occurred)
-                {
-                    return Err(McpToolError::invalid_argument("conflicting outcome replay; corrections require a separately sourced version"));
-                }
             }
             let unmatched: Vec<_> = req.outcomes.iter().filter(|o| !records.iter().any(|r| r.event_id == o.event_id)).map(|o| &o.event_id).collect();
             let mut per_event = Vec::new();
             let mut scores = Vec::new();
             for mut record in records {
                 if let Some(outcome) = req.outcomes.iter().find(|o| o.event_id == record.event_id) {
-                    let score = superforecast::brier_score(record.probability, outcome.occurred);
-                    scores.push(score);
-                    per_event.push(serde_json::json!({"event_id": record.event_id, "forecast_probability": record.probability, "outcome": outcome.occurred, "brier_score": score, "scoring_status": "scored", "unscored_reason": serde_json::Value::Null}));
+                    if record.has_declaration() {
+                        let score = superforecast::brier_score(record.probability, outcome.occurred);
+                        scores.push(score);
+                        per_event.push(serde_json::json!({"event_id": record.event_id, "forecast_probability": record.probability, "outcome": outcome.occurred, "brier_score": score, "scoring_status": "scored", "unscored_reason": serde_json::Value::Null}));
+                    } else {
+                        // Legacy history: record the outcome, never a score.
+                        per_event.push(serde_json::json!({"event_id": record.event_id, "forecast_probability": record.probability, "outcome": outcome.occurred, "brier_score": serde_json::Value::Null, "scoring_status": "unscored", "unscored_reason": "legacy record has no frozen declaration"}));
+                    }
                     if record.outcome.is_none() {
                         record.outcome = Some(outcome.occurred);
                         record.resolved_at = Some(today);

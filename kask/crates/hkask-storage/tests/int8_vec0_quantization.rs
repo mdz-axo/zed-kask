@@ -2,8 +2,9 @@
 //! column.
 //!
 //! These tests pin the MECHANISM: fresh stores quantize (the schema
-//! default), legacy float32 tables serve unchanged (dispatch), and the
-//! explicit conversion preserves rows and recall. The recall cost at
+//! default), legacy float32 tables are migrated on open (checked, under
+//! the exclusive maintenance lease), and the explicit conversion
+//! preserves rows and recall. The recall cost at
 //! corpus scale is not asserted here — it is measured by the calibration
 //! harness's replicate spread (`run-retrieval-replicates.sh`) on the real
 //! index, which is the gate the operator set for shipping the layer.

@@ -125,6 +125,47 @@ impl NostrViewer {
         (newest_mute, newest_bookmarks)
     }
 
+    /// Apply a relay list read to the NIP-51 states. An incomplete fan-out
+    /// (`every_relay_finished: false`) is not evidence of absence or of the
+    /// complete set: leave both states non-mutable so a toggle cannot
+    /// publish a replacement from a partial read (F024).
+    pub(super) fn apply_nip51_relay_feed(
+        &mut self,
+        feed: &Feed,
+        need_mute: bool,
+        need_bookmarks: bool,
+    ) {
+        if !feed.complete {
+            let error = "relay read incomplete: not every relay finished; refusing to treat the list as complete.";
+            if need_mute {
+                self.mutes_state = ReplaceableListState::RelayError(error.to_string());
+            }
+            if need_bookmarks {
+                self.bookmarks_state = ReplaceableListState::RelayError(error.to_string());
+            }
+            return;
+        }
+        let (newest_mute, newest_bookmarks) = Self::extract_nip51_from_rows(&feed.rows);
+        if need_mute {
+            self.mutes_state = match newest_mute {
+                Some((_, set, m_tags, m_content)) => {
+                    self.mutes_preserved = (m_tags, m_content);
+                    ReplaceableListState::Confirmed(set)
+                }
+                None => ReplaceableListState::ConfirmedEmpty,
+            };
+        }
+        if need_bookmarks {
+            self.bookmarks_state = match newest_bookmarks {
+                Some((_, set, b_tags, b_content)) => {
+                    self.bookmarks_preserved = (b_tags, b_content);
+                    ReplaceableListState::Confirmed(set)
+                }
+                None => ReplaceableListState::ConfirmedEmpty,
+            };
+        }
+    }
+
     fn load_nip51_lists_from_relays(
         &mut self,
         mine: String,
@@ -173,26 +214,7 @@ impl NostrViewer {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(feed) => {
-                        let (newest_mute, newest_bookmarks) =
-                            Self::extract_nip51_from_rows(&feed.rows);
-                        if need_mute {
-                            this.mutes_state = match newest_mute {
-                                Some((_, set, m_tags, m_content)) => {
-                                    this.mutes_preserved = (m_tags, m_content);
-                                    ReplaceableListState::Confirmed(set)
-                                }
-                                None => ReplaceableListState::ConfirmedEmpty,
-                            };
-                        }
-                        if need_bookmarks {
-                            this.bookmarks_state = match newest_bookmarks {
-                                Some((_, set, b_tags, b_content)) => {
-                                    this.bookmarks_preserved = (b_tags, b_content);
-                                    ReplaceableListState::Confirmed(set)
-                                }
-                                None => ReplaceableListState::ConfirmedEmpty,
-                            };
-                        }
+                        this.apply_nip51_relay_feed(&feed, need_mute, need_bookmarks);
                     }
                     Err(err) => {
                         if need_mute {
