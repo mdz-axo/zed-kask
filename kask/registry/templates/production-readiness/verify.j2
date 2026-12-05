@@ -41,7 +41,7 @@ the model.
 {% for ip in integration_points %}
   {% set found = namespace(value=false) %}
   {% for row in audit_rows %}
-    {% if row.integration_point == ip.name and row.audited == true %}
+    {% if row.integration_point == ip.name and row.audited is sameas true %}
       {% set found.value = true %}
     {% endif %}
   {% endfor %}
@@ -51,7 +51,7 @@ the model.
 {% endfor %}
 {% set deps_audited = coverage.deps_audited %}
 {% set open_critical = open_findings | selectattr("severity", "equalto", "critical") | list | length %}
-{% set tests_passed = test_results.tests_passed | default(0) %}
+{% set tests_passed = test_results.tests_passed if test_results.tests_passed is sameas 0 or test_results.tests_passed is sameas 1 else 0 %}
 {% set clippy_exit = test_results.clippy_exit | default(-1) %}
 
 ## Task

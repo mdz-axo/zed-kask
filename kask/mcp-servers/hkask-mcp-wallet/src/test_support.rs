@@ -6,13 +6,20 @@
 //! `interop/regtest/src/lib.rs`). Compiled unconditionally, like the other
 //! crates' `test_support` modules; never called from production paths.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
+use hkask_types::WebID;
+use hkask_wallet_core::WalletNetwork;
 use zeroize::Zeroizing;
 
 use crate::approval::{ApprovalError, ApprovalPort};
+use crate::config::WalletConfig;
+use crate::engine::{HttpConnectorFactory, WalletEngine};
+use crate::server::WalletServer;
 
 /// Approval port that approves every spend. `echo_won_fields` mirrors the
 /// request's WoN settlement fields into the receipt, as the editor does for
@@ -29,6 +36,31 @@ impl ApprovePort {
             echo_won_fields,
         }
     }
+}
+
+/// In-memory regtest wallet server with the caller's approval port.
+pub async fn test_server(approval: Arc<dyn ApprovalPort>) -> WalletServer {
+    let config = WalletConfig {
+        network: WalletNetwork::Regtest,
+        mainnet_enabled: false,
+        per_tx_cap_sats: 10_000,
+        daily_cap_sats: 50_000,
+        max_fee_sats: 100,
+        allowed_mints: vec![],
+        default_mint: String::new(),
+        nwc_label: String::new(),
+        db_path: std::env::temp_dir()
+            .join(format!("hkask-wallet-test-{}.db", uuid::Uuid::new_v4())),
+    };
+    let engine = WalletEngine::open_in_memory(
+        config,
+        Zeroizing::new([1u8; 64]),
+        approval.clone(),
+        Arc::new(HttpConnectorFactory::new(true)),
+    )
+    .await
+    .expect("in-memory engine");
+    WalletServer::new(WebID::new(), Some(Arc::new(engine)), None, approval)
 }
 
 #[async_trait]

@@ -58,7 +58,7 @@ never typed by the model.
 {% set paths_classified = coverage.paths_classified %}
 {% set rtw = namespace(total=0, covered=0) %}
 {% for path in paths %}
-  {% if path.read_then_write != false %}
+  {% if path.read_then_write is not sameas false %}
     {% set rtw.total = rtw.total + 1 %}
     {% set found = namespace(value=false) %}
     {% for row in anomaly_rows %}
@@ -72,17 +72,30 @@ never typed by the model.
   {% endif %}
 {% endfor %}
 {% set anomaly_rows_total = anomaly_rows | length %}
-{% set row_checks = namespace(with_reason=0) %}
+{% set row_checks = namespace(with_reason=0, reproduced=0, prevented=0) %}
 {% for row in anomaly_rows %}
-  {% if row.reproduced == false and (row.evidence | default("")) != "" %}
-    {% set row_checks.with_reason = row_checks.with_reason + 1 %}
+  {% if row.reproduced is sameas true %}
+    {% set row_checks.reproduced = row_checks.reproduced + 1 %}
+    {% if row.prevention_test_passed is sameas true %}
+      {% set row_checks.prevented = row_checks.prevented + 1 %}
+    {% endif %}
+  {% elif row.reproduced is sameas false %}
+    {% if row.evidence is defined and row.evidence is string and row.evidence != "" %}
+      {% set row_checks.with_reason = row_checks.with_reason + 1 %}
+    {% endif %}
   {% endif %}
 {% endfor %}
-{% set anomalies_reproduced = anomaly_rows | selectattr("reproduced", "equalto", true) | list | length %}
-{% set anomalies_prevented = anomaly_rows | selectattr("reproduced", "equalto", true) | selectattr("prevention_test_passed", "equalto", true) | list | length %}
-{% set tests_passed = 1 if test_results.cargo_test_exit == 0 else 0 %}
+{% set anomalies_reproduced = row_checks.reproduced %}
+{% set anomalies_prevented = row_checks.prevented %}
+{% set tests_passed = 1 if test_results.cargo_test_exit is sameas 0 else 0 %}
 {% set decisions_total = decisions | length %}
-{% set decisions_recorded = decisions | selectattr("recorded", "equalto", true) | list | length %}
+{% set decision_checks = namespace(recorded=0) %}
+{% for decision in decisions %}
+  {% if decision.recorded is sameas true %}
+    {% set decision_checks.recorded = decision_checks.recorded + 1 %}
+  {% endif %}
+{% endfor %}
+{% set decisions_recorded = decision_checks.recorded %}
 {% set open_critical = open_findings | selectattr("severity", "equalto", "critical") | list | length %}
 
 ## Method
@@ -90,18 +103,19 @@ never typed by the model.
 1. `paths_total` is the number of supplied paths; `paths_classified` is the
    number of paths with at least one matching decision row. A path without a
    decision is unclassified; duplicate decision rows do not increase coverage.
-2. `rtw_paths_total` counts paths whose `read_then_write` is not `false`
-   (a missing field fails closed); `rtw_paths_covered` counts those with at
-   least one anomaly row. `anomaly_rows_with_reason` counts non-reproduced
-   rows with non-empty evidence.
-3. `anomalies_reproduced` counts rows with `reproduced: true`;
+2. `rtw_paths_total` counts paths whose `read_then_write` is not literally
+   `false` (a missing field or a non-boolean value fails closed);
+   `rtw_paths_covered` counts those with at least one anomaly row.
+   `anomaly_rows_with_reason` counts literal `reproduced: false` rows with
+   non-empty string evidence.
+3. `anomalies_reproduced` counts rows with literal `reproduced: true`;
    `anomalies_prevented` counts those rows whose `prevention_test_passed` is
-   true. `tests_passed` is `1` only when `test_results` records a zero
-   `cargo test` exit.
+   literally `true`. `tests_passed` is `1` only when `cargo_test_exit` is the
+   integer `0`; boolean `false` is not a passing exit code.
 4. `isolation_level` is the measured level supplied by the caller; a blank
    value fails DS-2 closed. `decisions_recorded` counts decision rows with
-   `recorded: true`; `open_critical` counts supplied open findings with
-   `severity: "critical"`.
+   literal `recorded: true`; `open_critical` counts supplied open findings
+   with `severity: "critical"`.
 5. Carry forward every supplied open finding that is not resolved by the
    measured test results. Do not drop a finding because the code looks fixed;
    only a passing test or a recorded decision resolves it.

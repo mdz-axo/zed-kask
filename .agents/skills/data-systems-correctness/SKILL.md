@@ -264,17 +264,24 @@ verdict into an env — take them from the `verification` object, the
   (define ds (if (listp decisions) decisions (list)))
   (define as (if (listp anomaly_rows) anomaly_rows (list)))
   (define same-id (lambda (a b) (and (stringp a) (stringp b) (string= a b))))
-  (define covered (lambda (p xs) (if (is_null xs) false (if (same-id (assoc "path_id" (car xs)) (assoc "id" p)) true (covered p (cdr xs))))))
+  (define id-of (lambda (p) (assoc "id" p)))
+  (define valid-id (lambda (x) (and (stringp x) (not (string= x "")))))
+  (define all-valid-ids (lambda (xs) (if (is_null xs) true (and (valid-id (id-of (car xs))) (all-valid-ids (cdr xs))))))
+  (define id-known (lambda (id xs) (if (is_null xs) false (or (same-id id (id-of (car xs))) (id-known id (cdr xs))))))
+  (define unique-ids (lambda (xs) (if (is_null xs) true (and (not (id-known (id-of (car xs)) (cdr xs))) (unique-ids (cdr xs))))))
+  (define covered (lambda (p xs) (if (is_null xs) false (if (same-id (assoc "path_id" (car xs)) (id-of p)) true (covered p (cdr xs))))))
   (define all-covered (lambda (xs ys) (if (is_null xs) true (and (covered (car xs) ys) (all-covered (cdr xs) ys)))))
-  (define known (lambda (d xs) (if (is_null xs) false (if (same-id (assoc "path_id" d) (assoc "id" (car xs))) true (known d (cdr xs))))))
+  (define known (lambda (d xs) (if (is_null xs) false (if (same-id (assoc "path_id" d) (id-of (car xs))) true (known d (cdr xs))))))
   (define all-known (lambda (xs ys) (if (is_null xs) true (and (known (car xs) ys) (all-known (cdr xs) ys)))))
   (define needs-anomaly (lambda (p) (not (eq (assoc "read_then_write" p) false))))
-  (define anomaly-covered (lambda (p xs) (if (is_null xs) false (if (same-id (assoc "path_id" (car xs)) (assoc "id" p)) true (anomaly-covered p (cdr xs))))))
+  (define anomaly-covered (lambda (p xs) (if (is_null xs) false (if (same-id (assoc "path_id" (car xs)) (id-of p)) true (anomaly-covered p (cdr xs))))))
   (define all-rtw-covered (lambda (xs ys) (if (is_null xs) true (and (or (not (needs-anomaly (car xs))) (anomaly-covered (car xs) ys)) (all-rtw-covered (cdr xs) ys)))))
+  (define anomaly-known (lambda (a xs) (if (is_null xs) false (or (same-id (assoc "path_id" a) (id-of (car xs))) (anomaly-known a (cdr xs))))))
+  (define all-anomaly-known (lambda (xs ys) (if (is_null xs) true (and (anomaly-known (car xs) ys) (all-anomaly-known (cdr xs) ys)))))
   (define boolp (lambda (x) (or (eq x true) (eq x false))))
-  (define row-ok (lambda (a) (let ((r (assoc "reproduced" a))) (and (boolp r) (if (eq r true) (eq (assoc "prevention_test_passed" a) true) (and (stringp (assoc "evidence" a)) (not (string= (assoc "evidence" a) ""))))))))
+  (define row-ok (lambda (a) (let ((r (assoc "reproduced" a))) (and (boolp r) (if (eq r true) (and (eq (assoc "prevention_test_passed" a) true) (stringp (assoc "evidence" a)) (not (string= (assoc "evidence" a) ""))) (and (stringp (assoc "evidence" a)) (not (string= (assoc "evidence" a) ""))))))))
   (define all-rows-ok (lambda (xs) (if (is_null xs) true (and (row-ok (car xs)) (all-rows-ok (cdr xs))))))
-  (and (> (length ps) 0) (= (length ds) (length ps)) (all-covered ps ds) (all-known ds ps) (all-rtw-covered ps as) (all-rows-ok as) (numberp tests_passed) (= tests_passed 1)))
+  (and (> (length ps) 0) (all-valid-ids ps) (unique-ids ps) (= (length ds) (length ps)) (all-covered ps ds) (all-known ds ps) (all-rtw-covered ps as) (all-anomaly-known as ps) (all-rows-ok as) (numberp tests_passed) (= tests_passed 1)))
 ```
 
 - env:
@@ -286,15 +293,16 @@ verdict into an env — take them from the `verification` object, the
     "tests_passed": 1
   }
   ```
-  The gate requires a non-empty path set, checks path/decision coverage by
-  identity, requires every read-then-write path to have an anomaly row,
-  requires `reproduced` to be a boolean, requires every non-reproduced row to
-  carry a non-empty reason, and requires every reproduced row to have a
-  passing prevention test. A read-only path needs no anomaly row.
-  `tests_passed` is `1` only when `cargo test` exited 0.
+  The gate requires a non-empty path set with unique non-empty ids, checks
+  path/decision coverage by identity, requires every read-then-write path to
+  have an anomaly row, requires every anomaly row to name a known path,
+  requires `reproduced` to be a boolean, requires every row to carry
+  non-empty evidence, and requires every reproduced row to have a passing
+  prevention test. A read-only path needs no anomaly row. `tests_passed` is
+  `1` only when `cargo test` exited 0.
 - receipts:
   ```lisp-receipts
-  {"gate":"DS-1","case":"all-covered","env":{"paths":[{"id":"P1","read_then_write":true},{"id":"P2","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P2"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":true}],"tests_passed":1},"expected":true}
+  {"gate":"DS-1","case":"all-covered","env":{"paths":[{"id":"P1","read_then_write":true},{"id":"P2","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P2"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":true,"evidence":"test"}],"tests_passed":1},"expected":true}
   {"gate":"DS-1","case":"read-only-path-needs-no-anomaly-row","env":{"paths":[{"id":"P1","read_then_write":false}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":true}
   {"gate":"DS-1","case":"unclassified-path","env":{"paths":[{"id":"P1","read_then_write":false},{"id":"P2","read_then_write":false},{"id":"P3","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P2"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"duplicate-decision-masks-path","env":{"paths":[{"id":"P1","read_then_write":false},{"id":"P2","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
@@ -302,11 +310,15 @@ verdict into an env — take them from the `verification` object, the
   {"gate":"DS-1","case":"missing-anomaly-row-for-rtw-path","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"non-reproduced-with-reason","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":false,"evidence":"serializable isolation excludes write skew"}],"tests_passed":1},"expected":true}
   {"gate":"DS-1","case":"non-reproduced-without-reason","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":false,"evidence":""}],"tests_passed":1},"expected":false}
-  {"gate":"DS-1","case":"unprevented-anomaly","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":false}],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"unprevented-anomaly","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":false,"evidence":"test"}],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"reproduced-without-evidence-fails","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":true,"prevention_test_passed":true}],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"no-reproduction-clean","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":false,"evidence":"no interleaving reproduces under serializable isolation"}],"tests_passed":1},"expected":true}
   {"gate":"DS-1","case":"missing-read-then-write-field-fails-closed","env":{"paths":[{"id":"P1"}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"non-boolean-reproduced-fails","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"P1","reproduced":"true","evidence":"reason","prevention_test_passed":false}],"tests_passed":1},"expected":false}
   {"gate":"DS-1","case":"empty-audit-fails","env":{"paths":[],"decisions":[],"anomaly_rows":[],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"empty-path-id-fails","env":{"paths":[{"id":"","read_then_write":false}],"decisions":[{"path_id":""}],"anomaly_rows":[],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"duplicate-path-ids-fails","env":{"paths":[{"id":"P1","read_then_write":false},{"id":"P1","read_then_write":false}],"decisions":[{"path_id":"P1"},{"path_id":"P1"}],"anomaly_rows":[],"tests_passed":1},"expected":false}
+  {"gate":"DS-1","case":"unknown-anomaly-path-fails","env":{"paths":[{"id":"P1","read_then_write":true}],"decisions":[{"path_id":"P1"}],"anomaly_rows":[{"path_id":"typo","reproduced":false,"evidence":"reason"}],"tests_passed":1},"expected":false}
   ```
 - `false` is a finding: name which conjunct failed before acting.
 
@@ -418,7 +430,7 @@ template's `[inference]` contract):
 ```json
 {
   "paths": [{"id": "P1", "read_then_write": true}],
-  "anomaly_rows": [{"path_id": "P1", "anomaly": "write_skew", "reproduced": true, "prevention_test_passed": true, "evidence": "<test>", "severity": "critical", "invariant_refs": ["I1"]}]
+  "anomaly_rows": [{"path_id": "P1", "anomaly": "write_skew", "reproduced": true, "prevention_test_passed": true, "evidence": "<test>", "severity": "critical", "invariant_refs": ["I1"]}],
   "decisions": [{"path_id": "P1", "choice": "isolation", "setting": "serializable", "rationale": "<why>", "tradeoff": "<cost>", "human_gate": "approved", "recorded": true}],
   "isolation_level": "serializable",
   "test_results": {"cargo_test_exit": 0, "clippy_exit": 0, "tests": ["<test name and red/green observation>"]},
@@ -433,11 +445,12 @@ The DS-1, DS-2 and DS-3 receipts above are executed live through
 `bash kask/scripts/check-skill-lisp-forms.sh`: a fully covered workload with
 reproduced-and-prevented anomalies passes; a read-only path with no anomaly
 row passes; a non-reproduced row with a reason passes. An empty audit, an
-unclassified path, a duplicate decision that masks a path, an unknown
-decision path, a read-then-write path with no anomaly row, a non-boolean
-`reproduced` flag, a non-reproduced row without a reason, an unprevented
-anomaly, an undocumented isolation level, an unrecorded decision, and an
-open critical finding each fail closed; DS-3
+empty or duplicate path id, an unclassified path, a duplicate decision that
+masks a path, an unknown decision path, a read-then-write path with no
+anomaly row, an anomaly row naming an unknown path, a non-boolean
+`reproduced` flag, a row without evidence, an unprevented anomaly, an
+undocumented isolation level, an unrecorded decision, and an open critical
+finding each fail closed; DS-3
 returns `done`, `iterate`, `stop-and-report`, and `invalid` on the measured
 counts. The forms are executed at use time, never anchored in code.
 

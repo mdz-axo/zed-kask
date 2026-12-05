@@ -1,7 +1,5 @@
 //! `wallet_won_settle` through the public `Parameters<T>` tool seam.
 
-mod common;
-
 use std::sync::Arc;
 
 use hkask_mcp_test_support::parse_envelope;
@@ -16,7 +14,7 @@ fn approve_port() -> Arc<ApprovePort> {
 }
 
 async fn test_server() -> WalletServer {
-    common::test_server(approve_port()).await
+    hkask_mcp_wallet::test_support::test_server(approve_port()).await
 }
 
 fn read_json(dir: &std::path::Path, name: &str) -> Value {
