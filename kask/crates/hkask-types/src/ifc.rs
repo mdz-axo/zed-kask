@@ -1,17 +1,20 @@
 //! S1 information-flow control primitives — observe-mode prototype.
 //!
 //! Trust labels are attached at ingress, never inferred from content. This
-//! module is deliberately pure: no I/O, no blocking, and no enforcement. The
-//! only global state is the observe-record ring buffer, the process-wide
-//! enable mirror (for crates that cannot read `KaskSettings` directly), and
-//! the per-caller context registry used to carry turn taint across the
-//! `McpRuntime::invoke` boundary.
+//! module blocks nothing and enforces nothing. Its only global state is the
+//! observe-record ring buffer, the optional durable JSONL observe-log path
+//! (Phase 3 review surface), the process-wide enable mirror (for crates that
+//! cannot read `KaskSettings` directly), and the per-caller context registry
+//! used to carry turn taint across the `McpRuntime::invoke` boundary. The
+//! only I/O is appending an emitted record to the configured observe-log
+//! path.
 //!
 //! Phase 1 of the ratified S1 plan (`s1-observe-mode-plan.md`): the decision
 //! function is total and the observe records are the only output. Phase 4
 //! enforcement is separately gated.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, RwLock};
 
@@ -286,6 +289,68 @@ pub const fn would_require_approval(_sink: SensitiveSink, context_label: TrustLa
     matches!(context_label, TrustLabel::UntrustedExternal)
 }
 
+/// Whether a sensitive sink's arguments derive from tainted content that
+/// was inspected into the turn.
+///
+/// Phase 2 narrowing (operator-authorized 2026-12-05, option 1:
+/// argument-level provenance). The fact is supplied by the caller; the
+/// decision function never infers it from text. `Unknown` is conservative
+/// and counts as derived, so an enforcement point that does not track
+/// provenance behaves exactly like Phase 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArgumentProvenance {
+    DerivedFromTainted,
+    NotDerivedFromTainted,
+    Unknown,
+}
+
+impl ArgumentProvenance {
+    pub const fn may_derive_from_taint(self) -> bool {
+        !matches!(self, Self::NotDerivedFromTainted)
+    }
+}
+
+/// Whether the operator's own turn message requested the sensitive action.
+///
+/// Phase 2 narrowing (operator-authorized 2026-12-05, option 2:
+/// operator-intent tracking). The fact is supplied by the caller; the
+/// decision function never infers it from content. `Unknown` is
+/// conservative and counts as not requested, so an enforcement point that
+/// does not track intent behaves exactly like Phase 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorIntent {
+    Requested,
+    NotRequested,
+    Unknown,
+}
+
+impl OperatorIntent {
+    pub const fn is_requested(self) -> bool {
+        matches!(self, Self::Requested)
+    }
+}
+
+/// The narrowed Phase 2 decision function.
+///
+/// A sensitive sink reached from a tainted (`untrusted_external`) context
+/// would require approval unless BOTH narrowing facts vouch for the call:
+/// its arguments do not derive from tainted content (argument-level
+/// provenance) and the operator's own message requested the sink
+/// (operator-intent tracking). Unknown facts are conservative: unknown
+/// provenance counts as derived, unknown intent as not requested. With
+/// both facts unknown this is exactly [`would_require_approval`].
+pub const fn would_require_approval_with_provenance(
+    sink: SensitiveSink,
+    context_label: TrustLabel,
+    argument_provenance: ArgumentProvenance,
+    operator_intent: OperatorIntent,
+) -> bool {
+    would_require_approval(sink, context_label)
+        && (argument_provenance.may_derive_from_taint() || !operator_intent.is_requested())
+}
+
 /// Turn-scoped taint. Empty at turn start; a source is added only when an
 /// `untrusted_external` value is inspected into the model-visible
 /// conversation. Merely storing a tool result does not taint.
@@ -361,6 +426,8 @@ pub struct IfcObserveRecord {
     pub context_label: TrustLabel,
     pub taint_sources: Vec<TaintSource>,
     pub decision: IfcDecision,
+    pub argument_provenance: ArgumentProvenance,
+    pub operator_intent: OperatorIntent,
 }
 
 impl IfcObserveRecord {
@@ -383,6 +450,8 @@ impl IfcObserveRecord {
             context_label,
             taint_sources,
             decision: IfcDecision::WouldRequireApproval,
+            argument_provenance: ArgumentProvenance::Unknown,
+            operator_intent: OperatorIntent::Unknown,
         }
     }
 
@@ -399,6 +468,43 @@ impl IfcObserveRecord {
     ) -> Option<Self> {
         would_require_approval(sink, context_label).then(|| {
             Self::new(
+                enforcement_point,
+                thread_id,
+                turn_id,
+                tool,
+                sink,
+                context_label,
+                taint_sources,
+            )
+        })
+    }
+
+    /// Narrowed variant: build a record only when the Phase 2 narrowed
+    /// decision says approval would be required. Callers that cannot
+    /// supply provenance/intent must keep using [`Self::for_decision`],
+    /// which is the conservative Phase 1 policy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn for_narrowed_decision(
+        enforcement_point: IfcEnforcementPoint,
+        thread_id: impl Into<String>,
+        turn_id: impl Into<String>,
+        tool: impl Into<String>,
+        sink: SensitiveSink,
+        context_label: TrustLabel,
+        taint_sources: Vec<TaintSource>,
+        argument_provenance: ArgumentProvenance,
+        operator_intent: OperatorIntent,
+    ) -> Option<Self> {
+        would_require_approval_with_provenance(
+            sink,
+            context_label,
+            argument_provenance,
+            operator_intent,
+        )
+        .then(|| Self {
+            argument_provenance,
+            operator_intent,
+            ..Self::new(
                 enforcement_point,
                 thread_id,
                 turn_id,
@@ -430,12 +536,74 @@ pub fn record_observe(record: IfcObserveRecord) {
         taint_sources = ?record.taint_sources,
         "S1 observe: sensitive sink reached from a tainted context (allowed)"
     );
+    if let Some(path) = observe_log_path() {
+        append_observe_jsonl(&path, &record);
+    }
     if let Ok(mut log) = OBSERVE_LOG.write() {
         if log.len() >= OBSERVE_LOG_CAP {
             log.remove(0);
         }
         log.push(record);
     }
+}
+
+/// Durable Phase 3 review surface. When configured, every emitted record is
+/// appended as one JSON line (with the emitting pid) so the operator can
+/// review observe decisions after the process exits. `None` disables durable
+/// writes; the ring buffer and tracing target are unaffected.
+static OBSERVE_LOG_PATH: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(|| RwLock::new(None));
+
+pub fn set_observe_log_path(path: Option<PathBuf>) {
+    if let Ok(mut slot) = OBSERVE_LOG_PATH.write() {
+        *slot = path;
+    }
+}
+
+pub fn observe_log_path() -> Option<PathBuf> {
+    OBSERVE_LOG_PATH.read().ok().and_then(|slot| slot.clone())
+}
+
+fn append_observe_jsonl(path: &Path, record: &IfcObserveRecord) {
+    use std::io::Write as _;
+
+    let Ok(line) = serde_json::to_string(&serde_json::json!({
+        "pid": std::process::id(),
+        "record": record,
+    })) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            let _ = writeln!(file, "{line}");
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.ifc.observe",
+                %error,
+                path = %path.display(),
+                "failed to append durable IFC observe log"
+            );
+        }
+    }
+}
+
+/// Read a durable JSONL observe log in file order. Blank lines and
+/// malformed records are skipped.
+pub fn read_observe_log(path: &Path) -> std::io::Result<Vec<IfcObserveRecord>> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|value| serde_json::from_value(value.get("record")?.clone()).ok())
+        .collect())
 }
 
 pub fn observe_records() -> Vec<IfcObserveRecord> {
@@ -617,6 +785,109 @@ mod tests {
     }
 
     #[test]
+    fn narrowed_decision_requires_provenance_and_operator_intent() {
+        use ArgumentProvenance::{DerivedFromTainted, NotDerivedFromTainted};
+        use OperatorIntent::{NotRequested, Requested};
+        let sink = SensitiveSink::TerminalOrSubprocess;
+        let tainted = TrustLabel::UntrustedExternal;
+
+        // Content-driven sink with tainted arguments: approval.
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            DerivedFromTainted,
+            NotRequested
+        ));
+        // Tainted arguments still require approval even when the operator
+        // asked for the sink: the argument content is the injection path.
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            DerivedFromTainted,
+            Requested
+        ));
+        // A content-driven sink requires approval even with clean arguments.
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            NotDerivedFromTainted,
+            NotRequested
+        ));
+        // The only suppression: clean arguments AND an operator request.
+        assert!(!would_require_approval_with_provenance(
+            sink,
+            tainted,
+            NotDerivedFromTainted,
+            Requested
+        ));
+        // Unknown facts are conservative and preserve Phase 1 behavior.
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            ArgumentProvenance::Unknown,
+            OperatorIntent::Unknown
+        ));
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            ArgumentProvenance::Unknown,
+            Requested
+        ));
+        assert!(would_require_approval_with_provenance(
+            sink,
+            tainted,
+            NotDerivedFromTainted,
+            OperatorIntent::Unknown
+        ));
+        // Untainted contexts never require approval.
+        for label in [TrustLabel::Operator, TrustLabel::TrustedLocal] {
+            assert!(!would_require_approval_with_provenance(
+                sink,
+                label,
+                DerivedFromTainted,
+                NotRequested
+            ));
+        }
+    }
+
+    #[test]
+    fn narrowed_observe_records_carry_the_narrowing_facts() {
+        let suppressed = IfcObserveRecord::for_narrowed_decision(
+            IfcEnforcementPoint::ThreadDispatch,
+            "thread-1",
+            "turn-1",
+            "kanban_goal_close",
+            SensitiveSink::GoalClosureOrCorrection,
+            TrustLabel::UntrustedExternal,
+            vec![TaintSource::tool_result("kanban_task_list")],
+            ArgumentProvenance::NotDerivedFromTainted,
+            OperatorIntent::Requested,
+        );
+        assert!(
+            suppressed.is_none(),
+            "operator-requested sink with clean arguments must not record"
+        );
+
+        let record = IfcObserveRecord::for_narrowed_decision(
+            IfcEnforcementPoint::ThreadDispatch,
+            "thread-1",
+            "turn-1",
+            "terminal",
+            SensitiveSink::TerminalOrSubprocess,
+            TrustLabel::UntrustedExternal,
+            vec![TaintSource::fetched_document("fetch")],
+            ArgumentProvenance::DerivedFromTainted,
+            OperatorIntent::NotRequested,
+        )
+        .expect("content-driven sink with tainted arguments must record");
+        assert_eq!(
+            record.argument_provenance,
+            ArgumentProvenance::DerivedFromTainted
+        );
+        assert_eq!(record.operator_intent, OperatorIntent::NotRequested);
+    }
+
+    #[test]
     fn sink_classification_covers_representative_tools() {
         assert_eq!(
             SensitiveSink::classify_tool_name("terminal"),
@@ -677,6 +948,37 @@ mod tests {
             "observe record must name the sink and taint source"
         );
         clear_observe_records();
+    }
+
+    #[test]
+    fn durable_observe_log_round_trips_records() {
+        let dir =
+            std::env::temp_dir().join(format!("hkask-ifc-observe-test-{}", std::process::id()));
+        let path = dir.join("observe.jsonl");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        set_observe_log_path(Some(path.clone()));
+        let record = IfcObserveRecord::for_decision(
+            IfcEnforcementPoint::ThreadDispatch,
+            "durable-observe-test",
+            "turn-1",
+            "terminal",
+            SensitiveSink::TerminalOrSubprocess,
+            TrustLabel::UntrustedExternal,
+            vec![TaintSource::fetched_document("fetch")],
+        )
+        .expect("tainted sink records");
+        record_observe(record.clone());
+        set_observe_log_path(None);
+
+        let records = read_observe_log(&path).expect("durable log reads");
+        let matching: Vec<_> = records
+            .into_iter()
+            .filter(|candidate| candidate.thread_id == "durable-observe-test")
+            .collect();
+        assert_eq!(matching, vec![record]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

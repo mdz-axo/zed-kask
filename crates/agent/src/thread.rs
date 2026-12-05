@@ -3893,6 +3893,11 @@ impl Thread {
         let ifc_enabled = ifc_enabled_from_settings(cx);
         self.kask.ifc_begin_turn(ifc_enabled);
         hkask_types::ifc::set_ifc_enabled(ifc_enabled);
+        // Phase 3: durable observe review surface. Flag-off clears the path so
+        // a disabled pilot cannot leave writes behind.
+        hkask_types::ifc::set_observe_log_path(
+            ifc_enabled.then(|| paths::logs_dir().join("hkask-ifc-observe.jsonl")),
+        );
         let ifc_caller = native_thread_calling_actor(self.id());
         if !ifc_enabled {
             hkask_types::ifc::clear_call_context(&ifc_caller);
