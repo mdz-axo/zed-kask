@@ -1,8 +1,8 @@
 ---
 title: "Refactor-architecture audit — remediation record (2026-12-02)"
 audience: [architects, developers, agents]
-last_updated: 2026-12-03
-version: "1.1.0"
+last_updated: 2026-12-04
+version: "1.1.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [trust, lifecycle]
@@ -628,7 +628,7 @@ runtime or skill callers.
   `DEFAULT_MEDIA_TAGGING_MODEL` were removed with the grounded tagging
   pass, their only production consumer; the sound-annotation setting stays
   (the speaker pass's audio source still uses it).
-- Fleet total is 238 tools. C5 (corpus cache writer) and C6 (media EDL
+- Fleet total is 239 tools. C5 (corpus cache writer) and C6 (media EDL
   plan normalization) are moot: their target tools were deleted.
 
 `curator_consult` was kept: 13 calls in the window and designed callers in

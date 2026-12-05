@@ -1,8 +1,8 @@
 ---
 title: "logic skill — routing and gate benchmark (2026-11-30)"
 audience: [developers, agents]
-last_updated: 2026-11-30
-version: "1.0.0"
+last_updated: 2026-12-04
+version: "1.0.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, lifecycle, trust]
@@ -122,7 +122,7 @@ The GLM runs exposed that neither routing skill nor gates could check ABox consi
 
 - **Semantics:** positive/negative membership assertions, closed under subsumption (forward for `+`, backward for `−`) and covering axioms (`A ⊔ B ⊒ ⊤`: a negated member forces the other positive); clash = same individual holds a concept both positively and negatively, or holds both members of a declared disjoint pair.
 - **Scope, deliberately:** no role axioms, no nominals, no cardinality, no justifications (minimal-diagnosis is a separate problem — Kalyanpur et al., *Finding All Justifications of OWL DL Entailments*, ISWC 2007). `true` = "no clash found under the stated axioms", never "satisfiable in general".
-- **Live verification:** 8 receipts (direct disjoint clash → false; clash via subsumption closure → false; positive/negative clash via subsumption → false; cover-induced clash via Rock → false; cover with no clash → true; three-link transitivity → false; trivial/empty inputs → true). All pass via `check-skill-lisp-forms.sh` (294 candidates, 0 defects).
+- **Live verification:** 8 receipts (direct disjoint clash → false; clash via subsumption closure → false; positive/negative clash via subsumption → false; cover-induced clash via Rock → false; cover with no clash → true; three-link transitivity → false; trivial/empty inputs → true). All pass via `check-skill-lisp-forms.sh` (307 candidates, 0 defects).
 - **DL4 now answerable mechanically:** `tweety:Bird`, `tweety:Rock`, `disjoint(Bird, Rock)` → LOG-4 `false` (clash). **DL6 part (a)** (coverage forces `Human`) remains a semantic derivation, not a clash check — it stays with the model + operator, with LOG-4 as the contradiction backstop.
 - DL template updated to invoke LOG-4 when an ABox with disjointness/coverage is in play.
 

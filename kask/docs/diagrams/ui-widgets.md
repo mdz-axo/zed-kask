@@ -1,8 +1,8 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-12-01
-version: "1.5.0"
+last_updated: 2026-12-04
+version: "1.5.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -134,7 +134,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
 status: VERIFIED
 -->
@@ -263,7 +263,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L122, VerificationBody L136, TaskActivityBody L147, board_with_tasks L160); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L98-119 — no disagree_draft, render_dispatch_status L231, KanbanColumn L81, group_tasks_into_columns L791); crates/hkask-kanban-widget/src/move_controller.rs (fields L62-77, stage_move L124, confirm_move L145, cancel_move L160, dispatch_move L174, cancel_dispatch L260)
 status: VERIFIED
 -->
@@ -380,7 +380,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-SCENARIOS
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/hkask-scenarios-widget/src/block.rs (ScenariosBlockBody L28, PipelineOverview L46, RecentForecast L60, CalibrationSummary L76, EventTreeSummary L96, EventNode L110); crates/hkask-scenarios-widget/src/view.rs (ScenariosWidget L53, ScaffoldingPrompt L495, scaffolding_for_state L501, SC-18 pin scenarios_widget_has_no_rung_dispatch_surface L684)
 status: VERIFIED
 -->

@@ -1,8 +1,8 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-11-18
-version: "0.40.3"
+last_updated: 2026-12-04
+version: "0.39.6"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -103,7 +103,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STD-001
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:99-112
 status: VERIFIED
 -->

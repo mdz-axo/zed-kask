@@ -1,8 +1,8 @@
 ---
 title: "Nostr Blossom MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-29
-version: "0.1.0"
+last_updated: 2026-12-04
+version: "0.1.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -18,8 +18,8 @@ The Nostr Blossom server (D109) is a local content-addressed media sidecar imple
 
 ## Storage, HTTP perimeter & announcement
 
-1. **Content-addressed store (`BlobStore`):** Stores verified blobs under `{data_dir}/mcp/nostr-blossom/blobs/<aa>/<sha256>` alongside a SQLite metadata index at `{data_dir}/mcp/nostr-blossom/index.db` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/storage.rs:80@BlobStore`, `kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:51-59@default_store_dir`). Uploads stream to disk while hashing so digests are verified before commit; `DELETE /<sha256>` is reference-counted per owning author (`DeleteOutcome` removes bytes from disk only when the last owner deletes the blob).
-2. **Loopback HTTP listener & `Host` check (`http.rs`):** Binds `127.0.0.1:<port>` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:42`, via `hkask_mcp_server::loopback::bind_loopback`; `kask/mcp-servers/hkask-mcp-nostr-blossom/src/http.rs:1065@serve`), enforces browser/DNS-rebinding `Host` header checks (accepting loopback or the configured `public_host`), and requires allowlisted `kind: 24242` Nostr signatures for uploads and deletes.
+1. **Content-addressed store (`BlobStore`):** Stores verified blobs under `{data_dir}/mcp/nostr-blossom/blobs/<aa>/<sha256>` alongside a SQLite metadata index at `{data_dir}/mcp/nostr-blossom/index.db` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/storage.rs:83@BlobStore`, `kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:51-59@default_store_dir`). Uploads stream to disk while hashing so digests are verified before commit; `DELETE /<sha256>` is reference-counted per owning author (`DeleteOutcome` removes bytes from disk only when the last owner deletes the blob).
+2. **Loopback HTTP listener & `Host` check (`http.rs`):** Binds `127.0.0.1:<port>` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:42`, via `hkask_mcp_server::loopback::bind_loopback`; `kask/mcp-servers/hkask-mcp-nostr-blossom/src/http.rs:1117@serve`), enforces browser/DNS-rebinding `Host` header checks (accepting loopback or the configured `public_host`), and requires allowlisted `kind: 24242` Nostr signatures for uploads and deletes.
 3. **Listener announcement (`AnnouncementGuard`):** Writes `mcp/nostr-blossom/listener.json` under `HKASK_DATA_DIR` on bind so `hkask-mcp-nostr-client` discovers the active loopback endpoint (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/hkask_mcp_nostr_blossom.rs:30-66@start_with`, `kask/crates/hkask-mcp-server/src/loopback_announcement.rs:29@AnnouncementGuard`).
 4. **Zero credentials:** Receives `credentials: &[]` — verifies `kind: 24242` signatures and holds no secret key or SQLCipher passphrase (`index.db` indexes public Nostr blobs only).
 

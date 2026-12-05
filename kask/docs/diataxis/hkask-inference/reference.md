@@ -1,8 +1,8 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-01
-version: "3.6.0"
+last_updated: 2026-12-04
+version: "3.6.1"
 status: "Active"
 domain: "Inference"
 mds_categories: [domain, composition]
@@ -104,7 +104,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,179-417,463-533; kask/crates/hkask-inference/src/media_router.rs:9-72
 status: VERIFIED
 -->
@@ -181,7 +181,7 @@ These are response metadata, not authenticated model identity or a spend cap.
 | QA model malformed or not provider-qualified | `InferenceError::Model` | `kask/crates/hkask-inference/src/model_constants.rs` |
 | Direct embedding model has no usable provider/credential | `EmbeddingGenerationError::Connection` | `kask/crates/hkask-inference/src/hkask_inference.rs:305-321` |
 | Selectable media operation has no configured model | `InferenceError::NotConfigured` | `kask/crates/hkask-inference/src/provider.rs:231-239` |
-| Media model/provider identifier is invalid | `InferenceError::Model` | `kask/crates/hkask-inference/src/provider.rs:241-255` |
+| Media model/provider identifier is invalid | `InferenceError::Model` | `kask/crates/hkask-inference/src/provider.rs:241-252` |
 
 ## `InferenceIpcClient`
 
@@ -202,7 +202,7 @@ The client is cloneable and stores an `Arc<PathBuf>` socket path plus an `Arc<At
 
 `MediaOp` contains ten operations: image generation/editing, background removal, upscale, video generation, image-to-video, speech generation, transcription, audio chat, and schema-constrained chat (`kask/crates/hkask-inference/src/provider.rs:10-30`). String parsing and canonical names are defined at `kask/crates/hkask-inference/src/provider.rs:32-87`.
 
-`ProviderRegistry::execute` resolves the model from parameters or the operation environment variable, accepts only OpenRouter or DeepInfra provider prefixes for selectable operations, validates provider-local model safety, selects exactly one registered provider, checks support, and executes it (`kask/crates/hkask-inference/src/provider.rs:218-288`). `MediaRouter` builds the available providers from `InferenceConfig` and delegates to that registry (`kask/crates/hkask-inference/src/media_router.rs:14-72`).
+`ProviderRegistry::execute` resolves the model from parameters or the operation environment variable, accepts only OpenRouter or DeepInfra provider prefixes for selectable operations, validates provider-local model safety, selects exactly one registered provider, checks support, and executes it (`kask/crates/hkask-inference/src/provider.rs:218-252`). `MediaRouter` builds the available providers from `InferenceConfig` and delegates to that registry (`kask/crates/hkask-inference/src/media_router.rs:14-72`).
 
 ## Model environment accessors
 
@@ -245,7 +245,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-WIRE
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:101-110,179-417,442-497
 status: VERIFIED
 -->
@@ -321,7 +321,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:442-497; kask/crates/kask_bridge/src/inference_chat.rs:708-742,926-944
 status: VERIFIED
 -->

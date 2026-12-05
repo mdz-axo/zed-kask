@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-01
-version: "2.6.0"
+last_updated: 2026-12-04
+version: "2.6.1"
 status: "Active"
 domain: "Foundation"
 mds_categories: [domain, trust]
@@ -84,7 +84,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-004
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-types/src/hkask_types.rs:7-53
 status: VERIFIED
 -->
@@ -106,7 +106,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `error` | `DatabaseErrorKind`, `DbError`, `InfrastructureError`, `McpErrorKind`, `NotFound` | `kask/crates/hkask-types/src/error.rs:26-74,116-203,231-318` |
 | `hashing` | `sha256_bytes`, `sha256_file` hex digest helpers | `kask/crates/hkask-types/src/hashing.rs:1-35` |
 | `hmem_ontology` | `HMemOntology` | `kask/crates/hkask-types/src/hmem_ontology.rs:35-75` |
-| `id` | sealed `Id<T>` aliases and `WebID` | `kask/crates/hkask-types/src/id/core.rs:8-183`; `kask/crates/hkask-types/src/id/webid.rs:9-107` |
+| `id` | sealed `Id<T>` aliases and `WebID` | `kask/crates/hkask-types/src/id/core.rs:8-178`; `kask/crates/hkask-types/src/id/webid.rs:9-107` |
 | `json_extract` | balanced JSON extraction from model output; property tests and Kani proofs (2026-09-16) cover the extraction core | `kask/crates/hkask-types/src/json_extract.rs:47,187-269` |
 | `kanban_status` / `kanban_wire` / `media_wire` / `nostr_wire` | task lifecycle and server/tool wire constants for panels | `kask/crates/hkask-types/src/kanban_status.rs:11-71`; `kask/crates/hkask-ipc-wire/src/kanban_wire.rs:17-36`; `kask/crates/hkask-ipc-wire/src/media_wire.rs:1-15`; `kask/crates/hkask-ipc-wire/src/nostr_wire.rs:1-45` |
 | `maybe_string` | numeric-string-tolerant serde deserializers for `Option<u64>`, `Option<u32>`, `Option<f64>` | `kask/crates/hkask-types/src/maybe_string.rs:20,47,74` |
@@ -114,7 +114,7 @@ items are re-exported; `sql_impls` is feature-gated
 | `net_guard` | canonical SSRF classification (IPv4/IPv6/hostname, IPv4-mapped/NAT64) shared by every network-reaching server | `kask/crates/hkask-types/src/net_guard.rs` |
 | `secret` | `SecretRef` — declarative env/keychain secret-source reference | `kask/crates/hkask-types/src/secret.rs:14-35` |
 | `template` | `LLMParameters` | `kask/crates/hkask-types/src/template.rs:14-85` |
-| `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-44` |
+| `time` | RFC 3339 timestamp helpers | `kask/crates/hkask-types/src/time.rs:18-20` |
 | `tool_response` | tool envelopes, parsing, error classification, display hints | `kask/crates/hkask-types/src/tool_response.rs:30-196` |
 | `tool_schema` | `AnyJsonValue` JSON-text wire codec, native object-map codec, boolean-schema inspection, and closed-vocabulary enum helpers | `kask/crates/hkask-types/src/tool_schema.rs` (`AnyJsonValue`, `json_text_schema`, `deserialize_json_text_object`, `string_enum`, `optional_string_enum`, `optional_string_enum_list`) |
 | `visibility` | visibility, access control, confidence, `InferenceProvenance`, and 5W1H dimension | `kask/crates/hkask-types/src/visibility.rs:34-269` |
@@ -124,7 +124,7 @@ items are re-exported; `sql_impls` is feature-gated
 | Module | Contract | Evidence |
 |---|---|---|
 | `ocr_health` | bounded `OcrHealthSnapshot` and canonical health-file path | `kask/crates/hkask-types/src/ocr_health.rs:11-71` |
-| `server_env` | canonical MCP child environment wrapper | `kask/crates/hkask-types/src/server_env.rs:19-59` |
+| `server_env` | canonical MCP child environment wrapper | `kask/crates/hkask-types/src/server_env.rs:19-52` |
 | `process_global` | re-settable clone-out-of-lock, poison-recovering hook slot | `kask/crates/hkask-types/src/process_global.rs:35-77` |
 
 ## Port surface
@@ -173,14 +173,14 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-006
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:115-183,184-431; kask/crates/hkask-types/src/ports/memory_port.rs:88-131; kask/crates/hkask-types/src/event.rs:497-546
 status: VERIFIED
 -->
 
 | Cluster | Types | Evidence |
 |---|---|---|
-| Inference values | `ChatMessage`, `InferenceError`, `InferenceUsage` (with the `reported` flag), `ChatToolDefinition`, `ChatToolFunction`, `StructuredToolCall`, `InferenceResult`, `InferenceStreamChunk` | `kask/crates/hkask-types/src/ports/inference_types.rs:15-164` |
+| Inference values | `ChatMessage`, `InferenceError`, `InferenceUsage` (with the `reported` flag), `ChatToolDefinition`, `ChatToolFunction`, `StructuredToolCall`, `InferenceResult`, `InferenceStreamChunk` | `kask/crates/hkask-types/src/ports/inference_types.rs:15-156` |
 | Inference port | `EmbedFuture`, `EmbedWithIdentityFuture`, `MediaFuture`, `RerankFuture`, `MediaGenerateParams`, `ModelEntry`, `InferencePort` | `kask/crates/hkask-types/src/ports/inference_port.rs:11-113,184-431` |
 | Worktree port | `WorktreeSpawnPort` | `kask/crates/hkask-types/src/ports/inference_port.rs:101-113` |
 | Memory | `TurnRecord`, `MemorySnippet`, `MemoryError`, `MemoryPort`; the obsolete goal-event wire type/re-export is removed | `kask/crates/hkask-types/src/ports/memory_port.rs` (current goal custody is the separate canonical pact and host drainer, not this turn port) |
@@ -219,7 +219,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-010
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,87-345
 status: VERIFIED
 -->
@@ -270,7 +270,7 @@ pass through `sanitize_name` at
 
 `Id<T: IdKind>` is a sealed phantom-generic newtype
 (`kask/crates/hkask-types/src/id/core.rs:8-36`). Current aliases are declared at
-`kask/crates/hkask-types/src/id/core.rs:170-183`. `WebID` supplies the stable
+`kask/crates/hkask-types/src/id/core.rs:170-178`. `WebID` supplies the stable
 agent identity and deterministic `for_agent_name` derivation
 (`kask/crates/hkask-types/src/id/webid.rs:9-64`).
 
@@ -291,7 +291,7 @@ ports and adapters pattern at the workspace boundary.[^hexagonal]
 | Regulation event shape | `event` / `regulation` | `kask/crates/hkask-types/src/event.rs:15-28,258-515` |
 | Closed vocabulary normalization | `closed_vocab` | `kask/crates/hkask-types/src/closed_vocab.rs:1-40` |
 | Cross-process OCR health | `ocr_health` | `kask/crates/hkask-types/src/ocr_health.rs:11-71` |
-| Canonical MCP child environment | `server_env` | `kask/crates/hkask-types/src/server_env.rs:19-59` |
+| Canonical MCP child environment | `server_env` | `kask/crates/hkask-types/src/server_env.rs:19-52` |
 | Re-settable cross-crate hook | `process_global` | `kask/crates/hkask-types/src/process_global.rs:35-77` |
 
 Do not create a generic companion type merely because one operation accepts
@@ -341,7 +341,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-003
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-types/src/ports.rs:7-23; kask/crates/hkask-types/src/ports/inference_port.rs:17-40,101-431; kask/crates/hkask-types/src/ports/memory_port.rs:75,88-131; kask/crates/hkask-types/src/hkask_types.rs:77
 status: VERIFIED
 -->
@@ -389,7 +389,7 @@ Use a dedicated module when the shared item is not an infrastructure port:
   support, and preserve the canonical path helper
   (`kask/crates/hkask-types/src/ocr_health.rs:18-71`).
 - Extend `ServerEnv` only for child-environment behavior that remains composed by
-  the canonical builder (`kask/crates/hkask-types/src/server_env.rs:21-59`).
+  the canonical builder (`kask/crates/hkask-types/src/server_env.rs:21-52`).
 - Use `ProcessGlobal<T>` only for re-settable `Mutex<Option<T>>` hooks; use a
   set-once startup mechanism for immutable startup configuration
   (`kask/crates/hkask-types/src/process_global.rs:37-77`).

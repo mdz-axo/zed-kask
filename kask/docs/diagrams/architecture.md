@@ -1,8 +1,8 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-11-26
-version: "1.3.0"
+last_updated: 2026-12-04
+version: "1.3.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -23,10 +23,10 @@ vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
 **Regenerated (2026-11-18):** the crate is organized around the P8.3
-ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (254 `DerivedConcept` entries),
+ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (310 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
-and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:94-112` —
-15 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
+and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
+17 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
 
 ```mermaid
 flowchart TD
@@ -44,7 +44,7 @@ flowchart TD
             sumo["sumo.rs - SUMO upper"]
         end
         subgraph ladder["Ladder and graph modules"]
-            derived["derived.rs - 254 concepts"]
+            derived["derived.rs - 310 concepts"]
             ontology_graph["ontology_graph.rs - BFS walk"]
             published["published.rs - 89 sources"]
             rdf["rdf.rs - RDF core"]
@@ -82,8 +82,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
-verified_date: 2026-12-01
-verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:94-112; kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
+verified_date: 2026-12-04
+verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
 
@@ -124,7 +124,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-002
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:207-381
 status: VERIFIED
 -->
@@ -196,7 +196,7 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
@@ -281,7 +281,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ERD-CREDENTIAL-RESOLUTION-001
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs; kask/crates/hkask-mcp-server/src/server/context.rs; kask/crates/hkask-keystore/src/keychain.rs; kask/crates/kask_bridge/src/identity.rs; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:328
 status: VERIFIED
 -->
@@ -354,7 +354,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-mcp/src/tool_port.rs (ToolPortError L26-84, is_retryable L77; ToolInfo L91-98); kask/crates/hkask-mcp/src/runtime.rs (invoke L1653, invoke_governed L1695, get_tool_info L1609); kask/crates/hkask-regulation/src/energy.rs (CallMeterOutcome L30-40, DEFAULT_RUNAWAY_CALL_CEILING L26)
 status: VERIFIED
 -->
@@ -449,7 +449,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/conversation_view.rs
 status: VERIFIED
 -->

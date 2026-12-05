@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-01
-version: "2.15.0"
+last_updated: 2026-12-04
+version: "2.15.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -18,16 +18,22 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-04):** 78 tracked Markdown documents plus one live YAML inventory, 79 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+**Corpus size (measured 2026-12-04):** 77 tracked Markdown documents plus one live YAML inventory, 78 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
 `research/refactor-audit-2026-12-02.md` and the patterns routing benchmark into
 `research/pattern-dynamics-skill-design-2026-12-01.md`; both standalone files
 were removed. The compact Curator behavioral verification plan was added
 2026-12-03 (`plans/compact-curator-behavioral-verification-plan-2026-12-03.md`,
-operator-retained `Proposed`), bringing the tree to 79. The 2026-12-04 pass
-removed the implemented elicit-rubric proposal/addendum records and the stale
-unapproved egress-taint draft, and folded the refactor-architecture follow-up
-into `research/refactor-audit-2026-12-02.md`; the tree remains 79. Cap and target
-were lowered by operator ruling 2026-12-01.
+operator-retained; behavioral target met 2026-12-03), bringing the tree to 79.
+The 2026-12-04 pass removed the implemented elicit-rubric proposal/addendum
+records and the stale unapproved egress-taint draft, and folded the
+refactor-architecture follow-up into `research/refactor-audit-2026-12-02.md`;
+the tree remained 79. The 2026-12-04 doc-update pass then removed the
+implemented `elicit-rubric` skill specification (successor:
+`.agents/skills/elicit-rubric/` and `kask/registry/templates/elicit-rubric/`),
+re-anchored the rotted `file:line@symbol` citations to zero `@sym` mismatches
+and zero anchor errors, and reconciled the skill (66), template (245 across 61
+namespaces), MCP tool (239) and kask-crate (27) counts; the tree is 78. Cap and
+target were lowered by operator ruling 2026-12-01.
 `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
@@ -63,9 +69,9 @@ were lowered by operator ruling 2026-12-01.
 | [`reference/testing-protocol.md`](reference/testing-protocol.md) | User expectation contracts, test-layer assignment, bounded proofs, and test-evidence validation. |
 | [`reference/verification-ladder.md`](reference/verification-ladder.md) | The five verification rungs (presence, liveness, truth, grounding, binding), their zed-kask homes and clocks, the provenance lattice, and the open rung gaps. |
 | [`reference/regulation-spans.md`](reference/regulation-spans.md) | Regulation tracing, persisted records, and actual MCP outcome paths. |
-| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 238 registered tools fleet-wide (reconciled 2026-12-01 against the `tool_surface_pin!` tests), and the fleet tool surface. |
+| [`reference/mcp-servers/README.md`](reference/mcp-servers/README.md) | MCP server registry — 11 built-in servers, 239 registered tools fleet-wide (reconciled 2026-12-04 against the `tool_surface_pin!` tests), and the fleet tool surface. |
 | [`reference/mcp-servers/corpus.md`](reference/mcp-servers/corpus.md) | Corpus server — process → output pipeline (20 tools). |
-| [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, and the algedonic log (16 tools). |
+| [`reference/mcp-servers/curator.md`](reference/mcp-servers/curator.md) | Curator server — sovereign memory, regulation readback, and the algedonic log (18 tools). |
 | [`reference/mcp-servers/experimentation.md`](reference/mcp-servers/experimentation.md) | Experimentation server — experiment registry for the sharded experimentation program (8 tools). |
 | [`reference/mcp-servers/kata-kanban.md`](reference/mcp-servers/kata-kanban.md) | Kata-kanban server — Toyota Kata task boards, NIP-100 export/import, and persistent-until-resolved functional goals (28 tools). |
 | [`reference/mcp-servers/media.md`](reference/mcp-servers/media.md) | Media server — research-evidence ingestion, gallery, transcription, educt, media layers, voice, and reading-image fetch (81 tools). |
@@ -75,13 +81,13 @@ were lowered by operator ruling 2026-12-01.
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (29 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with mandatory native GPUI spend approval (10 tools). |
-| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 62 skills, 57 template namespaces, and 228 `.j2` resources. |
+| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 66 skills, 61 template namespaces, and 245 `.j2` resources. |
 | [`loop-register.md`](loop-register.md) | Loop audit register — 25 system loops with audit verdicts, three-layer (A/B/C) classifications, INV1–INV6 alignment verdicts, and the change-log ledger. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
 | [`reference/magic-number-audit.md`](reference/magic-number-audit.md) | Magic-number / hidden-fixed-point audit method, the 2026-12-04 term ruling, and the refactor-wave record. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | Native-ontologies inventory — 89 pinned files in `sources/SOURCES.lock`, the 254-ruling derived registry, and the ladder tiers in functional terms; companion to `ontology-bridge.md`. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | Native-ontologies inventory — 89 pinned files in `sources/SOURCES.lock`, the 310-ruling derived registry, and the ladder tiers in functional terms; companion to `ontology-bridge.md`. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for the numbered D-seams. |
 | [`reference/agent-trap-history.md`](reference/agent-trap-history.md) | Archived `.rules` technical/protocol trap reference (consulted on demand, not context-injected). |
 
@@ -116,12 +122,12 @@ were lowered by operator ruling 2026-12-01.
 
 ## Verification gate
 
-- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 73 Markdown files, 2026-12-01).
-- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`76 fences = 76 records = 76 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); every record re-verified or re-dated 2026-12-01 (stale SC-18 scenarios-widget claims, the removed `ToolPort` trait, drifted `hkask-types` module list and `TOOL_NAMES`/tool-count citations were corrected in the same pass).
-- [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-01 after the tree-sitter removal and the `prompt-enhance-regression.md` move; the two new 2026-11-30 research notes gained frontmatter and INDEX-adjacent portal rows).
-- [x] Diagram metadata has unique-ID/location registry parity (76 records, registry dates re-synced to the 2026-12-01 re-verification).
-- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 @sym mismatches`, `0 line-drift warnings`, 2026-12-01).
-- [x] Document count is 79 in the tracked tree (measured 2026-12-04: 78 Markdown + 1 live `principle-constraints.yaml`; the 2026-12-04 pass removed the implemented elicit-rubric proposal/addendum records and the stale unapproved egress-taint draft, and folded the refactor-architecture follow-up into `research/refactor-audit-2026-12-02.md`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 77 Markdown files, 2026-12-04).
+- [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`76 fences = 76 records = 76 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); 48 records re-verified or re-dated 2026-12-04 (ontology counts, tool/skill/crate inventories, and re-anchored citations corrected), the remaining 28 retain their prior verification dates.
+- [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-04 after the elicit-rubric specification removal).
+- [x] Diagram metadata has unique-ID/location registry parity (76 records, registry dates re-synced to the 2026-12-04 re-verification).
+- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (`0 rotted`, `0 @sym mismatches`, `0 anchor errors`, 2026-12-04; 726 shifted-region warnings remain advisory against the pinned audit hash).
+- [x] Document count is 78 in the tracked tree (measured 2026-12-04: 77 Markdown + 1 live `principle-constraints.yaml`; the 2026-12-04 doc-update pass removed the implemented elicit-rubric skill specification, successor `.agents/skills/elicit-rubric/`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 

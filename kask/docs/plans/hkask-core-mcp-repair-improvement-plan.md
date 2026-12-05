@@ -1,8 +1,8 @@
 ---
 title: "hKask Core and MCP Review — Repair and Improvement Plan"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-11-18
-version: "0.11.1"
+last_updated: 2026-12-04
+version: "0.11.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -729,12 +729,12 @@ Source citations below are relative to ``; they record execution-time inspection
 | F1 | Upheld at initial baseline; repaired admission and native tool-ceiling paths in the P1a continuation below. Broader per-call MCP identity is not claimed repaired. |
 | F2 | Upheld at baseline; subsequently closed by the independent Gödel stream (see P1b): the reconnect-wait loops now select on `cancelled_by_user()` (`crates/agent/src/tools/context_server_registry.rs:726,1080,1177`), and `McpRuntime::dispatch` runs under `DEFAULT_CALL_TIMEOUT` / `HKASK_MCP_CALL_TIMEOUT_SECS` (`kask/crates/hkask-mcp/src/runtime.rs`), reporting `DispatchError::Interrupted` on timeout — pinned by `off_runtime_deadline_and_drop_do_not_replay_effects` (`kask/crates/hkask-mcp/tests/reconnect_integration.rs:54`). |
 | F3 | Upheld at baseline, repaired below. Both providers use the repaired shared generator. Prior TRL removal was retained; only Axolotl/Ludwig are in scope. |
-| F4 | Upheld: the retired `corpus_cache_work` validated the directory then wrote a leaf (surface removed 2026-12-03); shared `kask/crates/hkask-mcp-server/src/server/validation.rs:286-322@canonicalize_lenient` reconstructs missing suffixes before `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:72-89` writes. Existing relative-basename and QA-specific link fixes are not race-resistant publication and were not recreated. |
+| F4 | Upheld: the retired `corpus_cache_work` validated the directory then wrote a leaf (surface removed 2026-12-03); shared `kask/crates/hkask-mcp-server/src/server/validation.rs:288-327@canonicalize_lenient` reconstructs missing suffixes before `kask/mcp-servers/hkask-mcp-corpus/src/tools/document.rs:72-89` writes. Existing relative-basename and QA-specific link fixes are not race-resistant publication and were not recreated. |
 | F5 | Reproduced and repaired below. Existing transcript-detachment and unlink-failure identity preservation were retained. |
 | F6 | Upheld: `kask/crates/hkask-mcp-server/src/server/transport.rs:91–104` retains anonymous startup fallback; generated MCP server structs retain that process identity as `self.webid`; kanban task claim at `kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:873–883` still uses it. No cross-user compromise demonstrated. |
 | F7 | Upheld at baseline; subsequently repaired. The ContextServerStore path now retries only a request proven never delivered — `is_provably_not_delivered` (`crates/agent/src/tools/context_server_registry.rs:849–851`) gates the restart-and-retry at `:1126–1160`, replacing the "retry unless proven timeout" denylist; pinned by `timeout_and_transport_death_classify_into_distinct_retry_verdicts` (`crates/agent/src/tools/context_server_registry.rs:2085`) and `test_mcp_tool_timeout_does_not_retry` (`crates/agent/src/tests/mod.rs:6710`). Managed typed non-delivery behavior remains intact. |
 | F8 | Reproduced inventory failure; repaired inventory and CI wiring below. Fixture process tests remain permission-gated and unexecuted. |
-| R1 | Upheld by source-only inspection of the provisioning policy at `kask/crates/hkask-keystore/src/passphrase.rs:1-17` and `kask/crates/hkask-keystore/src/keychain.rs:491-515@provision_db_passphrase_string`; no keychain or deployed database inspected, no secret rotated. Onboarding/recovery decision remains open. |
+| R1 | Upheld by source-only inspection of the provisioning policy at `kask/crates/hkask-keystore/src/passphrase.rs:1-17` and `kask/crates/hkask-keystore/src/keychain.rs:529-546@provision_db_passphrase_string`; no keychain or deployed database inspected, no secret rotated. Onboarding/recovery decision remains open. |
 | R2 | Historical finding upheld; subsequently closed by deletion in the 2026-09-18 working tree (see R2 current disposition). The connectionless facade and hooks no longer exist; safe borrowed-connection transactions remain, with commit-failure/reopen coverage. |
 | R3 | Upheld design risk: `hkask-spreadsheet/src/artifact_store.rs` lines 106–145, 193–229 separated revision publication from direct receipt writes. No fault injection or power-loss guarantee established. The cited surface no longer exists — the spreadsheet crate was removed 2026-10-15 (commit `61c7949568`). |
 | R4 | Upheld at baseline; the cited surface no longer exists. The escalation/management tools carrying caller-supplied `operator_confirmed` were removed with the escalation queue in commit `2ae9c2cff9` (2026-09-26); no `operator_confirmed` field remains in `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs`. The caller-assertion-versus-host-receipt distinction remains part of P2's open invocation contract. |

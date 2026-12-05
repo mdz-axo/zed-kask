@@ -2,7 +2,7 @@
 title: "MCP Server Registry — Reference"
 audience: [developers, architects, agents]
 last_updated: 2026-12-04
-version: "0.47.0"
+version: "0.47.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -28,7 +28,7 @@ mds_categories: [composition, domain]
 
 ## Server Catalog
 
-11 built-in MCP servers, **239 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:150-171@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+11 built-in MCP servers, **239 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:163-174@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|
@@ -130,7 +130,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-003
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-forecast/src/hkask_forecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs
 status: VERIFIED
 -->
@@ -314,7 +314,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-IC-017
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs; kask/crates/hkask-kata-kanban/src/kanban/types/board.rs; kask/crates/hkask-kata-kanban/src/kanban/types/task.rs; kask/crates/hkask-types/src/kanban_status.rs; kask/crates/kask_bridge/src/goals.rs
 status: VERIFIED
 -->

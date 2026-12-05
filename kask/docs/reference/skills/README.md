@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-12-01
-version: "0.46.0"
+last_updated: 2026-12-04
+version: "0.47.0"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -19,7 +19,7 @@ mds_categories: [domain, composition]
 > - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
 >   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
->   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2558@eval_sandboxed_with_cancellation`;
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2565@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:384@LispEvalTool::run`). Defaults remain 100000 steps /
 >   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:301@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:305@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../lisp-eval-dialect.md#numeric-admission-and-limits)
@@ -44,8 +44,8 @@ mds_categories: [domain, composition]
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
-> `disable-model-invocation: true`) plus a markdown body of process instructions. **62 skills** are
-> authored here and available in every zed-kask install. **228 Jinja2 templates across 57
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **66 skills** are
+> authored here and available in every zed-kask install. **245 Jinja2 templates across 61
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -63,16 +63,16 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-12-01)
+## Registry counts (re-verified 2026-12-04)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **62** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **66** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
-| Audience breakdown (`audience:`) | **36 `user` · 19 `platform` · 7 `curator`** | Enforced on all 62 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
-| Declared composition edges (`dependencies:`) | **18 / 62 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **57** (**228** `.j2` templates) | Companion Jinja2 resources for `render_template` (55 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **60 / 62 skills** (**170** fenced blocks; checker parses **294** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 291 files scanned). The 2 skills without Lisp gates are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
+| Audience breakdown (`audience:`) | **40 `user` · 19 `platform` · 7 `curator`** | Enforced on all 66 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **20 / 66 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Template namespaces (`kask/registry/templates/*/`) | **61** (**245** `.j2` templates) | Companion Jinja2 resources for `render_template` (59 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **63 / 66 skills** (**182** fenced blocks; checker parses **307** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 312 files scanned). The 3 skills without a fenced Lisp gate are `elicit-rubric` (deterministic gates in companion `gates.md`/`gate-docs.md`), `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
@@ -90,9 +90,9 @@ discovery and Settings > Skills grouping without gating availability.
 
 ---
 
-## Skills (61)
+## Skills (66)
 
-### Capabilities you invoke (35)
+### Capabilities you invoke (40)
 
 The bench instruments — what a zed-kask user (the principal investigator) invokes for their research, coding, and creative work.
 
@@ -126,6 +126,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `hypothesis-framer` | Research question framing via FINER + PICO |
 | `structured-extraction` | Extract structured data from unstructured text |
 | `grounding-verify` | Verify factual claims in text against source data: extract claims, assign provenance, scan narrative, compute fact_score |
+| `elicit-rubric` | Bounded discovery interview that builds a DomainProfile, then elicits an expert's standard into a reviewable draft rubric pack with typed criteria, evidence/authority bindings, a standard-setting record, a non-compensatory decision rule, an evidence-linked decision-rationale and improvement-guidance contract, independent validation, and optional expert-vetoed Fermi/EQM probes. Draft-first: never activates a rubric or writes a board without explicit approval |
 | `build-corpus-pipeline` | 10-stage corpus pipeline: convert → chunk → tag → embed → query → build_prompts → ingest_qa → assemble_dataset |
 | `direct-model-edit` | Direct weight-space model editing: check a run against a named vendor-card row, route blocker vs capability gap, localize a candidate direction by contrast, test it by intervention (random-direction control, strength series), edit under a surface budget, and attribute the measured change from paired answers (anchored on MIT CSAIL's "Sparks of Weight-Space Programming", 2026-11-02; added 2026-11-06) |
 
@@ -150,6 +151,8 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `bug-hunt` | Bug hunting expeditions against target crates using Weinberg, Beizer, Bach, Hendrickson methodologies |
 | `refactor-architecture` | End-to-end architecture refactoring: discover friction, rank candidates, walk design tree, audit duplication, plan strangler-fig migration, verify integrity |
 | `idiomatic-rust` | Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy |
+| `data-systems-correctness` | Design and verify data-layer correctness — model access patterns and invariants, choose isolation/replication/partitioning deliberately, reproduce write skew/lost-update/phantom anomalies, and prove conflict-safe behavior with tests |
+| `production-readiness` | Audit and harden a service for real production — integration-point timeouts, bounded retries/backoff, circuit breakers, bulkheads, health checks, observability, honest capacity estimates, deploy/rollback verification |
 
 #### Disciplines and methods for your work
 
@@ -159,6 +162,8 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `falsifiability` | Eliminative inference: Popper falsifiability gate, Chamberlin multiple hypotheses, Platt strong inference, Pearl counterfactuals |
 | `gradient-hunter` | Find steep gradients between populated and unpopulated regions of a codebase/telemetry/test field |
 | `lean-prover` | Machine-checked proof construction through Curry-Howard/de Bruijn/Carneiro lens. Sibling to falsifiability |
+| `logic` | Multi-modal formal reasoning: route the problem to deductive, inferential, description-logic or categorical mode; gate outputs with lisp_eval; delegate proofs to lean-prover and falsification to falsifiability |
+| `patterns` | Structural diagnosis of organized behavior via reference dynamical patterns: critical transitions, first-order transitions, scale invariance, self-organized criticality, period doubling, flocking, Turing patterns, Kuramoto synchronization |
 | `onto-anchor` | Resolve domain terms through the published-ontology fallback ladder before naming, classifying, or computing with them |
 
 ### Platform machinery (agent/operator-facing) (26)

@@ -1,8 +1,8 @@
 ---
 title: "Media MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "0.44.0"
+last_updated: 2026-12-04
+version: "0.44.1"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, domain]
@@ -52,7 +52,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-006
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/mcp-servers/hkask-mcp-media/src/main.rs:6-9; kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:192,464-479,489; kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21
 status: VERIFIED
 -->
@@ -299,7 +299,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-008
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:106-136,645-672,678-774,788-841
 status: VERIFIED
 -->
@@ -353,7 +353,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-007
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:87-136,645-672,678-774,788-841
 status: VERIFIED
 -->
@@ -703,7 +703,7 @@ Every tool maps to exactly one MovieLabs OMC concept via `omc::tool_to_omc` (`ka
 
 Canonical publication persists a typed creation graph per output asset using official OMC v2.8 relationships: `Asset → hasProvenance → Provenance`, `Asset → isCreatedByTask → Task`, `Task → hasState → State → hasStateDescriptor → StateDescriptor`, `Provenance → isCreatedBy → Participant`, and `Role → hasTask/hasParticipant → Task/Participant`. The participant is the hkask media service for local operations. The graph is returned by `gallery_asset_detail` and cascades with asset deletion.
 
-Two server tests plus shared `hkask-media` tests pin the mapping: `omc_mapping_covers_all_registered_tools` (every registered tool maps to a concept — catches a new tool added without an `omc::tool_to_omc` arm, `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:75@omc_mapping_covers_all_registered_tools`) and `omc_mapping_distinguishes_tool_families` (eight retained tool families map to distinct concepts, `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:89@omc_mapping_distinguishes_tool_families`), alongside the unit coverage in `kask/crates/hkask-media/src/omc.rs:235-334`.
+Two server tests plus shared `hkask-media` tests pin the mapping: `omc_mapping_covers_all_registered_tools` (every registered tool maps to a concept — catches a new tool added without an `omc::tool_to_omc` arm, `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:75@omc_mapping_covers_all_registered_tools`) and `omc_mapping_distinguishes_tool_families` (eight retained tool families map to distinct concepts, `kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:89@omc_mapping_distinguishes_tool_families`), alongside the unit coverage in `kask/crates/hkask-media/src/omc.rs:235-325`.
 
 ## Key paths
 

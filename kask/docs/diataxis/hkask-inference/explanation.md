@@ -1,8 +1,8 @@
 ---
 title: "hkask-inference — Explanation: Bridge-First Inference and Visible Failure"
 audience: [architects, developers]
-last_updated: 2026-09-28
-version: "3.0.2"
+last_updated: 2026-12-04
+version: "3.0.3"
 status: "Active"
 domain: "Inference"
 mds_categories: [trust, curation]
@@ -44,7 +44,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-004
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:219-291; kask/crates/hkask-inference/src/inference_ipc_client.rs:351-450; kask/crates/kask_bridge/src/inference_chat.rs:708-742,926-944
 status: VERIFIED
 -->
@@ -75,8 +75,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-005
-verified_date: 2026-12-01
-verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:179-417,442-497; kask/crates/hkask-inference/src/media_router.rs:9-72; kask/crates/hkask-inference/src/provider.rs:218-288
+verified_date: 2026-12-04
+verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:179-417,442-497; kask/crates/hkask-inference/src/media_router.rs:9-72; kask/crates/hkask-inference/src/provider.rs:218-252
 status: VERIFIED
 -->
 
@@ -93,9 +93,9 @@ This preserves the operator's ability to tell “no model selected,” “select
 
 ## Why `ProviderId` is small
 
-`ProviderId` is a serialized identifier with three variants and one public method, `as_str()` (`kask/crates/hkask-inference/src/config.rs:38-71`). It is not the model parser. Chat/embedding fallback routing matches provider prefixes against `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:484-504`), while media routing parses a `MediaOp` and resolves a provider-qualified model inside `ProviderRegistry::execute` (`kask/crates/hkask-inference/src/provider.rs:32-87`, `kask/crates/hkask-inference/src/provider.rs:218-288`). Keeping those decisions at their dispatch boundaries avoids turning a display/serialization enum into a second routing registry.
+`ProviderId` is a serialized identifier with three variants and one public method, `as_str()` (`kask/crates/hkask-inference/src/config.rs:38-71`). It is not the model parser. Chat/embedding fallback routing matches provider prefixes against `DIRECT_EMBEDDING_PROVIDERS` (`kask/crates/hkask-inference/src/hkask_inference.rs:484-504`), while media routing parses a `MediaOp` and resolves a provider-qualified model inside `ProviderRegistry::execute` (`kask/crates/hkask-inference/src/provider.rs:32-87`, `kask/crates/hkask-inference/src/provider.rs:218-252`). Keeping those decisions at their dispatch boundaries avoids turning a display/serialization enum into a second routing registry.
 
-Media selection is strict: selectable operations require `OpenRouter/<model>` or `DeepInfra/<model>`, provider-local identifiers are URL-safety checked, exactly one matching provider may execute, and provider errors return unchanged (`kask/crates/hkask-inference/src/provider.rs:182-204`, `kask/crates/hkask-inference/src/provider.rs:218-288`). No cross-provider retry occurs.
+Media selection is strict: selectable operations require `OpenRouter/<model>` or `DeepInfra/<model>`, provider-local identifiers are URL-safety checked, exactly one matching provider may execute, and provider errors return unchanged (`kask/crates/hkask-inference/src/provider.rs:182-204`, `kask/crates/hkask-inference/src/provider.rs:218-252`). No cross-provider retry occurs.
 
 ## Why response reads are bounded
 

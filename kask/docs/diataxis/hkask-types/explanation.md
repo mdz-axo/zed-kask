@@ -1,8 +1,8 @@
 ---
 title: "hkask-types — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "2.2.0"
+last_updated: 2026-12-04
+version: "2.2.1"
 status: "Active"
 domain: "Foundation"
 mds_categories: [trust, curation]
@@ -39,7 +39,7 @@ boundary has a contract shaped by how drift or failure would appear:
   emission-noise normalization, cross-process health, child-environment, and hook-slot invariants
   (`kask/crates/hkask-types/src/closed_vocab.rs:1-40`;
   `kask/crates/hkask-types/src/ocr_health.rs:1-71`;
-  `kask/crates/hkask-types/src/server_env.rs:1-59`;
+  `kask/crates/hkask-types/src/server_env.rs:1-52`;
   `kask/crates/hkask-types/src/process_global.rs:1-77`).
 - `kanban_wire`, `media_wire`, and `nostr_wire` carry server/tool name constants so UI panels can invoke built-in MCP tools without linking the server crates (`kask/crates/hkask-types/src/hkask_types.rs:23-27`).
 
@@ -74,7 +74,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-008
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:334-361@OcrHealthSensor
 status: VERIFIED
 -->
@@ -84,7 +84,7 @@ status: VERIFIED
 `ServerEnv` makes the canonical MCP child-environment path visible in function
 signatures. It wraps the composed map and exposes read/consume access, while its
 documented construction path is `build_mcp_server_env`
-(`kask/crates/hkask-types/src/server_env.rs:1-59`). This does not make canonical
+(`kask/crates/hkask-types/src/server_env.rs:1-52`). This does not make canonical
 construction type-system-private—the constructor crosses crates—but it makes a raw
 map at a spawn boundary reviewable as a bypass.
 
@@ -116,7 +116,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-009
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-types/src/event.rs:15-28,60-65,258-330,359-546
 status: VERIFIED
 -->

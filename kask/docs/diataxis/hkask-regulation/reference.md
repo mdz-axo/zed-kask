@@ -1,8 +1,8 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "2.5.0"
+last_updated: 2026-12-04
+version: "2.5.1"
 status: "Active"
 domain: "Regulation"
 mds_categories: [domain, trust]
@@ -37,7 +37,7 @@ The crate root declares the current inventory at
 ## Public surface
 
 The crate root re-exports its supported cross-crate surface at
-`kask/crates/hkask-regulation/src/hkask_regulation.rs:23-52`.
+`kask/crates/hkask-regulation/src/hkask_regulation.rs:23-50`.
 
 | Cluster | Public items |
 |---|---|
@@ -98,7 +98,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:195-202,588-685,802-941; kask/crates/hkask-regulation/src/runtime.rs:509-617; kask/crates/hkask-regulation/src/sensor_provider.rs:45-80; kask/crates/hkask-regulation/src/energy.rs:131-230; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:171-510; kask/crates/hkask-regulation/src/algedonic.rs:97-119
 status: VERIFIED
 -->
@@ -134,7 +134,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-004
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:12-43,77-148
 status: VERIFIED
 -->
@@ -194,7 +194,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:27-35` |
 | `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:45-80` |
 | `SignalMetric` | `kask/crates/hkask-regulation/src/loops/signals.rs:14-112` |
-| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:189-288` |
+| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:159-282` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:117-350@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:131-402@SetPoints` |
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250@CyberneticsLoop::with_set_points` |
@@ -215,7 +215,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:27-80; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:14-112,189-288; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:143-160; kask/crates/hkask-regulation/src/set_points.rs:131-402
 status: VERIFIED
 -->

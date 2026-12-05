@@ -1,8 +1,8 @@
 ---
 title: "zed-kask Diataxis Documentation Index"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-01
-version: "1.10.0"
+last_updated: 2026-12-04
+version: "1.10.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -69,7 +69,7 @@ The authoritative managed registry contains the same 11 IDs at
 `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS` (the companies server was removed
 2026-10-18, commit `3439db5e00`; the prediction-markets server was removed 2026-11-28, commit `fae272a`).
 
-### hKask library and composition crates — complete 25-crate inventory
+### hKask library and composition crates — complete 27-crate inventory
 
 The composition-root inventory under `kask/crates/` is:
 
@@ -79,14 +79,14 @@ The composition-root inventory under `kask/crates/` is:
 `hkask-kata-kanban`, `hkask-keystore`, `hkask-lisp`,
 `hkask-mcp`, `hkask-mcp-server`, `hkask-mcp-test-support`, `hkask-media`,
 `hkask-memory`, `hkask-nostr-core`, `hkask-nostr-signer`,
-`hkask-regulation`, `hkask-steer-core`, `hkask-storage`, `hkask-types`,
-`hkask-wallet-core`, and `kask_bridge`.
+`hkask-regulation`, `hkask-rubric`, `hkask-steer-core`, `hkask-storage`,
+`hkask-types`, `hkask-wallet-core`, `hkask-won`, and `kask_bridge`.
 
 Seven have retained crate-named sets above; `hkask-bridge-ontology` is covered
 by [`ontology-bridge.md`](../reference/ontology-bridge.md). The remaining small
 support crates are covered by cross-cutting architecture/reference documents
 and crate-local implementation context rather than additional Diataxis sets.
-The workspace membership evidence is the repository-root `Cargo.toml:275-320`.
+The workspace membership evidence is the repository-root `Cargo.toml:258-285`.
 
 Zed-side crates such as `crates/agent`, `crates/agent_ui`, `crates/zed`, and
 `crates/media_panel` are documented here only where a zed-kask capability or

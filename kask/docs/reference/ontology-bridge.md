@@ -1,8 +1,8 @@
 ---
 title: "Ontology Bridge — API Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
-version: "0.45.0"
+last_updated: 2026-12-04
+version: "0.45.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, curation]
@@ -299,9 +299,9 @@ Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`
 
 ### `derived` and `term_resolution` — exact term anchoring
 
-`derived::DERIVED_CONCEPTS` stores 254 reviewed compositions with a canonical term, identity, and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46@DERIVED_CONCEPTS`). `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
+`derived::DERIVED_CONCEPTS` stores 310 reviewed compositions with a canonical term, identity, and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46@DERIVED_CONCEPTS`). `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
 
-`TERM_RESOLUTION_PROTOCOL` remains `published-term-resolution-v2`. The current resolver includes W3C RDF Data Cube; v1 records do not reconcile, and v2 records whose stored tags no longer match current canonicalization are rejected for re-tagging (`kask/crates/hkask-types/src/corpus.rs:328-346`). `canonicalize_terms` preserves trimmed candidate terms, deduplicates them, and derives grouped ontology tags and concept unions through the same resolver (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:17-20`, `kask/crates/hkask-bridge-ontology/src/term_resolution.rs:186-280`). The built-in `onto_anchor` tool is the agent-facing wrapper over this authority (`crates/agent/src/tools/onto_anchor_tool.rs`).
+`TERM_RESOLUTION_PROTOCOL` remains `published-term-resolution-v2`. The current resolver includes W3C RDF Data Cube; v1 records do not reconcile, and v2 records whose stored tags no longer match current canonicalization are rejected for re-tagging (`kask/crates/hkask-types/src/corpus.rs:328-336`). `canonicalize_terms` preserves trimmed candidate terms, deduplicates them, and derives grouped ontology tags and concept unions through the same resolver (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:17-20`, `kask/crates/hkask-bridge-ontology/src/term_resolution.rs:186-280`). The built-in `onto_anchor` tool is the agent-facing wrapper over this authority (`crates/agent/src/tools/onto_anchor_tool.rs`).
 
 ## Domain → ontology mapping
 
@@ -345,7 +345,7 @@ The framework-level tool guard emits outcome tracing only; it does not attach se
 ### OMC-bounded affordances (`explain_tool_for`)
 
 The crate root of `omc` exports `explain_tool_for(omc: &str) -> &'static str`
-(`kask/crates/hkask-bridge-ontology/src/omc.rs:146-152@explain_tool_for`) — the unified dispatch
+(`kask/crates/hkask-bridge-ontology/src/omc.rs:146-151@explain_tool_for`) — the unified dispatch
 function mapping an OMC concept to the explain tool a media widget should
 invoke:
 
@@ -461,7 +461,7 @@ pub use hkask_bridge_ontology::sumo::CORPORATION;
 
 **Step 6 — dispatch the gallery explain tool from an OMC tag.** The only
 explain-dispatch function in the crate is `omc::explain_tool_for`
-(`kask/crates/hkask-bridge-ontology/src/omc.rs:138-152`) — OMC-scoped (see the OMC-bounded affordances section
+(`kask/crates/hkask-bridge-ontology/src/omc.rs:138-151`) — OMC-scoped (see the OMC-bounded affordances section
 above). There is no crate-root ontology→explain-tool dispatcher for the
 other namespaces; widgets that dispatch on non-OMC ontology tags implement
 their own mapping today.

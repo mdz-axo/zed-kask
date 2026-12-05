@@ -1,8 +1,8 @@
 ---
 title: "Functional Interaction Specification — Division of Responsibilities, the Gradient Architecture, and the Four Moves"
 audience: [architects, developers, agents, operators]
-last_updated: 2026-11-18
-version: "1.5.0"
+last_updated: 2026-12-04
+version: "1.5.1"
 status: "Active"
 domain: "agent interaction"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -190,7 +190,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-FUNCTIONAL-001
-verified_date: 2026-12-01
+verified_date: 2026-12-04
 verified_against: crates/agent/src/templates/system_prompt.hbs:68,301-365; crates/agent/src/templates.rs:491,518,548; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:451,499,540
 status: VERIFIED
 -->

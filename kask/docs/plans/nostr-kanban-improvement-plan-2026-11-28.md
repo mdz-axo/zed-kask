@@ -1,8 +1,8 @@
 ---
 title: "Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-11-28
-version: "0.2.0"
+last_updated: 2026-12-04
+version: "0.2.1"
 status: "Active"
 domain: "Nostr / Kata-Kanban integration"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -151,7 +151,7 @@ flowchart TD
     NMCP[hkask-mcp-nostr-client\nRelays, NIP-19, NIP-22\nNo Signer]
     NREL[hkask-mcp-nostr-relay\nLoopback LMDB\nAdmits 30301 / 30302]
     KDOM[hkask-kata-kanban\nBoard, Task, Kata, Mermaid]
-    KNOS[hkask-kanban-nostr NEW\nPure NIP-100 Codec +\nPrivacy/Path Leak Gate]
+    KNOS[hkask-kanban-nostr\nPure NIP-100 Codec +\nPrivacy/Path Leak Gate]
     CORE[hkask-nostr-core\nNIP-01 ID, BIP-340 Verify, NIP-19]
     BRDG[kask_bridge\nIPC + Operator Approval Prompt]
     SIGN[hkask-nostr-signer\nEditor Process Only]
