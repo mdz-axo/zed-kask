@@ -185,7 +185,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
 verified_date: 2026-12-04
-verified_against: kask/crates/kask_bridge/src/memory.rs:73-375; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:290; kask/crates/kask_bridge/src/settings.rs:893@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
+verified_against: kask/crates/kask_bridge/src/memory.rs:73-375; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:290; kask/crates/kask_bridge/src/settings.rs:899@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
 
@@ -201,7 +201,7 @@ status: VERIFIED
 | `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:292@MemoryStore`) |
 | `MemoryConsolidator`         | `hkask-memory`  | Confidence-floor cleanup (`kask/crates/hkask-memory/src/consolidation_service.rs`) |
 | `HMemStore`                  | `hkask-storage` | Relational EAV table (`hmems`, `kask/crates/hkask-storage/src/hmem.rs:135`)                 |
-| `EmbeddingStore`             | `hkask-storage` | Vector metadata + `vec_embeddings` int8 virtual table via `sqlite-vec` (single-transaction `publish_corpus_batch` with O(1) `vec0` delete at `kask/crates/hkask-storage/src/embeddings.rs:465@EmbeddingStore::publish_corpus_batch`) |
+| `EmbeddingStore`             | `hkask-storage` | Vector metadata + `vec_embeddings` int8 virtual table via `sqlite-vec` (single-transaction `publish_corpus_batch` with O(1) `vec0` delete at `kask/crates/hkask-storage/src/embeddings.rs:470@EmbeddingStore::publish_corpus_batch`) |
 | `LanguageModelEmbeddingPort` | `kask_bridge`   | OpenAI-compatible `/embeddings` HTTP client (cloud + loopback local Ollama port; 60s timeout; OpenRouter `qwen/` pinned to `only: ["DeepInfra"]`; Qwen3 asymmetric query formatting per `arXiv:2506.05176`; legacy `embed` wrapper removed) |
 
 ## 3. Storage schema
@@ -1389,8 +1389,8 @@ already exposes this field; no UI omission is intended.
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
 | `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:392-424@parse_ingest_concurrency`) |
-| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:893@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
-| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:781-806@KaskPrivateInferenceSettings`) |
+| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:899@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
+| `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:787-812@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |

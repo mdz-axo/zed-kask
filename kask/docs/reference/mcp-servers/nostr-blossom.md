@@ -25,7 +25,7 @@ The Nostr Blossom server (D109) is a local content-addressed media sidecar imple
 
 ## Configuration
 
-Startup reads five environment variables via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:22-35@Config`, `:115-183`), emitted by `emit_nostr_blossom_env` (`kask/crates/kask_bridge/src/mcp_env.rs:230@emit_nostr_blossom_env`):
+Startup reads five environment variables via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-blossom/src/config.rs:22-35@Config`, `:115-183`), emitted by `emit_nostr_blossom_env` (`kask/crates/kask_bridge/src/mcp_env.rs:238@emit_nostr_blossom_env`):
 
 | Env var | Source setting | Default / validation |
 |---------|----------------|----------------------|

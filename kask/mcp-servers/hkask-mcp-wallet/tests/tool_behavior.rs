@@ -38,7 +38,12 @@ async fn test_server() -> WalletServer {
     )
     .await
     .expect("in-memory engine");
-    WalletServer::new(WebID::new(), Some(Arc::new(engine)), None, Arc::new(UnavailableApprovalPort))
+    WalletServer::new(
+        WebID::new(),
+        Some(Arc::new(engine)),
+        None,
+        Arc::new(UnavailableApprovalPort),
+    )
 }
 
 #[tokio::test]
@@ -147,7 +152,12 @@ async fn wallet_decode_payment_and_invalid_inputs_fail_with_typed_errors() {
 
 #[tokio::test]
 async fn locked_wallet_server_reports_locked_status_and_refuses_balance() {
-    let server = WalletServer::new(WebID::new(), None, Some("keychain locked".to_string()), Arc::new(UnavailableApprovalPort));
+    let server = WalletServer::new(
+        WebID::new(),
+        None,
+        Some("keychain locked".to_string()),
+        Arc::new(UnavailableApprovalPort),
+    );
     let status_json = server
         .wallet_status(Parameters(WalletStatusParams {}))
         .await
@@ -329,7 +339,12 @@ async fn wallet_receive_ecash_enforces_mutual_exclusivity_mint_allowlist_and_loc
     assert_ne!(untrusted.kind, hkask_types::McpErrorKind::Internal);
 
     // Locked wallet DB refuses receive_ecash with FailedPrecondition
-    let locked = WalletServer::new(WebID::new(), None, Some("keychain locked".to_string()), Arc::new(UnavailableApprovalPort));
+    let locked = WalletServer::new(
+        WebID::new(),
+        None,
+        Some("keychain locked".to_string()),
+        Arc::new(UnavailableApprovalPort),
+    );
     let locked_err = locked
         .wallet_receive_ecash(Parameters(WalletReceiveEcashParams {
             token: Some("cashuAeyJ0b2tlbiI6W119".to_string()),
@@ -347,7 +362,12 @@ async fn wallet_receive_ecash_enforces_mutual_exclusivity_mint_allowlist_and_loc
 
 #[tokio::test]
 async fn wallet_restore_from_seed_fails_closed_when_locked_unallowlisted_or_unapproved() {
-    let locked = WalletServer::new(WebID::new(), None, Some("keychain locked".to_string()), Arc::new(UnavailableApprovalPort));
+    let locked = WalletServer::new(
+        WebID::new(),
+        None,
+        Some("keychain locked".to_string()),
+        Arc::new(UnavailableApprovalPort),
+    );
     let locked_err = locked
         .wallet_restore_from_seed(Parameters(WalletRestoreFromSeedParams { mint_url: None }))
         .await
@@ -396,7 +416,12 @@ async fn wallet_spend_tools_enforce_mainnet_gate_and_nonblank_idempotency_key() 
     )
     .await
     .expect("in-memory mainnet-gated engine");
-    let mainnet_server = WalletServer::new(WebID::new(), Some(Arc::new(mainnet_engine)), None, Arc::new(UnavailableApprovalPort));
+    let mainnet_server = WalletServer::new(
+        WebID::new(),
+        Some(Arc::new(mainnet_engine)),
+        None,
+        Arc::new(UnavailableApprovalPort),
+    );
 
     let send_mainnet = mainnet_server
         .wallet_send_ecash(Parameters(WalletSendEcashParams {
