@@ -303,6 +303,17 @@ impl ArtifactStore for MapStore {
 }
 
 #[test]
+fn rubric_result_projects_the_stage_aware_worksheet() {
+    let result = rubric_result();
+    let worksheet = result.worksheet();
+    assert_eq!(worksheet.stage, ExecutionStage::HumanManaged);
+    assert!(
+        worksheet.rows.iter().all(|row| row.finding.is_none()),
+        "human-managed worksheets hide agent verdicts"
+    );
+}
+
+#[test]
 fn six_event_kinds_round_trip() {
     let condition_event = sign(&encode_condition(&condition(), "condition-1").expect("condition"));
     let offer_event = sign(

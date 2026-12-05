@@ -311,6 +311,14 @@ pub struct RubricResult {
     pub notes: Option<String>,
 }
 
+impl RubricResult {
+    /// Project the embedded assessment into the stage-aware execution
+    /// worksheet. Human-managed mode hides every agent verdict.
+    pub fn worksheet(&self) -> hkask_rubric::Worksheet {
+        hkask_rubric::Worksheet::from_assessment(&self.assessment)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Issue {
