@@ -1,4 +1,4 @@
-#[path = "../../client-a/tests/support/mod.rs"]
+#[path = "../../client-a/tests/support.rs"]
 mod support;
 
 use support::mutations::*;
