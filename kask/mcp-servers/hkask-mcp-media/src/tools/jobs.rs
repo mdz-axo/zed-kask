@@ -89,9 +89,8 @@ fn map_job_store_error(error: crate::jobs::JobStoreError) -> McpToolError {
         | crate::jobs::JobStoreError::AdmissionClosed
         | crate::jobs::JobStoreError::MissingCancellationControl(_)
         | crate::jobs::JobStoreError::CompletionSignalClosed(_)
-        | crate::jobs::JobStoreError::CancellationCleanupFailed { .. } => {
-            McpToolError::internal(error.to_string())
-        }
+        | crate::jobs::JobStoreError::CancellationCleanupFailed { .. }
+        | crate::jobs::JobStoreError::Rollback(_) => McpToolError::internal(error.to_string()),
     }
 }
 
@@ -493,7 +492,9 @@ impl MediaServer {
                                     &transcript_id,
                                 )
                                 .map(|_| ())
-                                .map_err(|error| error.to_string())
+                                .map_err(|error| {
+                                    crate::jobs::JobStoreError::Rollback(error.to_string())
+                                })
                             };
                             if let Err(error) =
                                 lease.finish_persisted(outcome, rollback)

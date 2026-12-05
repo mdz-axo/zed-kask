@@ -82,6 +82,8 @@ pub enum JobStoreError {
     CompletionSignalClosed(String),
     #[error("job {job_id} cancellation cleanup failed: {detail}")]
     CancellationCleanupFailed { job_id: String, detail: String },
+    #[error("job rollback failed: {0}")]
+    Rollback(String),
 }
 
 pub enum JobOutcome {
@@ -304,7 +306,7 @@ impl JobController {
     }
 
     fn finish_job(&self, job_id: &str, outcome: JobOutcome) -> Result<(), JobStoreError> {
-        self.finish_job_inner(job_id, outcome, None::<fn() -> Result<(), String>>)
+        self.finish_job_inner(job_id, outcome, None::<fn() -> Result<(), JobStoreError>>)
     }
 
     /// Finish a job whose result was persisted outside the job store
@@ -318,7 +320,7 @@ impl JobController {
         rollback: F,
     ) -> Result<(), JobStoreError>
     where
-        F: FnOnce() -> Result<(), String>,
+        F: FnOnce() -> Result<(), JobStoreError>,
     {
         self.finish_job_inner(job_id, outcome, Some(rollback))
     }
@@ -330,7 +332,7 @@ impl JobController {
         rollback: Option<F>,
     ) -> Result<(), JobStoreError>
     where
-        F: FnOnce() -> Result<(), String>,
+        F: FnOnce() -> Result<(), JobStoreError>,
     {
         let mut active = self.lock_active()?;
         let mut records = self.lock_records()?;
@@ -346,6 +348,7 @@ impl JobController {
                 // cannot observe a cancelled job with an orphaned row.
                 if let Some(rollback) = rollback {
                     if let Err(detail) = rollback() {
+                        let detail = detail.to_string();
                         job.completed_at = Some(hkask_types::time::now_rfc3339());
                         job.status = "failed".to_string();
                         job.result = None;
@@ -435,7 +438,7 @@ impl JobLease {
         rollback: F,
     ) -> Result<(), JobStoreError>
     where
-        F: FnOnce() -> Result<(), String>,
+        F: FnOnce() -> Result<(), JobStoreError>,
     {
         let result = self
             .store

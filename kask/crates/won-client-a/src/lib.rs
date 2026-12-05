@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! WoN interoperability client A.
 //!
 //! Generates a complete local scenario for the WoN draft (signed NIP-01
@@ -45,7 +46,9 @@ pub fn run() -> Result<()> {
         "verify" => verify(&dir),
         "verify-micro-nip" => verify_micro_nip(&dir),
         "redact-keys" => redact_keys(&dir),
-        _ => bail!("usage: won-client-a <generate|verify|redact-keys> <scenario-dir> | verify-micro-nip <micro-nip.md>"),
+        _ => bail!(
+            "usage: won-client-a <generate|verify|redact-keys> <scenario-dir> | verify-micro-nip <micro-nip.md>"
+        ),
     }
 }
 
@@ -88,6 +91,12 @@ fn write_json(dir: &Path, name: &str, value: &Value) -> Result<()> {
 fn write_text(dir: &Path, name: &str, text: &str) -> Result<()> {
     let path = dir.join(name);
     fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+    Ok(())
+}
+
+fn write_bytes(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let path = dir.join(name);
+    fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
     Ok(())
 }
 
@@ -276,7 +285,17 @@ fn event_tags_condition() -> Vec<Tag> {
     ]
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct ScenarioOptions {
+    pub archival_bundle: bool,
+    pub external_txset: bool,
+}
+
 pub fn generate(dir: &Path) -> Result<()> {
+    generate_with_options(dir, ScenarioOptions::default())
+}
+
+pub fn generate_with_options(dir: &Path, options: ScenarioOptions) -> Result<()> {
     fs::create_dir_all(dir)?;
     let offeror = nostr_keys(1);
     let submitter = nostr_keys(2);
@@ -429,7 +448,22 @@ pub fn generate(dir: &Path) -> Result<()> {
     let condition_id = condition.id.to_hex();
     let submitter_countersign = submitter.sign_schnorr(condition.id.as_bytes());
     let evaluator_countersign = evaluator.sign_schnorr(condition.id.as_bytes());
-    let commit_content = json!({
+    let ciphertext_document = json!({
+        "v": 1,
+        "encoding": "nip44",
+        "ciphertexts": ciphertexts
+    });
+    let presigned_tx_set = if options.external_txset {
+        let bytes = serde_json::to_vec(&ciphertext_document)?;
+        write_bytes(dir, "presigned-tx-set.json", &bytes)?;
+        json!({"uri": "presigned-tx-set.json", "sha256": sha256_hex(&bytes)})
+    } else {
+        json!({
+            "encoding": "nip44",
+            "ciphertexts": ciphertext_document["ciphertexts"].clone()
+        })
+    };
+    let mut commit_content = json!({
         "v": 1,
         "condition_hash": condition_id,
         "countersignatures": {
@@ -441,15 +475,27 @@ pub fn generate(dir: &Path) -> Result<()> {
             "ref": funding_txid.to_string(),
             "output": 0
         },
-        "pinned_events": {
+        "roles": {
+            "submitter": submitter.public_key().to_hex(),
+            "evaluator": evaluator.public_key().to_hex(),
+            "human_arbiter": arbiter.public_key().to_hex()
+        },
+        "presigned_tx_set": presigned_tx_set
+    });
+    if options.archival_bundle {
+        let bundle = json!([condition.as_json(), offer.as_json()]);
+        let bytes = serde_json::to_vec(&bundle)?;
+        write_bytes(dir, "archival-bundle.json", &bytes)?;
+        commit_content["archival_bundle"] = json!({
+            "uri": "archival-bundle.json",
+            "sha256": sha256_hex(&bytes)
+        });
+    } else {
+        commit_content["pinned_events"] = json!({
             "condition": condition.as_json(),
             "offer": offer.as_json()
-        },
-        "presigned_tx_set": {
-            "encoding": "nip44",
-            "ciphertexts": ciphertexts
-        }
-    });
+        });
+    }
     let commit = EventBuilder::new(Kind::from_u16(4601), commit_content.to_string())
         .tags([
             tag(vec![
@@ -464,24 +510,9 @@ pub fn generate(dir: &Path) -> Result<()> {
                 RELAY.into(),
                 offeror.public_key().to_hex(),
             ]),
-            tag(vec![
-                "p".into(),
-                submitter.public_key().to_hex(),
-                String::new(),
-                "submitter".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                evaluator.public_key().to_hex(),
-                String::new(),
-                "evaluator".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                arbiter.public_key().to_hex(),
-                String::new(),
-                "arbiter".into(),
-            ]),
+            tag(vec!["p".into(), submitter.public_key().to_hex()]),
+            tag(vec!["p".into(), evaluator.public_key().to_hex()]),
+            tag(vec!["p".into(), arbiter.public_key().to_hex()]),
             tag(vec!["t".into(), "won-commit".into()]),
         ])
         .custom_created_at(Timestamp::from_secs(CREATED_AT + 120))
@@ -513,18 +544,8 @@ pub fn generate(dir: &Path) -> Result<()> {
                 RELAY.into(),
                 offeror.public_key().to_hex(),
             ]),
-            tag(vec![
-                "p".into(),
-                offeror.public_key().to_hex(),
-                String::new(),
-                "offeror".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                evaluator.public_key().to_hex(),
-                String::new(),
-                "evaluator".into(),
-            ]),
+            tag(vec!["p".into(), offeror.public_key().to_hex()]),
+            tag(vec!["p".into(), evaluator.public_key().to_hex()]),
             tag(vec!["t".into(), "won-submission".into()]),
         ])
         .custom_created_at(Timestamp::from_secs(CREATED_AT + 180))
@@ -552,24 +573,9 @@ pub fn generate(dir: &Path) -> Result<()> {
                 RELAY.into(),
                 offeror.public_key().to_hex(),
             ]),
-            tag(vec![
-                "p".into(),
-                submitter.public_key().to_hex(),
-                String::new(),
-                "submitter".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                offeror.public_key().to_hex(),
-                String::new(),
-                "offeror".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                arbiter.public_key().to_hex(),
-                String::new(),
-                "arbiter".into(),
-            ]),
+            tag(vec!["p".into(), submitter.public_key().to_hex()]),
+            tag(vec!["p".into(), offeror.public_key().to_hex()]),
+            tag(vec!["p".into(), arbiter.public_key().to_hex()]),
             tag(vec!["t".into(), "won-rubric-result".into()]),
         ])
         .custom_created_at(Timestamp::from_secs(CREATED_AT + 240))
@@ -607,12 +613,7 @@ pub fn generate(dir: &Path) -> Result<()> {
                 RELAY.into(),
                 evaluator.public_key().to_hex(),
             ]),
-            tag(vec![
-                "p".into(),
-                arbiter.public_key().to_hex(),
-                String::new(),
-                "arbiter".into(),
-            ]),
+            tag(vec!["p".into(), arbiter.public_key().to_hex()]),
             tag(vec!["t".into(), "won-escalation".into()]),
         ])
         .custom_created_at(Timestamp::from_secs(CREATED_AT + 300))
@@ -731,42 +732,28 @@ pub fn generate(dir: &Path) -> Result<()> {
         ],
         "notes": "Duration outside the declared 85-95s window"
     });
-    let rubric_rejected = EventBuilder::new(Kind::from_u16(4602), rejected_rubric_content.to_string())
-        .tags([
-            tag(vec![
-                "e".into(),
-                submission.id.to_hex(),
-                RELAY.into(),
-                submitter.public_key().to_hex(),
-            ]),
-            tag(vec![
-                "e".into(),
-                condition.id.to_hex(),
-                RELAY.into(),
-                offeror.public_key().to_hex(),
-            ]),
-            tag(vec![
-                "p".into(),
-                submitter.public_key().to_hex(),
-                String::new(),
-                "submitter".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                offeror.public_key().to_hex(),
-                String::new(),
-                "offeror".into(),
-            ]),
-            tag(vec![
-                "p".into(),
-                arbiter.public_key().to_hex(),
-                String::new(),
-                "arbiter".into(),
-            ]),
-            tag(vec!["t".into(), "won-rubric-result".into()]),
-        ])
-        .custom_created_at(Timestamp::from_secs(CREATED_AT + 260))
-        .finalize(&evaluator)?;
+    let rubric_rejected =
+        EventBuilder::new(Kind::from_u16(4602), rejected_rubric_content.to_string())
+            .tags([
+                tag(vec![
+                    "e".into(),
+                    submission.id.to_hex(),
+                    RELAY.into(),
+                    submitter.public_key().to_hex(),
+                ]),
+                tag(vec![
+                    "e".into(),
+                    condition.id.to_hex(),
+                    RELAY.into(),
+                    offeror.public_key().to_hex(),
+                ]),
+                tag(vec!["p".into(), submitter.public_key().to_hex()]),
+                tag(vec!["p".into(), offeror.public_key().to_hex()]),
+                tag(vec!["p".into(), arbiter.public_key().to_hex()]),
+                tag(vec!["t".into(), "won-rubric-result".into()]),
+            ])
+            .custom_created_at(Timestamp::from_secs(CREATED_AT + 260))
+            .finalize(&evaluator)?;
 
     let minimal_condition_content = json!({
         "v": 1,
@@ -800,13 +787,14 @@ pub fn generate(dir: &Path) -> Result<()> {
             }
         }
     });
-    let minimal_condition = EventBuilder::new(Kind::from_u16(39101), minimal_condition_content.to_string())
-        .tags([
-            tag(vec!["d".into(), "won-minimal-001".into()]),
-            tag(vec!["t".into(), "won-condition".into()]),
-        ])
-        .custom_created_at(Timestamp::from_secs(CREATED_AT))
-        .finalize(&offeror)?;
+    let minimal_condition =
+        EventBuilder::new(Kind::from_u16(39101), minimal_condition_content.to_string())
+            .tags([
+                tag(vec!["d".into(), "won-minimal-001".into()]),
+                tag(vec!["t".into(), "won-condition".into()]),
+            ])
+            .custom_created_at(Timestamp::from_secs(CREATED_AT))
+            .finalize(&offeror)?;
     let minimal_offer = EventBuilder::new(
         Kind::from_u16(39102),
         json!({"v": 1, "summary": "Write a one-page brief", "expires_at": EXPIRY}).to_string(),
@@ -831,13 +819,14 @@ pub fn generate(dir: &Path) -> Result<()> {
     .finalize(&offeror)?;
     let mut milestone_content = minimal_condition_content;
     milestone_content["commission"]["schedule"] = json!("milestone");
-    let milestone_condition = EventBuilder::new(Kind::from_u16(39101), milestone_content.to_string())
-        .tags([
-            tag(vec!["d".into(), "won-milestone-001".into()]),
-            tag(vec!["t".into(), "won-condition".into()]),
-        ])
-        .custom_created_at(Timestamp::from_secs(CREATED_AT))
-        .finalize(&offeror)?;
+    let milestone_condition =
+        EventBuilder::new(Kind::from_u16(39101), milestone_content.to_string())
+            .tags([
+                tag(vec!["d".into(), "won-milestone-001".into()]),
+                tag(vec!["t".into(), "won-condition".into()]),
+            ])
+            .custom_created_at(Timestamp::from_secs(CREATED_AT))
+            .finalize(&offeror)?;
 
     let keys_json = json!({
         "warning": "Deterministic test keys only. Never use on mainnet or with real funds.",
@@ -899,10 +888,18 @@ pub fn generate(dir: &Path) -> Result<()> {
         &json!({"row": "timeout", "tx_hex": tx_hex(&timeout_tx)}),
     )?;
     write_json(dir, "negative-cases.json", &json!({"cases": negative}))?;
-    write_text(dir, "rubric-result-rejected.json", &rubric_rejected.as_json())?;
+    write_text(
+        dir,
+        "rubric-result-rejected.json",
+        &rubric_rejected.as_json(),
+    )?;
     write_text(dir, "minimal-condition.json", &minimal_condition.as_json())?;
     write_text(dir, "minimal-offer.json", &minimal_offer.as_json())?;
-    write_text(dir, "milestone-condition.json", &milestone_condition.as_json())?;
+    write_text(
+        dir,
+        "milestone-condition.json",
+        &milestone_condition.as_json(),
+    )?;
     write_json(
         dir,
         "manifest.json",
@@ -1105,6 +1102,71 @@ fn verify_partial_signature(
     Ok(())
 }
 
+fn retrieve_external(dir: &Path, reference: &Value) -> Result<Vec<u8>> {
+    let uri = reference["uri"].as_str().context("required value")?;
+    let expected = reference["sha256"].as_str().context("required value")?;
+    let bytes = if let Some(path) = uri.strip_prefix("file://") {
+        fs::read(path).with_context(|| format!("read {uri}"))?
+    } else if uri.contains("://") {
+        bail!("unsupported uri scheme: {uri}");
+    } else {
+        let path = dir.join(uri);
+        fs::read(&path).with_context(|| format!("read {}", path.display()))?
+    };
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        bail!("sha256 mismatch for {uri}");
+    }
+    Ok(bytes)
+}
+
+fn resolve_pinned_events(
+    dir: &Path,
+    commit_content: &Value,
+) -> Result<(Event, Event, &'static str)> {
+    if let Some(pinned) = commit_content.get("pinned_events") {
+        let condition = Event::from_json(pinned["condition"].as_str().context("required value")?)?;
+        let offer = Event::from_json(pinned["offer"].as_str().context("required value")?)?;
+        return Ok((condition, offer, "pinned_events"));
+    }
+    if let Some(bundle_ref) = commit_content.get("archival_bundle") {
+        let bytes = retrieve_external(dir, bundle_ref)?;
+        let bundle: Value = serde_json::from_slice(&bytes)?;
+        let items = bundle.as_array().context("archival bundle array")?;
+        if items.len() != 2 {
+            bail!("archival bundle length");
+        }
+        let mut condition = None;
+        let mut offer = None;
+        for item in items {
+            let event = Event::from_json(item.as_str().context("archival bundle entry")?)?;
+            match event.kind.as_u16() {
+                39101 => condition = Some(event),
+                39102 => offer = Some(event),
+                _ => bail!("archival bundle kind"),
+            }
+        }
+        return Ok((
+            condition.context("archival condition missing")?,
+            offer.context("archival offer missing")?,
+            "archival_bundle",
+        ));
+    }
+    bail!("commit has neither pinned_events nor archival_bundle");
+}
+
+fn resolve_ciphertext_document(dir: &Path, commit_content: &Value) -> Result<Value> {
+    let tx_set = &commit_content["presigned_tx_set"];
+    if tx_set.get("ciphertexts").is_some() {
+        return Ok(tx_set.clone());
+    }
+    if tx_set.get("uri").is_some() {
+        let bytes = retrieve_external(dir, tx_set)?;
+        return Ok(serde_json::from_slice(&bytes)?);
+    }
+    bail!("presigned_tx_set has neither ciphertexts nor uri");
+}
+
 pub fn verify(dir: &Path) -> Result<()> {
     let mut checks: Vec<Value> = Vec::new();
     let mut failures = 0usize;
@@ -1120,14 +1182,30 @@ pub fn verify(dir: &Path) -> Result<()> {
     };
 
     let keys = read_json(dir, "keys.json")?;
-    let offeror = Keys::parse(keys["nostr"]["offeror"].as_str().unwrap())?;
-    let submitter = Keys::parse(keys["nostr"]["submitter"].as_str().unwrap())?;
-    let evaluator = Keys::parse(keys["nostr"]["evaluator"].as_str().unwrap())?;
-    let arbiter = Keys::parse(keys["nostr"]["arbiter"].as_str().unwrap())?;
+    let offeror = Keys::parse(
+        keys["nostr"]["offeror"]
+            .as_str()
+            .context("required value")?,
+    )?;
+    let submitter = Keys::parse(
+        keys["nostr"]["submitter"]
+            .as_str()
+            .context("required value")?,
+    )?;
+    let evaluator = Keys::parse(
+        keys["nostr"]["evaluator"]
+            .as_str()
+            .context("required value")?,
+    )?;
+    let arbiter = Keys::parse(
+        keys["nostr"]["arbiter"]
+            .as_str()
+            .context("required value")?,
+    )?;
 
-    let condition = read_event(dir, "condition.json")?;
-    let offer = read_event(dir, "offer.json")?;
     let commit = read_event(dir, "commit.json")?;
+    let commit_content: Value = serde_json::from_str(&commit.content)?;
+    let (condition, offer, pinned_source) = resolve_pinned_events(dir, &commit_content)?;
     let submission = read_event(dir, "submission.json")?;
     let rubric = read_event(dir, "rubric-result.json")?;
     let rubric_rejected = read_event(dir, "rubric-result-rejected.json")?;
@@ -1186,13 +1264,33 @@ pub fn verify(dir: &Path) -> Result<()> {
                 (&condition, &offeror, "won-condition", Some("won-video-001")),
                 (&offer, &offeror, "won-offer", Some("won-video-001-offer")),
                 (&commit, &offeror, "won-commit", None),
-                (&submission, &submitter, "won-submission", Some("won-video-001-submission-v1")),
+                (
+                    &submission,
+                    &submitter,
+                    "won-submission",
+                    Some("won-video-001-submission-v1"),
+                ),
                 (&rubric, &evaluator, "won-rubric-result", None),
                 (&rubric_rejected, &evaluator, "won-rubric-result", None),
                 (&escalation, &submitter, "won-escalation", None),
-                (&minimal_condition, &offeror, "won-condition", Some("won-minimal-001")),
-                (&minimal_offer, &offeror, "won-offer", Some("won-minimal-001-offer")),
-                (&milestone_condition, &offeror, "won-condition", Some("won-milestone-001")),
+                (
+                    &minimal_condition,
+                    &offeror,
+                    "won-condition",
+                    Some("won-minimal-001"),
+                ),
+                (
+                    &minimal_offer,
+                    &offeror,
+                    "won-offer",
+                    Some("won-minimal-001-offer"),
+                ),
+                (
+                    &milestone_condition,
+                    &offeror,
+                    "won-condition",
+                    Some("won-milestone-001"),
+                ),
             ];
             for (event, signer, type_tag, d_tag) in expectations {
                 if event.pubkey != signer.public_key() {
@@ -1226,7 +1324,6 @@ pub fn verify(dir: &Path) -> Result<()> {
     );
     let condition_content: Value = serde_json::from_str(&condition.content)?;
     let offer_content: Value = serde_json::from_str(&offer.content)?;
-    let commit_content: Value = serde_json::from_str(&commit.content)?;
     let submission_content: Value = serde_json::from_str(&submission.content)?;
     let rubric_content: Value = serde_json::from_str(&rubric.content)?;
     record(
@@ -1249,7 +1346,6 @@ pub fn verify(dir: &Path) -> Result<()> {
             Ok(())
         }),
     );
-
 
     record(
         "condition_schema",
@@ -1294,14 +1390,47 @@ pub fn verify(dir: &Path) -> Result<()> {
         "commit_countersignatures",
         verify_countersignatures(&condition, &commit_content, &submitter, &evaluator),
     );
+    record(&format!("pinned_source_{pinned_source}"), Ok(()));
     record(
-        "commit_pinned_events",
+        "commit_references_pinned",
         Ok(()).and_then(|_| {
-            if commit_content["pinned_events"]["condition"] != condition.as_json() {
-                bail!("pinned condition");
+            for id in [offer.id.to_hex(), condition.id.to_hex()] {
+                if !commit
+                    .tags
+                    .iter()
+                    .any(|tag| tag.kind() == "e" && tag.content() == Some(id.as_str()))
+                {
+                    bail!("commit missing pinned reference");
+                }
             }
-            if commit_content["pinned_events"]["offer"] != offer.as_json() {
-                bail!("pinned offer");
+            Ok(())
+        }),
+    );
+    record(
+        "commit_roles",
+        Ok(()).and_then(|_| {
+            let roles = &commit_content["roles"];
+            if roles["submitter"] != submitter.public_key().to_hex() {
+                bail!("submitter role");
+            }
+            if roles["evaluator"] != evaluator.public_key().to_hex() {
+                bail!("evaluator role");
+            }
+            if roles["human_arbiter"] != arbiter.public_key().to_hex() {
+                bail!("human arbiter role");
+            }
+            Ok(())
+        }),
+    );
+    record(
+        "p_tags_nip01_shape",
+        Ok(()).and_then(|_| {
+            for event in [&commit, &submission, &rubric, &escalation] {
+                for tag in event.tags.iter().filter(|tag| tag.kind() == "p") {
+                    if tag.as_slice().len() > 3 {
+                        bail!("p tag carries a non-NIP-01 annotation");
+                    }
+                }
             }
             Ok(())
         }),
@@ -1311,16 +1440,16 @@ pub fn verify(dir: &Path) -> Result<()> {
         Ok(()).and_then(|_| {
             let required: Vec<String> = condition_content["deliverables"]
                 .as_array()
-                .unwrap()
+                .context("required value")?
                 .iter()
-                .map(|d| d["id"].as_str().unwrap().to_string())
-                .collect();
+                .map(|d| Ok(d["id"].as_str().context("required value")?.to_string()))
+                .collect::<Result<_>>()?;
             let submitted: Vec<String> = submission_content["deliverables"]
                 .as_array()
-                .unwrap()
+                .context("required value")?
                 .iter()
-                .map(|d| d["id"].as_str().unwrap().to_string())
-                .collect();
+                .map(|d| Ok(d["id"].as_str().context("required value")?.to_string()))
+                .collect::<Result<_>>()?;
             if required != submitted {
                 bail!("deliverable ids differ");
             }
@@ -1386,10 +1515,11 @@ pub fn verify(dir: &Path) -> Result<()> {
     );
 
     let txset = read_json(dir, "txset.json")?;
-    let plaintext = txset["plaintext"].as_str().unwrap();
-    let ciphertexts = commit_content["presigned_tx_set"]["ciphertexts"]
+    let ciphertext_document = resolve_ciphertext_document(dir, &commit_content)?;
+    let ciphertexts = ciphertext_document["ciphertexts"]
         .as_array()
-        .unwrap();
+        .context("required value")?;
+    let mut decrypted_plaintext: Option<String> = None;
     for (role, recipient) in [
         ("submitter", &submitter),
         ("evaluator", &evaluator),
@@ -1402,10 +1532,20 @@ pub fn verify(dir: &Path) -> Result<()> {
         let decrypted = nip44::decrypt(
             recipient.secret_key(),
             &offeror.public_key(),
-            entry["ciphertext"].as_str().unwrap(),
+            entry["ciphertext"].as_str().context("required value")?,
         )?;
-        if decrypted != plaintext {
-            bail!("plaintext mismatch for {role}");
+        if let Some(expected) = &decrypted_plaintext {
+            if &decrypted != expected {
+                bail!("plaintext mismatch for {role}");
+            }
+        } else {
+            decrypted_plaintext = Some(decrypted);
+        }
+    }
+    let plaintext = decrypted_plaintext.context("no ciphertexts")?;
+    if let Some(expected) = txset["plaintext"].as_str() {
+        if expected != plaintext {
+            bail!("txset plaintext mismatch");
         }
     }
     record("nip44_recipient_set", Ok(()));
@@ -1413,7 +1553,9 @@ pub fn verify(dir: &Path) -> Result<()> {
     let outsider_result = nip44::decrypt(
         outsider.secret_key(),
         &offeror.public_key(),
-        ciphertexts[0]["ciphertext"].as_str().unwrap(),
+        ciphertexts[0]["ciphertext"]
+            .as_str()
+            .context("required value")?,
     );
     record(
         "nip44_non_recipient_refused",
@@ -1424,28 +1566,46 @@ pub fn verify(dir: &Path) -> Result<()> {
         },
     );
 
-    let witness_script =
-        ScriptBuf::from_bytes(hex::decode(txset["witness_script_hex"].as_str().unwrap())?);
+    let witness_script = ScriptBuf::from_bytes(hex::decode(
+        txset["witness_script_hex"]
+            .as_str()
+            .context("required value")?,
+    )?);
     let sorted_pubkeys: Vec<BtcPublicKey> = txset["sorted_pubkeys"]
         .as_array()
-        .unwrap()
+        .context("required value")?
         .iter()
         .map(|value| {
-            BtcPublicKey::from_slice(&hex::decode(value.as_str().unwrap()).unwrap()).unwrap()
+            Ok(BtcPublicKey::from_slice(
+                &hex::decode(value.as_str().context("required value")?)
+                    .context("required value")?,
+            )
+            .context("required value")?)
         })
-        .collect();
-    let escrow_offeror =
-        BtcSecretKey::from_slice(&hex::decode(keys["escrow"]["offeror"].as_str().unwrap())?)?;
-    let escrow_submitter =
-        BtcSecretKey::from_slice(&hex::decode(keys["escrow"]["submitter"].as_str().unwrap())?)?;
-    let escrow_evaluator =
-        BtcSecretKey::from_slice(&hex::decode(keys["escrow"]["evaluator"].as_str().unwrap())?)?;
+        .collect::<Result<Vec<_>>>()?;
+    let escrow_offeror = BtcSecretKey::from_slice(&hex::decode(
+        keys["escrow"]["offeror"]
+            .as_str()
+            .context("required value")?,
+    )?)?;
+    let escrow_submitter = BtcSecretKey::from_slice(&hex::decode(
+        keys["escrow"]["submitter"]
+            .as_str()
+            .context("required value")?,
+    )?)?;
+    let escrow_evaluator = BtcSecretKey::from_slice(&hex::decode(
+        keys["escrow"]["evaluator"]
+            .as_str()
+            .context("required value")?,
+    )?)?;
     let secp = Secp256k1::new();
     let commission = &condition_content["commission"];
     let escrow_total = commission["settlement"]["escrow_total"]
         .as_u64()
         .ok_or_else(|| anyhow!("escrow_total"))?;
-    let amount = commission["amount"].as_u64().ok_or_else(|| anyhow!("amount"))?;
+    let amount = commission["amount"]
+        .as_u64()
+        .ok_or_else(|| anyhow!("amount"))?;
     let fee = commission["fee"]["amount"]
         .as_u64()
         .ok_or_else(|| anyhow!("fee"))?;
@@ -1456,18 +1616,31 @@ pub fn verify(dir: &Path) -> Result<()> {
         .as_u64()
         .ok_or_else(|| anyhow!("refund_timelock"))?;
     let addresses = PayoutAddresses {
-        offeror: Address::from_str(commission["change_address"].as_str().unwrap())?
-            .require_network(Network::Regtest)?,
-        submitter: Address::from_str(commission["payout_address"].as_str().unwrap())?
-            .require_network(Network::Regtest)?,
+        offeror: Address::from_str(
+            commission["change_address"]
+                .as_str()
+                .context("required value")?,
+        )?
+        .require_network(Network::Regtest)?,
+        submitter: Address::from_str(
+            commission["payout_address"]
+                .as_str()
+                .context("required value")?,
+        )?
+        .require_network(Network::Regtest)?,
         evaluator: Address::from_str(
-            commission["fee"]["payout_address"].as_str().unwrap(),
+            commission["fee"]["payout_address"]
+                .as_str()
+                .context("required value")?,
         )?
         .require_network(Network::Regtest)?,
     };
     let ctx = SettlementContext {
         outpoint: OutPoint {
-            txid: txset["funding_txid"].as_str().unwrap().parse()?,
+            txid: txset["funding_txid"]
+                .as_str()
+                .context("required value")?
+                .parse()?,
             vout: 0,
         },
         witness_script: witness_script.clone(),
@@ -1483,13 +1656,15 @@ pub fn verify(dir: &Path) -> Result<()> {
         refund_timelock,
     };
 
-    let funding_tx: Transaction = bitcoin::consensus::encode::deserialize(
-        &hex::decode(txset["funding_tx_hex"].as_str().unwrap())?,
-    )?;
+    let funding_tx: Transaction = bitcoin::consensus::encode::deserialize(&hex::decode(
+        txset["funding_tx_hex"].as_str().context("required value")?,
+    )?)?;
     record(
         "funding_binding",
         Ok(()).and_then(|_| {
-            if funding_tx.compute_txid().to_string() != txset["funding_txid"].as_str().unwrap() {
+            if funding_tx.compute_txid().to_string()
+                != txset["funding_txid"].as_str().context("required value")?
+            {
                 bail!("funding txid");
             }
             if funding_tx.output[0].value != Amount::from_sat(ctx.escrow_total) {
@@ -1498,7 +1673,9 @@ pub fn verify(dir: &Path) -> Result<()> {
             if funding_tx.output[0].script_pubkey != witness_script.to_p2wsh() {
                 bail!("funding script");
             }
-            if commit_content["funding"]["ref"] != txset["funding_txid"].as_str().unwrap() {
+            if commit_content["funding"]["ref"]
+                != txset["funding_txid"].as_str().context("required value")?
+            {
                 bail!("commit funding ref");
             }
             Ok(())
@@ -1525,9 +1702,13 @@ pub fn verify(dir: &Path) -> Result<()> {
             Ok(())
         }),
     );
-    let txset_plain: Value = serde_json::from_str(plaintext)?;
+    let txset_plain: Value = serde_json::from_str(&plaintext)?;
     for (field, row, required) in [
-        ("satisfied", "satisfied", vec![ctx.evaluator_pub, ctx.offeror_pub]),
+        (
+            "satisfied",
+            "satisfied",
+            vec![ctx.evaluator_pub, ctx.offeror_pub],
+        ),
         ("rejected", "rejected", vec![ctx.evaluator_pub]),
         ("timeout_refund", "timeout", vec![ctx.submitter_pub]),
     ] {
@@ -1554,7 +1735,7 @@ pub fn verify(dir: &Path) -> Result<()> {
     ] {
         let settlement = read_json(dir, &format!("settlement-{name}.json"))?;
         let tx: Transaction = bitcoin::consensus::encode::deserialize(&hex::decode(
-            settlement["tx_hex"].as_str().unwrap(),
+            settlement["tx_hex"].as_str().context("required value")?,
         )?)?;
         record(
             &format!("settlement_{name}"),
@@ -1563,12 +1744,12 @@ pub fn verify(dir: &Path) -> Result<()> {
     }
 
     let negative = read_json(dir, "negative-cases.json")?;
-    for case in negative["cases"].as_array().unwrap() {
+    for case in negative["cases"].as_array().context("required value")? {
         let tx: Transaction = bitcoin::consensus::encode::deserialize(&hex::decode(
-            case["tx_hex"].as_str().unwrap(),
+            case["tx_hex"].as_str().context("required value")?,
         )?)?;
-        let row = case["row"].as_str().unwrap();
-        let expected = case["expected_error"].as_str().unwrap();
+        let row = case["row"].as_str().context("required value")?;
+        let expected = case["expected_error"].as_str().context("required value")?;
         let result = validate_settlement(&tx, row, &ctx);
         let pass = match &result {
             Ok(()) => false,
@@ -1578,7 +1759,7 @@ pub fn verify(dir: &Path) -> Result<()> {
             failures += 1;
         }
         checks.push(json!({
-            "check": format!("negative_{}", case["name"].as_str().unwrap()),
+            "check": format!("negative_{}", case["name"].as_str().context("required value")?),
             "pass": pass,
             "detail": match result { Ok(()) => "unexpectedly valid".to_string(), Err(error) => error.to_string() }
         }));
@@ -1594,7 +1775,7 @@ pub fn verify(dir: &Path) -> Result<()> {
     write_json(dir, "report-a.json", &report)?;
     println!(
         "client A: {} checks, {} failures",
-        report["checks"].as_array().unwrap().len(),
+        report["checks"].as_array().context("required value")?.len(),
         failures
     );
     if failures > 0 {
@@ -1622,7 +1803,6 @@ fn verify_countersignatures(
     Ok(())
 }
 
-
 /// Replace the scenario's secret keys with public keys only, for sharing.
 pub fn redact_keys(dir: &Path) -> Result<()> {
     let keys = read_json(dir, "keys.json")?;
@@ -1644,7 +1824,8 @@ pub fn redact_keys(dir: &Path) -> Result<()> {
             .as_str()
             .ok_or_else(|| anyhow!("missing escrow key"))?;
         let secret = BtcSecretKey::from_slice(&hex::decode(secret)?)?;
-        redacted["escrow_pubkeys"][role] = json!(hex::encode(btc_public(&secp, &secret).to_bytes()));
+        redacted["escrow_pubkeys"][role] =
+            json!(hex::encode(btc_public(&secp, &secret).to_bytes()));
     }
     write_json(dir, "keys.json", &redacted)?;
     println!("scenario keys redacted");

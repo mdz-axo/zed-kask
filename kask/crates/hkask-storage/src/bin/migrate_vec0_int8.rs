@@ -55,7 +55,8 @@ fn migrate_one(path: &str, passphrase: &str) -> Result<Outcome, String> {
     // The library migration acquires the exclusive maintenance lease and
     // reads the legacy rows inside the same IMMEDIATE transaction that
     // rebuilds the table, so a concurrent writer cannot lose its vector.
-    let outcome = hkask_storage::migrate_vec0_to_int8(path, passphrase)?;
+    let outcome =
+        hkask_storage::migrate_vec0_to_int8(path, passphrase).map_err(|error| error.to_string())?;
     Ok(Outcome {
         status: outcome.status,
         dim: outcome.dim,

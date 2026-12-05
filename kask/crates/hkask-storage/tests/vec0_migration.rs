@@ -169,7 +169,7 @@ fn explicit_migration_requires_the_exclusive_maintenance_lease() -> anyhow::Resu
     let error = hkask_storage::migrate_vec0_to_int8(path_str, PASSPHRASE)
         .expect_err("a live shared lease must block the exclusive migration lease");
     assert!(
-        error.contains("maintenance lease"),
+        error.to_string().contains("maintenance lease"),
         "the error must name the lease blocker: {error}"
     );
     Ok(())
