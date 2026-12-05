@@ -1,7 +1,7 @@
 ---
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-11-19
+last_updated: 2026-12-05
 version: "0.42.0"
 status: "Active"
 domain: "Wallet / Payments"
@@ -43,9 +43,9 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 | `wallet_balance` | Read-only | `pko:ProcedureExecution` / `bibo:Report` | Per-mint Cashu balances (confirmed/pending/reserved) and editor-queried NWC balance |
 | `wallet_transactions` | Read-only | `pko:ProcedureExecution` / `dcterms:Dataset` | Paginated `wallet_ledger` query (never emits raw tokens or secrets) |
 | `wallet_decode_payment` | Read-only (local) | `pko:ProcedureExecution` / `bibo:Report` | Pure-local decode of BOLT11, Lightning Address, or Cashu `cashuA`/`cashuB` token |
-| `wallet_reconcile` | Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | CDK incomplete saga recovery, NUT-07 pending proof check, paid NUT-04 mint issuance, and NWC `lookup_invoice` reconciliation |
+| `wallet_reconcile` | Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | CDK incomplete saga recovery, NUT-07 pending proof check, paid NUT-04 mint issuance, and NWC `lookup_invoice` reconciliation over `pending`, `reconciling`, and `awaiting_approval` rows. Serialized with every fund-moving operation by the engine's `operation_lock`, so recovery cannot compensate a saga while its approval is in flight (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:346-351`, `:610-612`). |
 | `wallet_create_invoice` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Create BOLT11 receive invoice via Cashu NUT-04 mint quote or editor-side NWC `make_invoice` |
 | `wallet_receive_ecash` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Allowlist check, NUT-12 DLEQ verification, NUT-11 P2PK redemption, and proof swap |
-| `wallet_pay_invoice` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | BOLT11 validation (T6), idempotency (T8), native editor approval, Cashu NUT-05 melt (+ NUT-08 change) or editor-side NWC pay with SHA-256 preimage verification |
-| `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Idempotency (T8), native editor approval, bearer or NUT-11 P2PK-locked Cashu token creation |
+| `wallet_pay_invoice` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | BOLT11 validation (T6), idempotency (T8), native editor approval, Cashu NUT-05 melt (+ NUT-08 change) or editor-side NWC pay with SHA-256 preimage verification. Approval mismatches mark the row reconcilable rather than releasing the payment hash; NWC fees are verified post-settlement because NIP-47 has no fee-cap field (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:1086-1120`, `kask/crates/kask_bridge/src/nwc_rail.rs:133-146`). |
+| `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Idempotency (T8), native editor approval, bearer or NUT-11 P2PK-locked Cashu token creation. Approval mismatches and declines cancel the prepared send; successful cancellation terminalizes the row, failed cancellation leaves it `reconciling` for `wallet_reconcile` (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:173-198`, `:1607-1645`). |
 | `wallet_restore_from_seed` | Recovery (approval-gated) | `pko:StepExecution` / `bibo:Report` | NUT-09 / NUT-13 deterministic restore across allowlisted mints after native confirmation |

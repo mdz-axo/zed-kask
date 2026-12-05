@@ -1,8 +1,8 @@
 ---
 title: "Nostr Relay MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
-version: "0.1.1"
+last_updated: 2026-12-05
+version: "0.1.2"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -45,7 +45,7 @@ All tool handlers live on `NostrRelayServer` in `kask/mcp-servers/hkask-mcp-nost
 |------|---------|---------------|----------|
 | `nostr_relay_status` | `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:264@NostrRelayServer::nostr_relay_status` | `pko:ProcedureExecution` / `bibo:Report` | Read-only status: listener state (`listening` or `down`), bound loopback URL, archived event count, allowlisted author count, configured sync relays, `configuration_warnings`, and `ACCESS_LIMITS`. |
 | `nostr_relay_query` | `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:312@NostrRelayServer::nostr_relay_query` | `pko:ProcedureExecution` / `dcterms:Dataset` | Queries local LMDB archive newest-first by optional `authors`, `kinds`, `references` (`e` tags), `search` text, `since`/`until`, and `limit` (`DEFAULT_QUERY_EVENTS = 20`, `MAX_QUERY_EVENTS = 100`). |
-| `nostr_relay_sync` | `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:375@NostrRelayServer::nostr_relay_sync` | `pko:StepExecution` / `dcterms:Dataset` | Pull-only sync copying allowlisted authors' events from configured public `sync_relays` (or a named subset) into the local archive using per-author incremental `since` cursors (`SYNC_OVERLAP_SECS = 300`, automatic full backfill for authors with no archived events yet; `CONNECT_TIMEOUT = 10 s`, `FETCH_TIMEOUT = 30 s`, `MAX_EVENTS_PER_SYNC = 5,000`, `kask/mcp-servers/hkask-mcp-nostr-relay/src/sync.rs:20-29`). |
+| `nostr_relay_sync` | `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:375@NostrRelayServer::nostr_relay_sync` | `pko:StepExecution` / `dcterms:Dataset` | Pull-only sync copying allowlisted authors' events from configured public `sync_relays` (or a named subset) into the local archive. Each author keeps independent per-relay `until` backfill cursors in `sync-state.json`; a relay that completes backfill switches to incremental `since` (`SYNC_OVERLAP_SECS = 300`). A bounded NIP-45 `COUNT` distinguishes a true short page from a relay result cap; reachable capped history advances, while an unreachable same-timestamp boundary is reported `stalled` rather than silently completed (`kask/mcp-servers/hkask-mcp-nostr-relay/src/sync.rs:403-540`, `kask/mcp-servers/hkask-mcp-nostr-relay/src/sync/state.rs:84-220`). `CONNECT_TIMEOUT = 10 s`, `FETCH_TIMEOUT = 30 s`, `MAX_EVENTS_PER_SYNC = 5,000`. |
 | `nostr_relay_log` | `kask/mcp-servers/hkask-mcp-nostr-relay/src/server.rs:394@NostrRelayServer::nostr_relay_log` | `pko:ProcedureExecution` / `bibo:Report` | Reads recent WebSocket and sync admission/refusal decisions newest-first (`DEFAULT_LOG_DECISIONS = 50`, max `200`). |
 
 Dual-axis P5.4 ontology annotation is wired in `kask/mcp-servers/hkask-mcp-nostr-relay/src/ontology.rs:18-47`.

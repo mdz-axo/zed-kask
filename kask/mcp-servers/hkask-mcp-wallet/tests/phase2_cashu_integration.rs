@@ -297,6 +297,49 @@ impl ApprovalPort for TestApprovalPort {
     }
 }
 
+struct BlockingApprovalPort {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl BlockingApprovalPort {
+    fn new() -> Self {
+        Self {
+            entered: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl ApprovalPort for BlockingApprovalPort {
+    async fn request_db_unlock(
+        &self,
+    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
+        Ok((Zeroizing::new("a".repeat(64)), Zeroizing::new([1u8; 64])))
+    }
+
+    async fn request_spend_approval(
+        &self,
+        _request: WalletSpendRequestWire,
+    ) -> Result<WalletSpendApprovalWire, ApprovalError> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        Err(ApprovalError::Declined(
+            "released by the concurrency test".to_string(),
+        ))
+    }
+
+    async fn nwc_query(
+        &self,
+        _operation: WalletNwcOperationWire,
+    ) -> Result<WalletNwcResultWire, ApprovalError> {
+        Err(ApprovalError::NotConfigured(
+            "NWC unused in Cashu test".into(),
+        ))
+    }
+}
+
 async fn start_fake_mint() -> Arc<Mint> {
     let mint_db = Arc::new(
         SQLMintDatabase::<SqlcipherConnectionManager>::new(SqlcipherConfig::in_memory())
@@ -1019,10 +1062,21 @@ async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() 
         created_at: 1,
         updated_at: 1,
         saga_id: Some(saga_id.to_string()),
-        quote_id: Some(quote_id),
+        quote_id: Some(quote_id.clone()),
         preimage: None,
     };
     ledger.insert(&row).expect("insert reconciling row");
+    let awaiting_quote = LedgerRow {
+        id: "ledger-awaiting-melt-quote".to_string(),
+        idempotency_key: "idem-awaiting-melt-quote".to_string(),
+        payment_hash: Some("ef".repeat(32)),
+        status: "awaiting_approval".to_string(),
+        saga_id: None,
+        ..row.clone()
+    };
+    ledger
+        .insert(&awaiting_quote)
+        .expect("insert awaiting_approval melt row");
 
     engine.reconcile().await.expect("reconcile");
 
@@ -1033,6 +1087,13 @@ async fn reconcile_compensates_reconciling_melt_row_and_releases_payment_hash() 
     assert_eq!(recovered.status, "compensated");
     assert_eq!(recovered.fee_sats, 0);
     assert!(recovered.preimage.is_none());
+
+    let recovered_awaiting = ledger
+        .get_by_idempotency_key("idem-awaiting-melt-quote")
+        .expect("read awaiting row")
+        .expect("awaiting row exists");
+    assert_eq!(recovered_awaiting.status, "compensated");
+    assert_eq!(recovered_awaiting.fee_sats, 0);
 
     // The active payment_hash partial unique index no longer includes the
     // compensated row, so a retry with a new idempotency key is admitted.
@@ -1120,6 +1181,15 @@ async fn reconcile_compensates_send_row_from_its_saga_transaction() {
         preimage: None,
     };
     ledger.insert(&row).expect("insert send row");
+    let awaiting = LedgerRow {
+        id: "ledger-send-awaiting-approval".to_string(),
+        idempotency_key: "idem-send-awaiting-approval".to_string(),
+        status: "awaiting_approval".to_string(),
+        ..row.clone()
+    };
+    ledger
+        .insert(&awaiting)
+        .expect("insert awaiting_approval send row");
 
     engine.reconcile().await.expect("reconcile");
 
@@ -1130,6 +1200,13 @@ async fn reconcile_compensates_send_row_from_its_saga_transaction() {
     assert_eq!(recovered.status, "compensated");
     assert_eq!(recovered.fee_sats, 0);
     assert!(recovered.preimage.is_none());
+
+    let recovered_awaiting = ledger
+        .get_by_idempotency_key("idem-send-awaiting-approval")
+        .expect("read awaiting row")
+        .expect("awaiting row exists");
+    assert_eq!(recovered_awaiting.status, "compensated");
+    assert_eq!(recovered_awaiting.fee_sats, 0);
 }
 
 /// A `pending` row with no saga reference may be an in-flight payment
@@ -1280,4 +1357,73 @@ async fn reconcile_settles_reconciling_melt_row_from_paid_quote() {
     assert_eq!(settled.status, "settled");
     assert_eq!(settled.fee_sats, 3);
     assert_eq!(settled.preimage.as_deref(), Some(preimage.as_str()));
+}
+
+/// `wallet_reconcile` must not compensate a send whose operator approval is
+/// still in flight. The engine serializes fund operations with recovery.
+#[tokio::test]
+async fn reconcile_waits_for_inflight_send_approval() {
+    let mint = start_fake_mint().await;
+    let factory: Arc<dyn ConnectorFactory> = Arc::new(DirectConnectorFactory {
+        mint: Arc::clone(&mint),
+    });
+    let dir = tempfile::tempdir().expect("tempdir");
+    let approval = Arc::new(BlockingApprovalPort::new());
+    let engine = Arc::new(
+        WalletEngine::open_encrypted(
+            test_config(dir.path().join("lock.db")),
+            Zeroizing::new("7".repeat(64)),
+            Zeroizing::new([7u8; 64]),
+            approval.clone(),
+            factory,
+        )
+        .await
+        .expect("open engine"),
+    );
+    let inv = engine
+        .create_invoice("cashu", 1_000, None, None)
+        .await
+        .expect("create_invoice");
+    wait_for_fake_mint_paid(&engine, &inv.quote_id).await;
+    engine
+        .mint_paid_quote(None, &inv.quote_id)
+        .await
+        .expect("mint_paid_quote");
+
+    let send_engine = engine.clone();
+    let send_task = tokio::spawn(async move {
+        send_engine
+            .send_ecash("send-lock-1", 200, None, None, None)
+            .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        approval.entered.notified(),
+    )
+    .await
+    .expect("send reaches approval");
+
+    let reconcile_engine = engine.clone();
+    let mut reconcile_task = tokio::spawn(async move { reconcile_engine.reconcile().await });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut reconcile_task)
+            .await
+            .is_err(),
+        "reconcile must wait while the send approval is in flight"
+    );
+
+    approval.release.notify_one();
+    let send_result = tokio::time::timeout(std::time::Duration::from_secs(5), send_task)
+        .await
+        .expect("send completes")
+        .expect("send task joins");
+    assert!(matches!(
+        send_result,
+        Err(WalletError::Approval(ApprovalError::Declined(_)))
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), reconcile_task)
+        .await
+        .expect("reconcile completes after the send")
+        .expect("reconcile task joins")
+        .expect("reconcile succeeds");
 }

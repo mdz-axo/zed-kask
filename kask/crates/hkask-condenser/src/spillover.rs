@@ -505,7 +505,6 @@ impl SpilloverStore {
             start_byte,
             end_byte,
             has_more_bytes,
-            byte_capped,
         ) = {
             let Some(entry) = self.entries.get(&hash) else {
                 return Err(SpilloverError::NotFound {
@@ -543,7 +542,6 @@ impl SpilloverStore {
                 start,
                 end,
                 has_more_bytes,
-                false,
             )
         };
 

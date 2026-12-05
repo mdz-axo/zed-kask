@@ -23,7 +23,7 @@ use hkask_mcp_wallet::approval::{ApprovalError, ApprovalPort};
 use hkask_mcp_wallet::config::WalletConfig;
 use hkask_mcp_wallet::engine::{HttpConnectorFactory, WalletEngine, WalletError};
 use hkask_wallet_core::{WalletNetwork, decode_bolt11, sha256_hex};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -31,6 +31,7 @@ enum PayBehavior {
     Settle { preimage: String, fee_sats: u64 },
     Timeout,
     BadPreimage,
+    Hang,
     Error(ApprovalError),
 }
 
@@ -38,6 +39,8 @@ struct MockNwcApprovalPort {
     balance_sats: u64,
     pay_behavior: Mutex<PayBehavior>,
     lookup_responses: Mutex<HashMap<String, WalletNwcResultWire>>,
+    hang_entered: Arc<Notify>,
+    hang_release: Arc<Notify>,
 }
 
 impl MockNwcApprovalPort {
@@ -46,6 +49,8 @@ impl MockNwcApprovalPort {
             balance_sats,
             pay_behavior: Mutex::new(initial_pay),
             lookup_responses: Mutex::new(HashMap::new()),
+            hang_entered: Arc::new(Notify::new()),
+            hang_release: Arc::new(Notify::new()),
         }
     }
 
@@ -93,15 +98,15 @@ impl ApprovalPort for MockNwcApprovalPort {
                     .as_deref()
                     .and_then(|b| decode_bolt11(b).ok())
                     .map(|d| d.payment_hash),
+                won_tx_hex: None,
+                won_psbt: None,
+                won_condition_id: None,
+                won_commit_id: None,
             }),
             PayBehavior::Timeout => Err(ApprovalError::Timeout(
                 "NWC relay timed out awaiting pay_invoice response".to_string(),
             )),
             PayBehavior::BadPreimage => Ok(WalletSpendApprovalWire {
-                won_tx_hex: None,
-                won_psbt: None,
-                won_condition_id: None,
-                won_commit_id: None,
                 approval_id: format!("appr-{}", uuid::Uuid::new_v4()),
                 intent_id: request.intent_id,
                 amount_sats: request.amount_sats,
@@ -115,15 +120,22 @@ impl ApprovalPort for MockNwcApprovalPort {
                 nwc_preimage: Some("ff".repeat(32)),
                 nwc_fee_paid_sats: Some(1),
                 nwc_payment_hash: None,
-            }),
-            PayBehavior::Error(error) => Err(error),
-        }
-    }
-
                 won_tx_hex: None,
                 won_psbt: None,
                 won_condition_id: None,
                 won_commit_id: None,
+            }),
+            PayBehavior::Hang => {
+                self.hang_entered.notify_one();
+                self.hang_release.notified().await;
+                Err(ApprovalError::Transport(
+                    "released by the crash-recovery test".to_string(),
+                ))
+            }
+            PayBehavior::Error(error) => Err(error),
+        }
+    }
+
     async fn nwc_query(
         &self,
         operation: WalletNwcOperationWire,
@@ -428,4 +440,73 @@ async fn nwc_fee_cap_and_uncertain_approval_errors_stay_reconcilable() {
         let rec = engine.reconcile().await.expect("reconcile");
         assert_eq!(rec.pending_ledger_rows_remaining, 0, "{label}");
     }
+}
+
+/// A crash after the NWC row is written but before approval returns must not
+/// strand an uncertain payment outside reconciliation.
+#[tokio::test]
+async fn reconcile_resolves_a_crashed_awaiting_nwc_approval() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (bolt11, preimage, payment_hash) = build_signed_bolt11_with_known_preimage(250_000, 0xCD);
+    let port = Arc::new(MockNwcApprovalPort::new(0, PayBehavior::Hang));
+    let engine = Arc::new(
+        WalletEngine::open_encrypted(
+            nwc_config(dir.path().join("awaiting.db")),
+            Zeroizing::new("e".repeat(64)),
+            Zeroizing::new([5u8; 64]),
+            port.clone(),
+            Arc::new(HttpConnectorFactory::new(false)),
+        )
+        .await
+        .expect("open nwc engine"),
+    );
+
+    let pay_engine = engine.clone();
+    let pay_bolt11 = bolt11.clone();
+    let task = tokio::spawn(async move {
+        pay_engine
+            .pay_invoice("nwc-awaiting-crash", &pay_bolt11, "nwc", None)
+            .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        port.hang_entered.notified(),
+    )
+    .await
+    .expect("payment reaches approval");
+    task.abort();
+    let _ = task.await;
+
+    let awaiting = engine
+        .transactions(
+            Some("nwc"),
+            Some("awaiting_approval"),
+            None,
+            Some(10),
+            Some(0),
+        )
+        .expect("awaiting rows");
+    assert_eq!(awaiting.len(), 1, "{awaiting:?}");
+
+    port.register_lookup(
+        payment_hash.clone(),
+        WalletNwcResultWire::Lookup {
+            payment_hash: payment_hash.clone(),
+            state: "settled".to_string(),
+            preimage: Some(preimage),
+            fee_paid_sats: Some(2),
+        },
+    )
+    .await;
+    let report = engine.reconcile().await.expect("reconcile");
+    assert_eq!(report.pending_ledger_rows_remaining, 0, "{report:?}");
+
+    let rows = engine
+        .transactions(Some("nwc"), None, None, Some(10), Some(0))
+        .expect("all nwc rows");
+    let row = rows
+        .iter()
+        .find(|row| row.idempotency_key == "nwc-awaiting-crash")
+        .expect("awaiting row exists");
+    assert_eq!(row.status, "settled", "{row:?}");
 }

@@ -8,12 +8,13 @@
 //! the admitted ones with `LocalRelay::add_event`, which verifies the event's
 //! id and signature first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use futures::future::join_all;
 use nostr_lmdb::NostrLmdb;
 use nostr_sdk::prelude::*;
 use serde::Serialize;
@@ -31,6 +32,9 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most events one sync asks for per author filter.
 pub const MAX_EVENTS_PER_SYNC: usize = 5_000;
+/// Upper bound for the optional NIP-45 COUNT used to distinguish a genuine
+/// short page from a relay's server-side result cap.
+const COUNT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Overlap window subtracted from an author's newest archived timestamp during
 /// incremental sync, absorbing minor clock skew and delayed relay propagation.
 pub const SYNC_OVERLAP_SECS: u64 = 300;
@@ -48,12 +52,39 @@ enum AuthorSyncMode {
     },
 }
 
+impl AuthorSyncMode {
+    fn filter_for(
+        self,
+        author: PublicKey,
+        newest: Option<u64>,
+        max_events_per_sync: usize,
+    ) -> Filter {
+        match self {
+            AuthorSyncMode::Incremental => {
+                let ts = newest.unwrap_or(0);
+                Filter::new()
+                    .author(author)
+                    .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
+                    .limit(max_events_per_sync)
+            }
+            AuthorSyncMode::Backfill { cursor, page_limit } => {
+                let filter = Filter::new().author(author).limit(page_limit);
+                match cursor {
+                    Some(ts) => filter.until(Timestamp::from(ts)),
+                    None => filter,
+                }
+            }
+        }
+    }
+}
+
 /// Per-author shape of the events one fetch returned.
 #[derive(Debug, Clone, Copy)]
 struct PageStat {
     count: usize,
     oldest: Option<u64>,
     filter_respected: bool,
+    total: Option<usize>,
 }
 
 impl Default for PageStat {
@@ -62,6 +93,7 @@ impl Default for PageStat {
             count: 0,
             oldest: None,
             filter_respected: true,
+            total: None,
         }
     }
 }
@@ -114,7 +146,7 @@ pub struct SyncReport {
     pub not_stored: usize,
     /// Events that failed id or signature verification.
     pub invalid: usize,
-    /// True when any author's page hit the per-sync limit; older events may
+    /// True when any author remains in backfill after this run; older events may
     /// remain on the relays.
     pub truncated: bool,
     /// Allowlisted authors whose backfill is complete, synced incrementally
@@ -124,6 +156,9 @@ pub struct SyncReport {
     /// Allowlisted authors still backfilling (including those with no archived
     /// events yet), synced by paging backward with `until`.
     pub backfill_authors: usize,
+    /// Allowlisted authors whose relay result cap prevents safe backfill
+    /// completion. They are never silently treated as fully synced.
+    pub stalled_authors: usize,
 }
 
 /// How long one sync waits on the network.
@@ -343,17 +378,30 @@ pub async fn run_with_options(
         return Err(SyncError::NoRelayReachable(detail));
     }
 
-    // Build per-author filters. An author whose backfill is complete syncs
-    // incrementally from their newest archived event (minus
-    // SYNC_OVERLAP_SECS). An author whose backfill is incomplete pages
-    // backward with `until` from the persisted oldest-fetched cursor, so a
-    // truncated first sync resumes instead of skipping older history.
-    // The filter limits what is transferred. It is not the control: a relay
-    // can answer with anything, so every event goes through the gate below.
+    // Ask only the relays that connected. A fetch addressed to the whole pool
+    // also waits on the ones that did not, for the full fetch limit (observed
+    // live: one relay of three answered at once and the sync still took 40
+    // seconds). Each relay gets its own cursor and page shape: a single merged
+    // cursor can skip one relay's middle history behind another's newer page.
+    let all_relays_connected = added == relays.len()
+        && connected.success.len() == relays.len()
+        && connected.failed.is_empty();
+    let current_relay_keys: BTreeSet<String> = relays.iter().map(ToString::to_string).collect();
+
+    // Build per-author, per-relay filters. An author whose backfill is complete
+    // on a relay syncs incrementally there; an incomplete author pages backward
+    // with `until` from that relay's persisted cursor. The filter limits what is
+    // transferred. It is not the control: a relay can answer with anything, so
+    // every event goes through the gate below.
     let state_file = state_path(store_path);
     let mut sync_state = SyncState::load(&state_file);
-    let mut modes: BTreeMap<PublicKey, AuthorSyncMode> = BTreeMap::new();
-    let mut filters = Vec::with_capacity(gate.authors().len());
+    let mut modes: BTreeMap<String, BTreeMap<PublicKey, AuthorSyncMode>> = BTreeMap::new();
+    let mut filters_by_relay: BTreeMap<String, Vec<Filter>> = connected
+        .success
+        .keys()
+        .map(|url| (url.to_string(), Vec::with_capacity(gate.authors().len())))
+        .collect();
+    let mut count_filters_by_relay: BTreeMap<String, Vec<(PublicKey, Filter)>> = BTreeMap::new();
     for &author in gate.authors() {
         let newest = store
             .query(Filter::new().author(author).limit(1))
@@ -361,118 +409,232 @@ pub async fn run_with_options(
             .ok()
             .and_then(|events| events.first().map(|event| event.created_at.as_secs()));
         let entry = sync_state.authors.entry(author.to_hex()).or_default();
-        let page_limit = entry.next_page_limit.max(options.max_events_per_sync);
-        let mode = if entry.complete {
-            match newest {
-                Some(_) => {
-                    report.incremental_authors += 1;
-                    AuthorSyncMode::Incremental
+        let mut author_all_complete = true;
+        for url in connected.success.keys() {
+            let relay_key = url.to_string();
+            let cursor = entry.cursor_for(&relay_key);
+            let page_limit = cursor.next_page_limit.max(options.max_events_per_sync);
+            let mode = if cursor.complete {
+                match newest {
+                    Some(_) => AuthorSyncMode::Incremental,
+                    None => {
+                        // This relay completed, but the archive holds nothing
+                        // (e.g. every event was deleted). Re-run a full backfill.
+                        AuthorSyncMode::Backfill {
+                            cursor: None,
+                            page_limit,
+                        }
+                    }
                 }
-                None => {
-                    // Backfill completed but the archive holds nothing (e.g.
-                    // every event was deleted). Re-run a full backfill.
-                    report.backfill_authors += 1;
-                    AuthorSyncMode::Backfill {
-                        cursor: None,
-                        page_limit,
+            } else {
+                AuthorSyncMode::Backfill {
+                    cursor: cursor.oldest_fetched,
+                    page_limit,
+                }
+            };
+            if !matches!(mode, AuthorSyncMode::Incremental) || cursor.stalled {
+                author_all_complete = false;
+            }
+            modes
+                .entry(relay_key.clone())
+                .or_default()
+                .insert(author, mode);
+            if let AuthorSyncMode::Backfill { cursor, .. } = mode {
+                let count_filter = Filter::new().author(author);
+                let count_filter = match cursor {
+                    Some(ts) => count_filter.until(Timestamp::from(ts)),
+                    None => count_filter,
+                };
+                count_filters_by_relay
+                    .entry(relay_key.clone())
+                    .or_default()
+                    .push((author, count_filter));
+            }
+            filters_by_relay
+                .get_mut(&relay_key)
+                .expect("connected relay has a filter list")
+                .push(mode.filter_for(author, newest, options.max_events_per_sync));
+        }
+        if all_relays_connected && author_all_complete {
+            report.incremental_authors += 1;
+        } else {
+            report.backfill_authors += 1;
+        }
+    }
+
+    let mut targets: Vec<(RelayUrl, Vec<Filter>)> = connected
+        .success
+        .keys()
+        .filter_map(|url| {
+            let filters = filters_by_relay
+                .remove(&url.to_string())
+                .unwrap_or_default();
+            (!filters.is_empty()).then(|| (url.clone(), filters))
+        })
+        .collect();
+    if targets.is_empty() {
+        client.shutdown().await;
+        for &author in gate.authors() {
+            let entry = sync_state.authors.entry(author.to_hex()).or_default();
+            entry.refresh_aggregate(&current_relay_keys, all_relays_connected);
+        }
+        report.stalled_authors = gate
+            .authors()
+            .iter()
+            .filter(|author| {
+                sync_state
+                    .authors
+                    .get(&author.to_hex())
+                    .is_some_and(|entry| entry.stalled)
+            })
+            .count();
+        report.truncated = true;
+        if let Err(err) = sync_state.save(&state_file) {
+            tracing::warn!(path = %state_file.display(), %err, "failed to persist sync state");
+        }
+        return Ok(report);
+    }
+    // Fetch each relay separately so its page shape can advance its own
+    // cursor. `join_all` keeps the requests concurrent; each `fetch_events`
+    // retains its own bounded event buffer. The optional NIP-45 COUNT is the
+    // discriminator between a real short page and a relay's result cap.
+    let fetch_results = join_all(targets.drain(..).map(|(url, filters)| {
+        let client = &client;
+        let count_filters = count_filters_by_relay
+            .remove(&url.to_string())
+            .unwrap_or_default();
+        async move {
+            let result = client
+                .fetch_events(vec![(url.clone(), filters)])
+                .timeout(timeouts.fetch)
+                .await;
+            let mut counts = BTreeMap::new();
+            if result.is_ok()
+                && let Ok(Some(relay)) = client.relay(url.clone()).await
+            {
+                let count_results = join_all(count_filters.into_iter().map(|(author, filter)| {
+                    let relay = &relay;
+                    async move { (author, relay.count_events(filter, COUNT_TIMEOUT).await.ok()) }
+                }))
+                .await;
+                for (author, count) in count_results {
+                    if let Some(count) = count {
+                        counts.insert(author, count);
                     }
                 }
             }
-        } else {
-            report.backfill_authors += 1;
-            AuthorSyncMode::Backfill {
-                cursor: entry.oldest_fetched,
-                page_limit,
-            }
-        };
-        let filter = match mode {
-            AuthorSyncMode::Incremental => {
-                let ts = newest.unwrap_or(0);
-                Filter::new()
-                    .author(author)
-                    .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
-                    .limit(options.max_events_per_sync)
-            }
-            AuthorSyncMode::Backfill { cursor, page_limit } => {
-                let filter = Filter::new().author(author).limit(page_limit);
-                match cursor {
-                    Some(ts) => filter.until(Timestamp::from(ts)),
-                    None => filter,
-                }
-            }
-        };
-        modes.insert(author, mode);
-        filters.push(filter);
-    }
-    // Ask only the relays that connected. A fetch addressed to the whole
-    // pool also waits on the ones that did not, for the full fetch limit
-    // (observed live: one relay of three answered at once and the sync
-    // still took 40 seconds). A short page only proves end-of-history when
-    // every configured relay was queried; an unreachable relay may hold
-    // older events, so the cursor must not be marked complete.
-    let all_relays_connected = added == relays.len()
-        && connected.success.len() == relays.len()
-        && connected.failed.is_empty();
-    let targets: Vec<(RelayUrl, Vec<Filter>)> = connected
-        .success
-        .keys()
-        .map(|url| (url.clone(), filters.clone()))
-        .collect();
-    let fetched = client.fetch_events(targets).timeout(timeouts.fetch).await;
+            (url, result, counts)
+        }
+    }))
+    .await;
     client.shutdown().await;
-    let events = fetched.map_err(|error| SyncError::Fetch(error.to_string()))?;
+
+    let mut events: BTreeSet<Event> = BTreeSet::new();
+    let mut pages: BTreeMap<String, BTreeMap<PublicKey, PageStat>> = BTreeMap::new();
+    let mut fetched_relays: BTreeSet<String> = BTreeSet::new();
+    for (url, result, counts) in fetch_results {
+        let relay_key = url.to_string();
+        match result {
+            Ok(relay_events) => {
+                fetched_relays.insert(relay_key.clone());
+                let relay_pages = pages.entry(relay_key.clone()).or_default();
+                for event in &relay_events {
+                    if !gate.authors().contains(&event.pubkey) {
+                        continue;
+                    }
+                    let page = relay_pages.entry(event.pubkey).or_default();
+                    let ts = event.created_at.as_secs();
+                    if let Some(AuthorSyncMode::Backfill {
+                        cursor: Some(until),
+                        ..
+                    }) = modes
+                        .get(&relay_key)
+                        .and_then(|relay_modes| relay_modes.get(&event.pubkey))
+                    {
+                        if ts > *until {
+                            // The relay ignored the page boundary. Its newer
+                            // events are still admitted below, but they are not
+                            // evidence that the older history was exhausted.
+                            page.filter_respected = false;
+                            continue;
+                        }
+                    }
+                    page.count += 1;
+                    page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
+                }
+                for (author, total) in counts {
+                    relay_pages.entry(author).or_default().total = Some(total);
+                }
+                events.extend(relay_events);
+            }
+            Err(error) => {
+                report
+                    .relays
+                    .insert(relay_key, format!("fetch failed: {error}"));
+            }
+        }
+    }
+    if fetched_relays.is_empty() {
+        let detail = report
+            .relays
+            .iter()
+            .map(|(url, state)| format!("{url} {state}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(SyncError::Fetch(detail));
+    }
 
     report.fetched = events.len();
 
-    // Per-author page shape, used to advance backfill cursors. Only
-    // allowlisted authors count: a relay can answer with anything, and a
-    // stranger's events must not make an author's page look full.
-    let mut pages: BTreeMap<PublicKey, PageStat> = BTreeMap::new();
-    for event in &events {
-        if !gate.authors().contains(&event.pubkey) {
+    // Advance each relay's cursor only from its own page shape, and only when
+    // its fetch succeeded. A relay that failed mid-fetch keeps its prior cursor.
+    for (relay_key, relay_modes) in &modes {
+        if !fetched_relays.contains(relay_key) {
             continue;
         }
-        let page = pages.entry(event.pubkey).or_default();
-        let ts = event.created_at.as_secs();
-        if let Some(AuthorSyncMode::Backfill {
-            cursor: Some(until),
-            ..
-        }) = modes.get(&event.pubkey)
-        {
-            if ts > *until {
-                // The relay ignored the page boundary. Its newer events are
-                // still admitted below, but they are not evidence that the
-                // older history was exhausted.
-                page.filter_respected = false;
+        for (&author, mode) in relay_modes {
+            let AuthorSyncMode::Backfill { cursor, page_limit } = *mode else {
                 continue;
-            }
+            };
+            let entry = sync_state.authors.entry(author.to_hex()).or_default();
+            let page = pages
+                .get(relay_key)
+                .and_then(|relay_pages| relay_pages.get(&author))
+                .copied()
+                .unwrap_or_default();
+            entry.cursor_for(relay_key).advance_backfill(
+                cursor,
+                BackfillPage {
+                    count: page.count,
+                    oldest: page.oldest,
+                    requested_limit: page_limit,
+                    filter_respected: page.filter_respected,
+                    total: page.total,
+                },
+                options.max_events_per_sync,
+            );
         }
-        page.count += 1;
-        page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
     }
-    report.truncated = pages
-        .values()
-        .any(|page| page.count >= options.max_events_per_sync);
-
-    // Advance persisted backfill state for authors that paged this run.
-    for (&author, mode) in &modes {
-        let AuthorSyncMode::Backfill { cursor, page_limit } = *mode else {
-            continue;
-        };
+    for &author in gate.authors() {
         let entry = sync_state.authors.entry(author.to_hex()).or_default();
-        let page = pages.get(&author).copied().unwrap_or_default();
-        entry.advance_backfill(
-            cursor,
-            BackfillPage {
-                count: page.count,
-                oldest: page.oldest,
-                requested_limit: page_limit,
-                filter_respected: page.filter_respected,
-            },
-            options.max_events_per_sync,
-            all_relays_connected,
-        );
+        entry.refresh_aggregate(&current_relay_keys, all_relays_connected);
     }
+    report.stalled_authors = gate
+        .authors()
+        .iter()
+        .filter(|author| {
+            sync_state
+                .authors
+                .get(&author.to_hex())
+                .is_some_and(|entry| entry.stalled)
+        })
+        .count();
+    report.truncated = gate.authors().iter().any(|author| {
+        sync_state
+            .authors
+            .get(&author.to_hex())
+            .is_some_and(|entry| !entry.complete)
+    });
     for event in events {
         if gate.admit(PATH_SYNC, &event).is_err() {
             report.refused += 1;

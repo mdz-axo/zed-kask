@@ -35,7 +35,7 @@ use hkask_wallet_core::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use zeroize::Zeroizing;
 
 use crate::approval::{ApprovalError, ApprovalPort};
@@ -345,6 +345,9 @@ pub struct WalletEngine {
     p2pk_signing_keys: Vec<SecretKey>,
     wallets: RwLock<HashMap<String, Arc<Wallet>>>,
     db_unlocked: bool,
+    /// Serializes fund-moving operations with `wallet_reconcile`. Recovery
+    /// must never compensate a saga while its approval is still in flight.
+    operation_lock: Arc<Mutex<()>>,
 }
 
 fn warn_ledger_err(op: &'static str, row_id: &str, res: Result<(), LedgerError>) {
@@ -414,6 +417,7 @@ impl WalletEngine {
             p2pk_signing_keys: vec![default_p2pk],
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
+            operation_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -439,6 +443,7 @@ impl WalletEngine {
             p2pk_signing_keys: vec![default_p2pk],
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
+            operation_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -603,6 +608,7 @@ impl WalletEngine {
 
     /// 5. `wallet_reconcile` (NUT-07 proof state checks + incomplete saga recovery + paid mint quotes)
     pub async fn reconcile(&self) -> Result<ReconcileReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let mut mint_reports = Vec::new();
         for allowed in &self.config.allowed_mints {
             let wallet = self.wallet_for_mint(Some(allowed)).await?;
@@ -649,7 +655,7 @@ impl WalletEngine {
         // Reconcile any pending/reconciling NWC payments via editor-side lookup_invoice
         let mut nwc_reconciled_settled = 0usize;
         let mut nwc_reconciled_failed = 0usize;
-        for status_filter in ["pending", "reconciling"] {
+        for status_filter in ["pending", "reconciling", "awaiting_approval"] {
             let rows = self
                 .ledger
                 .list(Some("nwc"), Some(status_filter), None, 200, 0)?;
@@ -792,6 +798,7 @@ impl WalletEngine {
         mint_url: Option<&str>,
         quote_id: &str,
     ) -> Result<u64, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let wallet = self.wallet_for_mint(mint_url).await?;
         let _ = wallet
             .check_mint_quote_status(quote_id)
@@ -810,6 +817,7 @@ impl WalletEngine {
         &self,
         encoded_token: &str,
     ) -> Result<ReceiveEcashReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let trimmed = encoded_token.trim();
         let token = Token::from_str(trimmed)
             .map_err(|_| WalletError::InvalidArgument("invalid Cashu token".to_string()))?;
@@ -876,6 +884,7 @@ impl WalletEngine {
         proofs_json: &[String],
         nostr_event_id: Option<&str>,
     ) -> Result<ReceiveEcashReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         if proofs_json.is_empty() {
             return Err(WalletError::InvalidArgument(
                 "proofs_json must contain at least one Cashu proof".to_string(),
@@ -962,6 +971,7 @@ impl WalletEngine {
         rail: &str,
         mint_url: Option<&str>,
     ) -> Result<PayInvoiceReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let idem = idempotency_key.trim();
         if idem.is_empty() {
             return Err(WalletError::InvalidArgument(
@@ -1071,6 +1081,10 @@ impl WalletEngine {
                     created_at: now,
                     is_restore: false,
                     is_ecash_send: false,
+                    won_tx_hex: None,
+                    won_psbt: None,
+                    won_condition_id: None,
+                    won_commit_id: None,
                 };
                 let approval = match self.approval.request_spend_approval(approval_req).await {
                     Ok(appr) => {
@@ -1081,10 +1095,6 @@ impl WalletEngine {
                             max_fee_sats,
                             self.config.network,
                             "cashu",
-                    won_tx_hex: None,
-                    won_psbt: None,
-                    won_condition_id: None,
-                    won_commit_id: None,
                             &sha256_hex(bolt11.trim().as_bytes()),
                         ) {
                             // The quote may have been paid outside this engine;
@@ -1263,6 +1273,10 @@ impl WalletEngine {
                     created_at: now,
                     is_restore: false,
                     is_ecash_send: false,
+                    won_tx_hex: None,
+                    won_psbt: None,
+                    won_condition_id: None,
+                    won_commit_id: None,
                 };
 
                 match self.approval.request_spend_approval(approval_req).await {
@@ -1273,10 +1287,6 @@ impl WalletEngine {
                             amount_sats.as_u64(),
                             max_fee_sats,
                             self.config.network,
-                    won_tx_hex: None,
-                    won_psbt: None,
-                    won_condition_id: None,
-                    won_commit_id: None,
                             "nwc",
                             &sha256_hex(bolt11.trim().as_bytes()),
                         ) {
@@ -1472,6 +1482,7 @@ impl WalletEngine {
         p2pk_pubkey: Option<&str>,
         memo: Option<String>,
     ) -> Result<SendEcashReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let idem = idempotency_key.trim();
         if idem.is_empty() {
             return Err(WalletError::InvalidArgument(
@@ -1599,6 +1610,10 @@ impl WalletEngine {
             created_at: now,
             is_restore: false,
             is_ecash_send: true,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         };
 
         let approval = match self.approval.request_spend_approval(approval_req).await {
@@ -1610,10 +1625,6 @@ impl WalletEngine {
                     fee_sats,
                     self.config.network,
                     "cashu",
-            won_tx_hex: None,
-            won_psbt: None,
-            won_condition_id: None,
-            won_commit_id: None,
                     &dest_hash,
                 ) {
                     let cancel_result = prepared.cancel().await;
@@ -1647,7 +1658,13 @@ impl WalletEngine {
             Some(&approval.approval_id),
             now_unix_secs(),
         ) {
-            let _ = prepared.cancel().await;
+            let cancel_result = prepared.cancel().await;
+            self.record_cancelled_send(
+                "send_ecash_pending_write_failed",
+                &intent_id,
+                "failed",
+                cancel_result,
+            );
             return Err(WalletError::Ledger(error));
         }
 
@@ -1745,6 +1762,7 @@ impl WalletEngine {
         &self,
         mint_url: Option<&str>,
     ) -> Result<RestoreReport, WalletError> {
+        let _operation = self.operation_lock.lock().await;
         let targets: Vec<String> = match mint_url.map(str::trim).filter(|s| !s.is_empty()) {
             Some(m) => vec![
                 self.config
@@ -1779,6 +1797,10 @@ impl WalletEngine {
             created_at: now,
             is_restore: true,
             is_ecash_send: false,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
         };
         let approval = self.approval.request_spend_approval(req).await?;
         ensure_approval_matches(
@@ -1797,10 +1819,6 @@ impl WalletEngine {
         }
 
         let mut restored_mints = Vec::new();
-            won_tx_hex: None,
-            won_psbt: None,
-            won_condition_id: None,
-            won_commit_id: None,
         let mut total_unspent = Satoshis::ZERO;
         for target in &targets {
             let wallet = self.wallet_for_mint(Some(target)).await?;

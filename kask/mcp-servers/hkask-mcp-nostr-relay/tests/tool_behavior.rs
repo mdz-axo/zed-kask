@@ -899,7 +899,10 @@ async fn sync_resumes_a_truncated_backfill_from_the_persisted_cursor() {
         }
         assert!(runs < 8, "backfill did not complete: {report:?}");
     }
-    assert_eq!(runs, 5, "one page per two events, oldest page short");
+    assert!(
+        runs <= 5,
+        "COUNT may complete the remaining boundary in one follow-up: {runs} runs"
+    );
 
     let state = read_sync_state(&fx.state.store_path);
     let entry = state.authors.get(&author_hex).expect("author state saved");
@@ -994,12 +997,13 @@ async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
         .await
         .expect("paged sync succeeds");
         runs += 1;
-        assert!(report.truncated, "{report:?}");
         let state = read_sync_state(&fx.state.store_path);
         let entry = state.authors.get(&author_hex).expect("author state saved");
         if entry.complete {
+            assert!(!report.truncated, "{report:?}");
             break;
         }
+        assert!(report.truncated, "{report:?}");
         assert!(
             runs < 8,
             "same-timestamp boundary did not advance: {report:?}"
@@ -1020,6 +1024,233 @@ async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
         }
     );
     assert_eq!(listing["returned"], 6, "{listing}");
+    source.shutdown();
+}
+
+/// Relays have different histories. One merged cursor would skip the middle
+/// of the relay whose page did not supply the global oldest timestamp.
+#[tokio::test]
+async fn sync_keeps_independent_cursors_for_relays_with_different_histories() {
+    let author = Keys::generate();
+    let source_a = LocalRelay::builder().build();
+    let source_b = LocalRelay::builder().build();
+    source_a.run().await.expect("source A runs");
+    source_b.run().await.expect("source B runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    for (offset, text) in [(100, "a-100"), (9, "a-9"), (8, "a-8")] {
+        let event = EventBuilder::new(Kind::TextNote, text)
+            .custom_created_at(Timestamp::from(now.saturating_sub(offset)))
+            .finalize(&author)
+            .expect("signs");
+        source_a.add_event(event).await.expect("source A stores");
+    }
+    for (offset, text) in [(100, "b-100"), (99, "b-99"), (95, "b-95"), (85, "b-85")] {
+        let event = EventBuilder::new(Kind::TextNote, text)
+            .custom_created_at(Timestamp::from(now.saturating_sub(offset)))
+            .finalize(&author)
+            .expect("signs");
+        source_b.add_event(event).await.expect("source B stores");
+    }
+
+    let fx = fixture(&[&author]).await;
+    let relays = vec![source_a.url().await, source_b.url().await];
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 2,
+    };
+    let author_hex = author.public_key().to_hex();
+
+    let mut runs = 0;
+    loop {
+        let report = sync::run_with_options(
+            &fx.state.relay,
+            &fx.state.store,
+            &fx.state.gate,
+            &relays,
+            &fx.state.store_path,
+            options,
+        )
+        .await
+        .expect("paged sync succeeds");
+        runs += 1;
+        let state = read_sync_state(&fx.state.store_path);
+        let entry = state.authors.get(&author_hex).expect("author state saved");
+        if entry.complete {
+            break;
+        }
+        assert!(runs < 10, "per-relay backfill did not complete: {report:?}");
+    }
+
+    let state = read_sync_state(&fx.state.store_path);
+    let entry = state.authors.get(&author_hex).expect("author state saved");
+    assert!(entry.complete, "{entry:?}");
+    assert_eq!(entry.relays.len(), 2, "{entry:?}");
+    assert!(
+        entry.relays.values().all(|cursor| cursor.complete),
+        "{entry:?}"
+    );
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(listing["returned"], 7, "{listing}");
+    source_a.shutdown();
+    source_b.shutdown();
+}
+
+/// A relay may cap results below the requested limit. COUNT distinguishes
+/// that cap from end-of-history; the cursor must stop rather than silently
+/// marking an incomplete boundary complete.
+#[tokio::test]
+async fn sync_stalls_instead_of_skipping_a_relay_capped_boundary() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().max_filter_limit(2).build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let boundary = now.saturating_sub(600);
+    for index in 0..5 {
+        let event = EventBuilder::new(Kind::TextNote, format!("capped {index}"))
+            .custom_created_at(Timestamp::from(boundary))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 2,
+    };
+    let author_hex = author.public_key().to_hex();
+
+    let mut runs = 0;
+    let stalled = loop {
+        let report = sync::run_with_options(
+            &fx.state.relay,
+            &fx.state.store,
+            &fx.state.gate,
+            std::slice::from_ref(&source_url),
+            &fx.state.store_path,
+            options,
+        )
+        .await
+        .expect("capped sync returns a report");
+        runs += 1;
+        let state = read_sync_state(&fx.state.store_path);
+        let entry = state.authors.get(&author_hex).expect("author state saved");
+        if entry.stalled {
+            assert_eq!(report.stalled_authors, 1, "{report:?}");
+            break true;
+        }
+        assert!(runs < 5, "capped boundary neither stalled nor completed");
+        if entry.complete {
+            break false;
+        }
+    };
+    assert!(stalled, "a capped boundary must not be marked complete");
+
+    let state = read_sync_state(&fx.state.store_path);
+    let entry = state.authors.get(&author_hex).expect("author state saved");
+    assert!(!entry.complete, "{entry:?}");
+    assert!(entry.stalled, "{entry:?}");
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(
+        listing["returned"], 2,
+        "only the retrievable page was stored"
+    );
+    source.shutdown();
+}
+
+/// A relay cap below the requested limit is not fatal when the returned page
+/// still reaches an older timestamp: the cursor can advance and finish.
+#[tokio::test]
+async fn sync_pages_past_a_relay_cap_when_the_boundary_is_reachable() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().max_filter_limit(2).build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    for (offset, text) in [
+        (400, "cap-400"),
+        (300, "cap-300"),
+        (200, "cap-200"),
+        (100, "cap-100"),
+    ] {
+        let event = EventBuilder::new(Kind::TextNote, text)
+            .custom_created_at(Timestamp::from(now.saturating_sub(offset)))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 5,
+    };
+    let author_hex = author.public_key().to_hex();
+
+    let mut runs = 0;
+    loop {
+        let report = sync::run_with_options(
+            &fx.state.relay,
+            &fx.state.store,
+            &fx.state.gate,
+            std::slice::from_ref(&source_url),
+            &fx.state.store_path,
+            options,
+        )
+        .await
+        .expect("capped sync succeeds");
+        runs += 1;
+        let state = read_sync_state(&fx.state.store_path);
+        let entry = state.authors.get(&author_hex).expect("author state saved");
+        assert!(
+            !entry.stalled,
+            "reachable capped history stalled: {entry:?}"
+        );
+        if entry.complete {
+            assert!(!report.truncated, "{report:?}");
+            break;
+        }
+        assert!(runs < 6, "reachable capped history did not complete");
+    }
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(listing["returned"], 4, "{listing}");
     source.shutdown();
 }
 

@@ -25,6 +25,7 @@ serde_json.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+futures.workspace = true
 base64.workspace = true
 url.workspace = true
 # The relay engine and its store. Exact pins (root manifest): the SDK states

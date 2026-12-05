@@ -69,6 +69,15 @@ pub(crate) async fn reconcile_cashu_sagas(
                 .as_deref()
                 .is_some_and(|quote_id| saga_by_quote.contains_key(quote_id))
     }));
+    // A spend row is written `awaiting_approval` before the approval
+    // round-trip. A crash in that window must not leave the row, its reserved
+    // proofs, or its melt quote outside reconciliation forever.
+    let awaiting_rows = ledger.list(Some("cashu"), Some("awaiting_approval"), None, 500, 0)?;
+    candidate_rows.extend(
+        awaiting_rows
+            .into_iter()
+            .filter(|row| row.saga_id.is_some() || row.quote_id.is_some()),
+    );
     for row in candidate_rows {
         if row.mint_url.as_deref() != Some(allowed_mint) {
             continue;

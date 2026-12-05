@@ -153,6 +153,8 @@ async fn fetch_remote_media(
     client: Arc<dyn HttpClient>,
     url: String,
 ) -> Result<Vec<u8>, SharedString> {
+    let url = crate::streaming::canonical_network_url(&url)
+        .map_err(|error| SharedString::from(error.to_string()))?;
     crate::streaming::validate_network_url(&url)
         .await
         .map_err(|error| SharedString::from(error.to_string()))?;

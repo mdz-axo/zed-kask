@@ -132,30 +132,52 @@ pub async fn resolve_stream_urls_with_height(
     url: &str,
     max_height: u32,
 ) -> Result<StreamUrls, StreamError> {
-    validate_network_url(url).await?;
-    if is_streaming_manifest(url) {
+    let canonical = canonical_network_url(url)?;
+    validate_network_url(&canonical).await?;
+    if is_streaming_manifest(&canonical) {
         return Err(StreamError::ManifestNotStreamable);
     }
-    if is_direct_video_url(url) {
+    if is_direct_video_url(&canonical) {
         return Ok(StreamUrls {
-            video: url.to_string(),
+            video: canonical,
             audio: None,
             warning: None,
         });
     }
 
-    let resolved = resolve_with_yt_dlp(url, max_height).await?;
-    validate_network_url(&resolved.video).await?;
-    if is_streaming_manifest(&resolved.video) {
+    let resolved = resolve_with_yt_dlp(&canonical, max_height).await?;
+    let video = canonical_network_url(&resolved.video)?;
+    validate_network_url(&video).await?;
+    if is_streaming_manifest(&video) {
         return Err(StreamError::ManifestNotStreamable);
     }
-    if let Some(audio) = resolved.audio.as_deref() {
+    let audio = resolved
+        .audio
+        .as_deref()
+        .map(canonical_network_url)
+        .transpose()?;
+    if let Some(audio) = audio.as_deref() {
         validate_network_url(audio).await?;
         if is_streaming_manifest(audio) {
             return Err(StreamError::ManifestNotStreamable);
         }
     }
-    Ok(resolved)
+    Ok(StreamUrls {
+        video,
+        audio,
+        warning: resolved.warning,
+    })
+}
+
+/// Canonicalize an HTTP(S) URL with the same parser the SSRF guard uses.
+///
+/// Callers must hand this canonical string to subprocesses and HTTP clients,
+/// not the raw caller spelling: `url::Url` and tools such as yt-dlp/FFmpeg can
+/// disagree on backslashes and userinfo, which is a parser-differential SSRF.
+pub(crate) fn canonical_network_url(url: &str) -> Result<String, StreamError> {
+    crate::media_ref::validate_remote_url_with_addresses(url, &[])
+        .map(|parsed| parsed.to_string())
+        .map_err(StreamError::UnsafeUrl)
 }
 
 pub(crate) async fn validate_network_url(url: &str) -> Result<(), StreamError> {
@@ -256,9 +278,17 @@ async fn resolve_with_yt_dlp_binary_at_height(
     ytdlp: &str,
     max_height: u32,
 ) -> Result<StreamUrls, StreamError> {
+    let canonical = canonical_network_url(url)?;
     let selector = format_selector(max_height);
     let output = Command::new(ytdlp)
-        .args(["-g", "-f", &selector, "--no-playlist", "--no-update", url])
+        .args([
+            "-g",
+            "-f",
+            &selector,
+            "--no-playlist",
+            "--no-update",
+            &canonical,
+        ])
         .output()
         .await
         .map_err(StreamError::YtDlpSpawn)?;
@@ -356,6 +386,15 @@ mod tests {
     }
 
     #[test]
+    fn canonical_network_url_neutralizes_yt_dlp_parser_differentials() {
+        assert_eq!(
+            canonical_network_url("http://example.com\\@127.0.0.1:18081/watch").expect("canonical"),
+            "http://example.com/@127.0.0.1:18081/watch"
+        );
+        assert!(canonical_network_url("http://user@example.com/watch").is_err());
+    }
+
+    #[test]
     fn passes_through_direct_video_urls() {
         let url = "https://93.184.216.34/video.mp4";
         let resolved = smol::block_on(async {
@@ -383,6 +422,23 @@ mod tests {
         permissions.set_mode(0o755);
         std::fs::set_permissions(&executable, permissions)?;
         Ok((directory, executable.to_string_lossy().into_owned()))
+    }
+
+    /// expect: yt-dlp receives the canonical URL, not a parser-differential
+    /// spelling whose host it could interpret differently. [P4]
+    #[cfg(unix)]
+    #[test]
+    fn yt_dlp_receives_the_canonical_url() -> anyhow::Result<()> {
+        let (_directory, binary) =
+            fake_ytdlp("for arg in \"$@\"; do last=\"$arg\"; done; echo \"$last\"")?;
+        let resolved = smol::block_on(resolve_with_yt_dlp_binary_at_height(
+            "http://example.com\\@127.0.0.1:18081/watch",
+            &binary,
+            DEFAULT_STREAM_MAX_HEIGHT,
+        ))
+        .map_err(anyhow::Error::msg)?;
+        assert_eq!(resolved.video, "http://example.com/@127.0.0.1:18081/watch");
+        Ok(())
     }
 
     /// expect: A platform-resolution failure remains actionable without leaking stderr.

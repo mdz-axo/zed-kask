@@ -1,8 +1,8 @@
 ---
 title: "Cashu + Lightning Wallet MCP Server — Architecture, Threat Model & Implementation Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-11-28
-version: "0.2.0"
+last_updated: 2026-12-05
+version: "0.2.1"
 status: "Active"
 domain: "Wallet / Nostr / Payments"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -201,11 +201,11 @@ Create `kask/crates/hkask-ipc-wire/src/wallet_wire.rs` (mirroring `nostr_wire.rs
 | `wallet_balance` | Read-only | `pko:ProcedureExecution` / `bibo:Report` | Per-mint Cashu balances (confirmed unspent vs. pending/reserved) and NWC Lightning balance (when configured). |
 | `wallet_transactions` | Read-only | `pko:ProcedureExecution` / `dcterms:Dataset` | Paginated local audit ledger filtered by rail/status/since; never emits raw tokens or secrets. |
 | `wallet_decode_payment` | Read-only (pure local) | `pko:ProcedureExecution` / `bibo:Report` | Decodes BOLT11 invoice, LNURL/Lightning Address, or Cashu `cashuA`/`cashuB` token (amount, network, mint, expiry, P2PK lock, description hash). Contacts nothing. |
-| `wallet_reconcile` | Read/Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | Runs NUT-07 proof state checks and NWC `lookup_invoice` on all `pending`/`reconciling` records; reclaims unspent proofs and updates ledger. |
+| `wallet_reconcile` | Read/Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | Runs NUT-07 proof state checks and NWC `lookup_invoice` on `pending`, `reconciling`, and `awaiting_approval` records; reclaims unspent proofs and updates ledger. Cashu `awaiting_approval` rows are selected by saga id or melt quote id, and NWC rows are resolved by payment-hash lookup. The engine's `operation_lock` serializes this repair pass with fund-moving operations so an in-flight approval cannot be compensated underneath it (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:346-351`, `kask/mcp-servers/hkask-mcp-wallet/src/engine/recovery.rs:58-80`). |
 | `wallet_create_invoice` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Creates a BOLT11 receive invoice via either Cashu NUT-04 mint quote (on an allowlisted mint) or NWC `make_invoice`; returns invoice, payment hash, quote ID, and expiry. |
 | `wallet_receive_ecash` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Validates token format, checks mint allowlist, verifies DLEQ (NUT-12), swaps proofs (including NUT-11 P2PK redemption using the wallet's P2PK key), and persists fresh proofs. |
 | `wallet_pay_invoice` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Requires `idempotency_key`, `bolt11`, and `rail` (`cashu` or `nwc`). Validates BOLT11, quotes fee, requests native editor approval, executes NUT-05 melt (with NUT-08 change) or editor-side NWC pay, and records preimage. |
-| `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Requires `idempotency_key`, `amount_sats`, `mint_url`, optional `p2pk_pubkey` (NUT-11) and `memo`. Requests native editor approval, swaps/locks proofs, and returns encoded Cashu token + ledger ID. |
+| `wallet_send_ecash` | **Spend (approval-gated)** | `pko:StepExecution` / `dcterms:Dataset` | Requires `idempotency_key`, `amount_sats`, `mint_url`, optional `p2pk_pubkey` (NUT-11) and `memo`. Requests native editor approval, swaps/locks proofs, and returns encoded Cashu token + ledger ID. Declines and approval mismatches cancel the prepared send; a failed cancellation remains `reconciling`, while `awaiting_approval` rows carrying a saga id are recovered after a crash (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:1607-1645`, `kask/mcp-servers/hkask-mcp-wallet/src/engine/recovery.rs:72-80`). |
 | `wallet_restore_from_seed` | Recovery (approval-gated) | `pko:StepExecution` / `bibo:Report` | Runs NUT-09 / NUT-13 deterministic restore against allowlisted mints using the editor-held BIP-39 seed after native operator confirmation. |
 
 ### 6.2 `hkask-mcp-nostr-client` Zap Additions (Phase 4)
