@@ -1,8 +1,8 @@
 ---
 title: "hKask Architecture Principles"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
-version: "0.45.1"
+last_updated: 2026-12-05
+version: "0.45.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -300,6 +300,8 @@ The editor process hosts the Agent panel, Curator, shared Regulation graph, and 
 | **Managed MCP children** | Per-child `ServerContext` | `HKASK_WEBID`, with warning + anonymous fallback when absent/invalid (`kask/crates/hkask-mcp-server/src/server/transport.rs:95-107`) | Per-server/agent DBs and allowlisted artifact routes | Credentials are injected as filtered child env; inference config reads env only |
 
 **Dual-presence pattern:** The agent panel hosts both the user's agent AND the Curator (a native in-process agent, D2) in a single conversation. The user speaks; the Curator observes, surfaces Regulation alerts, provides memory summaries, and can be addressed directly as an agent-panel participant. This is not two separate sessions — it is one conversation with two participants. The user's agent is the sovereign host; the Curator is the system's in-process presence. The old `kask curator chat` REPL command is deleted.
+
+**WoN accountable-host binding:** A WoN event is signed by the participant the record names. The editor admission path requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record (`kask/crates/kask_bridge/src/nostr_signing.rs:698-709,756-769,883-889`); the signer re-validates the signed event before it leaves the editor (`kask/crates/kask_bridge/src/won.rs:29-33`). A Rubric Result signer must be its assessor (`kask/crates/hkask-won/src/codec.rs:298-315`), and the assessment DM recipient must be its submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:612-622`). This is accountable host identity at the protocol boundary — not a claim that a signature proves the verdict true or that a key holder is a legal person.
 
 [^dublin-core]: Dublin Core Metadata Initiative. *DCMI Metadata Terms*. ISO 15836. <https://www.dublincore.org/specifications/dublin-core/dcmi-terms/>.
 [^bibo]: D'Arcus, B. & Giasson, F. *Bibliographic Ontology (BIBO)*. <https://bibliontology.com/>.

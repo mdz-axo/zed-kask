@@ -1,8 +1,8 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
-version: "0.45.1"
+last_updated: 2026-12-05
+version: "0.45.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -441,7 +441,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 
 ---
 
-*MDS v0.45.0 — five categories. Re-anchored to the 26 surviving kask crates (`24 hkask-*` + `dme-harness` + `kask_bridge`) loaded into the editor process and 11 governed MCP child binaries (240 tools). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
+*MDS v0.45.2 — five categories. Re-anchored to the 27 surviving kask crates (`25 hkask-*` + `dme-harness` + `kask_bridge`) loaded into the editor process and 11 governed MCP child binaries (240 tools). Goal entities live in `hkask-kata-kanban` and remain canonical after current-state memory indexing. The SpecStore surface in §4 is not implemented.*
 
 ---
 
@@ -471,8 +471,8 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-media` | Domain | Transcript bundle, educt/media layer algebra, EDL composition, MovieLabs OMC tool mapping (`omc::tool_to_omc`), `media_limits`, `ytdlp`, and `jobs_contract`. |
 | `hkask-git-nostr` | Domain, Trust | Pure, zero-network NIP-34 Git-on-Nostr codec (`30617`/`30618`/`1617`–`1619`/`10317`) and Private-vs-Public relay/URL leak gate (D112). NIP kind/limit constants are single-sourced from `hkask-nostr-core::kinds`. |
 | `hkask-kanban-nostr` | Domain, Trust | Pure, zero-network NIP-100 Kanban-on-Nostr codec (`30301`/`30302`) and privacy/path leak gate shared by `hkask-mcp-kata-kanban` and `hkask-mcp-nostr-client`. NIP-100/NIP-22 kind constants are single-sourced from `hkask-nostr-core::kinds`. |
-| `hkask-rubric` | Domain, Trust | Pure rubric assessment runtime: criterion authority, findings coverage, graduated execution (automated agentic verification → human-mediated → human-managed), non-compensatory decision precedence, evidence-linked rationale validation, and stage-aware execution worksheets. Shared by WoN, goals, and experiments; no keys, network, storage, or UI. |
-| `hkask-won` | Domain, Trust | Pure, zero-network WoN (Work on Nostr) codec for the ratified micro-NIP: Condition (`39101`), Offer (`39102`), Commit (`4601`), Submission (`39103`), Rubric Result (`4602`), and Escalation (`4603`). Delivery is one NIP-34 git repository pinned to an exact commit. Delegates rubric semantics to `hkask-rubric`, verifies countersigned commitments and exact `2-of-3-presigned-v1` settlement rows through `ArtifactStore`/`ChainState` ports, and holds no keys and performs no network I/O. |
+| `hkask-rubric` | Domain, Trust | Pure rubric assessment runtime: criterion authority, findings coverage, graduated execution (automated agentic verification → human-mediated → human-managed), non-compensatory decision precedence, evidence-linked rationale validation, and stage-aware execution worksheets (`kask/crates/hkask-rubric/src/types.rs:223-255`; `kask/crates/hkask-rubric/src/validate.rs:605-643`). Shared by WoN, goals, and experiments; no keys, network, storage, or UI. |
+| `hkask-won` | Domain, Trust | Pure, zero-network WoN (Work on Nostr) codec for the ratified micro-NIP: Condition (`39101`), Offer (`39102`), Commit (`4601`), Submission (`39103`), Rubric Result (`4602`), and Escalation (`4603`). Delivery is one NIP-34 git repository pinned to an exact commit. Delegates rubric semantics to `hkask-rubric`; `RubricResult::worksheet()` projects the embedded assessment (`kask/crates/hkask-won/src/types.rs:298-320`). Verifies countersigned commitments and exact `2-of-3-presigned-v1` settlement rows through `ArtifactStore`/`ChainState` ports, and holds no keys and performs no network I/O. |
 | `hkask-nostr-core` | Domain | Key-free Nostr event ID computation, Schnorr verification, NIP-19 encoding/decoding, BOLT11/NIP-61 zap validation, and the shared `kinds` module (NIP-34/NIP-100/NIP-22/WoN kind and size constants) used by the git/kanban/WoN codecs and the signer. |
 | `hkask-nostr-signer` | Trust | Editor-only NIP-49 secret key encryption/decryption and BIP-340 signing (notes, articles, profiles, highlights, lists, Blossom `BUD-11`, NIP-34 Git, NIP-100 Kanban, WoN work records, NIP-57/NIP-61 zaps); linked only by `settings_ui` and `kask_bridge`, never by MCP servers. |
 | `hkask-wallet-core` | Trust | D110 wallet types, checked satoshi arithmetic, rolling spend-cap policy, and Cashu/NWC domain contracts. |
@@ -481,7 +481,7 @@ Cross-references are verified by the link checker in CI (relative links within t
 | `hkask-bridge-ontology` | Curation | Ontology bridge — Dublin Core + BIBO + CiTO + PKO core vocabulary and domain supplements (SEPIO, GOLEM, ML-Schema, RDF Data Cube, OMC, SUMO, Schema.org). Single source of truth for ontology URIs and the dual-axis domain-selection logic. |
 | `hkask-lisp` | Composition | Sandboxed Lisp interpreter (`hkask_lisp::eval_sandboxed_with_cancellation`) for deterministic compute steps invoked by skills via `lisp_eval` — bounded recursion, JSON-native, no I/O, no `eval`, no network. |
 | `hkask-mcp` | Composition | Child-process lifecycle, tool discovery, metering, and dispatch (`McpRuntime::invoke`; the single-implementor `ToolPort` trait was removed 2026-11-24, `e25a006`). Governed completion writes a `SpanKind::ToolCompleted` record to the injected sink and warns at tracing target `reg.mcp` if persistence fails (`kask/crates/hkask-mcp/src/runtime.rs`). |
-| `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). |
+| `kask_bridge` | Composition | D8 — the bidirectional seam: in-process bridge exposing hKask port traits (`InferencePort`, `MemoryPort`, etc.) to MCP servers and zed-kask surfaces (composition root wires components directly). The editor-only WoN adapter signs validated events and returns the Rubric Result to the submitter over NIP-17 DM after native approval (`kask/crates/kask_bridge/src/won.rs:15-65`; `kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). |
 | 11 MCP servers | Composition | The tools — child processes over stdio (D3), governed by the in-process `McpRuntime`: `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`, `nostr-relay`, `research`, `scenarios`, `wallet` (240 registered tools). |
 
 > **Deleted crates:** see git history.

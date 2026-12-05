@@ -1,8 +1,8 @@
 ---
 title: "kask Testing Protocol: Expectation Contracts and Evidence"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-11-18
-version: "1.6.1"
+last_updated: 2026-12-05
+version: "1.6.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [composition, trust]
@@ -190,6 +190,25 @@ remains.
   and real child processes for transport failure; in-memory substitutes cannot
   establish those boundaries.
 - **Cannot prove:** input-domain invariants or formal contracts.
+
+## WoN and rubric verification
+
+These checks establish protocol and assessment invariants. They do not
+establish verdict truth, rubric validity in a domain, NIPs acceptance, or
+production readiness.
+
+| Surface | Command | What it exercises |
+|---|---|---|
+| Shared rubric runtime | `cargo test --offline -p hkask-rubric --lib --tests` | Authority non-substitution, findings coverage, graduated execution, decision recomputation/precedence, rationale validation, and worksheet visibility (`kask/crates/hkask-rubric/tests/runtime.rs:182-418`) |
+| WoN protocol core | `cargo test --offline -p hkask-won --lib --tests` | Six-kind round trip, countersigned/pinned commitment, work-chain binding, lifecycle, embedded schemas, settlement rows, and parse panic-freedom (`kask/crates/hkask-won/tests/protocol.rs:306-741`) |
+| Editor and MCP adapters | `cargo test --offline -p kask_bridge --lib`; `cargo test --offline -p hkask-mcp-nostr-client --lib --test tool_behavior`; `cargo test --offline -p hkask-mcp-wallet --test tool_behavior --test won_settlement --test won_settlement_tool` | Canonical signing admission, publish behavior, and approval-gated settlement |
+| Two-client interop | `bash kask/scripts/check-won-interop.sh <micro-nip.md> <output-dir>` | Builds and tests both clients, generates and cross-verifies a scenario, runs relay interop and wallet approval tests, verifies the micro-NIP appendices, parses every JSON block, and rejects stale terminology (`kask/scripts/check-won-interop.sh:15-46`). The script fails if the relay interop test is skipped. |
+| Private settlement execution | `WON_REGTEST=1 BITCOIND=/path/to/bitcoind cargo test --offline -p won-regtest --test regtest -- --nocapture` | Opt-in private Bitcoin Core regtest for satisfied/rejected/timeout rows, timelock maturity, reorg, double-spend, and RBF (`kask/crates/hkask-won/interop/regtest/tests/regtest.rs:1-16`). No public-network or real-sat claim. |
+
+The ratified micro-NIP and its companion settlement profile live outside the
+repository under `~/Documents/zk-data/skills/won-escrow-design/2026-12-05/`;
+pass `won-micro-nip.md` to the interop gate. The crate-local implementation
+specification is `kask/crates/hkask-won/schemas/README.md`.
 
 ## Worked example: the JSON extraction multi-layer pin
 

@@ -1,8 +1,8 @@
 ---
 title: "The Co-Research Environment — The Thesis of zed-kask"
 audience: [architects, users, agents]
-last_updated: 2026-10-31
-version: "0.1.0"
+last_updated: 2026-12-05
+version: "0.2.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -29,7 +29,7 @@ Map a research institution onto zed-kask and every seat is occupied:
 | Research institution | zed-kask |
 | --- | --- |
 | Instruments & labs | The MCP servers — research (evidence ledgers, verification states), corpus, scenarios, experimentation |
-| Methods & protocols | The skills — superforecasting, hypothesis-framer, falsifiability, experimental-design, hypothesis-testing, grounding-verify, program-manager |
+| Methods & protocols | The skills — superforecasting, hypothesis-framer, falsifiability, experimental-design, hypothesis-testing, grounding-verify, program-manager — plus the shared `hkask-rubric` assessment runtime and the WoN work protocol |
 | Lab notebook & pre-registration | The experimentation server (sealed eval contracts, fitness records) and verification-primary goals with optional eligible forecasts |
 | Library & institutional memory | The corpus and curator memory; therapy reorganizes curator memory |
 | Peer review & governance | The algedonic review gemba walk, consent gates, skill-use issue reporting |
@@ -46,6 +46,35 @@ Map a research institution onto zed-kask and every seat is occupied:
 ## The Lineage
 
 The specific case came first. The hypothesis-testing program translates Sakana's AI Scientist (v2, arXiv:2504.08066; v3, arXiv:2610.18933) into human-in-the-loop form: Sakana automates the researcher out of the loop and then needs mechanical policemen to keep the unattended loop honest; zed-kask seats the researcher in and needs instruments and accountability instead. The initial `co-scientist` name and direct framing-to-harness path were retired on 2026-10-18: the functional surface is now `hypothesis-testing`, which delegates study construction to the deep `experimental-design` method before preregistration. The landed instruments include the experimentation server's rubric block, variant roles, sealed eval contracts, and final evaluations ([`experimentation.md`](../../reference/mcp-servers/experimentation.md)), plus the D1–D4 operator rulings in the derived ontology registry (commits `4b652e8eb9`, `cfe8ecb654`). This charter is the general case: that principle was never one feature's design constraint — it is the platform's identity.
+
+## Worked Expression: Work on Nostr (WoN)
+
+WoN is the protocol-level expression of this thesis for commissioned work. It
+separates (1) the Condition/Offer that freezes the conditions of satisfaction,
+(2) the Commit and Submission of Work that bind the worker and the delivered
+artifact, and (3) the Rubric Result that tests whether the work met those
+conditions (`kask/crates/hkask-won/src/hkask_won.rs:1-11`;
+`kask/crates/hkask-won/src/types.rs:173-181,240-259,298-320`).
+
+The third part is an assessment, not a claim of truth. `hkask-rubric` freezes
+the criteria and their non-substitutable authority, records findings, recomputes
+a non-compensatory decision, and requires an evidence-linked rationale and
+human closure (`kask/crates/hkask-rubric/src/types.rs:223-235`;
+`kask/crates/hkask-rubric/src/validate.rs:392-432,512-643`). Execution can
+graduate from automated agentic verification through human-mediated to
+human-managed review without changing a criterion's required authority
+(`kask/crates/hkask-rubric/src/types.rs:84-102`;
+`kask/crates/hkask-rubric/src/validate.rs:186-235`).
+
+In zed-kask the editor signs the Rubric Result and returns it to the submitter
+as a NIP-17 DM after native approval; the DM path verifies the assessor signer
+and submitter recipient (`kask/crates/kask_bridge/src/won.rs:15-39,56-65`;
+`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). Settlement is a separate,
+also approval-gated act (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`).
+Machines therefore produce work, evidence, and checks while humans retain
+named judgment, closure, and spend authority. WoN is not the ACN protocol:
+ACN remains outside zed-kask's scope, while WoN is the implemented,
+human-gated work protocol ([`longitudinal-agent-harness-bindings.md`](../longitudinal-agent-harness-bindings.md) §4).
 
 ## The Collaboration Test
 

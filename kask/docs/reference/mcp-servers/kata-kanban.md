@@ -1,8 +1,8 @@
 ---
 title: "Kata Kanban MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-11-18
-version: "0.40.1"
+last_updated: 2026-12-05
+version: "0.40.2"
 status: "Active"
 domain: "Composition"
 mds_categories: [composition, lifecycle]
@@ -135,6 +135,14 @@ explicit one-time reset, not runtime migration or archival compatibility. No res
 execution is claimed here.
 Scheduling remains gated by `curator.always_on`; missing capabilities and failed
 work remain visible and retryable. Canonical history is never deleted by indexing.
+Goal findings adapt to the shared `hkask-rubric` vocabulary without changing
+goal closure: `CriterionEvidenceStatus` maps supported/contradicted/unknown to
+pass/fail/unknown (`kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:195-211`),
+and `CriterionFinding::to_rubric_finding` supplies the authority and execution
+provenance the goal record does not carry
+(`kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:222-244`). Human
+acceptance remains the native, non-delegable closure act.
+
 The MCP `kanban_goal_list` route projects that `Vec<Goal>` into two views —
 `compact` (default: one small record per goal under a `counts` envelope, no
 criteria text, no artifact bytes) and `full` (the complete records with

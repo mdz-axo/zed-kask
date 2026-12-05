@@ -1,8 +1,8 @@
 ---
 title: "Magnifica Humanitas — The Values Charter of hKask"
 audience: [architects, users, agents]
-last_updated: 2026-11-01
-version: "0.1.0"
+last_updated: 2026-12-05
+version: "0.2.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -71,7 +71,7 @@ design decisions are recorded as choices (D-seams in [`DIVERGENCE.md`](../../../
 
 **Grounds:** the cowboying rule (`.rules`, operator ruling 2026-09-09): when the requested outcome is a working capability, the deliverable is the *capability functioning* — verified by running the task through it — not hand-completion of the instance task. Skills are readable process surfaces (`SKILL.md`), so the work upskills the person rather than replacing their understanding.
 
-**Live expression:** Completion records cite commit hashes, not intentions; a shipped artifact without the capability functioning is recorded as failure.
+**Live expression:** Completion records cite commit hashes, not intentions; a shipped artifact without the capability functioning is recorded as failure. WoN makes the same commitment explicit for commissioned work: criteria carry non-substitutable deterministic, pinned-AI, or named-human authority (`kask/crates/hkask-rubric/src/types.rs:12-20`); human-managed worksheets hide prior findings so the person runs the rubric (`kask/crates/hkask-rubric/src/worksheet.rs:49-53`); every decision requires human closure (`kask/crates/hkask-rubric/src/validate.rs:425-430`); the signed Rubric Result returns to the submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`); and settlement requires separate native approval (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`). Machine checks extend expert judgment rather than replacing it — collaboration, not competition, is the design.
 
 ### V7 — The Limit as Positive
 
@@ -100,7 +100,7 @@ This charter is a **grounding charter (interpretive)** — it adds no new enforc
 | V3 Accountability | IS | Failure-signals rules (`.rules`); per-variant error classification |
 | V4 Subsidiarity | IS | The dyad's delegation-radius levels (`kask.curator.interaction_mode`) + the Task Execution ask-trigger |
 | V5 Non-neutrality | IS (partial) | P3.1; design decisions recorded as choices (D-seams, ADRs). No general design-review gate exists. |
-| V6 Dignity of work | IS | Cowboying rule (`.rules`); skills as readable process surfaces |
+| V6 Dignity of work | IS | Cowboying rule (`.rules`); skills as readable process surfaces; WoN named-human authority, graduated worksheets, human closure, and approval-gated settlement |
 | V7 The limit as positive | IS | `PRINCIPLES.md` §0; P5 minimalist test |
 | V8 Destination & solidarity | IS (partial) | P1 portability; P3 open-source. No supply-chain audit surface exists. |
 

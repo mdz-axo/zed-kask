@@ -1,8 +1,8 @@
 ---
 title: "Experimentation MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-30
-version: "0.44.1"
+last_updated: 2026-12-05
+version: "0.44.2"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, lifecycle, trust]
@@ -179,6 +179,14 @@ measurement that was declared.
   uses). Its one reader is the editor's cybernetics loop
   (`kask_bridge` `experimentation_health_bridge.rs`, seam D87), through
   `stuck_running`.
+- **Shared rubric authority**: `Authority` is re-exported from `hkask-rubric`
+  (`kask/crates/hkask-experimentation/src/types.rs:119-133`);
+  `Rubric::authority_class` parses the pinned class
+  (`kask/crates/hkask-experimentation/src/types.rs:187-190`), and
+  `validate_rubrics` refuses a `pinned_ai_judge` or untagged disqualifier
+  (`kask/crates/hkask-experimentation/src/types.rs:223-238`). The registry
+  stores the declaration and never runs the check
+  (`kask/crates/hkask-experimentation/src/types.rs:137-149`).
 - **Credentials**: `HKASK_DB_PASSPHRASE` declared required — the canonical
   2-tier chain; startup failures map to Infrastructure.
 

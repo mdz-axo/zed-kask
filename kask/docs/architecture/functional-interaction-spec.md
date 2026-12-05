@@ -1,8 +1,8 @@
 ---
 title: "Functional Interaction Specification — Division of Responsibilities, the Gradient Architecture, and the Four Moves"
 audience: [architects, developers, agents, operators]
-last_updated: 2026-12-04
-version: "1.5.1"
+last_updated: 2026-12-05
+version: "1.5.2"
 status: "Active"
 domain: "agent interaction"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -79,6 +79,20 @@ underspecified intake to the product-manager skill rather than
 improvisation. The skills do not change the division — they make each
 side's deliverables explicit so the collaboration fails less often at
 the handoff points.
+
+*Runtime handoff (2026-12-05):* the shared `hkask-rubric` runtime is the
+technical carrier of the user's acceptance standard across that handoff. It
+freezes criteria and their non-substitutable authority, requires findings to
+cover every criterion, recomputes the non-compensatory decision, and validates
+the evidence-linked rationale; human closure is always required
+(`kask/crates/hkask-rubric/src/types.rs:68-82,223-235`;
+`kask/crates/hkask-rubric/src/validate.rs:605-643`). WoN wraps that record in
+a signed Rubric Result and returns it to the submitter
+(`kask/crates/hkask-won/src/types.rs:298-320`;
+`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). This does not transfer
+functional authorship to the agent: the user or named expert authors the
+standard, while the agent executes checks and assembles evidence within it
+(`.agents/skills/elicit-rubric/SKILL.md:449-479`).
 
 ## 3. Design principles (with the reasoning chain)
 

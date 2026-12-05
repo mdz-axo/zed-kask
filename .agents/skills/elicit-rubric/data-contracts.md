@@ -11,6 +11,38 @@ remains the human authoring/elicitation surface and the structural gate
 oracle. The two must not drift: a change to the runtime contract updates the
 gates and their receipts in the same change.
 
+## Runtime mapping: authoring contract vs runtime subset
+
+The skill owns the full authoring and governance contract. `hkask-rubric` owns
+the protocol-neutral runtime subset. They are related, but they are not the
+same record shape.
+
+| Authoring/envelope concept | Runtime counterpart |
+|---|---|
+| `RubricPack` | No direct runtime type. The pack remains the versioned authoring/governance container; a caller supplies its criteria and execution plan to `RubricAssessment`. |
+| `Criterion` | `hkask_rubric::Criterion` keeps `id`, `class`, `statement`, `authority`, `weight`, `tier`, `scale`, and `evidence_rule` (`kask/crates/hkask-rubric/src/types.rs:68-82`). Anchors, examples, source refs, expert quotes, and elicitation metadata remain authoring-side obligations. |
+| `Finding` | `hkask_rubric::Finding` uses `evidence_refs`, `note`, `produced_by`, `confirmed_by`, and optional `rating` (`kask/crates/hkask-rubric/src/types.rs:146-160`). `evidence_count`, `subject_digest`, and `pack_version` are envelope/gate bindings, not runtime fields. |
+| `DecisionRule` | `compute_decision` derives a `DecisionReceipt` from criteria, findings, and the optional threshold; `human_closure_required` is always true (`kask/crates/hkask-rubric/src/validate.rs:392-432`). |
+| `Assessment` | `hkask_rubric::RubricAssessment` is `{criteria, execution, findings, decision, rationale, limitations}` (`kask/crates/hkask-rubric/src/types.rs:223-235`). Protocol envelopes add their own ids, subject digests, versions, and outcomes. |
+| `Worksheet` / `WorksheetRow` | `hkask_rubric::Worksheet` and `WorksheetRow` are the stage-aware projection (`kask/crates/hkask-rubric/src/types.rs:237-255`). |
+| `DecisionRationale` | `hkask_rubric::DecisionRationale` is the protocol-neutral rationale (`kask/crates/hkask-rubric/src/types.rs:203-221`). Envelope-only ids, digests, status, and author fields stay in the outer protocol record. |
+
+## Reference-model anchors for the analytical patterns
+
+These anchors justify the shape of the method; they do not validate a
+particular rubric or assessment. `references.md` carries the fuller
+boundaries and bibliography.
+
+| Pattern | Anchor | Runtime expression |
+|---|---|---|
+| Non-compensatory gates, disqualifiers, and weighted quality | OECD & European Union (2008), *Handbook on Constructing Composite Indicators*; the local `RUBRIC-VERDICT-1` lineage (`references.md:15`) | `compute_decision` precedence (`kask/crates/hkask-rubric/src/validate.rs:392-432`) |
+| Non-substitutable deterministic / pinned-AI / named-human authority | Local fish papers' A4 authority separation; *Magnifica Humanitas* §102–107 on accountability | `Authority` and criterion validation (`kask/crates/hkask-rubric/src/types.rs:12-20`; `kask/crates/hkask-rubric/src/validate.rs:43-116`) |
+| Graduated execution with human closure | *Magnifica Humanitas* §148–156 on augmenting rather than de-skilling work; the co-research charter's collaboration test | `ExecutionStage`, `validate_execution`, and `Worksheet` (`kask/crates/hkask-rubric/src/types.rs:84-102`; `kask/crates/hkask-rubric/src/validate.rs:130-296`) |
+| Standard setting as policy, not mechanical truth | Ricker (2006); Peterson et al. (2011), summarized at `references.md:21` | `DecisionRule.threshold` requires the standard-setting record described below |
+| Rubric anatomy and validity | Brookhart (2013, 2018); Stevens & Levi (2013); AERA/APA/NCME *Standards* (2014) | Criteria, evidence rules, findings, and the bounded interpretation of a decision |
+| Expert disagreement and dispute | Arora et al., *HealthBench* (2025), as analyzed in `~/Documents/zk-data/fish-papers/07-notes-on-architectural-grounding.md:174-194,288-294` | `dispute_path`, residual unknowns, declared assumptions, and named authorship in the rationale (`kask/crates/hkask-rubric/src/types.rs:203-221`) |
+| Conditions of satisfaction | Winograd & Flores (1986/1987), as carried by the local fish papers and `references.md:51-53` | Frozen criteria precede findings; a rationale cannot add a criterion after the work is seen |
+
 ## Data contracts
 
 ### `RubricPack`
@@ -113,6 +145,11 @@ that hides the trade-off.
 | `pack_version` | string | Must equal the assessment pack version. |
 | `rating` | number, optional | Required in `[0,2]` for non-unknown `anchored_0_2` findings. |
 
+Runtime note: `hkask_rubric::Finding` carries `evidence_refs` and `note`
+rather than `evidence_count`; `subject_digest` and `pack_version` are
+envelope/gate bindings. `produced_by` and `confirmed_by` carry the execution
+provenance (`kask/crates/hkask-rubric/src/types.rs:146-160`).
+
 ### `Worksheet` and `WorksheetRow`
 
 `hkask_rubric::Worksheet::from_assessment` projects a validated
@@ -187,6 +224,13 @@ the frozen pack; it never adds a criterion after the work has been seen.
 | `residual_unknowns` | array | Explicit unknowns that remain; may be empty only when none remain. |
 | `declared_assumptions` | array | Assumptions the delivery or assessment relied on. |
 | `advisory_flags` | array | Non-blocking AI or optional-criterion flags for human review. |
+
+Runtime note: `hkask_rubric::DecisionRationale` is the protocol-neutral
+subset (`kask/crates/hkask-rubric/src/types.rs:203-221`). The
+`assessment_id`, `subject_digest`, `pack_version`, `decision_status`,
+`blocks_selection`, and `rationale_author` fields above belong to the
+authoring/envelope contract; WoN, goals, and experiments supply their own
+binding fields around the shared runtime record.
 
 ## `CriterionRationale`
 
