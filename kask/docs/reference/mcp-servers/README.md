@@ -28,7 +28,7 @@ mds_categories: [composition, domain]
 
 ## Server Catalog
 
-11 built-in MCP servers, **240 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:163-174@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
+11 built-in MCP servers, **240 registered tools** fleet-wide (all rows reconciled against the live `tool_surface_pin!` tests — every server pins its exact count and generated tool-name set; unified by `ede1ba0ca8`, CI-gated by `kask/scripts/check-mcp-registration.sh`). `KaskMcpSettings::default()` sets `load_default: true`, so all eleven auto-load unless the operator disables the fleet or an individual server (`kask/crates/kask_bridge/src/settings.rs:166-177@KaskMcpSettings`; `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`).
 
 | Server | Crate | Purpose | Tools |
 |--------|-------|---------|------:|

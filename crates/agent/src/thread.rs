@@ -6262,7 +6262,20 @@ impl Thread {
         let origin = self
             .tool(tool_name)
             .map(|tool| self.ifc_origin_for_tool(tool.as_ref(), cx))
-            .unwrap_or(hkask_types::ifc::ToolOrigin::Builtin);
+            .unwrap_or_else(|| {
+                // Unknown identity must not fail open as trusted local.
+                // Known built-in names are safe; anything else is treated
+                // as third-party MCP (untrusted).
+                if crate::tools::ALL_TOOL_NAMES.contains(&tool_name) {
+                    hkask_types::ifc::ToolOrigin::Builtin
+                } else {
+                    hkask_types::ifc::ToolOrigin::Mcp {
+                        server: "unknown".into(),
+                        tool: tool_name.to_string(),
+                        first_party: false,
+                    }
+                }
+            });
         let mark = hkask_types::ifc::ingress_for_tool(&origin, tool_name, &self.id.to_string());
         self.kask
             .ifc_attach_tool_origin(tool_use_id.clone(), origin);
@@ -12836,6 +12849,23 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_ifc_unknown_tool_identity_fails_closed_for_reads(cx: &mut TestAppContext) {
+        let (thread, _event_stream, _fake) = setup_thread_for_test(cx).await;
+        thread.update(cx, |thread, cx| {
+            thread
+                .kask
+                .ifc_begin_turn_with_prototype(false, true, false);
+            let unknown = LanguageModelToolUseId::from("unknown-mcp-tool");
+            thread.ensure_ifc_tool_mark(&unknown, "not_a_registered_tool", cx);
+            thread.kask.ifc_inspect_tool_result(&unknown);
+            assert!(
+                thread.kask.ifc_turn_taint().is_tainted(),
+                "an unknown implementation identity must not fail open as trusted local"
+            );
+        });
+    }
+
+    #[gpui::test]
     async fn test_n1_prototype_sanitizes_untrusted_tool_results(cx: &mut TestAppContext) {
         let (thread, _event_stream, _fake) = setup_thread_for_test(cx).await;
         thread.update(cx, |thread, cx| {
@@ -12871,7 +12901,7 @@ mod tests {
                     (
                         untrusted_id.clone(),
                         LanguageModelToolResult {
-                            tool_use_id: untrusted_id.clone(),
+                            tool_use_id: untrusted_id,
                             tool_name: "fetch".into(),
                             is_error: false,
                             content: vec![LanguageModelToolResultContent::Text(
@@ -12883,7 +12913,7 @@ mod tests {
                     (
                         trusted_id.clone(),
                         LanguageModelToolResult {
-                            tool_use_id: trusted_id.clone(),
+                            tool_use_id: trusted_id,
                             tool_name: "read_file".into(),
                             is_error: false,
                             content: vec![LanguageModelToolResultContent::Text(

@@ -1342,4 +1342,71 @@ mod tests {
             }
         ));
     }
+
+    /// FR-4: injected messages carry per-message provenance. Curator
+    /// knowledge-layer rows are trusted local; raw episodic turn storage
+    /// (`curator:thread:`) is untrusted.
+    #[tokio::test]
+    async fn injected_messages_carry_provenance_by_content_class() {
+        let embed = Arc::new(|_text: &str| vec![0.25_f32; 1024]);
+        let port = Arc::new(in_memory_port_with_embed_fn(embed.clone()));
+        let store = port.curator_store.get().expect("curator store");
+        let knowledge = hkask_storage::HMem::new(
+            "verification-protocol",
+            "lesson",
+            serde_json::json!("zephyr protocol knowledge lesson"),
+            hkask_types::WebID::from_persona(b"curator"),
+        )
+        .with_perspective(hkask_types::WebID::from_persona(b"curator"));
+        let write = store
+            .prepare_semantic_write(knowledge)
+            .expect("prepare knowledge h_mem");
+        let passage = write.passage().to_string();
+        write
+            .publish(&embed(&passage), "test-model")
+            .expect("publish knowledge h_mem");
+        port.ingest_turn(TurnRecord {
+            thread_id: "provenance-thread".to_string(),
+            user_input: "zephyr protocol reconnection".to_string(),
+            agent_response: "zephyr protocol uses backoff".to_string(),
+            model: "test-model".to_string(),
+            thread_title: None,
+            agent_id: Some("Curator".to_string()),
+            inference_provenance: hkask_types::InferenceProvenance::PublicProvider,
+        })
+        .await
+        .expect("ingest turn");
+
+        let injector = BridgeContextInjector::new_curator(port, 10, 0.0, true);
+        let messages = injector
+            .inject_context(
+                "provenance-thread",
+                "zephyr protocol reconnection strategy",
+                false,
+            )
+            .await;
+
+        let knowledge = messages
+            .iter()
+            .find(|message| {
+                message
+                    .message
+                    .string_contents()
+                    .contains("knowledge lesson")
+            })
+            .expect("knowledge-layer message");
+        assert_eq!(
+            knowledge.mark.as_ref().map(|mark| mark.label),
+            Some(TrustLabel::TrustedLocal)
+        );
+
+        let episodic = messages
+            .iter()
+            .find(|message| message.message.string_contents().contains("uses backoff"))
+            .expect("episodic message");
+        assert_eq!(
+            episodic.mark.as_ref().map(|mark| mark.label),
+            Some(TrustLabel::UntrustedExternal)
+        );
+    }
 }

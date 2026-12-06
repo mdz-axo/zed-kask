@@ -99,7 +99,7 @@ The settings hierarchy has one source of default values: each settings type's
 MCP environment emitters compare against them
 (`kask/crates/kask_bridge/src/settings.rs:30-34,127-136,796-859`). The general
 settings contain concurrency, timeout, and circuit-breaker controls—there is no
-batch-size setting (`kask/crates/kask_bridge/src/settings.rs:125-143@KaskGeneralSettings`). No
+batch-size setting (`kask/crates/kask_bridge/src/settings.rs:128-146@KaskGeneralSettings`). No
 settings section carries a separate passphrase field — one shared
 `HKASK_DB_PASSPHRASE` covers every SQLCipher database.
 

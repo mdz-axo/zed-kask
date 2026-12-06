@@ -85,7 +85,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
 verified_date: 2026-12-04
-verified_against: crates/agent/src/thread.rs:3681@Thread::compact; crates/agent/src/thread.rs:5005@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5074@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5190@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:274@merge_batches
+verified_against: crates/agent/src/thread.rs:3682@Thread::compact; crates/agent/src/thread.rs:5035@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5104@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5220@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:274@merge_batches
 status: VERIFIED
 -->
 

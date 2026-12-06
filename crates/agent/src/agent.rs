@@ -3869,7 +3869,10 @@ impl std::ops::DerefMut for InjectedContextMessage {
 /// infinite recursion).
 pub trait ContextInjector: Send + Sync {
     /// Retrieve context relevant to the user's prompt and return it as
-    /// additional request messages to insert into the prompt.
+    /// additional request messages to insert into the prompt. Each message
+    /// carries an optional ingress mark so the N1 prototype can hide exactly
+    /// the untrusted classes (raw episodic turns, external corpus passages)
+    /// while leaving curator knowledge visible.
     ///
     /// zed-kask: D100/FR-4 — `private_context` carries the calling thread's
     /// privacy mark: the injector's recall must exclude private-marked rows
