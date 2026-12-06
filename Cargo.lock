@@ -9802,6 +9802,7 @@ dependencies = [
  "hkask-nostr-core",
  "hkask-nostr-signer",
  "hkask-regulation",
+ "hkask-rubric",
  "hkask-storage",
  "hkask-tool-invoker",
  "hkask-types",

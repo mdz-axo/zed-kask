@@ -600,6 +600,28 @@ pub async fn send_dm(
     .await
 }
 
+/// Verify a signed WoN assessment DM before any approval prompt or send: the
+/// event must be a Rubric Result, signed by its named assessor, and addressed
+/// to its named submitter. Pure validation — no UI, network, keychain, clock.
+fn validate_signed_assessment_dm(
+    recipient_raw: &str,
+    signed_event_json: &str,
+) -> Result<hkask_won::VerifiedWonEvent, String> {
+    let verified = hkask_won::decode_event_json(signed_event_json)
+        .map_err(|error| format!("signed WoN assessment did not verify: {error}"))?;
+    let hkask_won::WonEvent::RubricResult(result) = &verified.event else {
+        return Err("the signed WoN event is not a Rubric Result".to_string());
+    };
+    if verified.author_pubkey != result.assessor {
+        return Err("the Rubric Result signer is not its named assessor".to_string());
+    }
+    let recipient = parse_recipient_pubkey(recipient_raw)?;
+    if result.submitter != recipient.to_hex() {
+        return Err("the DM recipient is not the Rubric Result's submitter".to_string());
+    }
+    Ok(verified)
+}
+
 /// Send a signed WoN condition-of-work assessment as the content of a NIP-17
 /// DM. The assessment is verified before the approval prompt; the prompt shows
 /// the caller's human-readable summary plus the event identity, not raw JSON.
@@ -609,18 +631,7 @@ pub async fn send_signed_event_dm(
     summary: String,
     cx: &mut AsyncApp,
 ) -> Result<DmSendReport, String> {
-    let verified = hkask_won::decode_event_json(&signed_event_json)
-        .map_err(|error| format!("signed WoN assessment did not verify: {error}"))?;
-    let hkask_won::WonEvent::RubricResult(result) = &verified.event else {
-        return Err("the signed WoN event is not a Rubric Result".to_string());
-    };
-    if verified.author_pubkey != result.assessor {
-        return Err("the Rubric Result signer is not its named assessor".to_string());
-    }
-    let recipient = parse_recipient_pubkey(&recipient_raw)?;
-    if result.submitter != recipient.to_hex() {
-        return Err("the DM recipient is not the Rubric Result's submitter".to_string());
-    }
+    let verified = validate_signed_assessment_dm(&recipient_raw, &signed_event_json)?;
     let detail = format!(
         "{summary}\n\nSigned event: {}\nAuthor: {}\nKind: {}",
         verified.event_id,
@@ -635,6 +646,50 @@ pub async fn send_signed_event_dm(
         cx,
     )
     .await
+}
+
+/// Mandatory native operator approval for a NIP-17 DM. Returns `Ok(())` only
+/// when the operator picks "Send DM"; Cancel, a dismissed prompt, or no open
+/// window is an error, and the caller must not sign or send.
+async fn request_dm_approval(
+    cx: &mut AsyncApp,
+    recipient: &PublicKey,
+    relay_label: &str,
+    recipient_relays: &[String],
+    approval_detail: &str,
+) -> Result<(), String> {
+    let window = cx
+        .update(|cx| {
+            cx.active_window()
+                .or_else(|| cx.windows().into_iter().next())
+        })
+        .ok_or_else(|| {
+            "Sending a NIP-17 DM requires an open editor window for approval.".to_string()
+        })?;
+    let recipient_npub = recipient.to_bech32().unwrap_or_else(|_| recipient.to_hex());
+    let prompt_msg =
+        format!("Send encrypted NIP-17 DM (NIP-44 + NIP-59 Gift Wrap) to {recipient_npub}?");
+    let detail = format!(
+        "{relay_label}: {}\n\n{}",
+        recipient_relays.join(", "),
+        approval_detail
+    );
+    let answer = cx.update_window(window, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            &prompt_msg,
+            Some(&detail),
+            &["Send DM", "Cancel"],
+            cx,
+        )
+    });
+    match answer {
+        Ok(rx) => match rx.await {
+            Ok(0) => Ok(()),
+            _ => Err("Cancelled: encrypted DM was not signed or sent.".to_string()),
+        },
+        Err(_) => Err("Cancelled: encrypted DM was not signed or sent.".to_string()),
+    }
 }
 
 async fn send_dm_with_detail(
@@ -681,38 +736,14 @@ async fn send_dm_with_detail(
     };
 
     // Mandatory operator confirmation before touching the keychain or signing.
-    let window = cx
-        .update(|cx| {
-            cx.active_window()
-                .or_else(|| cx.windows().into_iter().next())
-        })
-        .ok_or_else(|| {
-            "Sending a NIP-17 DM requires an open editor window for approval.".to_string()
-        })?;
-    let recipient_npub = recipient.to_bech32().unwrap_or_else(|_| recipient.to_hex());
-    let prompt_msg =
-        format!("Send encrypted NIP-17 DM (NIP-44 + NIP-59 Gift Wrap) to {recipient_npub}?");
-    let detail = format!(
-        "{relay_label}: {}\n\n{}",
-        recipient_relays.join(", "),
-        approval_detail
-    );
-    let answer = cx.update_window(window, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Warning,
-            &prompt_msg,
-            Some(&detail),
-            &["Send DM", "Cancel"],
-            cx,
-        )
-    });
-    let approved = match answer {
-        Ok(rx) => matches!(rx.await, Ok(0)),
-        Err(_) => false,
-    };
-    if !approved {
-        return Err("Cancelled: encrypted DM was not signed or sent.".to_string());
-    }
+    request_dm_approval(
+        cx,
+        &recipient,
+        relay_label,
+        &recipient_relays,
+        &approval_detail,
+    )
+    .await?;
 
     let (keys, password) = load_keys_and_passphrase().await?;
     let (recipient_wrap, rumor_id, created_at) = wrap_nip17_dm(&keys, &recipient, &content)?;
@@ -915,5 +946,170 @@ mod tests {
             "".to_string(),
         ]);
         assert_eq!(filtered, vec!["wss://relay.example.com".to_string()]);
+    }
+
+    // --- Signed assessment DM path -------------------------------------
+
+    use crate::won::test_fixtures::{
+        pubkey_hex, rubric_result, signed_offer_event, signed_rubric_event, signer,
+    };
+
+    #[test]
+    fn signed_assessment_dm_accepts_assessor_signed_rubric_result_for_submitter() {
+        let assessor = signer();
+        let submitter = signer();
+        let result = rubric_result(&pubkey_hex(&assessor), &pubkey_hex(&submitter));
+        let json = signed_rubric_event(&assessor, &result, &pubkey_hex(&submitter));
+        let recipient_npub = PublicKey::from_hex(&pubkey_hex(&submitter))
+            .expect("submitter pubkey")
+            .to_bech32()
+            .expect("submitter npub");
+
+        let verified = validate_signed_assessment_dm(&recipient_npub, &json)
+            .expect("assessor-signed Rubric Result addressed to the submitter verifies");
+
+        assert_eq!(verified.author_pubkey, pubkey_hex(&assessor));
+        assert!(matches!(
+            verified.event,
+            hkask_won::WonEvent::RubricResult(decoded) if decoded == result
+        ));
+    }
+
+    #[test]
+    fn signed_assessment_dm_rejects_wrong_signer() {
+        let assessor = signer();
+        let attacker = signer();
+        let submitter = signer();
+        let result = rubric_result(&pubkey_hex(&assessor), &pubkey_hex(&submitter));
+        // The event names `assessor` but is signed by a different key.
+        let json = signed_rubric_event(&attacker, &result, &pubkey_hex(&submitter));
+
+        let err = validate_signed_assessment_dm(&pubkey_hex(&submitter), &json)
+            .expect_err("a Rubric Result signed by anyone other than its assessor is refused");
+
+        assert!(err.contains("signer is not its assessor"), "{err}");
+    }
+
+    #[test]
+    fn signed_assessment_dm_rejects_wrong_recipient() {
+        let assessor = signer();
+        let submitter = signer();
+        let other = signer();
+        let result = rubric_result(&pubkey_hex(&assessor), &pubkey_hex(&submitter));
+        let json = signed_rubric_event(&assessor, &result, &pubkey_hex(&submitter));
+
+        let err = validate_signed_assessment_dm(&pubkey_hex(&other), &json)
+            .expect_err("a Rubric Result addressed to a different recipient is refused");
+
+        assert!(
+            err.contains("DM recipient is not the Rubric Result's submitter"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn signed_assessment_dm_rejects_non_rubric_result_won_event() {
+        let signer = signer();
+        let json = signed_offer_event(&signer);
+
+        let err = validate_signed_assessment_dm(&pubkey_hex(&signer), &json)
+            .expect_err("a non-Rubric-Result WoN event is refused");
+
+        assert!(err.contains("not a Rubric Result"), "{err}");
+    }
+
+    #[gpui::test]
+    async fn send_signed_event_dm_rejects_wrong_recipient_before_approval(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let assessor = signer();
+        let submitter = signer();
+        let other = signer();
+        let result = rubric_result(&pubkey_hex(&assessor), &pubkey_hex(&submitter));
+        let json = signed_rubric_event(&assessor, &result, &pubkey_hex(&submitter));
+        let mut async_cx = cx.to_async();
+
+        let err = send_signed_event_dm(
+            pubkey_hex(&other),
+            json,
+            "summary".to_string(),
+            &mut async_cx,
+        )
+        .await
+        .expect_err("wrong recipient must fail before any approval prompt");
+
+        assert!(
+            err.contains("DM recipient is not the Rubric Result's submitter"),
+            "{err}"
+        );
+    }
+
+    #[gpui::test]
+    async fn deliver_assessment_dm_rejects_non_rubric_result_before_approval(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let signer = signer();
+        let json = signed_offer_event(&signer);
+        let mut async_cx = cx.to_async();
+
+        let err = crate::won::deliver_assessment_dm(
+            json,
+            pubkey_hex(&signer),
+            "summary".to_string(),
+            &mut async_cx,
+        )
+        .await
+        .expect_err("non-Rubric-Result WoN event must fail before any approval prompt");
+
+        assert!(err.contains("not a Rubric Result"), "{err}");
+    }
+
+    #[gpui::test]
+    async fn assessment_dm_approval_requires_an_open_window(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate().public_key();
+        let mut async_cx = cx.to_async();
+
+        let err = request_dm_approval(&mut async_cx, &recipient, "label", &[], "detail")
+            .await
+            .expect_err("no open window must refuse the send");
+
+        assert!(
+            err.contains("requires an open editor window for approval"),
+            "{err}"
+        );
+    }
+
+    #[gpui::test]
+    async fn assessment_dm_approval_denial_sends_nothing(cx: &mut gpui::TestAppContext) {
+        let fake = cx.update(zed_credentials_provider::set_fake_credentials_provider);
+        cx.add_empty_window();
+        let recipient = Keys::generate().public_key();
+        let async_cx = cx.to_async();
+
+        let task = async_cx.spawn(async move |mut cx| {
+            request_dm_approval(
+                &mut cx,
+                &recipient,
+                "Seed relays (test)",
+                &["wss://relay.example.com".to_string()],
+                "Verdict: Satisfied",
+            )
+            .await
+        });
+        cx.run_until_parked();
+
+        let (message, detail) = cx.pending_prompt().expect("approval prompt is shown");
+        assert!(message.contains("Send encrypted NIP-17 DM"), "{message}");
+        assert!(detail.contains("wss://relay.example.com"), "{detail}");
+        assert!(detail.contains("Verdict: Satisfied"), "{detail}");
+
+        cx.simulate_prompt_answer("Cancel");
+        let err = task.await.expect_err("Cancel must refuse the send");
+
+        assert_eq!(err, "Cancelled: encrypted DM was not signed or sent.");
+        assert!(
+            fake.take_reads().is_empty(),
+            "denial must not touch the keychain or sign anything"
+        );
     }
 }

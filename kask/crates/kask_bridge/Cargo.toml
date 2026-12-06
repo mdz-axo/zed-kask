@@ -79,6 +79,9 @@ bitcoin = "=0.32.102"
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
+# Test-only: build valid RubricAssessment fixtures for the signed WoN
+# assessment DM tests. Production code only consumes hkask-won.
+hkask-rubric.workspace = true
 # Test-only BOLT11 construction for the approval-binding regression tests.
 lightning-invoice = "=0.34.2"
 r2d2.workspace = true
