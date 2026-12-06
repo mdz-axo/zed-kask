@@ -40,12 +40,13 @@ use agent_client_protocol::v2::schema as acp_v2;
 use collections::HashMap;
 use futures::channel::oneshot;
 use gpui::SharedString;
-use hkask_types::ifc::{IfcCallContext, IngressMark, TaintSource, TurnTaint};
+use hkask_types::ifc::{IfcCallContext, IngressMark, TaintSource, ToolOrigin, TurnTaint};
 use language_model::{
     LanguageModelCompletionError, LanguageModelRequestMessage, LanguageModelToolUseId,
 };
 use project::AgentId;
 
+use crate::InjectedContextMessage;
 use crate::ifc_provenance_prototype::{self, ValueStore};
 use crate::thread::{CachedFilteredContext, CachedSystemPrompt};
 use crate::tool_retry_tracker::ToolRetryTracker;
@@ -112,6 +113,9 @@ pub(crate) struct KaskThreadState {
     // reset at turn start (taint the turn, not the history).
     ifc_enabled: bool,
     ifc_tool_marks: HashMap<LanguageModelToolUseId, IngressMark>,
+    // Implementation identity for each tool use, so a missing mark can fall
+    // back to the tool's trusted identity instead of blanket distrust.
+    ifc_tool_origins: HashMap<LanguageModelToolUseId, ToolOrigin>,
     ifc_turn_taint: TurnTaint,
     // S1 N1 experimental control/data-flow prototype. `ifc_provenance_prototype`
     // is the effective per-turn flag; `ifc_prototype_session` is false once
@@ -140,6 +144,7 @@ impl KaskThreadState {
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
             ifc_enabled: false,
             ifc_tool_marks: HashMap::default(),
+            ifc_tool_origins: HashMap::default(),
             ifc_turn_taint: TurnTaint::default(),
             ifc_provenance_prototype: false,
             ifc_prototype_session: false,
@@ -193,33 +198,53 @@ impl KaskThreadState {
         self.ifc_provenance_prototype
     }
 
-    pub(crate) fn ifc_sanitize_messages(&mut self, messages: &mut [LanguageModelRequestMessage]) {
-        if !self.ifc_provenance_prototype {
+    /// The single activation predicate for every IFC ingress/inspection
+    /// path. The N1 prototype is independent of `ifc_enabled`, so a
+    /// prototype-only session must still attach marks and track taint.
+    pub(crate) fn ifc_active(&self) -> bool {
+        self.ifc_enabled || self.ifc_provenance_prototype
+    }
+
+    pub(crate) fn ifc_sanitize_messages(
+        &mut self,
+        messages: &mut [LanguageModelRequestMessage],
+        thread_id: &str,
+        origins: &HashMap<LanguageModelToolUseId, ToolOrigin>,
+    ) {
+        if !self.ifc_active() {
             return;
         }
         ifc_provenance_prototype::sanitize_messages(
             messages,
             &self.ifc_tool_marks,
+            origins,
+            thread_id,
             &mut self.ifc_values,
         );
     }
 
     pub(crate) fn ifc_sanitize_memory_messages(
         &mut self,
-        messages: &mut [LanguageModelRequestMessage],
-    ) {
-        if !self.ifc_provenance_prototype {
-            return;
+        messages: &mut [InjectedContextMessage],
+    ) -> bool {
+        if !self.ifc_active() {
+            return false;
+        }
+        let mut tainted = false;
+        for injected in messages.iter() {
+            if let Some(mark) = injected.mark.as_ref()
+                && mark.label.is_untrusted()
+            {
+                self.ifc_turn_taint.add_source(mark.source.clone());
+                tainted = true;
+            }
         }
         ifc_provenance_prototype::sanitize_memory_messages(messages, &mut self.ifc_values);
+        tainted
     }
 
     pub(crate) fn ifc_value_store_snapshot(&self) -> ValueStore {
         self.ifc_values.clone()
-    }
-
-    pub(crate) fn ifc_enabled(&self) -> bool {
-        self.ifc_enabled
     }
 
     /// Attach a label to a stored tool result. Storing does not taint.
@@ -228,16 +253,38 @@ impl KaskThreadState {
         tool_use_id: LanguageModelToolUseId,
         mark: IngressMark,
     ) {
-        if !self.ifc_enabled && !self.ifc_provenance_prototype {
+        if !self.ifc_active() {
             return;
         }
         self.ifc_tool_marks.insert(tool_use_id, mark);
     }
 
+    /// Remember the tool's implementation identity so the sanitizer can
+    /// recover a missing mark from the dispatch-time identity instead of
+    /// guessing from the result text.
+    pub(crate) fn ifc_attach_tool_origin(
+        &mut self,
+        tool_use_id: LanguageModelToolUseId,
+        origin: ToolOrigin,
+    ) {
+        if !self.ifc_active() {
+            return;
+        }
+        self.ifc_tool_origins.insert(tool_use_id, origin);
+    }
+
+    pub(crate) fn ifc_tool_origins(&self) -> &HashMap<LanguageModelToolUseId, ToolOrigin> {
+        &self.ifc_tool_origins
+    }
+
+    pub(crate) fn ifc_has_tool_mark(&self, tool_use_id: &LanguageModelToolUseId) -> bool {
+        self.ifc_tool_marks.contains_key(tool_use_id)
+    }
+
     /// Mark a tool result as inspected into the model-visible conversation.
     /// Only an `untrusted_external` mark taints the turn.
     pub(crate) fn ifc_inspect_tool_result(&mut self, tool_use_id: &LanguageModelToolUseId) {
-        if !self.ifc_enabled && !self.ifc_provenance_prototype {
+        if !self.ifc_active() {
             return;
         }
         if let Some(mark) = self.ifc_tool_marks.get(tool_use_id)
@@ -250,7 +297,7 @@ impl KaskThreadState {
     /// Memory-recall passages are untrusted at injection; splicing them into
     /// the request is the inspection event.
     pub(crate) fn ifc_taint_memory_recall(&mut self, thread_id: String) {
-        if !self.ifc_enabled && !self.ifc_provenance_prototype {
+        if !self.ifc_active() {
             return;
         }
         self.ifc_turn_taint
@@ -1196,6 +1243,7 @@ fn bounded_excerpt(text: &str, index: usize) -> String {
 mod tests {
     use super::KaskThreadState;
     use anyhow::anyhow;
+    use collections::HashMap;
     use http_client::StatusCode;
     use language_model::ProviderErrorCategory;
     use language_model::{LanguageModelCompletionError, LanguageModelProviderName};
@@ -1598,9 +1646,9 @@ mod tests {
             cache: false,
             reasoning_details: None,
         }];
-        state.ifc_sanitize_messages(&mut messages);
+        state.ifc_sanitize_messages(&mut messages, "thread-1", &HashMap::default());
         let text = messages[0].string_contents();
-        assert!(text.contains("$ifc_value"));
+        assert!(text.contains("hidden from the planner"));
         assert!(!text.contains("attacker.invalid"));
     }
 
@@ -1648,7 +1696,7 @@ mod tests {
 
         let mut state = KaskThreadState::new();
         state.ifc_begin_turn(false);
-        assert!(!state.ifc_enabled());
+        assert!(!state.ifc_active());
 
         let id = LanguageModelToolUseId::from("tool-1");
         state.ifc_attach_tool_result(

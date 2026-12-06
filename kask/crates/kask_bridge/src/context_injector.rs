@@ -26,9 +26,10 @@
 //! skipping them avoids the embedding HTTP call + SQL queries that recall
 //! would otherwise fire. This is a zero-cost gate — no SQL, no HTTP, no cache.
 
-use agent::ContextInjector;
+use agent::{ContextInjector, InjectedContextMessage};
 use hkask_memory::ExternalPassageBatch;
 use hkask_types::MemorySnippet;
+use hkask_types::ifc::{IngressMark, TaintSource, TrustLabel};
 use language_model::{LanguageModelRequestMessage, Role};
 use language_model_core::MessageContent;
 use std::sync::Arc;
@@ -122,38 +123,6 @@ pub trait SectionContributor {
     /// Appends this section's content directly into `out`.
     /// Returns `Ok(true)` if content was written, `Ok(false)` if optional and absent.
     fn contribute(&self, out: &mut String) -> Result<bool, SectionError>;
-}
-
-/// Writes a recall section (`standing`, `prompt`, or `thread`) directly into `out`.
-pub struct RecallSection<'a> {
-    pub id: &'static str,
-    pub header: &'a str,
-    pub snippets: &'a [MemorySnippet],
-    pub required: bool,
-}
-
-impl SectionContributor for RecallSection<'_> {
-    fn section_id(&self) -> &'static str {
-        self.id
-    }
-
-    fn required(&self) -> bool {
-        self.required
-    }
-
-    fn contribute(&self, out: &mut String) -> Result<bool, SectionError> {
-        if self.snippets.is_empty() {
-            if self.required {
-                return Err(SectionError::MissingRequiredEvidence {
-                    section_id: self.id,
-                    reason: "no memory snippets available".to_string(),
-                });
-            }
-            return Ok(false);
-        }
-        write_recall_context_into(out, self.header, self.snippets);
-        Ok(true)
-    }
 }
 
 /// Writes optional federated external passages and/or an unavailability notice.
@@ -454,9 +423,8 @@ impl ContextInjector for BridgeContextInjector {
         thread_id: &str,
         user_prompt: &str,
         private_context: bool,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Vec<LanguageModelRequestMessage>> + Send + '_>,
-    > {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<InjectedContextMessage>> + Send + '_>>
+    {
         // Public non-curator threads get no memory injection (2026-09-28
         // ruling). Privacy-marked (locked) threads ALWAYS read from
         // `curator-private.db` regardless of whether the owning agent is
@@ -677,56 +645,123 @@ impl ContextInjector for BridgeContextInjector {
                 // Silence is hypocognition (Dunning `138299529:11`) —
                 // the model doesn't know it's missing something. An
                 // explicit absence message makes the gap visible.
-                return vec![LanguageModelRequestMessage {
-                    role: Role::System,
-                    content: vec![MessageContent::Text(
-                        "No relevant memory found for this query. \
-                         This may indicate a knowledge gap — consider \
-                         whether you are operating in an area where you \
-                         lack prior experience, and whether you should \
-                         seek external information rather than relying \
-                         on your own judgment."
-                            .to_string(),
-                    )],
-                    cache: false,
-                    reasoning_details: None,
+                return vec![InjectedContextMessage {
+                    message: LanguageModelRequestMessage {
+                        role: Role::System,
+                        content: vec![MessageContent::Text(
+                            "No relevant memory found for this query. \
+                             This may indicate a knowledge gap — consider \
+                             whether you are operating in an area where you \
+                             lack prior experience, and whether you should \
+                             seek external information rather than relying \
+                             on your own judgment."
+                                .to_string(),
+                        )],
+                        cache: false,
+                        reasoning_details: None,
+                    },
+                    mark: Some(IngressMark::new(
+                        TrustLabel::TrustedLocal,
+                        TaintSource::memory_recall(thread_id.clone()),
+                    )),
                 }];
             }
 
-            let context_text = {
-                let standing_section = RecallSection {
-                    id: "standing_private_memory",
-                    header: standing_header,
-                    snippets: &standing_filtered,
-                    required: false,
-                };
-                let prompt_section = RecallSection {
-                    id: "prompt_salient_memory",
-                    header: prompt_header,
-                    snippets: &prompt_filtered,
-                    required: false,
-                };
-                let thread_section = RecallSection {
-                    id: "thread_scoped_memory",
-                    header: thread_header,
-                    snippets: &thread_filtered,
-                    required: false,
-                };
-                let external_section = ExternalPassagesSection {
-                    text: &external_text.0,
-                    unavailable_notice: external_error.then_some(
-                        "Selected federated sources were unavailable for this turn; external evidence was not injected.",
-                    ),
-                };
-                let contributors: [&dyn SectionContributor; 4] = [
-                    &standing_section,
-                    &prompt_section,
-                    &thread_section,
-                    &external_section,
-                ];
-                assemble_context_sections(&contributors, None)
-                    .expect("optional recall sections cannot fail without a byte budget")
+            // Split recalled snippets by provenance. Curator knowledge-layer
+            // rows are operator-local; raw episodic turn storage
+            // (`curator:thread:`) is untrusted. External corpus passages are
+            // always untrusted. Each class becomes its own message so the
+            // N1 sanitizer can hide exactly the untrusted classes.
+            let is_knowledge =
+                |snippet: &MemorySnippet| !snippet.entity.starts_with("curator:thread:");
+            let (prompt_trusted, prompt_episodic): (Vec<_>, Vec<_>) = prompt_filtered
+                .iter()
+                .cloned()
+                .partition(|snippet| is_knowledge(snippet));
+            let (thread_trusted, thread_episodic): (Vec<_>, Vec<_>) = thread_filtered
+                .iter()
+                .cloned()
+                .partition(|snippet| is_knowledge(snippet));
+
+            let render = |snippets: &[MemorySnippet], header: &str| -> Option<String> {
+                if snippets.is_empty() {
+                    return None;
+                }
+                let mut text = String::new();
+                write_recall_context_into(&mut text, header, snippets);
+                Some(text)
             };
+            let join_sections = |sections: &[Option<String>]| -> String {
+                sections
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            };
+
+            let mut injected = Vec::new();
+            let trusted_text = join_sections(&[
+                render(&standing_filtered, standing_header),
+                render(&prompt_trusted, prompt_header),
+                render(&thread_trusted, thread_header),
+            ]);
+            if !trusted_text.is_empty() {
+                injected.push(InjectedContextMessage {
+                    message: LanguageModelRequestMessage {
+                        role: Role::System,
+                        content: vec![MessageContent::Text(trusted_text)],
+                        cache: false,
+                        reasoning_details: None,
+                    },
+                    mark: Some(IngressMark::new(
+                        TrustLabel::TrustedLocal,
+                        TaintSource::memory_recall(thread_id.clone()),
+                    )),
+                });
+            }
+
+            let episodic_text = join_sections(&[
+                render(&prompt_episodic, prompt_header),
+                render(&thread_episodic, thread_header),
+            ]);
+            if !episodic_text.is_empty() {
+                injected.push(InjectedContextMessage {
+                    message: LanguageModelRequestMessage {
+                        role: Role::System,
+                        content: vec![MessageContent::Text(episodic_text)],
+                        cache: false,
+                        reasoning_details: None,
+                    },
+                    mark: Some(IngressMark::new(
+                        TrustLabel::UntrustedExternal,
+                        TaintSource::memory_recall(thread_id.clone()),
+                    )),
+                });
+            }
+
+            let external_section = ExternalPassagesSection {
+                text: &external_text.0,
+                unavailable_notice: external_error.then_some(
+                    "Selected federated sources were unavailable for this turn; external evidence was not injected.",
+                ),
+            };
+            let external_message = assemble_context_sections(&[&external_section], None)
+                .expect("optional external section cannot fail without a byte budget");
+            if !external_message.is_empty() {
+                injected.push(InjectedContextMessage {
+                    message: LanguageModelRequestMessage {
+                        role: Role::System,
+                        content: vec![MessageContent::Text(external_message)],
+                        cache: false,
+                        reasoning_details: None,
+                    },
+                    mark: Some(IngressMark::new(
+                        TrustLabel::UntrustedExternal,
+                        TaintSource::fetched_document("federated_corpus"),
+                    )),
+                });
+            }
 
             // Record co-occurrence links between entities recalled in the
             // same context. This populates the `memory_links` table — the
@@ -744,12 +779,7 @@ impl ContextInjector for BridgeContextInjector {
                 .record_co_occurrence(entities, private_context)
                 .await;
 
-            vec![LanguageModelRequestMessage {
-                role: Role::System,
-                content: vec![MessageContent::Text(context_text)],
-                cache: false,
-                reasoning_details: None,
-            }]
+            injected
         })
     }
 }
@@ -796,10 +826,10 @@ mod tests {
 
     /// The injected messages' concatenated text — the leak/no-leak
     /// assertion surface.
-    fn collected_text(messages: &[LanguageModelRequestMessage]) -> String {
+    fn collected_text(messages: &[InjectedContextMessage]) -> String {
         messages
             .iter()
-            .flat_map(|m| m.content.iter())
+            .flat_map(|m| m.message.content.iter())
             .map(|c| match c {
                 MessageContent::Text(t) => t.as_str(),
                 _ => "",
@@ -830,7 +860,7 @@ mod tests {
                 manifest_path.clone(),
             );
         let messages = enabled.inject_context("empty-thread", prompt, false).await;
-        let content = match &messages[0].content[0] {
+        let content = match &messages[0].message.content[0] {
             MessageContent::Text(text) => text,
             _ => anyhow::bail!("expected text content"),
         };
@@ -852,7 +882,7 @@ mod tests {
                 manifest_path.clone(),
             );
         let messages = multiple.inject_context("empty-thread", prompt, false).await;
-        let content = match &messages[0].content[0] {
+        let content = match &messages[0].message.content[0] {
             MessageContent::Text(text) => text,
             _ => anyhow::bail!("expected text content"),
         };
@@ -862,7 +892,7 @@ mod tests {
         let disabled = BridgeContextInjector::new_curator(port, 3, 0.0, true)
             .with_federated_sources(false, vec!["fixture-reference".into()], manifest_path);
         let messages = disabled.inject_context("empty-thread", prompt, false).await;
-        let content = match &messages[0].content[0] {
+        let content = match &messages[0].message.content[0] {
             MessageContent::Text(text) => text,
             _ => anyhow::bail!("expected text content"),
         };
@@ -970,7 +1000,7 @@ mod tests {
             "inject_context should return one System message when recall finds results"
         );
 
-        let content = match &messages[0].content[0] {
+        let content = match &messages[0].message.content[0] {
             MessageContent::Text(t) => t.as_str(),
             _ => panic!("expected text content"),
         };
@@ -1070,7 +1100,7 @@ mod tests {
             "inject_context should return one absence-signaling message when no memories match"
         );
 
-        let content = match &messages[0].content[0] {
+        let content = match &messages[0].message.content[0] {
             MessageContent::Text(t) => t.as_str(),
             _ => panic!("expected text content"),
         };

@@ -2197,7 +2197,7 @@ async fn context_injection_keeps_store_statements_off_the_calling_thread() {
 
     let injected: String = messages
         .iter()
-        .flat_map(|message| message.content.iter())
+        .flat_map(|message| message.message.content.iter())
         .filter_map(|content| match content {
             language_model_core::MessageContent::Text(text) => Some(text.as_str()),
             _ => None,

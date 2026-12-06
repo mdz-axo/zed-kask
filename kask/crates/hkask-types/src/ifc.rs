@@ -119,12 +119,19 @@ impl IngressMark {
     }
 }
 
-/// Where a tool implementation comes from. MCP tools are untrusted at
-/// ingress regardless of their name; built-in tools are classified by name.
+/// Where a tool implementation comes from. Built-in tools are classified
+/// by name. MCP tools carry whether their server is a first-party kask
+/// server, decided at dispatch from the context-server registry; a
+/// first-party server is classified by the content class of the tool, not
+/// by the MCP transport.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolOrigin {
     Builtin,
-    Mcp { server: String, tool: String },
+    Mcp {
+        server: String,
+        tool: String,
+        first_party: bool,
+    },
 }
 
 /// Attach a trust label to a tool result at ingress.
@@ -133,18 +140,26 @@ pub enum ToolOrigin {
 /// content argument: labels are provenance, never a function of the text.
 pub fn ingress_for_tool(origin: &ToolOrigin, tool_name: &str, thread_id: &str) -> IngressMark {
     match origin {
-        ToolOrigin::Mcp { tool, .. } => {
-            let label = TrustLabel::UntrustedExternal;
-            let source = if is_transcript_tool(tool) {
-                TaintSource::transcript(tool_name)
-            } else if is_memory_recall_tool(tool) {
-                TaintSource::memory_recall(thread_id)
-            } else if is_fetched_document_tool(tool) {
-                TaintSource::fetched_document(tool_name)
+        ToolOrigin::Mcp {
+            tool, first_party, ..
+        } => {
+            if *first_party {
+                first_party_mcp_ingress(tool, tool_name, thread_id)
             } else {
-                TaintSource::tool_result(tool_name)
-            };
-            IngressMark::new(label, source)
+                // Third-party MCP is untrusted at ingress regardless of its
+                // name; only the source class is refined.
+                let label = TrustLabel::UntrustedExternal;
+                let source = if is_transcript_tool(tool) {
+                    TaintSource::transcript(tool_name)
+                } else if is_memory_recall_tool(tool) {
+                    TaintSource::memory_recall(thread_id)
+                } else if is_fetched_document_tool(tool) {
+                    TaintSource::fetched_document(tool_name)
+                } else {
+                    TaintSource::tool_result(tool_name)
+                };
+                IngressMark::new(label, source)
+            }
         }
         ToolOrigin::Builtin => match tool_name {
             "fetch" | "search_web" | "web_search" => IngressMark::new(
@@ -165,6 +180,33 @@ pub fn ingress_for_tool(origin: &ToolOrigin, tool_name: &str, thread_id: &str) -
     }
 }
 
+/// First-party kask MCP servers carry the skill/feedback substrate, so
+/// their tools are trusted local state unless the tool's content class is
+/// an external-text surface. This is the one home for that classification.
+fn first_party_mcp_ingress(tool: &str, tool_name: &str, thread_id: &str) -> IngressMark {
+    if is_transcript_tool(tool) {
+        IngressMark::new(
+            TrustLabel::UntrustedExternal,
+            TaintSource::transcript(tool_name),
+        )
+    } else if is_external_memory_tool(tool) {
+        IngressMark::new(
+            TrustLabel::UntrustedExternal,
+            TaintSource::memory_recall(thread_id),
+        )
+    } else if is_fetched_document_tool(tool) || is_nostr_read_tool(tool) {
+        IngressMark::new(
+            TrustLabel::UntrustedExternal,
+            TaintSource::fetched_document(tool_name),
+        )
+    } else {
+        IngressMark::new(
+            TrustLabel::TrustedLocal,
+            TaintSource::tool_result(tool_name),
+        )
+    }
+}
+
 fn is_transcript_tool(tool: &str) -> bool {
     tool.contains("transcribe") || tool.starts_with("educt_")
 }
@@ -181,17 +223,40 @@ fn is_memory_recall_tool(tool: &str) -> bool {
 }
 
 fn is_fetched_document_tool(tool: &str) -> bool {
+    tool.starts_with("web_")
+        || matches!(
+            tool,
+            "fetch"
+                | "search_web"
+                | "youtube_search"
+                | "video_fetch"
+                | "media_fetch_image"
+                | "corpus_query"
+        )
+}
+
+/// First-party tools whose result is external text rather than
+/// operator-local state. `curator_federated_search` mixes curator memory
+/// with sealed external corpus passages; `curator_memory_extract` returns
+/// raw episodic turns. Both are untrusted as a whole.
+fn is_external_memory_tool(tool: &str) -> bool {
+    matches!(tool, "curator_federated_search" | "curator_memory_extract")
+}
+
+/// Nostr read tools return events, profiles, and relay state authored
+/// outside the operator's trust domain.
+fn is_nostr_read_tool(tool: &str) -> bool {
     matches!(
         tool,
-        "fetch"
-            | "search_web"
-            | "web_search"
-            | "web_extract"
-            | "web_find_similar"
-            | "youtube_search"
-            | "video_fetch"
-            | "media_fetch_image"
-            | "corpus_query"
+        "nostr_fetch_events"
+            | "nostr_notifications"
+            | "nostr_thread"
+            | "nostr_profile"
+            | "nostr_author_relays"
+            | "nostr_relay_query"
+            | "nostr_relay_sync"
+            | "nostr_blossom_archive"
+            | "nostr_prepare_zap"
     )
 }
 
@@ -654,6 +719,72 @@ pub fn clear_observe_records() {
     }
 }
 
+/// Why the N1 prototype hid a tool result from the planner. Recorded so a
+/// total-blindness regression (every result hidden) is visible in the
+/// observe stream instead of silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfcSanitizeReason {
+    /// No ingress mark was attached at dispatch; the fallback identity
+    /// decided the label.
+    MissingMark,
+    /// The attached mark was `untrusted_external`.
+    UntrustedLabel,
+}
+
+impl IfcSanitizeReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingMark => "missing_mark",
+            Self::UntrustedLabel => "untrusted_label",
+        }
+    }
+}
+
+/// One planner-visibility decision made by the N1 sanitizer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IfcSanitizeRecord {
+    pub tool: String,
+    pub reason: IfcSanitizeReason,
+}
+
+const SANITIZE_LOG_CAP: usize = 256;
+static SANITIZE_LOG: LazyLock<RwLock<Vec<IfcSanitizeRecord>>> =
+    LazyLock::new(|| RwLock::new(Vec::new()));
+
+/// Record a hidden tool result on the shared observe target and in a
+/// bounded in-process ring. Read visibility is not the security boundary;
+/// this exists so over-broad hiding is observable.
+pub fn record_sanitize_hidden(tool: &str, reason: IfcSanitizeReason) {
+    tracing::warn!(
+        target: "hkask.ifc.observe",
+        tool,
+        reason = reason.as_str(),
+        "S1 N1: tool result hidden from planner"
+    );
+    if let Ok(mut log) = SANITIZE_LOG.write() {
+        if log.len() >= SANITIZE_LOG_CAP {
+            log.remove(0);
+        }
+        log.push(IfcSanitizeRecord {
+            tool: tool.to_string(),
+            reason,
+        });
+    }
+}
+
+pub fn recent_sanitize_hidden() -> Vec<IfcSanitizeRecord> {
+    SANITIZE_LOG
+        .read()
+        .map(|log| log.clone())
+        .unwrap_or_default()
+}
+
+pub fn clear_sanitize_hidden() {
+    if let Ok(mut log) = SANITIZE_LOG.write() {
+        log.clear();
+    }
+}
+
 /// Process-wide mirror of `kask.security.ifc_enabled` for crates that
 /// cannot read `KaskSettings` (the MCP runtime and the inference IPC
 /// server). The agent refreshes it at turn start; the IPC server reads it
@@ -758,6 +889,7 @@ mod tests {
             &ToolOrigin::Mcp {
                 server: "media".into(),
                 tool: "transcribe_bundle".into(),
+                first_party: false,
             },
             "transcribe_bundle",
             "thread-1",
@@ -769,6 +901,7 @@ mod tests {
             &ToolOrigin::Mcp {
                 server: "curator".into(),
                 tool: "curator_memory_recall".into(),
+                first_party: false,
             },
             "curator_memory_recall",
             "thread-1",
@@ -782,11 +915,99 @@ mod tests {
             &ToolOrigin::Mcp {
                 server: "fs".into(),
                 tool: "read_file".into(),
+                first_party: false,
             },
             "read_file",
             "thread-1",
         );
         assert_eq!(spoofed.label, TrustLabel::UntrustedExternal);
+    }
+
+    #[test]
+    fn first_party_mcp_is_classified_by_content_provenance() {
+        let trusted = |tool: &str| {
+            ingress_for_tool(
+                &ToolOrigin::Mcp {
+                    server: "kata-kanban".into(),
+                    tool: tool.into(),
+                    first_party: true,
+                },
+                tool,
+                "thread-1",
+            )
+        };
+        for tool in [
+            "kanban_task_list",
+            "curator_semantic_search",
+            "memory_insert",
+            "curator_report_skill_use_issue",
+            "record_skill_feedback",
+            "reg_query",
+            "skill",
+        ] {
+            let mark = trusted(tool);
+            assert_eq!(
+                mark.label,
+                TrustLabel::TrustedLocal,
+                "{tool} is operator-local first-party state"
+            );
+            assert_eq!(mark.source, TaintSource::tool_result(tool));
+        }
+
+        let external = |tool: &str| {
+            ingress_for_tool(
+                &ToolOrigin::Mcp {
+                    server: "research".into(),
+                    tool: tool.into(),
+                    first_party: true,
+                },
+                tool,
+                "thread-1",
+            )
+        };
+        for tool in [
+            "web_search",
+            "web_extract",
+            "corpus_query",
+            "nostr_fetch_events",
+            "media_fetch_image",
+            "curator_federated_search",
+        ] {
+            assert_eq!(
+                external(tool).label,
+                TrustLabel::UntrustedExternal,
+                "{tool} carries external content"
+            );
+        }
+        assert_eq!(
+            external("transcribe_bundle").source,
+            TaintSource::transcript("transcribe_bundle")
+        );
+        assert_eq!(
+            external("curator_federated_search").source,
+            TaintSource::memory_recall("thread-1")
+        );
+    }
+
+    #[test]
+    fn sanitize_hidden_records_tool_and_reason() {
+        clear_sanitize_hidden();
+        record_sanitize_hidden("fetch", IfcSanitizeReason::UntrustedLabel);
+        record_sanitize_hidden("read_file", IfcSanitizeReason::MissingMark);
+        let records = recent_sanitize_hidden();
+        assert!(records.contains(&IfcSanitizeRecord {
+            tool: "fetch".into(),
+            reason: IfcSanitizeReason::UntrustedLabel,
+        }));
+        assert!(records.contains(&IfcSanitizeRecord {
+            tool: "read_file".into(),
+            reason: IfcSanitizeReason::MissingMark,
+        }));
+        assert_eq!(IfcSanitizeReason::MissingMark.as_str(), "missing_mark");
+        assert_eq!(
+            IfcSanitizeReason::UntrustedLabel.as_str(),
+            "untrusted_label"
+        );
     }
 
     #[test]

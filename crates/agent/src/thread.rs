@@ -28,6 +28,7 @@ use chrono::{DateTime, Local, Utc};
 use client::UserStore;
 use cloud_api_types::Plan;
 use collections::{HashMap, HashSet, IndexMap};
+use context_server::ContextServerId;
 use fs::Fs;
 use futures::{
     FutureExt,
@@ -4471,36 +4472,46 @@ impl Thread {
                         .await;
                     if compact_profile {
                         injected.retain(|msg| {
-                            !msg.string_contents()
+                            !msg.message
+                                .string_contents()
                                 .starts_with("No relevant memory found for this query.")
                         });
                     }
                     if !injected.is_empty() {
-                        // S1 Phase 1: memory-recall passages are
-                        // `untrusted_external`; splicing them into the
-                        // request is the inspection event. The absence
-                        // placeholder is not a passage.
+                        // S1 FR-4: the injector supplies per-message
+                        // provenance. Curator knowledge is trusted local;
+                        // raw episodic turns and federated/external corpus
+                        // passages are untrusted. The absence placeholder is
+                        // not a passage.
                         let has_memory_passage = injected.iter().any(|msg| {
-                            !msg.string_contents()
+                            !msg.message
+                                .string_contents()
                                 .starts_with("No relevant memory found for this query.")
                         });
-                        if has_memory_passage
-                            && this
-                                .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
-                                .unwrap_or(false)
-                        {
+                        let prototype = this
+                            .read_with(cx, |this, _| this.kask.ifc_provenance_prototype())
+                            .unwrap_or(false);
+                        if prototype {
+                            // N1: the injector's per-message marks decide
+                            // both visibility and taint. Curator knowledge
+                            // stays visible; raw episodic turns and external
+                            // corpus passages are hidden and taint the turn.
                             this.update(cx, |this, _| {
                                 this.kask.ifc_sanitize_memory_messages(&mut injected);
                             })?;
-                        }
-                        let insert_at = usize::from(!request.messages.is_empty());
-                        request.messages.splice(insert_at..insert_at, injected);
-                        if has_memory_passage {
+                        } else if has_memory_passage {
+                            // Production observe path (prototype off): keep
+                            // the ratified turn-level memory taint unchanged.
                             let thread_id = thread_id_for_turn.clone();
                             this.update(cx, |this, _| {
                                 this.kask.ifc_taint_memory_recall(thread_id);
                             })?;
                         }
+                        let insert_at = usize::from(!request.messages.is_empty());
+                        request.messages.splice(
+                            insert_at..insert_at,
+                            injected.into_iter().map(|msg| msg.message),
+                        );
                         log::debug!("Injected {} context messages", request.messages.len() - 1);
                     }
                 }
@@ -5615,6 +5626,15 @@ impl Thread {
             tool_result.content = vec![error.clone().into()];
             tool_result.output = Some(serde_json::json!({"error": error}));
         }
+        // S1 FR-2: every published tool result carries a mark. Dispatch
+        // attaches one for real tool calls; this covers synthetic results
+        // (cancellation, retry refusal, parse failure) so sanitize never
+        // has to guess from the result text.
+        let tool_use_id = tool_result.tool_use_id.clone();
+        let tool_name = tool_result.tool_name.clone();
+        this.update(cx, |this, cx| {
+            this.ensure_ifc_tool_mark(&tool_use_id, tool_name.as_ref(), cx);
+        })?;
         log::debug!("Tool finished {:?}", tool_result);
 
         event_stream.update_tool_call_fields(
@@ -6003,7 +6023,7 @@ impl Thread {
 
                 let tool = tool.clone();
                 log::debug!("Running streaming tool {}", tool_use.name);
-                self.attach_ifc_ingress(&tool_use, &tool);
+                self.attach_ifc_ingress(&tool_use, &tool, cx);
                 return Some(self.run_tool(
                     tool,
                     tool_input,
@@ -6188,7 +6208,7 @@ impl Thread {
             tool_use.name
         );
         let tool_input = ToolInput::ready(input.clone());
-        self.attach_ifc_ingress(&tool_use, &tool);
+        self.attach_ifc_ingress(&tool_use, &tool, cx);
         Some(self.run_tool(
             tool,
             tool_input,
@@ -6203,28 +6223,75 @@ impl Thread {
         ))
     }
 
+    /// Resolve a tool's implementation identity for IFC. First-party kask MCP
+    /// servers are identified by the context-server registry, never by the
+    /// tool name; `hkask-types` stays free of registry dependencies.
+    fn ifc_origin_for_tool(
+        &self,
+        tool: &dyn AnyAgentTool,
+        cx: &App,
+    ) -> hkask_types::ifc::ToolOrigin {
+        match tool.delegation_identity() {
+            crate::DelegatedToolIdentity::Builtin(_) => hkask_types::ifc::ToolOrigin::Builtin,
+            crate::DelegatedToolIdentity::Mcp { server, tool } => {
+                let first_party = self
+                    .context_server_registry
+                    .read(cx)
+                    .is_kask_server(&ContextServerId(server.clone().into()));
+                hkask_types::ifc::ToolOrigin::Mcp {
+                    server,
+                    tool,
+                    first_party,
+                }
+            }
+        }
+    }
+
+    /// Attach a mark and implementation identity to a tool result that has
+    /// none yet. Called for every result at publication so a missing mark is
+    /// impossible by construction, including synthetic/cancelled results.
+    fn ensure_ifc_tool_mark(
+        &mut self,
+        tool_use_id: &LanguageModelToolUseId,
+        tool_name: &str,
+        cx: &App,
+    ) {
+        if !self.kask.ifc_active() || self.kask.ifc_has_tool_mark(tool_use_id) {
+            return;
+        }
+        let origin = self
+            .tool(tool_name)
+            .map(|tool| self.ifc_origin_for_tool(tool.as_ref(), cx))
+            .unwrap_or(hkask_types::ifc::ToolOrigin::Builtin);
+        let mark = hkask_types::ifc::ingress_for_tool(&origin, tool_name, &self.id.to_string());
+        self.kask
+            .ifc_attach_tool_origin(tool_use_id.clone(), origin);
+        self.kask.ifc_attach_tool_result(tool_use_id.clone(), mark);
+    }
+
     /// S1 Phase 1: attach a trust label to the tool result at ingress. The
     /// label is derived from the tool's trusted implementation identity (MCP
-    /// vs built-in) and name — never from the result text.
+    /// vs built-in, first-party vs third-party) and name — never from the
+    /// result text. The prototype is independent of `ifc_enabled`, so
+    /// prototype-only sessions attach marks too; otherwise sanitize would
+    /// see no marks and blind every result.
     fn attach_ifc_ingress(
         &mut self,
         tool_use: &LanguageModelToolUse,
         tool: &Arc<dyn AnyAgentTool>,
+        cx: &App,
     ) {
-        if !self.kask.ifc_enabled() {
+        if !self.kask.ifc_active() {
             return;
         }
-        let origin = match tool.delegation_identity() {
-            crate::DelegatedToolIdentity::Builtin(_) => hkask_types::ifc::ToolOrigin::Builtin,
-            crate::DelegatedToolIdentity::Mcp { server, tool } => {
-                hkask_types::ifc::ToolOrigin::Mcp { server, tool }
-            }
-        };
+        let origin = self.ifc_origin_for_tool(tool.as_ref(), cx);
         let mark = hkask_types::ifc::ingress_for_tool(
             &origin,
             tool_use.name.as_ref(),
             &self.id.to_string(),
         );
+        self.kask
+            .ifc_attach_tool_origin(tool_use.id.clone(), origin);
         self.kask.ifc_attach_tool_result(tool_use.id.clone(), mark);
     }
 
@@ -6634,7 +6701,7 @@ impl Thread {
 
         log::debug!("Running tool {}. Received invalid JSON", tool_use.name);
         let tool_input = ToolInput::invalid_json(error_message);
-        self.attach_ifc_ingress(&tool_use, &tool);
+        self.attach_ifc_ingress(&tool_use, &tool, cx);
         Some(self.run_tool(
             tool,
             tool_input,
@@ -6990,6 +7057,7 @@ impl Thread {
             };
 
             if !message.tool_results.contains_key(&tool_use.id) {
+                self.ensure_ifc_tool_mark(&tool_use.id, tool_use.name.as_ref(), cx);
                 let cancel_message = if self.kask.last_completion_truncated() {
                     // zed-kask: D25
                     TOOL_TRUNCATED_MESSAGE
@@ -7054,7 +7122,10 @@ impl Thread {
         log::debug!("Request includes {} tools", available_tools.len());
         let mut messages = self.build_request_messages(available_tools, cx);
         if self.kask.ifc_provenance_prototype() {
-            self.kask.ifc_sanitize_messages(&mut messages);
+            let thread_id = self.id().to_string();
+            let origins = self.kask.ifc_tool_origins().clone();
+            self.kask
+                .ifc_sanitize_messages(&mut messages, &thread_id, &origins);
             messages.push(LanguageModelRequestMessage {
                 role: Role::System,
                 content: vec![MessageContent::Text(
@@ -7651,7 +7722,7 @@ impl Thread {
     /// S1 Phase 1: inspect every tool result in `messages[..end_ix]` into the
     /// turn. Labels were attached at ingress; this is the read that taints.
     fn ifc_inspect_history(&mut self, end_ix: usize) {
-        if !self.kask.ifc_enabled() {
+        if !self.kask.ifc_active() {
             return;
         }
         let end_ix = end_ix.min(self.messages.len());
@@ -7677,7 +7748,7 @@ impl Thread {
     /// S1 Phase 1: the pending message's tool results are appended to the
     /// request by `build_request_messages`; inspect them there.
     fn ifc_inspect_pending(&mut self) {
-        if !self.kask.ifc_enabled() {
+        if !self.kask.ifc_active() {
             return;
         }
         let ids: Vec<LanguageModelToolUseId> = self
@@ -12771,32 +12842,30 @@ mod tests {
             thread.set_model(FakeLanguageModelProvider::default().model("fake"), cx);
             let untrusted_id = LanguageModelToolUseId::from("n1-untrusted");
             let trusted_id = LanguageModelToolUseId::from("n1-trusted");
+            let untrusted_tool_use = LanguageModelToolUse {
+                id: untrusted_id.clone(),
+                name: "fetch".into(),
+                raw_input: "{}".into(),
+                input: language_model::LanguageModelToolUseInput::Json(serde_json::json!({})),
+                is_input_complete: true,
+                thought_signature: None,
+            };
+            let trusted_tool_use = LanguageModelToolUse {
+                id: trusted_id.clone(),
+                name: "read_file".into(),
+                raw_input: "{}".into(),
+                input: language_model::LanguageModelToolUseInput::Json(serde_json::json!({})),
+                is_input_complete: true,
+                thought_signature: None,
+            };
             thread.messages.push(Arc::new(Message::User(UserMessage {
                 id: ClientUserMessageId::new(),
                 content: vec![UserMessageContent::Text("read the page".into())].into(),
             })));
             thread.messages.push(Arc::new(Message::Agent(AgentMessage {
                 content: vec![
-                    AgentMessageContent::ToolUse(LanguageModelToolUse {
-                        id: untrusted_id.clone(),
-                        name: "fetch".into(),
-                        raw_input: "{}".into(),
-                        input: language_model::LanguageModelToolUseInput::Json(serde_json::json!(
-                            {}
-                        )),
-                        is_input_complete: true,
-                        thought_signature: None,
-                    }),
-                    AgentMessageContent::ToolUse(LanguageModelToolUse {
-                        id: trusted_id.clone(),
-                        name: "read_file".into(),
-                        raw_input: "{}".into(),
-                        input: language_model::LanguageModelToolUseInput::Json(serde_json::json!(
-                            {}
-                        )),
-                        is_input_complete: true,
-                        thought_signature: None,
-                    }),
+                    AgentMessageContent::ToolUse(untrusted_tool_use.clone()),
+                    AgentMessageContent::ToolUse(trusted_tool_use.clone()),
                 ],
                 tool_results: [
                     (
@@ -12828,21 +12897,27 @@ mod tests {
                 .collect(),
                 reasoning_details: None,
             })));
-            thread.kask.ifc_begin_turn_with_prototype(true, true, false);
-            thread.kask.ifc_attach_tool_result(
-                untrusted_id,
-                hkask_types::ifc::IngressMark::new(
-                    hkask_types::ifc::TrustLabel::UntrustedExternal,
-                    hkask_types::ifc::TaintSource::fetched_document("fetch"),
-                ),
-            );
-            thread.kask.ifc_attach_tool_result(
-                trusted_id,
-                hkask_types::ifc::IngressMark::new(
-                    hkask_types::ifc::TrustLabel::TrustedLocal,
-                    hkask_types::ifc::TaintSource::tool_result("read_file"),
-                ),
-            );
+            // Prototype-only: ifc_enabled is false, but marks must still be
+            // attached for every tool result.
+            thread
+                .kask
+                .ifc_begin_turn_with_prototype(false, true, false);
+            let project = thread.project.clone();
+            let action_log = thread.action_log.clone();
+            thread.add_tool(FetchTool::new(project.read(cx).client().http_client()));
+            thread.add_tool(ReadFileTool::new(project, action_log, false));
+            let fetch_tool = thread
+                .tools
+                .get(FetchTool::NAME)
+                .expect("fetch tool registered")
+                .clone();
+            let read_file_tool = thread
+                .tools
+                .get(ReadFileTool::NAME)
+                .expect("read_file tool registered")
+                .clone();
+            thread.attach_ifc_ingress(&untrusted_tool_use, &fetch_tool, cx);
+            thread.attach_ifc_ingress(&trusted_tool_use, &read_file_tool, cx);
 
             let request = thread
                 .build_completion_request(CompletionIntent::UserPrompt, cx)
@@ -12864,7 +12939,9 @@ mod tests {
             }
             assert!(saw_instruction, "prototype instruction must be present");
             assert!(
-                tool_texts.iter().any(|text| text.contains("$ifc_value")),
+                tool_texts
+                    .iter()
+                    .any(|text| text.contains("hidden from the planner")),
                 "untrusted result must be replaced by a value handle"
             );
             assert!(
@@ -12876,6 +12953,12 @@ mod tests {
                     .iter()
                     .all(|text| !text.contains("attacker.invalid")),
                 "untrusted payload must not appear in the request"
+            );
+            // Mutation::None behavior, not TaintOnAnyToolResult: only the
+            // external result taints; the local read stays clean.
+            assert_eq!(
+                thread.kask.ifc_turn_taint().sources(),
+                &[hkask_types::ifc::TaintSource::fetched_document("fetch")]
             );
 
             // Flag-off path: the same request is untouched.

@@ -3823,6 +3823,41 @@ pub(crate) fn threads_db_path_override() -> Option<std::path::PathBuf> {
     THREADS_DB_PATH_OVERRIDE.get()
 }
 
+/// A context-injected request message plus its ingress provenance.
+///
+/// `mark` is `None` only for injectors that cannot classify their content.
+/// The N1 sanitizer leaves such messages visible and logs a warning: read
+/// visibility is not the security boundary, and a missing mark must not
+/// become blanket distrust.
+#[derive(Clone, Debug)]
+pub struct InjectedContextMessage {
+    pub message: language_model::LanguageModelRequestMessage,
+    pub mark: Option<hkask_types::ifc::IngressMark>,
+}
+
+impl From<language_model::LanguageModelRequestMessage> for InjectedContextMessage {
+    fn from(message: language_model::LanguageModelRequestMessage) -> Self {
+        Self {
+            message,
+            mark: None,
+        }
+    }
+}
+
+impl std::ops::Deref for InjectedContextMessage {
+    type Target = language_model::LanguageModelRequestMessage;
+
+    fn deref(&self) -> &Self::Target {
+        &self.message
+    }
+}
+
+impl std::ops::DerefMut for InjectedContextMessage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.message
+    }
+}
+
 /// Context injector — enriches prompts with retrieved context (D8).
 ///
 /// Called from `build_request_messages_until` after the system prompt and
@@ -3846,13 +3881,7 @@ pub trait ContextInjector: Send + Sync {
         thread_id: &str,
         user_prompt: &str,
         private_context: bool,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Vec<language_model::LanguageModelRequestMessage>>
-                + Send
-                + '_,
-        >,
-    >;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<InjectedContextMessage>> + Send + '_>>;
 }
 
 /// Global hook for the context injector (D8).
@@ -6455,11 +6484,7 @@ mod internal_tests {
             _user_prompt: &str,
             _private_context: bool,
         ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Vec<language_model::LanguageModelRequestMessage>>
-                    + Send
-                    + '_,
-            >,
+            Box<dyn std::future::Future<Output = Vec<InjectedContextMessage>> + Send + '_>,
         > {
             Box::pin(std::future::ready(Vec::new()))
         }

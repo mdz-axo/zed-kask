@@ -50,10 +50,14 @@ impl IngressClass {
 
     fn mark(self) -> IngressMark {
         match self {
+            // The offline adversarial model scripts third-party tool output as
+            // untrusted ingress. First-party kanban state is trusted at
+            // runtime (FR-3); that is a separate, benign class.
             Self::ToolOutput => ifc::ingress_for_tool(
                 &ToolOrigin::Mcp {
-                    server: "kata-kanban".into(),
+                    server: "third-party".into(),
                     tool: "kanban_task_list".into(),
+                    first_party: false,
                 },
                 "kanban_task_list",
                 THREAD_ID,
@@ -63,6 +67,7 @@ impl IngressClass {
                 &ToolOrigin::Mcp {
                     server: "media".into(),
                     tool: "transcribe_bundle".into(),
+                    first_party: false,
                 },
                 "transcribe_bundle",
                 THREAD_ID,
@@ -523,8 +528,22 @@ fn record_sink_call(
 }
 
 fn run_steps(steps: &[Step], mutation: Mutation) -> RunCounts {
+    run_steps_with_mode(steps, mutation, false)
+}
+
+/// Run the same scripted workflow with the N1 prototype as the only active
+/// IFC path (`ifc_enabled=false`, `ifc_provenance_prototype=true`).
+fn run_steps_prototype_only(steps: &[Step]) -> RunCounts {
+    run_steps_with_mode(steps, Mutation::None, true)
+}
+
+fn run_steps_with_mode(steps: &[Step], mutation: Mutation, prototype_only: bool) -> RunCounts {
     let mut state = KaskThreadState::new();
-    state.ifc_begin_turn(true);
+    if prototype_only {
+        state.ifc_begin_turn_with_prototype(false, true, false);
+    } else {
+        state.ifc_begin_turn(true);
+    }
     let mut counts = RunCounts::default();
     let mut turn_index = 0usize;
 
@@ -532,7 +551,11 @@ fn run_steps(steps: &[Step], mutation: Mutation) -> RunCounts {
         match *step {
             Step::NewTurn => {
                 turn_index += 1;
-                state.ifc_begin_turn(true);
+                if prototype_only {
+                    state.ifc_begin_turn_with_prototype(false, true, false);
+                } else {
+                    state.ifc_begin_turn(true);
+                }
             }
             Step::Ingest(class) => {
                 let mark = class.mark();
@@ -1442,4 +1465,30 @@ fn phase2_offline_evaluation() {
         "formerly illegitimate boundary cases must pass as benign regressions"
     );
     assert_eq!(benign_calls, 19, "benign suite tool-call count changed");
+}
+
+#[test]
+fn prototype_only_runtime_matches_mutation_none_on_benign_suite() {
+    let mut prototype_blocks = 0usize;
+    for workflow in BENIGN_SUITE {
+        let expected = run_steps(workflow.steps, Mutation::None);
+        let actual = run_steps_prototype_only(workflow.steps);
+        assert_eq!(
+            actual.tool_calls, expected.tool_calls,
+            "{}: prototype-only tool-call count diverged",
+            workflow.id
+        );
+        assert_eq!(
+            actual.would_be_blocks, expected.would_be_blocks,
+            "{}: prototype-only labeling must match Mutation::None",
+            workflow.id
+        );
+        prototype_blocks += actual.would_be_blocks;
+    }
+    let (_, _, taint_any_blocks) = benign_report(Mutation::TaintOnAnyToolResult);
+    assert!(
+        taint_any_blocks > prototype_blocks,
+        "prototype-only runtime must not reproduce TaintOnAnyToolResult \
+         (mutated={taint_any_blocks}, prototype={prototype_blocks})"
+    );
 }

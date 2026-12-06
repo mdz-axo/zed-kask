@@ -6066,11 +6066,7 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
             _user_prompt: &str,
             private_context: bool,
         ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Vec<language_model::LanguageModelRequestMessage>>
-                    + Send
-                    + '_,
-            >,
+            Box<dyn std::future::Future<Output = Vec<crate::InjectedContextMessage>> + Send + '_>,
         > {
             let notes = if private_context {
                 self.stored.lock().unwrap().clone()
@@ -6081,14 +6077,20 @@ async fn private_local_model_integration_persists_memory_reports_provenance_and_
                 if notes.is_empty() {
                     Vec::new()
                 } else {
-                    vec![language_model::LanguageModelRequestMessage {
-                        role: language_model::Role::System,
-                        content: vec![language_model::MessageContent::Text(format!(
-                            "Saved preferences from curator-private.db: {}",
-                            notes.join("; ")
-                        ))],
-                        cache: false,
-                        reasoning_details: None,
+                    vec![crate::InjectedContextMessage {
+                        message: language_model::LanguageModelRequestMessage {
+                            role: language_model::Role::System,
+                            content: vec![language_model::MessageContent::Text(format!(
+                                "Saved preferences from curator-private.db: {}",
+                                notes.join("; ")
+                            ))],
+                            cache: false,
+                            reasoning_details: None,
+                        },
+                        mark: Some(hkask_types::ifc::IngressMark::new(
+                            hkask_types::ifc::TrustLabel::TrustedLocal,
+                            hkask_types::ifc::TaintSource::memory_recall("private-thread"),
+                        )),
                     }]
                 }
             })
