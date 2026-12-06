@@ -1,20 +1,26 @@
 #!/bin/bash
 # zed-kask Installation Script for Linux
 #
-# Builds zed-kask and the kask MCP servers from source and installs them to
-# $HOME/.local/bin (or a custom dir). Source install and --build-only also
-# provision the pinned Lean/Lake toolchain via verified Elan; raw cargo build
-# remains offline. System dependencies come from ./script/linux; Rust toolchain
-# pinning is delegated to rust-toolchain.toml.
+# Installs zed-kask and the kask MCP servers to $HOME/.local/bin (or a custom
+# dir). Default mode builds from source; --binary installs a published
+# release archive. Every mode provisions the pinned Lean/Lake toolchain via
+# verified Elan. Source builds take system dependencies from ./script/linux
+# and the Rust pin from rust-toolchain.toml; raw cargo build stays offline.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/main/kask/scripts/build/install.sh | bash
+#   # Binary install (downloads the published release archive):
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+#   # Source install (clones the tag and builds locally):
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash
 #   bash kask/scripts/build/install.sh --fast --skip-deps
 #
 # Environment variables:
-#   HKASK_VERSION       Tag to clone (default: derived from the workspace
+#   HKASK_VERSION       Tag to clone/install (default: derived from the workspace
 #                       Cargo.toml version, or 0.42.0 if unreadable; falls back
 #                       to main only if HKASK_ALLOW_FALLBACK=true)
+#   HKASK_BINARY_MODE   Set to "true" by --binary
+#   HKASK_RELEASE_URL_BASE  Directory containing release archives (default:
+#                       https://github.com/mdz-axo/zed-kask/releases/download/v${HKASK_VERSION})
 #   HKASK_BUILD_TYPE    release or release-fast (default: release)
 #   HKASK_STRIP_FAST    --fast only: strip the publication at install
 #                      (default: false — ships the debugger-workflow
@@ -34,6 +40,12 @@ set -euo pipefail
 # Shared helpers (log functions, MCP_SERVERS, add_to_path, print_banner)
 # ============================================================================
 _HKASK_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+if [ ! -f "$_HKASK_INSTALL_DIR/install-common.sh" ]; then
+    echo "Error: install-common.sh not found beside install.sh." >&2
+    echo "Use the bootstrap installer instead:" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary" >&2
+    exit 1
+fi
 # shellcheck source=install-common.sh
 source "$_HKASK_INSTALL_DIR/install-common.sh"
 
@@ -52,6 +64,9 @@ BIN_DIR="${INSTALL_DIR}/bin"
 HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
 HKASK_SOURCE_DIR="${HKASK_SOURCE_DIR:-}"
 HKASK_STRIP_FAST="${HKASK_STRIP_FAST:-false}"
+HKASK_BINARY_MODE="${HKASK_BINARY_MODE:-false}"
+HKASK_BINARY_DIR="${HKASK_BINARY_DIR:-}"
+HKASK_RELEASE_URL_BASE="${HKASK_RELEASE_URL_BASE:-}"
 
 clone_repo() {
     if [ -n "$HKASK_SOURCE_DIR" ]; then
@@ -123,6 +138,132 @@ clone_repo() {
     fi
     HKASK_SOURCE_DIR="$clone_dir"
     log_success "Repository cloned to $HKASK_SOURCE_DIR"
+}
+
+# ============================================================================
+# Binary release download
+# ============================================================================
+
+download_file() {
+    local url="$1" destination="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 2 -o "$destination" "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$destination" "$url"
+    else
+        log_error "Binary installation requires curl or wget"
+        return 1
+    fi
+}
+
+# install_binary_release — download the published archive for HKASK_VERSION,
+# verify its checksum, extract it, and point the normal install stages at the
+# extracted `bin/` directory. The source build path is never taken.
+install_binary_release() {
+    local version="$HKASK_VERSION"
+    if [ -z "$version" ]; then
+        local local_root
+        local_root="$(cd "$_HKASK_INSTALL_DIR/../../.." 2>/dev/null && pwd)"
+        if [ -n "$local_root" ] && [ -f "$local_root/Cargo.toml" ]; then
+            version="$(awk -F'"' '/^version *=* "/{print $2; exit}' "$local_root/Cargo.toml")"
+        fi
+    fi
+    if [ -z "$version" ]; then
+        version="0.42.0"
+        log_warning "Could not derive version — using default $version"
+    fi
+    HKASK_VERSION="$version"
+
+    local target
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64)  target="x86_64-unknown-linux-gnu" ;;
+        Linux-aarch64) target="aarch64-unknown-linux-gnu" ;;
+        *)
+            log_error "Binary installation supports Linux x86_64 and aarch64 only"
+            return 1
+            ;;
+    esac
+
+    local root_name="zed-kask-${version}-${target}"
+    local archive_name="${root_name}.tar.gz"
+    local url_base="${HKASK_RELEASE_URL_BASE:-https://github.com/mdz-axo/zed-kask/releases/download/v${version}}"
+    local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/hkask-binary/v${version}"
+
+    log "Downloading zed-kask ${version} binary release..."
+    rm -rf "$cache_root"
+    mkdir -p "$cache_root"
+
+    if ! download_file "$url_base/$archive_name" "$cache_root/$archive_name"; then
+        log_error "Failed to download $url_base/$archive_name"
+        log_error "Check that the v${version} release exists and publishes $archive_name"
+        return 1
+    fi
+    if ! download_file "$url_base/$archive_name.sha256" "$cache_root/$archive_name.sha256"; then
+        log_error "Failed to download $url_base/$archive_name.sha256"
+        return 1
+    fi
+    if ! (cd "$cache_root" && sha256sum -c "$archive_name.sha256" >/dev/null); then
+        log_error "Checksum verification failed for $archive_name"
+        return 1
+    fi
+    log_success "Checksum verified: $archive_name"
+
+    # Validate archive paths before extraction — a release archive must be a
+    # single top-level directory with no traversal entries.
+    local listing entry
+    listing="$(tar -tzf "$cache_root/$archive_name")" || {
+        log_error "Cannot read $archive_name"
+        return 1
+    }
+    while IFS= read -r entry; do
+        case "$entry" in
+            "$root_name"|"$root_name"/*) ;;
+            *)
+                log_error "Archive contains an unexpected path: $entry"
+                return 1
+                ;;
+        esac
+        case "$entry" in
+            *../*|*/..)
+                log_error "Archive contains a path traversal entry: $entry"
+                return 1
+                ;;
+        esac
+    done <<< "$listing"
+
+    tar -xzf "$cache_root/$archive_name" -C "$cache_root" --no-same-owner --no-same-permissions
+    HKASK_SOURCE_DIR="$cache_root/$root_name"
+    HKASK_BINARY_DIR="$HKASK_SOURCE_DIR/bin"
+
+    local name
+    for name in "zed-kask" "${MCP_SERVERS[@]}"; do
+        if [ ! -x "$HKASK_BINARY_DIR/$name" ]; then
+            log_error "Release archive is missing an executable: $name"
+            return 1
+        fi
+    done
+    if ! "$HKASK_BINARY_DIR/zed-kask" --help >/dev/null 2>&1; then
+        log_error "Downloaded zed-kask binary failed its --help smoke probe"
+        return 1
+    fi
+    log_success "Binary release extracted to $HKASK_SOURCE_DIR"
+}
+
+# check_runtime_tools — the MCP servers shell out to these tools. They are
+# runtime dependencies, not build dependencies, and are intentionally not
+# installed by the release installer (package names vary by distro).
+check_runtime_tools() {
+    local missing=() tool
+    for tool in ffmpeg ffprobe pdftotext pdftoppm pdfimages; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            missing+=("$tool")
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        log_warning "Missing runtime tools for full media/PDF functionality: ${missing[*]}"
+        log_warning "Debian/Ubuntu: sudo apt-get install ffmpeg poppler-utils"
+        log_warning "Arch: sudo pacman -S ffmpeg poppler"
+    fi
 }
 
 # ============================================================================
@@ -351,11 +492,19 @@ build_hkask() {
 # in every install mode; the sidecars carry the symbols.)
 install_binaries() {
     local workspace_root="$HKASK_SOURCE_DIR"
-    local zed_profile_dir strip_binaries
-    if [ "${HKASK_BUILD_TYPE:-release}" = "release" ]; then
+    local zed_profile_dir mcp_profile_dir strip_binaries
+    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+        # Binary mode: the verified archive already carries stripped release
+        # binaries and its own provenance file. Publish them through the same
+        # atomic staging path as a source install; do not re-strip.
+        zed_profile_dir="$HKASK_BINARY_DIR"
+        mcp_profile_dir="$HKASK_BINARY_DIR"
+        strip_binaries=false
+    elif [ "${HKASK_BUILD_TYPE:-release}" = "release" ]; then
         # Profile dirs (D46): release mode takes the zed binary from
         # target/release. The MCP servers always come from target/release-mcp.
         zed_profile_dir="$workspace_root/target/release"
+        mcp_profile_dir="$workspace_root/target/release-mcp"
         strip_binaries=true
     else
         # --fast (release-fast) takes the zed binary from target/release-fast.
@@ -368,6 +517,7 @@ install_binaries() {
         # binary), and post-mortem debugging resolves against the
         # unstripped target/release-fast copies.
         zed_profile_dir="$workspace_root/target/release-fast"
+        mcp_profile_dir="$workspace_root/target/release-mcp"
         if [ "$HKASK_STRIP_FAST" = "true" ]; then
             strip_binaries=true
             log "HKASK_STRIP_FAST=true: stripping the --fast publication"
@@ -375,10 +525,14 @@ install_binaries() {
             strip_binaries=false
         fi
     fi
-    publish_binaries "$zed_profile_dir" "$workspace_root/target/release-mcp" "$strip_binaries"
+    publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries"
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.
+    if [ "$HKASK_BINARY_MODE" = "true" ] && [ -f "$workspace_root/.zed-kask-build-info" ]; then
+        cp "$workspace_root/.zed-kask-build-info" "$BIN_DIR/.zed-kask-build-info"
+        return 0
+    fi
     local git_sha upstream_base build_ver
     git_sha=$(git -C "$workspace_root" rev-parse --short HEAD 2>/dev/null || echo "unknown")
     upstream_base=$(git -C "$workspace_root" merge-base HEAD upstream/main 2>/dev/null | cut -c1-10 || echo "unknown")
@@ -750,26 +904,33 @@ show_help() {
     cat << EOF
 hKask Installation Script
 
-Builds zed-kask and the kask MCP servers from source and installs them.
+Installs zed-kask and the kask MCP servers. By default it builds from a
+git tag; --binary downloads a published binary release instead.
 
 Usage: $0 [OPTIONS]
 
 Options:
     --install           Install hKask (default)
+    --binary            Install the published binary release
+    --source            Build from source instead of downloading a binary (default)
     --uninstall         Remove hKask
-    --build-only        Build without installing
-    --fast              Build on the release-fast profile (parity flags, no LTO; debug symbols kept)
+    --build-only        Build without installing (source mode)
+    --fast              Source mode: release-fast profile (parity flags, no LTO)
     --system            Install system-wide (symlink in /usr/local/bin)
-    --skip-deps         Skip system dependency installation
-    --skip-rust         Skip Rust installation
+    --skip-deps         Source mode: skip system dependency installation
+    --skip-rust         Source mode: skip Rust installation
     --skip-corpora      Skip installing the corpus bundles (reference libraries)
+    --skip-checks       Source mode: skip pre-build hygiene checks
     --install-dir DIR   Install to custom directory (default: \$HOME/.local)
     --help              Show this help message
 
 Environment Variables:
     HKASK_VERSION         Tag to install (default: derived from workspace
                           Cargo.toml version, or 0.42.0 if unreadable)
-    HKASK_BUILD_TYPE      release or release-fast (default: release)
+    HKASK_BINARY_MODE     true for --binary, false for --source
+    HKASK_RELEASE_URL_BASE Directory containing release archives
+                          (default: the v<version> GitHub release)
+    HKASK_BUILD_TYPE      Source mode: release or release-fast (default: release)
     HKASK_STRIP_FAST      --fast only: strip the publication at install
                           (default: false — the profile documents debugger
                           workflows and ships unstripped; the strip removes
@@ -784,15 +945,22 @@ Environment Variables:
                           (default: the zed-kask GitHub releases; each corpus
                           reads from its corpus-<id> release tag)
 
+Runtime tools for full media/PDF functionality (not installed automatically):
+    ffmpeg ffprobe pdftotext pdftoppm pdfimages
+    Debian/Ubuntu: sudo apt-get install ffmpeg poppler-utils
+
 Examples:
-    # Install hKask (latest release tag)
-    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/main/kask/scripts/build/install.sh | bash
+    # Install the published binary release
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+
+    # Build and install from the pinned source tag
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --source
 
     # Quick rebuild from an existing checkout (parity flags, no LTO)
-    bash kask/scripts/build/install.sh --fast --skip-deps
+    bash kask/scripts/build/install.sh --source --fast --skip-deps
 
     # Install with custom directory
-    INSTALL_DIR=/opt/hkask bash install.sh
+    INSTALL_DIR=/opt/hkask bash install.sh --binary
 
     # Uninstall
     bash install.sh --uninstall
@@ -820,6 +988,14 @@ main() {
         case $1 in
             --install)
                 action="install"
+                shift
+                ;;
+            --binary)
+                HKASK_BINARY_MODE="true"
+                shift
+                ;;
+            --source)
+                HKASK_BINARY_MODE="false"
                 shift
                 ;;
             --uninstall)
@@ -901,6 +1077,17 @@ main() {
             exit 1
             ;;
     esac
+    case "$HKASK_BINARY_MODE" in
+        true | false) ;;
+        *)
+            log_error "HKASK_BINARY_MODE must be 'true' or 'false' (got '$HKASK_BINARY_MODE')"
+            exit 1
+            ;;
+    esac
+    if [ "$HKASK_BINARY_MODE" = "true" ] && [ "$action" != "install" ]; then
+        log_error "--binary is only valid with --install"
+        exit 1
+    fi
 
     # --system and --install-dir are mutually exclusive: --system installs
     # to fixed system paths (/usr/local/libexec/hkask); --install-dir
@@ -921,34 +1108,47 @@ main() {
         BIN_DIR="${INSTALL_DIR}/bin"
     fi
 
-    print_banner "Source Build Installer"
+    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+        print_banner "Binary Release Installer"
+    else
+        print_banner "Source Build Installer"
+    fi
 
     case "$action" in
         install)
             log "Starting hKask installation..."
 
-            # Refuse to build/install from inside the upstream Zed (or Flatpak
-            # Zed) terminal — a contaminated LD_LIBRARY_PATH couples the
-            # build to upstream Zed's libraries. See assert_not_zed_contaminated_env.
-            assert_not_zed_contaminated_env "install" || exit 1
-
-            # Resolve the source dir early so install_system_dependencies can
-            # find script/linux (which lives at the repo root).
-            clone_repo
-
-            if [ "$skip_deps" = false ]; then
-                install_system_dependencies "$HKASK_SOURCE_DIR"
+            if [ "$HKASK_BINARY_MODE" = "true" ]; then
+                # Binary installs do not compile or link, so the upstream-Zed
+                # build-environment guard does not apply. They still publish
+                # only through the zed-kask-owned path membrane.
+                install_binary_release || exit 1
+                check_runtime_tools
             else
-                log "Skipping system dependency installation"
+                # Refuse to build/install from inside the upstream Zed (or
+                # Flatpak Zed) terminal — a contaminated LD_LIBRARY_PATH couples
+                # the build to upstream Zed's libraries.
+                assert_not_zed_contaminated_env "install" || exit 1
+
+                # Resolve the source dir early so install_system_dependencies
+                # can find script/linux (which lives at the repo root).
+                clone_repo
+
+                if [ "$skip_deps" = false ]; then
+                    install_system_dependencies "$HKASK_SOURCE_DIR"
+                else
+                    log "Skipping system dependency installation"
+                fi
+
+                if [ "$skip_rust" = false ]; then
+                    install_rust
+                else
+                    log "Skipping Rust installation"
+                fi
+
+                build_hkask
             fi
 
-            if [ "$skip_rust" = false ]; then
-                install_rust
-            else
-                log "Skipping Rust installation"
-            fi
-
-            build_hkask
             install_lean_toolchain || return 1
             install_binaries
             install_icon

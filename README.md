@@ -80,12 +80,34 @@ The platform's question-throughput capability. Research questions live on an **O
 
 ## Installation
 
-### Source build (Linux, requires Rust toolchain)
+### Prebuilt binary (Linux x86_64)
 
-There are no prebuilt binaries yet — Zed-Kask is built from source. The installer clones the repo at a pinned tag (or builds from your local checkout), installs system dependencies via `script/linux`, provisions the pinned Lean/Lake toolchain via verified Elan (plain `cargo build` remains offline), builds `zed` and all 11 `hkask-mcp-*` MCP server binaries with `cargo` (using `[profile.release-mcp]` for the servers), and installs them to `~/.local/bin`:
+Tagged releases publish a `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz`
+archive and its `.sha256` checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
+page. For `v0.42.0` (once its assets are published), install with:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/main/kask/scripts/build/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+```
+
+The binary installer downloads and verifies the release archive, installs
+`zed-kask` plus all 11 `hkask-mcp-*` MCP server binaries to `~/.local/bin`,
+installs the application icon/desktop entry, and provisions the pinned
+Lean/Lake toolchain. Corpus bundles install by default; pass
+`--skip-corpora` to skip them:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary --skip-corpora
+```
+
+For full media and PDF functionality, install these runtime tools (they are
+not installed automatically):
+
+```bash
+# Debian/Ubuntu
+sudo apt-get install ffmpeg poppler-utils
+# Arch
+sudo pacman -S ffmpeg poppler
 ```
 
 Verify the install:
@@ -101,12 +123,35 @@ If `~/.local/bin` is not on your `PATH`, start a new shell or:
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+### Source build (Linux, requires Rust toolchain)
+
+The source installer clones the pinned tag (or builds from your local
+checkout), installs system dependencies via `script/linux`, provisions the
+pinned Lean/Lake toolchain via verified Elan (plain `cargo build` remains
+offline), builds `zed` and all 11 `hkask-mcp-*` MCP server binaries with
+`cargo` (using `[profile.release-mcp]` for the servers), and installs them to
+`~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --source
+```
+
+To build from an existing checkout instead:
+
+```bash
+bash script/install.sh --source
+# or, for a quicker rebuild:
+bash kask/scripts/build/install.sh --source --fast --skip-deps
+```
+
 Environment variables the installer honors:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `HKASK_VERSION` | derived from workspace `Cargo.toml` (or `0.42.0`) | Pin a release tag (e.g. `0.42.0`) |
-| `HKASK_BUILD_TYPE` | `release` | `release` or `release-fast` |
+| `HKASK_VERSION` | `0.42.0` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.0`) |
+| `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
+| `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the release archive directory |
+| `HKASK_BUILD_TYPE` | `release` | Source mode: `release` or `release-fast` |
 | `HKASK_STRIP_FAST` | `false` | `--fast` only: strip the installed `--fast` binaries (`.dwo` sidecars keep the symbols) |
 | `HKASK_SOURCE_DIR` | unset | Use an existing checkout instead of cloning |
 | `HKASK_REPO_URL` | `https://github.com/mdz-axo/zed-kask.git` | Override the clone URL |
@@ -115,9 +160,16 @@ Environment variables the installer honors:
 | `HKASK_SYSTEM_INSTALL` | `false` | Set to `true` to symlink into `/usr/local/bin` |
 | `HKASK_REMOVE_CONFIG` | `false` | Set to `true` to remove config and data on uninstall |
 
-Flags: `--install` (default), `--uninstall`, `--build-only`, `--fast` (release-fast profile — parity flags, no LTO, debug symbols kept), `--system` (system-wide symlink), `--skip-deps` (skip `script/linux`), `--skip-rust`, `--skip-corpora` (skip reference corpus bundles), `--install-dir DIR`, `--help`.
+Flags: `--binary` (download the published release), `--source` (build from
+source, the default), `--install` (default), `--uninstall`, `--build-only`,
+`--fast` (release-fast profile — parity flags, no LTO, debug symbols kept),
+`--system` (system-wide symlink), `--skip-deps` (skip `script/linux`),
+`--skip-rust`, `--skip-checks`, `--skip-corpora` (skip reference corpus
+bundles), `--install-dir DIR`, `--help`.
 
-To update from a local checkout, rebuild from source: `bash script/install.sh` (or `bash kask/scripts/build/install.sh --fast --skip-deps` for a quicker rebuild). There is no in-app updater — updates are always a source rebuild.
+To update a binary install, rerun the binary installer with the newer
+release tag. To update from a local checkout, rebuild from source with
+`bash script/install.sh --source`. There is no in-app updater.
 
 ## License
 

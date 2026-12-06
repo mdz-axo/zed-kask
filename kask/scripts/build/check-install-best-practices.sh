@@ -100,6 +100,23 @@ elif [ "$ws_version" != "$installer_default" ]; then
     fail "install.sh: hardcoded HKASK_VERSION default ($installer_default) != workspace version ($ws_version) — the curl|bash path pins this default; keep them in sync"
 fi
 
+# A4b. The bootstrap wrapper's own default must match too. It is the public
+# curl|bash entry point, and a stale default there would install an older
+# release even when the workspace is current.
+wrapper="$IBP_REPO_ROOT/script/install.sh"
+if [ -f "$wrapper" ]; then
+    wrapper_default="$(grep -oE 'HKASK_VERSION:-[0-9]+\.[0-9]+\.[0-9]+' "$wrapper" | head -1 || true)"
+    wrapper_default="${wrapper_default#HKASK_VERSION:-}"
+    if [ -z "$wrapper_default" ]; then
+        fail "script/install.sh: cannot read the HKASK_VERSION default"
+    elif [ "$wrapper_default" != "$ws_version" ]; then
+        fail "script/install.sh: HKASK_VERSION default ($wrapper_default) != workspace version ($ws_version)"
+    fi
+    if ! grep -q 'git clone --depth 1 --branch "v${HKASK_VERSION}"' "$wrapper"; then
+        fail "script/install.sh: source installs must clone the pinned tag, not a floating branch"
+    fi
+fi
+
 # A5. No silent fallback to a floating branch: the main-branch fallback must
 # default to false (two users running the same HKASK_VERSION must get the
 # same binaries).
@@ -112,6 +129,11 @@ fi
 # MCP servers are already in place when it runs.
 if ! grep -q 'if ! install_corpus_bundles' "$IBP_SCRIPTS_DIR/install.sh"; then
     fail "install.sh: install_corpus_bundles must be dispatched under 'if !' — a corpus failure is loud but not fatal to the product install (documented contract)"
+fi
+
+# A6b. Binary installs must verify the release checksum before extraction.
+if ! grep -q 'sha256sum -c "$archive_name.sha256"' "$IBP_SCRIPTS_DIR/install.sh"; then
+    fail "install.sh: the binary install path must verify the release SHA-256 before extraction"
 fi
 
 # A7. Registry integrity: every committed bundle.json is well-formed —

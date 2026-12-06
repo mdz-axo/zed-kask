@@ -1,0 +1,92 @@
+# Build and publish the zed-kask Linux binary release.
+#
+# Trigger: push a version tag (v0.42.0). The tag must match the workspace
+# Cargo.toml version. The first job builds the production archive and
+# uploads it to the GitHub release; the second job installs it through the
+# public curl command in a fresh runner with a temporary HOME.
+
+name: Kask release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kask-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches workspace version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          workspace_version="$(awk -F'"' '/^version *=* "/{print $2; exit}' Cargo.toml)"
+          if [ "$version" != "$workspace_version" ]; then
+            echo "tag $GITHUB_REF_NAME does not match workspace version $workspace_version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          ./script/linux
+          sudo apt-get install -y -qq mold
+
+      - name: Build and package release
+        run: |
+          set -euo pipefail
+          bash kask/scripts/build/package-release.sh \
+            --version "${GITHUB_REF_NAME#v}" \
+            --output-dir "$GITHUB_WORKSPACE/dist"
+
+      - name: Publish GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "zed-kask $GITHUB_REF_NAME" \
+            --notes "zed-kask $GITHUB_REF_NAME. See the README for the curl installer and runtime dependencies."
+
+  smoke-install:
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install runtime dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            curl ca-certificates ffmpeg poppler-utils \
+            libasound2-dev libssl-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+
+      - name: Install through the public curl command
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export INSTALL_DIR="$HOME/.local"
+          curl -fsSL "https://raw.githubusercontent.com/mdz-axo/zed-kask/${GITHUB_REF_NAME}/script/install.sh" \
+            | bash -s -- --binary --skip-corpora
+          "$INSTALL_DIR/bin/zed-kask" --help >/dev/null
+          count="$(find "$INSTALL_DIR/bin" -maxdepth 1 -type f -name 'hkask-mcp-*' -perm /111 | wc -l)"
+          if [ "$count" -ne 11 ]; then
+            echo "expected 11 installed MCP servers, found $count" >&2
+            exit 1
+          fi
+          echo "Curl install smoke passed: zed-kask + 11 MCP servers"
