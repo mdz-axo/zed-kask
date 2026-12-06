@@ -980,7 +980,13 @@ fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
     };
     let no_actions = design(serde_json::json!([]));
     assert!(no_actions.contains("`get_code_actions` was not run"));
-    assert!(no_actions.contains("Do not substitute another tool's suggestions"));
+    assert!(
+        no_actions
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Do not substitute another tool's suggestions")
+    );
     let actions = design(serde_json::json!([
         "Found 1 code action(s):\n1. ACTION_SENTINEL"
     ]));
