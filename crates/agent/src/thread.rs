@@ -1721,11 +1721,18 @@ enum CompletionError {
 
 /// A summarization stream that ended successfully with no text at all —
 /// transient-shaped (a 200 with empty content), distinct from truncation
-/// and refusal. The only typed compaction error: the manual path's
-/// one-shot retry discriminates on exactly this failure.
+/// and refusal. The manual path's one-shot retry discriminates on exactly
+/// this failure.
 #[derive(Debug, thiserror::Error)]
 #[error("Compaction produced an empty summary")]
 struct EmptyCompactionSummary;
+
+/// A summarization stream that reached the model's output limit. Typed so
+/// the single-pass output-limit retry can discriminate it from provider
+/// errors and from an empty-but-successful stream.
+#[derive(Debug, thiserror::Error)]
+#[error("Compaction reached the model's output limit; no summary was saved")]
+struct CompactionOutputLimit;
 
 struct NewThreadSettings {
     profile_id: AgentProfileId,
@@ -5351,117 +5358,25 @@ impl Thread {
                             shrink.windowed_bytes,
                         );
                     }
-                    match planned.plan {
-                        crate::kask_compaction::CompactionPlan::Single(request) => {
-                            Self::collect_compaction_summary(
-                                this,
-                                &model,
-                                request,
-                                Some((event_stream, &compaction_id)),
-                                summary_cancellation_rx.clone(),
-                                cx.clone(),
-                            )
-                            .await
+                    let merge_budget_bytes = planned.merge_budget_bytes;
+                    let plan_kind = match &planned.plan {
+                        crate::kask_compaction::CompactionPlan::Single(_) => "single",
+                        crate::kask_compaction::CompactionPlan::Segments(_) => "segments",
+                    };
+                    this.update(cx, |this, _| {
+                        if let Some(telemetry) = this.pending_compaction_telemetry.as_mut() {
+                            telemetry.plan_kind = Some(plan_kind);
+                            telemetry.budget_bytes = Some(merge_budget_bytes);
                         }
-                        crate::kask_compaction::CompactionPlan::Segments(mut segments) => {
-                            log::info!(
-                                "Compacting {} chronological segments concurrently, then merging",
-                                segments.len()
-                            );
-                            let mut summaries = Vec::with_capacity(segments.len());
-                            while !segments.is_empty() {
-                                let batch_len = segments.len().min(MAX_CONCURRENT_SEGMENT_SUMMARIES);
-                                let batch: Vec<_> = segments.drain(..batch_len).collect();
-                                let batch_summaries = futures::future::try_join_all(
-                                    batch.into_iter().map(|segment| {
-                                        Self::collect_compaction_summary(
-                                            this,
-                                            &model,
-                                            segment,
-                                            None,
-                                            summary_cancellation_rx.clone(),
-                                            cx.clone(),
-                                        )
-                                    }),
-                                )
-                                .await?;
-                                for summary in batch_summaries {
-                                    let Some(summary) = summary else {
-                                        return Ok(None);
-                                    };
-                                    summaries.push(summary);
-                                }
-                            }
-                            // zed-kask (Stage-3 F4, d8-compaction-retirement
-                            // 2026-10-31): bound the reduce the same way the
-                            // map is bounded — merge in ordered budget-fitting
-                            // batches until one final flat merge fits. A zero
-                            // budget (Single plans, no-budget paths) keeps the
-                            // existing single flat merge unchanged.
-                            let merge_budget_bytes = planned.merge_budget_bytes;
-                            if merge_budget_bytes > 0 {
-                                loop {
-                                    let batches = crate::kask_compaction::merge_batches(
-                                        &summaries,
-                                        merge_budget_bytes,
-                                    );
-                                    if batches.len() <= 1
-                                        || batches.iter().all(|batch| batch.len() == 1)
-                                    {
-                                        break;
-                                    }
-                                log::info!(
-                                    "Compaction batched merge round: {} summaries -> {} batches",
-                                    summaries.len(),
-                                    batches.len()
-                                );
-                                let mut pending_batches: Vec<Vec<String>> = batches
-                                    .into_iter()
-                                    .map(|batch| summaries[batch].to_vec())
-                                    .collect();
-                                let mut merged = Vec::with_capacity(pending_batches.len());
-                                while !pending_batches.is_empty() {
-                                    let chunk_len = pending_batches
-                                        .len()
-                                        .min(MAX_CONCURRENT_SEGMENT_SUMMARIES);
-                                    let chunk: Vec<_> =
-                                        pending_batches.drain(..chunk_len).collect();
-                                    let chunk_results = futures::future::try_join_all(
-                                        chunk.into_iter().map(|batch_summaries| {
-                                            Self::collect_compaction_summary_with_usage(
-                                                this,
-                                                &model,
-                                                crate::kask_compaction::merge_request(
-                                                    merge_shell.clone(),
-                                                    &batch_summaries,
-                                                ),
-                                                None,
-                                                summary_cancellation_rx.clone(),
-                                                cx.clone(),
-                                            )
-                                        }),
-                                    )
-                                    .await?;
-                                    for batch_result in chunk_results {
-                                        let Some((batch_summary, _)) = batch_result else {
-                                            return Ok(None);
-                                        };
-                                        merged.push(batch_summary);
-                                    }
-                                }
-                                summaries = merged;
-                                }
-                            }
-                            let request =
-                                crate::kask_compaction::merge_request(merge_shell, &summaries);
-                            // The merge call's token cost is surfaced from the
-                            // same usage accounting the summary calls already
-                            // run (operator-approved Decision 1): the
-                            // bytes-vs-tokens trade of segment plans is
-                            // measurable from the log.
-                            let summary_count = summaries.len();
-                            let merge_result =
-                                Self::collect_compaction_summary_with_usage(
+                    })?;
+                    let mut plan = planned.plan;
+                    let mut retried_with_two_half = false;
+                    loop {
+                        match plan {
+                            crate::kask_compaction::CompactionPlan::Single(request) => {
+                                let retry_request =
+                                    (merge_budget_bytes > 0).then(|| request.clone());
+                                let result = Self::collect_compaction_summary(
                                     this,
                                     &model,
                                     request,
@@ -5469,15 +5384,183 @@ impl Thread {
                                     summary_cancellation_rx.clone(),
                                     cx.clone(),
                                 )
-                                .await?;
-                            let Some((merge_summary, merge_input_tokens)) = merge_result else {
-                                return Ok(None);
-                            };
-                            log::info!(
-                                "Compaction merge call: {} summaries merged; merge-call input tokens: {}",
-                                summary_count, merge_input_tokens
-                            );
-                            Ok(Some(merge_summary))
+                                .await;
+                                match result {
+                                    Ok(summary) => break Ok(summary),
+                                    Err(error)
+                                        if !retried_with_two_half
+                                            && merge_budget_bytes > 0
+                                            && error
+                                                .downcast_ref::<CompactionOutputLimit>()
+                                                .is_some() =>
+                                    {
+                                        let Some(retry_request) = retry_request else {
+                                            break Err(error);
+                                        };
+                                        retried_with_two_half = true;
+                                        let retry =
+                                            crate::kask_compaction::plan_two_half_compaction(
+                                                &retry_request,
+                                            )?;
+                                        let retry_kind = match &retry.plan {
+                                            crate::kask_compaction::CompactionPlan::Single(_) => {
+                                                "single_no_cut"
+                                            }
+                                            crate::kask_compaction::CompactionPlan::Segments(_) => {
+                                                "segments_retry"
+                                            }
+                                        };
+                                        this.update(cx, |this, _| {
+                                            if let Some(telemetry) =
+                                                this.pending_compaction_telemetry.as_mut()
+                                            {
+                                                telemetry.plan_kind = Some(retry_kind);
+                                            }
+                                        })?;
+                                        if matches!(
+                                            retry.plan,
+                                            crate::kask_compaction::CompactionPlan::Single(_)
+                                        ) {
+                                            break Err(error);
+                                        }
+                                        this.update(cx, |this, _| {
+                                            if let Some(telemetry) =
+                                                this.pending_compaction_telemetry.as_mut()
+                                            {
+                                                telemetry.retries =
+                                                    telemetry.retries.saturating_add(1);
+                                            }
+                                        })?;
+                                        plan = retry.plan;
+                                    }
+                                    Err(error) => break Err(error),
+                                }
+                            }
+                            crate::kask_compaction::CompactionPlan::Segments(mut segments) => {
+                                log::info!(
+                                    "Compacting {} chronological segments concurrently, then merging",
+                                    segments.len()
+                                );
+                                let mut summaries = Vec::with_capacity(segments.len());
+                                while !segments.is_empty() {
+                                    let batch_len = segments.len().min(MAX_CONCURRENT_SEGMENT_SUMMARIES);
+                                    let batch: Vec<_> = segments.drain(..batch_len).collect();
+                                    let batch_summaries = futures::future::try_join_all(
+                                        batch.into_iter().map(|segment| {
+                                            Self::collect_compaction_summary(
+                                                this,
+                                                &model,
+                                                segment,
+                                                None,
+                                                summary_cancellation_rx.clone(),
+                                                cx.clone(),
+                                            )
+                                        }),
+                                    )
+                                    .await?;
+                                    for summary in batch_summaries {
+                                        let Some(summary) = summary else {
+                                            return Ok(None);
+                                        };
+                                        summaries.push(summary);
+                                    }
+                                }
+                                // zed-kask (Stage-3 F4, d8-compaction-retirement
+                                // 2026-10-31): bound the reduce the same way the
+                                // map is bounded — merge in ordered budget-fitting
+                                // batches until one final flat merge fits. A zero
+                                // budget (Single plans, no-budget paths) keeps the
+                                // existing single flat merge unchanged.
+                                if merge_budget_bytes > 0 {
+                                    loop {
+                                        let batches = crate::kask_compaction::merge_batches(
+                                            &summaries,
+                                            merge_budget_bytes,
+                                        );
+                                        if batches.len() <= 1 {
+                                            break;
+                                        }
+                                        if batches.iter().all(|batch| batch.len() == 1) {
+                                            // D8-3: merging cannot shrink
+                                            // singleton batches. Elide them so
+                                            // the final flat merge fits the
+                                            // budget instead of being rejected.
+                                            summaries =
+                                                crate::kask_compaction::elide_summaries_to_budget(
+                                                    &summaries,
+                                                    merge_budget_bytes,
+                                                );
+                                            break;
+                                        }
+                                    log::info!(
+                                        "Compaction batched merge round: {} summaries -> {} batches",
+                                        summaries.len(),
+                                        batches.len()
+                                    );
+                                    let mut pending_batches: Vec<Vec<String>> = batches
+                                        .into_iter()
+                                        .map(|batch| summaries[batch].to_vec())
+                                        .collect();
+                                    let mut merged = Vec::with_capacity(pending_batches.len());
+                                    while !pending_batches.is_empty() {
+                                        let chunk_len = pending_batches
+                                            .len()
+                                            .min(MAX_CONCURRENT_SEGMENT_SUMMARIES);
+                                        let chunk: Vec<_> =
+                                            pending_batches.drain(..chunk_len).collect();
+                                        let chunk_results = futures::future::try_join_all(
+                                            chunk.into_iter().map(|batch_summaries| {
+                                                Self::collect_compaction_summary_with_usage(
+                                                    this,
+                                                    &model,
+                                                    crate::kask_compaction::merge_request(
+                                                        merge_shell.clone(),
+                                                        &batch_summaries,
+                                                    ),
+                                                    None,
+                                                    summary_cancellation_rx.clone(),
+                                                    cx.clone(),
+                                                )
+                                            }),
+                                        )
+                                        .await?;
+                                        for batch_result in chunk_results {
+                                            let Some((batch_summary, _)) = batch_result else {
+                                                return Ok(None);
+                                            };
+                                            merged.push(batch_summary);
+                                        }
+                                    }
+                                    summaries = merged;
+                                    }
+                                }
+                                let request =
+                                    crate::kask_compaction::merge_request(merge_shell, &summaries);
+                                // The merge call's token cost is surfaced from the
+                                // same usage accounting the summary calls already
+                                // run (operator-approved Decision 1): the
+                                // bytes-vs-tokens trade of segment plans is
+                                // measurable from the log.
+                                let summary_count = summaries.len();
+                                let merge_result =
+                                    Self::collect_compaction_summary_with_usage(
+                                        this,
+                                        &model,
+                                        request,
+                                        Some((event_stream, &compaction_id)),
+                                        summary_cancellation_rx.clone(),
+                                        cx.clone(),
+                                    )
+                                    .await?;
+                                let Some((merge_summary, merge_input_tokens)) = merge_result else {
+                                    return Ok(None);
+                                };
+                                log::info!(
+                                    "Compaction merge call: {} summaries merged; merge-call input tokens: {}",
+                                    summary_count, merge_input_tokens
+                                );
+                                break Ok(Some(merge_summary));
+                            }
                         }
                     }
                 }.fuse() => result,
@@ -5635,14 +5718,28 @@ impl Thread {
         // — a provider refusal is a refusal (permanent for the same
         // request), never a generic "empty summary". Pinned by
         // test_manual_compact_refusal_is_classified_and_not_retried.
+        if progress.is_some() {
+            let summary_bytes = summary.len();
+            let output_tokens = usage.output_tokens;
+            this.update(&mut cx, |this, _| {
+                if let Some(telemetry) = this.pending_compaction_telemetry.as_mut()
+                    && telemetry.summary_bytes.is_none()
+                {
+                    // First top-level call wins: on a retry, preserve the
+                    // failed Single attempt's output facts rather than the
+                    // later merge's.
+                    telemetry.summary_bytes = Some(summary_bytes);
+                    telemetry.output_tokens = Some(output_tokens);
+                }
+            })?;
+        }
         anyhow::ensure!(
             !refused,
             "The model refused the compaction request; no summary was saved"
         );
-        anyhow::ensure!(
-            !truncated,
-            "Compaction reached the model's output limit; no summary was saved"
-        );
+        if truncated {
+            return Err(CompactionOutputLimit.into());
+        }
         let summary = summary.trim().to_string();
         if summary.is_empty() {
             return Err(EmptyCompactionSummary.into());
@@ -7848,6 +7945,10 @@ impl Thread {
                 max_input_tokens,
             ),
             retries: 0,
+            plan_kind: None,
+            budget_bytes: None,
+            summary_bytes: None,
+            output_tokens: None,
         })
     }
 
@@ -8535,6 +8636,14 @@ struct CompactionTelemetry {
     /// Number of times the compaction request was retried before the final
     /// outcome.
     retries: u32,
+    /// `single`, `segments`, `segments_retry`, or `single_no_cut`.
+    plan_kind: Option<&'static str>,
+    /// Calibrated history budget for the plan.
+    budget_bytes: Option<usize>,
+    /// Visible summary bytes emitted before the stream ended.
+    summary_bytes: Option<usize>,
+    /// Output tokens reported for the top-level summarization call.
+    output_tokens: Option<u64>,
 }
 
 impl CompactionTelemetry {
@@ -8557,6 +8666,10 @@ impl CompactionTelemetry {
             auto_compact_threshold = self.auto_compact_threshold,
             auto_compact_threshold_tokens = self.auto_compact_threshold_tokens,
             retries = self.retries,
+            plan_kind = self.plan_kind,
+            budget_bytes = self.budget_bytes,
+            summary_bytes = self.summary_bytes,
+            output_tokens = self.output_tokens,
         );
     }
 }
@@ -14019,6 +14132,219 @@ mod tests {
             ));
         }
         messages
+    }
+
+    #[gpui::test]
+    async fn test_single_pass_output_limit_retries_with_two_halves(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        let original = two_half_compaction_history();
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.messages = original.clone();
+        });
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.compact(ClientUserMessageId::new(), cx)
+            })
+            .expect("compact");
+        cx.run_until_parked();
+
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("single-pass request");
+        fake.send_text(&model, &request, "Partial summary.");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::Stop(StopReason::MaxTokens),
+        );
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::UsageUpdate(TokenUsage {
+                input_tokens: 100,
+                output_tokens: 131_072,
+                ..Default::default()
+            }),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = fake.pending_completions_for(&model);
+        assert_eq!(
+            requests.len(),
+            2,
+            "the output-limit retry must issue two two-half requests"
+        );
+        thread.read_with(cx, |thread, _| {
+            let telemetry = thread
+                .pending_compaction_telemetry
+                .as_ref()
+                .expect("pending telemetry");
+            assert_eq!(telemetry.plan_kind, Some("segments_retry"));
+            assert_eq!(telemetry.retries, 1);
+            assert!(telemetry.budget_bytes.is_some_and(|budget| budget > 0));
+            assert!(telemetry.summary_bytes.is_some());
+            assert_eq!(telemetry.output_tokens, Some(131_072));
+        });
+
+        for request in &requests {
+            fake.send_text(&model, request, "Half summary.");
+            fake.end_stream(&model, request);
+        }
+        cx.run_until_parked();
+
+        let merge = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("merge request");
+        fake.send_text(&model, &merge, "Final summary.");
+        fake.send_event(
+            &model,
+            &merge,
+            LanguageModelCompletionEvent::UsageUpdate(TokenUsage {
+                input_tokens: 9,
+                output_tokens: 5,
+                ..Default::default()
+            }),
+        );
+        fake.end_stream(&model, &merge);
+        cx.run_until_parked();
+
+        assert!(fake.pending_completions_for(&model).is_empty());
+        thread.read_with(cx, |thread, _| {
+            assert_eq!(&thread.messages[..original.len()], &original);
+            assert!(matches!(
+                thread.messages.last().map(|message| &**message),
+                Some(Message::Compaction(CompactionInfo::Summary(summary)))
+                    if summary.as_ref() == "Final summary."
+            ));
+            let telemetry = thread
+                .pending_compaction_telemetry
+                .as_ref()
+                .expect("successful compaction telemetry remains pending");
+            assert_eq!(telemetry.plan_kind, Some("segments_retry"));
+            assert!(telemetry.summary_bytes.is_some_and(|bytes| bytes > 0));
+            assert_eq!(
+                telemetry.output_tokens,
+                Some(131_072),
+                "the failed Single attempt's output facts are preserved"
+            );
+        });
+        let mut saw_error = false;
+        while let Some(event) = events.next().await {
+            if event.is_err() {
+                saw_error = true;
+            }
+        }
+        assert!(!saw_error, "the retry must complete without an error");
+    }
+
+    #[gpui::test]
+    async fn test_output_limit_retry_without_safe_cut_surfaces_error(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        let original = vec![
+            user_text_message(ClientUserMessageId::new(), "old user"),
+            agent_text_message("old assistant"),
+        ];
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.messages = original.clone();
+        });
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.compact(ClientUserMessageId::new(), cx)
+            })
+            .expect("compact");
+        cx.run_until_parked();
+
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("single-pass request");
+        fake.send_text(&model, &request, "Partial summary.");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::Stop(StopReason::MaxTokens),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "an indivisible history must not be retried"
+        );
+        let mut saw_output_limit = false;
+        while let Some(event) = events.next().await {
+            if let Err(error) = event {
+                saw_output_limit |= error.to_string().contains("output limit");
+            }
+        }
+        assert!(saw_output_limit, "the original error must surface");
+        thread.read_with(cx, |thread, _| assert_eq!(thread.messages, original));
+    }
+
+    #[gpui::test]
+    async fn test_output_limit_retry_failure_is_bounded(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        let original = two_half_compaction_history();
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.messages = original.clone();
+        });
+
+        let mut events = thread
+            .update(cx, |thread, cx| {
+                thread.compact(ClientUserMessageId::new(), cx)
+            })
+            .expect("compact");
+        cx.run_until_parked();
+
+        let request = fake
+            .pending_completions_for(&model)
+            .pop()
+            .expect("single-pass request");
+        fake.send_text(&model, &request, "Partial summary.");
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::Stop(StopReason::MaxTokens),
+        );
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let requests = fake.pending_completions_for(&model);
+        assert_eq!(requests.len(), 2, "the retry must issue two halves");
+        for request in &requests {
+            fake.send_text(&model, request, "Still too long.");
+            fake.send_event(
+                &model,
+                request,
+                LanguageModelCompletionEvent::Stop(StopReason::MaxTokens),
+            );
+            fake.end_stream(&model, request);
+        }
+        cx.run_until_parked();
+
+        assert!(
+            fake.pending_completions_for(&model).is_empty(),
+            "a failed retry must not issue another request"
+        );
+        let mut saw_output_limit = false;
+        while let Some(event) = events.next().await {
+            if let Err(error) = event {
+                saw_output_limit |= error.to_string().contains("output limit");
+            }
+        }
+        assert!(saw_output_limit, "the retry failure must surface");
+        thread.read_with(cx, |thread, _| assert_eq!(thread.messages, original));
     }
 
     #[gpui::test]

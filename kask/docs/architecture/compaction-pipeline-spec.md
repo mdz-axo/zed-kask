@@ -1,8 +1,8 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
-version: "1.2.1"
+last_updated: 2026-12-06
+version: "1.2.2"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -84,8 +84,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-COMPACTION-001
-verified_date: 2026-12-04
-verified_against: crates/agent/src/thread.rs:3682@Thread::compact; crates/agent/src/thread.rs:5035@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5104@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5220@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:274@merge_batches
+verified_date: 2026-12-06
+verified_against: crates/agent/src/thread.rs:3727@Thread::compact; crates/agent/src/thread.rs:5106@Thread::perform_compaction_if_needed; crates/agent/src/thread.rs:5175@Thread::perform_prompt_too_large_rescue; crates/agent/src/thread.rs:5291@Thread::stream_compaction; crates/agent/src/kask_compaction.rs:129@plan_compaction; crates/agent/src/kask_compaction.rs:223@plan_two_half_compaction; crates/agent/src/kask_compaction.rs:326@merge_batches
 status: VERIFIED
 -->
 
@@ -213,6 +213,14 @@ stored original is the ground truth.
     header breaks conversation prefix caching.
   - Over budget, indivisible → **last-resort elision** of the whole history
     copy to budget (the same head+tail primitive).
+- **Output-limit retry (2026-12-06):** when a budget-planned single-pass
+  summary reaches the model's output limit, the Single request is re-planned
+  through the named two-half helper (`plan_two_half_compaction`) and retried
+  once. The Single request already fit the input budget, so each half keeps
+  that fit while halving the summary's output demand. A history with no safe
+  cut returns Single again and surfaces the original error; an
+  already-segmented plan never retries. The retry is bounded to one attempt
+  and commits nothing on failure.
 
 ### Stage 4 — Dispatch and merge (native lifecycle, `thread.rs`)
 
@@ -225,6 +233,9 @@ definitions, allowing the full unshrunk request to be dropped before the Map
 phase begins. Per-call high-water usage accounting prevents concurrent streams
 from being conflated. Truncation (`StopReason::MaxTokens`) drains final usage
 but rejects the summary; empty/failed/cancelled phases never commit a marker.
+The output-limit failure is a typed `CompactionOutputLimit`, distinct from the
+typed `EmptyCompactionSummary`, so the single-pass retry discriminates it
+without matching error strings.
 
 ## Invariants
 
@@ -237,7 +248,10 @@ but rejects the summary; empty/failed/cancelled phases never commit a marker.
    unresolved conflicts (the merge instruction).
 5. Failure, cancellation, or truncation at any phase commits nothing.
 6. Below the 80K-token compaction floor, behavior is the documented
-   legacy two-half split (bytes balance, no token-fit guarantee).
+   legacy two-half split (bytes balance, no token-fit guarantee). The
+   output-limit retry reuses the same two-half construction through
+   `plan_two_half_compaction`; it supplies the fit premise the legacy path
+   lacks by passing the already-fitting Single request.
 
 ## Observability
 
@@ -262,6 +276,14 @@ without new machinery (operator ruling 2026-10-18).
 A near-zero reduction on a large history is a policy smell an operator
 can see directly — the failure mode that hid the previous no-op stage.
 
+The `Agent Compaction Completed` telemetry event carries the plan and output
+facts needed to diagnose output-limit failures: `plan_kind` (`single`,
+`segments`, `segments_retry`, `single_no_cut`), `budget_bytes`,
+`summary_bytes`, and `output_tokens`. History bytes remain in `ShrinkStats`;
+the four fields are populated on the existing success/failure/cancel emission
+path, with `progress.is_some()` marking the top-level Single/final-merge call
+so concurrent segment calls do not race the telemetry.
+
 ## Failure modes
 
 | Mode | Behavior |
@@ -270,6 +292,7 @@ can see directly — the failure mode that hid the previous no-op stage.
 | Stale calibration denominator | Ratio outside trust window → discarded → 2.0 fallback |
 | Content-mix drift after calibration | 0.85 safety factor absorbs it; a segment 400 would surface as a compaction error |
 | Segment cannot fit even fully elided | Typed error, surfaced; compaction fails without committing |
+| Single-pass summary reaches the model output limit | One bounded retry through the two-half helper; a no-cut history or a failed retry surfaces the error and commits nothing |
 | Indivisible history | Single elided call (last resort) |
 | Single message larger than the whole window | Unrescuable by design: stored history is never modified and the trailing prompt is preserved verbatim, so the rescue fires, the retry is rejected again, the once-per-turn bound stops a second rescue, and the turn dies with the usage marking |
 | Transient failure of the rescue compaction | Retries inside the rescue, bounded by the shared `RetryStrategy` machinery (the threshold path retries through the turn loop; the rescue cannot — the loop-top check will not re-fire, and routing through the loop would re-send the known-oversized request). Permanent errors fail the rescue immediately |

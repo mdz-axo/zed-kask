@@ -167,14 +167,13 @@ pub(crate) fn plan_compaction(
     else {
         // No usable budget: legacy behavior — no shrink, no fit guarantee.
         let layout = history_layout(history)?;
-        let plan = two_half_plan(request, &layout, prefix_len, instruction)
-            .map(|(earlier, later)| CompactionPlan::Segments(vec![earlier, later]))
-            .unwrap_or_else(|| CompactionPlan::Single(request.clone()));
-        return Ok(PlannedCompaction {
-            plan,
-            shrink: ShrinkStats::zero(original_total),
-            merge_budget_bytes: 0,
-        });
+        return Ok(two_half_planned_compaction(
+            request,
+            &layout,
+            prefix_len,
+            instruction,
+            original_total,
+        ));
     };
 
     if preserve_request_prefix && original_total <= budget {
@@ -215,6 +214,60 @@ pub(crate) fn plan_compaction(
         shrink,
         merge_budget_bytes: budget,
     })
+}
+
+/// Plan the legacy two-half split for `request`: no pre-shrink and no fit
+/// guarantee. The below-floor path shares this construction; the
+/// output-limit retry calls this entry point on an already-fitting Single
+/// request, so each half keeps the input fit while halving the summary's
+/// output demand.
+pub(crate) fn plan_two_half_compaction(
+    request: &LanguageModelRequest,
+) -> Result<PlannedCompaction> {
+    let prefix_len = request
+        .messages
+        .iter()
+        .take_while(|message| message.role == Role::System)
+        .count();
+    let end = request.messages.len().saturating_sub(1);
+    if prefix_len >= end {
+        return Ok(PlannedCompaction {
+            plan: CompactionPlan::Single(request.clone()),
+            shrink: ShrinkStats::zero(0),
+            merge_budget_bytes: 0,
+        });
+    }
+    let instruction = request
+        .messages
+        .last()
+        .context("Missing compaction instruction")?;
+    let history = &request.messages[prefix_len..end];
+    let original_total = history_bytes(history)?;
+    let layout = history_layout(history)?;
+    Ok(two_half_planned_compaction(
+        request,
+        &layout,
+        prefix_len,
+        instruction,
+        original_total,
+    ))
+}
+
+fn two_half_planned_compaction(
+    request: &LanguageModelRequest,
+    layout: &HistoryLayout,
+    prefix_len: usize,
+    instruction: &LanguageModelRequestMessage,
+    original_total: usize,
+) -> PlannedCompaction {
+    let plan = two_half_plan(request, layout, prefix_len, instruction)
+        .map(|(earlier, later)| CompactionPlan::Segments(vec![earlier, later]))
+        .unwrap_or_else(|| CompactionPlan::Single(request.clone()));
+    PlannedCompaction {
+        plan,
+        shrink: ShrinkStats::zero(original_total),
+        merge_budget_bytes: 0,
+    }
 }
 
 /// Minimal system instruction for merging chronological segment summaries.
@@ -275,25 +328,79 @@ pub(crate) fn merge_batches(summaries: &[String], budget_bytes: usize) -> Vec<Ra
     if budget_bytes == 0 {
         return vec![0..summaries.len()];
     }
-    // Per-summary label overhead ("Segment N:") and the fixed merge-request
-    // overhead (instruction preamble + compaction prompt), reserved so a
-    // packed batch never relies on the provider's rounding.
-    const LABEL_OVERHEAD: usize = 16;
-    const FIXED_OVERHEAD: usize = 128;
     let mut batches = Vec::new();
     let mut batch_start = 0;
-    let mut batch_bytes = FIXED_OVERHEAD;
+    let mut batch_bytes = MERGE_FIXED_OVERHEAD;
     for (index, summary) in summaries.iter().enumerate() {
-        let summary_bytes = LABEL_OVERHEAD.saturating_add(summary.len());
+        let summary_bytes = MERGE_LABEL_OVERHEAD.saturating_add(summary.len());
         if batch_bytes.saturating_add(summary_bytes) > budget_bytes && index > batch_start {
             batches.push(batch_start..index);
             batch_start = index;
-            batch_bytes = FIXED_OVERHEAD;
+            batch_bytes = MERGE_FIXED_OVERHEAD;
         }
         batch_bytes = batch_bytes.saturating_add(summary_bytes);
     }
     batches.push(batch_start..summaries.len());
     batches
+}
+
+/// Per-summary label overhead ("Segment N:") and the fixed merge-request
+/// overhead (instruction preamble + compaction prompt), reserved so a
+/// packed batch never relies on the provider's rounding.
+const MERGE_LABEL_OVERHEAD: usize = 16;
+const MERGE_FIXED_OVERHEAD: usize = 128;
+/// D8-3: when every summary is individually over the merge budget, the
+/// batched reduce cannot shrink by merging (all batches are singletons).
+/// Elide the summaries deterministically so the final flat merge fits the
+/// budget instead of being rejected by the provider. Returns the input
+/// unchanged when it already fits.
+pub(crate) fn elide_summaries_to_budget(summaries: &[String], budget_bytes: usize) -> Vec<String> {
+    if budget_bytes == 0 || summaries.is_empty() {
+        return summaries.to_vec();
+    }
+    let total = MERGE_FIXED_OVERHEAD.saturating_add(
+        summaries
+            .iter()
+            .map(|summary| MERGE_LABEL_OVERHEAD.saturating_add(summary.len()))
+            .sum::<usize>(),
+    );
+    if total <= budget_bytes {
+        return summaries.to_vec();
+    }
+
+    let available = budget_bytes.saturating_sub(MERGE_FIXED_OVERHEAD);
+    let per_summary = available / summaries.len();
+    let keep_budget = per_summary
+        .saturating_sub(MERGE_LABEL_OVERHEAD)
+        .saturating_sub(ELISION_MARKER_ALLOWANCE);
+    if per_summary <= MERGE_LABEL_OVERHEAD + ELISION_MARKER_ALLOWANCE {
+        // Too many summaries to keep individually: collapse to one bounded
+        // text so the final merge is a single in-budget request.
+        let joined = summaries.join("\n");
+        let keep = available
+            .saturating_sub(MERGE_LABEL_OVERHEAD)
+            .saturating_sub(ELISION_MARKER_ALLOWANCE);
+        return vec![elide_string(
+            &joined,
+            keep,
+            joined.len().saturating_sub(keep),
+        )];
+    }
+
+    summaries
+        .iter()
+        .map(|summary| {
+            if summary.len() <= keep_budget {
+                summary.clone()
+            } else {
+                elide_string(
+                    summary,
+                    keep_budget,
+                    summary.len().saturating_sub(keep_budget),
+                )
+            }
+        })
+        .collect()
 }
 
 // ─────────────────────── §1 Deterministic pre-shrink ──────────────────────
@@ -1628,6 +1735,47 @@ mod tests {
         let summaries = vec!["tiny".to_string(), "x".repeat(900), "tiny".to_string()];
         let batches = merge_batches(&summaries, 500);
         assert_eq!(batches, vec![0..1, 1..2, 2..3]);
+    }
+
+    #[test]
+    fn elide_summaries_to_budget_bounds_the_final_merge() {
+        let summaries = vec!["x".repeat(600), "y".repeat(600), "z".repeat(600)];
+        let elided = elide_summaries_to_budget(&summaries, 1_000);
+        let total = MERGE_FIXED_OVERHEAD
+            + elided
+                .iter()
+                .map(|summary| MERGE_LABEL_OVERHEAD + summary.len())
+                .sum::<usize>();
+        assert!(
+            total <= 1_000,
+            "the elided summaries must fit the merge budget (got {total})"
+        );
+        assert!(elided.iter().all(|summary| !summary.is_empty()));
+
+        let small = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(
+            elide_summaries_to_budget(&small, 1_000),
+            small,
+            "an already-fitting input is unchanged"
+        );
+
+        // Collapse branch: 100 summaries at a 10_000-byte budget leave
+        // 98 bytes per summary, below the label + marker allowance, so the
+        // result is one elided text. The marker must be inside the budget.
+        let many: Vec<String> = (0..100).map(|_| "x".repeat(1_000)).collect();
+        let collapsed = elide_summaries_to_budget(&many, 10_000);
+        assert_eq!(collapsed.len(), 1, "the collapse branch returns one text");
+        let collapsed_total = MERGE_FIXED_OVERHEAD + MERGE_LABEL_OVERHEAD + collapsed[0].len();
+        assert!(
+            collapsed_total <= 10_000,
+            "the collapsed merge must fit the budget (got {collapsed_total})"
+        );
+
+        // Branch boundary: per_summary == 208 collapses; 209 keeps one
+        // elided text per summary.
+        let pair = vec!["x".repeat(1_000), "y".repeat(1_000)];
+        assert_eq!(elide_summaries_to_budget(&pair, 544).len(), 1);
+        assert_eq!(elide_summaries_to_budget(&pair, 546).len(), 2);
     }
 
     // ── C2 count-aware cap ──
