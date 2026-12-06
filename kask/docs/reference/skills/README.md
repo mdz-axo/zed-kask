@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-12-04
-version: "0.47.0"
+last_updated: 2026-12-06
+version: "0.47.1"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -150,7 +150,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `tdd` | Test-driven development: red → green, one vertical slice at a time, tests only at agreed seams; refactoring is not in the loop (code-review owns it) |
 | `bug-hunt` | Bug hunting expeditions against target crates using Weinberg, Beizer, Bach, Hendrickson methodologies |
 | `refactor-architecture` | End-to-end architecture refactoring: discover friction, rank candidates, walk design tree, audit duplication, plan strangler-fig migration, verify integrity |
-| `idiomatic-rust` | Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy |
+| `idiomatic-rust` | Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy: library/application routing, a source-cited GPUI annex, compile-clean bug-class checks, a drift-checked example harness, and a behavioral eval |
 | `data-systems-correctness` | Design and verify data-layer correctness — model access patterns and invariants, choose isolation/replication/partitioning deliberately, reproduce write skew/lost-update/phantom anomalies, and prove conflict-safe behavior with tests |
 | `production-readiness` | Audit and harden a service for real production — integration-point timeouts, bounded retries/backoff, circuit breakers, bulkheads, health checks, observability, honest capacity estimates, deploy/rollback verification |
 

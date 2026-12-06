@@ -1,6 +1,6 @@
 ---
 name: idiomatic-rust
-description: "Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy as extrinsic oracles. Propose type-driven solutions informed by LSP code actions and refine through adversarial review verified against compiler feedback."
+description: "Type-driven Rust design through eight design principles, grounded by rust-analyzer and clippy as extrinsic oracles. Use when writing or changing Rust, designing a Rust type or API, debugging borrow-checker, lifetime, trait, or clippy findings, or reviewing a Rust design (not a diff) — .rs files, cargo, crates, rustdoc, tests — even when the user does not ask for idiomatic code. Propose type-driven solutions informed by LSP code actions and refine through adversarial review verified against compiler feedback."
 audience: user
 ---
 
@@ -48,6 +48,30 @@ Each compiler diagnostic is interpreted through the type-driven lens:
 - Panic path → Principle 7 (errors as values)
 - Unsafe block → Principle 8 (unsafe as contract)
 
+**Lint-policy boundary.** This workspace's `[workspace.lints]` is deliberately
+minimal: specific denies (`dbg_macro`, `todo`, `redundant_clone`,
+`disallowed_methods`) and no general style restriction. A clean clippy capture
+is therefore a floor, not evidence of idiomatic design; the API-guideline gate
+and the challenge bug-class checklist remain necessary. Before citing a lint as
+machine-checkable, confirm on the local toolchain that it fires — a lint that
+does not fire is not an oracle.
+
+## Library and application targets
+
+Classify the target before designing, and state the evidence in the inquiry's
+`reasoning`:
+
+- **Library** — the crate has a `lib.rs`, public items other crates consume, or
+  a published `Cargo.toml`. Apply the API-design rules strictly: private fields,
+  common traits, `#[non_exhaustive]` where evolution is expected, and the
+  API-guideline checklist gate.
+- **Application** — a binary, UI, or internal module. Favor simplicity and
+  directness: concrete types, `String`/`&str` over `impl Into<String>`,
+  `anyhow`-style errors, `Vec` returns, and no speculative generality.
+
+If the target is ambiguous, say which classification you assumed. The
+classification changes strictness, not the eight principles or the gates.
+
 ## D/P labelling
 
 Design proposals and the adversarial review's findings are P — judgment,
@@ -67,6 +91,8 @@ cites is in the measured list; a proposal the compiler has not seen is
 ## When to Use
 
 - Assessing a Rust design problem against the eight design principles to identify invariants, invalid states, ownership graphs, and error domains.
+- Writing or changing Rust where type design, ownership, error handling, or API shape is load-bearing: new crates, modules, types, traits, `.rs` files, `Cargo.toml`, tests, or rustdoc.
+- Debugging borrow-checker, lifetime, trait-impl, or clippy findings by mapping each diagnostic to the principle it violates.
 - Proposing type-driven Rust solutions with code examples, applying algebraic types, ownership patterns, error propagation, and trait design.
 - Conducting adversarial reviews of a Rust design proposal to find gaps, test edge cases, challenge assumptions, and identify deeper ecosystem connections.
 - Deciding whether an idiomatic-rust design has converged, from compiler diagnostics and clippy counts rather than a self-scored critique.
@@ -320,6 +346,37 @@ together.
 - [unsafe-no-mangle-unsafe](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/unsafe-no-mangle-unsafe.md) — Rust 2024: `#[unsafe(no_mangle)]`, `#[unsafe(export_name = "...")]`, `#[unsafe(link_section = "...")]` — not the bare attribute forms.
 - [async-cancel-safety](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/async-cancel-safety.md) — futures used in `tokio::select!` branches must be cancellation-safe.
 
+## Reference-model retrieval for the Rust guides
+
+`zk-ref-open` carries the published Rust sources behind this skill's guidance
+(bundle run `ab4c45e25749aff9cf0090c62b10e10f8f50de47499ef5d24f05677e04b473c2`):
+
+- Microsoft Pragmatic Rust Guidelines (MIT) —
+  `corpus:zk-ref-open::fine:utf8-6d6963726f736f66742d727573742d67756964656c696e65732e68746d6c:196`.
+- Google Rust Style Guide (CC BY 3.0) —
+  `corpus:zk-ref-open::fine:utf8-676f6f676c652d727573742d7374796c652d67756964652e68746d6c:101`.
+- Rust Design Patterns (MPL-2.0) —
+  `corpus:zk-ref-open::fine:utf8-727573742d64657369676e2d7061747465726e732e706466:424`.
+- Effective Rust (David Drysdale) — operator-owned definitional commentary,
+  `corpus:zk-ref-open::fine:utf8-6566666563746976652d727573742d636f6d6d656e746172792e6d64:19`.
+  The origin text is **not** shipped: the online edition's CC BY-NC-ND 4.0 label
+  could not be verified beyond © 2024 Galloglass Consulting Limited, so the
+  corpus carries the project's own-words commentary with its `Reference model
+  origin` and `Stands in for` header. Cite the commentary, never the origin
+  work as if its text were in the corpus.
+
+Retrieve these through `curator_federated_search`; do not substitute
+BeautifulRust's secondary digests for the originals.
+
+## Framework annex: GPUI
+
+`references/gpui.md` is the framework-exception annex for GPUI work. It records
+(a) GPUI conventions that general Rust advice must leave alone and (b) GPUI bug
+classes that compile cleanly. Read it when the crate depends on `gpui`. Every
+entry cites the workspace GPUI source or a local test against the workspace
+GPUI version recorded in the file; unverified entries are omitted, not guessed.
+`gpui-bench` owns benchmarking; this annex owns idiom and correctness only.
+
 ## Registry Templates
 
 | Template | Purpose |
@@ -356,9 +413,12 @@ the templates:
 
 - `bash kask/scripts/check-skill-lisp-forms.sh` — `IR-1` and `IR-2` through the `lisp-receipts` blocks beside the forms (the receipts carry the cases, the SKILL.md owns them, per the 2026-09-30 ruling): a passing inquiry, an uncited diagnostic code, no invariants, no baseline; a converged proposal, each `continue` reason alone, a finding citing an unmeasured code, an empty citation list, the third-iteration stop, the iteration-four stop, an uncompiled proposal, a tail oscillation, and `unsafe` with and without a Miri result.
 - `bash kask/scripts/cargo-test-nonzero.sh -p agent --lib idiomatic_rust_` — the **Compiler facts** filter over cargo JSON records (a clean build, lints, a type error, a build that fails with no diagnostic, non-JSON lines mixed in, a lint present in both captures, the experiment-record sequence, the three Miri outcomes), and the three templates in their not-run, clean and reported states.
+- `bash kask/scripts/check-rust-skill-examples.sh` — compiles the Rust patterns this skill teaches from `kask/scripts/rust-skill-examples.json` in a temporary crate, and fails if an example's anchor text has drifted out of the skill or templates. The skill's examples are inline fragments, not fenced blocks, so the harness is curated and drift-checked rather than extracted.
+- `evals/` — two behavioral eval cases with per-assertion graders and a with/without-skill protocol. Run them manually (they are model runs, not CI gates) and record results under `~/Documents/zk-data/skills/idiomatic-rust/evals/{date}-{run}/`. First runs (2026-12-06): `library-api-design` scored 8/8 with and 8/8 without (a ceiling result); `compile-clean-bugs` scored 6/10 with and 6/10 without, with both runs missing public `bool` parameters, unchecked arithmetic, and collection-level trait-contract tests. Neither case discriminated; the second is the regression case for the bug-class guidance.
 
-These are computation and handoff checks. No test establishes that a design
-the gates pass is a good design.
+The first three are computation and handoff checks. No test establishes that a
+design the gates pass is a good design; the eval case is the outcome check, and
+its result is evidence about one task, not proof of general design quality.
 
 ## Constraints
 

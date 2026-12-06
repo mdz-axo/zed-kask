@@ -148,6 +148,28 @@ Rust concepts rarely exist in isolation. Connect this design to broader patterns
 
 For each gap or edge case, state: what specifically must change, which principle it addresses, and how much it improves the design. These directives feed the next inquiry.
 
+### 6. Hunt Compile-Clean Bug Classes
+
+The compiler accepting the proposal is not evidence that these are absent. Check
+each one and record a `gap` plus a `refinement_directive` for every hit:
+
+- A hand-written `Ord` with a derived or disagreeing `PartialEq`/`Hash` — these
+  silently corrupt `BTreeMap`, `HashMap`, `sort`, and `dedup`.
+- A `MutexGuard` held across `.await`, returned to a caller, a user closure
+  called under a lock, or a poisoned lock recovered with `into_inner`.
+- Check-then-unwrap (`if x.is_some() { x.unwrap() }`) and `match` where a
+  combinator is clearer, or the reverse.
+- `HashMap` iteration order leaking into output, reports, or tests.
+- `as` casts that truncate, wrap, or lose sign on reachable input.
+- `unwrap()`/`expect()` on paths external input can reach, and panics used for
+  expected failures.
+- Destructors that fail, block, or panic; a safe function that can cause
+  undefined behavior through any sequence of safe calls; `unsafe impl
+  Send`/`Sync` used to silence the compiler.
+
+Cite `diagnostic_codes` only from the measured lists above; a bug class you
+found by reading carries an empty list and is labelled as such.
+
 ## Output
 
 ```json

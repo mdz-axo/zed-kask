@@ -3221,6 +3221,66 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["programming language"],
         authority: "operator ruling 2026-12-04 (disambiguation audit); Klabnik & Nichols, The Rust Programming Language; Rust Reference",
     },
+    DerivedConcept {
+        term: "software_design_pattern",
+        aliases: &[
+            "design pattern",
+            "design patterns",
+            "software design patterns",
+        ],
+        identity: "a named, reusable description of a recurring design problem and its solution structure within a context, providing a shared design vocabulary",
+        definition: "Erich Gamma, Richard Helm, Ralph Johnson & John Vlissides, Design Patterns: Elements of Reusable Object-Oriented Software (Addison-Wesley, 1994): records a recurring design problem, its solution structure, and the context in which the solution applies, so designers can name and compare solutions rather than re-derive them. In zed-kask it grounds idiomatic-rust's type-driven pattern menu and the BeautifulRust report's framework-pattern vocabulary.",
+        constituents: &["software design", "object-oriented design", "software"],
+        authority: "operator ruling 2026-12-06; Gamma, Helm, Johnson & Vlissides, Design Patterns (Addison-Wesley, 1994)",
+    },
+    DerivedConcept {
+        term: "software_module",
+        aliases: &["software modules", "program module", "program modules"],
+        identity: "a unit of software decomposition whose interface hides a design decision that may change independently",
+        definition: "David L. Parnas, 'On the Criteria To Be Used in Decomposing Systems into Modules', Communications of the ACM 15(12):1053-1058 (1972), doi:10.1145/361598.361623: decomposes a system by design decisions that are likely to change, with each module hiding one such decision behind an interface rather than exposing it to the rest of the system. In zed-kask it grounds idiomatic-rust's library/application module boundary and deep-module's information-hiding test.",
+        constituents: &["software", "software design", "information hiding"],
+        authority: "operator ruling 2026-12-06; Parnas, Communications of the ACM 15(12):1053-1058 (1972), doi:10.1145/361598.361623",
+    },
+    DerivedConcept {
+        term: "idiom",
+        aliases: &["idioms", "programming idiom", "programming idioms"],
+        identity: "a commonly used style, guideline, or pattern largely agreed upon by a programming-language community, so idiomatic code communicates intent to that community",
+        definition: "Rust Design Patterns (rust-unofficial), 'Idioms' (https://rust-unofficial.github.io/patterns/idioms/): defines idioms as commonly used styles, guidelines and patterns largely agreed upon by a community, and observes that writing idiomatic code lets other developers understand what is happening because source code exists for humans. In zed-kask it names the community-convention layer of idiomatic-rust, distinct from compiler-enforced rules.",
+        constituents: &["software", "programming language", "software design"],
+        authority: "operator ruling 2026-12-06; Rust Design Patterns (rust-unofficial), 'Idioms'",
+    },
+    DerivedConcept {
+        term: "newtype",
+        aliases: &["newtypes", "newtype pattern"],
+        identity: "a single-field wrapper type that creates a distinct static type over an existing representation, preventing implicit interchange with the wrapped type",
+        definition: "Rust API Guidelines C-NEWTYPE: newtypes statically distinguish different interpretations of an underlying type, so the compiler rejects mixing them until an explicit conversion is performed. In Rust the wrapper is a single-field tuple struct with the same representation and no implicit conversion. In zed-kask it grounds idiomatic-rust's validating-newtype rule: construction is fallible through TryFrom when the invariant is non-total, never an infallible From from the raw type.",
+        constituents: &["type system", "type safety", "software"],
+        authority: "operator ruling 2026-12-06; Rust API Guidelines C-NEWTYPE",
+    },
+    DerivedConcept {
+        term: "lint",
+        aliases: &["lints", "linter", "linters"],
+        identity: "a named static-analysis check that reports a suspicious or non-conforming construct without executing the program",
+        definition: "Stephen C. Johnson, 'Lint, a C Program Checker' (Bell Laboratories, 1978): a static checker that examines a program more globally and leisurely than the compiler, reporting constructs that are likely errors or portability hazards without running the program. In zed-kask it names the rustc and clippy checks used as idiomatic-rust's extrinsic oracle; a cited lint is relied on only after it has been shown to fire on the local toolchain.",
+        constituents: &["static analysis", "software_defect", "software"],
+        authority: "operator ruling 2026-12-06; Johnson, Lint, a C Program Checker (Bell Laboratories, 1978)",
+    },
+    DerivedConcept {
+        term: "builder_pattern",
+        aliases: &["builder", "builders", "builder patterns"],
+        identity: "a separate builder type that collects required and optional configuration and terminates in construction of a target value",
+        definition: "Rust API Guidelines C-BUILDER and Gamma, Helm, Johnson & Vlissides, Design Patterns (1994), Builder: separates the construction of a complex value from its representation by introducing a TBuilder that receives required parameters at construction, offers chainable configuration methods, and builds the T in one or more terminal methods. In zed-kask it grounds idiomatic-rust's complex-construction guidance, including the rule that a validating builder performs final validation in build() rather than in each setter.",
+        constituents: &["software design", "object-oriented design", "software"],
+        authority: "operator ruling 2026-12-06; Rust API Guidelines C-BUILDER; Gamma, Helm, Johnson & Vlissides, Design Patterns (Addison-Wesley, 1994)",
+    },
+    DerivedConcept {
+        term: "differential_testing",
+        aliases: &["differential test", "differential tests"],
+        identity: "a testing technique that runs multiple implementations of one specification on the same inputs and compares observable results to reveal discrepancies",
+        definition: "William M. McKeeman, 'Differential Testing for Software', Digital Technical Journal 10(1):100-107 (1998): supplies the same inputs to multiple implementations of a specification and compares their observable behavior, so a disagreement localizes a defect without requiring a complete oracle for every output. In zed-kask it names the behavior-equivalence method a future rust-port skill would use; it is not currently a load-bearing claim of idiomatic-rust.",
+        constituents: &["software testing", "test oracle", "software"],
+        authority: "operator ruling 2026-12-06; McKeeman, Digital Technical Journal 10(1):100-107 (1998)",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
 /// alphanumerics only, separators and case folded away.
@@ -5405,6 +5465,117 @@ mod tests {
             assert_eq!(
                 resolved.tier, "core",
                 "{term} is an audit heuristic and must stay coarse, not privately canonicalized: {resolved:?}"
+            );
+        }
+    }
+
+    /// expect: [P5, P8.3] The 2026-12-06 Rust-skill anchor rulings resolve on
+    /// the derived rung with their published authorities, every constituent
+    /// resolves above `tier == "core"`, and the four methodological labels the
+    /// operator left coarse stay coarse.
+    #[test]
+    fn rust_skill_anchor_rulings_resolve_as_ruled() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            (
+                "software_design_pattern",
+                &[
+                    "design pattern",
+                    "design patterns",
+                    "software design patterns",
+                ],
+                "Gamma",
+            ),
+            (
+                "software_module",
+                &["software modules", "program module", "program modules"],
+                "Parnas",
+            ),
+            (
+                "idiom",
+                &["idioms", "programming idiom", "programming idioms"],
+                "Rust Design Patterns",
+            ),
+            ("newtype", &["newtypes", "newtype pattern"], "C-NEWTYPE"),
+            ("lint", &["lints", "linter", "linters"], "Johnson"),
+            (
+                "builder_pattern",
+                &["builder", "builders", "builder patterns"],
+                "C-BUILDER",
+            ),
+            (
+                "differential_testing",
+                &["differential test", "differential tests"],
+                "McKeeman",
+            ),
+        ];
+
+        for (expected_term, aliases, source_marker) in cases {
+            for candidate in std::iter::once(*expected_term).chain(aliases.iter().copied()) {
+                let concept = resolve_derived(candidate).unwrap_or_else(|| {
+                    panic!("{candidate} must resolve in DERIVED_CONCEPTS to {expected_term}")
+                });
+                assert_eq!(
+                    concept.term, *expected_term,
+                    "{candidate} must map to {expected_term}"
+                );
+                assert!(
+                    concept.authority.contains("operator ruling 2026-12-06"),
+                    "{candidate} authority missing the 2026-12-06 ruling: {}",
+                    concept.authority
+                );
+                assert!(
+                    concept.authority.contains(source_marker),
+                    "{candidate} authority missing primary source marker {source_marker}: {}",
+                    concept.authority
+                );
+                assert!(
+                    !concept.identity.is_empty() && !concept.definition.is_empty(),
+                    "{candidate} must carry non-empty identity and definition"
+                );
+
+                let resolved = crate::term_resolution::resolve_term(candidate);
+                assert_eq!(
+                    (
+                        resolved.tier.as_str(),
+                        resolved.namespace.as_str(),
+                        resolved.concept.as_str()
+                    ),
+                    ("derived", "derived", *expected_term),
+                    "{candidate} must resolve on the derived rung through resolve_term: {resolved:?}"
+                );
+                assert!(
+                    resolved
+                        .authority
+                        .as_deref()
+                        .is_some_and(|auth| auth.contains("operator ruling 2026-12-06")),
+                    "{candidate} full-ladder resolution must carry the 2026-12-06 ruling: {resolved:?}"
+                );
+            }
+
+            let concept = resolve_derived(expected_term).expect("canonical term resolves");
+            assert!(
+                !concept.constituents.is_empty(),
+                "{expected_term} must declare constituents"
+            );
+            for constituent in concept.constituents {
+                let resolved = crate::term_resolution::resolve_term(constituent);
+                assert_ne!(
+                    resolved.tier, "core",
+                    "constituent {constituent:?} of {expected_term} fell to coarse core: {resolved:?}"
+                );
+            }
+        }
+
+        for term in [
+            "trigger-description design",
+            "framework-exception annex",
+            "compile-every-example harness",
+            "behavioral with/without eval",
+        ] {
+            let resolved = crate::term_resolution::resolve_term(term);
+            assert_eq!(
+                resolved.tier, "core",
+                "{term} has no published anchor and stays coarse by the 2026-12-06 ruling: {resolved:?}"
             );
         }
     }

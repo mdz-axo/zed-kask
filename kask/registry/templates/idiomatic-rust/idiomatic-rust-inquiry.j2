@@ -104,6 +104,34 @@ missed. The diagnostics above are from the current code, not from memory.
 
 ## Assessment Method
 
+0. **Classify the target.** Decide library vs application from the code: a
+   `lib.rs`, public items other crates consume, or a published `Cargo.toml`
+   means library; a binary, UI, or internal module means application. State the
+   evidence and the classification in `reasoning`. Library targets get the
+   API-design rules strictly; application targets get simplicity and
+   directness (concrete types, `anyhow`-style errors, no speculative
+   generality). If ambiguous, state the assumption.
+
+0b. **Work the borrow-checker ladder before recommending `clone`, `Rc`, `Arc`,
+   `RefCell`, or `Mutex`.** In order: shorten the borrow with a block or a named
+   `let`; split a long expression into typed intermediates; move a field out of
+   `&mut self` with `std::mem::take`, `std::mem::replace`, or `Option::take`;
+   split a large struct so disjoint fields borrow separately; only then clone
+   small immutable data deliberately, or use indices into an owning `Vec` /
+   `Rc<RefCell<_>>` as a last resort. A clone whose only job is to silence the
+   borrow checker is a finding, not a fix.
+
+0c. **Scan for bug classes that compile cleanly.** Check: a hand-written `Ord`
+   whose `PartialEq`/`Hash` disagree with it; a `MutexGuard` held across
+   `.await`, returned to a caller, or a poisoned lock recovered with
+   `into_inner`; check-then-unwrap (`if x.is_some() { x.unwrap() }`); `HashMap`
+   iteration order leaking into output or tests; `as` casts that truncate, wrap,
+   or lose sign; `unwrap()`/`expect()` on paths external input can reach;
+   destructors that fail, block, or panic; and safe functions that can cause
+   undefined behavior through safe calls. Record each as a
+   `principle_violations` or `invalid_states` entry, citing `diagnostic_codes`
+   only when the compiler actually reported the code.
+
 For each of the eight principles, ask:
 
 1. Does the current/proposed design satisfy it?
@@ -114,9 +142,9 @@ Then synthesize:
 
 - **Invariants:** What must always be true? List each one — these are your type system's contract with correctness.
 - **Invalid states:** What states are currently possible that should never occur? Each one is a type design failure.
-- **Ownership graph:** Map who creates, observes, mutates, and destroys each value. Identify any unclear or circular ownership.
-- **Error domain:** What can fail? At what level should each failure be handled? Is any error silently swallowed?
-- **Principle violations:** Which of the eight principles does the design violate? Rank by severity.
+- **Ownership graph:** Map who creates, observes, mutates, and destroys each value. Identify any unclear or circular ownership, and name the borrow-checker ladder step that resolves each contested borrow.
+- **Error domain:** What can fail? At what level should each failure be handled? Is any error silently swallowed? Is any expected failure currently a panic?
+- **Principle violations:** Which of the eight principles does the design violate? Rank by severity, including any compile-clean bug class found in step 0c.
 - **Improvement targets:** What specific type, ownership, or error changes would address the violations? Order by impact.
 
 ## Output

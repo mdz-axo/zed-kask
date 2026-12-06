@@ -83,8 +83,8 @@ redesign on addressing these refinements.
 
 Start with the type. Before you write a single function body, design the types that make wrong usage impossible:
 
-- Replace `String` with a newtype that validates at construction: `pub struct UserId(String);` with `impl TryFrom<String>`.
-- Replace `bool` with a two-variant enum: `enum ConnectionState { Connected, Disconnected }` — never `is_connected: bool`.
+- Replace `String` with a newtype that validates at construction: `pub struct UserId(String);` with `impl TryFrom<String>`. A validating newtype never offers an infallible `From<String>` from the raw type.
+- Replace `bool` with a two-variant enum: `enum ConnectionState { Connected, Disconnected }` — never `is_connected: bool`. No `bool` in public or shared signatures; use an enum or two methods. The only exception is a private helper whose call sites sit a few lines away.
 - Replace `Vec<T>` with a non-empty type: use `NonEmpty<T>` from a crate, or wrap in a newtype.
 - Replace raw integers with unit-aware newtypes: `Duration(u64)`, `Percentage(f64)`, `Bytes(usize)`.
 - Replace `Option<T>` where `None` is invalid with a type that cannot be `None`.
@@ -100,11 +100,12 @@ Map the ownership DAG. For each value:
 
 ### 3. Error Design
 
-- Every fallible function returns `Result<T, E>`, never `Option<T>` for errors.
-- Use `thiserror` for library errors, `anyhow` for application errors.
-- Never `unwrap()` or `expect()` in library code — propagate errors.
-- Document every panic. If a function panics, the doc comment must say when.
-- Consider `#[must_use]` on `Result` return types.
+- Choose the mechanism by contract: `Option<T>` when absence is normal (`first()`, `checked_add`); `Result<T, E>` when the caller may need to know what went wrong; panic only for a bug or violated invariant inside your code. Never use `Option<T>` for an error and never use panic for bad input.
+- Every fallible function returns `Result<T, E>`. Use `thiserror` for library errors, `anyhow` for application errors.
+- Library error types implement `std::error::Error` (hence `Debug` + `Display`), are `Send + Sync + 'static`, implement `source()` for wrapped causes, and use `From<Upstream>` so `?` converts. `Display` messages are lowercase, concise, and have no trailing punctuation. Never expose `anyhow::Error` in a library's public API.
+- Never `unwrap()` or `expect()` in library code — propagate errors. Every intentional panic carries a message with the relevant values; prefer `expect("reason")` to `unwrap()`.
+- Document failure modes: `# Errors` for any `Result`, `# Panics` for any reachable panic, `# Safety` for every `unsafe fn`. Doc examples use `?` with hidden `fn main` scaffolding, never `unwrap()`, because users copy them.
+- Consider `#[must_use]` on `Result` return types and on types whose discarding is a bug.
 
 ### 4. Trait Design
 
