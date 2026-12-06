@@ -18,8 +18,9 @@ use zeroize::Zeroizing;
 
 use crate::approval::{ApprovalError, ApprovalPort};
 use crate::config::WalletConfig;
-use crate::engine::{HttpConnectorFactory, WalletEngine};
+use crate::engine::{HttpConnectorFactory, WalletEngine, WalletError};
 use crate::server::WalletServer;
+use crate::storage::LedgerRow;
 
 /// Approval port that approves every spend. `echo_won_fields` mirrors the
 /// request's WoN settlement fields into the receipt, as the editor does for
@@ -36,6 +37,12 @@ impl ApprovePort {
             echo_won_fields,
         }
     }
+}
+
+/// Insert a legacy NWC ledger row so reconciliation tests can exercise rows
+/// written before NWC payments were disabled.
+pub fn insert_legacy_nwc_row(engine: &WalletEngine, row: LedgerRow) -> Result<(), WalletError> {
+    engine.insert_ledger_row_for_test(&row)
 }
 
 /// In-memory regtest wallet server with the caller's approval port.

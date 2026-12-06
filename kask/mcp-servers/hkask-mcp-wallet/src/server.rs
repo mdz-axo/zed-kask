@@ -142,7 +142,8 @@ pub struct WalletPayInvoiceParams {
     pub idempotency_key: String,
     /// BOLT11 invoice to pay.
     pub bolt11: String,
-    /// Payment rail: `"cashu"` or `"nwc"`.
+    /// Payment rail: `"cashu"`. NWC payments are disabled because NIP-47
+    /// cannot enforce the approved fee cap before settlement.
     pub rail: RailParam,
     /// Optional allowlisted Cashu mint URL when `rail == "cashu"`.
     #[serde(default)]
@@ -378,7 +379,7 @@ impl WalletServer {
     }
 
     #[tool(
-        description = "Pay a BOLT11 invoice via Cashu NUT-05 melt (with NUT-08 fee change) or NWC. Requires mandatory native editor approval and an idempotency_key."
+        description = "Pay a BOLT11 invoice via Cashu NUT-05 melt (with NUT-08 fee change). NWC payments are disabled because NIP-47 cannot enforce the approved fee cap before settlement. Requires mandatory native editor approval and an idempotency_key."
     )]
     pub async fn wallet_pay_invoice(
         &self,

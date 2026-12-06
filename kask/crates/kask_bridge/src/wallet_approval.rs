@@ -560,6 +560,19 @@ pub(crate) fn spend_approval_detail(
     ))
 }
 
+/// NWC cannot enforce a hard fee cap before settlement (NIP-47 has no
+/// fee-cap field), so NWC spends are disabled. Non-spend NWC operations
+/// (balance, invoice, lookup) remain available.
+fn refuse_nwc_spend_with_hard_fee_cap(intent: &SpendIntent) -> Result<(), InferenceErrorPayload> {
+    if intent.rail == PaymentRail::Nwc {
+        return Err(refusal(
+            "PolicyDenied",
+            "NWC payments are disabled: NIP-47 cannot enforce the approved fee cap before settlement; use Cashu",
+        ));
+    }
+    Ok(())
+}
+
 fn won_settlement_approval_message(intent: &WonSettlementIntent) -> String {
     format!(
         "[{}] Approve WoN settlement of {}?",
@@ -759,6 +772,11 @@ async fn handle_with_state(
                     "Auth",
                     "the wallet_spend_approve grant was revoked before execution",
                 )));
+                return;
+            }
+
+            if let Err(err) = refuse_nwc_spend_with_hard_fee_cap(&intent) {
+                let _ = reply.send(Err(err));
                 return;
             }
 
@@ -1741,5 +1759,31 @@ mod tests {
             }
             other => panic!("expected SpendApproved, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nwc_spend_is_refused_because_nip47_cannot_enforce_a_hard_fee_cap() {
+        let intent = SpendIntent {
+            intent_id: "intent-nwc".into(),
+            idempotency_key: "idem-nwc".into(),
+            rail: PaymentRail::Nwc,
+            network: WalletNetwork::Regtest,
+            amount: Satoshis::new(500),
+            max_fee: Satoshis::new(10),
+            mint_url: None,
+            destination_summary: "lnbcrt10u...".into(),
+            destination_hash: "ab".repeat(32),
+            bolt11: None,
+            created_at: 0,
+        };
+        let err =
+            refuse_nwc_spend_with_hard_fee_cap(&intent).expect_err("NWC spend must be refused");
+        assert_eq!(err.code, "PolicyDenied");
+        assert!(err.message.contains("cannot enforce"), "{}", err.message);
+
+        let mut cashu = intent;
+        cashu.rail = PaymentRail::Cashu;
+        cashu.mint_url = Some("http://127.0.0.1:3338".into());
+        assert!(refuse_nwc_spend_with_hard_fee_cap(&cashu).is_ok());
     }
 }

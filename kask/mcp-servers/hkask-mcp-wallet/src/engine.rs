@@ -445,6 +445,13 @@ impl WalletEngine {
         })
     }
 
+    /// Test-only ledger insertion for legacy NWC rows. Production NWC payments
+    /// are disabled, but reconciliation must still resolve rows written by
+    /// earlier versions.
+    pub(crate) fn insert_ledger_row_for_test(&self, row: &LedgerRow) -> Result<(), WalletError> {
+        self.ledger.insert(row).map_err(WalletError::Ledger)
+    }
+
     /// Register a P2PK signing key so `receive_ecash` can redeem NUT-11 locked tokens.
     pub fn with_p2pk_key(mut self, key: SecretKey) -> Self {
         self.p2pk_signing_keys.push(key);
@@ -1225,245 +1232,15 @@ impl WalletEngine {
                 }
             }
             "nwc" => {
-                let max_fee_sats = self.config.max_fee_sats;
-                let intent_id = uuid::Uuid::new_v4().to_string();
-                let ledger_row = LedgerRow {
-                    id: intent_id.clone(),
-                    idempotency_key: idem.to_string(),
-                    direction: "outbound".to_string(),
-                    rail: "nwc".to_string(),
-                    network: self.config.network.as_str().to_string(),
-                    mint_url: None,
-                    payment_hash: Some(decoded.payment_hash.clone()),
-                    amount_sats: amount_sats.as_u64(),
-                    fee_sats: max_fee_sats,
-                    status: "awaiting_approval".to_string(),
-                    target_summary: decoded
-                        .description
-                        .clone()
-                        .unwrap_or_else(|| format!("BOLT11 {}", &decoded.payment_hash[..16])),
-                    nostr_event_id: None,
-                    approval_id: None,
-                    created_at: now,
-                    updated_at: now,
-                    saga_id: None,
-                    quote_id: None,
-                    preimage: None,
-                };
-                self.ledger.insert(&ledger_row).map_err(|e| match e {
-                    LedgerError::Duplicate(k) => WalletError::Duplicate(format!(
-                        "duplicate payment_hash or idempotency_key ({k}); inspect wallet_transactions or run wallet_reconcile"
-                    )),
-                    other => WalletError::Ledger(other),
-                })?;
-
-                let approval_req = WalletSpendRequestWire {
-                    intent_id: intent_id.clone(),
-                    idempotency_key: idem.to_string(),
-                    rail: "nwc".to_string(),
-                    network: self.config.network.as_str().to_string(),
-                    amount_sats: amount_sats.as_u64(),
-                    max_fee_sats,
-                    mint_url: None,
-                    destination_summary: ledger_row.target_summary.clone(),
-                    destination_hash: sha256_hex(bolt11.trim().as_bytes()),
-                    bolt11: Some(bolt11.trim().to_string()),
-                    created_at: now,
-                    is_restore: false,
-                    is_ecash_send: false,
-                    won_tx_hex: None,
-                    won_psbt: None,
-                    won_condition_id: None,
-                    won_commit_id: None,
-                };
-
-                match self.approval.request_spend_approval(approval_req).await {
-                    Ok(appr) => {
-                        if let Err(error) = ensure_approval_matches(
-                            &appr,
-                            &intent_id,
-                            amount_sats.as_u64(),
-                            max_fee_sats,
-                            self.config.network,
-                            "nwc",
-                            &sha256_hex(bolt11.trim().as_bytes()),
-                        ) {
-                            // NWC approval may already have executed the
-                            // payment. Do not mark it declined: reconciliation
-                            // must resolve the outcome by payment hash.
-                            warn_ledger_err(
-                                "pay_nwc_approval_mismatch",
-                                &intent_id,
-                                self.ledger.update_status(
-                                    &intent_id,
-                                    "reconciling",
-                                    None,
-                                    None,
-                                    now_unix_secs(),
-                                ),
-                            );
-                            return Err(error);
-                        }
-                        let Some(preimage) = appr.nwc_preimage.as_deref() else {
-                            warn_ledger_err(
-                                "pay_nwc_missing_preimage",
-                                &intent_id,
-                                self.ledger.update_status(
-                                    &intent_id,
-                                    "reconciling",
-                                    None,
-                                    Some(&appr.approval_id),
-                                    now_unix_secs(),
-                                ),
-                            );
-                            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
-                                "editor NWC approval omitted preimage; marked reconciling"
-                                    .to_string(),
-                            )));
-                        };
-                        if verify_preimage_matches_payment_hash(preimage, &decoded.payment_hash)
-                            .is_err()
-                        {
-                            warn_ledger_err(
-                                "pay_nwc_bad_preimage",
-                                &intent_id,
-                                self.ledger.update_status(
-                                    &intent_id,
-                                    "reconciling",
-                                    None,
-                                    Some(&appr.approval_id),
-                                    now_unix_secs(),
-                                ),
-                            );
-                            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
-                                "NWC preimage failed SHA-256 verification against payment_hash"
-                                    .to_string(),
-                            )));
-                        }
-                        let Some(fee_paid) = appr.nwc_fee_paid_sats else {
-                            warn_ledger_err(
-                                "pay_nwc_missing_fee",
-                                &intent_id,
-                                self.ledger.update_status(
-                                    &intent_id,
-                                    "reconciling",
-                                    None,
-                                    Some(&appr.approval_id),
-                                    now_unix_secs(),
-                                ),
-                            );
-                            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
-                                "editor NWC approval omitted the settled fee; marked reconciling"
-                                    .to_string(),
-                            )));
-                        };
-                        // Trust-boundary check: the editor is the approval
-                        // authority, but a settled fee above the approved cap
-                        // is never a normal settlement. Keep the row
-                        // reconcilable so the outcome is resolved by
-                        // lookup_invoice, not reported as settled.
-                        if fee_paid > max_fee_sats {
-                            warn_ledger_err(
-                                "pay_nwc_fee_cap_exceeded",
-                                &intent_id,
-                                self.ledger.update_status(
-                                    &intent_id,
-                                    "reconciling",
-                                    Some(fee_paid),
-                                    Some(&appr.approval_id),
-                                    now_unix_secs(),
-                                ),
-                            );
-                            return Err(WalletError::Approval(ApprovalError::FeeCapExceeded(
-                                format!(
-                                    "settled fee {fee_paid} sats exceeds approved max_fee_sats {max_fee_sats}; marked reconciling"
-                                ),
-                            )));
-                        }
-                        self.ledger.update_status(
-                            &intent_id,
-                            "settled",
-                            Some(fee_paid),
-                            Some(&appr.approval_id),
-                            now_unix_secs(),
-                        )?;
-                        Ok(PayInvoiceReport {
-                            ledger_id: intent_id,
-                            approval_id: appr.approval_id,
-                            rail: "nwc".to_string(),
-                            mint_url: None,
-                            payment_hash: decoded.payment_hash,
-                            amount_sats: amount_sats.as_u64(),
-                            fee_paid_sats: fee_paid,
-                            preimage: Some(preimage.to_ascii_lowercase()),
-                            status: "settled".to_string(),
-                        })
-                    }
-                    Err(ApprovalError::Timeout(msg)) => {
-                        warn_ledger_err(
-                            "pay_nwc_timeout",
-                            &intent_id,
-                            self.ledger.update_status(
-                                &intent_id,
-                                "reconciling",
-                                None,
-                                None,
-                                now_unix_secs(),
-                            ),
-                        );
-                        Err(WalletError::Approval(ApprovalError::Timeout(msg)))
-                    }
-                    Err(ApprovalError::PaymentFailed(msg)) => {
-                        warn_ledger_err(
-                            "pay_nwc_failed",
-                            &intent_id,
-                            self.ledger.update_status(
-                                &intent_id,
-                                "failed",
-                                None,
-                                None,
-                                now_unix_secs(),
-                            ),
-                        );
-                        Err(WalletError::Approval(ApprovalError::PaymentFailed(msg)))
-                    }
-                    // Uncertain outcomes: the editor may already have paid.
-                    // Never mark these `declined` — reconciliation must resolve
-                    // them via lookup_invoice, and the active payment_hash
-                    // must stay reserved so a retry cannot double-pay.
-                    Err(
-                        err @ (ApprovalError::FeeCapExceeded(_)
-                        | ApprovalError::InvalidResponse(_)
-                        | ApprovalError::Transport(_)),
-                    ) => {
-                        warn_ledger_err(
-                            "pay_nwc_uncertain",
-                            &intent_id,
-                            self.ledger.update_status(
-                                &intent_id,
-                                "reconciling",
-                                None,
-                                None,
-                                now_unix_secs(),
-                            ),
-                        );
-                        Err(WalletError::Approval(err))
-                    }
-                    Err(err) => {
-                        warn_ledger_err(
-                            "pay_nwc_declined",
-                            &intent_id,
-                            self.ledger.update_status(
-                                &intent_id,
-                                "declined",
-                                None,
-                                None,
-                                now_unix_secs(),
-                            ),
-                        );
-                        Err(WalletError::Approval(err))
-                    }
-                }
+                // NIP-47 has no pre-settlement fee-cap field, and every spend
+                // intent carries a hard max fee. NWC therefore cannot satisfy
+                // the hard-cap requirement; refuse before writing a ledger row
+                // or requesting approval. NWC remains available for receive
+                // and query operations.
+                Err(WalletError::PolicyDenied(
+                    "NWC payments are disabled: NIP-47 cannot enforce the approved fee cap before settlement; use Cashu"
+                        .to_string(),
+                ))
             }
             _ => Err(WalletError::InvalidArgument(
                 "unsupported rail (expected cashu or nwc)".to_string(),
