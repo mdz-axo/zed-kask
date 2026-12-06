@@ -1702,6 +1702,12 @@ pub struct KaskSecuritySettingsContent {
     /// Nothing is blocked in this phase. Default `false`.
     #[serde(default)]
     pub ifc_enabled: Option<bool>,
+    /// S1 N1 experimental control/data-flow prototype for the terminal.
+    /// Independent of `ifc_enabled`. When `true`, the planner request hides
+    /// untrusted payloads behind value handles and terminal arguments may
+    /// reference them. Default `false`.
+    #[serde(default)]
+    pub ifc_provenance_prototype: Option<bool>,
 }
 
 /// Nostr configuration (the `"kask.nostr"` section in settings.json).

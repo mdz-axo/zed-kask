@@ -6,6 +6,7 @@ mod global_skills;
 pub mod harness_profile;
 #[cfg(test)]
 mod ifc_offline_eval;
+mod ifc_provenance_prototype;
 mod kask_compaction;
 mod kask_thread_state;
 mod legacy_thread;

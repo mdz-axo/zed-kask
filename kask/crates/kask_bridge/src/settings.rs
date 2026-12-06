@@ -100,7 +100,7 @@ pub struct KaskSettings {
 
 /// Security mediation policy: S1 information-flow observe mode.
 ///
-/// `Default` is the single source of truth — `ifc_enabled` is `false`, so a
+/// `Default` is the single source of truth — both flags are `false`, so a
 /// settings file with no `kask.security` section is observationally
 /// unchanged.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -109,6 +109,9 @@ pub struct KaskSecuritySettings {
     /// observe-only would-be decisions at sensitive sinks. Nothing is
     /// blocked in this phase. Default false.
     pub ifc_enabled: bool,
+    /// N1 experimental control/data-flow prototype for the terminal.
+    /// Independent of `ifc_enabled`. Default false.
+    pub ifc_provenance_prototype: bool,
 }
 
 /// Kask-wide general configuration: global inference concurrency + batching.
@@ -1382,6 +1385,9 @@ impl From<KaskSecuritySettingsContent> for KaskSecuritySettings {
         let default = Self::default();
         Self {
             ifc_enabled: c.ifc_enabled.unwrap_or(default.ifc_enabled),
+            ifc_provenance_prototype: c
+                .ifc_provenance_prototype
+                .unwrap_or(default.ifc_provenance_prototype),
         }
     }
 }
@@ -1415,24 +1421,36 @@ mod tests {
 
     #[test]
     fn security_ifc_defaults_off_and_round_trips_the_setting() {
-        assert!(!KaskSecuritySettings::default().ifc_enabled);
-        assert!(
-            !KaskSettings::from(KaskSettingsContent::default())
-                .security
-                .ifc_enabled
-        );
+        let defaults = KaskSecuritySettings::default();
+        assert!(!defaults.ifc_enabled);
+        assert!(!defaults.ifc_provenance_prototype);
+        let from_empty = KaskSettings::from(KaskSettingsContent::default()).security;
+        assert!(!from_empty.ifc_enabled);
+        assert!(!from_empty.ifc_provenance_prototype);
 
         let enabled = KaskSettings::from(KaskSettingsContent {
             security: Some(KaskSecuritySettingsContent {
                 ifc_enabled: Some(true),
+                ..Default::default()
             }),
             ..Default::default()
         });
         assert!(enabled.security.ifc_enabled);
+        assert!(!enabled.security.ifc_provenance_prototype);
+
+        let prototype = KaskSettings::from(KaskSettingsContent {
+            security: Some(KaskSecuritySettingsContent {
+                ifc_enabled: Some(true),
+                ifc_provenance_prototype: Some(true),
+            }),
+            ..Default::default()
+        });
+        assert!(prototype.security.ifc_provenance_prototype);
 
         let explicitly_off = KaskSettings::from(KaskSettingsContent {
             security: Some(KaskSecuritySettingsContent {
                 ifc_enabled: Some(false),
+                ..Default::default()
             }),
             ..Default::default()
         });
