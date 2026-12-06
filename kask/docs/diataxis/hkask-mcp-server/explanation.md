@@ -82,7 +82,7 @@ Canonical error mappers preserve caller-fixable and transient categories instead
 
 Caller-controlled files and URLs present the same threat classes in every server. Shared helpers therefore enforce them once:
 
-- path validation rejects control characters and parent traversal (`kask/crates/hkask-mcp-server/src/server/validation.rs:36-69`);
+- path validation rejects control characters and parent traversal (`kask/crates/hkask-mcp-server/src/server/validation.rs:118-146`);
 - containment permits reads under the process working directory, hKask data directory, or artifact directory after canonicalization, and confines writes to the running server's own `{server}-mcp/` folder through the artifact owner recorded at bootstrap (`kask/crates/hkask-mcp-server/src/server/validation.rs:418-442,458-550`);
 - capped reads check metadata size before reading (`kask/crates/hkask-mcp-server/src/server/validation.rs:986-1007`);
 - strict URL validation checks syntax and literal addresses, then resolves DNS and checks every result (`kask/crates/hkask-mcp-server/src/security.rs:185-275`, `kask/crates/hkask-mcp-server/src/security.rs:339-353`).

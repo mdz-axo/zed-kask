@@ -332,7 +332,7 @@ use hkask_mcp_server::validate_identifier;
 validate_identifier("session_id", &session_id, 256)?;
 ```
 
-Allowed characters are alphanumeric, `_`, `.`, `-`, and `:`; empty and overlong inputs fail as `invalid_argument` (`kask/crates/hkask-mcp-server/src/server/validation.rs:5-34`).
+Allowed characters are alphanumeric, `_`, `.`, `-`, and `:`; empty and overlong inputs fail as `invalid_argument` (`kask/crates/hkask-mcp-server/src/server/validation.rs:98-116`).
 
 For path syntax:
 
@@ -342,7 +342,7 @@ use hkask_mcp_server::validate_path;
 validate_path("output", &output_path, 4096)?;
 ```
 
-`validate_path` rejects empty/overlong values, control characters, and parent-directory components (`kask/crates/hkask-mcp-server/src/server/validation.rs:36-69`). Syntax validation does not replace containment.
+`validate_path` rejects empty/overlong values, control characters, and parent-directory components (`kask/crates/hkask-mcp-server/src/server/validation.rs:118-146`). Syntax validation does not replace containment.
 
 ### Contain and read caller-supplied files
 
