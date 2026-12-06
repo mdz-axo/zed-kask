@@ -220,6 +220,24 @@ pub fn rotate_passphrase(
 
     // Export into an empty encrypted destination. Pre-initializing its schema
     // would conflict with the source's virtual tables, triggers, and indexes.
+    // STO-1/STO-5: claim the destination atomically as an owner-only file.
+    // A pre-existing `.new` (including a planted symlink) is refused and
+    // left untouched — rotation never writes through an unknown artifact.
+    if std::fs::symlink_metadata(&new_path).is_ok() {
+        return Err(RotationError::Filesystem {
+            path: new_path,
+            error: std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "rotation destination already exists — remove the stale .new artifact first",
+            ),
+        });
+    }
+    crate::core::connection::create_new_private_file(Path::new(&new_path)).map_err(|error| {
+        RotationError::Filesystem {
+            path: new_path.clone(),
+            error,
+        }
+    })?;
     let result = copy_all_tables(&source_pool, db_path, &new_path, new_passphrase);
     // Close every rotation-owned connection before cleanup or replacement.
     // Other consumers must already have been closed by the caller.
@@ -330,15 +348,34 @@ pub fn export_database_keyed(
             destination_passphrase.len()
         )));
     }
-    if Path::new(destination_path).exists() {
-        return Err(RotationError::Filesystem {
-            path: destination_path.to_string(),
-            error: std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                "export destination already exists — an export never overwrites",
-            ),
-        });
+    // STO-5: `Path::exists()` is false for a dangling symlink, and the
+    // subsequent SQLite open would follow it. `symlink_metadata` sees every
+    // directory entry, and `create_new` atomically claims the path so a
+    // planted symlink cannot redirect the export.
+    match std::fs::symlink_metadata(destination_path) {
+        Ok(_) => {
+            return Err(RotationError::Filesystem {
+                path: destination_path.to_string(),
+                error: std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "export destination already exists — an export never overwrites",
+                ),
+            });
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(RotationError::Filesystem {
+                path: destination_path.to_string(),
+                error,
+            });
+        }
     }
+    crate::core::connection::create_new_private_file(Path::new(destination_path)).map_err(
+        |error| RotationError::Filesystem {
+            path: destination_path.to_string(),
+            error,
+        },
+    )?;
     let canonical =
         std::fs::canonicalize(source_path).map_err(|error| RotationError::Filesystem {
             path: source_path.to_string(),
@@ -1540,6 +1577,38 @@ pub(crate) mod tests {
         assert!(
             !target.exists(),
             "must not export through an unknown symlink"
+        );
+    }
+
+    /// STO-5: an export destination that is a dangling symlink is refused
+    /// and its target is never created.
+    #[cfg(unix)]
+    #[test]
+    fn export_refuses_a_dangling_symlink_destination() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let source = make_test_db(directory.path(), "source.db", "old-passphrase");
+        let target = directory.path().join("outside.db");
+        let destination = directory.path().join("destination.db");
+        std::os::unix::fs::symlink(&target, &destination).expect("symlink");
+
+        let error = export_database_keyed(
+            &source,
+            "old-passphrase",
+            destination.to_string_lossy().as_ref(),
+            "new-passphrase",
+        )
+        .expect_err("a dangling symlink destination must be refused");
+        assert!(
+            error.to_string().contains("already exists"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !target.exists(),
+            "the export must not follow the symlink and create its target"
+        );
+        assert!(
+            std::fs::symlink_metadata(&destination).is_ok(),
+            "the planted symlink is left untouched"
         );
     }
 }

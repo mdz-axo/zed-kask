@@ -431,7 +431,7 @@ impl CredentialSweep {
 /// Test seam: tests install canned typed outcomes via `MockKeychain` in
 /// `crate::test_support`; without an installed mock, the real keystore is
 /// read.
-type TypedKeychainRead = Result<Vec<u8>, hkask_keystore::KeychainError>;
+type TypedKeychainRead = Result<zeroize::Zeroizing<Vec<u8>>, hkask_keystore::KeychainError>;
 
 async fn typed_keychain_read(url: &str) -> TypedKeychainRead {
     #[cfg(test)]
@@ -445,7 +445,7 @@ async fn typed_keychain_read(url: &str) -> TypedKeychainRead {
         }
     }
     match hkask_keystore::Keychain.retrieve_by_url_async(url).await {
-        Ok(secret) => Ok(secret.to_vec()),
+        Ok(secret) => Ok(secret),
         Err(error) => Err(error),
     }
 }
@@ -477,8 +477,10 @@ pub(super) async fn read_keychain_credential(
             return KeychainCredentialRead::Transient { timeout_secs };
         }
     };
-    let value = match String::from_utf8(password) {
-        Ok(value) => value,
+    // SEC-1: keep the secret in a zeroizing buffer through UTF-8 validation;
+    // only the final env-bound String is materialized.
+    let value = match std::str::from_utf8(password.as_slice()) {
+        Ok(value) => zeroize::Zeroizing::new(value.to_string()),
         Err(_) => return KeychainCredentialRead::InvalidUtf8,
     };
     // The emptiness check is PRE-trim, deliberately: the DB passphrase is
@@ -489,7 +491,11 @@ pub(super) async fn read_keychain_credential(
     if value.trim().is_empty() {
         return KeychainCredentialRead::Empty;
     }
-    KeychainCredentialRead::Loaded(trim_credential_for_injection(server_id, env_var, value))
+    KeychainCredentialRead::Loaded(trim_credential_for_injection(
+        server_id,
+        env_var,
+        value.to_string(),
+    ))
 }
 
 /// The per-state remediation message for a failed MCP-server credential

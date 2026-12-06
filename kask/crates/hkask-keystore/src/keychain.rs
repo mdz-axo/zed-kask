@@ -104,6 +104,7 @@ fn environment_variable(name: &str) -> Result<String, std::env::VarError> {
 /// This is safe from any calling context (sync, tokio, GPUI background)
 /// because the `async-std` reactor runs on the dedicated thread, not the
 /// caller's thread.
+#[cfg(test)]
 fn block_on<F>(future: F) -> F::Output
 where
     F: std::future::Future + Send + 'static,
@@ -139,6 +140,48 @@ where
         Ok(output) => BoundedOutcome::Answered(output),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => BoundedOutcome::TimedOut,
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => BoundedOutcome::WorkerDied,
+    }
+}
+
+/// Run a keychain write/delete to completion with the same deadline as
+/// reads (SEC-2). A wedged portal must not hang first-run provisioning or
+/// an operator-initiated delete; the detached call is outlived, not
+/// cancelled, matching the read path's semantics.
+fn bounded_keychain_call<F>(
+    future: F,
+    key: String,
+    operation: &'static str,
+) -> Result<(), KeychainError>
+where
+    F: std::future::Future<Output = Result<(), KeychainError>> + Send + 'static,
+{
+    match block_on_with_timeout(
+        future,
+        std::time::Duration::from_secs(KEYCHAIN_READ_TIMEOUT_SECS),
+    ) {
+        BoundedOutcome::Answered(result) => result,
+        BoundedOutcome::TimedOut => {
+            warn!(
+                key = %key,
+                timeout_secs = KEYCHAIN_READ_TIMEOUT_SECS,
+                operation,
+                "Keychain operation did not answer — the secret portal may be wedged"
+            );
+            Err(KeychainError::Timeout {
+                key,
+                timeout_secs: KEYCHAIN_READ_TIMEOUT_SECS,
+            })
+        }
+        BoundedOutcome::WorkerDied => {
+            warn!(
+                key = %key,
+                operation,
+                "Keychain worker thread exited before answering — a break, not a wedged portal"
+            );
+            Err(KeychainError::Platform(format!(
+                "the keychain worker thread exited before completing the {operation}"
+            )))
+        }
     }
 }
 
@@ -212,22 +255,27 @@ impl Keychain {
     pub fn store_by_key(&self, key: &str, secret: &[u8]) -> Result<(), KeychainError> {
         let url = credential_url(key);
         let key = key.to_string();
+        let call_key = key.clone();
         let secret = Zeroizing::new(secret.to_vec());
         let keyring = open_keyring();
-        block_on(async move {
-            let keyring = keyring.await?;
-            keyring.unlock().await?;
-            keyring
-                .create_item(
-                    KEYRING_LABEL,
-                    &[("url", url.as_str()), ("username", "kask")],
-                    secret.as_slice(),
-                    true,
-                )
-                .await?;
-            info!(target: "reg.keystore", operation = "store_by_key", key = %key, "REG");
-            Ok::<_, KeychainError>(())
-        })
+        bounded_keychain_call(
+            async move {
+                let keyring = keyring.await?;
+                keyring.unlock().await?;
+                keyring
+                    .create_item(
+                        KEYRING_LABEL,
+                        &[("url", url.as_str()), ("username", "kask")],
+                        secret.as_slice(),
+                        true,
+                    )
+                    .await?;
+                info!(target: "reg.keystore", operation = "store_by_key", key = %key, "REG");
+                Ok::<_, KeychainError>(())
+            },
+            call_key,
+            "store",
+        )
     }
 
     /// Retrieve a secret from the OS keychain at `kask://credentials/<key>`.
@@ -284,8 +332,13 @@ impl Keychain {
     pub fn delete_by_key(&self, key: &str) -> Result<(), KeychainError> {
         let url = credential_url(key);
         let key = key.to_string();
+        let call_key = key.clone();
         let keyring = open_keyring();
-        block_on(Self::delete_url(keyring, url, Some(("delete_by_key", key))))
+        bounded_keychain_call(
+            Self::delete_url(keyring, url, Some(("delete_by_key", key))),
+            call_key,
+            "delete",
+        )
     }
 
     // ── Generic URL-based access ─────────────────────────────────────

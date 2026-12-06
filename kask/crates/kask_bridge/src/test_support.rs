@@ -3,6 +3,7 @@
 //! re-declaring.
 
 use hkask_keystore::KeychainError;
+use zeroize::Zeroizing;
 
 /// A mock for the typed keychain-read seam (`typed_keychain_read` in
 /// mcp_servers.rs) — canned outcomes per URL, classified over the SAME
@@ -108,13 +109,15 @@ static INJECTED_KEYCHAIN_READS: std::sync::Mutex<
 /// installed — falls through to the real keystore. A mock with no entry for
 /// `url` reads as typed `NotFound`, like a keychain that answered and
 /// holds no entry.
-pub(crate) fn injected_keychain_read(url: &str) -> Option<Result<Vec<u8>, KeychainError>> {
+pub(crate) fn injected_keychain_read(
+    url: &str,
+) -> Option<Result<Zeroizing<Vec<u8>>, KeychainError>> {
     let installed = INJECTED_KEYCHAIN_READS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let map = installed.as_ref()?;
     Some(match map.get(url) {
-        Some(MockRead::Secret(bytes)) => Ok(bytes.clone()),
+        Some(MockRead::Secret(bytes)) => Ok(Zeroizing::new(bytes.clone())),
         Some(MockRead::Platform(message)) => Err(KeychainError::Platform(message.clone())),
         Some(MockRead::Timeout { timeout_secs }) => Err(KeychainError::Timeout {
             key: url.to_string(),

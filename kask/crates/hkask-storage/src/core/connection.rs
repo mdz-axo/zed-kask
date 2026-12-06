@@ -30,6 +30,66 @@ const POOL_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 /// unified.
 const READ_ONLY_BUSY_TIMEOUT_MS: u64 = 120_000;
 
+/// STO-1: create a directory owner-only (0700) on Unix; the platform
+/// default elsewhere.
+#[cfg(unix)]
+pub(crate) fn create_private_dir_all(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn create_private_dir_all(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
+/// STO-1: create a file owner-only (0600) on Unix; the platform default
+/// elsewhere. `create(true)` never truncates an existing file.
+#[cfg(unix)]
+pub(crate) fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map(|_| ())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn create_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map(|_| ())
+}
+
+/// STO-5: atomically claim a new file, refusing any existing directory
+/// entry (including a dangling symlink). Owner-only (0600) on Unix.
+#[cfg(unix)]
+pub(crate) fn create_new_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map(|_| ())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn create_new_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .map(|_| ())
+}
+
 /// Main registry DB page-cache tuning (performance policy, not a SQLite
 /// requirement). `mmap_size` is bytes; `cache_size` is KiB (the PRAGMA takes
 /// a negative KiB value); `wal_autocheckpoint` is pages.
@@ -265,7 +325,7 @@ fn immutable_sqlite_uri(path: &str) -> String {
 /// pitfall when `Database::in_memory()` is passed around.
 pub struct Database {
     path: String,
-    passphrase: String,
+    passphrase: zeroize::Zeroizing<String>,
     extensions: Option<String>,
     access: DatabaseAccess,
     maintenance_lease: Option<std::sync::Arc<std::fs::File>>,
@@ -303,11 +363,33 @@ impl Database {
                 "Passphrase must be at least 8 characters".to_string(),
             ));
         }
+        // STO-2: an existing zero-length file is not a database. Refuse it
+        // before any open can initialize a fresh schema over it (which
+        // would mask truncation/data loss) or accept it under any key.
+        if let Ok(metadata) = std::fs::metadata(path)
+            && metadata.is_file()
+            && metadata.len() == 0
+        {
+            return Err(match access {
+                DatabaseAccess::ReadOnly | DatabaseAccess::ReadOnlyLive => {
+                    DatabaseError::ReadOnlyOpen {
+                        path: path.to_string(),
+                        reason: "database file is empty".to_string(),
+                    }
+                }
+                _ => DatabaseError::SqlCipher(format!(
+                    "Database file '{path}' is empty — refusing to initialize it"
+                )),
+            });
+        }
 
         let resolved_path = match access {
             DatabaseAccess::ReadWrite => {
-                if let Some(parent) = std::path::Path::new(path).parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| {
+                if let Some(parent) = std::path::Path::new(path)
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
+                    create_private_dir_all(parent).map_err(|e| {
                         DatabaseError::SqlCipher(format!(
                             "Failed to create database directory {}: {}",
                             parent.display(),
@@ -360,7 +442,7 @@ impl Database {
 
         Ok(Self {
             path: resolved_path,
-            passphrase: passphrase.to_string(),
+            passphrase: zeroize::Zeroizing::new(passphrase.to_string()),
             extensions: extensions.map(|s| s.to_string()),
             access,
             maintenance_lease: None,
@@ -428,7 +510,7 @@ impl Database {
     pub fn in_memory() -> Result<Self, DatabaseError> {
         Ok(Self {
             path: String::from(":memory:"),
-            passphrase: String::new(),
+            passphrase: zeroize::Zeroizing::new(String::new()),
             extensions: None,
             access: DatabaseAccess::ReadWrite,
             maintenance_lease: None,
@@ -700,6 +782,17 @@ impl Database {
             crate::maintenance_inventory::record_managed_database(std::path::Path::new(&self.path))
                 .map_err(|error| DatabaseError::Inventory(error.to_string()))?;
         }
+        // STO-1: create the database file owner-only only after the lease
+        // and inventory admit it. `Database::open` alone must not create a
+        // file (the missing-source and inventory-denial contracts).
+        if self.access == DatabaseAccess::ReadWrite {
+            create_private_file(std::path::Path::new(&self.path)).map_err(|error| {
+                DatabaseError::SqlCipher(format!(
+                    "Failed to create database file {}: {error}",
+                    self.path
+                ))
+            })?;
+        }
         // SQLCipher native passphrase KDF. The passphrase is passed as a
         // SQL string literal (single quotes doubled) — SQLCipher derives
         // the page key via PBKDF2 internally and stores the salt in the DB
@@ -891,11 +984,18 @@ fn database_lease(
     })?;
     let mut lock_path = canonical.as_os_str().to_os_string();
     lock_path.push(".maintenance-lock");
-    let file = std::fs::OpenOptions::new()
+    let mut lock_options = std::fs::OpenOptions::new();
+    lock_options
         .read(true)
         .write(true)
         .create(true)
-        .truncate(false)
+        .truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        lock_options.mode(0o600);
+    }
+    let file = lock_options
         .open(&lock_path)
         .map_err(|error| DatabaseError::MaintenanceLease {
             path: canonical.display().to_string(),
@@ -1401,5 +1501,52 @@ mod tests {
         assert!(!text.contains("abcdefgh"), "{text}");
         assert!(!text.contains("suffix"), "{text}");
         assert!(!path.exists(), "the database must not be created");
+    }
+
+    /// STO-1: a new database and its parent directory are owner-only.
+    #[cfg(unix)]
+    #[test]
+    fn new_database_and_directory_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let db_dir = dir.path().join("nested");
+        let db_path = db_dir.join("private.db");
+        let database = Database::open(db_path.to_string_lossy().as_ref(), "test_passphrase")
+            .expect("database");
+        database.sqlite_pool().expect("pool");
+
+        let file_mode = std::fs::metadata(&db_path)
+            .expect("db metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        let dir_mode = std::fs::metadata(&db_dir)
+            .expect("dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(file_mode, 0o600, "database file must be owner-only");
+        assert_eq!(dir_mode, 0o700, "database directory must be owner-only");
+    }
+
+    /// STO-2: an existing zero-length file is refused by every open mode
+    /// and is never initialized into a fresh database.
+    #[test]
+    fn empty_existing_file_is_refused_by_every_open_mode() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("empty.db");
+        std::fs::write(&path, b"").expect("empty file");
+        let path_str = path.to_string_lossy().into_owned();
+
+        assert!(Database::open(&path_str, "test_passphrase").is_err());
+        assert!(Database::open_existing(&path_str, "test_passphrase").is_err());
+        assert!(Database::open_read_only(&path_str, "test_passphrase").is_err());
+        assert!(Database::open_read_only_live(&path_str, "test_passphrase").is_err());
+        assert_eq!(
+            std::fs::metadata(&path).expect("metadata").len(),
+            0,
+            "the empty file must not be initialized"
+        );
     }
 }
