@@ -9250,12 +9250,8 @@ name = "input_latency_ui"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "collections",
  "gpui",
  "hdrhistogram",
- "serde_json",
- "sysinfo 0.39.6",
- "telemetry",
 ]
 
 [[package]]
