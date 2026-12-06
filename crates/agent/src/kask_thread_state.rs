@@ -18,7 +18,7 @@
 //! | `agent_static_context` | D2 | Curator overlay / Steer mode system prompt |
 
 //! | `tool_retry_tracker` | .rules | Tool retry death spiral prevention |
-//! | `last_completion_truncated` | D25 | Distinguish MaxTokens truncation from user cancel |
+//! | `pending_tool_interruption` | D25 | One cause for synthetic results inserted when a tool call is interrupted |
 //! | `cached_system_prompt` | — | System prompt digest caching |
 //! | `cached_filtered_context` | — | Filtered context caching |
 //! | `active_skill` | D59 | Attribute tool failures to the running skill |
@@ -51,6 +51,21 @@ use crate::ifc_provenance_prototype::{self, ValueStore};
 use crate::thread::{CachedFilteredContext, CachedSystemPrompt};
 use crate::tool_retry_tracker::ToolRetryTracker;
 
+/// Why a tool call has no real result and needs a synthetic error result.
+///
+/// These causes are mutually exclusive. Keeping them in one enum prevents
+/// contradictory flags from producing an ambiguous model-facing message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum PendingToolInterruption {
+    /// Compatibility fallback for a flush with no more specific cause.
+    #[default]
+    None,
+    UserCanceled,
+    OutputTruncated,
+    SiblingToolFailed,
+    ProviderStreamFailed,
+}
+
 /// All kask-specific per-thread state. Created with `new()` for both
 /// upstream Zed and kask threads; the thread is born a `ZED_AGENT_ID`
 /// thread, and kask-specific setters (`set_agent_id`, `set_static_context`,
@@ -65,17 +80,10 @@ pub(crate) struct KaskThreadState {
     // Tool retry cap (.rules)
     tool_retry_tracker: Rc<RefCell<ToolRetryTracker>>,
 
-    // Truncation detection (D25)
-    last_completion_truncated: bool,
-
-    // zed-kask: false-halt fix (card bd7dbf68) — set when the event loop
-    // breaks on a streaming tool's error while its (or a sibling's) input is
-    // still streaming, abandoning the in-flight parallel batch. Read by
-    // `flush_pending_message` to report never-started tool uses as
-    // interrupted-by-sibling-failure rather than falsely as canceled by the
-    // user. Reset alongside `last_completion_truncated` at the start of each
-    // completion request.
-    interrupted_by_tool_failure: bool,
+    // D25: one interruption cause per completion, so truncation,
+    // sibling failure, provider failure, and user cancellation cannot be
+    // simultaneously true.
+    pending_tool_interruption: PendingToolInterruption,
 
     // Caching
     cached_system_prompt: Option<CachedSystemPrompt>,
@@ -132,8 +140,7 @@ impl KaskThreadState {
             agent_id: crate::ZED_AGENT_ID.clone(),
             agent_static_context: None,
             tool_retry_tracker: Rc::new(RefCell::new(ToolRetryTracker::default())),
-            last_completion_truncated: false,
-            interrupted_by_tool_failure: false,
+            pending_tool_interruption: PendingToolInterruption::None,
             cached_system_prompt: None,
             cached_filtered_context: None,
             active_skill: Rc::new(RefCell::new(None)),
@@ -322,15 +329,14 @@ impl KaskThreadState {
         self.active_skill.clone()
     }
 
-    // ── Truncation detection (D25) ────────────────────────────────────
+    // ── Tool-call interruption causes (D25) ───────────────────────────
 
     /// Called when a completion is truncated before it finished: either a
     /// `StopReason::MaxTokens` stop (D25) or a stream that ended
-    /// mid-tool-call (D36 `ToolCallTruncated`). Sets the flag
-    /// `flush_pending_message` reads to report pending tool calls as
-    /// truncated rather than canceled.
+    /// mid-tool-call (D36 `ToolCallTruncated`). Truncation takes precedence
+    /// over the other causes, matching the former flag order.
     pub fn on_completion_truncated(&mut self) {
-        self.last_completion_truncated = true;
+        self.pending_tool_interruption = PendingToolInterruption::OutputTruncated;
     }
 
     /// zed-kask: D36 — whether a completion stream error is the truncation
@@ -346,17 +352,11 @@ impl KaskThreadState {
         )
     }
 
-    /// Whether the last completion was truncated. Read by
-    /// `flush_pending_message` to distinguish stream-truncated tool calls
-    /// from genuine user cancellations.
-    pub fn last_completion_truncated(&self) -> bool {
-        self.last_completion_truncated
-    }
-
-    /// Reset the truncation flag. Called at the start of each completion
-    /// request so the flag reflects only the most recent completion.
+    /// Reset the completion's interruption cause. Called at the start of
+    /// each completion request so the cause reflects only the most recent
+    /// completion.
     pub fn reset_truncation_flag(&mut self) {
-        self.last_completion_truncated = false;
+        self.pending_tool_interruption = PendingToolInterruption::None;
     }
 
     /// zed-kask: false-halt fix (card bd7dbf68) — set when the event loop
@@ -364,23 +364,39 @@ impl KaskThreadState {
     /// abandoning the in-flight batch. The tool uses that never started (a
     /// sibling failure interrupted the stream before they were dispatched)
     /// are reported as interrupted-by-sibling-failure, never as a user
-    /// cancellation.
+    /// cancellation. Output truncation retains precedence.
     pub fn on_tool_failure_interrupted_batch(&mut self) {
-        self.interrupted_by_tool_failure = true;
+        if self.pending_tool_interruption == PendingToolInterruption::None {
+            self.pending_tool_interruption = PendingToolInterruption::SiblingToolFailed;
+        }
     }
 
-    /// Whether the last completion's batch was interrupted by a streaming
-    /// tool failure. Read by `flush_pending_message` to distinguish
-    /// sibling-failure interruption from genuine user cancellation.
-    pub fn batch_interrupted_by_tool_failure(&self) -> bool {
-        self.interrupted_by_tool_failure
-    }
-
-    /// Reset the interruption flag. Called at the start of each completion
-    /// request alongside `reset_truncation_flag` so the flag reflects only
-    /// the most recent completion.
+    /// Reset the completion's interruption cause. Called at the start of
+    /// each completion request alongside `reset_truncation_flag`.
     pub fn reset_batch_interruption_flag(&mut self) {
-        self.interrupted_by_tool_failure = false;
+        self.pending_tool_interruption = PendingToolInterruption::None;
+    }
+
+    /// Record that a provider stream failed before a pending tool call
+    /// completed. More specific causes (truncation or sibling failure) win.
+    pub fn on_provider_stream_failed(&mut self) {
+        if self.pending_tool_interruption == PendingToolInterruption::None {
+            self.pending_tool_interruption = PendingToolInterruption::ProviderStreamFailed;
+        }
+    }
+
+    /// Record the user's explicit cancellation without overwriting a more
+    /// specific cause that explains why the tool call did not complete.
+    pub fn on_user_canceled(&mut self) {
+        if self.pending_tool_interruption == PendingToolInterruption::None {
+            self.pending_tool_interruption = PendingToolInterruption::UserCanceled;
+        }
+    }
+
+    /// The single cause used to build synthetic results for pending tool
+    /// calls in `flush_pending_message`.
+    pub fn pending_tool_interruption(&self) -> PendingToolInterruption {
+        self.pending_tool_interruption
     }
 
     /// Warning for a turn that ends with `StopReason::MaxTokens` (D43).

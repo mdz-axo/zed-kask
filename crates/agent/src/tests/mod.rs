@@ -5252,15 +5252,13 @@ async fn test_non_streaming_tool_partial_input_then_max_tokens_gets_canceled_mes
 }
 
 #[gpui::test]
-async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_canceled_message(
+async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_provider_stream_failed_message(
     cx: &mut TestAppContext,
 ) {
     // When the stream ends with a retryable error after a partial non-streaming
-    // tool_use, flush_pending_message fires before the retry and inserts
-    // TOOL_CANCELED_MESSAGE for the partial tool_use. On retry, the model sees
-    // the partial tool_use with a "canceled" result — which is misleading
-    // (the user didn't cancel; the stream errored). This test pins the current
-    // behavior so we can detect if it changes.
+    // tool_use, flush_pending_message fires before the retry and inserts a
+    // provider-stream-failure result. The model must not read this as user
+    // cancellation or as a truncation of its own output.
     init_test(cx);
     always_allow_tools(cx);
 
@@ -5314,8 +5312,8 @@ async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_canc
     cx.run_until_parked();
 
     // The retry request should contain the partial tool_use with a flushed
-    // tool result. The result should be TOOL_CANCELED_MESSAGE (not the
-    // truncation message, since this wasn't MaxTokens).
+    // tool result naming the provider stream failure (not user cancellation,
+    // and not output truncation).
     let completion = fake
         .pending_completions()
         .pop()
@@ -5350,10 +5348,10 @@ async fn test_non_streaming_tool_partial_input_then_retryable_error_flushes_canc
         })
         .collect();
     assert_eq!(
-        content_text, "Tool canceled by user",
-        "retryable error after partial non-streaming tool_use should flush \
-         TOOL_CANCELED_MESSAGE (not the truncation message, since this isn't MaxTokens). \
-         This is still misleading — the user didn't cancel — but it's the current behavior.",
+        content_text,
+        "Tool call was interrupted because the provider's response stream failed before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.",
+        "retryable error after partial non-streaming tool_use should name the provider \
+         stream failure, not user cancellation or output truncation",
     );
 
     // Finish the retry round so the turn completes cleanly.
@@ -12189,8 +12187,8 @@ async fn test_sibling_failure_interrupts_stream_reports_interruption_not_user_ca
     // → the event loop `break` (thread.rs `is_error && is_still_streaming`)
     // abandoned the batch → the non-streaming sibling's partial tool_use sat in
     // the pending message, never started → `flush_pending_message` stamped it
-    // TOOL_CANCELED_MESSAGE because no truncation flag was set. The user had
-    // canceled nothing.
+    // TOOL_CANCELED_MESSAGE because no more specific interruption cause was
+    // set. The user had canceled nothing.
     //
     // This test pins the honest attribution: the never-started sibling gets
     // the interrupted-by-sibling-failure message (naming the real cause and

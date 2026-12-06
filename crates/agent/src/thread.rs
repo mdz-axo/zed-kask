@@ -13,6 +13,7 @@ use acp_thread::{AgentModelId, ClientUserMessageId, MentionUri, ProcessOutput};
 use action_log::ActionLog;
 use agent_settings::UserAgentsMd;
 
+use crate::kask_thread_state::PendingToolInterruption;
 use crate::sandboxing::{
     SandboxRequest, ThreadSandbox, ThreadSandboxGrants, sandbox_git_dirs,
     sandbox_worktree_writable_paths, sandboxing_available_for_project,
@@ -91,6 +92,10 @@ const TOOL_CALL_INTERRUPTED_BY_FOLLOW_UP_MESSAGE: &str =
 /// `TOOL_TRUNCATED_MESSAGE` (the model's own output hit the token limit), so
 /// the model knows to re-issue the call rather than treat it as user intent.
 const TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE: &str = "Tool call was interrupted because a sibling tool call in the same batch failed while the stream was still emitting this call's input; the call never started. The user canceled nothing. Re-issue this tool call.";
+/// Used when a provider's response stream fails after it emitted a partial
+/// tool call but before the tool input completed. Distinct from user
+/// cancellation and output truncation so the model does not infer either.
+const TOOL_PROVIDER_STREAM_FAILED_MESSAGE: &str = "Tool call was interrupted because the provider's response stream failed before the tool input was complete; the call did not run. The user canceled nothing. Re-issue the tool call.";
 pub(crate) const FOLLOW_UP_PERMISSION_DENIED_OPTION_ID: &str = "follow_up_permission_denied";
 
 /// The error string `ToolInput::recv()` returns when the channel closes without
@@ -113,6 +118,20 @@ pub(crate) fn map_tool_input_error(error: impl std::fmt::Display) -> String {
         TOOL_TRUNCATED_MESSAGE.to_string()
     } else {
         text
+    }
+}
+
+/// The model-facing synthetic result for an interrupted tool call.
+fn pending_tool_interruption_message(cause: PendingToolInterruption) -> &'static str {
+    match cause {
+        // Preserve the historical fallback for flush paths that have not
+        // established a more specific cause.
+        PendingToolInterruption::None | PendingToolInterruption::UserCanceled => {
+            TOOL_CANCELED_MESSAGE
+        }
+        PendingToolInterruption::OutputTruncated => TOOL_TRUNCATED_MESSAGE,
+        PendingToolInterruption::SiblingToolFailed => TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
+        PendingToolInterruption::ProviderStreamFailed => TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
     }
 }
 pub const MAX_TOOL_NAME_LENGTH: usize = 64;
@@ -2213,10 +2232,10 @@ impl Thread {
         stream: &ThreadEventStream,
         cx: &mut Context<Self>,
     ) {
-        // A tool call left only with the canceled sentinel produced nothing useful
-        // (the sentinel is model-facing only, and is inserted exactly when a tool
-        // had no real result). Don't replay it into the UI at all.
-        if tool_result.is_some_and(Self::is_canceled_tool_result) {
+        // A tool call left only with a synthetic interruption result produced
+        // nothing useful (the text is model-facing only, and is inserted exactly
+        // when a tool had no real result). Don't replay it into the UI at all.
+        if tool_result.is_some_and(Self::is_synthetic_tool_interruption_result) {
             return;
         }
 
@@ -2325,15 +2344,24 @@ impl Thread {
         });
     }
 
-    /// A canceled tool result carries only the model-facing `TOOL_CANCELED_MESSAGE`
-    /// sentinel (inserted exactly when a tool had no real result). It's never
-    /// meaningful to the user, so we detect it to skip replaying the tool call.
-    fn is_canceled_tool_result(tool_result: &LanguageModelToolResult) -> bool {
+    /// Whether a synthetic interruption message is one this module inserts
+    /// when a tool call has no real result.
+    fn is_synthetic_tool_interruption_message(message: &str) -> bool {
+        message == TOOL_CANCELED_MESSAGE
+            || message == TOOL_TRUNCATED_MESSAGE
+            || message == TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
+            || message == TOOL_PROVIDER_STREAM_FAILED_MESSAGE
+    }
+
+    /// A synthetic interruption result is model-facing only: the tool never
+    /// produced a real result, so replaying it would show a tool run that did
+    /// not happen.
+    fn is_synthetic_tool_interruption_result(tool_result: &LanguageModelToolResult) -> bool {
         tool_result.is_error
             && matches!(
                 tool_result.content.as_slice(),
                 [LanguageModelToolResultContent::Text(text)]
-                    if text.as_ref() == TOOL_CANCELED_MESSAGE
+                    if Self::is_synthetic_tool_interruption_message(text.as_ref())
             )
     }
 
@@ -3389,6 +3417,7 @@ impl Thread {
         }
 
         let Some(running_turn) = self.running_turn.take() else {
+            self.kask.on_user_canceled();
             self.flush_pending_message(cx);
             return Task::ready(());
         };
@@ -3400,6 +3429,7 @@ impl Thread {
             turn_task.await;
             this.update(cx, |this, cx| {
                 if this.owns_pending_message(&event_stream) {
+                    this.kask.on_user_canceled();
                     this.flush_pending_message(cx);
                 }
             })
@@ -4929,6 +4959,14 @@ impl Thread {
             if let Some(error) = error {
                 // zed-kask: D8 — a PromptTooLarge rejection is permanent for
                 // the request but recoverable for the thread: one forced
+                    if cancelled || *cancellation_rx.borrow() {
+                        this.kask.on_user_canceled();
+                    } else if error.is_some() {
+                        // The provider failed after emitting a partial tool
+                        // call. Keep any more specific cause already recorded
+                        // (truncation or sibling failure).
+                        this.kask.on_provider_stream_failed();
+                    }
                 // compaction changes the request. Bounded to one rescue per
                 // turn; a second rejection after a rescue falls through to
                 // the normal (fatal) error path.
@@ -7084,24 +7122,17 @@ impl Thread {
 
             if !message.tool_results.contains_key(&tool_use.id) {
                 self.ensure_ifc_tool_mark(&tool_use.id, tool_use.name.as_ref(), cx);
-                let cancel_message = if self.kask.last_completion_truncated() {
-                    // zed-kask: D25
-                    TOOL_TRUNCATED_MESSAGE
-                } else if self.kask.batch_interrupted_by_tool_failure() {
-                    // zed-kask: false-halt fix (card bd7dbf68) — the batch
-                    // broke on a sibling's mid-stream failure; this call
-                    // never started, and the user canceled nothing.
-                    TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
-                } else {
-                    TOOL_CANCELED_MESSAGE
-                };
+                let interruption_message =
+                    pending_tool_interruption_message(self.kask.pending_tool_interruption());
                 message.tool_results.insert(
                     tool_use.id.clone(),
                     LanguageModelToolResult {
                         tool_use_id: tool_use.id.clone(),
                         tool_name: tool_use.name.clone(),
                         is_error: true,
-                        content: vec![LanguageModelToolResultContent::Text(cancel_message.into())],
+                        content: vec![LanguageModelToolResultContent::Text(
+                            interruption_message.into(),
+                        )],
                         output: None,
                     },
                 );
@@ -18177,9 +18208,10 @@ mod tests {
     // The refactor plan (deleted after implementation) is in git history:
     // plans/thread-hooks-refactor-2026-08-26.md §2 (gaps).
 
-    /// Pin B9/B10: `last_completion_truncated` distinguishes MaxTokens
-    /// truncation from user cancel. When the flag is set (via
-    /// `handle_completion_event` on `StopReason::MaxTokens`),
+    /// Pin B9/B10: the D25 interruption cause distinguishes MaxTokens
+    /// truncation from user cancel. When the cause is set to
+    /// `OutputTruncated` (via `handle_completion_event` on
+    /// `StopReason::MaxTokens`),
     /// `flush_pending_message` inserts `TOOL_TRUNCATED_MESSAGE` for
     /// incomplete tool uses. When the flag is false (user cancel),
     /// it inserts `TOOL_CANCELED_MESSAGE`.
@@ -18189,9 +18221,9 @@ mod tests {
     ) {
         let (thread, _event_stream, _fake) = setup_thread_for_test(cx).await;
 
-        // ── Case 1: truncation flag set (MaxTokens) ───────────────────
+        // ── Case 1: OutputTruncated cause set (MaxTokens) ─────────────
         // Simulate what handle_completion_event does on StopReason::MaxTokens:
-        // set the flag, then flush_pending_message reads it.
+        // set the cause, then flush_pending_message reads it.
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
                 thread.kask.on_completion_truncated();
@@ -18236,7 +18268,7 @@ mod tests {
             "truncated completion should produce TOOL_TRUNCATED_MESSAGE, not TOOL_CANCELED_MESSAGE"
         );
 
-        // ── Case 2: truncation flag NOT set (user cancel) ──────────────
+        // ── Case 2: no specific cause (legacy user-cancel fallback) ────
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
                 thread.kask.reset_truncation_flag();
@@ -18380,6 +18412,42 @@ mod tests {
             thread.update(cx, |thread, _cx| {
                 thread
                     .kask
+    #[test]
+    fn synthetic_tool_interruption_results_are_hidden_on_replay() {
+        for message in [
+            TOOL_CANCELED_MESSAGE,
+            TOOL_TRUNCATED_MESSAGE,
+            TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
+            TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+        ] {
+            let result = LanguageModelToolResult {
+                tool_use_id: LanguageModelToolUseId::from("interrupted-tool-id"),
+                tool_name: Arc::from("test_tool"),
+                is_error: true,
+                content: vec![LanguageModelToolResultContent::Text(message.into())],
+                output: None,
+            };
+            assert!(
+                Thread::is_synthetic_tool_interruption_result(&result),
+                "synthetic interruption should be hidden on replay: {message}"
+            );
+        }
+
+        let real_failure = LanguageModelToolResult {
+            tool_use_id: LanguageModelToolUseId::from("real-tool-id"),
+            tool_name: Arc::from("test_tool"),
+            is_error: true,
+            content: vec![LanguageModelToolResultContent::Text(
+                "real tool failure".into(),
+            )],
+            output: None,
+        };
+        assert!(
+            !Thread::is_synthetic_tool_interruption_result(&real_failure),
+            "a real tool failure must remain visible on replay"
+        );
+    }
+
                     .retry_tracker_handle()
                     .borrow()
                     .record_failure(tool_name, &input);
