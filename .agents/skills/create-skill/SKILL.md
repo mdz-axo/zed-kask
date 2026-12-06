@@ -88,8 +88,7 @@ PDCA shape emerges from its ontological anchors — the academic and
 industry processes that define how the domain works. A gradient-hunter
 follows Prior → Map → Detect → Hypothesize → Report → Convergence because
 that's what gradient analysis IS. A bug-hunt follows Charter → Probe →
-Oracle → Taxonomize → Report → Convergence because that's what exploratory
-testing IS.
+Oracle → Report → Convergence because that's what exploratory testing IS.
 
 **Do not generalize the shape.** Copying the bug-hunt pattern for a
 non-bug-hunt skill produces a hollow skill — the shape without the

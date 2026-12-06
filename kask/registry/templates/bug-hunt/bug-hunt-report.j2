@@ -22,6 +22,7 @@ contract:
     pattern_signatures: array
     next_charter_focus: string
     probes_executed: integer
+    runtime_probe: object|null
 ---
 {# Phase 5 — REPORT (structured JSON bug report) #}
 {#
@@ -108,6 +109,7 @@ Respond with the complete expedition report as JSON. Combine all prior phase out
       "summary": "one sentence — what the bug is and why it matters",
       "location": { "file": "...", "function": "...", "line_approx": "..." },
       "verdict": "BUG | POTENTIAL_BUG | OBSERVATION",
+      "contract": "the violated contract for Tier 1 BUG findings (verbatim or precise reference); null for other tiers",
       "confidence": 0.0,
       "reproducibility": "reproduced | reproducible | hard_to_reproduce | not_reproducible",
       "beizer_category": "...",
@@ -171,9 +173,9 @@ the found locations.
 
 ## Constraints
 
-- Carry `evaluated_findings` directly into `findings` — each oracle finding already carries location, evidence, verdict, confidence, reproducibility, `beizer_category`, `severity`, `pattern_signature`, and `fix_suggestion`.
+- Carry `evaluated_findings` directly into `findings` — each oracle finding already carries location, evidence, verdict, contract, confidence, reproducibility, `beizer_category`, `severity`, `pattern_signature`, and `fix_suggestion`.
 - Populate `summary` (`confirmed_bugs`, `potential_bugs`, `contract_gaps`, `rejected_findings`, and `taxonomy_coverage.by_category` / `by_severity`) directly from `oracle_summary` (computed by `BH-1` `lisp_eval`) — do not recompute them by hand.
-- Each finding must include all fields: id, summary, location, verdict, confidence, reproducibility, beizer_category, severity, evidence, pattern_signature, fix_suggestion.
+- Each finding must include all fields: id, summary, location, verdict, contract, confidence, reproducibility, beizer_category, severity, evidence, pattern_signature, fix_suggestion.
 - When a dynamic probe ran, carry its `runtime_probe` object from `bs-probe.sh`'s `runtime_probe.json`; when the leg was unavailable, record `unavailable_reason` instead of implying runtime coverage.
 - Summary counts must be accurate, including rejected_findings from `oracle_summary`.
 - lessons_learned must be concrete and actionable, not generic platitudes.

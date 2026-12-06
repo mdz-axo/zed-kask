@@ -120,8 +120,8 @@ If tests are absent or sparse:
 
 While probing, if you encounter any of the following, emit a `probe_escalation`
 entry IN ADDITION to the normal finding. The agent surfaces these entries to
-the user IMMEDIATELY after the probe phase — before oracle/taxonomize/report
-run — which is the short-circuit; the prefixed findings still flow into the
+the user IMMEDIATELY after the probe phase — before the oracle and report
+phases run — which is the short-circuit; the prefixed findings still flow into the
 oracle as ordinary findings:
 
 - `unsafe` block with likely undefined behavior (raw pointer dereference
