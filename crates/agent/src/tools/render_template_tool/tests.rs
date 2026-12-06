@@ -922,6 +922,20 @@ fn idiomatic_rust_compiler_facts_are_measured_from_the_captures() {
 }
 
 #[test]
+fn idiomatic_rust_preflight_refuses_tool_substitution() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.agents/skills/idiomatic-rust/SKILL.md");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let normalized = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(normalized.contains("## Tool availability preflight"));
+    assert!(normalized.contains("lsp_tools_unavailable"));
+    assert!(normalized.contains("Never substitute grep"));
+    assert!(normalized.contains("ZED_EVAL_ENABLE_FLAGS=lsp-tool"));
+    assert!(normalized.contains("never claim `IR-2 converged`"));
+}
+
+#[test]
 fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
     let lint = cargo_message("error", Some("clippy::ptr_arg"), "LINT_SENTINEL", 1);
     let error = cargo_message("error", Some("E0308"), "ERROR_SENTINEL", 4);
@@ -966,6 +980,7 @@ fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
     };
     let no_actions = design(serde_json::json!([]));
     assert!(no_actions.contains("`get_code_actions` was not run"));
+    assert!(no_actions.contains("Do not substitute another tool's suggestions"));
     let actions = design(serde_json::json!([
         "Found 1 code action(s):\n1. ACTION_SENTINEL"
     ]));
@@ -987,6 +1002,7 @@ fn idiomatic_rust_templates_tell_not_run_from_clean_from_reported() {
     );
     assert!(unapplied.contains("The proposal has not been compiled"));
     assert!(unapplied.contains("`find_references` was not run"));
+    assert!(unapplied.contains("Never substitute grep"));
     assert!(!unapplied.contains("was applied and compiled") && !unapplied.contains("## `unsafe`"));
     let silent = challenge(
         compiler_facts(&clean, &cargo_capture(&[], false), "", "", "").expect("facts"),

@@ -45,7 +45,8 @@ Guidelines checklist, enforced in the design phase.
 
 {% if code_actions | length == 0 %}
 `get_code_actions` was not run. Every design decision below is your own
-reasoning; leave `compiler_actions_used` empty.
+reasoning; leave `compiler_actions_used` empty. Do not substitute another
+tool's suggestions and call them compiler-verified.
 {% else %}
 The `get_code_actions` output, as returned, one entry per symbol asked. An
 entry saying no action is available is a measurement: rust-analyzer offers no

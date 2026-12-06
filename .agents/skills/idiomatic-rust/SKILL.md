@@ -56,6 +56,35 @@ and the challenge bug-class checklist remain necessary. Before citing a lint as
 machine-checkable, confirm on the local toolchain that it fires — a lint that
 does not fire is not an oracle.
 
+## Tool availability preflight
+
+Before inquiry, confirm that `go_to_definition`, `get_code_actions`,
+`apply_code_action`, and `find_references` are actually exposed to this
+session. They are gated by the `lsp-tool` feature flag, and that flag is not
+enabled for staff (`crates/feature_flags/src/flags.rs:57-67`,
+`crates/agent/src/tools.rs:424-430`). A `spawn_agent` child inherits the
+parent's `App` flags; there is no per-child override
+(`crates/agent/src/tools/spawn_agent_tool.rs:222-264`).
+
+- In an eval harness, enable the flag deliberately: `eval_cli` accepts
+  `ZED_EVAL_ENABLE_FLAGS=lsp-tool` (`crates/eval_cli/src/main.rs:206-219`),
+  and records the resolved state as `lsp_tools_enabled` in `result.json`.
+  A GUI session can use a staff-only `feature_flags` settings override.
+- If any required LSP tool is unavailable, stop before the design loop and
+  report `lsp_tools_unavailable` with the result `unverified`. Pass
+  `code_actions: []` and `reference_results: []`. Do not substitute `grep`,
+  `go_to_definition`-like text, or any other output for these tools, and never
+  claim `IR-2 converged`: the `no-references` receipt returns `continue` with
+  `references_not_examined`, and a missing oracle is not a passed one.
+- The gate checks that a `reference_results` entry was passed, not that the
+  tool produced it. A non-empty list is therefore not provenance. Passing
+  grep output as `find_references` output is a protocol violation, not a
+  workaround.
+
+This preflight is P: it is the agent's observation of its own tool surface,
+not a machine-verified flag. The compiler-facts gates cannot see tool
+availability, so the skill must refuse convergence explicitly.
+
 ## Library and application targets
 
 Classify the target before designing, and state the evidence in the inquiry's
@@ -86,7 +115,7 @@ cites is in the measured list; a proposal the compiler has not seen is
 ## Initial and target condition
 
 - **Initial condition:** the Rust design problem and constraints, the existing code, and a run directory holding the baseline capture of that code.
-- **Target condition:** `IR-2` returns `converged`: the applied proposal compiles, introduces no lint the baseline did not have, at least one changed type had its references examined, no API-guideline violation is left `open`, and Miri reported no undefined behaviour. `continue` re-enters inquiry with the challenge directives; `oscillating` and `stop_bound` go to the operator; `undetermined` is reported as unverified. Three iterations is the bound.
+- **Target condition:** `IR-2` returns `converged`: the applied proposal compiles, introduces no lint the baseline did not have, at least one changed type had its references examined by `find_references`, no API-guideline violation is left `open`, and Miri reported no undefined behaviour. If the LSP tools were unavailable at preflight, the result is `unverified` and the loop does not converge. `continue` re-enters inquiry with the challenge directives; `oscillating` and `stop_bound` go to the operator; `undetermined` is reported as unverified. Three iterations is the bound.
 
 ## When to Use
 
@@ -319,7 +348,7 @@ the skill folder.
 ### idiomatic-rust-challenge
 
 1. **Apply the proposal to the crate** with `edit_file`, so the compiler can see it. Applying edits the working tree: do it when the request is to make the change. When the request is for a design only, do not apply — `IR-2` then returns `undetermined`, and the design is delivered as unverified with the offer to apply it.
-2. Issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the `unsafe` grep. Then run Miri if `unsafe.txt` is not empty, and run the **Compiler facts** filter.
+2. If preflight found the LSP tools unavailable, do not run this step and do not claim convergence: report `lsp_tools_unavailable` / `unverified` with `reference_results: []`. Otherwise issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the `unsafe` grep. Then run Miri if `unsafe.txt` is not empty, and run the **Compiler facts** filter. Never substitute grep output for `find_references` output.
 3. Render `idiomatic-rust/idiomatic-rust-challenge` with the new `facts.json` and execute it: find the gaps where the design fails the original problem, misses scenarios or leaves state transitions unhandled, citing specific types or functions and the diagnostic codes that confirm them; test edge cases for each type (empty inputs, maximum values, concurrent access, errors at each step, mid-operation shutdown); challenge the proposal's claims of correctness, performance and safety with counterexamples; connect the design to std types, popular crates, RFCs and API guidelines; produce a refinement directive for each gap or edge case.
 4. Run `IR-2`, then append the experiment record.
 5. If the run ends on anything but `converged` with `compile_errors` among the reasons, the tree must not be left broken: undo your own edits with `edit_file` and say so in the report.
@@ -426,4 +455,5 @@ its result is evidence about one task, not proof of general design quality.
 - `IR-2` runs after every challenge, never only at the end; `oscillating` and `stop_bound` go to the operator rather than looping.
 - The gates read the saved facts and the templates' outputs as returned. Never type a count, a status or a diagnostic code into an env.
 - Without the compiler the skill still produces a design, labelled for what it is: `IR-1` returns `ungrounded` and `IR-2` returns `undetermined`, and the report says the design is unverified.
+- Without the LSP tools the same applies: stop at preflight with `lsp_tools_unavailable`, leave `code_actions` and `reference_results` empty, and report `unverified`. Never substitute another tool's output.
 - Run artifacts live in the run directory, never in the skill folder.

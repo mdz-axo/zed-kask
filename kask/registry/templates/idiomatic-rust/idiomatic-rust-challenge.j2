@@ -87,7 +87,9 @@ directive. An empty list is a measurement: nothing of that kind was reported.
 
 {% if reference_results | length == 0 %}
 `find_references` was not run on the types being changed. The blast radius is
-unknown: do not estimate a number of call sites.
+unknown: do not estimate a number of call sites, do not claim the design
+converged, and report the result as unverified. Never substitute grep or any
+other tool's output for `find_references` output.
 {% else %}
 The `find_references` output for the types being changed, as returned, one
 entry per symbol asked. An entry saying no references were found is a

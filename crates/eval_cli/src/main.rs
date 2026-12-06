@@ -140,6 +140,10 @@ struct EvalResult {
     /// Tool calls broken down by tool name.
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<std::collections::BTreeMap<String, u64>>,
+    /// Whether the `lsp-tool` feature flag was active for this run. The LSP
+    /// navigation tools are hidden without it, so evals that depend on them
+    /// can be rejected rather than silently treating grep as an LSP oracle.
+    lsp_tools_enabled: bool,
 }
 
 /// Per-run statistics collected from the finished thread, written into
@@ -317,6 +321,8 @@ fn main() {
                 step_count: stats.step_count,
                 tool_call_count: stats.tool_call_count,
                 tool_calls: stats.tool_calls,
+                lsp_tools_enabled: cx
+                    .update(|cx| cx.has_flag::<feature_flags::LspToolFeatureFlag>()),
             };
 
             match serde_json::to_string_pretty(&result) {
