@@ -128,7 +128,11 @@ jobs:
 
   gate-selftests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 30, not 20: this job has no Rust cache, so the loop's first
+    # check-primitives.sh invocation cold-builds check_primitives. The
+    # 2026-12-06 runs took 19m25s (pass) and 20m04s (cancelled at the old
+    # 20-minute cap) — the cap, not a selftest regression, was the flake.
+    timeout-minutes: 30
     # Seconds/minutes-tier: NO concurrency group — selftest regressions must
     # never be silently cancelled by a follow-up push.
     steps:
