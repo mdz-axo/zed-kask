@@ -7145,6 +7145,60 @@ async fn test_list_mcp_tools_enumerates_and_filters(cx: &mut TestAppContext) {
     );
 }
 
+/// D44-2: when two servers register the same tool name, the listing must
+/// report the same server-prefixed callable names `enabled_tools` exposes.
+#[gpui::test]
+async fn test_list_mcp_tools_disambiguates_duplicate_names(cx: &mut TestAppContext) {
+    let mut source_override = crate::scoped_kask_tool_source_for_test(std::sync::Arc::new(
+        MutableKaskToolSource(std::sync::Mutex::new(Vec::new())),
+    ));
+    let ThreadTest { thread, .. } = setup(cx, TestModel::Fake).await;
+
+    let source = std::sync::Arc::new(MutableKaskToolSource(std::sync::Mutex::new(Vec::new())));
+    source_override.replace(source.clone());
+    source.set(vec![
+        KaskToolDescriptor {
+            server_id: "research".to_string(),
+            name: "web_ping".to_string(),
+            description: "Research liveness".to_string(),
+            input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        },
+        KaskToolDescriptor {
+            server_id: "media".to_string(),
+            name: "web_ping".to_string(),
+            description: "Media liveness".to_string(),
+            input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        },
+    ]);
+    crate::tools::notify_kask_tool_surface_changed();
+    cx.run_until_parked();
+
+    let listing = thread
+        .update(cx, |thread, cx| {
+            let tool = std::sync::Arc::new(crate::ListMcpToolsTool::new(
+                thread.context_server_registry.clone(),
+            ));
+            let (event_stream, _rx) = ToolCallEventStream::test();
+            tool.run(
+                ToolInput::resolved(crate::ListMcpToolsToolInput { filter: None }),
+                event_stream,
+                cx,
+            )
+        })
+        .await
+        .expect("listing runs");
+
+    let names: Vec<&str> = listing
+        .servers
+        .iter()
+        .flat_map(|server| server.tools.iter().map(|tool| tool.name.as_str()))
+        .collect();
+    assert!(
+        names.contains(&"research_web_ping") && names.contains(&"media_web_ping"),
+        "duplicate tool names must be listed as their callable server-prefixed names: {names:?}"
+    );
+}
+
 /// Like [`setup_context_server`], but starts the server with an explicit
 /// request timeout so a never-responding tool call fails with the client's
 /// "Context server request timeout" error on a test-controllable clock.

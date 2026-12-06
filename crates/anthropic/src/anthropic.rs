@@ -1015,6 +1015,9 @@ pub enum ToolChoice {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Thinking {
     Enabled {
+        // D42-2: an uncapped budget is omitted, never serialized as
+        // `"budget_tokens": null` (which the Messages API rejects).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         budget_tokens: Option<u32>,
     },
     Adaptive {
@@ -2278,4 +2281,26 @@ fn test_match_window_exceeded() {
         message: "prompt is too long: invalid tokens".to_string(),
     };
     assert_eq!(error.match_window_exceeded(), None);
+}
+
+#[test]
+fn uncapped_thinking_omits_budget_tokens_on_the_wire() {
+    let uncapped = serde_json::to_value(Thinking::Enabled {
+        budget_tokens: None,
+    })
+    .expect("serialize uncapped thinking");
+    assert_eq!(
+        uncapped,
+        serde_json::json!({"type": "enabled"}),
+        "an uncapped budget must be omitted, never serialized as null"
+    );
+
+    let capped = serde_json::to_value(Thinking::Enabled {
+        budget_tokens: Some(4_096),
+    })
+    .expect("serialize capped thinking");
+    assert_eq!(
+        capped,
+        serde_json::json!({"type": "enabled", "budget_tokens": 4_096})
+    );
 }

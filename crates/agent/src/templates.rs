@@ -76,6 +76,10 @@ pub struct SystemPromptTemplate<'a> {
     /// `test_system_prompt_names_registered_mcp_tools_hidden_this_turn` and
     /// `test_system_prompt_omits_hidden_mcp_section_when_nothing_hidden`.
     pub mcp_tools_hidden: usize,
+    /// zed-kask: D44-1 — whether `list_mcp_tools` itself is in this turn's
+    /// visible tool set. The hidden-tool bullet may only prescribe that
+    /// recovery path when the active profile actually exposes it.
+    pub mcp_list_tool_available: bool,
     /// The shell terminal commands run in.
     pub shell: String,
     /// Render the stock `onto_anchor` mandate (arms A/B omit it via the
@@ -164,6 +168,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -304,6 +309,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -344,6 +350,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -377,6 +384,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -422,6 +430,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -459,6 +468,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 321,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -481,6 +491,36 @@ mod tests {
     }
 
     #[test]
+    fn test_hidden_mcp_marker_omits_list_tool_when_profile_hides_it() {
+        let project = prompt_store::ProjectContext::default();
+        let template = SystemPromptTemplate {
+            project: &project,
+            available_tools: vec!["echo".into()],
+            model_name: None,
+            date: "2026-01-01".to_string(),
+            user_agents_md: None,
+            static_context: None,
+            sandboxing: false,
+            is_linux: false,
+            is_windows: false,
+            shell: "bash".to_string(),
+            mcp_tools_hidden: 5,
+            mcp_list_tool_available: false,
+            anchor_full: true,
+            selective_onto_anchor: false,
+        };
+        let rendered = template.render(&Templates::new()).unwrap();
+        assert!(
+            !rendered.contains("call `list_mcp_tools`"),
+            "the marker must not prescribe a recovery tool the profile hides"
+        );
+        assert!(
+            rendered.contains("ask the user to enable it or name it explicitly"),
+            "the marker must still name the available recovery path"
+        );
+    }
+
+    #[test]
     fn test_system_prompt_omits_hidden_mcp_section_when_nothing_hidden() {
         let project = prompt_store::ProjectContext::default();
         let template = SystemPromptTemplate {
@@ -495,6 +535,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -529,6 +570,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -583,6 +625,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -612,6 +655,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -648,6 +692,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -788,6 +833,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -838,6 +884,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -874,6 +921,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         }
@@ -895,6 +943,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         }
@@ -917,6 +966,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         }
@@ -946,6 +996,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -987,6 +1038,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -1039,6 +1091,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1073,6 +1126,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1111,6 +1165,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1159,6 +1214,7 @@ mod tests {
             is_linux: true,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1197,6 +1253,7 @@ mod tests {
             is_linux: false,
             is_windows: true,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "powershell".to_string(),
@@ -1231,6 +1288,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1258,6 +1316,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1283,6 +1342,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1306,6 +1366,7 @@ mod tests {
             is_linux: false,
             is_windows: false,
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
             shell: "bash".to_string(),
@@ -1343,6 +1404,7 @@ mod tests {
             is_windows: false,
             shell: "bash".to_string(),
             mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
             anchor_full: true,
             selective_onto_anchor: false,
         };
@@ -1475,6 +1537,7 @@ mod tests {
                 is_linux: false,
                 is_windows: false,
                 mcp_tools_hidden: 0,
+                mcp_list_tool_available: true,
                 shell: "bash".to_string(),
                 anchor_full,
                 selective_onto_anchor,

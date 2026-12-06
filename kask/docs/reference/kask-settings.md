@@ -437,7 +437,7 @@ operator's configured models, verbatim.[^ousterhout-models-settings]
 | `qa_generation_model` | `String` | `""` | Explicit QA tool `model` > this setting (`HKASK_QA_GENERATION_MODEL`, corpus allowlist). Unset/invalid fails visibly; never the chat or classifier model |
 | `ocr_model` | `String` | `"RunPod/kask-ocr"` (`DEFAULT_OCR_MODEL`) | Shared constant in `hkask_inference::model_constants` — the corpus server's own settings layer references the same literal; injected as `HKASK_OCR_MODEL` |
 | `rerank_model` | `String` | `"OpenRouter/qwen/qwen3-reranker-8b"` | Shared `DEFAULT_RERANK_MODEL` (repaired 2026-11-06 — the previous `deepinfra/…` literal was unroutable by the native rerank path, so every default-configured deep search silently degraded to heuristic rerank; the default keeps the ruled Qwen3-Reranker-8B on the servable OpenRouter path, pinned by `default_rerank_model_is_routable_by_the_native_path`); injected as `HKASK_RERANK_MODEL`; an `ollama/`-prefixed value serves through the local judge-protocol arm |
-| `decision_model` | `String` | `"OpenRouter/typesafe/jev-1.14"` | Shared `DEFAULT_DECISION_MODEL` (`kask/crates/hkask-inference/src/model_constants.rs:416@DEFAULT_DECISION_MODEL`); served over the provider's Decisions API — never a chat endpoint (`mcda_weight_score`). Injected as `HKASK_DECISION_MODEL`; empty refuses visibly |
+| `decision_model` | `String` | `"OpenRouter/typesafe/jev-1.14"` | Shared `DEFAULT_DECISION_MODEL` (`kask/crates/hkask-inference/src/model_constants.rs:439@DEFAULT_DECISION_MODEL`); served over the provider's Decisions API — never a chat endpoint (`mcda_weight_score`). Injected as `HKASK_DECISION_MODEL`; empty refuses visibly |
 | `compact_profile_models` | `Vec<String>` | `[]` | Editor-side D107 harness override: provider-qualified local model ids (e.g. `"ollama/qwen3.8:latest"`) that use `compact-local` regardless of context window. Cloud models are never affected; the model's `num_ctx` is unchanged. No MCP environment variable is emitted |
 
 QA generation is configured under **Settings → Kask → Models → QA Generation Model**.
@@ -632,7 +632,7 @@ action) until the next startup applies it
 ## Environment Variable Reference
 
 All env vars can be set either via the settings UI (keychain) or via shell
-environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:944-1007@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
+environment. Shell env vars take precedence over keychain values. `KaskSettings::mcp_env` delegates to the environment builder at `kask/crates/kask_bridge/src/settings.rs:963-1026@KaskSettings::mcp_env` and `kask/crates/kask_bridge/src/mcp_env.rs`; settings defaults determine which optional values are emitted.
 `HKASK_CURATOR_WEBID` → `HKASK_WEBID` when set in the parent environment.
 
 ### Storage

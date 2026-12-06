@@ -236,10 +236,11 @@ impl OpenRouterLanguageModelProvider {
                 name: model.name.clone(),
                 display_name: model.display_name.clone(),
                 max_tokens: model.max_tokens,
-                // zed-kask: D83 — settings-configured models carry no
-                // discovered output cap; the request omits `max_tokens` for
-                // them exactly as before this seam.
-                max_output_tokens: None,
+                // zed-kask: D83 — settings-configured models carry their
+                // configured output cap (`max_output_tokens`, else the
+                // legacy `max_completion_tokens`); `None` means the
+                // provider default, never a fabricated client cap.
+                max_output_tokens: model.max_output_tokens.or(model.max_completion_tokens),
                 supports_tools: model.supports_tools,
                 supports_images: model.supports_images,
                 mode,

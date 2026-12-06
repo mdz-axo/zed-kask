@@ -375,6 +375,7 @@ async fn scheduled_tick(
                 .service
                 .goal_scan_for_host()
                 .expect("goals")
+                .goals
                 .into_values()
                 .flatten()
                 .collect();

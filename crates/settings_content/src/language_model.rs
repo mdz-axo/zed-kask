@@ -387,7 +387,9 @@ pub struct DeepseekAvailableModel {
 #[with_fallible_options]
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, JsonSchema, MergeFrom)]
 pub struct RunpodSettingsContent {
-    /// Base URL for the RunPod API. Defaults to `https://api.runpod.io`.
+    /// Base URL for the RunPod **GraphQL discovery** API. Defaults to
+    /// `https://api.runpod.io`. Serverless inference uses the separate REST
+    /// domain `https://api.runpod.ai` (D29-2); this setting does not change it.
     pub api_url: Option<String>,
     /// Whether to auto-discover serverless endpoints via the RunPod GraphQL API.
     /// Defaults to `true`. The API key's presence is the effective opt-in.

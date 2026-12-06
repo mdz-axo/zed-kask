@@ -275,8 +275,8 @@ The current definition of done is structural and falsifiable:
    reads and caller-owner filtering before decoding. Invalid current records fail
    list/host scans rather than disappearing from results
    (`kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs`;
-   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:398@KanbanService::goal_list`
-   and `kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:404@KanbanService::goal_scan_for_host`).
+   `kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:437@KanbanService::goal_list`
+   and `kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs:445@KanbanService::goal_scan_for_host`).
 4. Host integration fixtures in `kask/crates/kask_bridge/src/goals/tests.rs`
    drive native ActionChoice, retry/restart, exact and semantic projection, and
    missing evidence/configuration. A fixture run proves its assertions, not that

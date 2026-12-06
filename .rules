@@ -14,6 +14,17 @@
 * Every claim you send is checkable or it is unverified. A clean verdict
   carries its full method; a sweep carries its counts; a report carries
   its commands. Never shape a report to please the listener.
+* Evals that are experiments use the experimentation MCP — always. Any eval
+  that compares variants or supports a causal/efficacy claim (A/B,
+  with/without, before/after, variant selection) is designed with
+  `experimental-design`, registered and resolved through `hypothesis-testing`
+  and the experimentation MCP (`experiment_propose` → `variant_register` →
+  `experiment_seal` → `fitness_record` → `final_evaluation_record` →
+  `selection_record`). No hand-rolled harnesses, custom runners, or ad-hoc
+  with/without comparisons. The MCP is the system of record; execution stays
+  in Zed's thread/Curator/Regulation seams with a bound executor. Unit tests,
+  regression fixtures, and smoke checks are not experiments: label them as
+  such and never use them for efficacy claims.
 * The shared tree: check the staged index, commit with a pathspec, verify
   the numstat against what you measured. Never run a working-tree-wide
   mutation (bare stash, restore ., reset --hard, fmt --all).

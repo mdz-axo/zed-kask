@@ -8,8 +8,9 @@
 //! `media_panel`, and `nostr_panel`:
 //!
 //! - `SteerSurface` — lazy construction, resume staging, active-thread
-//!   observation, and invalidation of the conversation. Invalidation keeps the
-//!   `AgentConnectionStore` so a rebuilt conversation reuses the connection.
+//!   observation, and invalidation of the conversation. Invalidation drops the
+//!   `AgentConnectionStore` too, so a rebuilt conversation gets a fresh
+//!   Curator connection carrying the current panel overlay (D2-2).
 //! - `vertical_split` — shared draggable viewer-above-director split layout
 //!   and state for `media_panel` and `nostr_panel`.
 //! - tool-advertisement rendering + `verify_tool_advertisement` — the
@@ -155,15 +156,22 @@ impl SteerSurface {
         self.conversation = None;
     }
 
-    /// Drop the conversation and any unconsumed staged resume so the next
-    /// `ensure` builds a fresh conversation. Call this when scope-relevant
-    /// panel state changes (selected board, backend mode, active workspace) —
-    /// the system prompt is baked at construction, so a stale conversation
-    /// would steer against the previous state. The connection store survives
-    /// invalidation.
+    /// Drop the conversation, any unconsumed staged resume, and the connection
+    /// store so the next `ensure` builds a fresh conversation AND a fresh
+    /// `CuratorAgentServer`. Call this when scope-relevant panel state changes
+    /// (selected board, backend mode, active workspace) — the system prompt is
+    /// baked at construction, so a stale conversation would steer against the
+    /// previous state.
+    ///
+    /// D2-2: the connection store caches the `Agent::Curator` connection, and
+    /// `request_connection` returns an existing entry without consulting the
+    /// newly built server. Keeping the store therefore kept the OLD overlay
+    /// even after the conversation was rebuilt. Dropping it forces a new
+    /// connection whose static context carries the current panel state.
     pub fn invalidate(&mut self) {
         self.conversation = None;
         self.pending_resume = None;
+        self.connection_store = None;
     }
 
     fn take_pending_resume(&mut self) -> Option<SessionId> {
@@ -278,5 +286,30 @@ mod tests {
 
         assert_eq!(surface.take_pending_resume(), None);
         assert!(surface.conversation().is_none());
+    }
+
+    /// D2-2: the connection caches the CuratorAgentServer whose static
+    /// context was baked at construction. Invalidation must drop it so the
+    /// next `ensure` builds a fresh connection with the current overlay.
+    #[gpui::test]
+    async fn invalidate_drops_the_connection_store(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+        let fs = fs::FakeFs::new(cx.executor());
+        let project = project::Project::test(fs, [std::path::Path::new("/project")], cx).await;
+        let mut surface = SteerSurface::new();
+        let store = cx.new(|cx| AgentConnectionStore::new(project.clone(), cx));
+        surface.connection_store = Some(store);
+        assert!(surface.connection_store.is_some());
+
+        surface.invalidate();
+
+        assert!(
+            surface.connection_store.is_none(),
+            "invalidation must drop the cached connection so the rebuilt \
+             conversation cannot reuse the stale overlay"
+        );
     }
 }

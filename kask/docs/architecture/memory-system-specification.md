@@ -185,7 +185,7 @@ flowchart TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
 verified_date: 2026-12-04
-verified_against: kask/crates/kask_bridge/src/memory.rs:73-375; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:290; kask/crates/kask_bridge/src/settings.rs:902@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
+verified_against: kask/crates/kask_bridge/src/memory.rs:73-375; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:290; kask/crates/kask_bridge/src/settings.rs:929@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8
 status: VERIFIED
 -->
 
@@ -757,7 +757,7 @@ the real pruning and ingestion-independence controls remain green.
 
 **No-op gate (2026-11-12, `36da0f739f`):** before sweeping, the pass reads
 the `hmems` high-water rowid (`MemoryStore::max_h_mem_rowid`,
-`kask/crates/hkask-memory/src/memory_store.rs:393@MemoryStore::max_h_mem_rowid`). Every insert moves it and
+`kask/crates/hkask-memory/src/memory_store.rs:407@MemoryStore::max_h_mem_rowid`). Every insert moves it and
 every update is delete-plus-reinsert, so an unchanged value means no new
 deletion candidate since the last pass and the pass is skipped
 (`ConsolidationOutcome::skipped`, logged by the timer). The gate lives in the
@@ -944,13 +944,13 @@ construction. Forgetting is time-based and distillation-gated.
 ## 7. Decay
 
 **Source:** `kask/crates/hkask-memory/src/bayesian.rs:1-47`,
-`kask/crates/hkask-memory/src/memory_store.rs:778@MemoryStore::decayed`
+`kask/crates/hkask-memory/src/memory_store.rs:792@MemoryStore::decayed`
 
 Confidence decays by the Wozniak-Gorzelanczyk forgetting curve[^wg95]:
 `R(t) = exp(-t / S)` where `S` is `memory_life_days` (default 90) and `t`
 is days since `recalled_at`. Decay is applied at recall time (`decayed`,
-`kask/crates/hkask-memory/src/memory_store.rs:778@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
-resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:651@MemoryStore::touch_recall`; storage layer at
+`kask/crates/hkask-memory/src/memory_store.rs:792@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
+resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:665@MemoryStore::touch_recall`; storage layer at
 `kask/crates/hkask-storage/src/hmem.rs:883`). Only h_mems that survive the
 `recall_limit` truncation are touched — this prevents a write storm under
 concurrent recall (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`,
@@ -1335,7 +1335,7 @@ share one passphrase architecture:
   keychain entry → generate-and-store via the one canonical keystore chain
   (`kask/crates/kask_bridge/src/identity.rs:106-110`, backed by
   `hkask_keystore::provision_db_passphrase_string`,
-  `kask/crates/hkask-keystore/src/keychain.rs:529@provision_db_passphrase_string`). The username-independent
+  `kask/crates/hkask-keystore/src/keychain.rs:582@provision_db_passphrase_string`). The username-independent
   half (`provision_db_passphrase`, `kask/crates/kask_bridge/src/identity.rs:132`) is spawned by
   `build_mcp_server_env_with_sweep` at MCP launch time so servers get a
   passphrase
@@ -1350,7 +1350,7 @@ share one passphrase architecture:
   2-tier chain (credentials map → `resolve_credential`, which for
   `HKASK_DB_PASSPHRASE` delegates to the keystore's env → keychain chain)
   (`kask/crates/hkask-mcp-server/src/server/credentials.rs:80-90`,
-  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:492-501@resolve_db_passphrase`).
+  `:27-30`; keystore chain `kask/crates/hkask-keystore/src/keychain.rs:545-554@resolve_db_passphrase`).
 - **Rotation ordering invariant:** `run_pending_db_passphrase_rotation`
   (`kask/crates/kask_bridge/src/passphrase_rotation.rs:167`, called at
   startup from `crates/zed/src/main.rs:366@main`) must complete — every
@@ -1397,12 +1397,12 @@ already exposes this field; no UI omission is intended.
 | Variable                          | Default                               | Description                            |
 | --------------------------------- | ------------------------------------- | -------------------------------------- |
 | `HKASK_MEMORY_INGEST_CONCURRENCY`  | 1                                     | Ingestion semaphore permits (`kask/crates/kask_bridge/src/memory.rs:392-424@parse_ingest_concurrency`) |
-| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:902@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
+| `HKASK_EMBEDDING_MODEL`            | (none — must be configured) | Embedding model, injected from `kask.models.embedding_model` / `kask.corpus.embedding_model` (`kask/crates/kask_bridge/src/settings.rs:929@KaskSettings::effective_embedding_model`); empty = embedding-dependent calls fail visibly naming the setting — no constant fallback |
 | `HKASK_PRIVATE_EMBEDDING_MODEL`    | `ollama/qwen3-embedding:0.6b`         | Private-lane local Ollama embedding model (`kask.private_inference.embedding_model`, `kask/crates/kask_bridge/src/settings.rs:790-815@KaskPrivateInferenceSettings`) |
 | `HKASK_EMBEDDING_DIM`             | 1024                                  | Embedding vector dimension — the width embed requests ask MRL models for (`kask/crates/hkask-storage/src/core/connection.rs:105-116`) |
 | `HKASK_CURATOR_DB`                | `agents/curator/curator.db` under data dir | Public Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:63-68`) |
 | `HKASK_CURATOR_PRIVATE_DB`        | `agents/curator/curator-private.db` under data dir | Private Curator DB path override (`kask/crates/hkask-memory/src/curator_store.rs:70-76`) |
-| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:492-501@resolve_db_passphrase`) |
+| `HKASK_DB_PASSPHRASE`             | keychain / generated per-install      | SQLCipher passphrase override — the ONE passphrase for every kask SQLCipher DB (`kask/crates/hkask-keystore/src/keychain.rs:545-554@resolve_db_passphrase`) |
 
 ### Settings UI
 

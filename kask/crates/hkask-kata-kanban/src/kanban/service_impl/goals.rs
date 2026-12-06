@@ -175,6 +175,45 @@ fn owned_goals(
     Ok(goals)
 }
 
+/// D58-1: per-row isolation for the host scheduling scan. A malformed row
+/// is surfaced as an error string and skipped; healthy rows for the same
+/// owner still schedule. Caller-scoped `goal_list` keeps the strict
+/// `owned_goals` collector.
+fn owned_goals_resilient(
+    owner: WebID,
+    rows: impl IntoIterator<Item = HMem>,
+) -> (Vec<Goal>, Vec<String>) {
+    let mut goals = Vec::new();
+    let mut ids = HashSet::new();
+    let mut errors = Vec::new();
+    for row in rows {
+        if row.access.owner_webid != owner {
+            continue;
+        }
+        let goal = match decode_goal(row.value) {
+            Ok(goal) => goal,
+            Err(error) => {
+                errors.push(format!("goal row `{}`: {error}", row.attribute));
+                continue;
+            }
+        };
+        if let Err(error) = require_owner(&goal, owner) {
+            errors.push(format!("goal row `{}`: {error}", row.attribute));
+            continue;
+        }
+        if row.attribute != goal.id.to_string() || !ids.insert(goal.id) {
+            errors.push(format!(
+                "goal row `{}`: key mismatch or duplicate canonical identity",
+                row.attribute
+            ));
+            continue;
+        }
+        goals.push(goal);
+    }
+    goals.sort_by_key(|goal| std::cmp::Reverse(goal.created_at));
+    (goals, errors)
+}
+
 fn publish(goal: &mut Goal, now: DateTime<Utc>) -> Result<(), KanbanError> {
     goal.revision = goal
         .revision
@@ -399,9 +438,11 @@ impl KanbanService {
         owned_goals(*owner, self.store.query_by_entity(&eref(GOAL_ENTITY))?)
     }
 
-    /// Trusted native-host scheduling scan, not an MCP route. Validate each
-    /// owner's records through the same collector as caller-scoped listing.
-    pub fn goal_scan_for_host(&self) -> Result<HashMap<WebID, Vec<Goal>>, KanbanError> {
+    /// Trusted native-host scheduling scan, not an MCP route. Validates each
+    /// owner's records with per-row isolation: a malformed row is surfaced in
+    /// `GoalScan.errors` and skipped, while healthy rows still schedule
+    /// (D58-1). Caller-scoped listing keeps the strict collector.
+    pub fn goal_scan_for_host(&self) -> Result<GoalScan, KanbanError> {
         let mut rows_by_owner: HashMap<WebID, Vec<HMem>> = HashMap::new();
         for row in self.store.query_by_entity(&eref(GOAL_ENTITY))? {
             rows_by_owner
@@ -409,10 +450,16 @@ impl KanbanService {
                 .or_default()
                 .push(row);
         }
-        rows_by_owner
-            .into_iter()
-            .map(|(owner, rows)| owned_goals(owner, rows).map(|goals| (owner, goals)))
-            .collect()
+        let mut goals = HashMap::new();
+        let mut errors = Vec::new();
+        for (owner, rows) in rows_by_owner {
+            let (owner_goals, mut owner_errors) = owned_goals_resilient(owner, rows);
+            if !owner_goals.is_empty() {
+                goals.insert(owner, owner_goals);
+            }
+            errors.append(&mut owner_errors);
+        }
+        Ok(GoalScan { goals, errors })
     }
     fn transition_goal(
         &self,

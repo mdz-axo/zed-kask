@@ -1041,6 +1041,15 @@ impl OpenAiResponseEventMapper {
                         token_usage_from_response_usage(usage),
                     )));
                 }
+                // D36-2: a truncation error is terminal for this response —
+                // do not append a Stop that a non-breaking consumer could
+                // process as a clean turn end.
+                if matches!(
+                    events.last(),
+                    Some(Err(LanguageModelCompletionError::ToolCallTruncated { .. }))
+                ) {
+                    return events;
+                }
                 events.push(Ok(LanguageModelCompletionEvent::Stop(stop_reason)));
                 events
             }
@@ -1171,6 +1180,15 @@ impl OpenAiResponseEventMapper {
             )));
         }
 
+        // D36-2: a truncation error is terminal for this response — do not
+        // append a Stop that a non-breaking consumer could process as a
+        // clean turn end.
+        if matches!(
+            events.last(),
+            Some(Err(LanguageModelCompletionError::ToolCallTruncated { .. }))
+        ) {
+            return events;
+        }
         let stop_reason = self.pending_stop_reason.take().unwrap_or(default_reason);
         events.push(Ok(LanguageModelCompletionEvent::Stop(stop_reason)));
         events

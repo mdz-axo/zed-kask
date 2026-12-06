@@ -119,9 +119,12 @@ impl GoalHost {
         let Ok(mut state) = self.drain.try_lock() else {
             return Ok(());
         };
-        let mut pending: Vec<_> = self
-            .service
-            .goal_scan_for_host()?
+        let scan = self.service.goal_scan_for_host()?;
+        for error in &scan.errors {
+            tracing::warn!(%error, "Goal scan skipped a malformed row; healthy goals continue");
+        }
+        let mut pending: Vec<_> = scan
+            .goals
             .into_values()
             .flatten()
             .filter(|g| {

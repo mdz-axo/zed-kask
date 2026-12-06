@@ -111,7 +111,11 @@ async fn native_scan_preserves_canonical_validation_and_caller_separation() {
     let owners = [WebID::new(), WebID::new()];
     let first = declare(&host, owners[0]).expect("first");
     let second = declare(&host, owners[1]).expect("second");
-    let mut scanned = host.service.goal_scan_for_host().expect("native scan");
+    let mut scanned = host
+        .service
+        .goal_scan_for_host()
+        .expect("native scan")
+        .goals;
     for goal in [&first, &second] {
         let goals = scanned.remove(&goal.owner).expect("owner");
         assert_eq!(goals.len(), 1);
@@ -130,11 +134,17 @@ async fn native_scan_preserves_canonical_validation_and_caller_separation() {
         owners[0],
     );
     host.ledger.insert(&malformed).expect("malformed fixture");
-    let error = host
-        .drain_once()
+    let scan = host.service.goal_scan_for_host().expect("host scan");
+    assert!(
+        scan.errors
+            .iter()
+            .any(|error| error.contains("goal decode")),
+        "the malformed row must be surfaced: {:?}",
+        scan.errors
+    );
+    host.drain_once()
         .await
-        .expect_err("invalid scan must surface");
-    assert!(error.to_string().contains("goal decode"), "{error}");
+        .expect("healthy owners continue despite the malformed row");
     let other = host.service.goal_list(&owners[1]).expect("other owner");
     assert_eq!(other.len(), 1);
     assert_eq!(other[0].id, second.id);

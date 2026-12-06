@@ -25,3 +25,4 @@ pub use service_impl::ImportedCard;
 pub use service_impl::KanbanError;
 pub use service_impl::KanbanService;
 pub use service_impl::kata::KataStateUpdate;
+pub use types::GoalScan;

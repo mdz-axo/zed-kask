@@ -1,5 +1,7 @@
 use agent_client_protocol::v2::schema as acp;
+use collections::HashSet;
 use gpui::{App, Entity, SharedString, Task};
+use heck::ToSnakeCase as _;
 use language_model::LanguageModelToolResultContent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -117,6 +119,22 @@ impl ContextServerRegistry {
     /// instead of a router pushing a per-turn guess. Pinned by
     /// `test_list_mcp_tools_enumerates_and_filters` (tests/mod.rs).
     pub fn enumerate_tool_listing(&self, filter: Option<&str>) -> ListMcpToolsToolOutput {
+        // D44-2: the callable surface disambiguates duplicate tool names
+        // with a server prefix (`enabled_tools`). The listing must report
+        // the same callable names, or the model is told to call a name that
+        // does not exist.
+        let mut seen_tool_names = HashSet::default();
+        let mut duplicate_tool_names = HashSet::default();
+        for (_, tools) in self.servers() {
+            for name in tools.keys() {
+                let name: SharedString =
+                    crate::thread::provider_compatible_tool_name(name.as_ref()).into();
+                if !seen_tool_names.insert(name.clone()) {
+                    duplicate_tool_names.insert(name);
+                }
+            }
+        }
+
         let mut servers = Vec::new();
         let mut total_tools = 0;
         for (server_id, tools) in self.servers() {
@@ -130,8 +148,26 @@ impl ContextServerRegistry {
                         continue;
                     }
                 }
+                let provider_name = crate::thread::provider_compatible_tool_name(name.as_ref());
+                let callable_name = if duplicate_tool_names.contains(provider_name.as_str()) {
+                    let available =
+                        crate::thread::MAX_TOOL_NAME_LENGTH.saturating_sub(provider_name.len());
+                    if available >= 2 {
+                        let mut disambiguated = crate::thread::provider_compatible_tool_name(
+                            &server_id.0.to_snake_case(),
+                        );
+                        disambiguated.truncate(available - 1);
+                        disambiguated.push('_');
+                        disambiguated.push_str(&provider_name);
+                        disambiguated
+                    } else {
+                        provider_name
+                    }
+                } else {
+                    provider_name
+                };
                 tool_listings.push(McpToolListing {
-                    name: name.to_string(),
+                    name: callable_name,
                     description: description.to_string(),
                 });
             }

@@ -24,6 +24,7 @@ pub mod verification;
 pub use board::{Board, BoardMode, NostrBoardLink};
 pub use column::ColumnDef;
 pub use goal::CriterionCitation;
+pub use goal::GoalScan;
 pub use kata::{KataExperimentRecord, TaskKataState};
 
 pub use hkask_types::TaskStatus;

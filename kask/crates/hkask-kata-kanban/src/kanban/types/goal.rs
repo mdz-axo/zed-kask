@@ -2,6 +2,16 @@
 //! retrieval delivery are distinct records; none erases the original goal.
 use super::*;
 use schemars::JsonSchema;
+use std::collections::HashMap;
+
+/// Result of the trusted host scheduling scan: healthy goals by owner plus
+/// the rows that could not be decoded/validated. A malformed row is
+/// surfaced here instead of aborting every owner's assessment (D58-1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoalScan {
+    pub goals: HashMap<WebID, Vec<Goal>>,
+    pub errors: Vec<String>,
+}
 
 /// The stored row shape is versioned: a change to this struct's own keys (they
 /// are closed, so an old row would stop decoding) bumps `schema_version`

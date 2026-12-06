@@ -427,7 +427,7 @@ fn current_schema_listing_and_host_scan_include_closed_goals_newest_first() {
         .expect("foreign");
     let listed = f.service.goal_list(&f.owner).expect("current goals");
     assert_eq!(listed, vec![second.clone(), closed.clone()]);
-    let scanned = f.service.goal_scan_for_host().expect("host scan");
+    let scanned = f.service.goal_scan_for_host().expect("host scan").goals;
     assert_eq!(scanned.len(), 2);
     assert_eq!(scanned[&f.owner], vec![second, closed]);
     assert_eq!(scanned[&foreign_owner], vec![foreign]);
@@ -455,12 +455,17 @@ fn unsupported_schema_is_rejected_by_get_list_and_host_scan() {
         f.service
             .goal_list(&f.owner)
             .expect_err("list rejects obsolete schema"),
-        f.service
-            .goal_scan_for_host()
-            .expect_err("host rejects obsolete schema"),
     ] {
         assert!(error.to_string().contains("expected version 3"));
     }
+    let scan = f.service.goal_scan_for_host().expect("host scan");
+    assert!(
+        scan.errors
+            .iter()
+            .any(|error| error.contains("expected version 3")),
+        "the host scan surfaces the obsolete row instead of aborting: {:?}",
+        scan.errors
+    );
 }
 
 #[test]
@@ -499,8 +504,7 @@ fn invalid_current_records_fail_listing_and_host_scan_instead_of_being_omitted()
             .insert(&HMem::new("kanban:goal", &key, value, f.owner))
             .expect("invalid current fixture");
         let listed = f.service.goal_list(&f.owner).expect_err(case);
-        let scanned = f.service.goal_scan_for_host().expect_err(case);
-        assert_eq!(listed.to_string(), scanned.to_string(), "{case}");
+        let scan = f.service.goal_scan_for_host().expect(case);
         let expected = match case {
             "missing field" | "unknown field" => "goal decode",
             "key" | "duplicate" => "key mismatch or duplicate canonical identity",
@@ -508,6 +512,11 @@ fn invalid_current_records_fail_listing_and_host_scan_instead_of_being_omitted()
             _ => unreachable!("fixed test cases"),
         };
         assert!(listed.to_string().contains(expected), "{case}: {listed}");
+        assert!(
+            scan.errors.iter().any(|error| error.contains(expected)),
+            "{case}: the host scan must surface the bad row: {:?}",
+            scan.errors
+        );
     }
 }
 
@@ -543,7 +552,11 @@ fn caller_listing_filters_foreign_rows_before_decoding_or_owner_validation() {
             .is_empty()
     );
     assert!(f.service.goal_list(&foreign_owner).is_err());
-    assert!(f.service.goal_scan_for_host().is_err());
+    let scan = f.service.goal_scan_for_host().expect("host scan");
+    assert!(
+        !scan.errors.is_empty(),
+        "the host scan must surface the foreign-owner row"
+    );
 }
 #[test]
 fn strict_forecasts_and_findings_do_not_accept_removed_shapes_or_extra_fields() {

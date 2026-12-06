@@ -4032,16 +4032,18 @@ impl Thread {
                                     summary.substantive,
                                     summary.native_first,
                                 );
-                                // zed-kask: D94 — spec B's observing gate (v1):
-                                // on the drift population the sensor counts
-                                // (substantive + native-first), detect
-                                // instrument-shaped claims in the delivered
-                                // text — percentages without deterministic
-                                // verification, citations without the research
-                                // ledger. v1 records (target `reg.gate`); the
+                                // zed-kask: D94 — spec B's observing gate (v1): on every
+                                // substantive turn, detect instrument-shaped
+                                // claims in the delivered text — percentages
+                                // without deterministic verification,
+                                // citations without the research ledger. The
+                                // native-first metric remains a separate
+                                // sensor; gating the claim scan on it let any
+                                // instrument call suppress the findings
+                                // (D94-1). v1 records (target `reg.gate`); the
                                 // corrective re-prompt (v2) is armed once the
                                 // readings calibrate the checker's precision.
-                                if summary.substantive && summary.native_first {
+                                if summary.substantive {
                                     let findings = this.update(cx, |thread, _| {
                                         crate::kask_thread_state::claim_gate_findings(
                                             &thread.messages
@@ -4683,6 +4685,7 @@ impl Thread {
                             let (owning_message_ix, tool_result) = tool_result;
                             let is_error = tool_result.is_error;
                             let failing_tool_name = tool_result.tool_name.clone();
+                            let failing_tool_use_id = tool_result.tool_use_id.clone();
                             let is_still_streaming = this
                                 .read_with(cx, |this, _cx| {
                                     this.running_turn
@@ -4724,6 +4727,10 @@ impl Thread {
                                 );
                                 this.update(cx, |this, _| {
                                     this.kask.on_tool_failure_interrupted_batch();
+                                    if let Some(running_turn) = this.running_turn.as_mut() {
+                                        running_turn
+                                            .interrupt_streaming_siblings(&failing_tool_use_id);
+                                    }
                                 })
                                 .ok();
                                 break;
@@ -4848,6 +4855,9 @@ impl Thread {
             // Drop streaming tool input senders that never received their final input.
             // This prevents deadlock when the LLM stream ends (e.g. because of an error)
             // before sending a tool use with `is_input_complete: true`.
+            let truncated = error
+                .as_ref()
+                .is_some_and(crate::kask_thread_state::KaskThreadState::is_tool_call_truncation);
             this.update(cx, |this, _cx| {
                 if &this.prompt_id != prompt_id {
                     return;
@@ -4855,6 +4865,13 @@ impl Thread {
                 if let Some(running_turn) = this.running_turn.as_mut() {
                     if running_turn.streaming_tool_inputs.is_empty() {
                         return;
+                    }
+                    if truncated {
+                        // D36-1: these calls were started from partial input
+                        // and the model never finished emitting them. Mark
+                        // them so their error results do not consume retry
+                        // budget or skill-failure statistics.
+                        running_turn.abandon_pending_streaming_tools();
                     }
                     log::warn!("Dropping partial tool inputs because the stream ended");
                     running_turn.streaming_tool_inputs.drain();
@@ -4949,6 +4966,14 @@ impl Thread {
 
             this.update(cx, |this, cx| {
                 if this.owns_pending_message(event_stream) {
+                    if cancelled || *cancellation_rx.borrow() {
+                        this.kask.on_user_canceled();
+                    } else if error.is_some() {
+                        // The provider failed after emitting a partial tool
+                        // call. Keep any more specific cause already recorded
+                        // (truncation or sibling failure).
+                        this.kask.on_provider_stream_failed();
+                    }
                     this.flush_pending_message(cx);
                     if this.title.is_none()
                         && AgentSettings::get_global(cx).auto_generate_thread_titles
@@ -4966,14 +4991,6 @@ impl Thread {
             if let Some(error) = error {
                 // zed-kask: D8 — a PromptTooLarge rejection is permanent for
                 // the request but recoverable for the thread: one forced
-                    if cancelled || *cancellation_rx.borrow() {
-                        this.kask.on_user_canceled();
-                    } else if error.is_some() {
-                        // The provider failed after emitting a partial tool
-                        // call. Keep any more specific cause already recorded
-                        // (truncation or sibling failure).
-                        this.kask.on_provider_stream_failed();
-                    }
                 // compaction changes the request. Bounded to one rescue per
                 // turn; a second rejection after a rescue falls through to
                 // the normal (fatal) error path.
@@ -6619,6 +6636,18 @@ impl Thread {
             };
         let retry_tracker = self.kask.retry_tracker_handle(); // zed-kask: .rules
         let tool_name_for_tracking = tool_name.clone();
+        // D36-1: a streaming tool abandoned by a truncated stream must not
+        // consume retry budget. The set is populated at stream end from the
+        // still-pending streaming inputs.
+        let abandoned_streaming_tool_ids = self
+            .running_turn
+            .as_ref()
+            .map(|turn| turn.abandoned_streaming_tool_ids.clone());
+        let interrupted_streaming_tool_ids = self
+            .running_turn
+            .as_ref()
+            .map(|turn| turn.interrupted_streaming_tool_ids.clone());
+        let tool_use_id_for_abandonment = tool_use_id.clone();
         // zed-kask: D59 — mechanical skill-use issue capture (observe stage of
         // the skill learning loop, DIAG-ARCH-LEARNING-LOOP-001).
         let active_skill = self.kask.active_skill_handle();
@@ -6632,6 +6661,12 @@ impl Thread {
             })
             .flatten();
         cx.foreground_executor().spawn(async move {
+            let was_abandoned = abandoned_streaming_tool_ids
+                .as_ref()
+                .is_some_and(|ids| ids.borrow().contains(&tool_use_id_for_abandonment));
+            let was_interrupted = interrupted_streaming_tool_ids
+                .as_ref()
+                .is_some_and(|ids| ids.borrow().contains(&tool_use_id_for_abandonment));
             let (is_error, output) = match tool_result.await {
                 Ok(mut output) => {
                     if let Some(name) = activated_skill {
@@ -6641,12 +6676,16 @@ impl Thread {
                     // key AND advances the consecutive-success streak for the
                     // identical (tool, input) pair, deduped per assistant
                     // message (sibling identical calls in one batch count
-                    // once — the same dedup as the failure side).
-                    retry_tracker.borrow().record_success_for_message(
-                        &tool_name_for_tracking,
-                        &input_for_tracking,
-                        owning_message_ix,
-                    );
+                    // once — the same dedup as the failure side). A
+                    // truncation-abandoned streaming call is not a success
+                    // either: it never received its input.
+                    if !was_abandoned && !was_interrupted {
+                        retry_tracker.borrow().record_success_for_message(
+                            &tool_name_for_tracking,
+                            &input_for_tracking,
+                            owning_message_ix,
+                        );
+                    }
                     let contains_image = output
                         .llm_output
                         .iter()
@@ -6685,7 +6724,16 @@ impl Thread {
                         (false, output)
                     }
                 }
-                Err(output) => {
+                Err(mut output) => {
+                    // D25-1: a started streaming sibling abandoned by
+                    // another tool's mid-stream failure gets the
+                    // sibling-failure message, not the token-limit text its
+                    // closed input channel would otherwise produce.
+                    if was_interrupted {
+                        output = AgentToolOutput::from(anyhow::anyhow!(
+                            TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE
+                        ));
+                    }
                     // Record one failure per assistant message. Parallel sibling
                     // failures must not consume every retry before the model can
                     // correct its input; repeated failed messages still warn at
@@ -6695,7 +6743,10 @@ impl Thread {
                     // identical retry can fix them, so counting them only
                     // produces bogus Bayesian "switch tools" statistics while
                     // the model already sees the named env var to set.
-                    if !crate::tool_retry_tracker::is_authorization_error(&output) {
+                    if !was_abandoned
+                        && !was_interrupted
+                        && !crate::tool_retry_tracker::is_authorization_error(&output)
+                    {
                         retry_tracker.borrow().record_failure_for_message(
                             &tool_name_for_tracking,
                             &input_for_tracking,
@@ -7827,6 +7878,9 @@ impl Thread {
         let anchor_full = self.prompt_variant == crate::harness_profile::PromptVariant::Full;
         let selective_onto_anchor =
             self.prompt_variant == crate::harness_profile::PromptVariant::SelectiveOntoAnchor;
+        let mcp_list_tool_available = available_tools
+            .iter()
+            .any(|tool| tool.as_ref() == "list_mcp_tools");
         let system_prompt = SystemPromptTemplate {
             project: &filtered_project_context,
             available_tools,
@@ -7839,6 +7893,7 @@ impl Thread {
             is_windows,
             shell,
             mcp_tools_hidden,
+            mcp_list_tool_available,
             anchor_full,
             selective_onto_anchor,
         }
@@ -8802,6 +8857,15 @@ struct RunningTurn {
     /// Senders for tools that support input streaming and have already been
     /// started but are still receiving input from the LLM.
     streaming_tool_inputs: HashMap<LanguageModelToolUseId, ToolInputSender>,
+    /// D36-1: tool calls started from partial input whose stream then ended
+    /// in a truncation. Their results must not count against the retry
+    /// tracker — the model never finished emitting the call.
+    abandoned_streaming_tool_ids: std::rc::Rc<std::cell::RefCell<HashSet<LanguageModelToolUseId>>>,
+    /// D25-1: streaming siblings abandoned when another tool in the same
+    /// batch failed mid-stream. Their drained-input error is rewritten to
+    /// the sibling-failure message instead of the token-limit text.
+    interrupted_streaming_tool_ids:
+        std::rc::Rc<std::cell::RefCell<HashSet<LanguageModelToolUseId>>>,
 }
 
 impl RunningTurn {
@@ -8817,6 +8881,12 @@ impl RunningTurn {
             tools,
             cancellation_tx,
             streaming_tool_inputs: HashMap::default(),
+            abandoned_streaming_tool_ids: std::rc::Rc::new(std::cell::RefCell::new(
+                HashSet::default(),
+            )),
+            interrupted_streaming_tool_ids: std::rc::Rc::new(std::cell::RefCell::new(
+                HashSet::default(),
+            )),
         }
     }
 
@@ -8825,6 +8895,27 @@ impl RunningTurn {
         self.cancellation_tx.send(true).ok();
         self.event_stream.send_canceled();
         self._task
+    }
+
+    /// D36-1: mark every still-pending streaming input as abandoned by a
+    /// truncated stream. Their results must not consume retry budget.
+    fn abandon_pending_streaming_tools(&mut self) {
+        let mut abandoned = self.abandoned_streaming_tool_ids.borrow_mut();
+        for id in self.streaming_tool_inputs.keys() {
+            abandoned.insert(id.clone());
+        }
+    }
+
+    /// D25-1: mark the started streaming siblings of a failed tool call.
+    /// The failing call itself is excluded; never-started siblings are
+    /// handled by `flush_pending_message`.
+    fn interrupt_streaming_siblings(&mut self, failing_tool_use_id: &LanguageModelToolUseId) {
+        let mut interrupted = self.interrupted_streaming_tool_ids.borrow_mut();
+        for id in self.streaming_tool_inputs.keys() {
+            if id != failing_tool_use_id {
+                interrupted.insert(id.clone());
+            }
+        }
     }
 }
 
@@ -18637,6 +18728,42 @@ mod tests {
         );
     }
 
+    #[test]
+    fn synthetic_tool_interruption_results_are_hidden_on_replay() {
+        for message in [
+            TOOL_CANCELED_MESSAGE,
+            TOOL_TRUNCATED_MESSAGE,
+            TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
+            TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
+        ] {
+            let result = LanguageModelToolResult {
+                tool_use_id: LanguageModelToolUseId::from("interrupted-tool-id"),
+                tool_name: Arc::from("test_tool"),
+                is_error: true,
+                content: vec![LanguageModelToolResultContent::Text(message.into())],
+                output: None,
+            };
+            assert!(
+                Thread::is_synthetic_tool_interruption_result(&result),
+                "synthetic interruption should be hidden on replay: {message}"
+            );
+        }
+
+        let real_failure = LanguageModelToolResult {
+            tool_use_id: LanguageModelToolUseId::from("real-tool-id"),
+            tool_name: Arc::from("test_tool"),
+            is_error: true,
+            content: vec![LanguageModelToolResultContent::Text(
+                "real tool failure".into(),
+            )],
+            output: None,
+        };
+        assert!(
+            !Thread::is_synthetic_tool_interruption_result(&real_failure),
+            "a real tool failure must remain visible on replay"
+        );
+    }
+
     /// Pin B16: `cached_filtered_context` reuses the filtered ProjectContext
     /// when the filtering inputs (open-file paths + mentioned paths) haven't
     /// changed between renders. The cache is populated on the first render
@@ -18738,42 +18865,6 @@ mod tests {
             thread.update(cx, |thread, _cx| {
                 thread
                     .kask
-    #[test]
-    fn synthetic_tool_interruption_results_are_hidden_on_replay() {
-        for message in [
-            TOOL_CANCELED_MESSAGE,
-            TOOL_TRUNCATED_MESSAGE,
-            TOOL_INTERRUPTED_BY_SIBLING_FAILURE_MESSAGE,
-            TOOL_PROVIDER_STREAM_FAILED_MESSAGE,
-        ] {
-            let result = LanguageModelToolResult {
-                tool_use_id: LanguageModelToolUseId::from("interrupted-tool-id"),
-                tool_name: Arc::from("test_tool"),
-                is_error: true,
-                content: vec![LanguageModelToolResultContent::Text(message.into())],
-                output: None,
-            };
-            assert!(
-                Thread::is_synthetic_tool_interruption_result(&result),
-                "synthetic interruption should be hidden on replay: {message}"
-            );
-        }
-
-        let real_failure = LanguageModelToolResult {
-            tool_use_id: LanguageModelToolUseId::from("real-tool-id"),
-            tool_name: Arc::from("test_tool"),
-            is_error: true,
-            content: vec![LanguageModelToolResultContent::Text(
-                "real tool failure".into(),
-            )],
-            output: None,
-        };
-        assert!(
-            !Thread::is_synthetic_tool_interruption_result(&real_failure),
-            "a real tool failure must remain visible on replay"
-        );
-    }
-
                     .retry_tracker_handle()
                     .borrow()
                     .record_failure(tool_name, &input);
@@ -19020,5 +19111,41 @@ mod tests {
         )
         .expect("non-private threads do not gate the reported model");
         assert_eq!(normalized, "OpenRouter/x");
+    }
+
+    #[test]
+    fn running_turn_marks_abandoned_and_interrupted_streaming_tools() {
+        let (cancellation_tx, _cancellation_rx) = watch::channel(false);
+        let (events_tx, _events_rx) = futures::channel::mpsc::unbounded();
+        let mut turn = RunningTurn::new(
+            ThreadEventStream::new(events_tx),
+            BTreeMap::new(),
+            cancellation_tx,
+            Task::ready(()),
+        );
+        let call_1: LanguageModelToolUseId = "call_1".into();
+        let call_2: LanguageModelToolUseId = "call_2".into();
+        let (sender_1, _input_1) = ToolInputSender::channel();
+        let (sender_2, _input_2) = ToolInputSender::channel();
+        turn.streaming_tool_inputs.insert(call_1.clone(), sender_1);
+        turn.streaming_tool_inputs.insert(call_2.clone(), sender_2);
+
+        turn.abandon_pending_streaming_tools();
+        assert!(turn.abandoned_streaming_tool_ids.borrow().contains(&call_1));
+        assert!(turn.abandoned_streaming_tool_ids.borrow().contains(&call_2));
+
+        turn.interrupt_streaming_siblings(&call_1);
+        assert!(
+            !turn
+                .interrupted_streaming_tool_ids
+                .borrow()
+                .contains(&call_1),
+            "the failing call is not its own interrupted sibling"
+        );
+        assert!(
+            turn.interrupted_streaming_tool_ids
+                .borrow()
+                .contains(&call_2)
+        );
     }
 }

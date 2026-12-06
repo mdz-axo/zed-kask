@@ -82,13 +82,13 @@ path. It filters non-secret configuration first, then resolves only the
 server's credential allowlist, then adds the inference socket and timeout
 (`kask/crates/kask_bridge/src/mcp_servers/env.rs:93-276@build_mcp_server_env_with_sweep`);
 `build_mcp_server_env` is the fresh-sweep form for tests and single-call
-callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:284@build_mcp_server_env`). The ordering is
+callers (`kask/crates/kask_bridge/src/mcp_servers/env.rs:288@build_mcp_server_env`). The ordering is
 load-bearing because configuration and credentials are disjoint key sets
 (`kask/crates/kask_bridge/src/mcp_servers/tests.rs:1540@build_mcp_server_env_composed_path_credential_survives_config_filter`).
 
 Every built-in descriptor carries explicit `credentials` and `config_env`
 allowlists. Unknown server IDs fail closed in both filters
-(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,634@filter_config_env_for_server`). This makes a
+(`kask/crates/kask_bridge/src/mcp_servers/env.rs:13@filter_credentials_for_server,644@filter_config_env_for_server`). This makes a
 server's child environment an attenuated capability rather than a copy of the
 parent environment.
 

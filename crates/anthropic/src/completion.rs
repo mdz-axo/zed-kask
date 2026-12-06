@@ -309,8 +309,11 @@ pub fn into_anthropic(
         } else if types.enabled.supported {
             match mode {
                 AnthropicModelMode::Thinking { .. } => mode,
+                // D42-1: no hidden client-side reasoning cap. `None` is
+                // serialized as an omitted budget (see `Thinking::Enabled`),
+                // so the provider accepts, clamps, or rejects visibly.
                 _ => AnthropicModelMode::Thinking {
-                    budget_tokens: Some(4_096),
+                    budget_tokens: None,
                 },
             }
         } else {
