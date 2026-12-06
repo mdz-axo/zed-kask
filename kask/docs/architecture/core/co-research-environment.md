@@ -69,7 +69,7 @@ human-managed review without changing a criterion's required authority
 In zed-kask the editor signs the Rubric Result and returns it to the submitter
 as a NIP-17 DM after native approval; the DM path verifies the assessor signer
 and submitter recipient (`kask/crates/kask_bridge/src/won.rs:15-39,56-65`;
-`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). Settlement is a separate,
+`kask/crates/kask_bridge/src/nostr_dm.rs:606-652`). Settlement is a separate,
 also approval-gated act (`kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`).
 Machines therefore produce work, evidence, and checks while humans retain
 named judgment, closure, and spend authority. WoN is not the ACN protocol:

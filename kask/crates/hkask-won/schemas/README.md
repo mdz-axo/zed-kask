@@ -162,7 +162,7 @@ There are two distinct delivery surfaces:
    (`kask/crates/kask_bridge/src/won.rs:15-39,56-65`). Before the mandatory
    native approval prompt, the DM path verifies that the event is a Rubric
    Result, its signer is the named assessor, and the recipient is the named
-   submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). The DM
+   submitter (`kask/crates/kask_bridge/src/nostr_dm.rs:606-652`). The DM
    surface is not exposed to MCP or Steer
    (`kask/crates/kask_bridge/src/won.rs:1-6`).
 
@@ -181,25 +181,25 @@ SHA-256 mismatch fails closed; there is no relay-history fallback
 
 `verify_settlement` checks the funding UTXO, exact output row, fee cap,
 sequence/locktime, witness signer pair, and timeout maturity against a
-caller-supplied `ChainState` (`kask/crates/hkask-won/src/settlement.rs:151-364`).
+caller-supplied `ChainState` (`kask/crates/hkask-won/src/settlement.rs:151-373`).
 `verify_presigned_set` checks all three PSBTs and their required partial
-signatures (`kask/crates/hkask-won/src/settlement.rs:366-403`). The three
+signatures (`kask/crates/hkask-won/src/settlement.rs:375-412`). The three
 rows are:
 
 | Row | Outputs | Authorized final signer pair |
 |---|---|---|
-| `satisfied` | Submitter amount, evaluator fee, offeror change | Submitter + evaluator |
+| `satisfied` | Submitter amount, evaluator fee, offeror change | Submitter + evaluator, or offeror + submitter (cooperative) |
 | `rejected` | Evaluator fee, offeror refund | Offeror + evaluator |
 | `timeout` | Offeror refund after `refund_timelock`; no evaluator fee | Offeror + submitter, after maturity |
 
-**Spec delta (not yet implemented).** The ratified micro-NIP lifecycle and
-settlement profile §5 also describe an offeror+submitter cooperative satisfied
-path. The current `verify_witness` accepts only submitter+evaluator for the
-`satisfied` row (`kask/crates/hkask-won/src/settlement.rs:303-310`), although
-`verify_presigned_set` does require the offeror's satisfied-PSBT partial
-signature (`kask/crates/hkask-won/src/settlement.rs:377-400`). Treat the
-cooperative final-spend path as unimplemented until the verifier and the
-ratified profile are reconciled; do not claim it as a live capability.
+The `satisfied` row accepts both authorized completion paths from the ratified
+profile: the evaluator's partial plus the submitter (submitter+evaluator), or
+the offeror's partial plus the submitter (offeror+submitter cooperative). Any
+other pair, including offeror+evaluator, is rejected
+(`kask/crates/hkask-won/src/settlement.rs:303-320`). `verify_presigned_set`
+requires the offeror's and evaluator's satisfied-PSBT partial signatures, so
+either completion path is backed by the pre-signed set
+(`kask/crates/hkask-won/src/settlement.rs:375-412`).
 
 The lifecycle is an explicit state machine:
 `Offered → Countersigned → Funded → Submitted → Evaluated → Settled`, with
@@ -249,7 +249,7 @@ The schemas enforce structure and closed v1 vocabularies. Cross-field rules
 criteria/outcome agreement) are checked by the Rust validators, not by JSON
 Schema (`kask/crates/hkask-won/src/validate.rs:1-430`;
 `kask/crates/hkask-won/src/commitment.rs:107-367`;
-`kask/crates/hkask-won/src/settlement.rs:353-403`).
+`kask/crates/hkask-won/src/settlement.rs:362-412`).
 
 ## Verification surface
 

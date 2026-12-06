@@ -300,13 +300,22 @@ fn verify_witness(
     if signers != sorted_signers {
         return Err(WonError::settlement("signature order"));
     }
-    let mut expected_pair = match row {
-        SettlementRow::Satisfied => vec![ctx.submitter_pub, ctx.evaluator_pub],
-        SettlementRow::Rejected => vec![ctx.offeror_pub, ctx.evaluator_pub],
-        SettlementRow::Timeout => vec![ctx.offeror_pub, ctx.submitter_pub],
+    // `satisfied` has two authorized completion paths over the ratified
+    // pre-signed set: the evaluator's partial plus the submitter
+    // (submitter+evaluator), or the offeror's partial plus the submitter
+    // (offeror+submitter cooperative). Every other pair is unauthorized.
+    let mut authorized_pairs = match row {
+        SettlementRow::Satisfied => vec![
+            vec![ctx.submitter_pub, ctx.evaluator_pub],
+            vec![ctx.offeror_pub, ctx.submitter_pub],
+        ],
+        SettlementRow::Rejected => vec![vec![ctx.offeror_pub, ctx.evaluator_pub]],
+        SettlementRow::Timeout => vec![vec![ctx.offeror_pub, ctx.submitter_pub]],
     };
-    expected_pair.sort_by_key(|key| key.to_bytes());
-    if signers != expected_pair {
+    for pair in &mut authorized_pairs {
+        pair.sort_by_key(|key| key.to_bytes());
+    }
+    if !authorized_pairs.iter().any(|pair| &signers == pair) {
         return Err(WonError::settlement("wrong signer set"));
     }
     Ok(())
@@ -472,6 +481,109 @@ mod tests {
             }],
             output: expected_outputs(row, ctx, network_fee).expect("test outputs"),
         }
+    }
+
+    fn test_secrets() -> (
+        bitcoin::secp256k1::SecretKey,
+        bitcoin::secp256k1::SecretKey,
+        bitcoin::secp256k1::SecretKey,
+    ) {
+        (
+            bitcoin::secp256k1::SecretKey::from_slice(&[5u8; 32]).unwrap(),
+            bitcoin::secp256k1::SecretKey::from_slice(&[6u8; 32]).unwrap(),
+            bitcoin::secp256k1::SecretKey::from_slice(&[7u8; 32]).unwrap(),
+        )
+    }
+
+    /// Sign one settlement row with exactly two escrow keys, placing the
+    /// signatures in the sorted-pubkey order the witness verifier requires.
+    fn signed_row(
+        ctx: &SettlementContext,
+        row: SettlementRow,
+        signers: &[bitcoin::secp256k1::SecretKey; 2],
+    ) -> Transaction {
+        let mut tx = unsigned_row(ctx, row, 5);
+        let sighash = SighashCache::new(&tx)
+            .p2wsh_signature_hash(
+                0,
+                &ctx.witness_script,
+                Amount::from_sat(ctx.escrow_total),
+                EcdsaSighashType::All,
+            )
+            .expect("sighash");
+        let msg = Message::from_digest(sighash.to_byte_array());
+        let secp = Secp256k1::new();
+        let mut signed: Vec<(BtcPublicKey, EcdsaSignature)> = signers
+            .iter()
+            .map(|secret| {
+                let private = bitcoin::PrivateKey::new(*secret, Network::Regtest);
+                let compressed =
+                    bitcoin::key::CompressedPublicKey::from_private_key(&secp, &private)
+                        .expect("compressed");
+                let pubkey = BtcPublicKey::from(compressed);
+                let signature = secp.sign_ecdsa(&msg, secret);
+                (pubkey, EcdsaSignature::sighash_all(signature))
+            })
+            .collect();
+        signed.sort_by_key(|(pubkey, _)| pubkey.to_bytes());
+        let mut witness = bitcoin::Witness::new();
+        witness.push([]);
+        for (_, signature) in signed {
+            witness.push(signature.to_vec());
+        }
+        witness.push(ctx.witness_script.as_bytes());
+        tx.input[0].witness = witness;
+        tx
+    }
+
+    #[test]
+    fn satisfied_accepts_submitter_evaluator_and_cooperative_offeror_submitter() {
+        let ctx = test_context();
+        let (offeror, submitter, evaluator) = test_secrets();
+
+        let tx = signed_row(&ctx, SettlementRow::Satisfied, &[submitter, evaluator]);
+        verify_witness(&tx, SettlementRow::Satisfied, &ctx)
+            .expect("submitter+evaluator is an authorized satisfied pair");
+
+        let tx = signed_row(&ctx, SettlementRow::Satisfied, &[offeror, submitter]);
+        verify_witness(&tx, SettlementRow::Satisfied, &ctx)
+            .expect("offeror+submitter cooperative path is authorized");
+    }
+
+    #[test]
+    fn satisfied_rejects_unauthorized_offeror_evaluator_pair() {
+        let ctx = test_context();
+        let (offeror, _, evaluator) = test_secrets();
+
+        let tx = signed_row(&ctx, SettlementRow::Satisfied, &[offeror, evaluator]);
+        let error = verify_witness(&tx, SettlementRow::Satisfied, &ctx)
+            .expect_err("offeror+evaluator is not an authorized satisfied pair");
+
+        assert!(error.to_string().contains("wrong signer set"), "{error}");
+    }
+
+    #[test]
+    fn rejected_and_timeout_rows_keep_their_single_authorized_pair() {
+        let ctx = test_context();
+        let (offeror, submitter, evaluator) = test_secrets();
+
+        let tx = signed_row(&ctx, SettlementRow::Rejected, &[offeror, evaluator]);
+        verify_witness(&tx, SettlementRow::Rejected, &ctx)
+            .expect("offeror+evaluator is the authorized rejected pair");
+        let tx = signed_row(&ctx, SettlementRow::Rejected, &[offeror, submitter]);
+        assert!(
+            verify_witness(&tx, SettlementRow::Rejected, &ctx).is_err(),
+            "rejected must not accept the cooperative pair"
+        );
+
+        let tx = signed_row(&ctx, SettlementRow::Timeout, &[offeror, submitter]);
+        verify_witness(&tx, SettlementRow::Timeout, &ctx)
+            .expect("offeror+submitter is the authorized timeout pair");
+        let tx = signed_row(&ctx, SettlementRow::Timeout, &[submitter, evaluator]);
+        assert!(
+            verify_witness(&tx, SettlementRow::Timeout, &ctx).is_err(),
+            "timeout must not accept submitter+evaluator"
+        );
     }
 
     #[test]

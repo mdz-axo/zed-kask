@@ -89,7 +89,7 @@ the evidence-linked rationale; human closure is always required
 `kask/crates/hkask-rubric/src/validate.rs:605-643`). WoN wraps that record in
 a signed Rubric Result and returns it to the submitter
 (`kask/crates/hkask-won/src/types.rs:298-320`;
-`kask/crates/kask_bridge/src/nostr_dm.rs:603-638`). This does not transfer
+`kask/crates/kask_bridge/src/nostr_dm.rs:606-652`). This does not transfer
 functional authorship to the agent: the user or named expert authors the
 standard, while the agent executes checks and assembles evidence within it
 (`.agents/skills/elicit-rubric/SKILL.md:449-479`).

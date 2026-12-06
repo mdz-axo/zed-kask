@@ -28,7 +28,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | **Delegated tool grant intersection (P4.2)** | Parent-minted `delegation_grants` intersected with caller narrowing; missing token or poisoned lock fails closed | `kask/crates/kask_bridge/src/delegation_grants.rs:19,57,85`; `kask/crates/kask_bridge/src/inference_ipc_server.rs:954-960` |
 | **Per-server credential & env allowlist (P4.2)** | Fail-closed server env allowlist; unknown server id rejected | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443`; `kask/crates/kask_bridge/src/mcp_servers/env.rs:284` |
 | **Mandatory spend & publish approval (D110 / P2)** | `hkask-mcp-wallet` routes every spend through `ApprovalPort::request_spend_approval` (native GPUI approval + `per_tx_cap_sats`, `daily_cap_sats`, `allowed_mints`); `hkask-mcp-nostr-client` holds no secret key and cannot sign locally | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48,99-158`; `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:32-42`; `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:11-12,177-182` |
-| **WoN canonical signing & role binding** | Editor admission requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record; a Rubric Result signer must be its assessor and the assessment DM recipient must be its submitter | `kask/crates/kask_bridge/src/nostr_signing.rs:698-709,756-769,883-889`; `kask/crates/kask_bridge/src/nostr_dm.rs:612-622` |
+| **WoN canonical signing & role binding** | Editor admission requires the `host/sign_nostr_note` grant, an allowed WoN kind, and the canonical encoding of the validated record; a Rubric Result signer must be its assessor and the assessment DM recipient must be its submitter | `kask/crates/kask_bridge/src/nostr_signing.rs:698-709,756-769,883-889`; `kask/crates/kask_bridge/src/nostr_dm.rs:606-626` |
 
 **Honest limit:** Information flow control (taint tracking, Defense Layer 5) is absent by decision (`PRINCIPLES.md:75`); treat tool paths as taint-unaware.
 
@@ -58,7 +58,7 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 | **Data portability & exit (P1 / P11.1)** | Per-user SQLCipher file (`{data_dir}/agents/{sanitized_name}/{sanitized_name}.db`) + visible artifacts under `~/Documents/zk-data/`; backup/export is file copy with no vendor lock-in | `kask/docs/architecture/core/PRINCIPLES.md:263` |
 | **Staged financial & public writes** | `hkask-mcp-wallet` requires native editor `ApprovalPort` confirmation + `idempotency_key` before every Cashu/NWC spend; `hkask-mcp-nostr-client` stages media locally before editor-signed publication | `kask/mcp-servers/hkask-mcp-wallet/src/approval.rs:36-48`; `kask/mcp-servers/hkask-mcp-nostr-client/src/blossom.rs:947-948` |
 | **Non-delegable human closure** | `NativeGoalHost` requires an authenticated human `ActionChoice` for goal closure — no automated verdict or escrow release can close a human goal | `kask/mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md:109-120` |
-| **WoN settlement & escalation** | Exact satisfied/rejected/timeout rows are verified against the pinned terms and a caller-supplied chain snapshot; every row requires `ApprovalPort`; Escalation is evidence-only and cannot create a second verdict, payout row, or timelock pause | `kask/crates/hkask-won/src/settlement.rs:353-403`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`; `kask/crates/hkask-won/src/types.rs:322-336` |
+| **WoN settlement & escalation** | Exact satisfied/rejected/timeout rows are verified against the pinned terms and a caller-supplied chain snapshot; every row requires `ApprovalPort`; Escalation is evidence-only and cannot create a second verdict, payout row, or timelock pause | `kask/crates/hkask-won/src/settlement.rs:362-412`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147`; `kask/crates/hkask-won/src/types.rs:322-336` |
 
 ---
 
@@ -72,15 +72,16 @@ This specification maps `zed-kask`'s live, verified Rust and MCP seams onto the 
 |---|---|---|
 | Specification | Condition + Offer freeze the four categories: `git-nostr-v1` delivery, evidence-bearing methodologies, typed rubrics, and commission/settlement terms | `kask/crates/hkask-won/src/types.rs:173-181`; `kask/crates/hkask-won/src/validate.rs:116-234` |
 | Work | Commit binds countersignatures, roles, funding, and pinned/archival terms; Submission pins the exact repository commit | `kask/crates/hkask-won/src/commitment.rs:107-214`; `kask/crates/hkask-won/src/types.rs:240-259` |
-| Assessment | Rubric Result embeds the shared `RubricAssessment`; graduated execution, non-compensatory decision, evidence-linked rationale, and stage-aware worksheet are validated; the signed result returns to the submitter by NIP-17 DM | `kask/crates/hkask-won/src/types.rs:298-320`; `kask/crates/hkask-rubric/src/validate.rs:605-643`; `kask/crates/kask_bridge/src/nostr_dm.rs:603-638` |
-| Remedy | Escalation is evidence-only; exact satisfied/rejected/timeout rows settle only after verification and native approval | `kask/crates/hkask-won/src/settlement.rs:353-403`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147` |
+| Assessment | Rubric Result embeds the shared `RubricAssessment`; graduated execution, non-compensatory decision, evidence-linked rationale, and stage-aware worksheet are validated; the signed result returns to the submitter by NIP-17 DM | `kask/crates/hkask-won/src/types.rs:298-320`; `kask/crates/hkask-rubric/src/validate.rs:605-643`; `kask/crates/kask_bridge/src/nostr_dm.rs:606-652` |
+| Remedy | Escalation is evidence-only; exact satisfied/rejected/timeout rows settle only after verification and native approval | `kask/crates/hkask-won/src/settlement.rs:362-412`; `kask/mcp-servers/hkask-mcp-wallet/src/won_settlement.rs:124-147` |
 | Interop | Two independent clients, optional relay admission policy, wallet settlement tool, and an opt-in private regtest harness | `kask/scripts/check-won-interop.sh:15-46`; `kask/mcp-servers/hkask-mcp-nostr-relay/src/won_policy.rs:1-8`; `kask/crates/hkask-won/interop/regtest/tests/regtest.rs:1-16` |
 
-**Known spec delta:** the ratified settlement profile describes an
-offeror+submitter cooperative satisfied path, but the current verifier accepts
-only submitter+evaluator for that row
-(`kask/crates/hkask-won/src/settlement.rs:303-310`). The cooperative final-spend
-path is not a live capability until the verifier and profile are reconciled.
+The `satisfied` settlement row accepts both authorized completion paths from
+the ratified profile: submitter+evaluator and the offeror+submitter cooperative
+path; any other pair, including offeror+evaluator, is rejected
+(`kask/crates/hkask-won/src/settlement.rs:303-320`). The pre-signed satisfied
+PSBT carries the evaluator and offeror partials, so either completion path is
+backed by the ratified set (`kask/crates/hkask-won/src/settlement.rs:375-412`).
 
 The four `A7` tests (`40d4b59`: `acn_ask_publish_loopback`, `acn_commit_escrow_approval_gate`, `acn_verdict_human_closure_boundary`, `acn_disqualifier_void_refusal`) remain regression guards for `zed-kask`'s own Nostr/wallet/goal/experimentation refusal boundaries — they do **not** implement ACN or imply ACN protocol readiness. Revisit ACN only if the operator explicitly decides `zed-kask` should contract with external untrusted agents over Nostr.
 
