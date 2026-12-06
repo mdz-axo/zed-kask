@@ -90,6 +90,12 @@ if [[ -z "$version" || "$version" != "$workspace_version" ]]; then
     log_error "Release version '$version' does not match workspace version '$workspace_version'"
     exit 1
 fi
+case "$version" in
+    *[!A-Za-z0-9.-]*)
+        log_error "Release version contains unsafe path characters: $version"
+        exit 1
+        ;;
+esac
 if [[ -z "$target" ]]; then
     target="$(rustc -vV | awk '/^host:/{print $2}')"
 fi

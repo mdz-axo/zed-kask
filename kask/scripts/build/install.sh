@@ -172,6 +172,12 @@ install_binary_release() {
         version="0.42.0"
         log_warning "Could not derive version — using default $version"
     fi
+    case "$version" in
+        *[!A-Za-z0-9.-]*)
+            log_error "Invalid release version: $version"
+            return 1
+            ;;
+    esac
     HKASK_VERSION="$version"
 
     local target
@@ -525,7 +531,11 @@ install_binaries() {
             strip_binaries=false
         fi
     fi
-    publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries"
+    if [ "$HKASK_BINARY_MODE" = "true" ]; then
+            publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries" "Publishing pre-stripped release archive"
+        else
+            publish_binaries "$zed_profile_dir" "$mcp_profile_dir" "$strip_binaries"
+        fi
 
     # Stamp build provenance beside the installed binaries so live debugging
     # can tell which commit, upstream base, and profile produced $BIN_DIR.

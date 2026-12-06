@@ -30,6 +30,13 @@ HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
 HKASK_RAW_URL_BASE="${HKASK_RAW_URL_BASE:-https://raw.githubusercontent.com/mdz-axo/zed-kask}"
 HKASK_ALLOW_FALLBACK="${HKASK_ALLOW_FALLBACK:-false}"
 
+case "$HKASK_VERSION" in
+    *[!A-Za-z0-9.-]*)
+        echo "Invalid HKASK_VERSION: $HKASK_VERSION" >&2
+        exit 1
+        ;;
+esac
+
 binary_mode=false
 for arg in "$@"; do
     case "$arg" in

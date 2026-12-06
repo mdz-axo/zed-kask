@@ -79,7 +79,8 @@ jobs:
       - name: Install through the public curl command
         run: |
           set -euo pipefail
-          export HOME="$(mktemp -d)"
+          home_dir="$(mktemp -d)"
+          export HOME="$home_dir"
           export INSTALL_DIR="$HOME/.local"
           curl -fsSL "https://raw.githubusercontent.com/mdz-axo/zed-kask/${GITHUB_REF_NAME}/script/install.sh" \
             | bash -s -- --binary --skip-corpora

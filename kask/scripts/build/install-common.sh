@@ -388,6 +388,7 @@ strip_jsonc_comments() {
 #       symbols. Expects BIN_DIR and MCP_SERVERS to be set by the caller.
 publish_binaries() {
     local zed_src_dir="$1" mcp_src_dir="$2" do_strip="$3"
+    local symbol_note="${4:-Keeping debug symbols (release-fast build — debugger workflows)}"
     if [ -z "${BIN_DIR:-}" ]; then
         log_error "publish_binaries: BIN_DIR is not set"
         return 1
@@ -458,7 +459,7 @@ publish_binaries() {
             log_warning "strip not found on PATH — publishing unstripped binaries"
         fi
     else
-        log "Keeping debug symbols (release-fast build — debugger workflows)"
+        log "$symbol_note"
     fi
 
     # Atomic rename per file (mv within one filesystem is rename(2)).
@@ -536,15 +537,27 @@ add_to_path() {
     assert_kask_binary_destination "$BIN_DIR/zed-kask" || return 1
     assert_kask_binary_destination "$SYSTEM_BIN/zed-kask" || return 1
 
-    # Strategy 1: symlink into /usr/local/bin.
+    # Strategy 1: symlink into /usr/local/bin. An explicit --system install
+    # always attempts it (using sudo when needed). A normal per-user install
+    # only takes this path when the system bin is already writable — it must
+    # never prompt for sudo during a curl|bash install. Custom --install-dir
+    # prefixes never touch the system PATH.
     local made_symlink=false
-    if [ "${HKASK_SYSTEM_INSTALL:-false}" = "true" ] || [ -w "$SYSTEM_BIN" ]; then
+    local system_install="${HKASK_SYSTEM_INSTALL:-false}"
+    if [ "$system_install" = "true" ] && [ -w "$SYSTEM_BIN" ]; then
+        if ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
+            log_success "zed-kask linked into $SYSTEM_BIN (system PATH)"
+            made_symlink=true
+        fi
+    elif [ "$system_install" = "false" ] && [ -w "$SYSTEM_BIN" ] \
+        && [ "$BIN_DIR" = "${HOME}/.local/bin" ]; then
         if ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
             log_success "zed-kask linked into $SYSTEM_BIN (system PATH)"
             made_symlink=true
         fi
     fi
-    if [ "$made_symlink" = false ] && command -v sudo >/dev/null 2>&1; then
+    if [ "$system_install" = "true" ] && [ "$made_symlink" = false ] \
+        && command -v sudo >/dev/null 2>&1; then
         if sudo ln -sf "$BIN_DIR/zed-kask" "$SYSTEM_BIN/zed-kask" 2>/dev/null; then
             log_success "zed-kask linked into $SYSTEM_BIN (system PATH, via sudo)"
             made_symlink=true
