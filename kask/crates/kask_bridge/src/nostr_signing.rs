@@ -223,13 +223,35 @@ fn is_public_https_media_url(raw: &str) -> bool {
     if scheme != "https" {
         return false;
     }
-    if !hkask_types::net_guard::is_public_hostname(&host) {
+    // D109-1: single-label names resolve through local search domains, so
+    // they are not public media endpoints.
+    if !hkask_types::net_guard::is_public_fqdn(&host) {
         return false;
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         return hkask_types::net_guard::is_public_ip(ip);
     }
     true
+}
+
+/// Refuse a public note carrying local/non-HTTPS media URLs. Used by
+/// `admit_note` (client-declared relays) and re-checked in `handle` against
+/// the live configured public relays (D109-2).
+fn validate_public_imeta(imeta: &[NostrMediaAttachment]) -> Result<(), InferenceErrorPayload> {
+    for attachment in imeta {
+        if !is_public_https_media_url(&attachment.url)
+            || attachment
+                .fallback_urls
+                .iter()
+                .any(|url| !is_public_https_media_url(url))
+        {
+            return Err(refusal(
+                "InvalidArgument",
+                "a note published to public seed relays cannot carry a local or non-https media URL in imeta",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Admit a note sign request (including optional NIP-92 `imeta` attachments
@@ -284,19 +306,7 @@ pub(crate) fn admit_note(
     }
     let publishing_to_public_relays = relays.iter().any(|r| !is_loopback_relay_url(r));
     if publishing_to_public_relays {
-        for att in &imeta {
-            if !is_public_https_media_url(&att.url)
-                || att
-                    .fallback_urls
-                    .iter()
-                    .any(|u| !is_public_https_media_url(u))
-            {
-                return Err(refusal(
-                    "InvalidArgument",
-                    "a note published to public seed relays cannot carry a local or non-https media URL in imeta",
-                ));
-            }
-        }
+        validate_public_imeta(&imeta)?;
     }
     Ok(NostrSignOperation::Note {
         content,
@@ -673,6 +683,21 @@ pub(crate) fn admit_nip100_kanban(
             ));
         }
     }
+    // NC-2: `u` tags are URL-bearing. The direct tool accepts arbitrary
+    // tags, so apply the same public-HTTPS sanitizer the board-export path
+    // uses before any signature.
+    for tag in &payload.tags {
+        if tag.first().map(String::as_str) == Some("u") {
+            for raw in tag.iter().skip(1) {
+                if hkask_kanban_nostr::sanitize_public_https_url(raw).is_none() {
+                    return Err(refusal(
+                        "PermissionDenied",
+                        format!("NIP-100 u tag `{raw}` is not a public https URL"),
+                    ));
+                }
+            }
+        }
+    }
     Ok(NostrSignOperation::Nip100Kanban(payload.clone()))
 }
 
@@ -891,6 +916,50 @@ pub(crate) fn admit_won(
 
 /// Validate a NIP-34 Git-on-Nostr sign payload against the allowed kind set
 /// and the dual-layer Private-vs-Public relay/URL leak gate.
+/// NC-1: the public NIP-34 `u` (upstream fork) tag is URL-bearing. Accept a
+/// `30617:<64-lowercase-hex>:<d-tag>` coordinate or a public HTTPS URL;
+/// refuse anything else before it is signed into a public event.
+fn validate_public_upstream_fork_tag(raw: &str) -> Result<(), InferenceErrorPayload> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("30617:") {
+        let mut parts = rest.splitn(2, ':');
+        let pubkey = parts.next().unwrap_or_default();
+        let d_tag = parts.next().unwrap_or_default();
+        let valid_pubkey = pubkey.len() == 64
+            && pubkey
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !valid_pubkey || d_tag.is_empty() {
+            return Err(refusal(
+                "PermissionDenied",
+                format!(
+                    "Public NIP-34 upstream fork coordinate `{trimmed}` must be 30617:<64-lowercase-hex>:<d-tag>"
+                ),
+            ));
+        }
+        return Ok(());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|err| {
+        refusal(
+            "PermissionDenied",
+            format!("Public NIP-34 upstream fork `{trimmed}` is invalid: {err}"),
+        )
+    })?;
+    let host = parsed.host().ok_or_else(|| {
+        refusal(
+            "PermissionDenied",
+            format!("Public NIP-34 upstream fork `{trimmed}` has no host"),
+        )
+    })?;
+    if parsed.scheme() != "https" || !hkask_types::net_guard::is_public_host(host) {
+        return Err(refusal(
+            "PermissionDenied",
+            format!("Public git-nostr event refused non-public upstream fork `{trimmed}`"),
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_nip34_git_payload(
     payload: &NostrGitNip34Wire,
     public_relays: &[String],
@@ -969,6 +1038,11 @@ pub fn validate_nip34_git_payload(
                 }
             }
             for tag in &payload.tags {
+                if tag.len() >= 2 && tag[0] == "u" {
+                    for raw_url in &tag[1..] {
+                        validate_public_upstream_fork_tag(raw_url)?;
+                    }
+                }
                 if tag.len() >= 2 && matches!(tag[0].as_str(), "clone" | "web") {
                     for raw_url in &tag[1..] {
                         let parsed = url::Url::parse(raw_url.trim()).map_err(|err| {
@@ -1533,6 +1607,20 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
         return;
     }
 
+    // D109-2: the client-declared relay list is not the authority for the
+    // imeta gate. Re-check against the live configured public relays
+    // (git public relays + seed relays) so a client that declares loopback
+    // targets while broadcasting publicly cannot bypass the media gate.
+    if let NostrSignOperation::Note { imeta, .. } = &operation {
+        let configured_public = configured_public_relays
+            .iter()
+            .any(|relay| !is_loopback_relay_url(relay));
+        if configured_public && let Err(err) = validate_public_imeta(imeta) {
+            let _ = reply.send(Err(err));
+            return;
+        }
+    }
+
     // D110, NIP-09 & NIP-02 rulings: `autopublish` NEVER applies to zaps,
     // nutzaps, deletions, or replaceable kind:3 follow list updates.
     let always_prompt_op = matches!(
@@ -1844,13 +1932,20 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
                     .iter()
                     .find_map(|t| (t.len() >= 2 && t[0] == "title").then(|| t[1].as_str()))
                     .unwrap_or("<untitled>");
+                let tag_lines = kanban
+                    .tags
+                    .iter()
+                    .map(|tag| tag.join(" "))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 (
                     format!("Publish {kind_label} to Nostr?"),
                     format!(
-                        "Title: {title}\nRelays: {}\nTags: {} | Content bytes: {}\n\nNote: Published Nostr events are public and permanent on external relays.",
+                        "Title: {title}\nRelays: {}\nTags:\n{}\nContent ({} bytes):\n{}\n\nNote: Published Nostr events are public and permanent on external relays.",
                         kanban.relays.join(", "),
-                        kanban.tags.len(),
-                        kanban.content.len()
+                        tag_lines,
+                        kanban.content.len(),
+                        kanban.content
                     ),
                     [APPROVE_LABEL, DECLINE_LABEL],
                     "the operator did not approve the NIP-100 kanban publish; nothing was signed",
@@ -2819,6 +2914,78 @@ mod tests {
         assert_eq!(parsed.kind(), hkask_nostr_signer::KANBAN_BOARD_KIND);
 
         crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn admit_nip100_kanban_refuses_non_public_u_tags() {
+        let server = format!("nip100-u-tag-test-{}", uuid::Uuid::new_v4());
+        let grant = crate::delegation_grants::grant_for_server(
+            &server,
+            &[crate::delegation_grants::NOSTR_SIGN.to_string()],
+        )
+        .expect("nostr sign grant");
+        let mut wire = NostrKanbanNip100Wire {
+            kind: hkask_nostr_signer::KANBAN_CARD_KIND,
+            created_at: 1_700_000_000,
+            content: "card".into(),
+            tags: vec![
+                vec!["d".into(), "card-1".into()],
+                vec!["title".into(), "Card".into()],
+                vec!["a".into(), "30301:aaaa:board".into()],
+                vec!["u".into(), "file:///home/user/private".into()],
+            ],
+            relays: vec!["wss://nos.lol".into()],
+        };
+        let error = admit_nip100_kanban(Some(&grant), Some(&wire))
+            .expect_err("a local u tag must be refused");
+        assert_eq!(error.code, "PermissionDenied");
+
+        wire.tags[3] = vec!["u".into(), "https://example.com/upstream".into()];
+        assert!(
+            admit_nip100_kanban(Some(&grant), Some(&wire)).is_ok(),
+            "a public https u tag is admitted"
+        );
+        crate::delegation_grants::revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn validate_nip34_git_payload_refuses_non_public_upstream_fork() {
+        let mut payload = NostrGitNip34Wire {
+            kind: hkask_nostr_signer::GIT_REPO_ANNOUNCEMENT_KIND,
+            created_at: 1_700_000_000,
+            content: String::new(),
+            tags: vec![
+                vec!["d".into(), "repo".into()],
+                vec!["clone".into(), "https://github.com/org/repo.git".into()],
+                vec!["u".into(), "http://127.0.0.1/upstream".into()],
+            ],
+            visibility: "public".into(),
+            relays: vec!["wss://relay.ngit.dev".into()],
+            visibility_escalation: false,
+        };
+        let error = validate_nip34_git_payload(&payload, &[]).expect_err("loopback u tag");
+        assert_eq!(error.code, "PermissionDenied");
+
+        payload.tags[2] = vec!["u".into(), format!("30617:{}:upstream", "a".repeat(64))];
+        assert!(
+            validate_nip34_git_payload(&payload, &[]).is_ok(),
+            "a public coordinate u tag is admitted"
+        );
+    }
+
+    #[test]
+    fn validate_public_imeta_refuses_loopback_and_single_label() {
+        let attachment = |url: &str| NostrMediaAttachment {
+            url: url.to_string(),
+            mime_type: "video/mp4".into(),
+            sha256: "a".repeat(64),
+            size: 1,
+            dimensions: None,
+            fallback_urls: Vec::new(),
+        };
+        assert!(validate_public_imeta(&[attachment("http://127.0.0.1/x.mp4")]).is_err());
+        assert!(validate_public_imeta(&[attachment("https://intranet/x.mp4")]).is_err());
+        assert!(validate_public_imeta(&[attachment("https://blossom.example.com/x.mp4")]).is_ok());
     }
 
     #[test]

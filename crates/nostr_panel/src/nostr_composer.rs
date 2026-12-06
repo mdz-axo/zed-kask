@@ -564,7 +564,13 @@ pub(crate) fn sanitize_untrusted_text(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\n' | '\t' => c,
+            // D108-1: controls plus the bidi overrides/isolates, matching
+            // `nostr_viewer::display_text` so relay-provided receipt text
+            // cannot spoof the approval/receipt banner.
             c if c.is_control() => '\u{FFFD}',
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' => {
+                '\u{FFFD}'
+            }
             c => c,
         })
         .collect()
@@ -1235,6 +1241,21 @@ mod tests {
         assert_eq!(
             tracker.check_and_reserve(101, true, 21, 21, 42).unwrap(),
             (21, 21, 42)
+        );
+    }
+
+    /// D108-1: relay-provided receipt text cannot carry bidi overrides or
+    /// isolates into the approval/receipt banner.
+    #[test]
+    fn sanitize_untrusted_text_replaces_bidi_controls() {
+        let spoofed = "ok\u{202E}gnp.exe\u{2069}";
+        let sanitized = sanitize_untrusted_text(spoofed);
+        assert!(!sanitized.contains('\u{202E}'));
+        assert!(!sanitized.contains('\u{2069}'));
+        assert!(sanitized.contains('\u{FFFD}'));
+        assert_eq!(
+            sanitize_untrusted_text("plain\ntext\there"),
+            "plain\ntext\there"
         );
     }
 }

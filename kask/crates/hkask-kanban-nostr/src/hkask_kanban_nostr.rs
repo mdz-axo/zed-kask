@@ -734,7 +734,9 @@ fn validate_public_wss_relay(raw: &str) -> Result<(), KanbanNostrError> {
     Ok(())
 }
 
-fn sanitize_public_https_url(raw: &str) -> Option<String> {
+/// Public-HTTPS URL sanitizer for NIP-100 `u` tags. Returns the normalized
+/// URL only when it is credential-free public HTTPS; `None` otherwise.
+pub fn sanitize_public_https_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let parsed = Url::parse(trimmed).ok()?;
     if parsed.scheme() != "https" {

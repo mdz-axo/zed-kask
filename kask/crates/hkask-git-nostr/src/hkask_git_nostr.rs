@@ -441,6 +441,50 @@ mod tests {
     }
 
     #[test]
+    fn public_announcement_gates_upstream_fork_urls() {
+        let cfg = sample_cfg();
+        let base = |upstream: Option<String>| RepoAnnouncementInput {
+            repo_id: "pub-repo".to_string(),
+            visibility: ConnectionVisibility::Public,
+            name: None,
+            description: None,
+            clone_urls: vec!["https://github.com/org/repo.git".to_string()],
+            web_urls: vec![],
+            relays_override: vec![],
+            earliest_unique_commit: None,
+            maintainers: vec![],
+            upstream_fork: upstream,
+            hashtags: vec![],
+        };
+
+        let coordinate = format!("30617:{SAMPLE_PUBKEY}:upstream-repo");
+        let event = build_repo_announcement(base(Some(coordinate.clone())), &cfg)
+            .expect("a public coordinate is a valid upstream fork");
+        assert!(event.tags.contains(&vec!["u".to_string(), coordinate]));
+
+        let url = "https://github.com/org/upstream".to_string();
+        let event = build_repo_announcement(base(Some(url.clone())), &cfg)
+            .expect("a public https upstream is valid");
+        assert!(event.tags.contains(&vec!["u".to_string(), url]));
+
+        for bad in [
+            "http://127.0.0.1/upstream",
+            "https://intranet/upstream",
+            "file:///tmp/upstream",
+            "30617:abc:upstream",
+        ] {
+            assert!(
+                matches!(
+                    build_repo_announcement(base(Some(bad.to_string())), &cfg),
+                    Err(GitNostrError::VisibilityLeakBlocked { .. })
+                        | Err(GitNostrError::InvalidCloneUrl(_))
+                ),
+                "{bad} must be refused"
+            );
+        }
+    }
+
+    #[test]
     fn repo_state_and_contribution_build_expected_events() {
         let cfg = sample_cfg();
         let state = build_repo_state(

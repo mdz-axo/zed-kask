@@ -30,6 +30,10 @@ pub(crate) fn build_announcement(
         validated_webs.push(validate_web_url(raw, spec.visibility)?);
     }
 
+    let validated_upstream = non_empty_trimmed(spec.upstream_fork.as_deref())
+        .map(|upstream| validate_upstream_fork(&upstream, spec.visibility))
+        .transpose()?;
+
     let mut tags = vec![vec!["d".to_string(), repo_id]];
     if let Some(name) = non_empty_trimmed(spec.name.as_deref()) {
         tags.push(vec!["name".to_string(), name]);
@@ -85,7 +89,7 @@ pub(crate) fn build_announcement(
         }
         tags.push(tag);
     }
-    if let Some(upstream) = non_empty_trimmed(spec.upstream_fork.as_deref()) {
+    if let Some(upstream) = validated_upstream {
         tags.push(vec!["u".to_string(), upstream]);
     }
     for hashtag in &spec.hashtags {
@@ -421,6 +425,69 @@ fn validate_clone_url(
             if !matches!(parsed.scheme(), "http" | "https" | "ssh" | "file") {
                 return Err(GitNostrError::InvalidCloneUrl(format!(
                     "unsupported scheme `{}` in `{trimmed}`",
+                    parsed.scheme()
+                )));
+            }
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+/// NC-1: the NIP-34 `u` (upstream fork) tag is URL-bearing too. Public
+/// announcements may name a `30617:<64-hex>:<d-tag>` coordinate or a public
+/// HTTPS URL; private announcements may additionally use the same
+/// http/ssh/file forms as clone URLs. Anything else is refused before it
+/// can be signed into a public event.
+fn validate_upstream_fork(
+    raw: &str,
+    visibility: ConnectionVisibility,
+) -> Result<String, GitNostrError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(GitNostrError::InvalidCloneUrl(
+            "upstream fork must not be empty".to_string(),
+        ));
+    }
+    if let Some(rest) = trimmed.strip_prefix("30617:") {
+        let mut parts = rest.splitn(2, ':');
+        let pubkey = parts.next().unwrap_or_default();
+        let d_tag = parts.next().unwrap_or_default();
+        let valid_pubkey = pubkey.len() == 64
+            && pubkey
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !valid_pubkey || d_tag.is_empty() {
+            return Err(GitNostrError::InvalidCloneUrl(format!(
+                "upstream fork coordinate `{trimmed}` must be 30617:<64-lowercase-hex>:<d-tag>"
+            )));
+        }
+        return Ok(trimmed.to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|err| {
+        GitNostrError::InvalidCloneUrl(format!("upstream fork `{trimmed}`: {err}"))
+    })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(GitNostrError::InvalidCloneUrl(
+            "upstream fork URL must not carry embedded credentials".to_string(),
+        ));
+    }
+    match visibility {
+        ConnectionVisibility::Public => {
+            let host = parsed.host().ok_or_else(|| {
+                GitNostrError::InvalidCloneUrl(format!("upstream fork `{trimmed}` has no host"))
+            })?;
+            if parsed.scheme() != "https" || !is_public_host(host) {
+                return Err(GitNostrError::VisibilityLeakBlocked {
+                    reason: format!(
+                        "public NIP-34 upstream fork cannot expose non-public or non-HTTPS endpoint `{trimmed}`"
+                    ),
+                });
+            }
+        }
+        ConnectionVisibility::Private => {
+            if !matches!(parsed.scheme(), "http" | "https" | "ssh" | "file") {
+                return Err(GitNostrError::InvalidCloneUrl(format!(
+                    "unsupported scheme `{}` in upstream fork `{trimmed}`",
                     parsed.scheme()
                 )));
             }

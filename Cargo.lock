@@ -8369,10 +8369,12 @@ dependencies = [
  "chacha20poly1305 0.11.0",
  "hex",
  "hkask-nostr-core",
+ "hkask-types",
  "k256",
  "scrypt",
  "thiserror 2.0.21",
  "unicode-normalization",
+ "url",
  "zeroize",
 ]
 
@@ -9789,6 +9791,7 @@ dependencies = [
  "hkask-git-nostr",
  "hkask-inference",
  "hkask-ipc-wire",
+ "hkask-kanban-nostr",
  "hkask-kata-kanban",
  "hkask-keystore",
  "hkask-mcp-curator",

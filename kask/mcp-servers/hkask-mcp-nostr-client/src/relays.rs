@@ -93,7 +93,9 @@ pub(crate) fn ipv6_is_public(ip: Ipv6Addr) -> bool {
 }
 
 pub(crate) fn domain_is_public(name: &str) -> bool {
-    hkask_types::net_guard::is_public_hostname(name)
+    // D106-2: single-label names resolve through local search domains, so
+    // they are not public relay/mint endpoints.
+    hkask_types::net_guard::is_public_fqdn(name)
 }
 
 pub(crate) fn host_is_loopback(host: &Host<&str>) -> bool {
@@ -385,4 +387,20 @@ pub async fn probe_seed_relays(
         .await;
 
     (reports, not_probed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D106-2: single-label and local-suffix names resolve through local
+    /// search domains and are not public relay endpoints.
+    #[test]
+    fn public_relay_domains_require_a_public_fqdn() {
+        assert!(!domain_is_public("intranet"));
+        assert!(!domain_is_public("localhost"));
+        assert!(!domain_is_public("printer.local"));
+        assert!(!domain_is_public("router.home.arpa"));
+        assert!(domain_is_public("relay.example.com"));
+    }
 }

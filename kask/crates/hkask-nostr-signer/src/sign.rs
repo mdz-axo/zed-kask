@@ -1084,6 +1084,33 @@ pub fn sign_list_with_preserved(
 ///
 /// Each entry in `relay_urls` is either a bare `wss://...` URL (read+write) or
 /// `wss://...|read` / `wss://...|write` to carry an explicit NIP-65 marker.
+/// NC-3: a public relay/mint URL must be credential-free and name a
+/// publicly routable host. Single-label names are rejected because they
+/// resolve through local search domains.
+fn is_public_wss_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "wss" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    parsed
+        .host()
+        .is_some_and(hkask_types::net_guard::is_public_host)
+}
+
+fn is_public_https_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    parsed
+        .host()
+        .is_some_and(hkask_types::net_guard::is_public_host)
+}
+
 pub fn sign_relay_list(
     key: &SecretKey,
     created_at: u64,
@@ -1112,9 +1139,9 @@ pub fn sign_relay_list(
             }
             None => (trimmed, None),
         };
-        if !url.starts_with("wss://") || url.chars().any(char::is_whitespace) || url.len() > 512 {
+        if !is_public_wss_url(url) || url.chars().any(char::is_whitespace) || url.len() > 512 {
             return Err(SignError::InvalidList {
-                reason: "kind 10002 relays must be valid wss:// URLs without whitespace",
+                reason: "kind 10002 relays must be public wss:// URLs without whitespace",
             });
         }
         let key = url.to_ascii_lowercase();
@@ -1158,9 +1185,9 @@ pub fn sign_dm_relays(
     let mut seen = std::collections::HashSet::new();
     for raw in relay_urls {
         let url = raw.trim();
-        if !url.starts_with("wss://") || url.len() > 256 {
+        if !is_public_wss_url(url) || url.len() > 256 {
             return Err(SignError::InvalidList {
-                reason: "every DM relay URL must start with wss://",
+                reason: "every DM relay URL must be a public wss:// URL",
             });
         }
         if seen.insert(url.to_string()) {
@@ -1197,9 +1224,9 @@ pub fn sign_nutzap_info(
     let mut seen_relays = std::collections::HashSet::new();
     for raw in relay_urls {
         let url = raw.trim();
-        if !url.starts_with("wss://") || url.len() > 256 {
+        if !is_public_wss_url(url) || url.len() > 256 {
             return Err(SignError::InvalidList {
-                reason: "every nutzap relay URL must start with wss://",
+                reason: "every nutzap relay URL must be a public wss:// URL",
             });
         }
         if seen_relays.insert(url.to_string()) {
@@ -1209,9 +1236,9 @@ pub fn sign_nutzap_info(
     let mut seen_mints = std::collections::HashSet::new();
     for raw in mint_urls {
         let url = raw.trim();
-        if !url.starts_with("https://") || url.len() > 256 {
+        if !is_public_https_url(url) || url.len() > 256 {
             return Err(SignError::InvalidList {
-                reason: "every nutzap mint URL must start with https://",
+                reason: "every nutzap mint URL must be a public https:// URL",
             });
         }
         if seen_mints.insert(url.to_string()) {
@@ -2192,6 +2219,41 @@ mod tests {
             sign_relay_list(&key, 1_700_000_000, &["wss://nos.lol|bogus".into()]),
             Err(SignError::InvalidList { .. })
         ));
+    }
+
+    #[test]
+    fn list_urls_reject_single_label_and_loopback_hosts() {
+        let key = SecretKey::from_bytes(&[13u8; 32]).expect("valid test key");
+        for bad in ["wss://intranet", "wss://127.0.0.1", "wss://localhost"] {
+            assert!(
+                matches!(
+                    sign_relay_list(&key, 1_700_000_000, &[bad.to_string()]),
+                    Err(SignError::InvalidList { .. })
+                ),
+                "{bad} must be refused as a relay"
+            );
+            assert!(
+                matches!(
+                    sign_dm_relays(&key, 1_700_000_000, &[bad.to_string()]),
+                    Err(SignError::InvalidList { .. })
+                ),
+                "{bad} must be refused as a DM relay"
+            );
+        }
+        assert!(matches!(
+            sign_nutzap_info(
+                &key,
+                1_700_000_000,
+                &["wss://nos.lol".into()],
+                &["https://intranet".into()],
+                &"a".repeat(64),
+            ),
+            Err(SignError::InvalidList { .. })
+        ));
+        assert!(
+            sign_relay_list(&key, 1_700_000_000, &["wss://nos.lol".into()]).is_ok(),
+            "a public relay is admitted"
+        );
     }
 
     #[test]

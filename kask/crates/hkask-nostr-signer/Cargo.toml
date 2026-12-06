@@ -12,10 +12,12 @@ path = "src/hkask_nostr_signer.rs"
 bech32.workspace = true
 chacha20poly1305.workspace = true
 hkask-nostr-core.workspace = true
+hkask-types.workspace = true
 k256.workspace = true
 scrypt.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
