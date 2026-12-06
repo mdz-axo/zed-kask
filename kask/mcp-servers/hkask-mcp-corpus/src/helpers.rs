@@ -328,6 +328,22 @@ pub(crate) fn open_existing_memory_store(
         .map_err(|e| hkask_mcp_server::server::map_database_error(e, "Cannot open memory DB"))
 }
 
+/// Read-only twin of [`open_existing_memory_store`] for the tools that only
+/// read (CORP-2): `open_read_only_live` refuses to create the file,
+/// initialize schema, or write lease/inventory/data state, while still
+/// reading a live WAL-mode database correctly.
+pub(crate) fn open_existing_memory_store_read_only(
+    db_path: &str,
+    passphrase: &str,
+) -> Result<hkask_memory::MemoryStore, McpToolError> {
+    if passphrase.is_empty() {
+        return Err(passphrase_unavailable());
+    }
+    let dim = hkask_storage::embedding_dim();
+    hkask_memory::MemoryStore::open_read_only_live(db_path, passphrase, dim)
+        .map_err(|e| hkask_mcp_server::server::map_database_error(e, "Cannot open memory DB"))
+}
+
 /// Write `content` to a caller-supplied `output` path under containment.
 /// Single enforcement point for the corpus output writes of
 /// `corpus_ingest_qa`, `corpus_tag_chunks`, and

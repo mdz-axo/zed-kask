@@ -257,11 +257,33 @@ pub(crate) fn emit_nostr_blossom_env(
     );
 }
 
+/// NC-6: the child env must never carry key material. The settings layer
+/// stores the npub text as typed (the client reports an unusable value), but
+/// a pasted `nsec`/`ncryptsec` is a secret — validate before emission and
+/// send an empty identity instead of the secret.
+fn validated_npub_for_child(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if hkask_nostr_core::decode_npub(trimmed).is_ok() {
+        return trimmed.to_string();
+    }
+    tracing::warn!(
+        target: "hkask.mcp",
+        "kask.nostr.npub is not a valid npub; the child receives an empty identity"
+    );
+    String::new()
+}
+
 pub(crate) fn emit_nostr_client_env(
     nostr: &KaskNostrSettings,
     env: &mut std::collections::HashMap<String, String>,
 ) {
-    env.insert("HKASK_NOSTR_CLIENT_NPUB".to_string(), nostr.npub.clone());
+    env.insert(
+        "HKASK_NOSTR_CLIENT_NPUB".to_string(),
+        validated_npub_for_child(&nostr.npub),
+    );
     env.insert(
         "HKASK_NOSTR_CLIENT_SEED_RELAYS".to_string(),
         nostr.seed_relays.join(","),
@@ -946,6 +968,67 @@ mod tests {
         );
     }
 
+    /// INF-1/INF-2: a private-leg model that is not local must never reach
+    /// the child. Cloud-prefixed, unprefixed, and ollama cloud-proxied
+    /// values all collapse to the explicit opt-out (empty), so the child
+    /// degrades instead of routing private content to a public provider.
+    #[test]
+    fn mcp_env_refuses_non_local_private_models() {
+        let mut settings = KaskSettings::default();
+        settings.private_inference.embedding_model = "OpenRouter/qwen/qwen3-embedding".to_string();
+        settings.private_inference.rerank_model = "OpenRouter/qwen/qwen3-reranker-8b".to_string();
+        settings.private_inference.classifier_model = "ollama/glm-5.3:cloud".to_string();
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_PRIVATE_EMBEDDING_MODEL").map(String::as_str),
+            Some(""),
+            "a cloud-prefixed private embedding model must not reach the child"
+        );
+        assert_eq!(
+            env.get("HKASK_PRIVATE_RERANK_MODEL").map(String::as_str),
+            Some(""),
+            "a cloud-prefixed private rerank model must not reach the child"
+        );
+        assert_eq!(
+            env.get("HKASK_PRIVATE_CLASSIFIER_MODEL")
+                .map(String::as_str),
+            Some(""),
+            "an ollama cloud-proxied private classifier must not reach the child"
+        );
+
+        // Unprefixed values are not provider-qualified local models.
+        settings.private_inference.embedding_model = "qwen3-embedding:0.6b".to_string();
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_PRIVATE_EMBEDDING_MODEL").map(String::as_str),
+            Some("")
+        );
+    }
+
+    /// The local arm still passes: both private providers, including a
+    /// llama.cpp id, reach the child unchanged.
+    #[test]
+    fn mcp_env_admits_local_private_models() {
+        let mut settings = KaskSettings::default();
+        settings.private_inference.embedding_model = "llama.cpp/qwen36-35b-a3b".to_string();
+        settings.private_inference.rerank_model = "ollama/qwen3-reranker-4b:latest".to_string();
+        settings.private_inference.classifier_model = "ollama/qwen3.5:4b".to_string();
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_PRIVATE_EMBEDDING_MODEL").map(String::as_str),
+            Some("llama.cpp/qwen36-35b-a3b")
+        );
+        assert_eq!(
+            env.get("HKASK_PRIVATE_RERANK_MODEL").map(String::as_str),
+            Some("ollama/qwen3-reranker-4b:latest")
+        );
+        assert_eq!(
+            env.get("HKASK_PRIVATE_CLASSIFIER_MODEL")
+                .map(String::as_str),
+            Some("ollama/qwen3.5:4b")
+        );
+    }
+
     const NOSTR_RELAY_KEYS: [&str; 5] = [
         "HKASK_NOSTR_RELAY_PORT",
         "HKASK_NOSTR_RELAY_AUTHORS",
@@ -1109,16 +1192,14 @@ mod tests {
         "HKASK_NOSTR_CLIENT_GIT_PRIVATE_RELAYS",
     ];
 
-    /// What an operator might type. Deliberately not a key: settings pass the
-    /// text through as written, and the client server decides whether it is a
-    /// usable `npub`.
-    const PLACEHOLDER_NPUB: &str = "npub-as-typed-in-settings";
+    /// A valid public identity for the env-emission tests.
+    const VALID_NPUB: &str = "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg";
 
     fn nostr_identity_settings() -> KaskSettings {
         let content: settings_content::KaskSettingsContent =
             serde_json::from_value(serde_json::json!({
                 "nostr": {
-                    "npub": format!("  {PLACEHOLDER_NPUB} "),
+                    "npub": format!("  {VALID_NPUB} "),
                     "seed_relays": [" wss://relay.example.com", "", "wss://other.example.com",
                                     "wss://relay.example.com"],
                     "blossom_servers": [" https://blossom.example.com ", "https://blossom.example.com"],
@@ -1142,7 +1223,7 @@ mod tests {
         let env = nostr_identity_settings().mcp_env();
         assert_eq!(
             env.get("HKASK_NOSTR_CLIENT_NPUB").map(String::as_str),
-            Some(PLACEHOLDER_NPUB)
+            Some(VALID_NPUB)
         );
         assert_eq!(
             env.get("HKASK_NOSTR_CLIENT_SEED_RELAYS")
@@ -1231,6 +1312,21 @@ mod tests {
     /// emit both keys, empty: a key left out would be filled from the
     /// editor's own environment by `emit_operator_override_env`, and the
     /// operator clearing the npub in settings would not clear it.
+    /// NC-6: a secret key pasted into the npub field must not reach the
+    /// child env. The settings layer keeps the text; the child gets an
+    /// empty identity.
+    #[test]
+    fn nostr_client_env_refuses_a_secret_key_in_the_npub_field() {
+        let mut settings = KaskSettings::default();
+        settings.nostr.npub = "nsec1secretkeymaterial".to_string();
+        let env = settings.mcp_env();
+        assert_eq!(
+            env.get("HKASK_NOSTR_CLIENT_NPUB").map(String::as_str),
+            Some(""),
+            "a non-npub value must never be emitted to the child"
+        );
+    }
+
     #[test]
     fn nostr_settings_identity_is_emitted_even_when_unset() {
         let env = KaskSettings::default().mcp_env();

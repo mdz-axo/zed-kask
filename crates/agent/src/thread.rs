@@ -286,13 +286,29 @@ pub(crate) fn is_admitted_private_model(model: &LanguageModel, cx: &App) -> bool
 /// the active dispatch model's `provider_id` when the thread is privacy-marked.
 /// Rejects any reported model that carries a foreign/cloud provider prefix or
 /// fails `is_private_leg_model_id` instead of stamping `private = true`.
+///
+/// D107-1: a local provider echoes the exact dispatched model id, and an
+/// Ollama id may itself contain `/` (a namespace such as
+/// `user/model:tag`). Compare the full id before interpreting the first
+/// segment as a provider prefix, so a namespaced local model is not
+/// rejected as a foreign provider.
 pub(crate) fn validate_response_model_for_private_thread(
     private_inference: bool,
     dispatch_provider_id: &str,
+    dispatch_model_id: &str,
     reported_model: &str,
 ) -> Result<String> {
     let reported_trimmed = reported_model.trim();
     if private_inference {
+        if reported_trimmed == dispatch_model_id {
+            if !is_private_leg_model_id(dispatch_provider_id, reported_trimmed) {
+                return Err(anyhow!(PrivateRoutingError {
+                    provider_id: dispatch_provider_id.into(),
+                    model_id: reported_trimmed.into(),
+                }));
+            }
+            return Ok(reported_trimmed.to_string());
+        }
         if let Some((reported_provider, reported_name)) = reported_trimmed.split_once('/') {
             if reported_provider != dispatch_provider_id
                 || !is_private_leg_model_id(reported_provider, reported_name)
@@ -392,32 +408,24 @@ pub(crate) fn uses_compact_profile(model: &LanguageModel, cx: &App) -> bool {
 /// toggle's tooltip can surface the same resolved set the perimeter
 /// refuses by (the review's F5 — the perimeter is a PI-owned policy; its
 /// decision text belongs next to the lock).
+///
+/// D9-1: the default set is the single home. The former runtime-only
+/// `research` extra is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`, so an
+/// explicit settings write of the displayed default preserves the
+/// perimeter instead of silently re-enabling research tools.
 pub fn private_thread_disabled_servers(cx: &App) -> Vec<String> {
-    const EXTRA_DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &["research"];
-
-    let section = cx
-        .global::<settings::SettingsStore>()
+    cx.global::<settings::SettingsStore>()
         .merged_settings()
         .kask
         .as_ref()
-        .and_then(|kask| kask.private_inference.as_ref());
-    match section {
-        Some(section) if section.private_thread_disabled_servers.is_some() => {
-            section.resolved_private_thread_disabled_servers()
-        }
-        _ => {
-            let mut servers: Vec<String> = settings::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS
+        .and_then(|kask| kask.private_inference.as_ref())
+        .map(|section| section.resolved_private_thread_disabled_servers())
+        .unwrap_or_else(|| {
+            settings::DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS
                 .iter()
                 .map(|id| id.to_string())
-                .collect();
-            for &extra in EXTRA_DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS {
-                if !servers.iter().any(|s| s == extra) {
-                    servers.push(extra.to_string());
-                }
-            }
-            servers
-        }
-    }
+                .collect()
+        })
 }
 
 /// D100 (operator ruling 2026-11-05) — is this MCP server's tool surface
@@ -4740,6 +4748,7 @@ impl Thread {
                                 match this.handle_completion_event(
                                     event,
                                     &model.provider_id.0,
+                                    &model.id.0,
                                     event_stream,
                                     cancellation_rx.clone(),
                                     cx,
@@ -5571,6 +5580,7 @@ impl Thread {
                     validate_response_model_for_private_thread(
                         is_private,
                         &model.provider_id.0,
+                        &model.id.0,
                         &reported_model,
                     )?;
                 }
@@ -5756,6 +5766,7 @@ impl Thread {
         &mut self,
         event: LanguageModelCompletionEvent,
         dispatch_provider_id: &str,
+        dispatch_model_id: &str,
         event_stream: &ThreadEventStream,
         cancellation_rx: watch::Receiver<bool>,
         cx: &mut Context<Self>,
@@ -5772,6 +5783,7 @@ impl Thread {
                 let normalized = validate_response_model_for_private_thread(
                     self.kask.is_private_inference(),
                     dispatch_provider_id,
+                    dispatch_model_id,
                     &reported_model,
                 )?;
                 if !normalized.is_empty() {
@@ -6848,6 +6860,7 @@ impl Thread {
                             if let Err(err) = validate_response_model_for_private_thread(
                                 is_private,
                                 &model.provider_id.0,
+                                &model.id.0,
                                 &reported_model,
                             ) {
                                 log::error!("Summary response rejected by D100 gate: {err}");
@@ -8849,6 +8862,7 @@ async fn stream_thread_title_once(
                 validate_response_model_for_private_thread(
                     private_inference,
                     &model.provider_id.0,
+                    &model.id.0,
                     &reported_model,
                 )?;
             }
@@ -18555,5 +18569,62 @@ mod tests {
                 .contains("cancelled while awaiting authorization"),
             "unexpected error: {err:#}"
         );
+    }
+
+    #[test]
+    fn private_response_model_accepts_namespaced_local_id() {
+        let normalized = validate_response_model_for_private_thread(
+            true,
+            "ollama",
+            "user/model:tag",
+            "user/model:tag",
+        )
+        .expect("a namespaced local id is not a foreign provider");
+        assert_eq!(normalized, "user/model:tag");
+
+        let normalized = validate_response_model_for_private_thread(
+            true,
+            "ollama",
+            "user/model:tag",
+            "ollama/user/model:tag",
+        )
+        .expect("the provider-prefixed echo of the same id is local");
+        assert_eq!(normalized, "user/model:tag");
+    }
+
+    #[test]
+    fn private_response_model_rejects_foreign_provider_and_cloud_names() {
+        assert!(
+            validate_response_model_for_private_thread(
+                true,
+                "ollama",
+                "qwen3:4b",
+                "OpenRouter/qwen/qwen3",
+            )
+            .is_err(),
+            "a foreign provider prefix must be refused"
+        );
+        assert!(
+            validate_response_model_for_private_thread(
+                true,
+                "ollama",
+                "qwen3:4b",
+                "ollama/glm-5.3:cloud",
+            )
+            .is_err(),
+            "an ollama cloud-proxied name must be refused"
+        );
+    }
+
+    #[test]
+    fn private_response_model_non_private_passes_through() {
+        let normalized = validate_response_model_for_private_thread(
+            false,
+            "openrouter",
+            "OpenRouter/x",
+            "OpenRouter/x",
+        )
+        .expect("non-private threads do not gate the reported model");
+        assert_eq!(normalized, "OpenRouter/x");
     }
 }

@@ -267,7 +267,7 @@ fn embedding_inventory(
             "expected_model must be non-empty",
         ));
     }
-    let db_path = crate::helpers::existing_db(&request.db_path)?;
+    let db_path = crate::helpers::existing_db_read_only(&request.db_path)?;
 
     // The DB passphrase resolves server-side only (fail-closed; never an
     // empty-key open).
@@ -309,7 +309,7 @@ fn embedding_inventory(
     }
 
     let requested_refs = requested.iter().cloned().collect::<Vec<_>>();
-    let store = crate::helpers::open_existing_memory_store(&db_path, &passphrase)?;
+    let store = crate::helpers::open_existing_memory_store_read_only(&db_path, &passphrase)?;
     let stored = store
         .embedding_models_for_refs(&requested_refs)
         .map_err(|error| McpToolError::internal(format!("cannot inventory embeddings: {error}")))?;
@@ -1968,6 +1968,58 @@ mod tests {
         assert!(
             error.to_string().contains("refusing to overwrite"),
             "{error}"
+        );
+        Ok(())
+    }
+
+    /// CORP-2: the read-only inventory tool must not change the database
+    /// bytes or create WAL/maintenance sidecars.
+    #[test]
+    fn embedding_inventory_leaves_the_database_bytes_unchanged() -> anyhow::Result<()> {
+        crate::helpers::seed_test_passphrase();
+        let root = std::path::Path::new("target/test-corpus-readonly-inventory");
+        std::fs::create_dir_all(root)?;
+        let scratch = tempfile::tempdir_in(root)?;
+        let db_path = scratch.path().join("memory.db");
+        let passphrase = crate::helpers::resolve_corpus_passphrase()?;
+        let dim = hkask_storage::embedding_dim();
+        {
+            let store = hkask_memory::MemoryStore::open(
+                db_path.to_string_lossy().as_ref(),
+                &passphrase,
+                dim,
+            )?;
+            store.store_embedding(
+                "corpus:test:doc1",
+                &vec![0.1; dim],
+                "test-model",
+                Some("passage"),
+            )?;
+        }
+        for suffix in ["-wal", "-shm", ".maintenance-lock"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db_path.display()));
+        }
+        let before = std::fs::read(&db_path)?;
+
+        let chunks = scratch.path().join("chunks.jsonl");
+        std::fs::write(&chunks, "{\"entity_ref\":\"corpus:test:doc1\"}\n")?;
+        let result = embedding_inventory(EmbeddingInventoryRequest {
+            chunks_jsonl: chunks.to_string_lossy().into_owned(),
+            db_path: db_path.to_string_lossy().into_owned(),
+            expected_model: "test-model".into(),
+        })?;
+        assert_eq!(result["complete"], true);
+
+        let after = std::fs::read(&db_path)?;
+        assert_eq!(
+            before, after,
+            "read-only inventory must not change DB bytes"
+        );
+        // A live read-only open may create SQLite's own WAL/SHM sidecars;
+        // it must never create the maintenance lease or inventory state.
+        assert!(
+            !std::path::Path::new(&format!("{}.maintenance-lock", db_path.display())).exists(),
+            "read-only inventory must not take the maintenance lease"
         );
         Ok(())
     }

@@ -147,6 +147,35 @@ pub fn embedding_model() -> Option<String> {
         .filter(|m| !m.trim().is_empty())
 }
 
+/// Child-side belt for the private-leg env contract (INF-1/INF-2): only
+/// provider-qualified local models are admissible. The zed-side `mcp_env`
+/// is the authoritative boundary (it also rejects ollama cloud-proxied
+/// names via `settings_content::is_private_thread_local_model`); this keeps
+/// a manually injected env from widening the private leg to a cloud
+/// provider. The cloud-name rule mirrors that function.
+fn is_local_private_model(model: &str) -> bool {
+    let Some((provider, name)) = model.split_once('/') else {
+        return false;
+    };
+    if provider.eq_ignore_ascii_case("llama.cpp") {
+        return true;
+    }
+    if !provider.eq_ignore_ascii_case("ollama") {
+        return false;
+    }
+    !name
+        .rsplit([':', '-'])
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("cloud"))
+}
+
+fn private_local_model_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|model| model.trim().to_string())
+        .filter(|model| !model.is_empty() && is_local_private_model(model))
+}
+
 /// zed-kask: D100's named follow-up (operator-approved 2026-11-06) — the env
 /// name carrying the private leg's LOCAL embedding model to kask MCP children
 /// (`kask.private_inference.embedding_model` → `mcp_env()` → this var). The
@@ -161,9 +190,7 @@ pub const PRIVATE_EMBEDDING_MODEL_ENV: &str = "HKASK_PRIVATE_EMBEDDING_MODEL";
 /// ([`PRIVATE_EMBEDDING_MODEL_ENV`]). Empty/unset reads `None` — the private
 /// call degrade, never a fallback to the configured cloud model.
 pub fn private_embedding_model() -> Option<String> {
-    std::env::var(PRIVATE_EMBEDDING_MODEL_ENV)
-        .ok()
-        .filter(|m| !m.trim().is_empty())
+    private_local_model_env(PRIVATE_EMBEDDING_MODEL_ENV)
 }
 
 /// zed-kask: D100 §8.1 routed shape (operator ruling 2026-11-06) — the env
@@ -182,9 +209,7 @@ pub const PRIVATE_RERANK_MODEL_ENV: &str = "HKASK_PRIVATE_RERANK_MODEL";
 /// ([`PRIVATE_RERANK_MODEL_ENV`]). Empty/unset reads `None` — the surfaced
 /// heuristic skip, never a fallback to the configured cloud reranker.
 pub fn private_rerank_model() -> Option<String> {
-    std::env::var(PRIVATE_RERANK_MODEL_ENV)
-        .ok()
-        .filter(|m| !m.trim().is_empty())
+    private_local_model_env(PRIVATE_RERANK_MODEL_ENV)
 }
 
 /// The private leg's LOCAL classifier model as injected into kask MCP
@@ -195,9 +220,7 @@ pub fn private_rerank_model() -> Option<String> {
 pub const PRIVATE_CLASSIFIER_MODEL_ENV: &str = "HKASK_PRIVATE_CLASSIFIER_MODEL";
 
 pub fn private_classifier_model() -> Option<String> {
-    std::env::var(PRIVATE_CLASSIFIER_MODEL_ENV)
-        .ok()
-        .filter(|m| !m.trim().is_empty())
+    private_local_model_env(PRIVATE_CLASSIFIER_MODEL_ENV)
 }
 
 /// Read the OCR model from the env layer: `HKASK_OCR_MODEL` → `None`
@@ -561,3 +584,46 @@ pub const DEFAULT_PRIVATE_CLASSIFIER_MODEL: &str = "ollama/qwen3.5:4b";
 /// document, 2026-11-06). An explicitly empty setting is the operator's
 /// opt-out (the surfaced heuristic skip).
 pub const DEFAULT_PRIVATE_RERANK_MODEL: &str = "ollama/qwen3-reranker-4b:latest";
+
+#[cfg(test)]
+mod private_model_env_tests {
+    use super::*;
+
+    #[test]
+    fn local_private_model_admits_only_local_providers() {
+        for model in [
+            "ollama/qwen3:4b",
+            "Ollama/qwen3:4b",
+            "llama.cpp/qwen36-35b-a3b",
+            "ollama/qwen3-reranker-4b:latest",
+        ] {
+            assert!(is_local_private_model(model), "{model} is local");
+        }
+        for model in [
+            "OpenRouter/qwen/qwen3",
+            "deepinfra/qwen/qwen3",
+            "qwen3:4b",
+            "ollama/glm-5.3:cloud",
+            "ollama/qwen3.5:397b-cloud",
+            "",
+        ] {
+            assert!(!is_local_private_model(model), "{model} is not local");
+        }
+    }
+
+    #[test]
+    fn private_local_model_env_reads_only_local_values() {
+        let key = "HKASK_TEST_PRIVATE_LOCAL_MODEL_ENV";
+        // SAFETY: this test uses a unique variable name no other test reads.
+        unsafe { std::env::set_var(key, "OpenRouter/qwen/x") };
+        assert_eq!(private_local_model_env(key), None);
+        // SAFETY: same unique variable.
+        unsafe { std::env::set_var(key, "ollama/qwen3:4b") };
+        assert_eq!(
+            private_local_model_env(key).as_deref(),
+            Some("ollama/qwen3:4b")
+        );
+        // SAFETY: same unique variable.
+        unsafe { std::env::remove_var(key) };
+    }
+}

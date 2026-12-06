@@ -931,8 +931,10 @@ fn shell_set_credential_survives_env_clear() {
     let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
     for (env_var, _url) in cred_urls {
         if let Ok(value) = std::env::var(&env_var)
-            && !value.is_empty()
+            && !value.trim().is_empty()
         {
+            let value =
+                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
             env.insert(env_var, value);
             continue;
         }
@@ -949,6 +951,47 @@ fn shell_set_credential_survives_env_clear() {
          survives the governed path's cmd.env_clear() — the prior `continue` \
          skipped it, and the child received neither the shell value nor the \
          keychain value"
+    );
+
+    // D5-1: surrounding whitespace is trimmed at injection, matching the
+    // keychain path.
+    unsafe { std::env::set_var("OPENROUTER_API_KEY", "  shell-secret-value  ") };
+    let mut env = std::collections::HashMap::<String, String>::new();
+    let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
+    for (env_var, _url) in cred_urls {
+        if let Ok(value) = std::env::var(&env_var)
+            && !value.trim().is_empty()
+        {
+            let value =
+                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
+            env.insert(env_var, value);
+            continue;
+        }
+    }
+    assert_eq!(
+        env.get("OPENROUTER_API_KEY").map(|v| v.as_str()),
+        Some("shell-secret-value"),
+        "a non-empty shell override is trimmed like the keychain path"
+    );
+
+    // D5-1: a whitespace-only override is unset, so the keychain tier runs
+    // (simulated as None here) instead of injecting a blank credential.
+    unsafe { std::env::set_var("OPENROUTER_API_KEY", "   ") };
+    let mut env = std::collections::HashMap::<String, String>::new();
+    let cred_urls = filter_credentials_for_server("media", &crate::credential_urls_for_mcp());
+    for (env_var, _url) in cred_urls {
+        if let Ok(value) = std::env::var(&env_var)
+            && !value.trim().is_empty()
+        {
+            let value =
+                crate::mcp_servers::env::trim_credential_for_injection("media", &env_var, value);
+            env.insert(env_var, value);
+            continue;
+        }
+    }
+    assert!(
+        !env.contains_key("OPENROUTER_API_KEY"),
+        "a whitespace-only shell override must fall through to the keychain"
     );
 
     // SAFETY: Clean up the test env var.

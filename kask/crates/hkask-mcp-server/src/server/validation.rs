@@ -441,16 +441,33 @@ fn artifacts_write_root() -> std::path::PathBuf {
     }
 }
 
+/// The data-tree roots this process may write under: its own
+/// `mcp/{owner}/` and `agents/{owner}/` subtrees (D28 ownership). Reads stay
+/// whole-data-dir; writes do not. With no recorded owner there are no
+/// data-dir write roots — a server that never identified itself cannot
+/// write the internal tree (fail closed).
+fn data_write_roots() -> Vec<std::path::PathBuf> {
+    let Some(owner) = ARTIFACT_OWNER.get() else {
+        return Vec::new();
+    };
+    let data_dir = hkask_types::agent_paths::resolve_data_dir();
+    vec![
+        data_dir.join("mcp").join(owner),
+        data_dir.join("agents").join(owner),
+    ]
+}
+
 /// Contain `path` under an allowed root. The allowed roots are:
 /// 1. The process current working directory (the project root when the MCP
 ///    server is launched per-project via `ContextServerStore`, or zed's
 ///    launch cwd for the app-global `McpRuntime` spawn).
-/// 2. The kask data directory (`HKASK_DATA_DIR` or `~/.local/share/zed-kask`)
-///    — where MCP server DBs and internal artifacts live (D28).
-/// 3. The kask artifacts directory (`~/Documents/zk-data`) — where
-///    user-facing artifacts live (D28). Reads may use the whole tree (another
-///    server's output is valid input); writes are confined to the running
-///    server's own `{server}-mcp/` folder (see `set_artifact_owner`).
+/// 2. Reads: the whole kask data directory (`HKASK_DATA_DIR` or
+///    `~/.local/share/zed-kask`) and the whole artifacts directory
+///    (`~/Documents/zk-data`) — another server's output is valid input.
+/// 3. Writes: the running server's own `mcp/{owner}/` and `agents/{owner}/`
+///    subtrees of the data directory, and its own `{server}-mcp/` folder of
+///    the artifacts tree (see `set_artifact_owner`). A server that never
+///    recorded an owner has no data-dir write root.
 ///
 /// Canonicalization collapses symlink escapes. Absolute paths like
 /// `/etc/passwd` and traversals like `../../escape` are rejected unless they
@@ -463,32 +480,52 @@ fn contain(path: &std::path::Path, write: bool) -> Result<std::path::PathBuf, Mc
     // Anchor once: a new basename's parent is otherwise the empty path, not CWD.
     let absolute = cwd.join(path);
     let path = absolute.as_path();
-    // Collect all allowed roots: CWD + data dir + artifacts dir.
+    // Collect allowed roots. Reads use the whole data/artifacts trees;
+    // writes use only the running server's own subtrees (D28 ownership).
     let mut allowed_roots = vec![cwd];
-    if let Some(data_dir) = hkask_types::agent_paths::resolve_data_dir()
-        .canonicalize()
-        .ok()
-    {
-        allowed_roots.push(data_dir);
-    }
-    let artifacts_root = if write {
-        let root = artifacts_write_root();
-        // Self-healing: the owner's folder is recreated before it anchors a
-        // write, so a user deleting it cannot turn valid writes into rejections.
-        if let Err(error) = std::fs::create_dir_all(&root) {
+    if write {
+        for root in data_write_roots() {
+            // Self-healing: the owner's folders are recreated before they
+            // anchor a write, so a user deleting one cannot turn valid
+            // writes into rejections.
+            if let Err(error) = std::fs::create_dir_all(&root) {
+                tracing::warn!(
+                    target: "hkask.mcp.paths",
+                    path = %root.display(),
+                    %error,
+                    "Cannot create the server's data folder; writes under it will be rejected"
+                );
+                continue;
+            }
+            if let Ok(canonical) = root.canonicalize() {
+                allowed_roots.push(canonical);
+            }
+        }
+        let artifacts_root = artifacts_write_root();
+        if let Err(error) = std::fs::create_dir_all(&artifacts_root) {
             tracing::warn!(
                 target: "hkask.mcp.paths",
-                path = %root.display(),
+                path = %artifacts_root.display(),
                 %error,
                 "Cannot create the server's artifacts folder; writes under it will be rejected"
             );
         }
-        root
+        if let Some(artifacts_dir) = artifacts_root.canonicalize().ok() {
+            allowed_roots.push(artifacts_dir);
+        }
     } else {
-        hkask_types::agent_paths::resolve_artifacts_dir()
-    };
-    if let Some(artifacts_dir) = artifacts_root.canonicalize().ok() {
-        allowed_roots.push(artifacts_dir);
+        if let Some(data_dir) = hkask_types::agent_paths::resolve_data_dir()
+            .canonicalize()
+            .ok()
+        {
+            allowed_roots.push(data_dir);
+        }
+        if let Some(artifacts_dir) = hkask_types::agent_paths::resolve_artifacts_dir()
+            .canonicalize()
+            .ok()
+        {
+            allowed_roots.push(artifacts_dir);
+        }
     }
 
     // CO2-20: resolve leniently and check containment FIRST so any path outside
@@ -892,6 +929,74 @@ mod tests {
         run_child_exact(
             CHILD,
             "server::validation::tests::artifact_writes_are_confined_to_the_owning_server",
+            &["work", "data", "artifacts"],
+        )
+    }
+
+    /// D28-1: a server may write only inside its own `mcp/{owner}/` and
+    /// `agents/{owner}/` subtrees of the data dir; other servers' DBs and
+    /// the data-dir top level are rejected, while reads stay whole-tree.
+    #[test]
+    fn data_writes_are_confined_to_the_owning_server() -> Result<(), Box<dyn std::error::Error>> {
+        const CHILD: &str = "HKASK_DATA_OWNER_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let data = hkask_types::agent_paths::resolve_data_dir();
+            let other = data.join("mcp").join("media");
+            std::fs::create_dir_all(&other)?;
+            std::fs::write(other.join("input.txt"), "input")?;
+            set_artifact_owner("hkask-mcp-corpus");
+
+            for own in [
+                data.join("mcp").join("corpus").join("qa").join("out.jsonl"),
+                data.join("agents").join("corpus").join("agent.db"),
+            ] {
+                assert!(
+                    contain_for_write(own.to_str().ok_or("utf-8")?).is_ok(),
+                    "the owner's subtree accepts writes: {}",
+                    own.display()
+                );
+            }
+            for path in [
+                data.join("mcp").join("media").join("out.db"),
+                data.join("agents").join("curator").join("curator.db"),
+                data.join("loose.db"),
+            ] {
+                assert!(
+                    contain_for_write(path.to_str().ok_or("utf-8")?).is_err(),
+                    "write outside the owner's subtrees must be rejected: {}",
+                    path.display()
+                );
+            }
+            assert!(
+                contain_for_read(other.join("input.txt").to_str().ok_or("utf-8")?).is_ok(),
+                "reads may use another server's data"
+            );
+            return Ok(());
+        }
+        run_child_exact(
+            CHILD,
+            "server::validation::tests::data_writes_are_confined_to_the_owning_server",
+            &["work", "data", "artifacts"],
+        )
+    }
+
+    /// A server that never recorded an owner cannot write the internal data
+    /// tree at all (fail closed); reads remain whole-tree.
+    #[test]
+    fn data_writes_require_a_recorded_owner() -> Result<(), Box<dyn std::error::Error>> {
+        const CHILD: &str = "HKASK_DATA_OWNER_REQUIRED_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let data = hkask_types::agent_paths::resolve_data_dir();
+            let target = data.join("mcp").join("corpus").join("out.db");
+            assert!(
+                contain_for_write(target.to_str().ok_or("utf-8")?).is_err(),
+                "no owner means no data-dir write root"
+            );
+            return Ok(());
+        }
+        run_child_exact(
+            CHILD,
+            "server::validation::tests::data_writes_require_a_recorded_owner",
             &["work", "data", "artifacts"],
         )
     }

@@ -1343,7 +1343,9 @@ pub(crate) mod tests {
             // the private leg's model — the distillation pin's private-marked
             // lesson needs it set alongside the configured model (the
             // one-shot pattern; a later test cannot unset a sibling's write).
-            unsafe { std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "test-private-model") };
+            unsafe {
+                std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "ollama/test-private-model")
+            };
         });
     }
 

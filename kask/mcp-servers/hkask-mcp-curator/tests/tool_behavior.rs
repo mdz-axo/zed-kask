@@ -274,7 +274,7 @@ fn seed_embedding(memory: &hkask_memory::MemoryStore, entity: &str) {
 }
 
 /// The D100-follow-up shape: a row whose embedding lives in a named model's
-/// space — `"test-private-model"` seeds the private leg's local space, the
+/// space — `"ollama/test-private-model"` seeds the private leg's local space, the
 /// space a private call context's query vector matches.
 fn seed_embedding_with_model(memory: &hkask_memory::MemoryStore, entity: &str, model: &str) {
     memory
@@ -344,7 +344,9 @@ fn ensure_embedding_model_env() {
         // same reasons (a later test cannot unset a sibling's write).
         if std::env::var("HKASK_PRIVATE_EMBEDDING_MODEL").is_err() {
             // SAFETY: test-only env write, one-shot, always the same value.
-            unsafe { std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "test-private-model") };
+            unsafe {
+                std::env::set_var("HKASK_PRIVATE_EMBEDDING_MODEL", "ollama/test-private-model")
+            };
         }
     });
 }
@@ -1384,7 +1386,7 @@ async fn report_from_a_private_call_lands_private_marked() {
     );
     assert_eq!(
         recording.embedded_models(),
-        vec!["test-private-model".to_string()],
+        vec!["ollama/test-private-model".to_string()],
         "a private call's report passage embeds through the private model only (CU-19 a): {:?}",
         recording.embedded_models(),
     );
@@ -1580,7 +1582,7 @@ async fn semantic_search_filters_private_rows_by_call_context() {
     memory
         .store(private_local)
         .expect("seed local-space private turn");
-    seed_embedding_with_model(&memory, private_entity, "test-private-model");
+    seed_embedding_with_model(&memory, private_entity, "ollama/test-private-model");
 
     let response = hkask_mcp_server::with_call_provenance(
         hkask_types::InferenceProvenance::PrivateInference,
@@ -1628,7 +1630,7 @@ async fn private_call_query_embeds_via_the_private_model_not_the_configured_embe
     let models = recording.embedded_models();
     assert_eq!(
         models,
-        vec!["test-private-model".to_string()],
+        vec!["ollama/test-private-model".to_string()],
         "the private call embeds through the private model only — got: {models:?}"
     );
 
@@ -1643,7 +1645,10 @@ async fn private_call_query_embeds_via_the_private_model_not_the_configured_embe
     let models = recording.embedded_models();
     assert_eq!(
         models,
-        vec!["test-private-model".to_string(), "test-model".to_string(),],
+        vec![
+            "ollama/test-private-model".to_string(),
+            "test-model".to_string(),
+        ],
         "the public call embeds via the configured model, unchanged — got: {models:?}"
     );
 }
@@ -1669,7 +1674,7 @@ async fn private_call_federated_query_embeds_via_the_private_model() {
     .expect("search ok");
     assert_eq!(
         recording.embedded_models(),
-        vec!["test-private-model".to_string()],
+        vec!["ollama/test-private-model".to_string()],
         "the private federated call embeds through the private model only — got: {:?}",
         recording.embedded_models()
     );
@@ -1715,7 +1720,7 @@ async fn private_marked_rows_embed_their_passages_via_the_private_model() {
     );
     assert_eq!(
         recording.embedded_models(),
-        vec!["test-private-model".to_string()],
+        vec!["ollama/test-private-model".to_string()],
         "a private-marked row's passage embeds through the private model only — got: {:?}",
         recording.embedded_models(),
     );
@@ -1736,7 +1741,10 @@ async fn private_marked_rows_embed_their_passages_via_the_private_model() {
     );
     assert_eq!(
         recording.embedded_models(),
-        vec!["test-private-model".to_string(), "test-model".to_string(),],
+        vec![
+            "ollama/test-private-model".to_string(),
+            "test-model".to_string(),
+        ],
         "the public insert embeds via the configured model, unchanged — got: {:?}",
         recording.embedded_models(),
     );
@@ -5217,12 +5225,12 @@ async fn backfill_never_exfiltrates_or_surfaces_private_passages_to_public_lane(
         )
         .expect("seed legacy private embedding");
 
-    // (2) Orphaned embedding recorded under HKASK_PRIVATE_EMBEDDING_MODEL ("test-private-model").
+    // (2) Orphaned embedding recorded under HKASK_PRIVATE_EMBEDDING_MODEL ("ollama/test-private-model").
     memory
         .store_embedding(
             "private:orphan-local-vector",
             &unit_vector(),
-            "test-private-model",
+            "ollama/test-private-model",
             Some("orphaned private vector text"),
         )
         .expect("seed orphan private-model embedding");
@@ -5345,8 +5353,8 @@ async fn private_call_insert_and_update_on_public_rows_join_provenance_to_privat
     assert_eq!(
         recording.embedded_models(),
         vec![
-            "test-private-model".to_string(),
-            "test-private-model".to_string(),
+            "ollama/test-private-model".to_string(),
+            "ollama/test-private-model".to_string(),
         ],
         "both private-call writes must embed strictly via the private local model: {:?}",
         recording.embedded_models()

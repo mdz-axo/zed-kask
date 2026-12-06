@@ -921,6 +921,7 @@ async fn centroid_tool_stores_style_centroid_and_unblocks_compose_validation() {
         inference: port,
         generation_model: "offline".into(),
         no_validate: false,
+        read_only: false,
     })
     .await
     .expect("compose");
@@ -1188,6 +1189,7 @@ fn composition_request(
         inference: port,
         generation_model: "offline".into(),
         no_validate: true,
+        read_only: false,
     }
 }
 

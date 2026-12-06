@@ -220,7 +220,12 @@ pub enum DatabaseError {
 enum DatabaseAccess {
     ReadWrite,
     ReadWriteExisting,
+    /// Sealed retrieval: `mode=ro&immutable=1`, no WAL, no writes.
     ReadOnly,
+    /// Live retrieval: `SQLITE_OPEN_READ_ONLY` without `immutable`, so a
+    /// WAL-mode database is read correctly, but with `query_only` and no
+    /// schema, lease, inventory, or migration writes (CORP-2).
+    ReadOnlyLive,
 }
 
 /// The journal sidecar that marks a possibly-live database (`-wal`,
@@ -285,6 +290,14 @@ impl Database {
                 "Passphrase cannot be empty".to_string(),
             ));
         }
+        // STO-6: a NUL byte would be interpolated into `PRAGMA key` and
+        // reflected in the SQL parse error, leaking the passphrase into
+        // logs. Refuse it before any SQL is built.
+        if passphrase.contains('\0') {
+            return Err(DatabaseError::KeyDerivation(
+                "Passphrase cannot contain NUL bytes".to_string(),
+            ));
+        }
         if passphrase.len() < 8 {
             return Err(DatabaseError::KeyDerivation(
                 "Passphrase must be at least 8 characters".to_string(),
@@ -312,7 +325,7 @@ impl Database {
                 }
                 path.to_string()
             }
-            DatabaseAccess::ReadOnly => {
+            DatabaseAccess::ReadOnly | DatabaseAccess::ReadOnlyLive => {
                 let canonical =
                     std::fs::canonicalize(path).map_err(|error| DatabaseError::ReadOnlyOpen {
                         path: path.to_string(),
@@ -336,7 +349,11 @@ impl Database {
 
         tracing::info!(
             target: "reg.storage",
-            operation = if access == DatabaseAccess::ReadOnly { "open_read_only" } else { "open" },
+            operation = match access {
+                            DatabaseAccess::ReadOnly => "open_read_only",
+                            DatabaseAccess::ReadOnlyLive => "open_read_only_live",
+                            _ => "open",
+                        },
             path = %resolved_path,
             "Database opened"
         );
@@ -381,6 +398,18 @@ impl Database {
             );
         }
         Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnly)
+    }
+
+    /// Open an existing database for live read-only retrieval (CORP-2).
+    ///
+    /// Unlike [`Self::open_read_only`], this does not use `immutable=1`, so
+    /// a WAL-mode database is read correctly while a writer is active. It
+    /// still creates no directories, maintenance lock, inventory entry,
+    /// schema, or migration, and `PRAGMA query_only` makes every write fail
+    /// at the storage boundary. Use this for read-only tools that may run
+    /// against a live corpus DB; use `open_read_only` for sealed sources.
+    pub fn open_read_only_live(path: &str, passphrase: &str) -> Result<Self, DatabaseError> {
+        Self::open_impl(path, passphrase, None, DatabaseAccess::ReadOnlyLive)
     }
 
     pub fn open_with_extensions(
@@ -490,7 +519,10 @@ impl Database {
         }
         let pool = if self.path == ":memory:" {
             self.in_memory_pool()?
-        } else if self.access == DatabaseAccess::ReadOnly {
+        } else if matches!(
+            self.access,
+            DatabaseAccess::ReadOnly | DatabaseAccess::ReadOnlyLive
+        ) {
             self.read_only_file_pool()?
         } else {
             self.file_pool()?
@@ -515,7 +547,10 @@ impl Database {
         if self.path == ":memory:" {
             return Ok(());
         }
-        if self.access == DatabaseAccess::ReadOnly {
+        if matches!(
+            self.access,
+            DatabaseAccess::ReadOnly | DatabaseAccess::ReadOnlyLive
+        ) {
             return Err(DatabaseError::ReadOnlyOperation("checkpoint".to_string()));
         }
         let pool = self.sqlite_pool()?;
@@ -575,14 +610,23 @@ impl Database {
     fn read_only_file_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
         let escaped = self.passphrase.replace('\'', "''");
         let key_pragma = format!("PRAGMA key = '{escaped}';");
-        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | rusqlite::OpenFlags::SQLITE_OPEN_URI;
-        let immutable_uri = immutable_sqlite_uri(&self.path);
+        let live = self.access == DatabaseAccess::ReadOnlyLive;
+        let flags = if live {
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+        } else {
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI
+        };
+        let open_path = if live {
+            self.path.clone()
+        } else {
+            immutable_sqlite_uri(&self.path)
+        };
 
         {
             let probe =
-                rusqlite::Connection::open_with_flags(&immutable_uri, flags).map_err(|error| {
+                rusqlite::Connection::open_with_flags(&open_path, flags).map_err(|error| {
                     DatabaseError::ReadOnlyOpen {
                         path: self.path.clone(),
                         reason: error.to_string(),
@@ -602,7 +646,7 @@ impl Database {
         }
 
         let key_for_connections = key_pragma;
-        let manager = SqliteConnectionManager::file(&immutable_uri)
+        let manager = SqliteConnectionManager::file(&open_path)
             .with_flags(flags)
             .with_init(move |connection| {
                 init_sqlite_vec_on(connection)?;
@@ -1286,5 +1330,76 @@ mod tests {
             .expect_err("a held shared lease must block the deadline");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    /// CORP-2: the live read-only opener sees WAL-resident writes and
+    /// refuses every write at the storage boundary.
+    #[test]
+    fn read_only_live_sees_wal_writes_and_refuses_writes() {
+        let db_path = temp_db_path("read-only-live");
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(format!("{db_path}-wal"));
+        let _ = std::fs::remove_file(format!("{db_path}-shm"));
+
+        let writer = Database::open(&db_path, "test_passphrase").expect("writer");
+        let pool = writer.sqlite_pool().expect("writer pool");
+        pool.get()
+            .expect("writer connection")
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS live_probe (v TEXT);\
+                 INSERT INTO live_probe VALUES ('wal-visible');",
+            )
+            .expect("seed through the WAL-mode writer");
+
+        let reader = Database::open_read_only_live(&db_path, "test_passphrase").expect("reader");
+        let reader_pool = reader.sqlite_pool().expect("reader pool");
+        let connection = reader_pool.get().expect("reader connection");
+        let value: String = connection
+            .query_row("SELECT v FROM live_probe", [], |row| row.get(0))
+            .expect("the live read sees the WAL-resident row");
+        assert_eq!(value, "wal-visible");
+        assert!(
+            connection
+                .execute_batch("INSERT INTO live_probe VALUES ('refused')")
+                .is_err(),
+            "query_only must refuse writes"
+        );
+
+        drop(connection);
+        drop(reader_pool);
+        drop(reader);
+        drop(pool);
+        drop(writer);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(format!("{db_path}-wal"));
+        let _ = std::fs::remove_file(format!("{db_path}-shm"));
+    }
+
+    #[test]
+    fn read_only_live_refuses_a_missing_file() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let missing = dir.path().join("missing.db");
+        assert!(
+            Database::open_read_only_live(&missing.to_string_lossy(), "test_passphrase").is_err(),
+            "a read-only live open must never create the database"
+        );
+        assert!(!missing.exists());
+    }
+
+    /// STO-6: a NUL-containing passphrase is refused before any SQL is
+    /// built, and the error never echoes the secret.
+    #[test]
+    fn nul_passphrase_is_refused_without_echo() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("nul.db");
+        let secret = "abcdefgh\0suffix";
+        let error = match Database::open(path.to_string_lossy().as_ref(), secret) {
+            Ok(_) => panic!("a NUL passphrase must be refused"),
+            Err(error) => error,
+        };
+        let text = error.to_string();
+        assert!(!text.contains("abcdefgh"), "{text}");
+        assert!(!text.contains("suffix"), "{text}");
+        assert!(!path.exists(), "the database must not be created");
     }
 }

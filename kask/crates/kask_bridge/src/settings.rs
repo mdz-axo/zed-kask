@@ -874,6 +874,33 @@ fn resolve_root_dir(
     std::env::var(env_var).unwrap_or_else(|_| platform_default().to_string_lossy().to_string())
 }
 
+/// zed-kask: D100 — a private-leg model setting must name a local provider.
+/// Empty is the operator's explicit opt-out and passes through. A non-empty
+/// value that is unprefixed, names a cloud provider, or names an ollama
+/// cloud-proxied model is refused to the explicit opt-out (empty) with a
+/// warning, so the child degrades (keyword-only / heuristic rerank /
+/// structural tags) instead of routing private content to a public
+/// provider (INF-1/INF-2).
+fn private_local_model_or_opt_out(value: &str, setting: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let admitted = trimmed.split_once('/').is_some_and(|(provider, model)| {
+        settings_content::is_private_thread_local_model(provider, model)
+    });
+    if admitted {
+        return value.to_string();
+    }
+    tracing::warn!(
+        target: "hkask.settings",
+        setting,
+        model = trimmed,
+        "private-leg model is not local; emitting the explicit opt-out"
+    );
+    String::new()
+}
+
 impl Settings for KaskSettings {
     fn from_settings(s: &settings_content::SettingsContent) -> Self {
         s.kask.clone().map(|c| c.into()).unwrap_or_default()
@@ -967,7 +994,10 @@ impl KaskSettings {
         // empty/unset to the surfaced degrade — never a cloud fallback.
         env.insert(
             hkask_inference::model_constants::PRIVATE_EMBEDDING_MODEL_ENV.to_string(),
-            self.private_inference.embedding_model.clone(),
+            private_local_model_or_opt_out(
+                &self.private_inference.embedding_model,
+                "kask.private_inference.embedding_model",
+            ),
         );
         // zed-kask: D100 §8.1 routed shape (operator ruling 2026-11-06) —
         // the private leg's LOCAL rerank model reaches the research child
@@ -975,7 +1005,10 @@ impl KaskSettings {
         // explicit opt-out), admitted by the research server's allowlist.
         env.insert(
             hkask_inference::model_constants::PRIVATE_RERANK_MODEL_ENV.to_string(),
-            self.private_inference.rerank_model.clone(),
+            private_local_model_or_opt_out(
+                &self.private_inference.rerank_model,
+                "kask.private_inference.rerank_model",
+            ),
         );
         // CU-19 (b): the private leg's LOCAL classifier model reaches the
         // curator child for the distillation pass's private-batch routing —
@@ -984,7 +1017,10 @@ impl KaskSettings {
         // surfaced, never the configured cloud classifier).
         env.insert(
             hkask_inference::model_constants::PRIVATE_CLASSIFIER_MODEL_ENV.to_string(),
-            self.private_inference.classifier_model.clone(),
+            private_local_model_or_opt_out(
+                &self.private_inference.classifier_model,
+                "kask.private_inference.classifier_model",
+            ),
         );
         crate::mcp_env::emit_scenarios_env(&data_dir, &mut env);
         crate::mcp_env::emit_media_env(&self.media, &mut env);

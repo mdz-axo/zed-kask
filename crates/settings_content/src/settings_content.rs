@@ -2280,6 +2280,11 @@ fn parse_size_token_billions(token: &str) -> Option<f64> {
 /// strictly below [`MIN_LOCAL_TOOL_MODEL_BILLIONS`]. For MoE model names
 /// carrying both total and active counts (e.g. `"16b-a2.4b"`), the largest
 /// size token in the name governs so total model capacity is respected.
+///
+/// D107-2: llama.cpp aliases commonly carry a file suffix
+/// (`qwen3-1.7b.gguf`). The suffix is stripped before tokenizing so the
+/// size token is the final `:`/`-`/`_`/`/` segment; without this, the
+/// `1.7b.gguf` token fails to parse and a sub-3B model keeps tool access.
 pub fn is_unsupported_small_local_tool_model(
     model_name: &str,
     parameter_size: Option<&str>,
@@ -2287,7 +2292,13 @@ pub fn is_unsupported_small_local_tool_model(
     if let Some(size_billions) = parameter_size.and_then(parse_size_token_billions) {
         return size_billions < MIN_LOCAL_TOOL_MODEL_BILLIONS;
     }
-    let max_tag_billions = model_name
+    let trimmed = model_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let stem = [".gguf", ".ggml", ".bin"]
+        .iter()
+        .find_map(|suffix| lower.strip_suffix(suffix).map(|s| &trimmed[..s.len()]))
+        .unwrap_or(trimmed);
+    let max_tag_billions = stem
         .split([':', '-', '_', '/'])
         .filter_map(parse_size_token_billions)
         .fold(None::<f64>, |acc, val| {
@@ -2334,10 +2345,17 @@ pub fn is_ollama_cloud_model_name(model_name: &str) -> bool {
 /// public network. **The Nostr client server joins the set (operator ruling
 /// 2026-11-11: "nostr is not enabled or is disabled on private threads -
 /// you shouldn't be sharing private threads on a public network"):** the
-/// whole server, so every tool it has or gains is refused there.
+/// whole server, so every tool it has or gains is refused there. **The
+/// research server joins the set (D9-1):** its deep-search rerank and
+/// embedding legs route through configured cloud providers, so a private
+/// thread refuses the whole server rather than leak query content. This
+/// list is the single home: the runtime fallback and the settings UI both
+/// resolve it, so an explicit write of the displayed default preserves the
+/// perimeter.
 pub const DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS: &[&str] = &[
     "media",
     "corpus",
+    "research",
     "nostr-relay",
     "nostr-client",
     "nostr-blossom",
@@ -2525,6 +2543,24 @@ mod private_inference_local_set_tests {
         ));
         assert!(!is_unsupported_small_local_tool_model(
             "deepseek-moe-16b-a2.4b",
+            None
+        ));
+
+        // D107-2: llama.cpp file suffixes must not hide the size token.
+        assert!(is_unsupported_small_local_tool_model(
+            "qwen3-1.7b.gguf",
+            None
+        ));
+        assert!(is_unsupported_small_local_tool_model(
+            "Qwen3-1.7B.GGUF",
+            None
+        ));
+        assert!(is_unsupported_small_local_tool_model(
+            "qwen3-1.7b-q4_k_m.gguf",
+            None
+        ));
+        assert!(!is_unsupported_small_local_tool_model(
+            "qwen3-4b.gguf",
             None
         ));
     }
@@ -2726,6 +2762,15 @@ mod nostr_settings_tests {
         assert!(
             DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS.contains(&"wallet"),
             "D100/D110: wallet must be disabled on private threads by default"
+        );
+    }
+
+    #[test]
+    fn default_private_thread_disabled_servers_includes_research() {
+        assert!(
+            DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS.contains(&"research"),
+            "D9-1: research must be in the single-home default so an explicit \
+             settings write of the displayed default preserves the perimeter"
         );
     }
 }

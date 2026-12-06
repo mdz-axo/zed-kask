@@ -126,6 +126,10 @@ pub(crate) struct ComposeRequest {
     pub generation_model: String,
     /// Skip centroid distance validation.
     pub no_validate: bool,
+    /// Open the corpus database read-only (CORP-2). Compose and rewrite only
+    /// read exemplars/centroids; centroid computation writes and leaves this
+    /// false.
+    pub read_only: bool,
 }
 
 /// Result of a style composition operation.
@@ -195,9 +199,14 @@ fn open_style_memory_store(
     db_path: &std::path::Path,
     db_passphrase: &str,
     dim: usize,
+    read_only: bool,
 ) -> Result<MemoryStore, McpToolError> {
-    MemoryStore::open_existing(&db_path.to_string_lossy(), db_passphrase, dim)
-        .map_err(|error| McpToolError::invalid_argument(error.to_string()))
+    let opened = if read_only {
+        MemoryStore::open_read_only_live(&db_path.to_string_lossy(), db_passphrase, dim)
+    } else {
+        MemoryStore::open_existing(&db_path.to_string_lossy(), db_passphrase, dim)
+    };
+    opened.map_err(|error| McpToolError::invalid_argument(error.to_string()))
 }
 
 // ── Service ──────────────────────────────────────────────────────────────
@@ -234,6 +243,7 @@ impl ComposeService {
             &request.db_path,
             &request.db_passphrase,
             request.cognition.embedding.dim,
+            request.read_only,
         )?;
 
         // 2. Embed the prompt through the injected port, reused for generation
@@ -520,7 +530,8 @@ impl ComposeService {
     pub(crate) fn style_centroid(
         request: CentroidComputeRequest,
     ) -> Result<CentroidComputeResult, McpToolError> {
-        let store = open_style_memory_store(&request.db_path, &request.db_passphrase, request.dim)?;
+        let store =
+            open_style_memory_store(&request.db_path, &request.db_passphrase, request.dim, false)?;
 
         let prefix = format!("style:{}:", request.author);
         let centroid_entity_ref = style_centroid_ref(&request.author, request.dimension.as_deref());

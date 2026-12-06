@@ -196,7 +196,7 @@ impl crate::CorpusServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "corpus_compose", async {
             let db_passphrase = crate::helpers::resolve_corpus_passphrase()?;
-            let db_path = crate::helpers::existing_db(&params.db_path)?;
+            let db_path = crate::helpers::existing_db_read_only(&params.db_path)?;
             let config = resolve_cognition_config(params.config_path.as_deref(), &params.author)?;
             // After the config gate: with every model unset, the embedding
             // refusal is the contract (containment's unset-models pin);
@@ -212,6 +212,7 @@ impl crate::CorpusServer {
                 inference: self.inference_router.clone(),
                 generation_model: gen_model,
                 no_validate: params.no_validate,
+                read_only: true,
             };
 
             let result = crate::compose::ComposeService::compose(request)
@@ -296,7 +297,7 @@ impl crate::CorpusServer {
     ) -> Result<String, McpToolError> {
         execute_tool(self, "corpus_rewrite", async {
             let db_passphrase = crate::helpers::resolve_corpus_passphrase()?;
-            let db_path = crate::helpers::existing_db(&params.db_path)?;
+            let db_path = crate::helpers::existing_db_read_only(&params.db_path)?;
             let dimension = normalize_dimension(&params.dimension)?;
             let prompt = rewrite_prompt(params.config_path.is_some(), &dimension, &params.content);
 
@@ -315,6 +316,7 @@ impl crate::CorpusServer {
                 inference: self.inference_router.clone(),
                 generation_model: gen_model,
                 no_validate: false,
+                read_only: true,
             };
 
             let result = crate::compose::ComposeService::compose(request)

@@ -152,8 +152,12 @@ pub async fn build_mcp_server_env_with_sweep(
     let cred_urls = filter_credentials_for_server(server_id, &crate::credential_urls_for_mcp());
     for (env_var, url) in cred_urls {
         if let Ok(value) = std::env::var(&env_var)
-            && !value.is_empty()
+            && !value.trim().is_empty()
         {
+            // D5-1: match the keychain path's whitespace semantics — a
+            // whitespace-only override is unset (fall through to the
+            // keychain), and a non-empty override gets the same trim policy.
+            let value = trim_credential_for_injection(server_id, &env_var, value);
             env.insert(env_var, value);
             continue;
         }

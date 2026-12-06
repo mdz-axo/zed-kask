@@ -352,6 +352,20 @@ impl MemoryStore {
         Self::from_database(database, db_path, dim)
     }
 
+    /// Open an existing database for live read-only retrieval (CORP-2).
+    ///
+    /// Reads a WAL-mode database correctly while a writer is active, but
+    /// performs no schema, lease, inventory, or data writes. Use for
+    /// read-only tools that may run against a live corpus DB.
+    pub fn open_read_only_live(
+        db_path: &str,
+        passphrase: &str,
+        dim: usize,
+    ) -> Result<Self, hkask_storage::DatabaseError> {
+        let database = hkask_storage::Database::open_read_only_live(db_path, passphrase)?;
+        Self::from_database(database, db_path, dim)
+    }
+
     fn from_database(
         database: hkask_storage::Database,
         db_path: &str,
