@@ -21,6 +21,7 @@ same record shape.
 |---|---|
 | `RubricPack` | No direct runtime type. The pack remains the versioned authoring/governance container; a caller supplies its criteria and execution plan to `RubricAssessment`. |
 | `Criterion` | `hkask_rubric::Criterion` keeps `id`, `class`, `statement`, `authority`, `weight`, `tier`, `scale`, and `evidence_rule` (`kask/crates/hkask-rubric/src/types.rs:68-82`). Anchors, examples, source refs, expert quotes, and elicitation metadata remain authoring-side obligations. |
+| `AnalyticDescriptor` | No runtime type. Authoring-only view linking two binary quality criteria; it supplies no runtime score, verdict, or acceptance semantics. |
 | `Finding` | `hkask_rubric::Finding` uses `evidence_refs`, `note`, `produced_by`, `confirmed_by`, and optional `rating` (`kask/crates/hkask-rubric/src/types.rs:146-160`). `evidence_count`, `subject_digest`, and `pack_version` are envelope/gate bindings, not runtime fields. |
 | `DecisionRule` | `compute_decision` derives a `DecisionReceipt` from criteria, findings, and the optional threshold; `human_closure_required` is always true (`kask/crates/hkask-rubric/src/validate.rs:392-432`). |
 | `Assessment` | `hkask_rubric::RubricAssessment` is `{criteria, execution, findings, decision, rationale, limitations}` (`kask/crates/hkask-rubric/src/types.rs:223-235`). Protocol envelopes add their own ids, subject digests, versions, and outcomes. |
@@ -75,7 +76,7 @@ boundaries and bibliography.
 | `rationale_guidance` | object | `{pass, fail}` nonblank strings supplied by the expert: what a useful explanation and next step look like for this criterion. It must point back to the pre-agreed criterion and evidence rule; it must not introduce a new standard. Template/JSON-Schema obligation. |
 | `source_refs` | array | Non-empty profile leaf ids; checked by `RUBRIC-COMPOSE-1`. |
 | `confirmed_by` | string | Nonblank and equal to `profile.recomposition.confirmed_by`; a consistency check, not proof of identity. |
-| `elicitation_method` | string | `contrastive_case`, `critical_incident`, `repertory_grid`, `delphi`, `cognitive_task_analysis`, `hard_condition`, or `other`. |
+| `elicitation_method` | string | `contrastive_case`, `critical_incident`, `repertory_grid`, `delphi`, `cognitive_task_analysis`, `hard_condition`, `analytic_descriptor`, or `other`. |
 | `case_id` | string | The eliciting case or artifact; nonblank when the criterion came from a concrete case. |
 | `expert_quote` | string | The expert's own words supporting the criterion; nonblank for elicited criteria. |
 | `contrast_type` | string | `good`, `bad`, `borderline`, or `not_applicable`. |
@@ -102,6 +103,61 @@ extension or a disclosed limitation with human-only assessment.
 **Lexical-id boundary.** `lisp_eval` has no regular-expression operator. The
 gates check nonblank and uniqueness; the snake_case lexical pattern is a
 template/JSON-Schema obligation and must not be described as Lisp-enforced.
+
+### `AnalyticDescriptor` (authoring-only)
+
+An analytic descriptor pairs two independently checkable binary quality
+criteria in one explicit context. It is a presentation/elicitation record,
+not a runtime `hkask_rubric` type and not an alternative decision rule. There
+are 1–7 descriptors per batch.
+
+| Field | Type | Rule |
+|---|---|---|
+| `id` | string | Nonblank and unique across all analytic descriptors in the pack. |
+| `context` | string | Nonblank scope with an expert-confirmed explicit quantifier. |
+| `criterion_a_plus` | string | Nonblank `A+` proposition in the expert's words; must differ from `B`. |
+| `criterion_b` | string | Nonblank independent `B` proposition in the expert's words. |
+| `a_plus_criterion_id` | string | Existing `quality` criterion with `scale: binary`; distinct from `b_criterion_id`. |
+| `b_criterion_id` | string | Existing `quality` criterion with `scale: binary`. |
+| `independence_note` | string | Nonblank evidence that each check can pass while the other fails. |
+| `independence_confirmed_by` | string | Must equal `profile.recomposition.confirmed_by`. |
+| `priority_note` | string | Nonblank reason an `A+`-only result is preferable to a `B`-only result. |
+| `priority_confirmed_by` | string | Must equal `profile.recomposition.confirmed_by`. |
+| `wording_review_note` | string, optional | Expert disposition of a lexical-screen candidate. |
+| `wording_reviewed_by` | string, optional | Expert who accepted a candidate wording; not a machine override. |
+
+The four qualitative labels — Excellent, Achieved, In progress, Not achieved —
+are derived only for display from the two linked criteria. They carry no
+number, total, cut score, or acceptance authority. Every linked criterion
+keeps its own provenance, authority, evidence rule, tier, finding, and
+rationale guidance; hard conditions and disqualifiers stay outside the pair.
+A criterion may be reused across descriptors only in the same A+/B role:
+`RUBRIC-ANALYTIC-1` rejects `a_plus_role_conflict` and `b_role_conflict`.
+This keeps the four-level display from asserting contradictory priority.
+`RUBRIC-ANALYTIC-1` enforces the structural subset and emits a deterministic
+`descriptor_signature` over the render-affecting descriptor fields.
+`RUBRIC-ANALYTIC-EMIT-1` requires the same descriptor array as the draft
+render, recomputes the signature, and blocks a stale or mismatched receipt
+(`analytic_receipt_descriptor_mismatch`). The signature is a structural
+equality key, not a cryptographic digest or a security boundary.
+`wording-screen.j2` normalizes case and punctuation for candidate lexical
+findings; the expert, not the finite term list, decides whether a candidate is
+genuinely vague. It also flags A+/B strings that are identical after
+normalization as a candidate structural duplicate. `RUBRIC-ANALYTIC-1` still
+uses exact `string=` for the byte-identical structural error: punctuation or
+wording can change meaning, so normalized identity is expert-reviewed rather
+than silently collapsed.
+
+**Analytic enforcement boundary.** `RUBRIC-ANALYTIC-1` enforces descriptor
+structure and the linked criteria's `id`, `class`, and `scale`. The base gates
+add `statement`, `authority`, `weight`, `tier`, `anchors`, and `evidence_rule`
+(`RUBRIC-DRAFT-1`) plus `source_refs` and `confirmed_by` (`RUBRIC-COMPOSE-1`).
+The following remain process/template obligations, not Lisp-enforced: the
+`analytic_descriptor` value of `elicitation_method`, `case_id`, `expert_quote`,
+`contrast_type`, `scale_rationale`, `anchor_clarity`, and
+`rationale_guidance`. A caller that omits those fields can still reach an
+analytic emit; the final read-back and independent validation are the
+safeguard. Do not describe them as gate-enforced.
 
 ### `DecisionRule`
 

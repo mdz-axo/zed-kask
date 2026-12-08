@@ -1,0 +1,50 @@
+{# goal: Normalize case and punctuation in analytic descriptors and surface candidate vague/ambiguous terms and normalized A+/B identity collisions for expert review. Deterministic; no model call and no verdict. #}
+[inference]
+contract:
+  input:
+    descriptors: array
+  output:
+    wording_screen_markdown: string
+---
+{% set vague_quantifiers = ["some", "several", "in general", "mostly", "many", "various", "few", "generally", "usually"] -%}
+{% set ambiguous_words = ["appropriate", "good", "well", "adequate", "reasonable", "proper", "properly", "sufficient", "nice"] -%}
+{% set punctuation = [".", ",", ";", ":", "!", "?", "(", ")", "\"", "'", "/", "-", "“", "”", "‘", "’"] -%}
+{% set ns = namespace(any=false) -%}
+# Analytic descriptor wording screen
+
+This is a candidate lexical screen, not a clarity proof. The expert resolves
+each candidate by rewriting the descriptor or recording a wording review.
+
+{% for d in descriptors -%}
+{% set fields = namespace(context=d.context | lower, a_plus=d.criterion_a_plus | lower, b=d.criterion_b | lower) -%}
+{% for p in punctuation -%}
+{% set fields.context = fields.context | replace(p, " ") -%}
+{% set fields.a_plus = fields.a_plus | replace(p, " ") -%}
+{% set fields.b = fields.b | replace(p, " ") -%}
+{% endfor -%}
+{% if fields.a_plus == fields.b -%}
+{% set ns.any = true -%}
+- `{{ d.id }}` / `structure` / A+ and B are identical after case/punctuation normalization — rewrite or record the expert's wording review.
+{% endif -%}
+{% for term in vague_quantifiers -%}
+{% if (" " ~ term ~ " ") in (" " ~ fields.context ~ " ") -%}
+{% set ns.any = true -%}
+- `{{ d.id }}` / `context` / vague quantifier / `{{ term }}` — rewrite or record the expert's wording review.
+{% endif -%}
+{% endfor -%}
+{% for term in ambiguous_words -%}
+{% if (" " ~ term ~ " ") in (" " ~ fields.a_plus ~ " ") -%}
+{% set ns.any = true -%}
+- `{{ d.id }}` / `criterion_a_plus` / ambiguous wording / `{{ term }}` — rewrite or record the expert's wording review.
+{% endif -%}
+{% if (" " ~ term ~ " ") in (" " ~ fields.b ~ " ") -%}
+{% set ns.any = true -%}
+- `{{ d.id }}` / `criterion_b` / ambiguous wording / `{{ term }}` — rewrite or record the expert's wording review.
+{% endif -%}
+{% endfor -%}
+{% endfor -%}
+{% if not ns.any -%}
+No candidate vague or ambiguous terms were found by this finite lexical screen.
+{% endif -%}
+
+Output: `wording_screen_markdown`.

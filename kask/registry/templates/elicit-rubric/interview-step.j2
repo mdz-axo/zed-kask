@@ -7,12 +7,42 @@ contract:
     criteria: array
     decision_rule: object
     unknowns: array
+    descriptors: array|null
   output:
     step_prompt: string
 ---
 # Elicitation step: {{ step }}
 
-{% if step == "standard_setting" %}
+{% if step == "analytic_descriptors" %}
+## Questions
+
+- Which confirmed case and profile leaf supplies each A+ and B check?
+- Can A+ pass while B fails, and B pass while A+ fails?
+- If A+ passes and B fails, is that genuinely preferable to the reverse?
+- Which two binary quality criteria carry the checks and their authority?
+
+## Required output
+
+- Descriptors in this batch: {{ descriptors | default([]) | length }} (1–7).
+- Per descriptor: `id`, `context`, `criterion_a_plus`, `criterion_b`,
+  `a_plus_criterion_id`, `b_criterion_id`, `independence_note`,
+  `independence_confirmed_by`, `priority_note`, `priority_confirmed_by`, and
+  optional wording-review fields.
+- Linked criteria remain ordinary binary quality criteria with complete
+  provenance, authority, evidence, and rationale guidance.
+- Qualitative display only: both met = Excellent; A+ only = Achieved;
+  B only = In progress; neither = Not achieved. No number, total, or pass.
+
+## Stop conditions
+
+- More than seven descriptors: split into a later pass or leave the excess
+  as explicit unknowns.
+- Independence or priority is unresolved: mark contested/human-only; do not
+  link the pair as validated.
+- A hard condition appears: move it to the hard-condition step with its own
+  non-compensatory authority.
+- No automatic score, approval, board, or AI judge follows from this view.
+{% elif step == "standard_setting" %}
 ## Questions
 
 - What must pass before scoring, and which failures are non-compensatory?

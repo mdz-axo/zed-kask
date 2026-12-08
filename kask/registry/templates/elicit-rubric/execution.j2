@@ -6,6 +6,7 @@ contract:
     subject_uri: string
     subject_digest: string
     worksheet: object
+    analytic_descriptors: array|null
   output:
     worksheet_markdown: string
 ---
@@ -29,6 +30,20 @@ contract:
 - **Evidence rule:** {{ row.criterion.evidence_rule }}
 - **Assignment:** {{ row.assignment.mode | default("unassigned") }} ({{ row.assignment.assignee | default("unassigned") }})
 - **Prompt:** {{ row.prompt }}
+{% for descriptor in analytic_descriptors | default([]) %}
+{% if descriptor.a_plus_criterion_id == row.criterion.id or descriptor.b_criterion_id == row.criterion.id %}
+- **Analytic descriptor:** {{ descriptor.id }}
+- **Descriptor context:** {{ descriptor.context }}
+{% if descriptor.a_plus_criterion_id == row.criterion.id %}
+- **Descriptor role:** A+ (more consequential, still independently assessed)
+{% else %}
+- **Descriptor role:** B (independent, not a substitute for A+)
+{% endif %}
+- **Independence check:** {{ descriptor.independence_note }} (confirmed by {{ descriptor.independence_confirmed_by }})
+- **Priority check:** {{ descriptor.priority_note }} (confirmed by {{ descriptor.priority_confirmed_by }})
+- **Qualitative labels only:** both met = Excellent; A+ only = Achieved; B only = In progress; neither = Not achieved. No score, total, or aggregate is computed.
+{% endif %}
+{% endfor %}
 {% if row.finding %}
 - **Finding:** {{ row.finding.verdict }}
 - **Assessor:** {{ row.finding.assessor }}

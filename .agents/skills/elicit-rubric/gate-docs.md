@@ -24,6 +24,19 @@ input error, not a default.
 | `RUBRIC-DECISION-1` | `det_passed`, `det_total`, `det_unknown`, `disqualifiers_triggered`, `disqualifiers_unknown`, `mandatory_qualities_not_passed`, `mandatory_qualities_unknown`, `ai_judge_pass_count`, `ai_judge_total`, `quality_score`, `unknown_count` numbers; `threshold` number in `[0,1]` or null; `findings_valid` boolean |
 | `RUBRIC-RATIONALE-1` | `criteria` array; `findings` array; `decision_receipt` object; `rationale` object; `subject_digest` string; `pack_version` string |
 | `RUBRIC-ACTIVATE-1` | `draft_valid` boolean; `domain_valid` boolean; `pack_version` string; `profile_domain` string; `calibration` object (including `judge_kind` and, for AI judges, `judge_protocol`); `validation` object (including `validity_claims`, `rationale_revision_test`, and `human_decision`); `open_unknowns` integer ≥ 0 |
+| `RUBRIC-ANALYTIC-1` | `descriptors` array; `criteria` array; `profile` object |
+| `RUBRIC-ANALYTIC-EMIT-1` | `domain_receipt`, `draft_receipt`, `compose_receipt`, `analytic_receipt` objects; `descriptors` array (the exact array passed to the draft render) |
+
+`RUBRIC-ANALYTIC-1` is the optional analytic-descriptor structural gate. It
+requires 1–7 descriptors, globally unique descriptor ids, distinct links to
+existing binary quality criteria, and expert independence/priority
+confirmations. It produces no score, verdict, or acceptance signal. Analytic
+runs use `RUBRIC-ANALYTIC-EMIT-1`; non-analytic runs keep `RUBRIC-EMIT-1`.
+`RUBRIC-ANALYTIC-1` also emits a deterministic `descriptor_signature` over
+the render-affecting descriptor fields. `RUBRIC-ANALYTIC-EMIT-1` recomputes
+that signature from `descriptors` and blocks a stale or mismatched receipt
+(`analytic_receipt_descriptor_mismatch`). The signature is a structural
+equality key, not a cryptographic digest.
 
 `RUBRIC-ACTIVATE-1` has no `human_approval` input. Its human-authority check
 is the `validation.human_decision` object: `decision` must be `approved`,
@@ -53,7 +66,10 @@ must treat a missing or invalid rationale as no verdict.
 
 The complete deterministic gate forms and their `lisp-receipts` live in
 `gates.md` in this skill directory. Read that file before calling a gate.
-The checker scans both files; keep each form and its receipts together.
+The production checker scans `SKILL.md` files and templates; run
+`bash kask/scripts/check-elicit-rubric-gates.sh` to execute this companion's
+forms and receipts through the same walker. Keep each form and its receipts
+together.
 
 | Gate | Purpose |
 |---|---|
@@ -65,4 +81,6 @@ The checker scans both files; keep each form and its receipts together.
 | `RUBRIC-DECISION-1` | Non-compensatory decision precedence and human closure |
 | `RUBRIC-RATIONALE-1` | Evidence-linked pass/fail rationale, criterion coverage, revision and future-work guidance, decision/version binding |
 | `RUBRIC-ACTIVATE-1` | Calibration, protocol-bound AI meta-evaluation, validity claims, rationale revision test, independent validation, human decision |
+| `RUBRIC-ANALYTIC-1` | Optional analytic descriptor shape, binary-quality links, expert checks, role consistency, batch bound |
+| `RUBRIC-ANALYTIC-EMIT-1` | Analytic-run render eligibility from the three base receipts plus a non-empty valid analytic receipt |
 

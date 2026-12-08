@@ -1,6 +1,6 @@
 # elicit-rubric deterministic gates
 
-Companion to `SKILL.md`. These forms and receipts are part of the skill contract; the Lisp checker scans this file. The `RUBRIC-ELICIT-1` convergence form lives beside the bounded loop in `SKILL.md`; its receipts are here. Edit each form and its receipts together.
+Companion to `SKILL.md`. These forms and receipts are part of the skill contract. The `RUBRIC-ELICIT-1` convergence form lives beside the bounded loop in `SKILL.md`; its receipts are here. Edit each form and its receipts together. Run `bash kask/scripts/check-elicit-rubric-gates.sh` to execute every gate form and receipt: the wrapper splits this companion into a temporary per-gate corpus and invokes the production receipt walker, so the companion's checks are reproducible without copying them into `SKILL.md`.
 
 ### Gate `RUBRIC-ELICIT-1`
 
@@ -798,4 +798,187 @@ true or useful; the revision test and independent review assess usefulness.
 {"gate":"RUBRIC-RATIONALE-1","case":"subject-mismatch","env":{"criteria":[{"id":"q1","class":"quality","authority":"named_human"}],"findings":[{"criterion_id":"q1","verdict":"pass","assessor":"alice"}],"decision_receipt":{"status":"ready_for_human_review","blocks_selection":false,"human_closure_required":true},"rationale":{"assessment_id":"a1","subject_digest":"s2","pack_version":"1.0.0","decision_status":"ready_for_human_review","blocks_selection":false,"rationale_author":"assembler","dispute_path":"review","criterion_rationales":[{"criterion_id":"q1","verdict":"pass","authority":"named_human","assessor":"alice","evidence_refs":["e2"],"explanation":"criterion met","revision_guidance":"","reinforcement_guidance":"repeat the evidence"}],"blocking_reasons":[],"revision_guidance":[],"future_work_guidance":["repeat the evidence"],"confidence_basis":"all required conditions established","residual_unknowns":[],"declared_assumptions":[],"advisory_flags":[]},"subject_digest":"s1","pack_version":"1.0.0"},"expected":{"status":"invalid","errors":["subject_mismatch"],"criteria_count":1,"rationale_count":1}}
 {"gate":"RUBRIC-RATIONALE-1","case":"decision-status-mismatch","env":{"criteria":[{"id":"q1","class":"quality","authority":"named_human"}],"findings":[{"criterion_id":"q1","verdict":"pass","assessor":"alice"}],"decision_receipt":{"status":"ready_for_human_review","blocks_selection":false,"human_closure_required":true},"rationale":{"assessment_id":"a1","subject_digest":"s1","pack_version":"1.0.0","decision_status":"below_rubric_threshold","blocks_selection":false,"rationale_author":"assembler","dispute_path":"review","criterion_rationales":[{"criterion_id":"q1","verdict":"pass","authority":"named_human","assessor":"alice","evidence_refs":["e2"],"explanation":"criterion met","revision_guidance":"","reinforcement_guidance":"repeat the evidence"}],"blocking_reasons":[],"revision_guidance":[],"future_work_guidance":["repeat the evidence"],"confidence_basis":"all required conditions established","residual_unknowns":[],"declared_assumptions":[],"advisory_flags":[]},"subject_digest":"s1","pack_version":"1.0.0"},"expected":{"status":"invalid","errors":["decision_status_mismatch"],"criteria_count":1,"rationale_count":1}}
 {"gate":"RUBRIC-RATIONALE-1","case":"invalid-decision-not-eligible","env":{"criteria":[{"id":"q1","class":"quality","authority":"named_human"}],"findings":[{"criterion_id":"q1","verdict":"pass","assessor":"alice"}],"decision_receipt":{"status":"invalid_findings","blocks_selection":true,"human_closure_required":true},"rationale":{"assessment_id":"a1","subject_digest":"s1","pack_version":"1.0.0","decision_status":"invalid_findings","blocks_selection":true,"rationale_author":"assembler","dispute_path":"review","criterion_rationales":[{"criterion_id":"q1","verdict":"pass","authority":"named_human","assessor":"alice","evidence_refs":["e2"],"explanation":"criterion met","revision_guidance":"","reinforcement_guidance":"repeat the evidence"}],"blocking_reasons":["invalid findings"],"revision_guidance":["repair findings"],"future_work_guidance":[],"confidence_basis":"","residual_unknowns":[],"declared_assumptions":[],"advisory_flags":[]},"subject_digest":"s1","pack_version":"1.0.0"},"expected":{"status":"invalid","errors":["decision_not_rationale_eligible"],"criteria_count":1,"rationale_count":1}}
+```
+
+### Gate `RUBRIC-ANALYTIC-1`
+
+Structural gate for the optional analytic-descriptor method. The method is
+authoring-only: it links two binary quality criteria and never computes a
+score or an acceptance verdict. The gate enforces nonblank descriptor fields,
+globally unique descriptor ids, distinct links to existing binary quality
+criteria, expert independence/priority confirmation, and the local seven-
+descriptor batch bound.
+
+- form:
+
+```lisp
+(begin
+  (define nonblank (lambda (v) (and (stringp v) (> (length v) 0))))
+  (define field (lambda (o k) (if (and (listp o) (not (is_null o))) (assoc k o) nil)))
+  (define text (lambda (o k) (let ((v (field o k))) (if (nonblank v) v ""))))
+  (define err (lambda (bad code) (if bad (list code) (list))))
+  (define flatten (lambda (xss) (if (is_null xss) (list) (append (car xss) (flatten (cdr xss))))))
+  (define count-id (lambda (id xs) (if (is_null xs) 0 (+ (if (string= id (text (car xs) "id")) 1 0) (count-id id (cdr xs))))))
+  (define find-criterion (lambda (id cs)
+    (if (is_null cs) nil
+      (if (string= id (text (car cs) "id")) (car cs) (find-criterion id (cdr cs))))))
+  (define binary-quality (lambda (c)
+    (and (not (is_null c)) (string= (text c "class") "quality") (string= (text c "scale") "binary"))))
+  (define role-of (lambda (cid ds)
+    (if (is_null ds) ""
+      (if (string= cid (text (car ds) "a_plus_criterion_id")) "A"
+        (if (string= cid (text (car ds) "b_criterion_id")) "B"
+          (role-of cid (cdr ds)))))))
+  (define descriptor-signature
+    (lambda (ds)
+      (if (is_null ds) ""
+        (concat "id=" (text (car ds) "id")
+                "|context=" (text (car ds) "context")
+                "|a_plus=" (text (car ds) "criterion_a_plus")
+                "|b=" (text (car ds) "criterion_b")
+                "|a_id=" (text (car ds) "a_plus_criterion_id")
+                "|b_id=" (text (car ds) "b_criterion_id")
+                "|independence_note=" (text (car ds) "independence_note")
+                "|independence_by=" (text (car ds) "independence_confirmed_by")
+                "|priority_note=" (text (car ds) "priority_note")
+                "|priority_by=" (text (car ds) "priority_confirmed_by")
+                "|wording_note=" (text (car ds) "wording_review_note")
+                "|wording_by=" (text (car ds) "wording_reviewed_by")
+                "||" (descriptor-signature (cdr ds))))))
+  (define descriptor-errs
+    (lambda (ds all-ds cs expert)
+      (if (is_null ds) (list)
+        (let ((d (car ds)))
+          (let ((id (text d "id"))
+                (a (text d "criterion_a_plus"))
+                (b (text d "criterion_b"))
+                (aid (text d "a_plus_criterion_id"))
+                (bid (text d "b_criterion_id"))
+                (ind (text d "independence_confirmed_by"))
+                (pri (text d "priority_confirmed_by")))
+            (let ((ca (find-criterion aid cs))
+                  (cb (find-criterion bid cs)))
+              (append
+                (flatten (list
+                  (err (not (nonblank id)) "blank_descriptor_id")
+                  (err (and (nonblank id) (> (count-id id all-ds) 1)) (concat "duplicate_descriptor_id:" id))
+                  (err (not (nonblank (text d "context"))) (concat id ":context_required"))
+                  (err (not (nonblank a)) (concat id ":criterion_a_plus_required"))
+                  (err (not (nonblank b)) (concat id ":criterion_b_required"))
+                  (err (and (nonblank a) (nonblank b) (string= a b)) (concat id ":identical_a_plus_and_b"))
+                  (err (not (nonblank aid)) (concat id ":a_plus_criterion_id_required"))
+                  (err (not (nonblank bid)) (concat id ":b_criterion_id_required"))
+                  (err (and (nonblank aid) (nonblank bid) (string= aid bid)) (concat id ":linked_criteria_must_differ"))
+                  (err (and (nonblank aid) (is_null ca)) (concat id ":unknown_a_plus_criterion:" aid))
+                  (err (and (nonblank bid) (is_null cb)) (concat id ":unknown_b_criterion:" bid))
+                  (err (and (nonblank aid) (not (is_null ca)) (not (binary-quality ca))) (concat id ":a_plus_not_binary_quality:" aid))
+                  (err (and (nonblank bid) (not (is_null cb)) (not (binary-quality cb))) (concat id ":b_not_binary_quality:" bid))
+                  (err (and (nonblank aid) (string= (role-of aid all-ds) "B")) (concat id ":a_plus_role_conflict:" aid))
+                  (err (and (nonblank bid) (string= (role-of bid all-ds) "A")) (concat id ":b_role_conflict:" bid))
+                  (err (not (nonblank (text d "independence_note"))) (concat id ":independence_note_required"))
+                  (err (not (nonblank (text d "priority_note"))) (concat id ":priority_note_required"))
+                  (err (not (nonblank ind)) (concat id ":independence_confirmed_by_required"))
+                  (err (not (nonblank pri)) (concat id ":priority_confirmed_by_required"))
+                  (err (and (nonblank ind) (not (string= ind expert))) (concat id ":independence_confirmation_mismatch"))
+                  (err (and (nonblank pri) (not (string= pri expert))) (concat id ":priority_confirmation_mismatch"))))
+                (descriptor-errs (cdr ds) all-ds cs expert)))))))))
+  (let ((ds (if (listp descriptors) descriptors (list)))
+        (cs (if (listp criteria) criteria (list)))
+        (expert (text (field profile "recomposition") "confirmed_by")))
+    (let ((errs (flatten (list
+                  (err (not (listp descriptors)) "descriptors_must_be_array")
+                  (err (not (listp criteria)) "criteria_must_be_array")
+                  (err (not (nonblank expert)) "expert_confirmation_required")
+                  (err (is_null ds) "descriptors_required")
+                  (err (> (length ds) 7) "batch_limit_exceeded")
+                  (if (and (listp descriptors) (listp criteria)) (descriptor-errs ds ds cs expert) (list))))))
+      (list (list "status" (if (is_null errs) "valid" "invalid"))
+            (list "errors" errs)
+            (list "descriptor_count" (length ds))
+            (list "batch_limit" 7)
+            (list "descriptor_signature" (descriptor-signature ds)))))
+```
+
+- env: `{ "descriptors": <AnalyticDescriptor array>, "criteria": <Criterion array>, "profile": <DomainProfile object> }`
+- `descriptor_signature` is a deterministic structural equality key over the
+  descriptor fields that affect the analytic render. It is not a security
+  boundary or a cryptographic digest; it binds an emit receipt to the exact
+  descriptor array passed to `RUBRIC-ANALYTIC-EMIT-1`.
+- receipts:
+
+```lisp-receipts
+{"gate":"RUBRIC-ANALYTIC-1","case":"valid-linked-descriptor","env":{"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"valid","errors":[],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints of the API specification|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=An endpoint can document status without a recovery hint, and vice versa|independence_by=alice|priority_note=Missing status is more consequential than a missing recovery hint|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"mandatory-failure-fixture","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"Status and recovery hints are independently checkable","independence_confirmed_by":"fixture_expert","priority_note":"Status is more consequential","priority_confirmed_by":"fixture_expert"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"fixture_expert"}}},"expected":{"status":"valid","errors":[],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=Status and recovery hints are independently checkable|independence_by=fixture_expert|priority_note=Status is more consequential|priority_by=fixture_expert|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"duplicate-descriptor-id","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"A","criterion_b":"B","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"independent","independence_confirmed_by":"alice","priority_note":"priority","priority_confirmed_by":"alice"},{"id":"ad1","context":"In every schema","criterion_a_plus":"C","criterion_b":"D","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"independent","independence_confirmed_by":"alice","priority_note":"priority","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["duplicate_descriptor_id:ad1","duplicate_descriptor_id:ad1"],"descriptor_count":2,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=A|b=B|a_id=q1|b_id=q2|independence_note=independent|independence_by=alice|priority_note=priority|priority_by=alice|wording_note=|wording_by=||id=ad1|context=In every schema|a_plus=C|b=D|a_id=q1|b_id=q2|independence_note=independent|independence_by=alice|priority_note=priority|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"unknown-nonbinary-and-mismatched-confirmation","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"A","criterion_b":"B","a_plus_criterion_id":"q3","b_criterion_id":"q2","independence_note":"independent","independence_confirmed_by":"bob","priority_note":"priority","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"anchored_0_2"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["ad1:unknown_a_plus_criterion:q3","ad1:b_not_binary_quality:q2","ad1:independence_confirmation_mismatch"],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=A|b=B|a_id=q3|b_id=q2|independence_note=independent|independence_by=bob|priority_note=priority|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"batch-limit-exceeded","env":{"descriptors":[{"id":"ad1","context":"c1","criterion_a_plus":"a1","criterion_b":"b1","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i1","independence_confirmed_by":"alice","priority_note":"p1","priority_confirmed_by":"alice"},{"id":"ad2","context":"c2","criterion_a_plus":"a2","criterion_b":"b2","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i2","independence_confirmed_by":"alice","priority_note":"p2","priority_confirmed_by":"alice"},{"id":"ad3","context":"c3","criterion_a_plus":"a3","criterion_b":"b3","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i3","independence_confirmed_by":"alice","priority_note":"p3","priority_confirmed_by":"alice"},{"id":"ad4","context":"c4","criterion_a_plus":"a4","criterion_b":"b4","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i4","independence_confirmed_by":"alice","priority_note":"p4","priority_confirmed_by":"alice"},{"id":"ad5","context":"c5","criterion_a_plus":"a5","criterion_b":"b5","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i5","independence_confirmed_by":"alice","priority_note":"p5","priority_confirmed_by":"alice"},{"id":"ad6","context":"c6","criterion_a_plus":"a6","criterion_b":"b6","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i6","independence_confirmed_by":"alice","priority_note":"p6","priority_confirmed_by":"alice"},{"id":"ad7","context":"c7","criterion_a_plus":"a7","criterion_b":"b7","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i7","independence_confirmed_by":"alice","priority_note":"p7","priority_confirmed_by":"alice"},{"id":"ad8","context":"c8","criterion_a_plus":"a8","criterion_b":"b8","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"i8","independence_confirmed_by":"alice","priority_note":"p8","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["batch_limit_exceeded"],"descriptor_count":8,"batch_limit":7,"descriptor_signature":"id=ad1|context=c1|a_plus=a1|b=b1|a_id=q1|b_id=q2|independence_note=i1|independence_by=alice|priority_note=p1|priority_by=alice|wording_note=|wording_by=||id=ad2|context=c2|a_plus=a2|b=b2|a_id=q1|b_id=q2|independence_note=i2|independence_by=alice|priority_note=p2|priority_by=alice|wording_note=|wording_by=||id=ad3|context=c3|a_plus=a3|b=b3|a_id=q1|b_id=q2|independence_note=i3|independence_by=alice|priority_note=p3|priority_by=alice|wording_note=|wording_by=||id=ad4|context=c4|a_plus=a4|b=b4|a_id=q1|b_id=q2|independence_note=i4|independence_by=alice|priority_note=p4|priority_by=alice|wording_note=|wording_by=||id=ad5|context=c5|a_plus=a5|b=b5|a_id=q1|b_id=q2|independence_note=i5|independence_by=alice|priority_note=p5|priority_by=alice|wording_note=|wording_by=||id=ad6|context=c6|a_plus=a6|b=b6|a_id=q1|b_id=q2|independence_note=i6|independence_by=alice|priority_note=p6|priority_by=alice|wording_note=|wording_by=||id=ad7|context=c7|a_plus=a7|b=b7|a_id=q1|b_id=q2|independence_note=i7|independence_by=alice|priority_note=p7|priority_by=alice|wording_note=|wording_by=||id=ad8|context=c8|a_plus=a8|b=b8|a_id=q1|b_id=q2|independence_note=i8|independence_by=alice|priority_note=p8|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"no-descriptors","env":{"descriptors":[],"criteria":[],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["descriptors_required"],"descriptor_count":0,"batch_limit":7,"descriptor_signature":""}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"missing-expert-checks","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"A","criterion_b":"B","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"","independence_confirmed_by":"","priority_note":"","priority_confirmed_by":""}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["ad1:independence_note_required","ad1:priority_note_required","ad1:independence_confirmed_by_required","ad1:priority_confirmed_by_required"],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=A|b=B|a_id=q1|b_id=q2|independence_note=|independence_by=|priority_note=|priority_by=|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"same-link-and-identical-text","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"A","criterion_b":"A","a_plus_criterion_id":"q1","b_criterion_id":"q1","independence_note":"independent","independence_confirmed_by":"alice","priority_note":"priority","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["ad1:identical_a_plus_and_b","ad1:linked_criteria_must_differ","ad1:b_role_conflict:q1"],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=A|b=A|a_id=q1|b_id=q1|independence_note=independent|independence_by=alice|priority_note=priority|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"case-only-a-plus-b-remains-structural-valid","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"The HTTP status is documented","criterion_b":"the http status is documented","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"Case variants are the same check","independence_confirmed_by":"alice","priority_note":"priority","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"valid","errors":[],"descriptor_count":1,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=The HTTP status is documented|b=the http status is documented|a_id=q1|b_id=q2|independence_note=Case variants are the same check|independence_by=alice|priority_note=priority|priority_by=alice|wording_note=|wording_by=||"}}
+{"gate":"RUBRIC-ANALYTIC-1","case":"cross-descriptor-role-conflict","env":{"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"The status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"independent","independence_confirmed_by":"alice","priority_note":"status matters more","priority_confirmed_by":"alice"},{"id":"ad2","context":"In all schemas","criterion_a_plus":"A recovery hint is included","criterion_b":"The status is documented","a_plus_criterion_id":"q2","b_criterion_id":"q1","independence_note":"independent","independence_confirmed_by":"alice","priority_note":"contradictory priority","priority_confirmed_by":"alice"}],"criteria":[{"id":"q1","class":"quality","scale":"binary"},{"id":"q2","class":"quality","scale":"binary"}],"profile":{"recomposition":{"confirmed_by":"alice"}}},"expected":{"status":"invalid","errors":["ad2:a_plus_role_conflict:q2","ad2:b_role_conflict:q1"],"descriptor_count":2,"batch_limit":7,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=The status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=independent|independence_by=alice|priority_note=status matters more|priority_by=alice|wording_note=|wording_by=||id=ad2|context=In all schemas|a_plus=A recovery hint is included|b=The status is documented|a_id=q2|b_id=q1|independence_note=independent|independence_by=alice|priority_note=contradictory priority|priority_by=alice|wording_note=|wording_by=||"}}
+```
+
+### Gate `RUBRIC-ANALYTIC-EMIT-1`
+
+Analytic-run render eligibility. This is the analytic counterpart of
+`RUBRIC-EMIT-1`, not a second convergence loop. Non-analytic runs continue to
+use `RUBRIC-EMIT-1`; analytic runs must additionally carry a valid,
+non-empty `RUBRIC-ANALYTIC-1` receipt.
+
+- form:
+
+```lisp
+(begin
+  (define nonblank (lambda (v) (and (stringp v) (> (length v) 0))))
+  (define field (lambda (o k) (if (and (listp o) (not (is_null o))) (assoc k o) nil)))
+  (define text (lambda (o k) (let ((v (field o k))) (if (nonblank v) v ""))))
+  (define err (lambda (bad code) (if bad (list code) (list))))
+  (define flatten (lambda (xss) (if (is_null xss) (list) (append (car xss) (flatten (cdr xss))))))
+  (define receipt-valid (lambda (r) (and (listp r) (not (is_null r)) (string= (text r "status") "valid"))))
+  (define receipt-count (lambda (r) (let ((n (field r "descriptor_count"))) (if (numberp n) n 0))))
+  (define descriptor-signature
+    (lambda (ds)
+      (if (is_null ds) ""
+        (concat "id=" (text (car ds) "id")
+                "|context=" (text (car ds) "context")
+                "|a_plus=" (text (car ds) "criterion_a_plus")
+                "|b=" (text (car ds) "criterion_b")
+                "|a_id=" (text (car ds) "a_plus_criterion_id")
+                "|b_id=" (text (car ds) "b_criterion_id")
+                "|independence_note=" (text (car ds) "independence_note")
+                "|independence_by=" (text (car ds) "independence_confirmed_by")
+                "|priority_note=" (text (car ds) "priority_note")
+                "|priority_by=" (text (car ds) "priority_confirmed_by")
+                "|wording_note=" (text (car ds) "wording_review_note")
+                "|wording_by=" (text (car ds) "wording_reviewed_by")
+                "||" (descriptor-signature (cdr ds))))))
+  (if (not (and (listp domain_receipt) (listp draft_receipt) (listp compose_receipt) (listp analytic_receipt) (listp descriptors)))
+      (list (list "status" "invalid_inputs") (list "emit" false) (list "errors" (list "receipts_required")))
+      (let ((errs (flatten (list
+                    (err (not (receipt-valid domain_receipt)) "domain_not_valid")
+                    (err (not (receipt-valid draft_receipt)) "draft_not_valid")
+                    (err (not (receipt-valid compose_receipt)) "compose_not_valid")
+                    (err (not (receipt-valid analytic_receipt)) "analytic_not_valid")
+                    (err (<= (receipt-count analytic_receipt) 0) "analytic_descriptors_required")
+                    (err (not (string= (descriptor-signature descriptors) (text analytic_receipt "descriptor_signature"))) "analytic_receipt_descriptor_mismatch")))))
+        (list (list "status" (if (is_null errs) "emit" "blocked"))
+              (list "emit" (if (is_null errs) t false))
+              (list "errors" errs)))))
+```
+
+- env: `{ "domain_receipt": <object>, "draft_receipt": <object>, "compose_receipt": <object>, "analytic_receipt": <RUBRIC-ANALYTIC-1 receipt>, "descriptors": <the same AnalyticDescriptor array passed to the draft render> }`
+- The emit gate recomputes `descriptor_signature` from `descriptors` and
+  requires it to equal the analytic receipt's value. A receipt from an earlier
+  or different descriptor array cannot authorize the analytic render.
+- receipts:
+
+```lisp-receipts
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"all-valid-emits","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"valid","descriptor_count":1,"descriptor_signature":"id=ad1|context=In all endpoints of the API specification|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=An endpoint can document status without a recovery hint, and vice versa|independence_by=alice|priority_note=Missing status is more consequential than a missing recovery hint|priority_by=alice|wording_note=|wording_by=||"},"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}]},"expected":{"status":"emit","emit":true,"errors":[]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"mandatory-failure-fixture-emit","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"valid","descriptor_count":1,"descriptor_signature":"id=ad1|context=In all endpoints|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=Status and recovery hints are independently checkable|independence_by=fixture_expert|priority_note=Status is more consequential|priority_by=fixture_expert|wording_note=|wording_by=||"},"descriptors":[{"id":"ad1","context":"In all endpoints","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"Status and recovery hints are independently checkable","independence_confirmed_by":"fixture_expert","priority_note":"Status is more consequential","priority_confirmed_by":"fixture_expert"}]},"expected":{"status":"emit","emit":true,"errors":[]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"valid-analytic-needs-descriptors","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"valid","descriptor_count":0,"descriptor_signature":""},"descriptors":[]},"expected":{"status":"blocked","emit":false,"errors":["analytic_descriptors_required"]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"analytic-invalid-blocks","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"invalid","descriptor_count":1,"descriptor_signature":"id=ad1|context=In all endpoints of the API specification|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=An endpoint can document status without a recovery hint, and vice versa|independence_by=alice|priority_note=Missing status is more consequential than a missing recovery hint|priority_by=alice|wording_note=|wording_by=||"},"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}]},"expected":{"status":"blocked","emit":false,"errors":["analytic_not_valid"]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"base-invalid-blocks","env":{"domain_receipt":{"status":"invalid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"valid","descriptor_count":1,"descriptor_signature":"id=ad1|context=In all endpoints of the API specification|a_plus=The HTTP status is documented|b=A recovery hint is included|a_id=q1|b_id=q2|independence_note=An endpoint can document status without a recovery hint, and vice versa|independence_by=alice|priority_note=Missing status is more consequential than a missing recovery hint|priority_by=alice|wording_note=|wording_by=||"},"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}]},"expected":{"status":"blocked","emit":false,"errors":["domain_not_valid"]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"empty-analytic-receipt-blocks","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{},"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}]},"expected":{"status":"blocked","emit":false,"errors":["analytic_not_valid","analytic_descriptors_required","analytic_receipt_descriptor_mismatch"]}}
+{"gate":"RUBRIC-ANALYTIC-EMIT-1","case":"stale-receipt-blocks","env":{"domain_receipt":{"status":"valid"},"draft_receipt":{"status":"valid"},"compose_receipt":{"status":"valid"},"analytic_receipt":{"status":"valid","descriptor_count":1,"descriptor_signature":"stale-signature"},"descriptors":[{"id":"ad1","context":"In all endpoints of the API specification","criterion_a_plus":"The HTTP status is documented","criterion_b":"A recovery hint is included","a_plus_criterion_id":"q1","b_criterion_id":"q2","independence_note":"An endpoint can document status without a recovery hint, and vice versa","independence_confirmed_by":"alice","priority_note":"Missing status is more consequential than a missing recovery hint","priority_confirmed_by":"alice"}]},"expected":{"status":"blocked","emit":false,"errors":["analytic_receipt_descriptor_mismatch"]}}
 ```

@@ -1,6 +1,6 @@
 ---
 name: elicit-rubric
-description: "Bounded discovery interview that builds a DomainProfile, then elicits an expert's standard into a reviewable draft rubric pack with typed criteria, evidence/authority bindings, a standard-setting record, a non-compensatory decision rule, an evidence-linked decision-rationale and improvement-guidance contract, independent validation, and optional expert-vetoed Fermi/EQM probes. Draft-first: never activates a rubric or writes a board without explicit approval."
+description: "Bounded discovery interview that builds a DomainProfile, then elicits an expert's standard into a reviewable draft rubric pack, with an optional analytic-descriptor path for two independent binary checks. Records provenance, non-compensatory authority, standard setting, evidence-linked rationale, and independent validation; draft-first, never activates a rubric or writes a board without explicit approval."
 audience: user
 ---
 
@@ -31,6 +31,9 @@ existing kanban tools. It does not compose three or more peer skills, so
   domain profile: artifact class, decision, ontology anchors, reference
   classes, evidence sources, and authority roles.
 - The desired output is a draft standard for review, not an immediate verdict.
+- The expert wants to express a bounded quality as two independently
+  checkable analytic descriptors (`A+` and `B`) while retaining the existing
+  provenance, authority, and validation contract.
 
 ## When NOT to Use
 
@@ -46,6 +49,9 @@ existing kanban tools. It does not compose three or more peer skills, so
   `experimental-design` / `hypothesis-testing`.
 - The user wants an active board or automated judge immediately; those require
   separate approval and, for judging, calibration and independent validation.
+- The requested output is an automatic score or approval from analytic
+  descriptors. The analytic path is an authoring/elicitation view only; it
+  never creates a second pack or verdict semantics.
 
 ## Companion resources
 
@@ -56,17 +62,20 @@ than a logic tarball:
 |---|---|
 | `gates.md` | Deterministic Lisp gate forms and their `lisp-receipts`; the convergence form stays beside the bounded loop in `SKILL.md` |
 | `gate-docs.md` | Gate environment contracts and decision precedence |
-| `data-contracts.md` | `RubricPack`, `Criterion`, `DecisionRule`, `Finding`, `DomainProfile`, `ValidationRecord`, and calibration records |
+| `data-contracts.md` | `RubricPack`, `Criterion`, `AnalyticDescriptor`, `DecisionRule`, `Finding`, `DomainProfile`, `ValidationRecord`, and calibration records |
+| `analytic-descriptors.md` | Optional A+/B elicitation method, bounds, expert checks, and mapping into the existing criteria/authority contract |
 | `references.md` | Reference models and the boundaries of what each justifies |
 | `board-spec.md` | Draft-only board construction rules |
 | `kask/registry/templates/elicit-rubric/draft.j2` | Deterministic Markdown rendering of the confirmed draft and its decision-rationale contract |
 | `kask/registry/templates/elicit-rubric/interview-step.j2` | Step-specific question and required-output structure for standard setting, provenance, and validation |
 | `kask/registry/templates/elicit-rubric/rationale.j2` | Deterministic Markdown rendering of a validated assessment rationale |
 | `kask/registry/templates/elicit-rubric/execution.j2` | Deterministic stage-aware execution worksheet: automated findings/deferrals, human-mediated proposals, or a blank human-managed worksheet |
+| `kask/registry/templates/elicit-rubric/wording-screen.j2` | Deterministic case/punctuation-normalizing candidate wording screen for analytic descriptors; expert resolves every candidate |
 
-Read the companion file before the step that uses it. The Lisp checker scans
-`gates.md`; the template renderer resolves `draft.j2`, `interview-step.j2`,
-and `rationale.j2` from the registry.
+Read the companion file before the step that uses it. The template renderer
+resolves `draft.j2`, `interview-step.j2`, and `rationale.j2` from the registry.
+Run `bash kask/scripts/check-elicit-rubric-gates.sh` to execute the companion
+`gates.md` forms and receipts through the production Lisp checker.
 
 ## Initial and target condition
 
@@ -83,7 +92,10 @@ and `rationale.j2` from the registry.
   future-work guidance, and whose calibration and independent-validation
   plans are stated. The user has approved the draft for the next step. The
   skill stops at `draft` or `approved_for_draft_board`; it never sets
-  `active`.
+  `active`. For an analytic run, the target additionally requires 1–7
+  descriptors per batch, a valid `RUBRIC-ANALYTIC-1` receipt, and an explicit
+  expert disposition of every wording-screen candidate. The analytic view
+  does not change the draft-pack target or create a score/approval.
 
 ## Step types and oracles (D/P labelling)
 
@@ -101,6 +113,9 @@ and `rationale.j2` from the registry.
 | Edge-case and red-team pass, with optional EQM meta-prompts | P | Expert/adversarial reviewer; expert vetoes any marker that conflicts with the standard | Record loophole; marker conflict becomes unknown/contested; activation blocked |
 | Calibration and independent validation | D measurement + P interpretation | Known-answer artifacts, independent domain validator, protocol-bound meta-evaluation, validity claims, rationale revision test; `RUBRIC-ACTIVATE-1` | Machine judge remains advisory; missing protocol, validity claims, revision test, or mismatched validation blocks activation |
 | Draft rendering | D | `RUBRIC-EMIT-1` and `render_template` contract | Do not emit without valid domain, draft, and compose receipts |
+| Analytic descriptor drafting, independence, and priority | P | Named expert; `RUBRIC-ANALYTIC-1` checks structure | Leave unknown or contested/human-only; no model-inferred descriptor enters the draft |
+| Analytic wording screen | D feeding P | `elicit-rubric/wording-screen`; expert disposition | Rewrite or record a wording review; a finite term list is not a clarity proof |
+| Analytic render eligibility | D | `RUBRIC-ANALYTIC-EMIT-1` | Block the analytic render until base and analytic receipts are valid |
 | Assessment rationale (at application time) | D coverage + P explanation | `RUBRIC-RATIONALE-1`; independent revision test | Missing or invalid rationale blocks a complete verdict and settlement; new insights become the next pack version, never retroactive criteria |
 | Final confirmation and closure | Human | Named user/expert | No approval means no board and no activation |
 
@@ -121,6 +136,12 @@ A pass that produces no new criteria or corrections is a P-region early stop:
 the skill returns the draft without another interview pass, and the gate's
 budget remains the deterministic backstop. Persistent expert disagreement
 marks the criterion contested and human-only.
+
+An analytic descriptor batch contains 1–7 descriptors; a larger batch is
+split into a later pass or the excess stays explicit as unknowns. The
+analytic path reuses this loop — it adds no convergence signal. Analytic
+rendering additionally requires `RUBRIC-ANALYTIC-EMIT-1 = emit` after
+`RUBRIC-ELICIT-1 = done`; non-analytic rendering keeps `RUBRIC-EMIT-1`.
 
 ### PDCA mapping
 
@@ -189,10 +210,12 @@ rules. Record the expert's own words and examples. Keep unknowns explicit.
 
 Ask: What decision does this rubric support? What artifact class? What is
 excluded? Who is the expert and final approver? What evidence can decide the
-question?
+question? Does the expert want ordinary anchored criteria or the optional
+`A+`/`B` analytic-descriptor view for a bounded quality?
 
 Draft effect: create the `DomainProfile` skeleton, pack scope, author, and
-authority roles.
+authority roles. Record the method choice in the interview notes; it changes
+neither the evidence/authority obligations nor the target draft-pack contract.
 
 Confirmation/stop: stop if there is no accountable expert, no real artifact,
 no evidence source, or the scope is unbounded.
@@ -281,9 +304,66 @@ levels are distinguishable). Do not assume more levels are better; binary is
 often preferable for reproducible verification, while anchored scales
 preserve useful gradations.
 
+**Optional analytic-descriptor path.** Read `analytic-descriptors.md`. For a
+bounded quality the expert wants to express as two independent binary checks:
+
+1. From confirmed cases and profile leaves, draft 1–7 descriptors in the
+   expert's words. Link each to two distinct `quality` criteria with `binary`
+   scale and complete their provenance. Do not move hard conditions into the
+   pair. The descriptor shape is:
+
+   ```json
+   {
+     "id": "ad1",
+     "context": "<explicit scope>",
+     "criterion_a_plus": "<more consequential Yes/No check>",
+     "criterion_b": "<independent Yes/No check>",
+     "a_plus_criterion_id": "q1",
+     "b_criterion_id": "q2",
+     "independence_note": "<why either check can pass while the other fails>",
+     "independence_confirmed_by": "<named expert>",
+     "priority_note": "<why A+ only is preferable to B only>",
+     "priority_confirmed_by": "<named expert>",
+     "wording_review_note": "<optional expert disposition>",
+     "wording_reviewed_by": "<named expert when a candidate is accepted>"
+   }
+   ```
+
+2. Call `render_template` with template_ref `elicit-rubric/wording-screen` and
+   the descriptor array. It normalizes case and punctuation and lists
+   candidate vague/ambiguous terms; it emits no verdict or count. For every
+   candidate, the expert rewrites the descriptor or records
+   `wording_review_note` and `wording_reviewed_by`.
+
+   ```json
+   {
+     "descriptors": [<the 1–7 descriptor objects authored in this step>]
+   }
+   ```
+
+3. Call `lisp_eval` with `RUBRIC-ANALYTIC-1`; repair every structural error
+   and retain the receipt for the analytic render.
+
+   ```json
+   {
+     "descriptors": [<the descriptor objects authored in this step>],
+     "criteria": <the criteria array from Step 5>,
+     "profile": <the DomainProfile from Step 1>
+   }
+   ```
+
+4. Confirm independence and `A+ > B` priority with the named expert. The four
+   qualitative labels (Excellent, Achieved, In progress, Not achieved) are a
+   display aid only. They create no score, threshold, pass, approval, or
+   settlement.
+
 Confirmation/stop: if two raters cannot distinguish levels, keep the
 criterion human-scored or mark it contested. For AI judges, include
-order/direction checks before treating the scale as stable.
+order/direction checks before treating the scale as stable. For analytic
+descriptors, more than seven in a batch is split-or-unknown; unresolved
+independence or priority is contested/human-only; a hard condition is moved
+to Step 4; and a criterion reused in both A+ and B roles across descriptors
+is a structural error (`a_plus_role_conflict` / `b_role_conflict`).
 
 ### Step 7: Decision rule, standard setting, and authority
 
@@ -439,12 +519,31 @@ stop. The skill never activates it.
 
 ### Step 13: Render the draft
 
-Call `lisp_eval` with `RUBRIC-EMIT-1` (env: `domain_receipt`,
-`draft_receipt`, `compose_receipt`). Only when it returns `emit = true`, call
-`render_template` with template_ref `elicit-rubric/draft` and the complete
-copyable context below. The render is deterministic; it does not call a model
-and does not create a board. Receipts are passed by value from the gates that
-produced them, never retyped. Do not emit a malformed draft.
+For a non-analytic run, call `lisp_eval` with `RUBRIC-EMIT-1` (env:
+`domain_receipt`, `draft_receipt`, `compose_receipt`). For an analytic run,
+call `RUBRIC-ANALYTIC-EMIT-1` after `RUBRIC-ELICIT-1 = done`, with this
+complete environment:
+
+```json
+{
+  "domain_receipt": <receipt from RUBRIC-DOMAIN-1>,
+  "draft_receipt": <receipt from RUBRIC-DRAFT-1>,
+  "compose_receipt": <receipt from RUBRIC-COMPOSE-1>,
+  "analytic_receipt": <receipt from RUBRIC-ANALYTIC-1>,
+  "descriptors": <the same descriptor array that will be passed to the draft render>
+}
+```
+
+Only when the selected gate returns `emit = true`, call `render_template` with
+template_ref `elicit-rubric/draft` and the complete copyable context below.
+The analytic gate recomputes `descriptor_signature` from `descriptors` and
+blocks a receipt from an earlier or different array
+(`analytic_receipt_descriptor_mismatch`).
+The render is deterministic; it does not call a model and does not create a
+board. Receipts are passed by value from the gates that produced them, never
+retyped. An analytic run passes the descriptor array in
+`analytic_descriptors`; a non-analytic run passes an empty array. Do not emit a
+malformed draft.
 
 ### Step 14: Final confirmation and closure
 
@@ -474,6 +573,9 @@ process. It does not activate a judge and is not part of draft construction.
    `hkask_rubric::Worksheet::from_assessment`. The worksheet shows proposed
    findings for confirmation in human-mediated mode and hides every agent
    verdict in human-managed mode. It never changes the underlying findings.
+   For an analytic run, also pass the descriptor array as
+   `analytic_descriptors`; the worksheet shows the A+/B metadata beside each
+   linked criterion, never an aggregate or automatic verdict.
 6. Human closure remains required. The performer loop uses the revision and
    future-work guidance; the author loop turns disputes and loopholes into
    the next pack version, never retroactive criteria.
@@ -488,9 +590,10 @@ legal acceptance authority.
 ## Data contracts
 
 Read `data-contracts.md` for the full record shapes. The load-bearing
-contracts are `DomainProfile`, `Criterion`, `DecisionRule`, `Finding`,
-`DecisionRationale`, `CriterionRationale`, `CalibrationRecord`, and
-`ValidationRecord`; `RubricPack` binds them to a versioned scope and author.
+contracts are `DomainProfile`, `Criterion`, `AnalyticDescriptor` (authoring-
+only), `DecisionRule`, `Finding`, `DecisionRationale`, `CriterionRationale`,
+`CalibrationRecord`, and `ValidationRecord`; `RubricPack` binds them to a
+versioned scope and author.
 
 ## Draft-board construction
 
@@ -520,6 +623,10 @@ approval.
 9. When a validated pack is applied: the `DecisionRationale`, its gate
    receipt, and the rendered rationale report. A missing or invalid
    rationale is not a complete verdict.
+10. For an analytic run: the optional descriptor array, the
+    `RUBRIC-ANALYTIC-1` receipt, expert wording dispositions, and the
+    `RUBRIC-ANALYTIC-EMIT-1` receipt. These are part of the draft evidence,
+    not a second pack, score, or approval.
 
 ## Stop conditions
 
@@ -561,11 +668,12 @@ approval.
 ## Registry Templates
 
 The renderers are `kask/registry/templates/elicit-rubric/draft.j2`,
-`interview-step.j2`, and `rationale.j2`. They own presentation of the
-standard-setting record, criterion provenance, validity claims, calibration
-protocol, reporting section, draft-only board specification, and the
-validated assessment rationale; `SKILL.md` does not duplicate that rendering
-logic.
+`interview-step.j2`, `rationale.j2`, `execution.j2`, and
+`wording-screen.j2`. They own presentation of the standard-setting record,
+criterion provenance, validity claims, calibration protocol, reporting
+section, draft-only board specification, validated assessment rationale, and
+analytic-descriptor elicitation/review; `SKILL.md` does not duplicate that
+rendering logic.
 
 | Template | Purpose |
 |----------|---------|
@@ -573,6 +681,7 @@ logic.
 | `interview-step.j2` | Render the current elicitation step's questions, required output fields, and stop conditions for standard setting, provenance, and validation. Deterministic; no model call. |
 | `rationale.j2` | Render a validated `DecisionRationale` as the assessment-rationale report: decision status, blocking reasons, per-criterion explanations and guidance, future-work guidance, confidence basis, residual unknowns, assumptions, advisory flags, and human closure. Deterministic; no model call and no verdict computation. |
 | `execution.j2` | Render a stage-aware execution worksheet from `hkask_rubric::Worksheet`: automated findings and deferrals, human-mediated proposals for confirmation, or a blank human-managed worksheet. Deterministic; no model call and no verdict computation. |
+| `wording-screen.j2` | Normalize case and punctuation in analytic descriptors and surface candidate vague/ambiguous terms and normalized A+/B identity collisions for expert review. Deterministic; no model call and no verdict. |
 
 
 Copyable `render_template` context for `elicit-rubric/draft`:
@@ -587,19 +696,35 @@ Copyable `render_template` context for `elicit-rubric/draft`:
   "decision_rule": {"threshold": null, "standard_setting": null, "human_closure_required": true},
   "unknowns": [],
   "calibration": null,
-  "gate_receipts": {"domain": {}, "draft": {}, "compose": {}, "findings": null, "decision": null, "rationale": null, "emit": null, "activation": null}
+  "gate_receipts": {"domain": {}, "draft": {}, "compose": {}, "findings": null, "decision": null, "rationale": null, "emit": null, "activation": null, "analytic": null},
+  "analytic_descriptors": []
 }
 ```
+
+For an analytic run, `analytic_descriptors` is the descriptor array from
+Step 6 (the full descriptor shape is given there); for a non-analytic run it
+is empty.
 
 Copyable `render_template` context for `elicit-rubric/interview-step`:
 
 ```json
 {
-  "step": "standard_setting|provenance|validation",
+  "step": "standard_setting|provenance|validation|analytic_descriptors",
   "domain_profile": {},
   "criteria": [],
   "decision_rule": {"threshold": null, "standard_setting": null, "human_closure_required": true},
-  "unknowns": []
+  "unknowns": [],
+  "descriptors": []
+}
+```
+
+`descriptors` is the optional analytic batch from Step 6; it is empty for the
+other steps. Copyable `render_template` context for
+`elicit-rubric/wording-screen`:
+
+```json
+{
+  "descriptors": [<the 1–7 descriptor objects from Step 6>]
 }
 ```
 
@@ -622,9 +747,13 @@ Copyable `render_template` context for `elicit-rubric/execution`:
   "pack": {"id": "<pack id>", "version": "<version>"},
   "subject_uri": "<subject uri>",
   "subject_digest": "<subject digest>",
-  "worksheet": {"stage": "human_mediated", "reviewer": "<reviewer>", "instructions": "<stage instructions>", "rows": []}
+  "worksheet": {"stage": "human_mediated", "reviewer": "<reviewer>", "instructions": "<stage instructions>", "rows": []},
+  "analytic_descriptors": []
 }
 ```
+
+For an analytic run, `analytic_descriptors` is the same descriptor array from
+Step 6; for a non-analytic run it is empty.
 
 `optional_probes` has the shape:
 
@@ -640,6 +769,18 @@ Copyable `render_template` context for `elicit-rubric/execution`:
 
 `contested` criteria carry their reason in `contested_reason`; the template
 renders them with the unknowns rather than hiding them.
+
+## Regression case
+
+Run `bash kask/scripts/check-elicit-rubric-gates.sh`. The wrapper splits the
+companion `gates.md` into one temporary `SKILL.md` per gate and runs the
+production receipt walker over all of them, including the analytic
+`descriptor_signature`, role-conflict, and stale-receipt cases; it removes the
+temporary corpus on exit. Run `cargo test -p agent --lib corpus_` for template
+rendering and contract coverage, and `cargo test -p agent_skills --lib` for
+the shipped-skill invariants. The analytic wording screen is also exercised
+through `render_template` on clean, case-variant, punctuation-variant, and
+normalized-identical descriptor pairs.
 
 ## Constraints
 
@@ -683,6 +824,16 @@ renders them with the unknowns rather than hiding them.
 - `Criterion` requires `source_refs`, `confirmed_by`, `scale_rationale`,
   `rationale_guidance`, and the elicitation provenance fields;
   `RUBRIC-COMPOSE-1` checks leaf coverage and confirmation consistency.
+- `AnalyticDescriptor` is an authoring-only view over two binary quality
+  criteria. It has 1–7 descriptors per batch, globally unique descriptor ids,
+  and expert-confirmed independence and priority. It never creates a second
+  pack, score, threshold, pass, approval, or convergence loop.
+- `RUBRIC-ANALYTIC-1` checks analytic descriptor structure and links;
+  `RUBRIC-ANALYTIC-EMIT-1` gates the analytic render. Non-analytic runs keep
+  `RUBRIC-EMIT-1`; `RUBRIC-ELICIT-1` remains the only convergence signal.
+- `wording-screen.j2` normalizes case and punctuation and lists candidate
+  vague/ambiguous terms. It emits no verdict or count and proves neither
+  clarity nor vagueness; the expert resolves every candidate.
 - `DecisionRule.standard_setting` is required when `threshold` is non-null.
   A threshold without it is an open standard-setting gap.
 - `Criterion.authority` is assessment authority. `RubricPack.acceptance_authority`

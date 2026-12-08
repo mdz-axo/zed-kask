@@ -11,6 +11,7 @@ contract:
     unknowns: array
     calibration: object|null
     gate_receipts: object
+    analytic_descriptors: array|null
   output:
     draft_markdown: string
 ---
@@ -164,6 +165,28 @@ legal or contractual acceptance authority is claimed.
 {% endif %}
 {% endfor %}
 
+{% if analytic_descriptors | default([]) %}
+## Analytic descriptor view (authoring-only)
+
+These labels are a presentation aid, not a score. They create no total,
+threshold, pass, approval, or settlement. Each linked criterion keeps its own
+authority, evidence, finding, tier, and rationale.
+
+{% for descriptor in analytic_descriptors %}
+### {{ descriptor.id }}
+
+- **Context:** {{ descriptor.context }}
+- **A+ (`{{ descriptor.a_plus_criterion_id }}`):** {{ descriptor.criterion_a_plus }}
+- **B (`{{ descriptor.b_criterion_id }}`):** {{ descriptor.criterion_b }}
+- **Independence:** {{ descriptor.independence_note }} (confirmed by {{ descriptor.independence_confirmed_by }})
+- **Priority:** {{ descriptor.priority_note }} (confirmed by {{ descriptor.priority_confirmed_by }})
+- **Qualitative map:** both met = Excellent; A+ only = Achieved; B only = In progress; neither = Not achieved.
+{% if descriptor.wording_review_note %}
+- **Wording review:** {{ descriptor.wording_review_note }} (reviewed by {{ descriptor.wording_reviewed_by | default("") }})
+{% endif %}
+{% endfor %}
+{% endif %}
+
 ## Evidence/authority matrix
 
 | Criterion | Class | Authority | Evidence rule |
@@ -270,6 +293,7 @@ standard always wins over the probe.
 - **Rationale:** {{ gate_receipts.rationale }}
 - **Emit:** {{ gate_receipts.emit }}
 - **Activation:** {{ gate_receipts.activation }}
+- **Analytic:** {{ gate_receipts.analytic | default("not used") }}
 
 ## Calibration status/plan
 
