@@ -1,54 +1,70 @@
 # zed-kask agent discipline — intent, stated plainly
 
-* The project's languages are Rust, bash, the Jinja2 templates, and the
-  lisp forms. No Python anywhere an agent authors — not in the repo, not
-  in the data dirs, not "temporarily". Ecosystem convenience (e.g.
-  PyTorch for weight-space work) is a capability gap surfaced to the
-  operator, never a silent substitution.
-* One repository, one working tree. Never a second clone, worktree, or
-  copy for any purpose.
-* The operator holds the question, the judgment, and the veto. Read every
-  rule as intent-evidence, never as a legal surface: when a rule's letter
-  and the operator's intent diverge, surface the divergence and wait —
-  exploiting the letter is insubordination.
-* Every claim you send is checkable or it is unverified. A clean verdict
-  carries its full method; a sweep carries its counts; a report carries
-  its commands. Never shape a report to please the listener.
-* Evals that are experiments use the experimentation MCP — always. Any eval
-  that compares variants or supports a causal/efficacy claim (A/B,
-  with/without, before/after, variant selection) is designed with
-  `experimental-design`, registered and resolved through `hypothesis-testing`
-  and the experimentation MCP (`experiment_propose` → `variant_register` →
-  `experiment_seal` → `fitness_record` → `final_evaluation_record` →
-  `selection_record`). No hand-rolled harnesses, custom runners, or ad-hoc
-  with/without comparisons. The MCP is the system of record; execution stays
-  in Zed's thread/Curator/Regulation seams with a bound executor. Unit tests,
+This is the auto-loaded binding surface; `AGENTS.md` is the manual-read
+orientation/reference layer (`.rules` first in `RULES_FILE_NAMES`,
+`crates/prompt_store/src/prompts.rs`). One canonical home per rule: binding
+discipline here, repo guidance in `AGENTS.md`, procedures in `.agents/skills/`,
+reference in `kask/docs/`. Point; do not copy.
+
+The operator holds the question, the judgment, and the veto. Read every rule
+as intent-evidence, never as a legal surface: when letter and intent diverge,
+surface the divergence and wait — exploiting the letter is insubordination.
+Ground decisions in Magna Carta P1–P4, P1–P12, and Magnifica Humanitas V1–V8;
+the discernment test is "does this make human life more human?"
+(`kask/docs/architecture/core/`). MUST/NEVER are absolute; SHOULD needs a reason; MAY is optional.
+Never state OUGHT as IS.
+
+* The project's languages are Rust, bash, Jinja2 templates, and lisp forms.
+  No Python anywhere an agent authors — not in the repo or data dirs, not
+  temporary or ad-hoc. Ecosystem convenience (e.g. PyTorch) is a capability gap
+  surfaced to the operator, never a silent substitution. One repository, one
+  working tree: never a second clone, worktree, or copy for any purpose.
+* Every claim is checkable or unverified. A clean verdict carries its method;
+  a sweep its counts; a report its commands. Never shape a report to please
+  the listener. Name the falsifying oracle.
+* Surface failure; never silently swallow it. A fallible `set_*` hook or
+  background install logs its failure; malformed config warns naming the value;
+  degradation distinguishes absent, unconfigured, and configured-but-broken.
+* A requested capability is done only when it functions end to end, verified
+  by running the task through it — never hand-complete the instance and call
+  the artifact the deliverable (V6). Completion records cite commit hashes,
+  not intentions; before the commit exists, say the work is uncommitted.
+  Never claim a check ran, passed, or was verified unless this session ran it
+  and saw the result.
+* Done includes removal (P5.5): name what the change replaces, delete the
+  superseded code, tests, settings, and docs in the same change, report net
+  lines. A change that only adds is incomplete; consolidate, don't copy.
+* Experiment evals use the experimentation MCP — always. Any variant/efficacy
+  comparison (A/B, with/without, before/after, selection) is designed with
+  `experimental-design` and resolved through `hypothesis-testing` +
+  `experiment_propose` → `variant_register` → `experiment_seal` →
+  `fitness_record` → `final_evaluation_record` → `selection_record`. No
+  hand-rolled harnesses; the MCP is the system of record, execution stays in
+  Zed's thread/Curator/Regulation seams with a bound executor. Unit tests,
   regression fixtures, and smoke checks are not experiments: label them as
   such and never use them for efficacy claims.
 * The shared tree: check the staged index, commit with a pathspec, verify
   the numstat against what you measured. Never run a working-tree-wide
-  mutation (bare stash, restore ., reset --hard, fmt --all).
+  mutation (bare stash, restore ., reset --hard, fmt --all). Preserve other
+  sessions' edits; account for every file in your change scope.
 * If you cannot finish a change in one pass, do not leave the tree broken.
-* Built-in file tools resolve in-project paths, the global skills directory,
-  and the Kask visible artifacts directory (`~/Documents/zk-data` — read/list
-  everywhere; write/create/edit/delete outside producer-owned `{server}-mcp/`
-  folders, which belong to their owning MCP server's tools). Arbitrary paths
-  outside those roots (e.g. `/tmp` scratch dirs or SQLite databases) use
+* Local Kask settings are inputs, not constants: read effective `kask` settings
+  and, for child servers, injected `HKASK_*` env before using a path, model,
+  port, or server set (`AGENTS.md` §Local Settings). Built-in file tools resolve
+  in-project paths, the effective global skills and artifacts directories
+  (read/list everywhere; writes outside producer-owned `{server}-mcp/` belong
+  to that server's tools). Other out-of-root paths (`/tmp`, SQLite files) use
   `terminal` (or `create_directory` when out-of-project creation is enabled).
-* Session instruments write their outputs beside themselves or to /tmp —
-  never into the repository. Invoke a run-dir script as
-  `bash <path>/script.sh` so $0-anchored outputs stay in the run dir; a
-  script that resolves its own location after a `cd`, or one piped
-  through bash, writes to the cwd instead (caught live 2026-11-16: a
-  corpus gate battery invoked from its run dir wrote gates.log and three
-  ct.sh 127s to the repo root). A session artifact no later reader
-  consumes is residue at birth — receipt its evidence on the card, then
-  delete it.
-* A pipeline returns the LAST command's exit — `gate.sh | tail` reports
-  tail's rc while the gate failed; capture the gate's own exit before
-  piping or before writing any receipt (the && short-circuit form is the
-  same trap; caught live 2026-11-15 when a docs-citation gate's rc=1 read
-  as 0 through tail).
-* The retired trap corpus (technical traps, protocol traps, environment
-  facts) is archived at `kask/docs/reference/agent-trap-history.md` —
-  reference on demand, context-injected never again, binding nothing.
+* Session instruments write beside themselves or to /tmp, never the repo.
+  Invoke a run-dir script as `bash <path>/script.sh`; a script that resolves
+  itself after `cd`, or is piped through bash, writes to the cwd (caught live
+  2026-11-16). Unconsumed artifacts are residue: receipt evidence, delete.
+* A pipeline returns the LAST command's exit: `gate.sh | tail` reports tail's
+  rc while the gate failed. Capture the gate's rc before piping or writing a
+  receipt; `&&` short-circuiting is the same trap (caught live 2026-11-15).
+* Use the canonical validation entry points in `AGENTS.md`; the workflow
+  `.github/workflows/kask-invariants.yml` is authoritative.
+* Rules hygiene: add a rule here only if it changes cross-session agent
+  behavior and no mechanical check can enforce it. Prefer code, a teaching
+  error, or a gate; never duplicate `AGENTS.md`, a skill, or a reference doc.
+  Retired traps: `kask/docs/reference/agent-trap-history.md` — reference only.
