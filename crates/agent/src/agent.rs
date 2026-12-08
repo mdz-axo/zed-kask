@@ -1012,9 +1012,10 @@ impl NativeAgent {
     /// connection that opened the thread (S5), so a native thread opened
     /// through a Curator connection keeps its native surface and a Curator
     /// thread opened through any native connection keeps its Curator
-    /// surface. Subagent threads bypass this
-    /// (`create_subagent_thread` registers directly) and never receive the
-    /// curator action tools (D59).
+    /// surface. Subagent threads bypass this (`create_subagent_thread`
+    /// registers directly); they inherit only identity/prompt composition via
+    /// `KaskThreadState::inherit_from`, never the Curator action tools (D59)
+    /// or the per-session state-block fetch.
     fn apply_session_surface(&self, thread: &Entity<Thread>, cx: &mut Context<Self>) {
         // One read-only system-status tool for every native agent session.
         // Curator-specific action tools remain behind the Curator overlay.
