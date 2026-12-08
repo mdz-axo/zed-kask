@@ -30,7 +30,7 @@ kask-wiring changes without carrying forward accumulated cruft.
 | **Mapped re-application** | File is under-marked (< 50% of kask call sites carry markers), has cruft, or has compile bugs | Medium       | High   |
 | **Destroy and rebuild**   | Never                                                                                         | Catastrophic | High   |
 
-**Decision rule (`UR-1`):** if the fork's file has > 2× the upstream line count, or < 50% of kask call sites carry `// zed-kask:` markers, use mapped re-application. Otherwise use git merge. Gather the four counts via `bash kask/scripts/upstream-rebase-preflight.sh --ur1` (or manually via `wc -l`, `git show`, `grep -c`) and compute `assessment_result` in `lisp_eval` `UR-1` — never by hand:
+**Decision rule (`UR-1`):** if the fork's file has > 2× the upstream line count, or < 50% of kask call sites carry `// zed-kask:` markers, the file is a mapped-re-application candidate. Before executing it, apply the essentialist G1 test in `decide.j2`: when the fork file is the live, compiling, correctly ordered tree and the actual conflict surface is small (a few hunks), surgical resolution of those hunks plus the marker/verification audit reaches the same end state at lower risk and is the preferred strategy. Full re-application is for files whose conflict surface or disorder makes surgical resolution unsafe. Otherwise use git merge. Gather the four counts via `bash kask/scripts/upstream-rebase-preflight.sh --ur1` (or manually via `wc -l`, `git show`, `grep -c`) and compute `assessment_result` in `lisp_eval` `UR-1` — never by hand:
 
 - form: `(if (not (and (numberp fork) (>= fork 0) (numberp upstream) (> upstream 0) (numberp markers) (>= markers 0) (numberp sites) (>= sites 0))) (list nil (quote invalid-ur1-inputs)) (let ((dens (if (= sites 0) 1 (/ markers sites)))) (list dens (if (or (> fork (* 2 upstream)) (< dens 0.5)) (quote mapped-reapplication) (quote git-merge)))))`
 - env: `{ "fork": <fork lines>, "upstream": <upstream lines>, "markers": <marker count>, "sites": <kask call sites> }`
@@ -85,7 +85,10 @@ stop being true. Two tiers:
   the tree (versions, callers, the upstream bug it fixes)? For a version
   premise, quote the row next to `grep -A1 'name = "<crate>"' Cargo.lock`;
   for an upstream bug, cite the upstream function that still has it. Do its cited pins
-  still exist? Any "no" promotes the row to a full record.
+  still exist, and does the seam's mechanism still have a live consumer?
+  A source-order pin can pass while the mechanism it pins is dead (a GPUI
+  global with no reader, a setting nothing reads). Any "no" promotes the
+  row to a full record.
 
 The full record:
 
@@ -187,7 +190,7 @@ wirings), a compile-time + symbol-existence pin is acceptable.
 
 ### Step 7 — Update DIVERGENCE.md
 
-Update the D-seam row to reflect the re-applied file: list the file, document every functional unit's constraint force and pinning test.
+Update the D-seam row to reflect the re-applied file: list the file, document every functional unit's constraint force and pinning test. Recompute the "Status at a glance" active/retired counts from the table and retired list; a count that disagrees with the table is a gate failure, not a cosmetic issue.
 
 ### Step 8 — Run post-rebase cleanup
 
@@ -283,6 +286,7 @@ failing test against these merge-recurrent classes before debugging production c
 | Dropped fork setup blocks | A fork test fails on behavior its own comment says it pins | Diff the test body against the fork parent — fake-API migration drops load-bearing setup (settings blocks, parent-side `add_tool`) |
 | Merge-dedup collisions | A fork test fails while its sibling passes | Same-named helpers from both parents — check which body kept the name |
 | Upstream helpers × fork environment | Scheduler determinism panics naming async-std/keychain | Upstream `sign_in` helpers persist through the fork's always-keychain provider — install a test credentials-provider global first |
+| Environment-dependent test | Passes isolated/CI but fails on a dev machine; a `tempfile::tempdir_in(paths::…)` call takes a success branch because the real directory exists, or a proxy/coreutils path differs | Check whether the test touches the real filesystem or host network; make the data dir hermetic (per-process `paths::set_custom_data_dir`) or document the environment dependency |
 | Unregistered fake instance | Empty pending state on a fresh `FakeLanguageModelProvider::default()` | Bind to the registered provider instance |
 
 Techniques: hangs block the harness's panic output — re-run with
@@ -387,8 +391,15 @@ re-link instead of a catastrophic full-tree merge.
 
 ### Post-resolution sweeps (before the gates)
 
-Two sweeps close failure classes the unmerged-path list cannot see (both
-observed live 2026-10-27):
+Three sweeps close failure classes the unmerged-path list cannot see. First, the
+manifest-and-deletion invariant sweep: clean auto-merges can replace
+fork-pinned git dependencies with registry versions, drop fork-required
+dependency features, remove `[patch.crates-io]` entries, and restore
+fork-deleted action modules without any conflict marker. Before compiling,
+assert the fork's manifest invariants (git deps and revs, dependency features,
+patch entries, workspace members) and the D-row deletion surface against the
+merged tree; a script that encodes these invariants is the enforcement point.
+Then the two sweeps below (both observed live 2026-10-27):
 
 1. **Tree-wide marker grep.** `git add` accepts files that still contain
    conflict markers — a staged-while-conflicted file drops off the unmerged
@@ -481,6 +492,13 @@ invariants first, then compile, then tests.
    deduplicated. Run their full suites, not only the Step 6 pins.
 
 ### Recovery
+
+Before committing a long-running merge, re-check `git log` for commits that
+landed on the branch while the merge was in progress. The merge commit's first
+parent is the branch tip at commit time, so a concurrent commit can become a
+parent without its changes being in the merge result. Verify each concurrent
+commit's files are present in the merge tree (`git diff <concurrent> HEAD --
+<its files>` is empty) before committing.
 
 A resolved but uncommitted merge exists only in the index and worktree;
 `git merge --abort` and `git reset --hard` destroy it. Before any of them:

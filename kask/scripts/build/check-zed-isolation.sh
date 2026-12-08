@@ -122,6 +122,10 @@ assert_no_match "$repo_root/crates/paths/src/paths.rs" 'FLATPAK_XDG_' \
 
 assert_no_match "$repo_root/crates/zed/src/zed.rs" 'auto_update::|install_release_linux' \
     "zed-kask safe action reaches the upstream updater"
+assert_no_match "$repo_root/crates/zed_actions/src/lib.rs" 'pub mod auto_update' \
+    "zed-kask actions restore the upstream auto_update action module"
+assert_no_match "$repo_root/crates/workspace/src/workspace.rs" 'auto_update::Check' \
+    "zed-kask workspace reaches the upstream updater action"
 assert_no_match "$repo_root/crates/zed/src/zed/app_menus.rs" 'auto_update::Check|auto_update::UpdateZedKask' \
     "menu reaches the upstream updater"
 assert_absent "$repo_root/kask/crates/kask_bridge/src/github_update.rs"
