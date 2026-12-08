@@ -6880,6 +6880,7 @@ impl KaskToolSource for MutableKaskToolSource {
         &self,
         _server_id: &str,
         _caller: Option<hkask_types::WebID>,
+        _agent_id: Option<project::AgentId>,
         _tool: &str,
         _args: serde_json::Value,
         _provenance: hkask_types::InferenceProvenance,

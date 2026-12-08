@@ -3718,6 +3718,7 @@ impl agent::KaskToolSource for ZedKaskToolSource {
         &self,
         server_id: &str,
         caller: Option<hkask_types::WebID>,
+        agent_id: Option<project::AgentId>,
         tool: &str,
         args: serde_json::Value,
         provenance: hkask_types::InferenceProvenance,
@@ -3727,6 +3728,7 @@ impl agent::KaskToolSource for ZedKaskToolSource {
         let runtime = self.runtime.clone();
         let server_id = server_id.to_string();
         let tool = tool.to_string();
+        let agent_identity = agent_id.map(|id| id.to_string());
         Box::pin(async move {
             // zed-kask: D-seam — F6/P2. Attribute metering/regulation spans
             // to the actual calling thread when the host supplied one;
@@ -3734,14 +3736,21 @@ impl agent::KaskToolSource for ZedKaskToolSource {
             // did not (non-thread-tied dispatch — tests, or a future
             // caller that has no `Thread` to derive from). This is a
             // metering/attribution identity, not a capability grant.
-            let agent_id =
+            let caller_webid =
                 caller.unwrap_or_else(|| hkask_types::WebID::for_agent_name("zed-agent"));
             // zed-kask: D100 (M5 write side) — the calling thread's D100
             // mark rides the envelope's parent-set `_meta` to the servers'
             // per-call read side; the plain ToolPort entry (every
             // non-thread-routed caller) stays un-stamped.
             runtime
-                .invoke_with_call_provenance(&server_id, &tool, args, agent_id, provenance)
+                .invoke_with_call_provenance(
+                    &server_id,
+                    &tool,
+                    args,
+                    caller_webid,
+                    agent_identity,
+                    provenance,
+                )
                 .await
                 .map_err(|error| error.to_string())
         })
@@ -5992,12 +6001,14 @@ mod tests {
         let (impl_block, _) = impl_tail
             .split_once("async fn kask_server_env")
             .expect("the impl block's end boundary");
+        // Whitespace-insensitive: rustfmt may wrap the argument list.
+        let normalized: String = impl_block.chars().filter(|c| !c.is_whitespace()).collect();
         let entry_needle = concat!(
             ".invoke_with_call_pro",
-            "venance(&server_id, &tool, args, agent_id, provenance)"
+            "venance(&server_id,&tool,args,caller_webid,agent_identity,provenance"
         );
         assert!(
-            impl_block.contains(entry_needle),
+            normalized.contains(entry_needle),
             "the tool source must route its explicit provenance parameter into the \
              provenance-stamping entry — not the un-stamped ToolPort path"
         );

@@ -7,7 +7,10 @@ use futures::FutureExt as _;
 use gpui::{App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Task};
 use hkask_types::process_global::ProcessGlobal;
 use language_model::{LanguageModelImage, LanguageModelImageExt, LanguageModelToolResultContent};
-use project::context_server_store::{ContextServerStatus, ContextServerStore};
+use project::{
+    AgentId,
+    context_server_store::{ContextServerStatus, ContextServerStore},
+};
 use std::sync::Arc;
 use util::{ResultExt, markdown::MarkdownEscaped};
 
@@ -71,6 +74,12 @@ pub trait KaskToolSource: Send + Sync {
     /// does not widen or narrow what the call may do (see P4.2). `None`
     /// falls back to the pre-existing shared process-level identity.
     ///
+    /// `agent_id` (zed-kask: S10) is the calling thread's intrinsic agent
+    /// identity (`Zed Agent` / `Curator`), captured at the event stream's
+    /// construction with the same D68 discipline as `caller`. It is an
+    /// attribution dimension only — never a capability — and is `None` for
+    /// non-thread-tied dispatch.
+    ///
     /// `provenance` (zed-kask: D100/M5) is the calling thread's inference
     /// provenance, captured at the event stream's construction from the
     /// thread's D100 mark — host-derived, never model-supplied. It rides the
@@ -80,6 +89,7 @@ pub trait KaskToolSource: Send + Sync {
         &self,
         server_id: &str,
         caller: Option<hkask_types::WebID>,
+        agent_id: Option<AgentId>,
         tool: &str,
         args: serde_json::Value,
         provenance: hkask_types::InferenceProvenance,
@@ -711,6 +721,11 @@ impl AnyAgentTool for KaskServerTool {
         // Thread and panicked the editor on prompt send, BH-001) — and the
         // spawned future below outlives this call and cannot re-derive it.
         let caller = event_stream.calling_actor();
+        // zed-kask: S10 — the calling thread's intrinsic agent identity,
+        // captured at stream construction with the same D68 discipline as
+        // `caller`: host-derived, readable inside this update without an
+        // entity lease, and never present in the model-supplied `input`.
+        let agent_id = event_stream.calling_agent_id();
         // zed-kask: D100 (M5 write side) — the calling thread's provenance,
         // captured at stream construction with the same discipline as
         // `caller` above (D68): host-derived, readable inside this update
@@ -753,7 +768,8 @@ impl AnyAgentTool for KaskServerTool {
             // cancellation so `Thread::cancel` can complete even when the child
             // never replies. Cancellation here means "the request may or may not
             // have applied its effect" — never a claim of rollback or success.
-            let dispatch = source.invoke(&server_id, caller, &tool_name, input, provenance);
+            let dispatch =
+                source.invoke(&server_id, caller, agent_id, &tool_name, input, provenance);
             let outcome = futures::select! {
                 result = dispatch.fuse() => result,
                 _ = event_stream.cancelled_by_user().fuse() => {
@@ -1671,14 +1687,16 @@ mod tests {
     /// the right server id, tool name, and arguments. `callers` records the
     /// host-derived caller identity (zed-kask: D-seam — F6/P2) passed to
     /// each `invoke`, in the same order, so tests can assert distinct
-    /// calling threads produce distinct attribution. `provenances`
-    /// records the calling thread's inference provenance (zed-kask:
-    /// D100/M5) the same way.
+    /// calling threads produce distinct attribution. `agent_ids` records
+    /// the calling thread's intrinsic agent identity (zed-kask: S10), and
+    /// `provenances` the calling thread's inference provenance (zed-kask:
+    /// D100/M5), the same way.
     #[derive(Default)]
     struct FakeKaskToolSource {
         descriptors: Vec<KaskToolDescriptor>,
         invocations: std::sync::Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
         callers: std::sync::Arc<std::sync::Mutex<Vec<Option<hkask_types::WebID>>>>,
+        agent_ids: std::sync::Arc<std::sync::Mutex<Vec<Option<AgentId>>>>,
         provenances: std::sync::Arc<std::sync::Mutex<Vec<hkask_types::InferenceProvenance>>>,
     }
 
@@ -1703,6 +1721,7 @@ mod tests {
             &self,
             server_id: &str,
             caller: Option<hkask_types::WebID>,
+            agent_id: Option<AgentId>,
             tool: &str,
             args: serde_json::Value,
             provenance: hkask_types::InferenceProvenance,
@@ -1718,6 +1737,10 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(caller);
+            self.agent_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(agent_id);
             self.provenances
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2159,6 +2182,77 @@ mod tests {
                 hkask_types::InferenceProvenance::PublicProvider,
             ][..],
             "a spoofed provenance argument in the input cannot claim private — the host-derived mark wins"
+        );
+    }
+
+    /// zed-kask: S10 — `KaskServerTool::run` passes the calling thread's
+    /// intrinsic agent identity to `KaskToolSource::invoke`, captured at
+    /// stream construction with the same D68 discipline as `caller`. A
+    /// stream with no agent identity (un-tied test stream) passes `None`.
+    #[gpui::test]
+    async fn kask_server_tool_passes_the_calling_threads_agent_identity(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            use settings::Settings as _;
+            let settings_store = settings::SettingsStore::test(cx);
+            cx.set_global(settings_store);
+            let mut agent_settings = agent_settings::AgentSettings::get_global(cx).clone();
+            agent_settings.tool_permissions.default = settings::ToolPermissionMode::Allow;
+            agent_settings::AgentSettings::override_global(agent_settings, cx);
+        });
+
+        let descriptors = vec![KaskToolDescriptor {
+            server_id: "kask-test".to_string(),
+            name: "hello_tool".to_string(),
+            description: "A governed kask tool".to_string(),
+            input_schema: serde_json::json!({"type": "object", "properties": {}}),
+        }];
+        let agent_ids = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let source = std::sync::Arc::new(FakeKaskToolSource {
+            descriptors: descriptors.clone(),
+            agent_ids: agent_ids.clone(),
+            ..Default::default()
+        });
+
+        let (event_stream, _rx) = ToolCallEventStream::test_for_actor_with_agent(
+            hkask_types::WebID::for_agent_name("curator-test-thread"),
+            crate::CURATOR_AGENT_ID.clone(),
+        );
+        let tool = std::sync::Arc::new(KaskServerTool {
+            source: source.clone(),
+            descriptor: descriptors[0].clone(),
+        });
+        let (mut sender, input) = ToolInput::<serde_json::Value>::test();
+        sender.send_full(serde_json::json!({"query": "hi"}));
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        assert!(task.await.is_ok(), "the dispatch succeeds");
+        assert_eq!(
+            agent_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            &[Some(crate::CURATOR_AGENT_ID.clone())],
+            "the Curator thread's tool call dispatches with its intrinsic agent identity"
+        );
+
+        // An un-tied stream carries no agent identity.
+        let (event_stream, _rx) = ToolCallEventStream::test();
+        let tool = std::sync::Arc::new(KaskServerTool {
+            source,
+            descriptor: descriptors[0].clone(),
+        });
+        let (mut sender, input) = ToolInput::<serde_json::Value>::test();
+        sender.send_full(serde_json::json!({"query": "hi"}));
+        let task = cx.update(|cx| tool.run(input, event_stream, cx));
+        assert!(task.await.is_ok(), "the dispatch succeeds");
+        assert_eq!(
+            agent_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            &[Some(crate::CURATOR_AGENT_ID.clone()), None],
+            "an un-tied stream dispatches with no agent identity"
         );
     }
 

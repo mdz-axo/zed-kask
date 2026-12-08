@@ -1868,7 +1868,8 @@ impl McpRuntime {
         args: Value,
         agent: hkask_types::WebID,
     ) -> Result<Value, crate::tool_port::ToolPortError> {
-        self.invoke_governed(server, tool, args, agent, None).await
+        self.invoke_governed(server, tool, args, agent, None, None)
+            .await
     }
 
     /// The M5 zed-side `_meta` write: agent-driven dispatch stamps the
@@ -1886,9 +1887,10 @@ impl McpRuntime {
         tool: &str,
         args: Value,
         agent: hkask_types::WebID,
+        agent_id: Option<String>,
         call_provenance: hkask_types::InferenceProvenance,
     ) -> Result<Value, crate::tool_port::ToolPortError> {
-        self.invoke_governed(server, tool, args, agent, Some(call_provenance))
+        self.invoke_governed(server, tool, args, agent, agent_id, Some(call_provenance))
             .await
     }
 
@@ -1902,6 +1904,7 @@ impl McpRuntime {
         tool: &str,
         args: Value,
         agent: hkask_types::WebID,
+        agent_id: Option<String>,
         call_provenance: Option<hkask_types::InferenceProvenance>,
     ) -> Result<Value, crate::tool_port::ToolPortError> {
         // S1 Phase 1: observe before dispatch; never blocks.
@@ -1934,6 +1937,7 @@ impl McpRuntime {
                     tracing::info!(
                         target: "reg.mcp.cap",
                         agent = ?agent,
+                        agent_id = agent_id.as_deref().unwrap_or("<none>"),
                         tool = %tool,
                         ceiling = hkask_regulation::DEFAULT_RUNAWAY_CALL_CEILING,
                         "no call ceiling registered for agent - auto-registered at the default runaway ceiling"
@@ -1946,6 +1950,7 @@ impl McpRuntime {
                     tracing::warn!(
                         target: "reg.mcp.cap",
                         agent = ?agent,
+                        agent_id = agent_id.as_deref().unwrap_or("<none>"),
                         tool = %tool,
                         ceiling,
                         "runaway-loop breaker tripped - agent exhausted its per-tick call ceiling"
@@ -1975,11 +1980,23 @@ impl McpRuntime {
             if !hkask_types::event::is_regulation_board_sensing_call(&agent, tool) {
                 let status = if result.is_ok() { "success" } else { "failure" };
                 use hkask_types::event::{CyclePhase, RegulationRecord, Span, SpanKind};
+                // S10: thread-routed calls carry the canonical agent id
+                // (`Zed Agent` / `Curator`) so `reg.mcp` can distinguish the
+                // two agents. Non-thread-routed calls (panel/IPC) omit it.
+                let mut observation = serde_json::json!({
+                    "server": server,
+                    "tool": tool,
+                    "calls": 1,
+                    "status": status,
+                });
+                if let Some(agent_id) = agent_id.as_deref() {
+                    observation["agent_id"] = Value::String(agent_id.to_string());
+                }
                 let record = RegulationRecord::new(
                     agent,
                     Span::from_kind(SpanKind::ToolCompleted),
                     CyclePhase::Act,
-                    serde_json::json!({ "server": server, "tool": tool, "calls": 1, "status": status }),
+                    observation,
                     0,
                 );
                 if let Err(e) = sink.persist(&record) {
@@ -3155,6 +3172,34 @@ mod metering_tests {
         }
     }
 
+    /// A `RegulationSink` that records every persisted record's
+    /// (observer WebID, observation) — the oracle for the S10 agent
+    /// dimension on `reg.mcp` call-settled spans.
+    #[derive(Default)]
+    struct ObservationSink(std::sync::Mutex<Vec<(WebID, Value)>>);
+
+    impl hkask_types::RegulationSink for ObservationSink {
+        fn persist(
+            &self,
+            event: &hkask_types::RegulationRecord,
+        ) -> Result<(), hkask_types::InfrastructureError> {
+            self.0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((event.observer_webid, event.observation.clone()));
+            Ok(())
+        }
+
+        fn persist_if_absent(
+            &self,
+            _source_event_id: &str,
+            event: &hkask_types::RegulationRecord,
+        ) -> Result<bool, hkask_types::InfrastructureError> {
+            self.persist(event)?;
+            Ok(true)
+        }
+    }
+
     /// The regulation loop's own board-sensing polls (the 10s
     /// awaiting-review-count reads under the kask-panel persona) do not
     /// journal `reg.tool.completed` records — measured 2026-10-02, those
@@ -3241,6 +3286,55 @@ mod metering_tests {
                 "kanban_board_list".to_string()
             ],
             "real-agent calls keep their journal records, including to sensing tools"
+        );
+    }
+
+    /// S10: a thread-routed governed call journals the canonical agent id
+    /// in its `reg.mcp` observation, while a plain `invoke` (panel/IPC
+    /// path) omits it. The observer WebID remains the per-thread metering
+    /// identity.
+    #[tokio::test]
+    async fn governed_invoke_records_the_agent_identity_in_the_observation() {
+        let ledger = Arc::new(RwLock::new(RegulationLedger::with_threshold(100)));
+        let cyber = Arc::new(RwLock::new(CyberneticsLoop::new(ledger)));
+        let sink = Arc::new(ObservationSink::default());
+        let runtime = McpRuntime::new().with_governance(cyber, sink.clone());
+        seed_ping_metadata(&runtime).await;
+
+        let thread_webid = WebID::for_agent_name("native-thread:Curator:session-1");
+        let _ = runtime
+            .invoke_with_call_provenance(
+                "fixture",
+                "ping",
+                Value::Null,
+                thread_webid,
+                Some("Curator".to_string()),
+                hkask_types::InferenceProvenance::PublicProvider,
+            )
+            .await;
+
+        {
+            let records = sink
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert_eq!(records.len(), 1);
+            assert_eq!(records[0].0, thread_webid);
+            assert_eq!(records[0].1["agent_id"], "Curator");
+        }
+
+        // The plain `invoke` path (panel/IPC) carries no agent identity.
+        let _ = runtime
+            .invoke("fixture", "ping", Value::Null, WebID::new())
+            .await;
+        let records = sink
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(records.len(), 2);
+        assert!(
+            records[1].1.get("agent_id").is_none(),
+            "non-thread-routed calls must omit the agent dimension"
         );
     }
 

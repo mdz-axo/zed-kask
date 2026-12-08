@@ -4247,7 +4247,16 @@ impl acp_thread::AgentConnection for NativeAgentConnection {
     }
 
     fn telemetry_id(&self) -> SharedString {
-        "zed".into()
+        // S10: the native engine hosts two agents. Keep Zed's historical
+        // telemetry id and give Curator its own; any other native agent id
+        // reports itself rather than being mislabeled as Zed.
+        if &self.1 == &*CURATOR_AGENT_ID {
+            "curator".into()
+        } else if &self.1 == &*ZED_AGENT_ID {
+            "zed".into()
+        } else {
+            self.1.0.clone()
+        }
     }
 
     fn new_session(
@@ -5912,6 +5921,23 @@ mod internal_tests {
 
             assert!(available_native_agent(cx).models.is_empty());
         });
+    }
+
+    /// S10: the native connection's telemetry identity distinguishes the
+    /// two agents on the shared engine. Zed keeps its historical `"zed"`;
+    /// Curator reports `"curator"`.
+    #[gpui::test]
+    async fn telemetry_id_distinguishes_curator_from_zed(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let thread_store = cx.new(|cx| ThreadStore::new(cx));
+        let agent = cx.update(|cx| NativeAgent::new(thread_store, Templates::new(), fs, cx));
+
+        let zed = NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone());
+        let curator = NativeAgentConnection(agent, CURATOR_AGENT_ID.clone());
+
+        assert_eq!(zed.telemetry_id().as_ref(), "zed");
+        assert_eq!(curator.telemetry_id().as_ref(), "curator");
     }
 
     #[gpui::test]

@@ -2325,7 +2325,8 @@ impl Thread {
                 cancellation_rx,
                 self.sandbox_grants.clone(),
                 Some(cx.weak_entity()),
-                Some(native_thread_calling_actor(self.id())),
+                Some(native_thread_calling_actor(self.id(), self.agent_id())),
+                Some(self.agent_id().clone()),
                 hkask_types::InferenceProvenance::from_private_flag(
                     self.kask.is_private_inference(),
                 ),
@@ -3978,7 +3979,7 @@ impl Thread {
             (ifc_enabled || self.kask.ifc_provenance_prototype())
                 .then(|| paths::logs_dir().join("hkask-ifc-observe.jsonl")),
         );
-        let ifc_caller = native_thread_calling_actor(self.id());
+        let ifc_caller = native_thread_calling_actor(self.id(), self.agent_id());
         if !ifc_enabled {
             hkask_types::ifc::clear_call_context(&ifc_caller);
         }
@@ -6564,7 +6565,8 @@ impl Thread {
             cancellation_rx,
             self.sandbox_grants.clone(),
             Some(cx.weak_entity()),
-            Some(native_thread_calling_actor(self.id())),
+            Some(native_thread_calling_actor(self.id(), self.agent_id())),
+            Some(self.agent_id().clone()),
             hkask_types::InferenceProvenance::from_private_flag(self.kask.is_private_inference()),
         );
         tool_event_stream.calling_session_id = Some(self.id().to_string());
@@ -6576,7 +6578,7 @@ impl Thread {
         let ifc_context = self
             .kask
             .ifc_call_context(self.id().to_string(), self.prompt_id.to_string());
-        let ifc_caller = native_thread_calling_actor(self.id());
+        let ifc_caller = native_thread_calling_actor(self.id(), self.agent_id());
         if ifc_context.enabled {
             hkask_types::ifc::publish_call_context(&ifc_caller, ifc_context.clone());
         } else {
@@ -9876,6 +9878,13 @@ pub struct ToolCallEventStream {
     /// executes inside `handle_completion_event`'s `update`, where a
     /// `WeakEntity` read of the leased Thread double-lease-panics (BH-001).
     calling_actor: Option<hkask_types::WebID>,
+    /// zed-kask: S10 — the calling thread's intrinsic agent identity
+    /// (`Zed Agent` / `Curator`), captured at construction from
+    /// `Thread::agent_id()` with the same D68 discipline as `calling_actor`:
+    /// read once where `self` is available inside the tool-dispatch update,
+    /// never through the `thread` handle, never from model-supplied tool
+    /// arguments. `None` for streams not tied to a live thread.
+    calling_agent_id: Option<AgentId>,
     /// zed-kask: D100 (M5 write side) — the calling thread's inference
     /// provenance, captured at construction from its D100 mark
     /// (`KaskThreadState::is_private_inference`). Same capture discipline as
@@ -9979,12 +9988,17 @@ pub(crate) fn rehydrate_spillover_vault_from_db_messages(
     }
 }
 
-/// zed-kask: D68 — the `WebID` identity of a native thread's session: the
-/// value `ToolCallEventStream` captures as its `calling_actor` at
-/// construction. Derived from the session id only, never from tool
-/// arguments, so a model cannot spoof it.
-fn native_thread_calling_actor(session_id: &acp_v2::SessionId) -> hkask_types::WebID {
-    hkask_types::WebID::for_agent_name(&format!("native-thread:{session_id}"))
+/// zed-kask: D68/S10 — the `WebID` identity of a native thread's session:
+/// the value `ToolCallEventStream` captures as its `calling_actor` at
+/// construction. Derived from the thread's intrinsic agent id and session
+/// id, never from tool arguments, so a model cannot spoof it. The agent
+/// dimension makes metering/regulation identity agent-scoped; the session
+/// dimension preserves per-thread attribution.
+fn native_thread_calling_actor(
+    session_id: &acp_v2::SessionId,
+    agent_id: &AgentId,
+) -> hkask_types::WebID {
+    hkask_types::WebID::for_agent_name(&format!("native-thread:{agent_id}:{session_id}"))
 }
 
 /// S1 Phase 1: read `kask.security.ifc_enabled` from merged settings.
@@ -10059,6 +10073,18 @@ impl ToolCallEventStream {
         (stream, receiver)
     }
 
+    /// Like [`Self::test_for_actor`], with an explicit intrinsic agent
+    /// identity — the test seam for the S10 attribution pins.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_for_actor_with_agent(
+        actor: hkask_types::WebID,
+        agent_id: AgentId,
+    ) -> (Self, ToolCallEventStreamReceiver) {
+        let (mut stream, receiver) = Self::test_for_actor(actor);
+        stream.calling_agent_id = Some(agent_id);
+        (stream, receiver)
+    }
+
     /// Like [`Self::test`], but the returned stream shares the provided
     /// thread-scoped sandbox grants. This mirrors how a real [`Thread`] builds a
     /// distinct event stream per tool call while sharing one set of grants, so
@@ -10080,6 +10106,7 @@ impl ToolCallEventStream {
             None,
             cancellation_rx,
             sandbox_grants,
+            None,
             None,
             None,
             // The fail-closed default for un-tied test streams — the same
@@ -10105,6 +10132,7 @@ impl ToolCallEventStream {
             None,
             cancellation_rx,
             Rc::new(RefCell::new(ThreadSandboxGrants::default())),
+            None,
             None,
             None,
             // The fail-closed default for un-tied test streams — the same
@@ -10134,6 +10162,7 @@ impl ToolCallEventStream {
         sandbox_grants: Rc<RefCell<ThreadSandboxGrants>>,
         thread: Option<WeakEntity<Thread>>,
         calling_actor: Option<hkask_types::WebID>,
+        calling_agent_id: Option<AgentId>,
         calling_provenance: hkask_types::InferenceProvenance,
     ) -> Self {
         Self {
@@ -10146,6 +10175,7 @@ impl ToolCallEventStream {
             sandbox_grants,
             thread,
             calling_actor,
+            calling_agent_id,
             calling_provenance,
             ifc_context: None,
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
@@ -10279,6 +10309,14 @@ impl ToolCallEventStream {
 
     pub fn calling_actor(&self) -> Option<hkask_types::WebID> {
         self.calling_actor
+    }
+
+    /// zed-kask: S10 — the calling thread's intrinsic agent identity
+    /// (`Zed Agent` / `Curator`), captured at construction with the same
+    /// D68 discipline as `calling_actor`. `None` for streams not tied to a
+    /// live thread (tests, `ToolCallEventStream::test()`).
+    pub fn calling_agent_id(&self) -> Option<AgentId> {
+        self.calling_agent_id.clone()
     }
 
     /// zed-kask: D100 (M5 write side) — the calling thread's inference
@@ -11736,6 +11774,7 @@ mod tests {
             Rc::default(),
             None,
             None,
+            None,
             hkask_types::InferenceProvenance::PublicProvider,
         );
         let authorize = cx.update(|cx| {
@@ -12571,7 +12610,12 @@ mod tests {
         // the `TestAppContext` later borrowed mutably by `cx.update`.
         let stream_for = |thread: &Entity<Thread>, cx: &App| {
             let (cancellation_tx, cancellation_rx) = watch::channel(false);
-            let actor = thread.read_with(cx, |t, _| native_thread_calling_actor(t.id()));
+            let (actor, agent_id) = thread.read_with(cx, |t, _| {
+                (
+                    native_thread_calling_actor(t.id(), t.agent_id()),
+                    t.agent_id().clone(),
+                )
+            });
             let stream = ToolCallEventStream::new(
                 LanguageModelToolUseId::from("test-tool-use"),
                 acp_v2::ToolCallId::new("0:test-tool-use"),
@@ -12581,6 +12625,7 @@ mod tests {
                 Rc::new(RefCell::new(ThreadSandboxGrants::default())),
                 Some(thread.downgrade()),
                 Some(actor),
+                Some(agent_id),
                 hkask_types::InferenceProvenance::PublicProvider,
             );
             (stream, cancellation_tx)
@@ -12611,6 +12656,67 @@ mod tests {
         );
     }
 
+    /// S10: the metering identity carries the thread's intrinsic agent
+    /// identity as well as its session id. A Curator thread and a Zed thread
+    /// with the same session id produce different actors, and the stream
+    /// captures both dimensions at construction.
+    #[gpui::test]
+    async fn calling_actor_carries_the_threads_agent_identity(cx: &mut TestAppContext) {
+        let (thread, _events, _fake) = setup_thread_for_test(cx).await;
+
+        let (zed_actor, zed_agent_id) = thread.read_with(cx, |t, _| {
+            (
+                native_thread_calling_actor(t.id(), t.agent_id()),
+                t.agent_id().clone(),
+            )
+        });
+        assert_eq!(zed_agent_id, crate::ZED_AGENT_ID.clone());
+
+        thread.update(cx, |thread, cx| {
+            thread.set_agent_id(crate::CURATOR_AGENT_ID.clone(), cx);
+        });
+        let (curator_actor, curator_agent_id) = thread.read_with(cx, |t, _| {
+            (
+                native_thread_calling_actor(t.id(), t.agent_id()),
+                t.agent_id().clone(),
+            )
+        });
+        assert_eq!(curator_agent_id, crate::CURATOR_AGENT_ID.clone());
+        assert_ne!(
+            zed_actor, curator_actor,
+            "the agent dimension must change the metering identity"
+        );
+
+        // The stream captures both dimensions at construction.
+        let (stream, _tx) = cx.update(|cx| {
+            let (cancellation_tx, cancellation_rx) = watch::channel(false);
+            let (actor, agent_id) = thread.read_with(cx, |t, _| {
+                (
+                    native_thread_calling_actor(t.id(), t.agent_id()),
+                    t.agent_id().clone(),
+                )
+            });
+            let stream = ToolCallEventStream::new(
+                LanguageModelToolUseId::from("test-tool-use"),
+                acp_v2::ToolCallId::new("0:test-tool-use"),
+                ThreadEventStream::new(mpsc::unbounded().0),
+                None,
+                cancellation_rx,
+                Rc::new(RefCell::new(ThreadSandboxGrants::default())),
+                Some(thread.downgrade()),
+                Some(actor),
+                Some(agent_id),
+                hkask_types::InferenceProvenance::PublicProvider,
+            );
+            (stream, cancellation_tx)
+        });
+        assert_eq!(stream.calling_actor(), Some(curator_actor));
+        assert_eq!(
+            stream.calling_agent_id(),
+            Some(crate::CURATOR_AGENT_ID.clone())
+        );
+    }
+
     /// BH-001 regression pin (D68): `calling_actor` must be callable from
     /// inside a `Thread` update. `Thread::run_tool` constructs the stream and
     /// dispatches the tool inside `handle_completion_event`'s update, so the
@@ -12628,7 +12734,12 @@ mod tests {
         // thread — exactly how `Thread::run_tool` does it.
         let (stream, _cancellation_tx) = cx.update(|cx| {
             let (cancellation_tx, cancellation_rx) = watch::channel(false);
-            let actor = thread.read_with(cx, |t, _| native_thread_calling_actor(t.id()));
+            let (actor, agent_id) = thread.read_with(cx, |t, _| {
+                (
+                    native_thread_calling_actor(t.id(), t.agent_id()),
+                    t.agent_id().clone(),
+                )
+            });
             let stream = ToolCallEventStream::new(
                 LanguageModelToolUseId::from("test-tool-use"),
                 acp_v2::ToolCallId::new("0:test-tool-use"),
@@ -12638,6 +12749,7 @@ mod tests {
                 Rc::new(RefCell::new(ThreadSandboxGrants::default())),
                 Some(thread.downgrade()),
                 Some(actor),
+                Some(agent_id),
                 hkask_types::InferenceProvenance::PublicProvider,
             );
             (stream, cancellation_tx)
@@ -12651,8 +12763,8 @@ mod tests {
             assert!(actor.is_some(), "a live thread must produce an identity");
             assert_eq!(
                 actor,
-                Some(native_thread_calling_actor(thread.id())),
-                "the captured actor must be the thread's session identity"
+                Some(native_thread_calling_actor(thread.id(), thread.agent_id())),
+                "the captured actor must be the thread's agent-scoped session identity"
             );
         });
     }
@@ -12672,7 +12784,12 @@ mod tests {
         // the stream: the mark is read where the thread is available.
         let (public_stream, _tx) = cx.update(|cx| {
             let (cancellation_tx, cancellation_rx) = watch::channel(false);
-            let actor = thread.read_with(cx, |t, _| native_thread_calling_actor(t.id()));
+            let (actor, agent_id) = thread.read_with(cx, |t, _| {
+                (
+                    native_thread_calling_actor(t.id(), t.agent_id()),
+                    t.agent_id().clone(),
+                )
+            });
             let stream = ToolCallEventStream::new(
                 LanguageModelToolUseId::from("test-tool-use"),
                 acp_v2::ToolCallId::new("0:test-tool-use"),
@@ -12682,6 +12799,7 @@ mod tests {
                 Rc::new(RefCell::new(ThreadSandboxGrants::default())),
                 Some(thread.downgrade()),
                 Some(actor),
+                Some(agent_id),
                 hkask_types::InferenceProvenance::from_private_flag(
                     thread.read_with(cx, |t, _| t.kask.is_private_inference()),
                 ),
@@ -12711,6 +12829,7 @@ mod tests {
                 None,
                 cancellation_rx,
                 Rc::new(RefCell::new(ThreadSandboxGrants::default())),
+                None,
                 None,
                 None,
                 hkask_types::InferenceProvenance::from_private_flag(
