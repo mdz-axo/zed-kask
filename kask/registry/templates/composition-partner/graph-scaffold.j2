@@ -1,0 +1,13 @@
+{# goal: Serialize an author-approved composition graph object as deterministic, human-readable JSON, which is valid YAML 1.2 for the Composition panel's parser. #}
+[inference]
+contract:
+  input:
+    generated_at: string
+    sources: array
+    story: object
+    process: object
+  output:
+    graph_json: string
+---
+
+{{ {"version": 1, "generated_at": generated_at, "sources": sources, "story": story, "process": process} | tojson(indent=2) }}

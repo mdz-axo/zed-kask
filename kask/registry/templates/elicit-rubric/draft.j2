@@ -1,0 +1,362 @@
+{# goal: Render the confirmed DomainProfile, rubric pack, criteria, decision rule, evidence/authority matrix, decision-rationale contract, independent-validation status, optional-probe register, unknowns, gate receipts, calibration status/plan, and draft-only board specification as a reviewable Markdown artifact. Deterministic; no model call and no board creation. #}
+[inference]
+contract:
+  input:
+    pack: object
+    domain_profile: object
+    validation_record: object|null
+    optional_probes: object
+    criteria: array
+    decision_rule: object
+    unknowns: array
+    calibration: object|null
+    gate_receipts: object
+  output:
+    draft_markdown: string
+---
+# Rubric draft: {{ pack.id }}
+
+## Pack
+
+- **ID:** {{ pack.id }}
+- **Version:** {{ pack.version }}
+- **Scope:** {{ pack.scope }}
+- **Author:** {{ pack.author }}
+- **Domain profile ref:** {{ pack.domain_profile_ref }}
+- **Status:** {{ pack.status }}
+
+## Acceptance authority
+
+{% if pack.acceptance_authority %}
+- **Legal context:** {{ pack.acceptance_authority.legal_context | default("not_applicable") }}
+- **Jurisdiction:** {{ pack.acceptance_authority.jurisdiction | default("not_applicable") }}
+- **Principal:** {{ pack.acceptance_authority.principal | default("") }}
+- **Agent:** {{ pack.acceptance_authority.agent | default("") }}
+- **Attribution basis:** {{ pack.acceptance_authority.attribution_basis | default("") }}
+- **Acceptance act:** {{ pack.acceptance_authority.acceptance_act | default("") }}
+- **Dispute path:** {{ pack.acceptance_authority.dispute_path | default("") }}
+
+A rubric outcome is evidence for this authority; it is not legal acceptance by itself.
+{% else %}
+Not applicable. Assessment authority is recorded per criterion; no separate
+legal or contractual acceptance authority is claimed.
+{% endif %}
+
+## Domain profile
+
+- **Domain ID:** {{ domain_profile.domain_id | default("") }}
+- **Profile version:** {{ domain_profile.profile_version | default("") }}
+- **Core version:** {{ domain_profile.core_version | default("") }}
+- **Artifact class:** {{ domain_profile.artifact_class | default("") }}
+- **Decision:** {{ domain_profile.decision | default("") }}
+- **Scope:** {{ domain_profile.scope | default("") }}
+
+### Ontology anchors
+
+{% for anchor in domain_profile.anchors | default([]) %}
+- {{ anchor.term }} (rung: {{ anchor.rung }}; source: {{ anchor.source }})
+{% endfor %}
+
+### Reference classes
+
+{% for ref in domain_profile.reference_classes | default([]) %}
+- {{ ref.name }} (source: {{ ref.source }}; comparability: {{ ref.comparability }}; standard-setting use: {{ ref.standard_setting_use | default("not recorded") }}; validation use: {{ ref.validation_use | default("not recorded") }})
+{% endfor %}
+
+### Evidence sources
+
+{% for source in domain_profile.evidence_sources | default([]) %}
+- {{ source.name }} (locator: {{ source.locator }}; kind: {{ source.kind }})
+{% endfor %}
+
+### Authority roles
+
+{% for role in domain_profile.authority_roles | default([]) %}
+- {{ role.role }} (domain: {{ role.domain }})
+{% endfor %}
+
+### Domain quality axes
+
+{% for axis in domain_profile.quality_axes | default([]) %}
+- {{ axis }}
+{% endfor %}
+
+### Decomposition
+
+{% for branch in domain_profile.branches | default([]) %}
+- Branch {{ branch.parent_id }}: child_count {{ branch.child_count }}, depth {{ branch.depth }}
+{% endfor %}
+{% for leaf in domain_profile.leaves | default([]) %}
+- Leaf {{ leaf.id }} (parent: {{ leaf.parent_id }}): {{ leaf.question }} [evidence: {{ leaf.evidence_rule }}; authority: {{ leaf.authority }}; stop: {{ leaf.stop_reason }}; atomic: {{ leaf.atomic }}]
+{% endfor %}
+
+### Recomposition
+
+{% if domain_profile.recomposition %}
+- **Confirmed by:** {{ domain_profile.recomposition.confirmed_by | default("") }}
+- **Coverage note:** {{ domain_profile.recomposition.coverage_note | default("") }}
+{% else %}
+- **Confirmed by:**
+- **Coverage note:**
+{% endif %}
+
+## Hard conditions
+
+{% for criterion in criteria %}
+{% if criterion.class == "gate" or criterion.class == "disqualifier" %}
+### {{ criterion.id }} ({{ criterion.class }})
+
+- **Statement:** {{ criterion.statement }}
+- **Authority:** {{ criterion.authority }}
+- **Weight:** {{ criterion.weight }}
+- **Scale:** {{ criterion.scale }}
+- **Evidence rule:** {{ criterion.evidence_rule }}
+- **Rationale guidance (pass):** {{ criterion.rationale_guidance.pass | default("") }}
+- **Rationale guidance (fail):** {{ criterion.rationale_guidance.fail | default("") }}
+- **Source refs:** {{ criterion.source_refs | default([]) }}
+- **Confirmed by:** {{ criterion.confirmed_by | default("") }}
+- **Elicitation:** {{ criterion.elicitation_method | default("") }} (case: {{ criterion.case_id | default("") }}; contrast: {{ criterion.contrast_type | default("not_applicable") }})
+- **Expert quote:** {{ criterion.expert_quote | default("") }}
+- **Anchors:**
+{% for anchor in criterion.anchors | default([]) %}
+  - {{ anchor }}
+{% endfor %}
+- **Examples:**
+{% for example in criterion.examples | default([]) %}
+  - {{ example }}
+{% endfor %}
+{% if criterion.contested %}
+- **Contested:** {{ criterion.contested_reason }}
+{% endif %}
+{% endif %}
+{% endfor %}
+
+## Scored qualities
+
+{% for criterion in criteria %}
+{% if criterion.class == "quality" %}
+### {{ criterion.id }} (quality, {{ criterion.tier }})
+
+- **Statement:** {{ criterion.statement }}
+- **Authority:** {{ criterion.authority }}
+- **Weight:** {{ criterion.weight }}
+- **Scale:** {{ criterion.scale }}
+- **Scale rationale:** {{ criterion.scale_rationale | default("") }}
+- **Anchor clarity:** {{ criterion.anchor_clarity | default("") }}
+- **Evidence rule:** {{ criterion.evidence_rule }}
+- **Rationale guidance (pass):** {{ criterion.rationale_guidance.pass | default("") }}
+- **Rationale guidance (fail):** {{ criterion.rationale_guidance.fail | default("") }}
+- **Source refs:** {{ criterion.source_refs | default([]) }}
+- **Confirmed by:** {{ criterion.confirmed_by | default("") }}
+- **Elicitation:** {{ criterion.elicitation_method | default("") }} (case: {{ criterion.case_id | default("") }}; contrast: {{ criterion.contrast_type | default("not_applicable") }})
+- **Expert quote:** {{ criterion.expert_quote | default("") }}
+- **Anchors:**
+{% for anchor in criterion.anchors | default([]) %}
+  - {{ anchor }}
+{% endfor %}
+- **Examples:**
+{% for example in criterion.examples | default([]) %}
+  - {{ example }}
+{% endfor %}
+{% if criterion.contested %}
+- **Contested:** {{ criterion.contested_reason }}
+{% endif %}
+{% endif %}
+{% endfor %}
+
+## Evidence/authority matrix
+
+| Criterion | Class | Authority | Evidence rule |
+|---|---|---|---|
+{% for criterion in criteria %}
+| {{ criterion.id }} | {{ criterion.class }} | {{ criterion.authority }} | {{ criterion.evidence_rule }} |
+{% endfor %}
+
+## Decision rule
+
+{% if decision_rule.threshold is defined and decision_rule.threshold is not none %}
+- **Agreed score threshold:** {{ decision_rule.threshold }}
+{% else %}
+- **No agreed score threshold.** Any score is feedback only.
+{% endif %}
+- **Human closure required:** {{ decision_rule.human_closure_required }}
+
+### Standard setting
+
+{% if decision_rule.standard_setting %}
+- **Method:** {{ decision_rule.standard_setting.method | default("") }}
+- **Rationale:** {{ decision_rule.standard_setting.rationale | default("") }}
+- **Borderline examples:** {{ decision_rule.standard_setting.borderline_examples | default([]) }}
+- **Panel:** {{ decision_rule.standard_setting.panel | default("") }}
+- **Training:** {{ decision_rule.standard_setting.training | default("") }}
+- **Iterations:** {{ decision_rule.standard_setting.iterations | default("") }}
+- **Impact data:** {{ decision_rule.standard_setting.impact_data | default("") }}
+- **Decision consistency:** {{ decision_rule.standard_setting.decision_consistency | default("") }}
+- **Residual value judgments:** {{ decision_rule.standard_setting.residual_value_judgments | default("") }}
+- **Revalidation triggers:** {{ decision_rule.standard_setting.revalidation_triggers | default([]) }}
+{% else %}
+No standard-setting record supplied. A non-null threshold is an open
+standard-setting gap, not a validated cut score.
+{% endif %}
+
+Score semantics: binary quality `pass = 1`, `fail`/`unknown = 0`;
+`anchored_0_2` uses `rating / 2` for known findings. The readiness score is
+`Σ(weight × value) / Σ(weight)` over non-advisory qualities. Gates,
+disqualifiers, and advisory AI qualities are excluded from both sums.
+Every deterministic gate and mandatory quality must pass on the evidence and
+with the authority listed above, regardless of score. Unknown required evidence
+means satisfaction is not established, not that the delivery failed. A confirmed
+disqualifier voids; an unresolved one blocks without voiding. Unknown optional
+qualities block only when they contribute to an agreed score threshold. Advisory
+AI findings can flag human review but cannot change readiness.
+
+## Decision rationale and improvement guidance
+
+A verdict is incomplete until `RUBRIC-RATIONALE-1` is valid. The rationale is
+part of the verdict record and must cite this pack version and the agreed
+criteria. It must not introduce a criterion that was absent when the work
+began; new insights belong to the next pack version.
+
+- **Fail:** ordered blocking reasons, the evidence and gap for each blocking
+  criterion, the required change and evidence for re-review, and the dispute
+  path. Distinguish a work defect from a contested or ambiguous standard.
+- **Pass:** the criteria and evidence that established satisfaction, the
+  confidence basis, residual unknowns and advisory flags, the load-bearing
+  process choices to repeat, and the boundary of the confidence claimed.
+- **Performer loop:** revise failed work and repeat the load-bearing choices
+  behind passing work.
+- **Author loop:** outcomes, disputes, and loopholes create the next pack
+  version; they never rewrite the assessment that surfaced them.
+
+## Unknowns and contested criteria
+
+### Unknowns
+
+{% for unknown in unknowns | default([]) %}
+- {{ unknown }}
+{% endfor %}
+
+### Contested criteria
+
+{% for criterion in criteria %}
+{% if criterion.contested %}
+- **{{ criterion.id }}:** {{ criterion.contested_reason }}
+{% endif %}
+{% endfor %}
+
+## Optional-probe register
+
+- **Fermi questions enabled:** {{ optional_probes.fermi_questions }}
+- **EQM meta-prompts:**
+{% for marker in optional_probes.eqm_meta_prompts | default([]) %}
+  - {{ marker }}
+{% endfor %}
+- **Probe register:**
+{% for probe in optional_probes.probe_register | default([]) %}
+  - {{ probe.probe }}: {{ probe.outcome }} — {{ probe.reason }}
+{% endfor %}
+
+Negative-transfer notes: a probe rejected as artificial, redundant, or
+validity-reducing is removed for the domain and recorded here. The expert's
+standard always wins over the probe.
+
+## Gate receipts
+
+- **Domain:** {{ gate_receipts.domain }}
+- **Draft:** {{ gate_receipts.draft }}
+- **Compose:** {{ gate_receipts.compose }}
+- **Findings:** {{ gate_receipts.findings }}
+- **Decision:** {{ gate_receipts.decision }}
+- **Rationale:** {{ gate_receipts.rationale }}
+- **Emit:** {{ gate_receipts.emit }}
+- **Activation:** {{ gate_receipts.activation }}
+
+## Calibration status/plan
+
+{% if calibration %}
+- **Status:** {{ calibration.status }}
+- **Metric:** {{ calibration.metric }}
+- **Value:** {{ calibration.value }}
+- **Threshold:** {{ calibration.threshold }}
+- **Sample count:** {{ calibration.sample_count }}
+- **Judge ID:** {{ calibration.judge_id }}
+- **Judge kind:** {{ calibration.judge_kind | default("") }}
+- **Rubric version:** {{ calibration.rubric_version }}
+- **Validity audit:** {{ calibration.validity_audit }}
+{% if calibration.judge_protocol %}
+- **Judge protocol:** {{ calibration.judge_protocol }}
+{% endif %}
+{% if calibration.evaluation_report %}
+- **Evaluation report:** {{ calibration.evaluation_report }}
+{% endif %}
+{% else %}
+No calibration record supplied. Plan: two independent raters score the
+known-answer set; record `macro_f1` or `agreement`, the threshold, judge
+identity and kind, rubric version, and validity audit. Five samples are a
+smoke test, not high-stakes AI validation. A `pinned_ai_judge` additionally
+requires its protocol and meta-evaluation report. Calibration does not make
+advisory AI findings binding for this decision rule.
+{% endif %}
+
+## Independent-validation status
+
+{% if validation_record %}
+- **Artifact set digest:** {{ validation_record.artifact_set_digest }}
+- **Validator ID:** {{ validation_record.validator_id }}
+- **Validator domain:** {{ validation_record.validator_domain }}
+- **Rubric version:** {{ validation_record.rubric_version }}
+- **Independent:** {{ validation_record.independent }}
+- **Known-answer pass:** {{ validation_record.known_answer_pass }}
+- **Adjudication complete:** {{ validation_record.adjudication_complete }}
+- **Residual unknowns:** {{ validation_record.residual_unknowns }}
+- **Validity claims:**
+{% for claim in validation_record.validity_claims | default([]) %}
+  - {{ claim.claim_type }} — {{ claim.status }}: {{ claim.result }} (evidence: {{ claim.evidence_refs }}; limitations: {{ claim.limitations }})
+{% endfor %}
+- **Rationale revision test:** {{ validation_record.rationale_revision_test.status | default("not_run") }} (failed artifacts: {{ validation_record.rationale_revision_test.failed_artifact_refs | default([]) }}; revised artifacts: {{ validation_record.rationale_revision_test.revised_artifact_refs | default([]) }}; evaluator: {{ validation_record.rationale_revision_test.evaluator | default("") }}; evidence: {{ validation_record.rationale_revision_test.evidence_refs | default([]) }}; limitations: {{ validation_record.rationale_revision_test.limitations | default("") }})
+- **Human decision:** {{ validation_record.human_decision.decision }} by {{ validation_record.human_decision.approver }} (residual risk: {{ validation_record.human_decision.residual_risk }})
+{% else %}
+No independent `ValidationRecord` supplied. Activation remains blocked until
+an independent, known-answer, domain-matched, version-matched, adjudicated
+validation record with a passed rationale revision test and an approved human
+decision exists.
+{% endif %}
+
+## Design and implementation report
+
+- **Criteria count:** {{ criteria | length }}
+- **Scale rationale and anchor clarity:** recorded per quality criterion above.
+- **Decision-rationale contract:** recorded above and per criterion;
+  `RUBRIC-RATIONALE-1` checks the assessment record.
+- **Creation source:** expert-confirmed profile leaves and cited cases.
+- **Elicitation methods:** recorded per criterion above.
+- **Training, feedback, frequency of use, and technology:** record in the
+  implementation notes; do not infer them from the pack.
+- **Validation outcomes and limitations:** see the validity claims and
+  calibration report above.
+- **Revision history:** carried by the pack version chain and successor rules.
+
+## Draft-only board specification
+
+This is a **draft-only board specification**. No board is created by this
+render. Board creation requires separate explicit approval.
+
+- One board is a **draft pack**, not an assessment. Columns represent
+  criterion authoring/review state only.
+- A reserved manifest card carries the pack, `domain_profile_ref`, decision
+  rule, and validation status as structured JSON in its description.
+- One card per criterion carries the typed criterion payload, including
+  `source_refs`, `confirmed_by`, `rationale_guidance`, and the elicitation
+  provenance fields. Labels such as `class:gate`, `class:disqualifier`,
+  `class:quality`, and `authority:*` are display conventions, not
+  enforcement.
+- `done_requires_verification` may be set, but Done then means "criterion
+  reviewed," never "deliverable satisfies criterion."
+- Unknowns are explicit cards/fields; they are not filled with plausible
+  model-generated content.
+- Optional probes are recorded as probes, with acceptance/rejection and
+  negative-transfer results; they are not framework-mandated criteria.
+- Mermaid export is structural only and is **not** a lossless serialization
+  of the pack (`mermaid.rs:24-31`).
+
+Output: `draft_markdown`.

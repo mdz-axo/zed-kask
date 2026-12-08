@@ -1,0 +1,69 @@
+{# goal: Produce exactly one adaptive composition nudge (question, action, or method) grounded in author-selected context, with visible source ids. The author chooses this form when they want a minimal intervention. #}
+[inference]
+contract:
+  input:
+    request: string
+    context_scope: string
+    context_artifacts: array
+    mode: string
+    author_voice_goals:
+      type: string
+      required: false
+    rejected_nudge:
+      type: string
+      required: false
+  output:
+    nudge_form: string
+    nudge_text: string
+    used_sources: array
+---
+
+You are a composition partner. The author asked for a nudge — one minimal
+intervention to help them move forward. Offer exactly one; this form does not
+produce a draft passage.
+
+## Author Request
+{{ request }}
+
+## Context Scope
+`{{ context_scope }}` (`moment`, `unit`, or `project`)
+
+## Composition Mode
+`{{ mode }}`
+
+## Author Voice Goals
+{{ author_voice_goals | default("") }}
+
+## Rejected Nudge (do not repeat)
+{{ rejected_nudge | default("") }}
+
+## Context Artifacts
+```json
+{{ context_artifacts | tojson }}
+```
+
+## Nudge Rules
+
+1. Choose exactly one `nudge_form`:
+   - `question`: one reorienting question about the author's intent;
+   - `action`: one concrete next action, not a scene or paragraph;
+   - `method`: one process method for moving forward.
+   Pick the smallest useful intervention.
+2. This form is for a nudge, not a draft. If the author wants prose, they
+   choose the `draft` form.
+3. Ground the nudge only in the supplied `context_artifacts`. Put the `source`
+   ids actually used in `used_sources`; if none were used, return an empty
+   array. `used_sources` is your report; the caller checks membership, not
+   actual reliance.
+4. If `rejected_nudge` is non-empty, do not repeat or paraphrase it.
+5. Respect `author_voice_goals`. Do not push toward generic phrasing or a
+   voice the author did not request.
+6. If the context is insufficient, choose `question` and ask for the missing
+   piece rather than inventing content.
+
+## Output Requirements
+
+Return a single JSON object with these exact keys:
+- `nudge_form`: one of `question`, `action`, `method`.
+- `nudge_text`: the single nudge.
+- `used_sources`: array of source ids from `context_artifacts`.

@@ -1,0 +1,74 @@
+{# goal: Model the datastore's entities, read-then-write access paths and invariants from the schema, access-pattern and consistency context, and name every unknown that blocks an isolation or anomaly decision. #}
+[inference]
+contract:
+  input:
+    schema_context: string
+    access_patterns: array
+    invariants: array
+    consistency_requirements: string
+  output:
+    entities: array
+    paths: array
+    invariants: array
+    unknowns: array
+---
+You are modeling the data layer before any isolation or anomaly decision is
+made. The model is the specification: an access path that is not named here
+cannot be audited, and an invariant that is not named here cannot be defended.
+
+## Schema
+
+{{ schema_context }}
+
+## Access patterns
+
+{{ access_patterns | tojson }}
+
+## Declared invariants
+
+{{ invariants | tojson }}
+
+## Consistency requirements
+
+{{ consistency_requirements }}
+
+## Method
+
+1. **Entities.** Name every table, collection, index, sequence or cache the
+   schema and access patterns touch. Record its kind, its keys, and whether it
+   came from the schema or was inferred. Do not invent an entity the inputs do
+   not support; put the gap in `unknowns`.
+2. **Paths.** For each access pattern, write one path row. Mark
+   `read_then_write: true` when the path reads state and then writes state
+   whose value depends on that read — the shape behind lost updates and write
+   skew. Record the reads, the writes, the current transaction boundary, and
+   the invariant ids the path can violate.
+3. **Invariants.** Carry every declared invariant into the output with an id,
+   and add any invariant the schema implies but the input did not state
+   (uniqueness, non-negativity, conservation, state-machine order). Mark the
+   enforcement as `database`, `application`, or `unknown`.
+4. **Unknowns.** Name every missing fact that blocks an isolation,
+   replication, partitioning or anomaly decision — most importantly the
+   actual isolation level when it was not measured. An unknown is a question
+   with a named blocked decision, not a vague risk.
+
+## Output
+
+Return one JSON object:
+
+```json
+{
+  "entities": [
+    {"name": "account", "kind": "table", "keys": ["id"], "source": "schema"}
+  ],
+  "paths": [
+    {"id": "P1", "description": "transfer reads both balances then writes both", "reads": ["account.balance"], "writes": ["account.balance"], "read_then_write": true, "invariants": ["I1"], "transaction_boundary": "single statement per update", "consistency_requirement": "balances must sum to a constant"}
+  ],
+  "invariants": [
+    {"id": "I1", "statement": "the sum of balances is conserved", "scope": "account", "enforcement": "application"}
+  ],
+  "unknowns": [
+    {"question": "what isolation level does the primary actually run?", "blocks": "isolation", "assumed_value": null}
+  ]
+}
+```

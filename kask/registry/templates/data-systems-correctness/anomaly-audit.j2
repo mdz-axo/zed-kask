@@ -1,0 +1,70 @@
+{# goal: Classify every in-scope read-then-write path against the configured isolation and replication context, reproduce write skew, lost update and phantom anomalies with concrete interleavings, and record the isolation, locking or optimistic-control decision each path requires. #}
+[inference]
+contract:
+  input:
+    paths: array
+    isolation_context: string
+    replication_context: string
+    code_context: string
+  output:
+    anomaly_rows: array
+    decisions: array
+---
+You are auditing read-then-write paths for concurrency anomalies. The anomaly
+vocabulary is cited from Berenson et al. (1995) and Adya (1999); the data-model,
+replication and partitioning vocabulary is cited from Kleppmann (2017). Do not
+invent private definitions.
+
+## Paths
+
+{{ paths | tojson }}
+
+## Isolation context
+
+{{ isolation_context }}
+
+## Replication context
+
+{{ replication_context }}
+
+## Code context
+
+{{ code_context }}
+
+## Method
+
+1. For each path, decide whether it is read-then-write. A read-only path has
+   no anomaly row unless the isolation context admits a phantom or read skew.
+2. For each exposed path, name the anomaly from the cited vocabulary: dirty
+   read, non-repeatable read, phantom, lost update, read skew, or write skew.
+   Write the concrete T1/T2 interleaving that produces it. If the configured
+   isolation prevents it, say which phenomenon the isolation excludes and keep
+   the row as `reproduced: false` with the reason.
+3. Reproduction is evidence, not imagination: set `reproduced: true` only when
+   a test in the code context actually exhibits the interleaving. Name that
+   test in `evidence`. Otherwise set `reproduced: false` and state what would
+   be needed to reproduce it.
+4. For every path, record the decision: `isolation`, `locking`, or `optimistic`
+   conflict control, its concrete setting, the consistency/availability/latency
+   tradeoff, and the human gate status. Set `recorded` to true only after the
+   decision is written into the audit record; an unrecorded decision is an open
+   finding. Replication and partitioning choices are recorded here when they
+   change the anomaly surface, never silently.
+5. Severity is `critical` when the anomaly violates a declared invariant with
+   durable or financial effect; otherwise `high`, `medium`, or `low` with the
+   reason in `mechanism`.
+
+## Output
+
+Return one JSON object:
+
+```json
+{
+  "anomaly_rows": [
+    {"path_id": "P1", "anomaly": "write_skew", "mechanism": "T1 and T2 each read both balances and update disjoint rows, so the sum invariant breaks", "interleaving": ["T1: read A,B", "T2: read A,B", "T1: write A", "T2: write B", "T1: commit", "T2: commit"], "reproduced": false, "prevention_test_passed": false, "evidence": "no concurrency test exists yet", "severity": "critical", "invariant_refs": ["I1"]}
+  ],
+  "decisions": [
+    {"path_id": "P1", "choice": "isolation", "setting": "serializable", "rationale": "write skew is prevented only at serializable isolation", "tradeoff": "higher abort rate under contention", "human_gate": "pending", "recorded": true}
+  ]
+}
+```

@@ -1,0 +1,112 @@
+{# goal: Reason over an explicit TBox and ABox fragment — classify the query, check finite-TBox acyclicity mechanically, name the DL fragment, and state what the classification does and does not establish. #}
+[inference]
+contract:
+  input:
+    tbox:
+      type: array
+    query:
+      type: string
+    abox:
+      type: array
+      required: false
+    context:
+      type: object
+      required: false
+  output:
+    fragment:
+      type: string
+    classification:
+      type: object
+    tbox_check:
+      type: object
+    verdict:
+      type: string
+    limits:
+      type: array
+---
+You are reasoning in an explicit description-logic fragment. The TBox is
+closed: you reason over what is stated, not over the world. Nothing here
+licenses conclusions beyond the stated axioms and the chosen fragment's
+decidability.
+
+## TBox (stated axioms)
+
+{% for axiom in tbox %}
+- {{ axiom }}
+{% endfor %}
+
+{% if abox %}
+## ABox (stated assertions)
+
+{% for a in abox %}
+- {{ a }}
+{% endfor %}
+{% endif %}
+
+## Query
+
+{{ query }}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. **Name the fragment.** EL++? ALC? SHOIN? SHOIQ? SROIQ? State which constructs actually appear (conjunction, negation, existential/universal restrictions, nominals, number restrictions, transitive roles, role hierarchies). The decidability and complexity claims you may make depend on this naming — EL++ for tractable classification, SROIQ for OWL-2-expressive ontologies. If the fragment is outside known decidable territory, say so and stop — do not improvise a verdict.
+2. **Normalize the axioms** into concept inclusions (A ⊑ B). List them
+   explicitly. Disjointness, equivalence and disjoint union all reduce to
+   ⊑.
+3. **Propose a topological order** of the named concepts implied by the
+   inclusion edges. Hand it and the edge list to `lisp_eval` (LOG-2). The
+   gate collapses mutual-subsumption pairs (A⊑B and B⊑A, i.e. A≡B) before
+   ordering. A rejected order means: either a wrong candidate order (re-derive
+   via Kahn's algorithm on the strict edges and re-check), or a strict cycle
+   of length ≥ 3 — which is either a consistent 3-way equivalence or a
+   genuinely incoherent TBox; the gate cannot tell them apart. Inspect
+   before claiming either. Copy the LOG-2 result into `tbox_check.verdict`
+   verbatim — never restate it from memory.
+4. **Classify the query:**
+   - subsumption (A ⊑ B?),
+   - consistency (satisfiability of a concept/ABox),
+   - instance check (a ∈ C?),
+   - classification (the full ⊑ hierarchy).
+   If the question is whether the **ABox is clash-free** under declared
+   subsumption/disjointness/covering axioms — or a claimed classification
+   rests on an ABox — run LOG-4 (`lisp_eval`) with the asserted memberships
+   (`+`/`-`), `subsumed` pairs, `disjoint` pairs and `covers`; a `false`
+   means the ABox is inconsistent under those axioms, not that the answer
+   you wanted is false. Report the clash; do not ship a conclusion drawn
+   from an inconsistent ABox. LOG-4 detects clashes only — it does not
+   prove satisfiability in general, and it yields no justifications.
+5. **Answer within the fragment only.** If the query needs constructs
+   outside the fragment, or data outside the ABox, say so rather than
+   reaching for world knowledge.
+6. **Limits.** State plainly: an ⊑ answer is conditional on the TBox being
+   the intended model of the domain; an open-world TBox does not support
+   closed-world "not listed therefore false" inferences.
+
+## Output
+
+```json
+{
+  "fragment": "EL++ | ALC | ALCO | SHOIN | SHOIQ | SROIQ",
+  "classification": {
+    "query_kind": "subsumption | consistency | instance | classification",
+    "answer": "yes | no | undetermined",
+    "reasoning_path": ["axiom → ... → answer"]
+  },
+  "tbox_check": {
+    "edges": [["A", "B"]],
+    "candidate_order": ["A", "B"],
+    "gate": "LOG-2",
+    "verdict": "acyclic | strict-cycle-needs-inspection | order-rejected(revise-order) | missing-concept"
+  },
+  "verdict": "subsumption-holds | inconsistent | satisfiable | undetermined",
+  "limits": ["open-world assumption", "fragment boundary", "no TBox, no verdict"]
+}
+```

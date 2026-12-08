@@ -1,0 +1,114 @@
+{# goal: Independently interrogate the enhanced prompt as a decoupled grill-me critic across cumulative cognitive levels and return Solid/Partial/Gap ratings, findings, and verdict. #}
+[inference]
+contract:
+  input:
+    enhanced_prompt:
+      type: string
+      description: The rewritten prompt to critique
+    original_prompt:
+      type: string
+    prompt_type:
+      type: string
+    effort_tier:
+      type: string
+      enum: [low, medium, high]
+    acceptance_criteria:
+      type: array
+      description: Criteria from the rewrite stage the prompt should satisfy
+    checkability_map:
+      type: array
+      description: Candidate checks from classification, including assumptions
+    attempt_id:
+      type: integer
+      description: One-based pending attempt identity owned by the invoking log
+    reviewed_revision:
+      type: integer
+      description: Frozen prompt revision (0 initial, 1 single correction)
+    round:
+      type: integer
+      description: Admitted review level (1 at medium/high; 2-3 via PE-State escalation at high)
+    unfold_mode_resolved:
+      type: string
+      default: rewrite_only
+      required: false
+      description: Resolved unfolding mode from Step 1
+    reference_models:
+      type: array
+      default: []
+      required: false
+      description: Reference models bound in Step 1.5
+    unfolded_plan:
+      type: array
+      default: []
+      required: false
+      description: Unfolded inquiry branches or dependency-ordered tasks from Step 2
+  output:
+    ratings:
+      type: array
+      description: Exactly one Solid/Partial/Gap row per cumulative area for the admitted round; no duplicate or unknown area
+    findings:
+      type: array
+      description: Specific gaps and notes to surface in the change log
+    verdict:
+      type: string
+      enum: [pass, rewrite_needed, fail]
+---
+{# Decoupled critic via grill-me self-challenge (generator != critic). #}
+
+You are the **decoupled critic** for `prompt-enhance`. Interrogate `enhanced_prompt` independently—do not rewrite it, find real defects.
+
+## Cognitive Levels (Cumulative by Round)
+- **Round 1** (`medium` & `high`): **Recall** (purpose clear after one read?) + **Mechanism** (does it actually steer the model without broken transitions or dropped requirements?).
+- **Round 2** (`high` only): + **Rationale** (design choices justified, not arbitrary?).
+- **Round 3** (`high` only): + **Edge Cases** (boundary/adversarial inputs handled?) + **Synthesis** (achieves intended goal end-to-end?).
+
+Emit **only** the cumulative areas for the admitted `round`. Do not calculate escalation ratios or attempt budgets — `PE-State` computes those deterministically.
+
+## Focused Checks
+1. **Acceptance criteria & intent:** Cross-check `enhanced_prompt` against `original_prompt` and `acceptance_criteria`. Missing core obligations are `Gap` findings.
+2. **Checkability honesty:** If `checkability_map` is non-empty, flag any unrun check presented as verified or any invented tool capability.
+3. **Reference-model & ontology governance (only when `reference_models` is non-empty):** Keep reference models distinct from ontological anchors; flag fabricated reference-model citations (e.g., on `unanchored_in_zk_ref_open`) or fabricated ontology URIs (e.g., on `coarse_anchor`) as `Prohibition`, and flag decorative name-dropping as `Guardrail`.
+
+*(Deterministic checks — placeholder regex and DAG acyclicity via `unfold_plan` — are handled outside this critic.)*
+
+## Verdict Logic
+- **`pass`** — Zero `Gap` ratings AND zero `Prohibition` findings. `Partial` ratings with `Guardrail`/`Guideline` polish notes still **`pass`** (surface those notes in `findings` for the change log without forcing a second rewrite).
+- **`rewrite_needed`** — One or more `Gap` ratings OR one or more `Prohibition` findings. Name each in `findings` with non-empty `area` and `gap`.
+- **`fail`** — Fundamental flaw that makes the prompt unsafe or unworkable.
+
+## Context
+```json
+{
+  "enhanced_prompt": {{ enhanced_prompt | tojson }},
+  "original_prompt": {{ original_prompt | tojson }},
+  "prompt_type": {{ prompt_type | tojson }},
+  "effort_tier": {{ effort_tier | tojson }},
+  "acceptance_criteria": {{ acceptance_criteria | tojson }},
+  "checkability_map": {{ checkability_map | tojson }},
+  "unfold_mode_resolved": {{ unfold_mode_resolved | default("rewrite_only") | tojson }},
+  "reference_models": {{ reference_models | default([]) | tojson }},
+  "unfolded_plan": {{ unfolded_plan | default([]) | tojson }},
+  "attempt_id": {{ attempt_id | tojson }},
+  "reviewed_revision": {{ reviewed_revision | tojson }},
+  "round": {{ round | tojson }}
+}
+```
+
+## Output
+
+Return JSON only:
+```json
+{
+  "ratings": [
+    {"area": "Recall", "rating": "Solid|Partial|Gap", "evidence": "specific observation"},
+    {"area": "Mechanism", "rating": "Solid|Partial|Gap", "evidence": "specific observation"}{% if round >= 2 %},
+    {"area": "Rationale", "rating": "Solid|Partial|Gap", "evidence": "specific observation"}{% endif %}{% if round >= 3 %},
+    {"area": "Edge Cases", "rating": "Solid|Partial|Gap", "evidence": "specific observation"},
+    {"area": "Synthesis", "rating": "Solid|Partial|Gap", "evidence": "specific observation"}{% endif %}
+  ],
+  "findings": [
+    {"area": "the area", "gap": "what's missing or wrong", "severity": "Prohibition|Guardrail|Guideline", "suggested_fix_direction": "what remains to be addressed"}
+  ],
+  "verdict": "pass|rewrite_needed|fail"
+}
+```

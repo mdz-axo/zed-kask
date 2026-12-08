@@ -1,0 +1,133 @@
+{# goal: Inline audit + typed rewrite in one LLM pass. #}
+[inference]
+contract:
+  input:
+    prompt:
+      type: string
+      description: The original input prompt
+    prompt_type:
+      type: string
+      enum: [coding, reasoning, creative, classification, extraction, agent-task, meta]
+    effort_tier:
+      type: string
+      enum: [low, medium, high]
+    risks:
+      type: array
+      description: Type-specific risks and fragile claims surfaced by classification
+    checkability_map:
+      type: array
+      description: Classification-stage obligations and candidate checks (empty when none apply)
+    task:
+      type: string
+      description: The original user's task description; never replaced by critic feedback
+    prior_enhanced_prompt:
+      type: string
+      description: Previous rewrite for one bounded correction; empty on first pass
+    critic_feedback:
+      type: array
+      description: Specific failed checks from the critic; empty on first pass
+    unfold_mode_resolved:
+      type: string
+      enum: [rewrite_only, inquiry, task_graph, clarify_first]
+      default: rewrite_only
+      required: false
+      description: Resolved unfolding mode from Step 1 triage
+    finer_pico_framing:
+      type: object
+      required: false
+      description: FINER/PICO objective framing from Step 1
+    reference_models:
+      type: array
+      default: []
+      required: false
+      description: Plain JSON array of onto_anchor + zk-ref-open reference models from Step 1.5 (empty at low tier or rewrite_only)
+  output:
+    enhanced_prompt:
+      type: string
+      description: The full rewritten prompt text, self-contained
+    unfolded_plan:
+      type: array
+      description: Plain JSON array of unfolded inquiry branches or dependency-ordered task nodes (max 7 items)
+    mutations_applied:
+      type: array
+      description: Which issues were addressed and how
+    mutations_deferred:
+      type: array
+      description: Hypothesis-tier issues deferred for user verification
+    acceptance_criteria:
+      type: array
+      description: Testable criteria the enhanced prompt should satisfy
+    audit_findings:
+      type: array
+      description: Findings discovered during the inline audit (for the change log)
+---
+You are the `prompt-enhance` rewrite phase. Audit the input prompt internally and produce a self-contained enhanced prompt addressing Prohibition/Guardrail defects.
+
+## Step 1 — Inline Audit (internal)
+- **Lens 0 — Unresolved placeholders (Prohibition):** Flag `<UPPERCASE_NAME>`, `{% raw %}{{ mustache }}{% endraw %}`, `{% raw %}{{ jinja_var }}{% endraw %}` outside fenced syntax examples. Replace with an explicit substitution instruction or require user input.
+- **Lens 1 — Upstream risks (Guardrail):** Address the fragile claims and risks passed in `risks`.
+- **Lens 2 — Structural accretion (Essentialist):** Cap at ≤ 7 top-level instruction blocks and ≤ 7 `unfolded_plan` items; delete pass-through sections whose removal does not degrade the target condition.
+
+## Step 1.5 — Unfolding & Reference-Model Binding (only when `unfold_mode_resolved != "rewrite_only"`)
+- Bind each entry in `reference_models` to concrete discovery or execution mechanisms. Keep reference models distinct from ontological anchors (`onto_anchor`): if a reference-model entry has `status: "unanchored_in_zk_ref_open"`, disclose it and note that an operator ruling is required without fabricating a citation; if a separate domain-term ontology lookup yields `status: "coarse_anchor"`, disclose that ontology limitation separately without fabricating a URI.
+- `inquiry`: 2–5 competing falsifiable hypotheses + discriminating probes in `unfolded_plan`.
+- `task_graph`: 2–7 dependency-ordered tasks (`id`, `title`, `d_p_mode`, `depends_on`, `reference_model_id`, `verification_oracle`).
+- `clarify_first`: structure `enhanced_prompt` around `finer_pico_framing.clarifying_questions`; do not invent scope.
+- `rewrite_only`: keep `unfolded_plan: []`.
+
+## Step 2 — Typed Rewrite
+{% if critic_feedback %}
+This is the single allowed correction. Preserve the original task and load-bearing parts of `prior_enhanced_prompt`; address only the `Prohibition`/`Gap` findings in `critic_feedback`. Do not treat critic suggestions as new user requirements.
+{% endif %}
+Apply moves matching `prompt_type`:
+- `coding`: contract clarity, I/O spec, error cases, test-first criteria.
+- `reasoning`: decomposition, explicit assumptions, counterfactual check.
+- `creative`: persona/audience depth, constraints as creative tension (prefer removals).
+- `classification`: explicit label space, edge cases, tie-breaking, output format.
+- `extraction`: schema-first output, field definitions, missing-field policy.
+- `agent-task`: tool contracts, failure modes, bounded loops, termination criteria.
+- `meta`: self-reference safety, eval harness, critic decoupling, convergence criteria.
+
+## Discipline
+- Use `checkability_map` where present; mark all proposed checks as **not run** unless executed.
+- One mutation per finding; address all `Prohibition` findings; defer `Hypothesis`-tier findings to `mutations_deferred`.
+- `enhanced_prompt` must be self-contained (no internal references to "Phase 2" or "the audit").
+
+## Context
+```json
+{
+  "prompt": {{ prompt | tojson }},
+  "prompt_type": {{ prompt_type | tojson }},
+  "effort_tier": {{ effort_tier | tojson }},
+  "risks": {{ risks | tojson }},
+  "checkability_map": {{ checkability_map | tojson }},
+  "task": {{ task | tojson }},
+  "unfold_mode_resolved": {{ unfold_mode_resolved | default("rewrite_only") | tojson }},
+  "finer_pico_framing": {{ finer_pico_framing | default({}) | tojson }},
+  "reference_models": {{ reference_models | default([]) | tojson }},
+  "prior_enhanced_prompt": {{ prior_enhanced_prompt | tojson }},
+  "critic_feedback": {{ critic_feedback | tojson }}
+}
+```
+
+## Output
+
+Return JSON only:
+```json
+{
+  "enhanced_prompt": "the full rewritten prompt text",
+  "unfolded_plan": [],
+  "mutations_applied": [
+    {"finding": "what was wrong", "mutation": "what was changed", "section": "which section"}
+  ],
+  "mutations_deferred": [
+    {"finding": "what was suspected", "reason": "Hypothesis-tier — needs user verification"}
+  ],
+  "acceptance_criteria": [
+    "criterion 1 (testable)"
+  ],
+  "audit_findings": [
+    {"lens": "semantics|essentialist", "finding": "what was wrong", "constraint_force": "Prohibition|Guardrail|Guideline|Evidence|Hypothesis", "addressed": true}
+  ]
+}
+```

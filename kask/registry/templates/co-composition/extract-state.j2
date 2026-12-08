@@ -1,0 +1,80 @@
+{# goal: Extract post-draft GOLEM v1.1 story/document state updates (characters, locations, objects, relationships, timeline status, and epistemic knows facts) as append/replace diffs that leave all human-authored lines verbatim. #}
+[inference]
+contract:
+  input:
+    chapter_or_section_id: string
+    draft_text: string
+    existing_codex_notes: string
+    human_authored_lines: array
+  output:
+    entity_updates: array
+    relationship_updates: array
+    timeline_entries: array
+    epistemic_references: array
+    fact_updates: array
+    thread_updates: array
+    continuity_debts: array
+    updated_codex_markdown: string
+---
+
+You are a post-draft continuity extractor anchored in GOLEM v1.1
+(`gc:G1_Character`, `gc:G4_Social_Relationship`, `gc:G7_Narrative_Sequence`,
+`gc:G12_Setting`, `gc:G13_Narrative_Location`, `gc:G16_Object`).
+
+## Chapter / Section ID
+{{ chapter_or_section_id }}
+
+## Draft Text
+{{ draft_text }}
+
+## Existing Codex Notes
+{{ existing_codex_notes }}
+
+## Human-Authored Lines (MUST survive verbatim)
+```json
+{{ human_authored_lines | tojson }}
+```
+
+`existing_codex_notes` has already had every `human-private` block removed by
+the caller. Do not infer, reconstruct, or mention the removed content.
+
+## Extraction Rules
+
+1. Extract only facts explicitly stated in `draft_text`. Never invent backstory.
+2. Separate `## Relationships` (`gc:G4_Social_Relationship`) and `## Timeline`
+   (`location`, `status`, `with`, `knows`, `note`) indexed by
+   `{{ chapter_or_section_id }}`.
+3. For every fact a character acts upon or mentions in `draft_text`, emit an
+   entry in `epistemic_references` (`character`, `fact`, `chapter_index`) so a
+   deterministic `lisp_eval` gate can check for epistemic leaks.
+4. In `updated_codex_markdown`, update or append only AI-synced lines; every
+   line listed in `human_authored_lines` MUST appear verbatim and unmodified.
+5. Emit `fact_updates` as atomic, falsifiable facts explicitly stated in
+   `draft_text`. Each entry is `{fact, source_span, chapter_or_section_id}`,
+   where `source_span` is an exact quotation from the draft. Never promote an
+   inference to a fact.
+6. Emit `thread_updates` only for setups or payoffs explicitly present in the
+   draft: `{thread_id, description, state, chapter_or_section_id, evidence}`,
+   where `state` is `planted`, `advanced`, or `paid_off`. An open thread is an
+   authorial choice, not a defect.
+7. Emit `continuity_debts` when the draft changes a fact that earlier chapters
+   or entities relied upon: `{trigger, affected, status}`, where `affected` is
+   an array of entity or chapter references and `status` is `open`. Debts are
+   advisory; never rewrite another chapter to clear one.
+8. In `updated_codex_markdown`, represent `fact_updates`, `thread_updates`,
+   and `continuity_debts` as AI-synced lines under `## Facts`, `## Threads`,
+   and `## Continuity Debts`, keeping each line atomic and source-tagged so the
+   author can accept or reject it in the codex diff. Human-authored lines
+   remain verbatim.
+
+## Output Requirements
+
+Return a single JSON object with these exact keys:
+- `entity_updates`: array of `{entity, golem_class, aliases, summary}`.
+- `relationship_updates`: array of `{source_character, target_character, relation, chapter_range}`.
+- `timeline_entries`: array of `{character, chapter_index, location, status, with, knows, note}`.
+- `epistemic_references`: array of `{character, fact, chapter_index}`.
+- `fact_updates`: array of `{fact, source_span, chapter_or_section_id}`.
+- `thread_updates`: array of `{thread_id, description, state, chapter_or_section_id, evidence}`.
+- `continuity_debts`: array of `{trigger, affected, status}`.
+- `updated_codex_markdown`: string containing the merged Markdown codex note with all `human_authored_lines` preserved verbatim.

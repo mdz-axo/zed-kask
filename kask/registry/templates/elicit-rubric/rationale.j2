@@ -1,0 +1,84 @@
+{# goal: Render a validated `DecisionRationale` as the assessment-rationale report: decision status, blocking reasons, per-criterion explanations and guidance, future-work guidance, confidence basis, residual unknowns, assumptions, advisory flags, and human closure. Deterministic; no model call and no verdict computation. #}
+[inference]
+contract:
+  input:
+    pack: object
+    subject_uri: string
+    subject_digest: string
+    decision_receipt: object
+    rationale: object
+  output:
+    rationale_markdown: string
+---
+# Assessment rationale: {{ pack.id }}
+
+- **Pack version:** {{ pack.version }}
+- **Assessment:** {{ rationale.assessment_id }}
+- **Subject:** {{ subject_uri }}
+- **Subject digest:** {{ subject_digest }}
+- **Decision status:** {{ rationale.decision_status }}
+- **Rubric outcome:** {{ "pass" if not decision_receipt.blocks_selection else "fail/blocked" }}
+- **Blocks selection:** {{ rationale.blocks_selection }}
+- **Rationale author:** {{ rationale.rationale_author }}
+- **Dispute path:** {{ rationale.dispute_path }}
+
+## Blocking reasons
+
+{% for reason in rationale.blocking_reasons | default([]) %}
+- {{ reason }}{% endfor %}
+
+## Criterion rationales
+
+{% for item in rationale.criterion_rationales | default([]) %}
+### {{ item.criterion_id }} — {{ item.verdict }}
+
+- **Authority:** {{ item.authority }}
+- **Assessor:** {{ item.assessor }}
+- **Explanation:** {{ item.explanation }}
+- **Evidence:**{% for ref in item.evidence_refs | default([]) %} {{ ref }}{% if not loop.last %};{% endif %}{% endfor %}
+{% if item.revision_guidance | default("") %}
+- **Revision guidance:** {{ item.revision_guidance }}
+{% endif %}
+{% if item.reinforcement_guidance | default("") %}
+- **Reinforcement guidance:** {{ item.reinforcement_guidance }}
+{% endif %}
+
+{% endfor %}
+
+## Revision guidance
+
+{% for item in rationale.revision_guidance | default([]) %}
+- {{ item }}{% endfor %}
+
+## Future-work guidance
+
+{% for item in rationale.future_work_guidance | default([]) %}
+- {{ item }}{% endfor %}
+
+## Confidence basis
+
+{{ rationale.confidence_basis | default("") }}
+
+## Residual unknowns
+
+{% for item in rationale.residual_unknowns | default([]) %}
+- {{ item }}{% endfor %}
+
+## Declared assumptions
+
+{% for item in rationale.declared_assumptions | default([]) %}
+- {{ item }}{% endfor %}
+
+## Advisory flags
+
+{% for item in rationale.advisory_flags | default([]) %}
+- {{ item }}{% endfor %}
+
+## Closure
+
+This is a rubric recommendation, not final acceptance. A named human must
+close the assessment. The rationale is composed only from the validated
+findings, expert-authored guidance, and the decision receipt; it is not a
+model-generated explanation.
+
+Output: `rationale_markdown`.
