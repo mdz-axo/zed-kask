@@ -6,16 +6,19 @@
 //! experiment. The assessment is an index in `[0,1]` plus named flags and a
 //! field-citing rationale — not a probability and not an automatic verdict.
 //!
-//! `eval_set_size` / `eval_set_unit` are optional declared fields (task
-//! `52a39301-a10a-4604-9afd-8d5142cb803a`). Absent both means unknown; no
-//! `SmallEvalSet` flag exists until a declared-size census and threshold
-//! ratification.
+//! `eval_set_size` / `eval_set_unit` are verified fields for the canonical
+//! `eval-set-v1` declaration (task `52a39301-a10a-4604-9afd-8d5142cb803a`):
+//! the registry counts `eval_set_items` and refuses a mismatch. Any other
+//! declaration is unknown; no `SmallEvalSet` flag exists until a
+//! verified-size census and threshold ratification.
 
 use crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID;
 use serde::{Deserialize, Serialize};
 
-/// Validated reliability settings. Defaults are provisional test fixtures,
-/// not calibrated policy; ratification awaits a full registry census.
+/// Validated reliability settings. `no_headroom_baseline_pass_rate` was
+/// ratified at 0.75 by the operator on 2026-12-08 over the 17-seal registry
+/// census; `budget_runs_per_variant` remains a provisional test fixture
+/// pending a consuming procedure.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ReliabilitySettings {
     /// Baseline pass rate at or above which headroom is flagged as at risk.
@@ -29,7 +32,7 @@ pub struct ReliabilitySettings {
 impl Default for ReliabilitySettings {
     fn default() -> Self {
         Self {
-            no_headroom_baseline_pass_rate: 0.95,
+            no_headroom_baseline_pass_rate: 0.75,
             budget_runs_per_variant: 2,
         }
     }
@@ -118,9 +121,9 @@ impl ReliabilitySettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReliabilityFeatures {
     pub baseline_pass_rate: Option<f64>,
-    /// Declared eval-set size (task `52a39301`); `None` = unknown. No
-    /// `SmallEvalSet` flag exists yet — the threshold is a later,
-    /// census-ratified setting.
+    /// Verified eval-set size (canonical `eval-set-v1` only, task
+    /// `52a39301`); `None` = unknown. No `SmallEvalSet` flag exists yet — the
+    /// threshold is a later, census-ratified setting.
     pub eval_set_size: Option<u64>,
     pub rubric_count: usize,
     pub has_disqualifier: bool,
@@ -322,9 +325,9 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_provisional_and_valid() {
+    fn defaults_are_valid_and_ratified() {
         let settings = ReliabilitySettings::default();
-        assert_eq!(settings.no_headroom_baseline_pass_rate, 0.95);
+        assert_eq!(settings.no_headroom_baseline_pass_rate, 0.75);
         assert_eq!(settings.budget_runs_per_variant, 2);
         assert!(settings.validate().is_ok());
     }

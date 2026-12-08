@@ -119,7 +119,7 @@ No production edit occurs in this phase. Each change point gets a stable ID, cha
 | `CP4` | `hkask-experimentation:registry_readback` — `lineage_read` / `population_query` (`kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:691-761`) | `kask/mcp-servers/hkask-mcp-experimentation/tests/tool_behavior.rs` | Exact response envelopes; selection `verdict`/`scientific_outcome`; reject-reason and seal/headroom fields needed by reliability features; the new `reliability` block is read-only and cites its input fields | Drop `reject_reasons` from the fixture readback; the feature-input pin must fail |
 | `CP5` | `hkask-regulation:inference_sensing` — `CyberneticsLoop::sense_inference_resilience` (`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:171-303`) | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle/tests.rs` | Cursor advancement, receipt ordering, escalation on reopen/permanent failure, no escalation on healthy observation | Skip cursor advancement; the receipt pin must fail |
 | `CP6` | `hkask-regulation:sensor_bus` — `SensorBus::register/replace` (`kask/crates/hkask-regulation/src/sensor_provider.rs:45-88`) | `kask/crates/hkask-regulation/src/sensor_provider/tests.rs` | Late-wired replacement by metric; source backfilled by `sense_all` | Register two sensors for one metric without `replace`; the replacement pin must fail |
-| `CP7` | `hkask-experimentation:reliability_settings` — defaults, validation, and env wiring | `hkask-experimentation` settings tests and `hkask-mcp-experimentation` behavior tests | Defaults are the provisional values; out-of-range values are typed errors; env/config overrides are explicit; no statistical parameter exists without a consuming procedure | Set `no_headroom_baseline_pass_rate = 1.0`; validation must reject it |
+| `CP7` | `hkask-experimentation:reliability_settings` — defaults, validation, and env wiring | `hkask-experimentation` settings tests and `hkask-mcp-experimentation` behavior tests | Defaults are the ratified/provisional values; out-of-range values are typed errors; env/config overrides are explicit; no statistical parameter exists without a consuming procedure | Set `no_headroom_baseline_pass_rate = 1.0`; validation must reject it |
 
 ### 4.2 Procedure
 
@@ -179,7 +179,7 @@ receipts are absent.
 | `CP4` | `kask/mcp-servers/hkask-mcp-experimentation/tests/tool_behavior.rs` (`lineage_read_returns_the_same_sections_for_either_id`, `design_spec_is_exposed_through_lineage_and_population`); `kask/crates/hkask-experimentation/src/store.rs` (`reliability_readback_uses_typed_registry_fields`) | No recorded dropped-field mutation receipt |
 | `CP5` | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle/tests.rs` (cursor/receipt/escalation tests, incl. `failed_inference_receipt_persistence_does_not_advance_cursor`, `reopened_inference_circuit_routes_native_escalation`) | No recorded cursor-skip mutation receipt |
 | `CP6` | `kask/crates/hkask-regulation/src/sensor_provider/tests.rs` (`sensor_bus_replaces_late_wired_metric_source`) | No recorded duplicate-registration mutation receipt |
-| `CP7` | `kask/crates/hkask-experimentation/src/reliability.rs` (`defaults_are_provisional_and_valid`, `invalid_settings_are_typed_errors`, `lookup_parses_overrides_and_rejects_bad_values`); `kask/crates/kask_bridge/src/settings.rs` and `mcp_servers/tests.rs` env/allowlist pins | No recorded `no_headroom_baseline_pass_rate = 1.0` mutation receipt |
+| `CP7` | `kask/crates/hkask-experimentation/src/reliability.rs` (`defaults_are_valid_and_ratified`, `invalid_settings_are_typed_errors`, `lookup_parses_overrides_and_rejects_bad_values`); `kask/crates/kask_bridge/src/settings.rs` and `mcp_servers/tests.rs` env/allowlist pins | No recorded `no_headroom_baseline_pass_rate = 1.0` mutation receipt |
 
 **E1 latency acceptance threshold (declared before measurement).** The ranker
 is a pure in-memory policy; the threshold is a regression ceiling, not a
@@ -331,6 +331,7 @@ Equal scores preserve insertion order, matching the current stable `sort_by`; no
 ```rust
 pub struct ReliabilityFeatures {
     pub baseline_pass_rate: Option<f64>,
+    pub eval_set_size: Option<u64>, // verified canonical size; None = unknown
     pub rubric_count: usize,
     pub has_disqualifier: bool,
     pub max_runs: u64,
@@ -358,7 +359,7 @@ pub struct ReliabilityAssessment {
 pub struct RuleBasedReliabilityModel;
 ```
 
-There is no `ReliabilityModel` trait: one concrete implementation does not justify the abstraction. There is no `eval_set_size` or `SmallEvalSet`: the registry stores `eval_set` as opaque JSON (`kask/crates/hkask-experimentation/src/types.rs:320`), and a five-record cross-layer sample found five incompatible shapes. The versioned-schema work is tracked as task `52a39301-a10a-4604-9afd-8d5142cb803a`.
+There is no `ReliabilityModel` trait: one concrete implementation does not justify the abstraction. `eval_set_size` is a **verified** field, not a declared one: the canonical `eval-set-v1` shape carries a non-empty `eval_set_items` array and the registry counts it (task `52a39301-a10a-4604-9afd-8d5142cb803a`, operator ruling 2026-12-08). Every other declaration is unknown; a declared size outside the canonical shape is refused. `SmallEvalSet` remains absent pending a verified-size census and threshold ratification.
 
 **Hidden complexity.** Feature extraction from `ExperimentRecord`, `SealRecord`, `FitnessRecord`, `SelectionRecord`, and prior outcomes; deterministic rule evaluation; score bounding; rationale construction. Legacy `no-headroom` / `measurement-void` markers are read only where the skill contract sanctions them (`.agents/skills/self-improvement/SKILL.md:220-221`); scientific designs use the typed `scientific_outcome` field (`kask/crates/hkask-experimentation/src/types.rs:447-451`).
 
@@ -374,7 +375,7 @@ There is no `ReliabilityModel` trait: one concrete implementation does not justi
 
 | Setting | Default | Status |
 |---|---|---|
-| `no_headroom_baseline_pass_rate` | `0.95` | Provisional; must be in `[0,1)` |
+| `no_headroom_baseline_pass_rate` | `0.75` | Ratified 2026-12-08; must be in `[0,1)` |
 | `budget_runs_per_variant` | `2` | Provisional; positive integer |
 
 No `significance_alpha`, iteration count, or similar statistical parameter is defined: the initial model is deterministic rules, and no statistical procedure consumes one. Such a setting is added only with the procedure that uses it. Settings are exposed through the experimentation MCP server's env/config wiring and documented; invalid values are typed configuration errors, never silently clamped. Because the server is a managed child, the new settings must also be added to the catalog's `config_env` allowlist (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:340-350`) and its registration pin (`kask/crates/kask_bridge/src/mcp_servers/tests.rs:14-24`), or the child will never receive them.
@@ -404,8 +405,10 @@ pub struct InferenceHealthForecast {
 
 pub struct ForecastBasis {
     pub sample_count: u64,
-    pub timeout_ewma: f64,
-    pub saturation_ewma: f64,
+    pub timeout_event_ewma: f64,
+    pub saturation_event_ewma: f64,
+    pub timeout_level: f64,          // diagnostic, not a probability
+    pub saturation_utilization: f64, // diagnostic, not a probability
     pub calibrated: bool, // false until a shadow calibration study supports it
 }
 
@@ -419,7 +422,7 @@ pub trait InferenceSnapshotSource: Send + Sync {
 
 There is no `InferenceHealthForecaster` trait: one concrete EWMA implementation does not justify it. The probability fields are **forecast scores until calibration is demonstrated**; `basis.calibrated` stays false and the readback labels them uncalibrated until the shadow study supports otherwise.
 
-**Hidden complexity.** Rolling window, EWMA of timeout deltas and in-flight saturation, minimum-sample gating, confidence from sample count and variance, and deterministic behavior under out-of-order timestamps. No ML and no causal claim.
+**Hidden complexity.** A trailing `(t - horizon, t)` event window, EWMA of the shared timeout/saturation event indicators, minimum-sample gating, confidence from sample count and variance, and deterministic behavior under out-of-order timestamps. The probability readout is the smoothed frequency of the horizon-level event (a base-rate forecaster), never a clamped telemetry level; the raw levels remain in `ForecastBasis` as diagnostics. `timeout_event` / `saturation_event` are the single event definitions shared with the shadow outcome runner, so the forecast target and the scored outcome cannot drift apart. No ML and no causal claim.
 
 **Seam/adapters.** `InferenceSnapshotSource` is implemented by `LanguageModelInferencePort` in `kask_bridge/src/inference_chat.rs`. It is deliberately separate from `InferenceResilienceSource`: `InferenceCircuit::observe_since` destructively retains only receipts with `id > cursor` (`kask/crates/kask_bridge/src/inference_resilience.rs:151-172`), so a second consumer with its own cursor could discard receipts before `sense_inference_resilience` reads them. Both ports call one shared **non-destructive** snapshot helper on `LanguageModelInferencePort`; the forecast path never calls `observe_since`. `InferenceForecastSensor` implements the crate-private `Sensor` trait and is registered through `SensorBus::replace`.
 
@@ -625,9 +628,14 @@ the reconciliation is
   `schema`; two more carried `design_spec_version`) and **0** carried an
   explicit size key. That confirmed Q4 then: `SmallEvalSet` was not
   computable and the versioned-schema task
-  `52a39301-a10a-4604-9afd-8d5142cb803a` was the prerequisite. The schema
-  has since landed; `SmallEvalSet` remains absent pending a declared-size
-  census and threshold ratification.
+  `52a39301-a10a-4604-9afd-8d5142cb803a` was the prerequisite. The task
+  first landed a declaration-only field; the operator rejected that contract
+  on 2026-12-08 and it now implements the verified `eval-set-v1` shape
+  (`eval_set_schema` + `eval_set_unit` + non-empty `eval_set_items`, size
+  counted by the registry, optional declared size must match). Non-canonical
+  declarations are unknown and a declared size outside the shape is refused.
+  `SmallEvalSet` remains absent pending a verified-size census and threshold
+  ratification.
 - **Seals.** 17 `baseline_pass_rate`, 13 `scientific_headroom`, 12 unsealed.
   The 17 baseline rates are
   `0.0×4, 0.2, 0.25×4, 0.2857, 0.3333, 0.375, 0.5, 0.6, 0.75×2, 0.8`
@@ -657,13 +665,13 @@ the reconciliation is
   `reliability` block for the E2 study and for direct probes; the running
   MCP child serves the E2 code. Phase 0(a) is met.
 
-**Threshold ratification input (operator gate).** The provisional `0.95`
-no-headroom threshold flags **0/17** historical baseline seals, so it has no
+**Threshold ratification (operator gate).** The former provisional `0.95`
+no-headroom threshold flagged **0/17** historical baseline seals, so it had no
 observed discriminating power. Options, with historical flag impact: keep
 `0.95` (0/17, conservative near-saturation only), `0.8` (1/17), or `0.75`
-(3/17). `budget_runs_per_variant = 2` was not census-tested because the
-census did not extract registered-variant counts. No default changes until
-the operator ratifies; the settings remain provisional.
+(3/17). **The operator ratified `0.75` on 2026-12-08.**
+`budget_runs_per_variant = 2` was not census-tested because the census did
+not extract registered-variant counts; it remains provisional.
 
 ### 11.2 E2 prospective study registration (proposed, not sealed, not run)
 
@@ -722,6 +730,20 @@ been recorded.
   reconciliation (bad request id; corrected 4/36 denominator) as a
   baseline-measurement limitation. **Seal / revise / reject / stop is the
   operator's decision; the agent has not sealed.**
+- **Supersession registered 2026-12-08.** The operator rejected the 4/35
+  baseline, so the old registration could not seal. The packet at
+  `~/Documents/zk-data/e2-superseding-registration-2026-12-08.json` is now
+  executed: experiment `exp_b88393b03c4d45bdb9ad09d8ffd286f0` (running,
+  unsealed), baseline variant `var_7f81db1cd5ec44db97a324a1498061a0`,
+  challenger `var_5d4d16c1e1b54759a79583b2993507c9`, baseline fitness
+  `fit_ae76058e0a454a64b0fdb2f59fc3ab78` (36 runs, 4/36), corrected
+  baseline artifacts, the ratified `0.75` threshold disclosed as a flags
+  change, and the formula-consistent stopping rule N=66 with
+  `max_runs = 161`. The old `exp_375dcee9c17a494590d2e2db2337b4b9` is
+  resolved `design_void` (`sel_046bfa4e641e418dbcffc7ad30037660`). Phase
+  0(a)/(b) remain valid; Phase 0(c) restarts under the new registration
+  because the review log is empty, and the seal gate stays closed until
+  three consecutive proposals are logged.
 
 ### 11.3 E4 shadow calibration: tooling landed, study not run
 
@@ -733,6 +755,17 @@ reliability-bin tolerance, Brier reference). It computes diagnostics only;
 it does not collect forecasts, define outcomes, or set
 `ForecastBasis::calibrated`. Six unit tests pin perfect/reference/miscalibrated
 behavior, bin boundaries, and the insufficient-sample refusal.
+
+**Forecaster semantics revised 2026-12-08 (operator-approved).**
+`EwmaForecaster` is now a deterministic base-rate forecaster over the shared
+`timeout_event` / `saturation_event` predicates: the probability is the
+EWMA-smoothed frequency of the horizon-level event over the trailing
+`(t - horizon, t)` window, and the outcome is the same event over the forward
+`(t, t + horizon]` window. Raw timeout count and utilization remain in
+`ForecastBasis` as diagnostics, not probabilities. The predicates are the
+single event definitions shared with the shadow outcome runner, so the
+forecast target and the scored outcome cannot drift apart. The sensor remains
+default-off and `calibrated` remains false.
 
 **The shadow study itself remains proposed—not run.** This session has no
 operational inference-snapshot stream and no forecast/outcome recording
@@ -789,7 +822,7 @@ No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 
 - [x] E3: usage contract tests + updated GEPA skill; measured token/latency with an honest `unmeasured` state when usage is absent; no dollar/energy claim.
 - [x] E1: `ranking.rs` deep module, `RealMemoryPort` delegation, heuristic equivalence including stable ties, privacy/touch invariants, latency benchmark; Curator unchanged; no learned ranker, trace sink, or trainer.
 - [x] E2: `reliability.rs` deep module with concrete rule model, configurable provisional settings, store read method, `lineage_read` reliability block, skill integration; no `SmallEvalSet`, no new tool. Census run and reconciled; prospective study registered, not sealed/run; threshold ratification pending the operator gate.
-- [x] Eval-set declaration schema (task `52a39301`): explicit validated `eval_set_size` + `eval_set_unit` reserved keys, additive guarded columns, `lineage_read` readback, seal-fingerprint coverage, and validation/round-trip/unknown/fingerprint tests. `SmallEvalSet` remains absent pending a declared-size census and threshold ratification.
+- [ ] Eval-set verified-count schema (task `52a39301`): the declaration-only contract landed first and was returned from Review under the operator's 2026-12-08 "checked" ruling. The replacement canonical `eval-set-v1` shape (`eval_set_schema` + `eval_set_unit` + non-empty `eval_set_items`) is in implementation: the registry counts the items, an optional declared size must match, non-canonical declarations are unknown, and a declared size outside the shape is refused. Additive guarded columns, `lineage_read` readback, and seal-fingerprint coverage are retained. `SmallEvalSet` remains absent pending a verified-size census and threshold ratification.
 - [x] E4: `forecast.rs` deep module with concrete `EwmaForecaster`, cursor-isolated snapshot port and shared non-destructive helper, advisory sensor, metric/policy wiring, default off, calibration tooling, and a bounded definition-scoped `ShadowRecorder`. Shadow calibration report (**proposed—not run**); outcome definitions and criterion await the seal gate.
 - [ ] `RA-CS-1 = true` for every domain; zero mixed commits.
 - [ ] `RA-2 overall_status = "pass"` for every domain with observed command output.
@@ -831,3 +864,5 @@ review are not a second execution plan.
 | **Q11** | **Dormant triggers, not active work.** | C1: next public embedding-model migration. S2/S3: resolved scenario forecasts plus a real trajectory representation. X2: paired item-level scores plus independent validity labels. A trigger opens a new task only if a consumer and operator approval exist. |
 | **Q12** | **Task `52a39301` is reviewed on its own criteria.** | The stale `reliability.rs` header is corrected in review; no score/usage schema scope is added. `SmallEvalSet` remains absent pending a declared-size census and threshold ratification. |
 | **Q13** | **`ShadowRecorder` is Serialize-only until persistence exists.** | `Deserialize` is removed because it would bypass constructor/mutation invariants; a validating `TryFrom` is required before any persistence path. |
+| **Q14** | **No-headroom threshold ratified at `0.75`.** | Operator ruling 2026-12-08 over the 17-seal census (0/17 flagged at 0.95, 1/17 at 0.8, 3/17 at 0.75). `budget_runs_per_variant` remains provisional. This is a flags change under the §11.2 instrument-change rule and joins the E2 supersession required by the rejected 4/35 baseline. |
+| **Q15** | **Eval-set size is verified, not declared.** | Operator ruling 2026-12-08. The declaration-only contract is returned from Review. One canonical `eval-set-v1` shape (`eval_set_schema`, `eval_set_unit`, non-empty `eval_set_items`); the registry counts the items; an omitted size is computed, a present size must match; non-canonical declarations are unknown and a declared size outside the shape is refused. |

@@ -26,11 +26,12 @@ authenticate the reports).
 ## Settings
 
 `kask.experimentation.reliability` configures the advisory evaluator-reliability
-readback. Both values are **provisional defaults**, not calibrated policy:
+readback. `no_headroom_baseline_pass_rate` is operator-ratified (2026-12-08);
+`budget_runs_per_variant` remains a **provisional default**, not calibrated policy:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `no_headroom_baseline_pass_rate` | `0.95` | Baseline pass rate at or above which `NoHeadroomRisk` is flagged. Must be in `[0,1)`; the seal already rejects `1.0`. |
+| `no_headroom_baseline_pass_rate` | `0.75` | Baseline pass rate at or above which `NoHeadroomRisk` is flagged. Ratified 2026-12-08 over the 17-seal census (0/17 flagged at 0.95, 1/17 at 0.8, 3/17 at 0.75). Must be in `[0,1)`; the seal already rejects `1.0`. |
 | `budget_runs_per_variant` | `2` | Minimum `max_runs` per registered variant before `BudgetTooSmall` is flagged. Must be positive. |
 
 The MCP child receives non-default values through
@@ -62,15 +63,17 @@ such a setting is added only with the procedure that consumes it.
    declaration: it is stored, exposed through lineage/population reads, and
    joins the seal fingerprint (a post-seal design edit yields a different
    fingerprint rather than silently reusing a stale design); omit it for a
-   legacy artifact experiment. Optional reserved `eval_set` keys
-   `eval_set_size` (positive integer) and `eval_set_unit` (`task | case |
-   rollout | branch | item | scenario | problem | other`) declare the
-   eval-set size explicitly (task `52a39301`). Both are caller-asserted
-   declaration data: the registry validates type, positivity, and the unit
-   vocabulary but does not verify the number against the payload. Absent
-   both means **unknown** — never zero and never inferred; a size without a
-   unit, a unit without a size, a non-positive/non-integer size, or an
-   unknown unit is `invalid_argument`. The fields live inside the
+   legacy artifact experiment. The reserved `eval_set` keys implement the
+   verified-count contract (task `52a39301`, operator ruling 2026-12-08).
+   The one canonical shape is an object with `eval_set_schema` =
+   `eval-set-v1`, `eval_set_unit` (`task | case | rollout | branch | item |
+   scenario | problem | other`), and a non-empty `eval_set_items` array. The
+   registry counts the array; `eval_set_size` may be omitted, and when
+   present it must be a positive integer equal to the counted length. A
+   declaration carrying any reserved key but not this shape — including a
+   declared size outside it — is `invalid_argument`, so an unverified size
+   never enters the registry. A declaration with no reserved key is
+   **unknown** — never zero and never inferred. The fields live inside the
    `eval_set` JSON, so the seal fingerprint already covers them. Optional
    `linked_goal_id` joins the
    experiment to a verification goal; its optional forecast is a separate declaration. Optional
@@ -135,13 +138,14 @@ such a setting is added only with the procedure that consumes it.
 Readback: `lineage_read` takes an experiment id or a variant id and returns
 the full experiment declaration, its seal, fitness records, final evaluations
 and selections; with an experiment id also all variants, with a variant id
-that variant's ancestry chain. The experiment record carries the declared
+that variant's ancestry chain. The experiment record carries the verified
 `eval_set_size` / `eval_set_unit` (null when unknown). Both id forms also
 carry a read-only
 `reliability` block — a bounded `[0,1]` index (not a probability), named
 flags, and a field-citing rationale computed from typed registry state. It is
 advisory: it never blocks declaration or sealing, and its thresholds are the
-provisional `kask.experimentation.reliability` settings. `population_query` lists compact summaries
+ratified/provisional `kask.experimentation.reliability` settings.
+`population_query` lists compact summaries
 (`id`, `hypothesis`, `layer`, `status`, `created_at`, `max_runs`,
 `prediction`, optional `linked_goal_id`), newest first (50 by default, at
 most 200) — the registry's population view for the algedonic agenda and the

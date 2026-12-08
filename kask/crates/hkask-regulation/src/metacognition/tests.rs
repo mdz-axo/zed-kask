@@ -263,8 +263,10 @@ async fn snapshot_carries_advisory_forecast() {
         confidence: 0.5,
         basis: crate::ForecastBasis {
             sample_count: 5,
-            timeout_ewma: 0.2,
-            saturation_ewma: 0.4,
+            timeout_event_ewma: 0.2,
+            saturation_event_ewma: 0.4,
+            timeout_level: 1.0,
+            saturation_utilization: 0.5,
             calibrated: false,
         },
     };

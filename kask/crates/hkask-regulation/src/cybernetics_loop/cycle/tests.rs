@@ -56,7 +56,9 @@ async fn forecast_sensor_registers_only_when_enabled() {
             .cloned();
     }
     let forecast = forecast.expect("enabled forecast sensor emits after min_samples");
-    assert!(forecast.value >= 0.9, "max of timeout/saturation scores");
+    // The fake source repeats one healthy snapshot: no timeout increase and
+    // no saturation event ever enters the trailing horizon window.
+    assert_eq!(forecast.value, 0.0);
     assert!(enabled.inference_forecast_latest().is_some());
 }
 

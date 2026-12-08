@@ -35,6 +35,7 @@ pub use cybernetics_loop::CyberneticsLoop;
 pub use energy::{CallMeterOutcome, DEFAULT_RUNAWAY_CALL_CEILING};
 pub use forecast::{
     EwmaForecaster, ForecastBasis, InferenceHealthForecast, InferenceSnapshotSource,
+    saturation_event, timeout_event,
 };
 pub use inference_resilience::{
     InferenceCircuitState, InferenceInterventionKind, InferenceInterventionReceipt,

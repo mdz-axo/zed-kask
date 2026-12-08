@@ -2215,7 +2215,7 @@ pub struct KaskExperimentationSettingsContent {
 #[derive(Debug, PartialEq, Default, Clone, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct KaskReliabilitySettingsContent {
     /// Baseline pass rate at or above which headroom is flagged as at risk.
-    /// Provisional default 0.95; must be in [0,1).
+    /// Ratified default 0.75 (operator, 2026-12-08); must be in [0,1).
     pub no_headroom_baseline_pass_rate: Option<f64>,
     /// Minimum `max_runs` per registered variant before the budget is flagged.
     /// Provisional default 2; must be positive.

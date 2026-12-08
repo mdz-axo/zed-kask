@@ -356,7 +356,7 @@ impl ExperimentationStore {
                 &[],
             )?;
         }
-        // Task 52a39301: additive guarded columns for the declared eval-set
+        // Task 52a39301: additive guarded columns for the verified eval-set
         // size/unit. Existing rows stay NULL (unknown); there is no backfill
         // and no inference from the heterogeneous eval_set payload.
         let experiment_cols = driver.query("PRAGMA table_info(experiments)", &[])?;
@@ -4295,24 +4295,37 @@ mod tests {
     }
 
     #[test]
-    fn eval_set_size_declaration_round_trips_and_defaults_to_unknown() {
+    fn eval_set_size_is_verified_from_the_canonical_items_and_defaults_to_unknown() {
         let store = store();
-        let declared = propose_eval_set(
+        // Size omitted: the registry computes it from the canonical items.
+        let computed = propose_eval_set(
             &store,
             &serde_json::json!({
-                "task_set": "fixed-5",
-                "eval_set_size": 12,
-                "eval_set_unit": "task"
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [{"id": "a"}, {"id": "b"}, {"id": "c"}]
             }),
         )
-        .expect("declared");
-        assert_eq!(declared.eval_set_size, Some(12));
-        assert_eq!(declared.eval_set_unit.as_deref(), Some("task"));
+        .expect("computed");
+        assert_eq!(computed.eval_set_size, Some(3));
+        assert_eq!(computed.eval_set_unit.as_deref(), Some("task"));
 
-        let reread = store.experiment_by_id(&declared.id).expect("reread");
-        assert_eq!(reread.eval_set_size, Some(12));
+        // Size present: verified against the items and round-tripped.
+        let verified = propose_eval_set(
+            &store,
+            &serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [{"id": "a"}, {"id": "b"}],
+                "eval_set_size": 2
+            }),
+        )
+        .expect("verified");
+        let reread = store.experiment_by_id(&verified.id).expect("reread");
+        assert_eq!(reread.eval_set_size, Some(2));
         assert_eq!(reread.eval_set_unit.as_deref(), Some("task"));
 
+        // No reserved keys: unknown, never inferred.
         let unknown =
             propose_eval_set(&store, &serde_json::json!({"task_set": "fixed-5"})).expect("unknown");
         assert_eq!(unknown.eval_set_size, None);
@@ -4323,14 +4336,46 @@ mod tests {
     fn eval_set_size_validation_refuses_bad_declarations() {
         let store = store();
         for eval_set in [
-            serde_json::json!({"eval_set_size": 0, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": -3, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 1.5, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": "12", "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 12}),
+            // Declared size outside the canonical shape is never stored.
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "task"}),
             serde_json::json!({"eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "widgets"}),
-            serde_json::json!({"eval_set_size": 12, "eval_set_unit": 7}),
+            serde_json::json!({"eval_set_items": [1, 2]}),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v2",
+                "eval_set_unit": "task",
+                "eval_set_items": [1]
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_items": [1]
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "widgets",
+                "eval_set_items": [1]
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": "two"
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": []
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2],
+                "eval_set_size": 3
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2],
+                "eval_set_size": 0
+            }),
         ] {
             let error = propose_eval_set(&store, &eval_set).expect_err("refused");
             assert!(
@@ -4369,12 +4414,20 @@ mod tests {
         };
         let small = propose_eval_set(
             &store,
-            &serde_json::json!({"task_set": "fixed-5", "eval_set_size": 5, "eval_set_unit": "task"}),
+            &serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2, 3, 4, 5]
+            }),
         )
         .expect("small");
         let large = propose_eval_set(
             &store,
-            &serde_json::json!({"task_set": "fixed-5", "eval_set_size": 10, "eval_set_unit": "task"}),
+            &serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+            }),
         )
         .expect("large");
         assert_ne!(
@@ -4385,11 +4438,15 @@ mod tests {
     }
 
     #[test]
-    fn reliability_features_carry_declared_eval_set_size() {
+    fn reliability_features_carry_verified_eval_set_size() {
         let store = store();
         let declared = propose_eval_set(
             &store,
-            &serde_json::json!({"eval_set_size": 12, "eval_set_unit": "task"}),
+            &serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            }),
         )
         .expect("declared");
         assert_eq!(

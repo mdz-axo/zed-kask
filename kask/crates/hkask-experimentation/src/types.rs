@@ -23,6 +23,21 @@ pub const EVAL_SET_UNITS: &[&str] = &[
     "task", "case", "rollout", "branch", "item", "scenario", "problem", "other",
 ];
 
+/// The one canonical countable eval-set shape (task `52a39301`, operator
+/// ruling 2026-12-08). A declaration carrying any reserved key must be this
+/// shape; the registry verifies the size from `eval_set_items`.
+pub const EVAL_SET_SCHEMA_V1: &str = "eval-set-v1";
+pub const EVAL_SET_SCHEMA_KEY: &str = "eval_set_schema";
+pub const EVAL_SET_SIZE_KEY: &str = "eval_set_size";
+pub const EVAL_SET_UNIT_KEY: &str = "eval_set_unit";
+pub const EVAL_SET_ITEMS_KEY: &str = "eval_set_items";
+const RESERVED_EVAL_SET_KEYS: &[&str] = &[
+    EVAL_SET_SCHEMA_KEY,
+    EVAL_SET_SIZE_KEY,
+    EVAL_SET_UNIT_KEY,
+    EVAL_SET_ITEMS_KEY,
+];
+
 /// Experiment lifecycle (§P8.4): proposed at registration, running once the
 /// first variant registers, resolved by the first selection. One selection
 /// resolves an experiment; a further selection is a failed_precondition
@@ -263,7 +278,7 @@ mod eval_set_size_tests {
     use super::*;
 
     #[test]
-    fn absent_keys_are_unknown() {
+    fn absent_reserved_keys_are_unknown() {
         assert_eq!(
             validate_eval_set_size(&serde_json::json!({"task_set": "fixed-5"})).unwrap(),
             None
@@ -272,31 +287,87 @@ mod eval_set_size_tests {
             validate_eval_set_size(&serde_json::json!("prose fixed_task_set")).unwrap(),
             None
         );
+        assert_eq!(
+            validate_eval_set_size(&serde_json::json!([1, 2, 3])).unwrap(),
+            None
+        );
     }
 
     #[test]
-    fn valid_pairs_round_trip() {
-        let (size, unit) = validate_eval_set_size(&serde_json::json!({
-            "eval_set_size": 12,
-            "eval_set_unit": "task"
+    fn canonical_declaration_computes_and_verifies_size() {
+        let computed = validate_eval_set_size(&serde_json::json!({
+            "eval_set_schema": "eval-set-v1",
+            "eval_set_unit": "task",
+            "eval_set_items": [{"id": "a"}, {"id": "b"}]
         }))
         .unwrap()
-        .expect("declared");
-        assert_eq!(size, 12);
-        assert_eq!(unit, "task");
+        .expect("canonical");
+        assert_eq!(computed, (2, "task".to_string()));
+
+        let verified = validate_eval_set_size(&serde_json::json!({
+            "eval_set_schema": "eval-set-v1",
+            "eval_set_unit": "task",
+            "eval_set_items": [{"id": "a"}, {"id": "b"}],
+            "eval_set_size": 2
+        }))
+        .unwrap()
+        .expect("verified");
+        assert_eq!(verified, (2, "task".to_string()));
     }
 
     #[test]
     fn invalid_declarations_are_typed_errors() {
         for eval_set in [
-            serde_json::json!({"eval_set_size": 0, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": -3, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 1.5, "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": "12", "eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 12}),
+            // A declared size outside the canonical shape is never stored.
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "task"}),
             serde_json::json!({"eval_set_unit": "task"}),
-            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "widgets"}),
-            serde_json::json!({"eval_set_size": 12, "eval_set_unit": 7}),
+            serde_json::json!({"eval_set_items": [1, 2]}),
+            // Wrong or missing schema version.
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v2",
+                "eval_set_unit": "task",
+                "eval_set_items": [1]
+            }),
+            // Missing or invalid unit.
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_items": [1]
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "widgets",
+                "eval_set_items": [1]
+            }),
+            // Items must be a non-empty array.
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": "two"
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": []
+            }),
+            // A declared size must match the counted items.
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2],
+                "eval_set_size": 3
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2],
+                "eval_set_size": 0
+            }),
+            serde_json::json!({
+                "eval_set_schema": "eval-set-v1",
+                "eval_set_unit": "task",
+                "eval_set_items": [1, 2],
+                "eval_set_size": 1.5
+            }),
         ] {
             assert!(
                 matches!(
@@ -355,49 +426,74 @@ pub fn validate_design_spec(
     }
 }
 
-/// Validate the reserved eval-set size declaration (task `52a39301`).
+/// Validate the reserved eval-set declaration (task `52a39301`, operator
+/// ruling 2026-12-08: the registry checks the count, it does not take it on
+/// trust).
 ///
-/// `eval_set_size` is an optional positive integer; `eval_set_unit` is
-/// required with it and must be in [`EVAL_SET_UNITS`]. Absent both means
-/// **unknown** — never zero and never inferred from the heterogeneous
-/// payload. Returns the declared `(size, unit)` when present.
+/// The one canonical shape is an object with `eval_set_schema` =
+/// [`EVAL_SET_SCHEMA_V1`], `eval_set_unit` in [`EVAL_SET_UNITS`], and a
+/// non-empty `eval_set_items` array. The verified size is the array length.
+/// `eval_set_size` may be omitted; when present it must be a positive integer
+/// equal to the array length. A declaration carrying any reserved key but not
+/// this shape is refused, so an unverified size never enters the registry. A
+/// declaration with no reserved key is **unknown** — never zero and never
+/// inferred from the heterogeneous payload.
 pub fn validate_eval_set_size(
     eval_set: &serde_json::Value,
 ) -> Result<Option<(u64, String)>, ExperimentationError> {
     let Some(object) = eval_set.as_object() else {
         return Ok(None);
     };
-    match (object.get("eval_set_size"), object.get("eval_set_unit")) {
-        (None, None) => Ok(None),
-        (Some(_), None) => Err(ExperimentationError::EvalSetSizeInvalid(
-            "eval_set_size requires eval_set_unit".to_string(),
-        )),
-        (None, Some(_)) => Err(ExperimentationError::EvalSetSizeInvalid(
-            "eval_set_unit requires eval_set_size (no orphan unit)".to_string(),
-        )),
-        (Some(size), Some(unit)) => {
-            let size = size
-                .as_u64()
-                .filter(|size| *size >= 1 && *size <= i64::MAX as u64)
-                .ok_or_else(|| {
-                    ExperimentationError::EvalSetSizeInvalid(
-                        "eval_set_size must be a positive integer within the i64 range".to_string(),
-                    )
-                })?;
-            let unit = unit.as_str().ok_or_else(|| {
-                ExperimentationError::EvalSetSizeInvalid(
-                    "eval_set_unit must be a string".to_string(),
-                )
+    if !RESERVED_EVAL_SET_KEYS
+        .iter()
+        .any(|key| object.contains_key(*key))
+    {
+        return Ok(None);
+    }
+    let invalid = ExperimentationError::EvalSetSizeInvalid;
+    if object
+        .get(EVAL_SET_SCHEMA_KEY)
+        .and_then(|value| value.as_str())
+        != Some(EVAL_SET_SCHEMA_V1)
+    {
+        return Err(invalid(format!(
+            "reserved eval-set keys require {EVAL_SET_SCHEMA_KEY} = {EVAL_SET_SCHEMA_V1:?} with {EVAL_SET_UNIT_KEY} and a non-empty {EVAL_SET_ITEMS_KEY} array"
+        )));
+    }
+    let unit = object
+        .get(EVAL_SET_UNIT_KEY)
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| invalid(format!("{EVAL_SET_UNIT_KEY} must be a string")))?;
+    if !EVAL_SET_UNITS.contains(&unit) {
+        return Err(invalid(format!(
+            "eval_set_unit must be one of {}; got {unit:?}",
+            EVAL_SET_UNITS.join(", ")
+        )));
+    }
+    let items = object
+        .get(EVAL_SET_ITEMS_KEY)
+        .and_then(|value| value.as_array())
+        .ok_or_else(|| invalid(format!("{EVAL_SET_ITEMS_KEY} must be an array")))?;
+    if items.is_empty() {
+        return Err(invalid(format!(
+            "{EVAL_SET_ITEMS_KEY} must contain at least one item"
+        )));
+    }
+    let computed = items.len() as u64;
+    if let Some(declared) = object.get(EVAL_SET_SIZE_KEY) {
+        let declared = declared
+            .as_u64()
+            .filter(|size| *size >= 1 && *size <= i64::MAX as u64)
+            .ok_or_else(|| {
+                invalid("eval_set_size must be a positive integer within the i64 range".to_string())
             })?;
-            if !EVAL_SET_UNITS.contains(&unit) {
-                return Err(ExperimentationError::EvalSetSizeInvalid(format!(
-                    "eval_set_unit must be one of {}; got {unit:?}",
-                    EVAL_SET_UNITS.join(", ")
-                )));
-            }
-            Ok(Some((size, unit.to_string())))
+        if declared != computed {
+            return Err(invalid(format!(
+                "eval_set_size {declared} does not match {EVAL_SET_ITEMS_KEY} length {computed}"
+            )));
         }
     }
+    Ok(Some((computed, unit.to_string())))
 }
 
 /// Validate a tagged scientific headroom criterion (task `f1a90cd2`): the
@@ -421,10 +517,10 @@ pub struct ExperimentRecord {
     pub layer: String,
     pub genotype_refs: Vec<String>,
     pub eval_set: serde_json::Value,
-    /// Declared eval-set size (task `52a39301`); `None` means unknown —
-    /// never zero and never inferred from the payload.
+    /// Verified eval-set size (canonical `eval-set-v1` only, task
+    /// `52a39301`); `None` means unknown — never zero and never inferred.
     pub eval_set_size: Option<u64>,
-    /// Declared eval-set unit; `None` when the size is unknown.
+    /// Verified eval-set unit; `None` when the size is unknown.
     pub eval_set_unit: Option<String>,
     pub fitness_fn: String,
     pub noise_band: serde_json::Value,

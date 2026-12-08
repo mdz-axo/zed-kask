@@ -348,7 +348,8 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // (the same non-secret DB-path pattern as HKASK_KANBAN_DB and
             // HKASK_RESEARCH_DB).
             "HKASK_EXPERIMENTATION_DB",
-            // Evaluator-reliability rule settings (provisional defaults).
+            // Evaluator-reliability rule settings (no-headroom threshold
+            // ratified 2026-12-08; budget runs per variant provisional).
             "HKASK_EXPERIMENTATION_RELIABILITY_NO_HEADROOM_BASELINE_PASS_RATE",
             "HKASK_EXPERIMENTATION_RELIABILITY_BUDGET_RUNS_PER_VARIANT",
         ],

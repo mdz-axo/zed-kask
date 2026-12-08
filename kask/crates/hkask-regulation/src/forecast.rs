@@ -7,6 +7,7 @@
 //! calibration-only: the probability fields are forecast scores until a
 //! shadow calibration study supports them.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -23,12 +24,39 @@ pub(crate) const DEFAULT_ALPHA: f64 = 0.3;
 pub(crate) const DEFAULT_MIN_SAMPLES: u64 = 5;
 pub(crate) const DEFAULT_HORIZON_SECS: u64 = 60;
 
+/// Bound on the trailing event history. The default 60 s horizon at the 10 s
+/// cybernetics tick needs about six entries; the cap only guards a
+/// pathologically large configured horizon.
+const MAX_EVENT_HISTORY: usize = 4096;
+
+/// The E4 timeout event, detected at `current`: the trailing-window timeout
+/// count strictly increased between adjacent snapshots. This is the single
+/// event definition shared by the forecaster and the shadow outcome runner, so
+/// the forecast target and the scored outcome cannot drift apart.
+#[must_use]
+pub fn timeout_event(previous: &InferenceSnapshot, current: &InferenceSnapshot) -> bool {
+    current.recent_timeout_count > previous.recent_timeout_count
+}
+
+/// The E4 saturation event, detected at `snapshot`: in-flight calls reached
+/// the configured concurrency bound. Shared with the shadow outcome runner.
+#[must_use]
+pub fn saturation_event(snapshot: &InferenceSnapshot) -> bool {
+    snapshot.max_concurrency > 0 && snapshot.in_flight >= snapshot.max_concurrency
+}
+
 /// Provenance for a forecast: the sample state behind the scores.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForecastBasis {
     pub sample_count: u64,
-    pub timeout_ewma: f64,
-    pub saturation_ewma: f64,
+    /// EWMA-smoothed frequency of the timeout horizon event.
+    pub timeout_event_ewma: f64,
+    /// EWMA-smoothed frequency of the saturation horizon event.
+    pub saturation_event_ewma: f64,
+    /// Latest raw trailing-300s timeout count. Diagnostic, not a probability.
+    pub timeout_level: f64,
+    /// Latest raw in-flight/max-concurrency ratio. Diagnostic, not a probability.
+    pub saturation_utilization: f64,
     /// False until a shadow calibration study supports the probability fields.
     pub calibrated: bool,
 }
@@ -51,18 +79,24 @@ pub trait InferenceSnapshotSource: Send + Sync {
     async fn snapshot(&self) -> Result<InferenceSnapshot, InferenceObservationError>;
 }
 
-/// Deterministic EWMA forecaster. No ML, no causal claim.
+/// Deterministic EWMA forecaster over the E4 event definitions. No ML, no
+/// causal claim. The probability readout is the smoothed frequency of the
+/// horizon-level event, not a clamped telemetry level.
 #[derive(Debug, Clone)]
 pub struct EwmaForecaster {
     alpha: f64,
     min_samples: u64,
     horizon_secs: u64,
     sample_count: u64,
-    timeout_ewma: f64,
-    saturation_ewma: f64,
+    timeout_event_ewma: f64,
+    saturation_event_ewma: f64,
     timeout_variance: f64,
     saturation_variance: f64,
     last_observed_at: Option<DateTime<Utc>>,
+    previous_snapshot: Option<InferenceSnapshot>,
+    /// Event detections at prior snapshots, oldest first, over the trailing
+    /// window `(t - horizon, t)`.
+    event_history: VecDeque<(DateTime<Utc>, bool, bool)>,
 }
 
 impl EwmaForecaster {
@@ -72,11 +106,13 @@ impl EwmaForecaster {
             min_samples: min_samples.max(1),
             horizon_secs,
             sample_count: 0,
-            timeout_ewma: 0.0,
-            saturation_ewma: 0.0,
+            timeout_event_ewma: 0.0,
+            saturation_event_ewma: 0.0,
             timeout_variance: 0.0,
             saturation_variance: 0.0,
             last_observed_at: None,
+            previous_snapshot: None,
+            event_history: VecDeque::new(),
         }
     }
 
@@ -92,8 +128,49 @@ impl EwmaForecaster {
         }
         self.last_observed_at = Some(snapshot.observed_at);
 
-        let timeout_sample = snapshot.recent_timeout_count as f64;
-        let saturation_sample = if snapshot.max_concurrency == 0 {
+        // Predict from the trailing window `(t - horizon, t)`: events
+        // detected at prior snapshots only, so the forecast never uses the
+        // current instant that the outcome window `(t, t + horizon]` excludes.
+        let horizon = chrono::Duration::from_std(std::time::Duration::from_secs(self.horizon_secs))
+            .unwrap_or_else(|_| chrono::Duration::zero());
+        let window_start = snapshot.observed_at - horizon;
+        while self
+            .event_history
+            .front()
+            .is_some_and(|(at, _, _)| *at <= window_start)
+        {
+            self.event_history.pop_front();
+        }
+        let timeout_sample = if self.event_history.iter().any(|(_, timeout, _)| *timeout) {
+            1.0
+        } else {
+            0.0
+        };
+        let saturation_sample = if self
+            .event_history
+            .iter()
+            .any(|(_, _, saturation)| *saturation)
+        {
+            1.0
+        } else {
+            0.0
+        };
+
+        // Detect the current events for future forecasts, then append.
+        let timeout_now = self
+            .previous_snapshot
+            .as_ref()
+            .is_some_and(|previous| timeout_event(previous, snapshot));
+        let saturation_now = saturation_event(snapshot);
+        self.previous_snapshot = Some(snapshot.clone());
+        self.event_history
+            .push_back((snapshot.observed_at, timeout_now, saturation_now));
+        while self.event_history.len() > MAX_EVENT_HISTORY {
+            self.event_history.pop_front();
+        }
+
+        let timeout_level = snapshot.recent_timeout_count as f64;
+        let saturation_utilization = if snapshot.max_concurrency == 0 {
             0.0
         } else {
             snapshot.in_flight as f64 / snapshot.max_concurrency as f64
@@ -101,16 +178,16 @@ impl EwmaForecaster {
 
         self.sample_count = self.sample_count.saturating_add(1);
         if self.sample_count == 1 {
-            self.timeout_ewma = timeout_sample;
-            self.saturation_ewma = saturation_sample;
+            self.timeout_event_ewma = timeout_sample;
+            self.saturation_event_ewma = saturation_sample;
         } else {
-            let timeout_delta = timeout_sample - self.timeout_ewma;
-            self.timeout_ewma += self.alpha * timeout_delta;
+            let timeout_delta = timeout_sample - self.timeout_event_ewma;
+            self.timeout_event_ewma += self.alpha * timeout_delta;
             self.timeout_variance = (1.0 - self.alpha)
                 * (self.timeout_variance + self.alpha * timeout_delta * timeout_delta);
 
-            let saturation_delta = saturation_sample - self.saturation_ewma;
-            self.saturation_ewma += self.alpha * saturation_delta;
+            let saturation_delta = saturation_sample - self.saturation_event_ewma;
+            self.saturation_event_ewma += self.alpha * saturation_delta;
             self.saturation_variance = (1.0 - self.alpha)
                 * (self.saturation_variance + self.alpha * saturation_delta * saturation_delta);
         }
@@ -126,13 +203,15 @@ impl EwmaForecaster {
 
         Some(InferenceHealthForecast {
             horizon_secs: self.horizon_secs,
-            timeout_probability: self.timeout_ewma.clamp(0.0, 1.0),
-            saturation_probability: self.saturation_ewma.clamp(0.0, 1.0),
+            timeout_probability: self.timeout_event_ewma.clamp(0.0, 1.0),
+            saturation_probability: self.saturation_event_ewma.clamp(0.0, 1.0),
             confidence,
             basis: ForecastBasis {
                 sample_count: self.sample_count,
-                timeout_ewma: self.timeout_ewma,
-                saturation_ewma: self.saturation_ewma,
+                timeout_event_ewma: self.timeout_event_ewma,
+                saturation_event_ewma: self.saturation_event_ewma,
+                timeout_level,
+                saturation_utilization,
                 calibrated: false,
             },
         })
@@ -219,6 +298,57 @@ mod tests {
         assert_eq!(forecast.basis.sample_count, 3);
         assert!(!forecast.basis.calibrated);
         assert_eq!(forecast.horizon_secs, 60);
+        assert_eq!(forecast.timeout_probability, 0.0);
+        assert_eq!(forecast.saturation_probability, 0.0);
+    }
+
+    #[test]
+    fn event_predicates_match_the_outcome_definitions() {
+        let previous = snapshot(1, 2, 5, 10);
+        assert!(timeout_event(&previous, &snapshot(2, 3, 5, 10)));
+        assert!(!timeout_event(&previous, &snapshot(2, 2, 5, 10)));
+        assert!(!timeout_event(&previous, &snapshot(2, 1, 5, 10)));
+
+        assert!(saturation_event(&snapshot(1, 0, 10, 10)));
+        assert!(!saturation_event(&snapshot(1, 0, 9, 10)));
+        assert!(!saturation_event(&snapshot(1, 0, 0, 0)));
+    }
+
+    #[test]
+    fn forecaster_predicts_the_horizon_event_not_the_level() {
+        // alpha = 1 makes the EWMA equal the latest horizon-event indicator.
+        let mut forecaster = EwmaForecaster::new(1.0, 1, 60);
+
+        // t=0: no prior events; the current saturation is detected for future
+        // forecasts but is not part of the (t-60, t) trailing window.
+        let first = forecaster
+            .observe(&snapshot(0, 0, 10, 10))
+            .expect("forecast");
+        assert_eq!(first.timeout_probability, 0.0);
+        assert_eq!(first.saturation_probability, 0.0);
+        assert_eq!(first.basis.saturation_utilization, 1.0);
+
+        // t=10: the trailing window now contains the t=0 saturation event.
+        let second = forecaster
+            .observe(&snapshot(10, 1, 0, 10))
+            .expect("forecast");
+        assert_eq!(second.timeout_probability, 0.0);
+        assert_eq!(second.saturation_probability, 1.0);
+        assert_eq!(second.basis.timeout_level, 1.0);
+
+        // t=20: the timeout increase detected at t=10 is now in the window.
+        let third = forecaster
+            .observe(&snapshot(20, 1, 0, 10))
+            .expect("forecast");
+        assert_eq!(third.timeout_probability, 1.0);
+        assert_eq!(third.saturation_probability, 1.0);
+
+        // t=90: the 60 s trailing window (30, 90) has evicted both events.
+        let fourth = forecaster
+            .observe(&snapshot(90, 1, 0, 10))
+            .expect("forecast");
+        assert_eq!(fourth.timeout_probability, 0.0);
+        assert_eq!(fourth.saturation_probability, 0.0);
     }
 
     #[test]
@@ -276,7 +406,8 @@ mod tests {
         let signal = sensor.observe().await.expect("signal");
         assert_eq!(signal.metric, SignalMetric::InferenceHealthForecast);
         assert_eq!(signal.set_point, 0.8);
-        assert!(signal.value >= 0.5, "max of timeout/saturation scores");
+        // One healthy snapshot has no prior event in its trailing window.
+        assert_eq!(signal.value, 0.0);
         assert!(latest.read().is_some());
     }
 
