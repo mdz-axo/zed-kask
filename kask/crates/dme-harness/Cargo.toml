@@ -1,0 +1,31 @@
+[package]
+name = "dme-harness"
+version.workspace = true
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Direct-model-edit live-replication harness (Rust; operator ruling 2026-11-06)"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+hkask-types.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+# The probe leg's client: blocking requests against a llama.cpp server
+# the operator runs. The harness links no inference engine and launches
+# no server.
+reqwest = { workspace = true, features = ["blocking", "json"] }
+# The GGUF reader/writer (src/gguf.rs, src/gguf_writer.rs): typed parse errors.
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The F030 gate-acceptance test evaluates the dme-2c/dme-2d gate functions
+# over the real receipt's dme-measure.jq `like` measurement.
+hkask-lisp.workspace = true
+
+[[bin]]
+name = "dme-harness"
+path = "src/main.rs"
+
+[lints]
+workspace = true
