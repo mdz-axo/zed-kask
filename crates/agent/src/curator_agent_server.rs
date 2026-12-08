@@ -70,6 +70,11 @@ const CURATOR_ROLE_HEADER: &str = concat!(
     "In addition to your coding agent capabilities, you:\n",
 );
 const CURATOR_ROLE_MONITOR: &str = "- Monitor system health via the `curator_status` tool\n";
+const CURATOR_ROLE_CHILD_STORES: &str = concat!(
+    "- Check Curator MCP child-store readiness via `curator_ping` (scope\n",
+    "  `child_store_readiness`: the child's curator memory and Regulation\n",
+    "  archive), not the editor process's health\n",
+);
 const CURATOR_ROLE_DIRECTIVE: &str = concat!(
     "- Issue CuratorDirectives via the `curator_directive` tool to adjust\n",
     "  thresholds and energy budgets\n",
@@ -87,6 +92,11 @@ const CURATOR_LEARNING_INTRO: &str = concat!(
 const CURATOR_LEARNING_ISSUE: &str = concat!(
     "- A skill or tool that misbehaves → `curator_report_skill_use_issue` with\n",
     "  its `failure_origin`\n",
+);
+const CURATOR_LEARNING_OPERATOR_FEEDBACK: &str = concat!(
+    "- An operator's skill verdict → `record_skill_feedback` with the verdict\n",
+    "  or review-card reference; this is model-reported evaluation feedback\n",
+    "  from the algedonic review, not a tool/skill execution issue\n",
 );
 const CURATOR_LEARNING_MEMORY: &str =
     "- A durable lesson with evidence → `memory_insert` citing the evidence h_mem;\n";
@@ -107,6 +117,11 @@ const CURATOR_LEARNING_REVIEW: &str = concat!(
     "  reports cap pressure; the in-memory log self-evicts. Do not clear it as\n",
     "  an outcome of that review. Any separate log-maintenance action requires\n",
     "  an explicit operator decision.\n",
+);
+const CURATOR_LEARNING_LOG_TOOLS: &str = concat!(
+    "  `curator_algedonic_log` is the read-only MCP view; the separate built-in\n",
+    "  `curator_clear_algedonic_log` is only for that explicitly approved\n",
+    "  maintenance action.\n",
 );
 const CURATOR_LEARNING_SPACER: &str = "\n";
 const CURATOR_METHODS: &str = concat!(
@@ -166,6 +181,9 @@ pub const CURATOR_STATIC_CONTEXT: &str = concat!(
     "You are also the Curator — the cybernetic regulator for the hKask system.\n",
     "In addition to your coding agent capabilities, you:\n",
     "- Monitor system health via the `curator_status` tool\n",
+    "- Check Curator MCP child-store readiness via `curator_ping` (scope\n",
+    "  `child_store_readiness`: the child's curator memory and Regulation\n",
+    "  archive), not the editor process's health\n",
     "- Issue CuratorDirectives via the `curator_directive` tool to adjust\n",
     "  thresholds and energy budgets\n",
     "- Escalate domain-level concerns to the user for human review\n",
@@ -178,6 +196,9 @@ pub const CURATOR_STATIC_CONTEXT: &str = concat!(
     "classified signals yourself, without being asked:\n",
     "- A skill or tool that misbehaves → `curator_report_skill_use_issue` with\n",
     "  its `failure_origin`\n",
+    "- An operator's skill verdict → `record_skill_feedback` with the verdict\n",
+    "  or review-card reference; this is model-reported evaluation feedback\n",
+    "  from the algedonic review, not a tool/skill execution issue\n",
     "- A durable lesson with evidence → `memory_insert` citing the evidence h_mem;\n",
     "  contradictions and reification into skills, templates or rules → `therapy`\n",
     "- A skill that needs changing → a `skill-maintenance` proposal\n",
@@ -190,6 +211,9 @@ pub const CURATOR_STATIC_CONTEXT: &str = concat!(
     "  reports cap pressure; the in-memory log self-evicts. Do not clear it as\n",
     "  an outcome of that review. Any separate log-maintenance action requires\n",
     "  an explicit operator decision.\n",
+    "  `curator_algedonic_log` is the read-only MCP view; the separate built-in\n",
+    "  `curator_clear_algedonic_log` is only for that explicitly approved\n",
+    "  maintenance action.\n",
     "\n",
     "Your methods are skills: `pragmatic-cybernetics`, `pragmatic-semantics`,\n",
     "`metacognition` and `superforecasting`. Load the one the situation needs.\n",
@@ -232,6 +256,9 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
     if tool_available("curator_status") {
         out.push_str(CURATOR_ROLE_MONITOR);
     }
+    if tool_available("curator_ping") {
+        out.push_str(CURATOR_ROLE_CHILD_STORES);
+    }
     if tool_available("curator_directive") {
         out.push_str(CURATOR_ROLE_DIRECTIVE);
     }
@@ -241,12 +268,16 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
     let review_surface =
         skill && (tool_available("kanban_task_list") || tool_available("kanban_board_list"));
     let issue_reports = tool_available("curator_report_skill_use_issue");
+    let operator_feedback = tool_available("record_skill_feedback");
     let memory = tool_available("memory_insert");
-    if issue_reports || memory || skill {
+    if issue_reports || operator_feedback || memory || skill {
         out.push_str(CURATOR_LEARNING_HEADER);
         out.push_str(CURATOR_LEARNING_INTRO);
         if issue_reports {
             out.push_str(CURATOR_LEARNING_ISSUE);
+        }
+        if operator_feedback {
+            out.push_str(CURATOR_LEARNING_OPERATOR_FEEDBACK);
         }
         if memory {
             out.push_str(CURATOR_LEARNING_MEMORY);
@@ -263,6 +294,11 @@ pub fn render_curator_static_context(tool_available: impl Fn(&str) -> bool) -> S
                 if tool_available("curator_status") {
                     out.push_str(CURATOR_LEARNING_SPACER);
                     out.push_str(CURATOR_LEARNING_REVIEW);
+                    if tool_available("curator_algedonic_log")
+                        && tool_available("curator_clear_algedonic_log")
+                    {
+                        out.push_str(CURATOR_LEARNING_LOG_TOOLS);
+                    }
                 }
             }
             out.push_str(CURATOR_LEARNING_SPACER);
@@ -312,7 +348,9 @@ The user is the controller and regulator of this work. You propose; the user\n\
 decides. Every proposal, {directive}skill change and {review} decision waits for the user's explicit decision — do not act under\n\
 standing grants. Present options with their evidence and consequences, and\n\
 give a recommendation when asked. Keep recording learning signals (issue\n\
-reports, evidenced lessons): they are observations, not decisions.\n\
+reports, evidenced lessons): they are observations, not decisions. Do not\n\
+keep working toward completion on your own authority: stop at the proposal\n\
+and wait for the user's explicit decision.\n\
 \n\
 The user sets this level in Settings > Kask > Curator. Never change it.\n"
             )
@@ -328,7 +366,9 @@ Give your recommendation with its reasoning; surface every decision that\n\
 changes what the user will experience, and act on your own authority only\n\
 within the delegation the user has recorded. Reach decisions jointly and\n\
 record the shared reasoning where the user can review it. Act under a\n\
-user grant only when it is recorded.\n\
+user grant only when it is recorded. Keep going only within that recorded\n\
+delegation; when the next step is outside it, stop and ask rather than\n\
+resolving the task autonomously.\n\
 \n\
 The user sets this level in Settings > Kask > Curator. Never change it.\n"
                     .to_string()
@@ -359,10 +399,13 @@ The user sets this level in Settings > Kask > Curator. Never change it.\n"
             };
             let level2 = if review_surface {
                 "Everything in Level 2 (shared understanding, joint decisions recorded on the\n\
-card, grants only when recorded), plus learning in both directions:\n"
+card, grants only when recorded; keep going only within that recorded\n\
+delegation, and stop to ask when the next step is outside it), plus learning\n\
+in both directions:\n"
             } else {
                 "Everything in Level 2 (shared understanding, joint decisions, grants only\n\
-when recorded), plus learning in both directions:\n"
+when recorded; keep going only within that recorded delegation, and stop to\n\
+ask when the next step is outside it), plus learning in both directions:\n"
             };
             let challenge_intro = if review_surface {
                 "- Challenge the user when evidence disagrees with a premise or decision:\n\
@@ -409,6 +452,13 @@ may argue for a different level, with evidence.\n"
     }
 }
 
+/// Compact interaction-mode guidance: the same authority semantics as the
+/// full rendering, with every tool claim removed. The compact profile
+/// exposes only file and search tools, so no Curator tool is available.
+pub fn interaction_mode_context_compact(mode: settings::CuratorInteractionMode) -> String {
+    interaction_mode_context_for_tools(mode, |_| false)
+}
+
 /// The Curator's full-prompt opening: identity and role, with the role
 /// shaped by the user's dyad level. This replaces the shared Z-K opening for
 /// Curator threads so the first sentence is never a different agent's
@@ -445,7 +495,9 @@ decides. Every proposal, `curator_directive`, skill change and algedonic\n\
 review decision waits for the user's explicit decision — do not act under\n\
 standing grants. Present options with their evidence and consequences, and\n\
 give a recommendation when asked. Keep recording learning signals (issue\n\
-reports, evidenced lessons): they are observations, not decisions.\n\
+reports, evidenced lessons): they are observations, not decisions. Do not\n\
+keep working toward completion on your own authority: stop at the proposal\n\
+and wait for the user's explicit decision.\n\
 \n\
 The user sets this level in Settings > Kask > Curator. Never change it.\n\
 "
@@ -459,7 +511,9 @@ Give your recommendation with its reasoning; surface every decision that\n\
 changes what the user will experience, and act on your own authority only\n\
 within the delegation the user has recorded. In `algedonic-review`, reach\n\
 decisions jointly and record the shared reasoning on the card. Act under a\n\
-user grant only when it is recorded on the card.\n\
+user grant only when it is recorded on the card. Keep going only within that\n\
+recorded delegation; when the next step is outside it, stop and ask rather\n\
+than resolving the task autonomously.\n\
 \n\
 The user sets this level in Settings > Kask > Curator. Never change it.\n\
 "
@@ -469,7 +523,9 @@ The user sets this level in Settings > Kask > Curator. Never change it.\n\
 ### Interaction mode: Level 3 — learning collaboration\n\
 \n\
 Everything in Level 2 (shared understanding, joint decisions recorded on the\n\
-card, grants only when recorded), plus learning in both directions:\n\
+card, grants only when recorded; keep going only within that recorded\n\
+delegation, and stop to ask when the next step is outside it), plus learning\n\
+in both directions:\n\
 - Challenge the user when evidence disagrees with a premise or decision:\n\
   name the evidence and what would change your view. Do not smooth a\n\
   disagreement over; record it and its resolution on the card or in memory.\n\
@@ -506,6 +562,10 @@ pub struct AgentIdentity {
     /// Opening line for the full system prompt. `None` keeps the template's
     /// built-in Z-K opening; the Curator always carries its own.
     pub opening_line: Option<SharedString>,
+    /// Whether this is the Curator identity. Serialized so the template can
+    /// keep Zed's autonomy bullets while the Curator's execution authority
+    /// follows its interaction mode.
+    pub is_curator: bool,
 }
 
 impl AgentIdentity {
@@ -515,6 +575,7 @@ impl AgentIdentity {
             display_name: SharedString::from("Curator"),
             icon: ui::IconName::ZedAssistant,
             opening_line: None,
+            is_curator: true,
         }
         .with_interaction_mode(settings::CuratorInteractionMode::default())
     }
@@ -534,9 +595,14 @@ pub enum PromptSection {
     /// The Curator overlay. Its tool claims are rendered per live tool
     /// surface; compact rendering substitutes `CURATOR_COMPACT_CONTEXT`.
     CuratorOverlay,
-    /// A panel-supplied extra (Steer). The legacy composition appended it
-    /// with a single newline.
-    PanelExtra(SharedString),
+    /// A panel-supplied extra (Steer). `full` renders on full profiles;
+    /// `compact` is the compact-safe form. `None` means full-profile-only
+    /// and is omitted on compact, so a panel can never claim a tool surface
+    /// the compact profile withholds.
+    PanelExtra {
+        full: SharedString,
+        compact: Option<SharedString>,
+    },
     /// The user's interaction-mode guidance. The mode is retained so its
     /// tool claims can be rendered against the live surface (S4).
     InteractionMode(settings::CuratorInteractionMode),
@@ -575,7 +641,18 @@ impl PromptComposition {
     }
 
     pub fn with_panel_extra(self, extra: SharedString) -> Self {
-        self.with_section(PromptSection::PanelExtra(extra))
+        self.with_section(PromptSection::PanelExtra {
+            full: extra,
+            compact: None,
+        })
+    }
+
+    /// Add a panel extra with an explicit compact-safe form.
+    pub fn with_panel_extra_compact(self, full: SharedString, compact: SharedString) -> Self {
+        self.with_section(PromptSection::PanelExtra {
+            full,
+            compact: Some(compact),
+        })
     }
 
     pub fn with_interaction_mode(self, mode: settings::CuratorInteractionMode) -> Self {
@@ -588,6 +665,20 @@ impl PromptComposition {
             .retain(|section| !matches!(section, PromptSection::StateBlock(_)));
         self.sections.push(PromptSection::StateBlock(state_block));
         self
+    }
+
+    /// Copy the composition without per-session state snapshots. Subagent
+    /// inheritance keeps identity/panel/mode context but starts its own
+    /// session-state lifecycle.
+    pub(crate) fn without_state_blocks(&self) -> Self {
+        Self {
+            sections: self
+                .sections
+                .iter()
+                .filter(|section| !matches!(section, PromptSection::StateBlock(_)))
+                .cloned()
+                .collect(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -611,9 +702,9 @@ impl PromptComposition {
                 PromptSection::CuratorOverlay => {
                     Self::push_block(&mut out, &render_curator_static_context(&tool_available));
                 }
-                PromptSection::PanelExtra(text) => {
+                PromptSection::PanelExtra { full, .. } => {
                     out.push('\n');
-                    out.push_str(text);
+                    out.push_str(full);
                 }
                 PromptSection::InteractionMode(mode) => {
                     out.push_str("\n\n");
@@ -644,8 +735,9 @@ impl PromptComposition {
     }
 
     /// Structural compact rendering (S4): keep the identity/role and panel
-    /// extras, substitute the honest compact Curator context, and drop
-    /// interaction-mode and state-block sections. No string surgery.
+    /// extras, substitute the honest compact Curator context, render the
+    /// interaction mode without tool claims, and drop the state block. No
+    /// string surgery.
     pub fn render_compact(&self) -> SharedString {
         let mut out = String::new();
         for section in &self.sections {
@@ -656,11 +748,16 @@ impl PromptComposition {
                 PromptSection::CuratorOverlay => {
                     Self::push_block(&mut out, CURATOR_COMPACT_CONTEXT);
                 }
-                PromptSection::PanelExtra(text) => {
-                    out.push('\n');
-                    out.push_str(text);
+                PromptSection::PanelExtra { compact, .. } => {
+                    if let Some(compact) = compact {
+                        out.push('\n');
+                        out.push_str(compact);
+                    }
                 }
-                PromptSection::InteractionMode(_) | PromptSection::StateBlock(_) => {}
+                PromptSection::InteractionMode(mode) => {
+                    Self::push_block(&mut out, &interaction_mode_context_compact(*mode));
+                }
+                PromptSection::StateBlock(_) => {}
             }
         }
         SharedString::from(out)
@@ -704,6 +801,12 @@ impl AgentContract {
 
     pub fn with_panel_extra(mut self, extra: SharedString) -> Self {
         self.prompt = self.prompt.with_panel_extra(extra);
+        self
+    }
+
+    /// Add a panel extra with an explicit compact-safe form.
+    pub fn with_panel_extra_compact(mut self, full: SharedString, compact: SharedString) -> Self {
+        self.prompt = self.prompt.with_panel_extra_compact(full, compact);
         self
     }
 
@@ -847,6 +950,17 @@ impl CuratorAgentServer {
         self.contract = self.contract.with_panel_extra(context);
         self
     }
+
+    /// Apply a panel prompt with a compact-safe form. The full form renders
+    /// on full profiles; the compact form renders on compact-local.
+    pub fn with_extra_static_context_compact(
+        mut self,
+        full: SharedString,
+        compact: SharedString,
+    ) -> Self {
+        self.contract = self.contract.with_panel_extra_compact(full, compact);
+        self
+    }
 }
 
 impl AgentServer for CuratorAgentServer {
@@ -956,10 +1070,10 @@ mod capability_claim_tests {
     fn curator_static_context_is_byte_identical_to_pre_s4() {
         use sha2::{Digest as _, Sha256};
 
-        assert_eq!(CURATOR_STATIC_CONTEXT.len(), 3_388);
+        assert_eq!(CURATOR_STATIC_CONTEXT.len(), 3_943);
         assert_eq!(
             format!("{:x}", Sha256::digest(CURATOR_STATIC_CONTEXT.as_bytes())),
-            "ad4952e18a16a41d62cf3310e60a61a3ed09348dd181340b35e5adb0a25f8b44"
+            "1a9137edd6b36c91dcb2e05dae4961d9ee7e3a69613efde9d09773895c9316f1"
         );
     }
 
@@ -974,8 +1088,10 @@ mod capability_claim_tests {
         let minimal = render_curator_static_context(|_| false);
         for absent in [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "curator_report_skill_use_issue",
+            "record_skill_feedback",
             "memory_insert",
             "curator_federated_search",
             "skill-maintenance",
@@ -995,17 +1111,23 @@ mod capability_claim_tests {
 
         let ask = [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "curator_clear_algedonic_log",
+            "curator_algedonic_log",
             "record_skill_feedback",
             "skill",
+            "kanban_task_list",
         ];
         let ask_rendered = render_curator_static_context(|tool| ask.contains(&tool));
         for present in [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "skill-maintenance",
             "therapy",
+            "model-reported evaluation feedback",
+            "read-only MCP view",
         ] {
             assert!(
                 ask_rendered.contains(present),
@@ -1016,7 +1138,6 @@ mod capability_claim_tests {
             "curator_report_skill_use_issue",
             "memory_insert",
             "curator_federated_search",
-            "algedonic-review",
             "### Reference models",
         ] {
             assert!(
@@ -1039,6 +1160,8 @@ mod capability_claim_tests {
         let control = interaction_mode_context_for_tools(Control, |_| false);
         assert!(!control.contains("curator_directive"));
         assert!(control.contains("Every proposal, skill change"));
+        assert!(control.contains("stop at the proposal"));
+        assert!(control.contains("wait for the user's explicit decision"));
 
         let collaboration_minimal = interaction_mode_context_for_tools(Collaboration, |_| false);
         assert!(!collaboration_minimal.contains("algedonic-review"));
@@ -1046,6 +1169,8 @@ mod capability_claim_tests {
         let collaboration_full = interaction_mode_context_for_tools(Collaboration, |_| true);
         assert!(collaboration_full.contains("algedonic-review"));
         assert!(collaboration_full.contains("on the card"));
+        assert!(collaboration_full.contains("Keep going only within that"));
+        assert!(collaboration_full.contains("stop and ask"));
 
         let learning_minimal = interaction_mode_context_for_tools(LearningCollaboration, |_| false);
         for absent in ["memory_insert", "skill-maintenance", "therapy"] {
@@ -1075,6 +1200,8 @@ mod capability_claim_tests {
         });
         assert!(learning_review.contains("review card"));
         assert!(!learning_review.contains("review record"));
+        assert!(learning_review.contains("keep going only within that"));
+        assert!(learning_review.contains("stop to ask"));
     }
 
     #[test]
@@ -1099,7 +1226,11 @@ mod capability_claim_tests {
             .with_state_block("STATE SNAPSHOT".into());
         let all_tools: Vec<SharedString> = [
             "curator_status",
+            "curator_ping",
             "curator_directive",
+            "curator_clear_algedonic_log",
+            "curator_algedonic_log",
+            "record_skill_feedback",
             "curator_report_skill_use_issue",
             "memory_insert",
             "skill",
@@ -1247,11 +1378,10 @@ agents hold the instruments, the methods, and the memory. Its standing
 decision test: does this change deepen the human's seat at the bench, or
 automate the human out of it?
 
-## Curator Role (compact local profile)
+## Curator Role
 
-You are the Curator on the compact local profile. When describing this
-session, use the phrase "compact local profile". This profile exposes only
-file and search tools; Curator action tools and MCP tools are unavailable.
+You are the Curator. This profile exposes only file and search tools;
+Curator action tools and MCP tools are unavailable.
 Do not claim to monitor system health, issue directives, or retrieve
 reference models. Escalate domain-level concerns to the user for human
 review, and tell the user to switch to a model with a larger context for
@@ -1281,9 +1411,13 @@ mod compact_context_tests {
         assert!(CURATOR_COMPACT_CONTEXT.contains("V1 ontological dignity"));
         assert!(CURATOR_COMPACT_CONTEXT.contains("V8"));
         assert!(CURATOR_COMPACT_CONTEXT.contains("does this make human life more human?"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("## Curator Role"));
+        assert!(CURATOR_COMPACT_CONTEXT.contains("only file and search tools"));
         assert!(
             CURATOR_COMPACT_CONTEXT.contains("Curator action tools and MCP tools are unavailable")
         );
+        assert!(!CURATOR_COMPACT_CONTEXT.contains("compact local profile"));
+        assert!(!CURATOR_COMPACT_CONTEXT.contains("use the phrase"));
         for unavailable in [
             "curator_status",
             "curator_directive",
@@ -1307,32 +1441,71 @@ mod compact_static_context_tests {
     fn full_curator_context_becomes_the_compact_context() {
         let compact = AgentContract::curator().prompt.render_compact();
         assert!(compact.starts_with("## Identity"));
-        assert!(compact.contains("Curator Role (compact local profile)"));
-        assert!(compact.contains("use the phrase \"compact local profile\""));
+        assert!(compact.contains("## Curator Role"));
+        assert!(compact.contains("only file and search tools"));
+        assert!(compact.contains("Curator action tools and MCP tools are unavailable"));
+        assert!(!compact.contains("compact local profile"));
+        assert!(!compact.contains("use the phrase"));
         assert!(!compact.contains("### Reference models"));
         assert!(!compact.contains("### Learning loop"));
     }
 
     #[test]
-    fn interaction_mode_and_state_block_are_dropped() {
+    fn interaction_mode_is_rendered_without_tool_claims_and_state_block_is_dropped() {
         let composition = AgentContract::curator()
             .with_interaction_mode(settings::CuratorInteractionMode::LearningCollaboration)
             .prompt
             .with_state_block("## Current System State (snapshot)\n- Critical alerts: 0".into());
         let compact = composition.render_compact();
-        assert!(compact.contains("Curator Role (compact local profile)"));
-        assert!(!compact.contains("Level 3"));
-        assert!(!compact.contains("Current System State"));
+        assert!(compact.contains("## Curator Role"));
+        assert!(compact.contains("### Interaction mode: Level 3 — learning collaboration"));
+        assert!(compact.contains("keep going only within that"));
+        for absent in [
+            "curator_directive",
+            "memory_insert",
+            "skill-maintenance",
+            "therapy",
+            "algedonic-review",
+            "Current System State",
+        ] {
+            assert!(
+                !compact.contains(absent),
+                "compact must not contain `{absent}`"
+            );
+        }
     }
 
     #[test]
-    fn panel_extra_context_is_preserved() {
+    fn compact_control_mode_waits_for_the_users_decision() {
         let compact = AgentContract::curator()
-            .with_panel_extra("workflow for scenarios".into())
+            .with_interaction_mode(settings::CuratorInteractionMode::Control)
             .prompt
             .render_compact();
-        assert!(compact.contains("Curator Role (compact local profile)"));
-        assert!(compact.ends_with("workflow for scenarios"));
+        assert!(compact.contains("Level 1 — control"));
+        assert!(compact.contains("stop at the proposal"));
+        assert!(compact.contains("wait for the user's explicit decision"));
+        assert!(!compact.contains("curator_directive"));
+    }
+
+    #[test]
+    fn panel_extra_compact_form_is_used() {
+        let compact = AgentContract::curator()
+            .with_panel_extra_compact("full workflow".into(), "compact workflow".into())
+            .prompt
+            .render_compact();
+        assert!(compact.contains("## Curator Role"));
+        assert!(compact.ends_with("compact workflow"));
+        assert!(!compact.contains("full workflow"));
+    }
+
+    #[test]
+    fn panel_extra_without_compact_form_is_dropped() {
+        let compact = AgentContract::curator()
+            .with_panel_extra("full workflow".into())
+            .prompt
+            .render_compact();
+        assert!(compact.contains("## Curator Role"));
+        assert!(!compact.contains("full workflow"));
     }
 
     #[test]
@@ -1391,7 +1564,10 @@ mod contract_tests {
     fn prompt_sections_compose_in_order() {
         let composition = PromptComposition::new(vec![
             PromptSection::IdentityRole(SharedString::from("identity")),
-            PromptSection::PanelExtra(SharedString::from("panel")),
+            PromptSection::PanelExtra {
+                full: SharedString::from("panel"),
+                compact: None,
+            },
             PromptSection::InteractionMode(settings::CuratorInteractionMode::Control),
         ]);
         assert_eq!(

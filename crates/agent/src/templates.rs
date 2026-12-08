@@ -56,6 +56,9 @@ pub struct SystemPromptTemplate<'a> {
     /// without an opening line — keeps the native Z-K opening; a Curator
     /// identity supplies its mode-aware opening.
     pub agent_identity: Option<&'a AgentIdentity>,
+    /// Whether this is the Curator agent. Zed keeps the autonomy bullets;
+    /// the Curator's execution authority follows its interaction mode.
+    pub is_curator: bool,
     /// Whether agent-run terminal commands are wrapped in an OS-level
     /// sandbox for this thread. When `true` — and the `terminal` tool is
     /// in `available_tools` — the rendered prompt describes the sandbox's
@@ -171,6 +174,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -224,6 +228,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -255,6 +260,7 @@ mod tests {
             user_agents_md: None,
             static_context: Some(crate::CURATOR_STATIC_CONTEXT.into()),
             agent_identity: Some(&identity),
+            is_curator: true,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -284,6 +290,7 @@ mod tests {
         };
         let fallback = SystemPromptTemplate {
             agent_identity: Some(&identity_without_opening),
+            is_curator: false,
             ..template
         }
         .render(&Templates::new())
@@ -394,6 +401,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -436,6 +444,7 @@ mod tests {
             user_agents_md: None,
             static_context: Some("CURATOR-CTX".to_string().into()),
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -471,6 +480,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -518,6 +528,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -557,6 +568,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -595,6 +607,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -626,6 +639,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -662,6 +676,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -718,6 +733,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -749,6 +765,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -787,6 +804,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -798,20 +816,22 @@ mod tests {
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
-            rendered.contains("run goal intake, judgment, and closure on the native system"),
+            rendered.contains("use the MCP goal tools for intake, worker"),
             "the tool wiring must be present when the goal tools are available"
         );
         for wiring in [
-            "Intake → `kanban_goal_create`",
-            "Judgment → `kanban_goal_judge`",
-            "Closure → `kanban_goal_close`",
-            "Correction → `kanban_goal_correct_outcome`",
+            "Intake (MCP) → `kanban_goal_create`",
+            "Judgment (MCP) → `kanban_goal_judge`",
+            "Closure (native host) → `kanban_goal_close`",
+            "Correction (native host) → `kanban_goal_correct_outcome`",
         ] {
             assert!(
                 rendered.contains(wiring),
                 "every goal-tool mapping must be present; missing: {wiring}"
             );
         }
+        assert!(rendered.contains("server-prefixed"));
+        assert!(rendered.contains("the bare name remains the native human gate"));
     }
 
     #[test]
@@ -929,6 +949,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -981,6 +1002,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -993,9 +1015,9 @@ mod tests {
         let rendered = template
             .render(&Templates::new())
             .expect("render create-only goal prompt");
-        assert!(rendered.contains("Intake → `kanban_goal_create`"));
-        assert!(!rendered.contains("Closure → `kanban_goal_close`"));
-        assert!(!rendered.contains("Correction → `kanban_goal_correct_outcome`"));
+        assert!(rendered.contains("Intake (MCP) → `kanban_goal_create`"));
+        assert!(!rendered.contains("Closure (native host) → `kanban_goal_close`"));
+        assert!(!rendered.contains("Correction (native host) → `kanban_goal_correct_outcome`"));
         assert!(!rendered.contains("kanban_goal_score"));
         assert!(rendered.contains("Ordinary goals omit `forecast`"));
     }
@@ -1019,6 +1041,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1042,6 +1065,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1066,6 +1090,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1097,6 +1122,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1108,7 +1134,7 @@ mod tests {
         };
         let rendered = template.render(&Templates::new()).unwrap();
         assert!(
-            !rendered.contains("run goal intake, judgment, and closure on the native system"),
+            !rendered.contains("## Goal lifecycle (MCP goal tools + native human gates)"),
             "the goal-tool wiring must be absent when the tools are not available"
         );
         // The 2026-10-31 operator retirement removed the four-moves
@@ -1140,6 +1166,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1195,6 +1222,7 @@ mod tests {
             user_agents_md: Some("always be concise".into()),
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1231,6 +1259,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1271,6 +1300,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: true,
             is_linux: false,
             is_windows: false,
@@ -1321,6 +1351,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: true,
             is_linux: true,
             is_windows: false,
@@ -1361,6 +1392,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: true,
             is_linux: false,
             is_windows: true,
@@ -1397,6 +1429,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: true,
             is_linux: false,
             is_windows: false,
@@ -1426,6 +1459,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: true,
             is_linux: false,
             is_windows: false,
@@ -1453,6 +1487,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1478,6 +1513,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1516,6 +1552,7 @@ mod tests {
             user_agents_md: None,
             static_context: None,
             agent_identity: None,
+            is_curator: false,
             sandboxing: false,
             is_linux: false,
             is_windows: false,
@@ -1651,6 +1688,7 @@ mod tests {
                 user_agents_md: None,
                 static_context: None,
                 agent_identity: None,
+                is_curator: false,
                 sandboxing: false,
                 is_linux: false,
                 is_windows: false,

@@ -3929,8 +3929,8 @@ static CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
 /// When set, Curator threads get their prompts enriched with memories
 /// recalled from the curator's sovereign DB (`agents/curator/curator.db`),
 /// mirroring the user agent's recall loop. When `None`, Curator threads
-/// fall back to the user injector (if any) — graceful degradation that
-/// gives the curator user-scoped recall instead of curator-scoped recall.
+/// fall back to the user injector (if any) as a last resort; this does not
+/// provide Curator-scoped or federated recall.
 static CURATOR_CONTEXT_INJECTOR: std::sync::OnceLock<Option<Arc<dyn ContextInjector>>> =
     std::sync::OnceLock::new();
 
@@ -3976,11 +3976,12 @@ pub(crate) fn context_injector() -> Option<&'static Arc<dyn ContextInjector>> {
 
 /// Get the context injector for a given agent ID (D8 per-agent dispatch).
 ///
-/// Returns the Curator's injector when `agent_id` is `CURATOR_AGENT_ID`,
-/// falling back to the user injector when the curator injector is not set
-/// (graceful degradation — gives the curator user-scoped recall instead of
-/// none). Returns the user injector for any other agent ID (including
-/// `None` — the default Zed Agent).
+/// Returns the Curator's injector when `agent_id` is `CURATOR_AGENT_ID`.
+/// If that wiring is absent, returns the user injector as a last-resort
+/// fallback: the user injector performs no public non-Curator recall, while
+/// private-context recall still reads `curator-private.db`. Curator-scoped
+/// and federated recall are unavailable on this path. Returns the user
+/// injector for any other agent ID (including `None` — the default Zed Agent).
 pub(crate) fn context_injector_for(
     agent_id: Option<&AgentId>,
 ) -> Option<&'static Arc<dyn ContextInjector>> {
@@ -3989,10 +3990,24 @@ pub(crate) fn context_injector_for(
         {
             return Some(curator_injector);
         }
-        // Fall back to the user injector so the curator still gets *some*
-        // recall when the curator injector isn't wired. Logged at composition
-        // root so the operator knows the curator is running on user-scoped
-        // memory instead of its own.
+        // Last-resort fallback: the production user injector skips public
+        // non-Curator recall, and private-context recall still uses
+        // curator-private.db. Curator-scoped and federated recall are
+        // unavailable until the Curator injector is wired. Warn once, and
+        // only when a user injector actually exists, so the degradation is
+        // visible without logging on every turn.
+        if context_injector().is_some() {
+            static WARNED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::warn!(
+                    "Curator context injector is not wired; using the \
+                     user-injector fallback: no public Curator-scoped or \
+                     federated recall; private-context recall still uses \
+                     curator-private.db"
+                );
+            }
+        }
     }
     context_injector()
 }

@@ -7913,6 +7913,7 @@ impl Thread {
             user_agents_md.as_deref(),
             static_context.as_deref(),
             agent_opening_line,
+            self.agent_id() == &*crate::CURATOR_AGENT_ID,
             sandboxing,
             is_linux,
             is_windows,
@@ -7939,6 +7940,7 @@ impl Thread {
             user_agents_md,
             static_context,
             agent_identity: agent_identity.as_ref(),
+            is_curator: self.agent_id() == &*crate::CURATOR_AGENT_ID,
             sandboxing,
             is_linux,
             is_windows,
@@ -8633,6 +8635,7 @@ fn system_prompt_digest(
     user_agents_md: Option<&str>,
     static_context: Option<&str>,
     agent_opening_line: Option<&str>,
+    is_curator: bool,
     sandboxing: bool,
     is_linux: bool,
     is_windows: bool,
@@ -8665,6 +8668,10 @@ fn system_prompt_digest(
     // participate in the cache key.
     hasher.update(b"\nagent_opening_line:");
     hasher.update(agent_opening_line.unwrap_or("").as_bytes());
+    // S14-1: the Curator's execution guidance replaces the Zed autonomy
+    // bullets, so the agent kind participates in the cache key too.
+    hasher.update(b"\nagent_is_curator:");
+    hasher.update([is_curator as u8]);
     hasher.update(b"\nsandboxing:");
     hasher.update([sandboxing as u8]);
     hasher.update(b"\nis_linux:");
@@ -16660,7 +16667,7 @@ mod tests {
     fn test_system_prompt_digest_tracks_agent_opening_line() {
         let project = prompt_store::ProjectContext::default();
         let tools: Vec<SharedString> = Vec::new();
-        let digest = |opening| {
+        let digest = |opening, is_curator| {
             system_prompt_digest(
                 &project,
                 &tools,
@@ -16669,6 +16676,7 @@ mod tests {
                 None,
                 None,
                 opening,
+                is_curator,
                 false,
                 false,
                 false,
@@ -16677,14 +16685,26 @@ mod tests {
             )
         };
 
-        let native = digest(None);
-        let control = digest(Some("You are the Curator — Level 1 control"));
-        let learning = digest(Some("You are the Curator — Level 3 learning collaboration"));
-        assert_eq!(native, digest(None), "the digest must be deterministic");
+        let native = digest(None, false);
+        let control = digest(Some("You are the Curator — Level 1 control"), true);
+        let learning = digest(
+            Some("You are the Curator — Level 3 learning collaboration"),
+            true,
+        );
+        assert_eq!(
+            native,
+            digest(None, false),
+            "the digest must be deterministic"
+        );
         assert_ne!(native, control, "identity presence changes the cache key");
         assert_ne!(
             control, learning,
             "a different interaction-mode opening changes the cache key"
+        );
+        assert_ne!(
+            digest(None, false),
+            digest(None, true),
+            "the agent kind changes the cache key even without an opening line"
         );
     }
 
@@ -18037,7 +18057,7 @@ mod tests {
         });
         assert!(compact_prompt.starts_with("You are the Curator in the Zed-Kask editor"));
         assert!(compact_prompt.contains("## Session Context"));
-        assert!(compact_prompt.contains("Curator Role (compact local profile)"));
+        assert!(compact_prompt.contains("## Curator Role"));
         assert!(compact_prompt.contains("Curator action tools and MCP tools are unavailable"));
         assert!(
             !compact_prompt.contains("### Reference models"),
@@ -18082,7 +18102,7 @@ mod tests {
         });
         assert!(qwen38_prompt.starts_with("You are the Curator in the Zed-Kask editor"));
         assert!(qwen38_prompt.contains("## Session Context"));
-        assert!(qwen38_prompt.contains("Curator Role (compact local profile)"));
+        assert!(qwen38_prompt.contains("## Curator Role"));
         assert!(
             !qwen38_prompt.contains("### Reference models"),
             "the overridden 32K model gets the compact Curator context"

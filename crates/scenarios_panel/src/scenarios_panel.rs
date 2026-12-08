@@ -206,6 +206,30 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
     prompt.into()
 }
 
+/// Compact-profile panel context: scenario tools are unavailable on the
+/// 6-tool compact surface, so the full-surface claim is not made.
+fn steer_compact_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
+    let project_clause = match (project_id, focal_question) {
+        (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
+            "\nThe active scenario project is `{}` — focal question: \"{}\".",
+            hkask_steer::sanitize_for_prompt(id),
+            hkask_steer::sanitize_for_prompt(fq),
+        ),
+        (Some(id), _) => format!(
+            "\nThe active scenario project is `{}`.",
+            hkask_steer::sanitize_for_prompt(id)
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "## Scenarios Panel — Steer Mode\n\
+         You are in the Scenarios panel's Steer mode. This compact profile exposes\n\
+         only file and search tools; scenario tools are unavailable. Help with framing\n\
+         and reasoning in text; tool-driven scenario work needs a model with a larger context.{project_clause}"
+    )
+    .into()
+}
+
 pub struct ScenariosPanel {
     projects: Vec<ProjectSummary>,
     selected_project_id: Option<String>,
@@ -2232,6 +2256,10 @@ impl SteerPanel for ScenariosPanel {
             &mut self.steer,
             SteerContext {
                 system_prompt: steer_system_prompt(self.selected_project_id.as_deref(), fq),
+                compact_system_prompt: steer_compact_prompt(
+                    self.selected_project_id.as_deref(),
+                    fq,
+                ),
                 fs,
                 project,
                 workspace,

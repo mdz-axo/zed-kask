@@ -56,6 +56,9 @@ pub struct SteerContext {
     /// The panel-owned system prompt (behavioral prose + tool
     /// advertisement). Verify it with `verify_tool_advertisement`.
     pub system_prompt: SharedString,
+    /// Compact-profile form of the panel prompt. It must not claim a tool
+    /// surface the compact profile withholds.
+    pub compact_system_prompt: SharedString,
     pub fs: Arc<dyn Fs>,
     pub project: Entity<Project>,
     pub workspace: WeakEntity<Workspace>,
@@ -75,7 +78,7 @@ impl SteerContext {
     ) -> Entity<ConversationView> {
         let agent_server = Rc::new(
             CuratorAgentServer::new(self.fs, thread_store.clone())
-                .with_extra_static_context(self.system_prompt),
+                .with_extra_static_context_compact(self.system_prompt, self.compact_system_prompt),
         );
         // A resumed thread must reuse its stored ThreadId: ConversationView
         // mints a fresh one when `thread_id` is None, and ThreadMetadataStore

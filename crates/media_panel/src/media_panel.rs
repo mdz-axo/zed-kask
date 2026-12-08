@@ -131,6 +131,7 @@ impl SteerPanel for MediaPanel {
             &mut self.steer,
             hkask_steer::SteerContext {
                 system_prompt: steer_system_prompt(),
+                compact_system_prompt: steer_compact_prompt(),
                 fs: self.fs.clone(),
                 project: self.project.clone(),
                 workspace: self.workspace_handle.clone(),
@@ -211,6 +212,16 @@ fn steer_system_prompt() -> SharedString {
          on-demand drawer, never a navigation destination."
     );
     prompt.into()
+}
+
+/// Compact-profile panel context: no media tool is available on the 6-tool
+/// compact surface, so the full-surface claim is not made.
+fn steer_compact_prompt() -> SharedString {
+    "## Media Curation Panel — Steer Mode\n\
+     You are in the Media Curation panel's Steer mode. This compact profile exposes\n\
+     only file and search tools; media curation tools are unavailable. Help with\n\
+     research planning in text; tool-driven media work needs a model with a larger context."
+        .into()
 }
 
 impl gpui::Render for MediaPanel {

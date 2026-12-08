@@ -160,6 +160,7 @@ impl SteerPanel for NostrPanel {
             &mut self.steer,
             hkask_steer::SteerContext {
                 system_prompt: steer_system_prompt(),
+                compact_system_prompt: steer_compact_prompt(),
                 fs: self.fs.clone(),
                 project: self.project.clone(),
                 workspace: self.workspace_handle.clone(),
@@ -254,6 +255,16 @@ fn steer_system_prompt() -> SharedString {
          when the viewer already shows them."
     );
     prompt.into()
+}
+
+/// Compact-profile panel context: no Nostr tool is available on the 6-tool
+/// compact surface, so the full-surface claim is not made.
+fn steer_compact_prompt() -> SharedString {
+    "## Nostr Panel — Steer Mode\n\
+     You are in the Nostr panel's Steer mode. This compact profile exposes only\n\
+     file and search tools; Nostr tools are unavailable. Do not claim to read relays\n\
+     or publish events; tool-driven Nostr work needs a model with a larger context."
+        .into()
 }
 
 impl gpui::Render for NostrPanel {

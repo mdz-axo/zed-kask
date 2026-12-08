@@ -741,9 +741,21 @@ impl KaskThreadState {
     /// content, so it must not fall back to a public provider the parent is
     /// barred from. All other state starts fresh. The parent's identity is
     /// always set (identity by construction), so the child's is too.
+    ///
+    /// The child also inherits the parent's prompt/display identity and typed
+    /// prompt composition, minus any per-session state block, so a Curator
+    /// subagent renders the Curator surface while starting its own state
+    /// lifecycle. No tools are registered here; `register_session` keeps the
+    /// child's delegation-filtered tool surface.
     pub fn inherit_from(parent: &KaskThreadState) -> Self {
         let mut state = Self::new();
         state.agent_id = parent.agent_id.clone();
+        state.agent_identity = parent.agent_identity.clone();
+        if let Some(composition) = parent.prompt_composition.clone() {
+            state.set_prompt_composition(composition.without_state_blocks());
+        } else {
+            state.agent_static_context = parent.agent_static_context.clone();
+        }
         state.private_inference = parent.private_inference;
         state.spillover_vault = parent.spillover_vault.clone();
         state

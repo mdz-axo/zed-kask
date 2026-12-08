@@ -398,6 +398,30 @@ fn steer_system_prompt(board_name: Option<&str>, board_id: Option<&str>) -> Shar
     prompt.into()
 }
 
+/// Compact-profile panel context. It must not claim the full MCP surface:
+/// compact-local exposes only file and search tools.
+fn steer_compact_prompt(board_name: Option<&str>, board_id: Option<&str>) -> SharedString {
+    let board_clause = match (board_name, board_id) {
+        (Some(name), Some(id)) => {
+            let safe_name = hkask_steer::sanitize_for_prompt(name);
+            if safe_name.is_empty() {
+                format!("\nThe active board is `{id}`.")
+            } else {
+                format!("\nThe active board is `{safe_name}` (`{id}`).")
+            }
+        }
+        (None, Some(id)) => format!("\nThe active board is `{id}`."),
+        _ => String::new(),
+    };
+    format!(
+        "## Kanban Panel — Steer Mode\n\
+         You are in the Kanban panel's Steer mode. This compact profile exposes only\n\
+         file and search tools; kanban tools are unavailable. Help with board planning\n\
+         in text; tool-driven board work needs a model with a larger context.{board_clause}"
+    )
+    .into()
+}
+
 // ── Response models (mirror the MCP server's response shapes) ───────────────
 
 /// One board from `kanban_board_list`. Mirrors the subset of the server's
@@ -1725,6 +1749,10 @@ impl SteerPanel for KanbanPanel {
             &mut self.steer,
             SteerContext {
                 system_prompt: steer_system_prompt(
+                    self.board_name.as_deref(),
+                    self.selected_board_id.as_deref(),
+                ),
+                compact_system_prompt: steer_compact_prompt(
                     self.board_name.as_deref(),
                     self.selected_board_id.as_deref(),
                 ),
