@@ -26,7 +26,8 @@ justify.
 | Hashemi et al. (2024); Shi et al. (2025); Peng et al. (2026) | Judge calibration, position/prompt/batching bias checks, category-level meta-evaluation | Unsupervised AI acceptance authority |
 | Meyer (1992); Le Traon et al. (2006); Tolmach et al. (2021) | Preconditions/postconditions/invariants, vigilance, diagnosability, specification and verification limits | Legal acceptance or complete specification |
 | Chopra & White (2011); Proskauer (2025, US-qualified) | The boundary between assessment evidence and legal attribution/acceptance | Agent legal personality, cross-jurisdiction doctrine, or legal advice |
-| Operator-supplied analytic-descriptor method (2026-12-08 intake) | `Context + A+ + B` elicitation, independence/priority checks, and a qualitative four-level display over two binary quality criteria | Numeric weights, automatic approval, a second decision rule, or independent efficacy evidence |
+| Neil, Battaglia & De Vincenzi Zemborain (2022), *Marco metodológico para el diseño de rúbricas analíticas* (EDUTEC 80; open distribution with attribution, content unaltered) | `Context + A+ + B` elicitation, independence/priority checks, and a qualitative four-level display over two binary quality criteria | Numeric weights, automatic approval, a second decision rule, or independent efficacy evidence |
+| Messier (2022), *Rubrics* (UIC CATE; CC BY-NC 4.0) | Analytic rubric anatomy: criteria, performance levels, descriptors, weighting, and validity/reliability | A universal cut score or independent efficacy evidence |
 
 Local documents are **design authorities**, not independent empirical
 evidence. Bibliography entries marked metadata-only are leads until their
@@ -53,17 +54,20 @@ supports augmenting, not replacing, these anchors:
   (1986/1987), Gause & Weinberg (1989), Seidman (1998) — commitment/CoS,
   requirements elicitation, and in-depth interviewing.
 - **Analytic descriptors:** Neil, Battaglia & De Vincenzi Zemborain,
-  *Designing Analytic Rubrics* (EDUTEC 80, 2022), is a metadata-only
-  bibliographic lead supplied with the contribution. It was not found in
-  `zk-ref-open` on 2026-12-08, so no entity ref is claimed. The
-  operator-directed integration is recorded at
-  `~/Documents/zk-data/skill-intake/2026-12-08-rubric-designer/proposal.md`;
-  attribution/license terms remain a provenance gap, and no efficacy claim is
-  made. Operational disposition (inference from the operator's 2026-12-08
-  direction, not a legal ruling): a clean-room re-expression for internal
-  integration; the contributed HTML/JS and source templates were not copied.
-  External redistribution/release is held pending contributor and license
-  clarification.
+  *Marco metodológico para el diseño de rúbricas analíticas*, EDUTEC 80
+  (2022), DOI `10.21556/edutec.2022.80.2425`. Verified 2026-12-08 (research
+  run `7528e17cd66a5a32`): open-access PDF; the journal authorizes
+  distribution with content unaltered and origin indicated; DOAJ-indexed. It
+  is not yet admitted to `zk-ref-open`, so no entity ref is claimed. General
+  open companion: Messier (2022), *Rubrics*, UIC CATE, CC BY-NC 4.0. Proctor
+  (2024), *Developing Rubrics & Scoring Guides* (OpenLearnOK), carries
+  conflicting license text (chapter note CC BY-SA 4.0; book footer
+  CC BY-NC-SA 4.0) and is not relied on until that is resolved. The
+  integration is a clean-room re-expression; the contributed HTML/JS and
+  source templates were not copied. Operator declaration 2026-12-08: the
+  contributed artifacts were created by their employee and the operator holds
+  complete rights; this is recorded as an operator declaration, not
+  independent legal verification. No efficacy claim is made.
 
 ResearchRubrics remains one benchmark among several. EQM and Fermi remain
 optional, expert-vetoed probes. The internal gates and authority model remain

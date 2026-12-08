@@ -127,9 +127,13 @@ those criteria.
 
 ## Provenance and limits
 
-Source: operator-supplied rubric-designer contribution, intake 2026-12-08
-(`~/Documents/zk-data/shared-skill/`), recomposed under the 2026-12-08
-integration proposal. The method text and examples are not presented as a
-corpus-admitted reference model. Neil, Battaglia & De Vincenzi Zemborain
-(EDUTEC 80, 2022) remains an unverified bibliographic lead; see
+Source: Neil, Battaglia & De Vincenzi Zemborain, *Marco metodológico para
+el diseño de rúbricas analíticas*, EDUTEC 80 (2022),
+DOI `10.21556/edutec.2022.80.2425` — verified 2026-12-08 as open-access
+with distribution permitted under attribution and no alteration (research
+run `7528e17cd66a5a32`); not yet admitted to `zk-ref-open`, so no entity
+ref is claimed. General open companion: Messier (2022), *Rubrics*, UIC
+CATE, CC BY-NC 4.0. The integration is a clean-room re-expression; no
+contributed HTML/JS or source templates were copied. The operator declared
+complete rights to the contributed artifacts on 2026-12-08. See
 `references.md`. This method has no independent efficacy evidence here.
