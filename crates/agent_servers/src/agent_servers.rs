@@ -60,6 +60,14 @@ pub trait AgentServer: Send {
 
     fn into_any(self: Rc<Self>) -> Rc<dyn Any>;
 
+    /// Whether this server is a native agent on the shared Zed engine (the
+    /// Z-K agent or Curator), rather than an external/custom harness. UI
+    /// capability gates use this instead of downcasting to a concrete server
+    /// type. External agents default to `false`.
+    fn is_native(&self) -> bool {
+        false
+    }
+
     fn default_mode(&self, _cx: &App) -> Option<acp_v2::SessionConfigValueId> {
         None
     }

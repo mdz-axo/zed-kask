@@ -163,16 +163,20 @@ mod tests {
             request_token_usage: HashMap::default(),
             model: None,
             profile: None,
+            agent_id: crate::ZED_AGENT_ID.clone(),
             subagent_context: None,
             speed: None,
-            thinking_enabled: false,
             thinking_effort: None,
+            thinking_enabled: false,
             thread_only: false,
             profile_downgraded_for_restricted_workspace: false,
             draft_prompt: None,
             ui_scroll_position: None,
             sandboxed_terminal_temp_dir: None,
             sandbox_grants: Default::default(),
+            delegation_authority: None,
+            private_inference_marked: false,
+            request_provenance: Default::default(),
         }
     }
 

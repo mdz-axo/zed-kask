@@ -3,11 +3,11 @@ use std::fmt;
 
 use gpui::{App, AsyncApp, Entity};
 use language::{Buffer, Location};
-use project::{CodeAction, Project};
+use project::{CodeAction, Project, ProjectPath, lsp_store::SymbolLocation};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use text::ToPoint as _;
-use text::{Anchor, Point};
+use text::{Anchor, Bias, Point, PointUtf16, Unclipped};
 
 /// Identifies a specific symbol (declaration or usage) in the source code.
 ///
@@ -32,8 +32,187 @@ pub struct PendingCodeActions {
 pub type CodeActionStore = Entity<Option<PendingCodeActions>>;
 
 pub struct ResolvedSymbol {
+    pub symbol_name: String,
     pub buffer: Entity<Buffer>,
     pub position: Anchor,
+}
+
+pub struct SymbolCandidate {
+    pub name: String,
+    pub kind: String,
+    pub display_path: String,
+    pub line: u32,
+    pub container_name: Option<String>,
+    pub external: bool,
+    project_path: Option<ProjectPath>,
+    range: std::ops::Range<Unclipped<PointUtf16>>,
+}
+
+pub enum SymbolResolution {
+    Resolved(ResolvedSymbol),
+    Candidates(String),
+}
+
+impl SymbolCandidate {
+    async fn resolve(
+        &self,
+        project: &Entity<Project>,
+        cx: &mut AsyncApp,
+    ) -> Result<ResolvedSymbol, String> {
+        let Some(project_path) = self.project_path.clone() else {
+            return Err(format!(
+                "Symbol '{}' is outside the project ({})",
+                self.name, self.display_path
+            ));
+        };
+        let buffer = project
+            .update(cx, |project, cx| project.open_buffer(project_path, cx))
+            .await
+            .map_err(|error| format!("Failed to open '{}': {error}", self.display_path))?;
+
+        let is_current = buffer.read_with(cx, |buffer, _cx| {
+            let snapshot = buffer.snapshot();
+            let row = self.range.start.0.row;
+            if row > snapshot.max_point().row {
+                return false;
+            }
+            let line_start = Point::new(row, 0);
+            let line_end = Point::new(row, snapshot.line_len(row));
+            snapshot
+                .text_for_range(line_start..line_end)
+                .collect::<String>()
+                .contains(&self.name)
+        });
+        if !is_current {
+            return Err(format!(
+                "Symbol '{}' is no longer at {}:{}",
+                self.name, self.display_path, self.line
+            ));
+        }
+
+        let position = buffer.read_with(cx, |buffer, _cx| {
+            let point = buffer.clip_point_utf16(self.range.start, Bias::Left);
+            buffer.anchor_before(point)
+        });
+        Ok(ResolvedSymbol {
+            symbol_name: self.name.clone(),
+            buffer,
+            position,
+        })
+    }
+}
+
+pub async fn resolve_symbol_candidates(
+    project: &Entity<Project>,
+    query: &str,
+    file_path_scope: Option<&str>,
+    cx: &mut AsyncApp,
+) -> Result<Vec<SymbolCandidate>, String> {
+    let symbols = project
+        .update(cx, |project, cx| project.symbols(query, cx))
+        .await
+        .map_err(|error| format!("Symbol search failed: {error}"))?;
+
+    let mut candidates = Vec::new();
+    for symbol in symbols {
+        let (project_path, display_path, external) = match symbol.path {
+            SymbolLocation::InProject(project_path) => {
+                let display_path = project_path.path.to_string();
+                if let Some(scope) = file_path_scope
+                    && !display_path.ends_with(scope)
+                {
+                    continue;
+                }
+                (Some(project_path), display_path, false)
+            }
+            SymbolLocation::OutsideProject { abs_path, .. } => {
+                (None, abs_path.display().to_string(), true)
+            }
+        };
+        candidates.push(SymbolCandidate {
+            name: symbol.name,
+            kind: format!("{:?}", symbol.kind),
+            display_path,
+            line: symbol.range.start.0.row + 1,
+            container_name: symbol.container_name,
+            external,
+            project_path,
+            range: symbol.range,
+        });
+    }
+
+    candidates.sort_by(|a, b| {
+        (&a.name, &a.display_path, a.line, &a.kind).cmp(&(
+            &b.name,
+            &b.display_path,
+            b.line,
+            &b.kind,
+        ))
+    });
+    candidates.dedup_by(|a, b| {
+        a.name == b.name && a.display_path == b.display_path && a.line == b.line && a.kind == b.kind
+    });
+    candidates.truncate(10);
+    Ok(candidates)
+}
+
+pub async fn resolve_symbol_input(
+    project: &Entity<Project>,
+    symbol: Option<SymbolLocator>,
+    symbol_name: Option<String>,
+    file_path: Option<String>,
+    cx: &mut AsyncApp,
+) -> Result<SymbolResolution, String> {
+    if let Some(symbol) = symbol {
+        let symbol_name = symbol.symbol_name.clone();
+        let resolved = symbol.resolve(project, cx).await?;
+        return Ok(SymbolResolution::Resolved(ResolvedSymbol {
+            symbol_name,
+            buffer: resolved.buffer,
+            position: resolved.position,
+        }));
+    }
+
+    let Some(symbol_name) = symbol_name else {
+        return Err("Provide `symbol` or `symbol_name`.".to_string());
+    };
+    let candidates =
+        resolve_symbol_candidates(project, &symbol_name, file_path.as_deref(), cx).await?;
+
+    if candidates.is_empty() {
+        return Ok(SymbolResolution::Candidates(format!(
+            "No symbols found for '{symbol_name}'."
+        )));
+    }
+    if candidates.len() > 1 {
+        let mut message = format!("Multiple symbols match '{symbol_name}':\n");
+        for candidate in &candidates {
+            let container = candidate
+                .container_name
+                .as_deref()
+                .map(|container| format!(" ({container})"))
+                .unwrap_or_default();
+            let external = if candidate.external {
+                " [outside project]"
+            } else {
+                ""
+            };
+            message.push_str(&format!(
+                "- {}:{}{external} — {}{} [{}]\n",
+                candidate.display_path, candidate.line, candidate.name, container, candidate.kind
+            ));
+        }
+        message.push_str("Specify file_path and line to choose one.");
+        return Ok(SymbolResolution::Candidates(message));
+    }
+
+    let candidate = candidates.into_iter().next().expect("one candidate");
+    match candidate.resolve(project, cx).await {
+        Ok(resolved) => Ok(SymbolResolution::Resolved(resolved)),
+        Err(error) => Ok(SymbolResolution::Candidates(format!(
+            "{error}. Re-run symbol search."
+        ))),
+    }
 }
 
 pub const MAX_LINE_DISPLAY_LEN: usize = 200;
@@ -198,7 +377,11 @@ impl SymbolLocator {
             Ok(snapshot.anchor_before(Point::new(row, byte_offset as u32)))
         })?;
 
-        Ok(ResolvedSymbol { buffer, position })
+        Ok(ResolvedSymbol {
+            symbol_name: self.symbol_name.clone(),
+            buffer,
+            position,
+        })
     }
 }
 

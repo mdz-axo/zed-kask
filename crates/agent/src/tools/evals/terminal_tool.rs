@@ -228,14 +228,20 @@ impl TerminalToolTest {
                 model_name: None,
                 date: chrono::Local::now().format("%Y-%m-%d").to_string(),
                 user_agents_md: None,
+                static_context: None,
+                agent_identity: None,
                 sandboxing: false,
                 is_linux: cfg!(target_os = "linux"),
                 is_windows: cfg!(target_os = "windows"),
+                mcp_tools_hidden: 0,
+                mcp_list_tool_available: true,
                 shell: util::shell::ShellKind::new(
                     &util::get_default_system_shell_preferring_bash(),
                     cfg!(windows),
                 )
                 .to_string(),
+                anchor_full: true,
+                selective_onto_anchor: false,
             };
             template.render(&Templates::new())?
         };
