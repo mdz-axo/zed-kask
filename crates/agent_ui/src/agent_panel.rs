@@ -1196,6 +1196,16 @@ impl BaseView {
     }
 }
 
+/// S11: collaboration workspaces support the native agents (the Z-K agent
+/// and Curator) and clamp external/custom harnesses to the Z-K agent.
+fn clamp_agent_for_collab(agent: Agent, is_via_collab: bool) -> Agent {
+    if is_via_collab && !agent.is_native() {
+        Agent::NativeAgent
+    } else {
+        agent
+    }
+}
+
 pub struct AgentPanel {
     workspace: WeakEntity<Workspace>,
     /// Workspace id is used as a database key
@@ -1454,16 +1464,11 @@ impl AgentPanel {
 
                 panel.update(cx, |panel, cx| {
                     let is_via_collab = panel.project.read(cx).is_via_collab();
-                    // Collab workspaces only support NativeAgent; clamp any
-                    // non-native choice so `set_active` can't bypass the
-                    // collab guard in `external_thread`.
-                    let clamp = |agent: Agent| {
-                        if is_via_collab && !agent.is_native() {
-                            Agent::NativeAgent
-                        } else {
-                            agent
-                        }
-                    };
+                    // Collab workspaces support the native agents (Z-K and
+                    // Curator); clamp external/custom choices so `set_active`
+                    // can't bypass the collab guard in `external_thread`.
+                    let clamp =
+                        |agent: Agent| clamp_agent_for_collab(agent, is_via_collab);
                     let global_fallback =
                         global_last_used_agent.filter(|agent| !is_via_collab || agent.is_native());
 
@@ -1693,11 +1698,10 @@ impl AgentPanel {
     }
 
     pub fn selected_agent(&self, cx: &App) -> Agent {
-        if self.project.read(cx).is_via_collab() {
-            Agent::NativeAgent
-        } else {
-            self.selected_agent.clone()
-        }
+        clamp_agent_for_collab(
+            self.selected_agent.clone(),
+            self.project.read(cx).is_via_collab(),
+        )
     }
 
     fn should_restore_agent(&self, agent: &Agent, cx: &App) -> bool {
@@ -1965,16 +1969,14 @@ impl AgentPanel {
             return;
         };
 
-        let agent = if self.project.read(cx).is_via_collab() {
-            Agent::NativeAgent
+        // Draft text is stored locally, so use the selected agent if the
+        // original was uninstalled. Collab clamps external/custom agents to
+        // the Z-K agent; Curator is native and restores as itself.
+        let agent = Agent::from(metadata.agent_id.clone());
+        let agent = if self.should_restore_agent(&agent, cx) {
+            clamp_agent_for_collab(agent, self.project.read(cx).is_via_collab())
         } else {
-            // Draft text is stored locally, so use the selected agent if the original was uninstalled.
-            let agent = Agent::from(metadata.agent_id.clone());
-            if self.should_restore_agent(&agent, cx) {
-                agent
-            } else {
-                self.restorable_agent_selection(cx)
-            }
+            self.restorable_agent_selection(cx)
         };
         let initial_content = crate::draft_prompt_store::read(thread_id, cx).map(|blocks| {
             AgentInitialContent::ContentBlock {
@@ -3304,10 +3306,10 @@ impl AgentPanel {
     ///
     /// Returns the new thread id and the `Agent` actually used to back it. The
     /// used agent may differ from `options.agent` — for example, collaboration
-    /// workspaces clamp every request to `Agent::NativeAgent`. Callers that
-    /// report the spawned thread's identity to a model (e.g. `create_thread`)
-    /// must use this returned agent rather than the requested one, otherwise
-    /// the model is told a fiction (e.g. "Curator") about a thread that is
+    /// workspaces clamp non-native requests to `Agent::NativeAgent`. Callers
+    /// that report the spawned thread's identity to a model (e.g.
+    /// `create_thread`) must use this returned agent rather than the requested
+    /// one, otherwise the model is told a fiction about a thread that is
     /// actually backed by a different agent.
     pub fn create_thread_with_options(
         &mut self,
@@ -3316,12 +3318,10 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (ThreadId, Agent) {
-        let (agent, override_used) = if self.project.read(cx).is_via_collab() {
-            (Agent::NativeAgent, false)
-        } else if let Some(override_agent) = options.agent {
-            (override_agent, true)
-        } else {
-            (self.selected_agent.clone(), false)
+        let is_via_collab = self.project.read(cx).is_via_collab();
+        let (agent, override_used) = match options.agent {
+            Some(agent) => (clamp_agent_for_collab(agent, is_via_collab), true),
+            None => (self.selected_agent(cx), false),
         };
         // If the caller explicitly overrode the agent (e.g., the `create_thread`
         // tool wants to spawn a sibling thread using a specific agent), we
@@ -5045,10 +5045,10 @@ impl agent::SiblingThreadHost for AgentPanelSiblingHost {
             // just introduce a race for no benefit.
             //
             // `create_thread_with_options` returns the agent that actually
-            // backs the new thread. In collaboration workspaces every request
-            // is clamped to `Agent::NativeAgent`, so reporting the requested
-            // agent (e.g. `Curator`) here would tell the calling model a
-            // fiction about a thread that is actually backed by the Zed Agent.
+            // backs the new thread. In collaboration workspaces non-native
+            // requests are clamped to `Agent::NativeAgent`, so reporting the
+            // requested agent here could tell the calling model a fiction
+            // about a thread that is actually backed by a different agent.
             // Reporting the post-clamp agent keeps `SiblingThreadInfo`
             // truthful and prevents the model from issuing agent-specific
             // tool calls against a thread that does not register them.
@@ -5113,23 +5113,16 @@ impl agent::SiblingThreadHost for AgentPanelSiblingHost {
             is_native: true,
             models: native_models.clone(),
         });
-        // The Curator is a native in-process agent, but collaboration
-        // workspaces clamp every `create_thread` request to `NativeAgent`
-        // (see `create_thread_with_options`). Advertising Curator to a
-        // sibling model in collab would let it request an agent it cannot
-        // get — the response would truthfully report `NativeAgent` (post-
-        // clamp), but the model wasted a round-trip on a capability the
-        // workspace doesn't offer. Gate the advertisement on `!is_via_collab`
-        // so the catalog only lists agents the workspace can actually back.
-        let is_via_collab = panel.read(cx).project.read(cx).is_via_collab();
-        if !is_via_collab {
-            agents.push(agent::AvailableAgent {
-                id: agent::CURATOR_AGENT_ID.to_string(),
-                name: Agent::Curator.label(),
-                is_native: true,
-                models: native_models,
-            });
-        }
+        // The Curator is a native in-process agent (S6), so collaboration
+        // workspaces can back it exactly like the Z-K agent; only
+        // external/custom harnesses are clamped out (see
+        // `create_thread_with_options`).
+        agents.push(agent::AvailableAgent {
+            id: agent::CURATOR_AGENT_ID.to_string(),
+            name: Agent::Curator.label(),
+            is_native: true,
+            models: native_models,
+        });
 
         let project = panel.read(cx).project.clone();
         let agent_server_store = project.read(cx).agent_server_store().clone();
@@ -6100,7 +6093,6 @@ impl AgentPanel {
                                 )
                                 .icon(IconName::ZedAssistant)
                                 .icon_color(Color::Muted)
-                                .disabled(is_via_collab)
                                 .handler({
                                     let workspace = workspace.clone();
                                     move |window, cx| {
@@ -14929,6 +14921,29 @@ mod tests {
         }
     }
 
+    // expect: [S11] collab admits the native agents and clamps external ones.
+    #[test]
+    fn collab_clamp_allows_native_agents_and_clamps_external() {
+        assert_eq!(
+            clamp_agent_for_collab(Agent::NativeAgent, true),
+            Agent::NativeAgent
+        );
+        assert_eq!(clamp_agent_for_collab(Agent::Curator, true), Agent::Curator);
+        assert_eq!(
+            clamp_agent_for_collab(
+                Agent::Custom {
+                    id: "external".into()
+                },
+                true
+            ),
+            Agent::NativeAgent
+        );
+        let custom = Agent::Custom {
+            id: "external".into(),
+        };
+        assert_eq!(clamp_agent_for_collab(custom.clone(), false), custom);
+    }
+
     #[gpui::test]
     async fn test_create_thread_with_options_retains_thread_and_restores_agent(
         cx: &mut TestAppContext,
@@ -15014,6 +15029,201 @@ mod tests {
                 "selected_agent should be restored to the original after an agent override"
             );
         });
+    }
+
+    /// S11: collab admits Curator as a native agent; external/custom agents
+    /// remain clamped to the Z-K agent.
+    #[gpui::test]
+    async fn collab_selected_agent_allows_curator(cx: &mut TestAppContext) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
+        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
+
+        panel.update(&mut cx, |panel, _cx| {
+            panel.selected_agent = Agent::Curator;
+        });
+        assert_eq!(
+            panel.read_with(&cx, |panel, cx| panel.selected_agent(cx)),
+            Agent::Curator,
+            "Curator is native and must remain selectable in collab"
+        );
+
+        panel.update(&mut cx, |panel, _cx| {
+            panel.selected_agent = Agent::Custom {
+                id: "external".into(),
+            };
+        });
+        assert_eq!(
+            panel.read_with(&cx, |panel, cx| panel.selected_agent(cx)),
+            Agent::NativeAgent,
+            "external/custom agents remain clamped in collab"
+        );
+    }
+
+    /// S11: `create_thread_with_options` honors native overrides in collab,
+    /// clamps non-native overrides, and never lets an agent-initiated call
+    /// change the panel's selected agent.
+    #[gpui::test]
+    async fn collab_create_thread_with_options_honors_native_agents(cx: &mut TestAppContext) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let _stub_connection =
+            crate::test_support::set_stub_agent_connection(StubAgentConnection::new());
+        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
+        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
+
+        // No override: the selected Curator backs the thread.
+        panel.update(&mut cx, |panel, _cx| {
+            panel.selected_agent = Agent::Curator;
+        });
+        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
+            panel.create_thread_with_options(
+                CreateThreadOptions::default(),
+                AgentThreadSource::AgentPanel,
+                window,
+                cx,
+            )
+        });
+        assert_eq!(used_agent, Agent::Curator);
+
+        // Native override: Curator is honored and the selection is restored.
+        panel.update(&mut cx, |panel, _cx| {
+            panel.selected_agent = Agent::NativeAgent;
+        });
+        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
+            panel.create_thread_with_options(
+                CreateThreadOptions {
+                    agent: Some(Agent::Curator),
+                    ..Default::default()
+                },
+                AgentThreadSource::AgentPanel,
+                window,
+                cx,
+            )
+        });
+        assert_eq!(used_agent, Agent::Curator);
+        assert_eq!(
+            panel.read_with(&cx, |panel, _| panel.selected_agent.clone()),
+            Agent::NativeAgent,
+            "an honored override must not change the panel's selected agent"
+        );
+
+        // Non-native override: clamped to the Z-K agent, selection restored.
+        panel.update(&mut cx, |panel, _cx| {
+            panel.selected_agent = Agent::Curator;
+        });
+        let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
+            panel.create_thread_with_options(
+                CreateThreadOptions {
+                    agent: Some(Agent::Custom {
+                        id: "external".into(),
+                    }),
+                    ..Default::default()
+                },
+                AgentThreadSource::AgentPanel,
+                window,
+                cx,
+            )
+        });
+        assert_eq!(used_agent, Agent::NativeAgent);
+        assert_eq!(
+            panel.read_with(&cx, |panel, _| panel.selected_agent.clone()),
+            Agent::Curator,
+            "a clamped override must not change the panel's selected agent"
+        );
+    }
+
+    /// S11: collab restores a Curator draft as Curator and clamps an
+    /// installed external agent's draft to the Z-K agent.
+    #[gpui::test]
+    async fn collab_restore_new_draft_allows_curator(cx: &mut TestAppContext) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        cx.update(|_window, cx| {
+            ThreadMetadataStore::init_global(cx);
+        });
+        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
+        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
+
+        let curator_draft = ThreadId::new();
+        cx.update(|_window, cx| {
+            ThreadMetadataStore::global(cx).update(cx, |store, cx| {
+                store.save(
+                    crate::thread_metadata_store::ThreadMetadata {
+                        thread_id: curator_draft,
+                        session_id: None,
+                        agent_id: Agent::Curator.id(),
+                        title: Some("Curator draft".into()),
+                        title_override: None,
+                        updated_at: Utc::now(),
+                        created_at: Some(Utc::now()),
+                        interacted_at: None,
+                        worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
+                        remote_connection: None,
+                        archived: false,
+                    },
+                    cx,
+                );
+            });
+        });
+
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.restore_new_draft(curator_draft, window, cx);
+        });
+
+        panel.read_with(&cx, |panel, cx| {
+            let draft = panel.draft_thread.as_ref().expect("draft restored");
+            assert_eq!(*draft.read(cx).agent_key(), Agent::Curator);
+        });
+
+        // An installed external agent's draft clamps to the Z-K agent.
+        cx.update(|_window, cx| install_custom_agent("external", cx));
+        let external_draft = ThreadId::new();
+        cx.update(|_window, cx| {
+            ThreadMetadataStore::global(cx).update(cx, |store, cx| {
+                store.save(
+                    crate::thread_metadata_store::ThreadMetadata {
+                        thread_id: external_draft,
+                        session_id: None,
+                        agent_id: AgentId::new("external"),
+                        title: Some("External draft".into()),
+                        title_override: None,
+                        updated_at: Utc::now(),
+                        created_at: Some(Utc::now()),
+                        interacted_at: None,
+                        worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
+                        remote_connection: None,
+                        archived: false,
+                    },
+                    cx,
+                );
+            });
+        });
+
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.restore_new_draft(external_draft, window, cx);
+        });
+
+        panel.read_with(&cx, |panel, cx| {
+            let draft = panel.draft_thread.as_ref().expect("draft restored");
+            assert_eq!(*draft.read(cx).agent_key(), Agent::NativeAgent);
+        });
+    }
+
+    /// S11: the sibling-model catalog advertises Curator in collab.
+    #[gpui::test]
+    async fn collab_list_available_agents_includes_curator(cx: &mut TestAppContext) {
+        let (panel, mut cx) = setup_panel(cx).await;
+        let project = panel.read_with(&cx, |panel, _| panel.project.clone());
+        project.update(&mut cx, |project, _| project.mark_as_collab_for_testing());
+
+        let host = panel.update_in(&mut cx, |_panel, window, cx| {
+            AgentPanelSiblingHost::new(cx.weak_entity(), window.window_handle())
+        });
+        let agents = cx
+            .update(|_window, cx| agent::SiblingThreadHost::list_available_agents(&host, cx))
+            .expect("list available agents");
+        let ids: Vec<String> = agents.agents.iter().map(|agent| agent.id.clone()).collect();
+        assert!(ids.contains(&agent::ZED_AGENT_ID.to_string()));
+        assert!(ids.contains(&agent::CURATOR_AGENT_ID.to_string()));
     }
 
     /// S6 target: the main Agent Panel supplies the native thread store to
