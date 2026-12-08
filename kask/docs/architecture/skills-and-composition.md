@@ -141,7 +141,8 @@ cannot honour[^parnas-1972].
 | `model_name` | `:235` | Drops `## Model Information` |
 | `has_skills` | `:241` | Drops `## Agent Skills` and the `<available_skills>` catalog |
 | `(or user_agents_md has_rules)` | `:269` | Drops `## User's Custom Instructions` |
-| `(contains available_tools 'kanban_goal_create')` | conditional goal section | Drops `## Goal lifecycle (native goal tools)` — the intake/judgment/closure wiring for the native goal tools (D58) |
+| `agent_identity.is_curator` | `:72` | Replaces the Zed autonomy bullets with the Curator interaction-mode pointer (S14-1) |
+| `(contains available_tools 'kanban_goal_create')` | conditional goal section | Drops `## Goal lifecycle (MCP goal tools + native human gates)` — the intake/judgment/closure wiring for the MCP goal tools and native human gates (D58) |
 | `static_context` | `:359` | Drops `## Session Context` |
 
 ## 4. Section inventory
@@ -179,7 +180,7 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 | Redeemable-claims bullet (kask) | `:14` | **Amended upstream section** (§5.9 — claims carry their ground) |
 
 
-| Goal lifecycle (native goal tools) (kask) | conditional | **New section** (D58 — intake/judgment/closure wiring for the native goal tools; re-homed 2026-10-31 from the retired Division section) |
+| Goal lifecycle (MCP goal tools + native human gates) (kask) | conditional | **New section** (D58 — intake/judgment/closure wiring for the MCP goal tools and native human gates; re-homed 2026-10-31 from the retired Division section; surface labels added S14-6) |
 | Ontology anchoring bullet in Tool Use (kask) | `:49` | **Amended upstream section** (§5.8, D53 de-ghettoized + D54 — names the `onto_anchor` tool) |
 | Session Context | `:368` | **New section** (§5.1) |
 
@@ -329,10 +330,12 @@ which was the exact outcome the role framing existed to prevent.
   Pinned by `test_system_prompt_autonomy_bullet_includes_experience_trigger`
   and `test_system_prompt_autonomy_bullet_reframes_prematurely`.
 - **Re-homed:** the goal-tool conditional is now its own section —
-  `## Goal lifecycle (native goal tools)` — under D58, with the move
-  labels reworded (Intake → `kanban_goal_create`, Judgment →
-  `kanban_goal_judge`, Closure → `kanban_goal_close`, Correction →
-  `kanban_goal_correct_outcome`). Pinned by
+  `## Goal lifecycle (MCP goal tools + native human gates)` — under D58,
+  with the move labels reworded (Intake (MCP) → `kanban_goal_create`,
+  Judgment (MCP) → `kanban_goal_judge`, Closure (native host) →
+  `kanban_goal_close`, Correction (native host) →
+  `kanban_goal_correct_outcome`). S14-6 labels the MCP vs native surfaces
+  and explains server-prefixed MCP duplicates. Pinned by
   `test_system_prompt_wires_goal_tools_when_available`,
   `test_system_prompt_omits_goal_tool_wiring_when_tools_unavailable`, and
   the `test_goal_prompt_*` corpus tests.

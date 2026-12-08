@@ -1718,4 +1718,78 @@ mod tests {
         assert!(selective.contains("load-bearing domain terms only"));
         assert!(selective.contains("coarse_anchor"));
     }
+
+    #[test]
+    fn test_curator_system_prompt_defers_execution_to_interaction_mode() {
+        let project = prompt_store::ProjectContext::default();
+        let identity = AgentIdentity::curator();
+        let rendered = SystemPromptTemplate {
+            project: &project,
+            available_tools: vec!["echo".into()],
+            model_name: None,
+            date: "2026-01-01".to_string(),
+            user_agents_md: None,
+            static_context: Some(crate::CURATOR_STATIC_CONTEXT.into()),
+            agent_identity: Some(&identity),
+            is_curator: true,
+            sandboxing: false,
+            is_linux: false,
+            is_windows: false,
+            mcp_tools_hidden: 0,
+            mcp_list_tool_available: true,
+            anchor_full: false,
+            selective_onto_anchor: false,
+            shell: "bash".to_string(),
+        }
+        .render(&Templates::new())
+        .unwrap();
+        assert!(rendered.contains("Follow the interaction-mode authority in Session Context"));
+        assert!(!rendered.contains("Autonomously resolve the task"));
+        assert!(!rendered.contains("Keep going until the user's task is completely resolved"));
+    }
+
+    #[test]
+    fn test_algedonic_review_skill_distinguishes_read_from_clear() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let skill = std::fs::read_to_string(root.join(".agents/skills/algedonic-review/SKILL.md"))
+            .expect("read algedonic-review skill");
+        assert!(skill.contains("`curator_algedonic_log` is the read-only MCP child view"));
+        assert!(skill.contains(
+            "`curator_clear_algedonic_log` is a separate built-in Curator maintenance action"
+        ));
+        assert!(skill.contains("never part of finishing a review"));
+        assert!(skill.contains("requires an explicit operator decision"));
+    }
+
+    #[test]
+    fn test_compact_system_prompt_gates_memory_preference_on_private_inference() {
+        let project = prompt_store::ProjectContext::default();
+        let render = |private_inference| {
+            CompactSystemPromptTemplate {
+                project: &project,
+                available_tools: vec!["read_file".into()],
+                provider_id: "ollama".to_string(),
+                model_id: "qwen3:1.7b".to_string(),
+                private_inference,
+                date: "2026-01-01".to_string(),
+                shell: "bash".to_string(),
+                harness_profile_id: None,
+                harness_dialect_rules: None,
+                static_context: None,
+                is_curator: false,
+            }
+            .render(&Templates::new())
+            .unwrap()
+        };
+
+        let private = render(true);
+        assert!(
+            private.contains("Follow any saved user preferences injected in system memory context")
+        );
+        let public = render(false);
+        assert!(
+            !public.contains("Follow any saved user preferences injected in system memory context")
+        );
+        assert!(public.contains("Do not assume saved user preferences or memory were injected"));
+    }
 }

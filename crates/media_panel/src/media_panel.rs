@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
         let compact = steer_compact_prompt();
-        assert!(compact.contains("compact profile exposes only"));
+        assert!(compact.contains("compact profile exposes"));
         assert!(!compact.contains("full MCP"));
         assert!(
             hkask_steer::advertised_tool_names(

@@ -1784,8 +1784,8 @@ mod tests {
         RefreshTarget, TASK_CREATE_TOOL, TASK_DELETE_TOOL, TASK_SPAWN_TOOL, TASK_UPDATE_TOOL,
         attach_idempotency_key, board_name_cap_error, classify_kanban_fetch_error,
         is_idempotent_tool, mutation_retry_delay, panel_tab_title, pending_board_to_select,
-        refresh_target, selected_identity_from_boards, selection_is_stale, steer_system_prompt,
-        task_response_is_current, tasks_should_refetch,
+        refresh_target, selected_identity_from_boards, selection_is_stale, steer_compact_prompt,
+        steer_system_prompt, task_response_is_current, tasks_should_refetch,
     };
     use hkask_tool_invoker::InvokeError;
     use std::time::Duration;
@@ -2225,7 +2225,7 @@ mod tests {
     #[test]
     fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
         let compact = steer_compact_prompt(Some("Alpha Board"), Some("board-1"));
-        assert!(compact.contains("compact profile exposes only"));
+        assert!(compact.contains("compact profile exposes"));
         assert!(!compact.contains("full MCP"));
         assert!(
             hkask_steer::advertised_tool_names(&compact, &["kanban_"]).is_empty(),

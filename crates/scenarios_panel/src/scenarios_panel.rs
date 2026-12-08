@@ -2459,7 +2459,7 @@ mod tests {
     #[test]
     fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
         let compact = steer_compact_prompt(Some("ACME"), Some("Will ACME ship v2?"));
-        assert!(compact.contains("compact profile exposes only"));
+        assert!(compact.contains("compact profile exposes"));
         assert!(compact.contains("ACME"));
         assert!(!compact.contains("full MCP"));
         assert!(

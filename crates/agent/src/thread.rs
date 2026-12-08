@@ -12595,7 +12595,9 @@ mod tests {
         );
         cx.update(|cx| {
             thread.update(cx, |thread, cx| {
-                thread.render_system_prompt(Vec::new(), cx).to_string()
+                thread
+                    .render_system_prompt(vec!["echo".into()], cx)
+                    .to_string()
             })
         })
     }
@@ -19535,6 +19537,12 @@ mod tests {
             prompt.contains("## Curator Role"),
             "the Curator overlay must still be appended"
         );
+        assert!(
+            prompt.contains("Follow the interaction-mode authority in Session Context"),
+            "the Curator executes under its interaction mode, not the Zed autonomy bullets"
+        );
+        assert!(!prompt.contains("Autonomously resolve the task"));
+        assert!(!prompt.contains("Keep going until the user's task is completely resolved"));
     }
 
     /// S3 target: the interaction mode shapes the opening identity/role, not
@@ -19554,6 +19562,9 @@ mod tests {
             !opening.contains("Z-K agent"),
             "the opening must not carry a competing Z-K identity"
         );
+        assert!(prompt.contains("stop at the proposal"));
+        assert!(prompt.contains("wait for the user's explicit decision"));
+        assert!(!prompt.contains("Autonomously resolve the task"));
     }
 
     /// S3 target: Level 3 also defines the Curator's opening role.
@@ -19569,6 +19580,8 @@ mod tests {
         assert!(opening.contains("Level 3 — learning collaboration"));
         assert!(opening.contains("challenge in both directions"));
         assert!(!prompt.starts_with("You are the Z-K agent"));
+        assert!(prompt.contains("keep going only within that"));
+        assert!(!prompt.contains("Autonomously resolve the task"));
     }
 
     /// The native Zed agent keeps the original Z-K opening on the same full
@@ -19586,10 +19599,14 @@ mod tests {
         assert_eq!(profile.id, "full");
         let prompt = cx.update(|cx| {
             thread.update(cx, |thread, cx| {
-                thread.render_system_prompt(Vec::new(), cx).to_string()
+                thread
+                    .render_system_prompt(vec!["echo".into()], cx)
+                    .to_string()
             })
         });
         assert!(prompt.starts_with("You are the Z-K agent running inside"));
+        assert!(prompt.contains("Autonomously resolve the task"));
+        assert!(prompt.contains("Keep going until the user's task is completely resolved"));
     }
 
     /// S4: Curator overlay claims are rendered against the request's
@@ -19618,8 +19635,10 @@ mod tests {
 
         let all_tools: Vec<SharedString> = [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "curator_clear_algedonic_log",
+            "curator_algedonic_log",
             "record_skill_feedback",
             "curator_report_skill_use_issue",
             "memory_insert",
@@ -19633,11 +19652,14 @@ mod tests {
         let all = render(cx, all_tools);
         for present in [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "curator_report_skill_use_issue",
+            "record_skill_feedback",
             "memory_insert",
             "curator_federated_search",
             "### Reference models",
+            "read-only MCP view",
         ] {
             assert!(
                 all.contains(present),
@@ -19670,12 +19692,15 @@ mod tests {
         }
         assert!(ask_prompt.contains("skill-maintenance"));
         assert!(ask_prompt.contains("therapy"));
+        assert!(ask_prompt.contains("model-reported evaluation feedback"));
 
         let minimal = render(cx, Vec::new());
         for absent in [
             "curator_status",
+            "curator_ping",
             "curator_directive",
             "curator_report_skill_use_issue",
+            "record_skill_feedback",
             "memory_insert",
             "curator_federated_search",
             "skill-maintenance",
