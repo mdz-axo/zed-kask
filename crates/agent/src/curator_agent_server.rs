@@ -1245,6 +1245,56 @@ mod capability_claim_tests {
             composition.render().as_ref()
         );
     }
+
+    #[test]
+    fn curator_ping_claim_is_conditional_and_scoped() {
+        let status_only = render_curator_static_context(|tool| tool == "curator_status");
+        assert!(status_only.contains("curator_status"));
+        assert!(!status_only.contains("curator_ping"));
+
+        let ping_only = render_curator_static_context(|tool| tool == "curator_ping");
+        assert!(ping_only.contains("curator_ping"));
+        assert!(ping_only.contains("child_store_readiness"));
+        assert!(ping_only.contains("not the editor process's health"));
+        assert!(!ping_only.contains("curator_status"));
+    }
+
+    #[test]
+    fn learning_loop_distinguishes_algedonic_log_read_from_clear() {
+        let tools = [
+            "curator_status",
+            "skill",
+            "kanban_task_list",
+            "curator_algedonic_log",
+            "curator_clear_algedonic_log",
+        ];
+        let rendered = render_curator_static_context(|tool| tools.contains(&tool));
+        assert!(rendered.contains("`curator_algedonic_log` is the read-only MCP view"));
+        assert!(
+            rendered.contains("`curator_clear_algedonic_log` is only for that explicitly approved")
+        );
+
+        let without_clear = [
+            "curator_status",
+            "skill",
+            "kanban_task_list",
+            "curator_algedonic_log",
+        ];
+        let rendered = render_curator_static_context(|tool| without_clear.contains(&tool));
+        assert!(!rendered.contains("`curator_algedonic_log` is the read-only MCP view"));
+    }
+
+    #[test]
+    fn learning_loop_separates_operator_feedback_from_issue_reports() {
+        let feedback = render_curator_static_context(|tool| tool == "record_skill_feedback");
+        assert!(feedback.contains("An operator's skill verdict → `record_skill_feedback`"));
+        assert!(feedback.contains("model-reported evaluation feedback"));
+        assert!(!feedback.contains("`curator_report_skill_use_issue`"));
+
+        let issues = render_curator_static_context(|tool| tool == "curator_report_skill_use_issue");
+        assert!(issues.contains("`curator_report_skill_use_issue`"));
+        assert!(!issues.contains("`record_skill_feedback`"));
+    }
 }
 
 #[cfg(test)]
