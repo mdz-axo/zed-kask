@@ -53,6 +53,15 @@ eval-cli \
 `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. It writes `result.json`, `thread.md`,
 and `thread.json` to the output directory.
 
+### LSP-enabled evals
+
+`eval_cli` compiles `project` with `test-support`, which disables native LSP
+binary lookup. Set `ZED_EVAL_RUST_ANALYZER_BINARY` to an absolute
+`rust-analyzer` path to inject an explicit `lsp.rust-analyzer.binary.path`
+into the generated settings and let evals use real Rust navigation; leave it
+unset for hermetic runs. `result.json` reports `lsp_tools_enabled` for the
+run's feature-flag state.
+
 ### Exit codes
 
 | Code | Meaning |

@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use acp_thread::AgentConnection as _;
-use agent::{NativeAgent, NativeAgentConnection, Templates, ThreadStore};
+use agent::{NativeAgent, NativeAgentConnection, Templates, ThreadStore, ZED_AGENT_ID};
 use agent_client_protocol::v2::schema as acp_v2;
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -140,6 +140,10 @@ struct EvalResult {
     /// Tool calls broken down by tool name.
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<std::collections::BTreeMap<String, u64>>,
+    /// Whether the `lsp-tool` feature flag was active for this run. The LSP
+    /// navigation tools are hidden without it, so evals that depend on them
+    /// can be rejected rather than silently treating grep as an LSP oracle.
+    lsp_tools_enabled: bool,
 }
 
 /// Per-run statistics collected from the finished thread, written into
@@ -203,10 +207,9 @@ fn main() {
         let app_state = headless::init(cx);
         cx.set_staff(!args.no_staff);
 
-        // Eval hook: enable additional feature-flag-gated tools (e.g. the LSP
-        // navigation tools behind `lsp-tool` / `rename-tool`) so experiments can
-        // measure the agent with tools that aren't yet GA. Comma-separated flag
-        // names; unset in production.
+        // Eval hook: enable additional feature-flag-gated tools so
+        // experiments can measure the agent with tools that aren't yet GA.
+        // Comma-separated flag names; unset in production.
         if let Ok(raw_flags) = std::env::var("ZED_EVAL_ENABLE_FLAGS") {
             let flags: Vec<String> = raw_flags
                 .split(',')
@@ -317,6 +320,8 @@ fn main() {
                 step_count: stats.step_count,
                 tool_call_count: stats.tool_call_count,
                 tool_calls: stats.tool_calls,
+                lsp_tools_enabled: cx
+                    .update(|cx| cx.has_flag::<feature_flags::LspToolFeatureFlag>()),
             };
 
             match serde_json::to_string_pretty(&result) {
@@ -582,6 +587,64 @@ mod tests {
             &LanguageModelId("claude-sonnet-4-6-latest".into()),
         ));
     }
+
+    #[test]
+    fn eval_user_settings_json_without_lsp_is_valid_json() {
+        let settings =
+            eval_user_settings_json("{}", "", "openrouter", "amazon/ergo-1.0", false, "null", "");
+        let value: serde_json::Value =
+            serde_json::from_str(&settings).expect("generated settings should be valid JSON");
+        assert_eq!(value["agent"]["default_model"]["model"], "amazon/ergo-1.0");
+        assert!(value.get("lsp").is_none());
+    }
+
+    #[test]
+    fn eval_user_settings_json_with_lsp_binary_is_valid_json() {
+        let lsp = r#""lsp": {"rust-analyzer": {"binary": {"path": "/bin/rust-analyzer"}}},"#;
+        let settings = eval_user_settings_json(
+            "{}",
+            lsp,
+            "openrouter",
+            "amazon/ergo-1.0",
+            false,
+            "null",
+            "",
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&settings).expect("generated settings should be valid JSON");
+        assert_eq!(
+            value["lsp"]["rust-analyzer"]["binary"]["path"],
+            "/bin/rust-analyzer"
+        );
+    }
+}
+
+fn eval_user_settings_json(
+    language_models_settings: &str,
+    lsp_settings: &str,
+    provider_id: &str,
+    model_id: &str,
+    enable_thinking: bool,
+    effort: &str,
+    profile_field: &str,
+) -> String {
+    format!(
+        r#"{{
+                    "language_models": {language_models_settings},
+                    {lsp_settings}
+                    "agent": {{
+                        "tool_permissions": {{"default": "allow"}},
+                        "default_model": {{
+                            "provider": "{provider_id}",
+                            "model": "{model_id}",
+                            "enable_thinking": {enable_thinking},
+                            "effort": {effort}
+                        }}{profile_field}
+                    }},
+                    "autosave": "off",
+                    "format_on_save": "off"
+                }}"#
+    )
 }
 
 async fn run_agent(
@@ -641,6 +704,20 @@ async fn run_agent(
             ));
         }
         let language_models_settings = format!("{{{}}}", language_models_fields.join(","));
+        // `project` is compiled with `test-support` in this graph, which
+        // disables native LSP binary lookup; an explicit binary path is the
+        // supported bypass. Set ZED_EVAL_RUST_ANALYZER_BINARY for evals that
+        // need real rust-analyzer navigation; unset leaves the harness
+        // hermetic.
+        let lsp_settings = std::env::var("ZED_EVAL_RUST_ANALYZER_BINARY")
+            .ok()
+            .map(|path| path.trim().to_string())
+            .filter(|path| !path.is_empty())
+            .map(|path| {
+                let path = serde_json::to_string(&path).expect("path serializes as JSON");
+                format!(r#""lsp": {{"rust-analyzer": {{"binary": {{"path": {path}}}}}}},"#)
+            })
+            .unwrap_or_default();
         // Disable specific tools (e.g. `fetch`/`search_web` on air-gapped
         // benchmarks) the canonical way: via the agent profile. The model only
         // sees a built-in tool when the active profile enables it (see
@@ -697,22 +774,14 @@ async fn run_agent(
             }
         };
         SettingsStore::update_global(cx, |store, cx| {
-            let settings = format!(
-                r#"{{
-                    "language_models": {language_models_settings},
-                    "agent": {{
-                        "tool_permissions": {{"default": "allow"}},
-                        "default_model": {{
-                            "provider": "{provider_id}",
-                            "model": "{model_id}",
-                            "enable_thinking": {enable_thinking},
-                            "effort": {effort}
-                        }}{profile_field}
-                    }},
-                    "autosave": "off",
-                    "format_on_save": "off"
-                }}"
-                "#
+            let settings = eval_user_settings_json(
+                &language_models_settings,
+                &lsp_settings,
+                &provider_id,
+                &model_id,
+                enable_thinking,
+                &effort,
+                &profile_field,
             );
             store.set_user_settings(&settings, cx).result()
         })
@@ -792,7 +861,7 @@ async fn run_agent(
         NativeAgent::new(thread_store, Templates::new(), app_state.fs.clone(), cx)
     });
 
-    let connection = Rc::new(NativeAgentConnection(agent.clone()));
+    let connection = Rc::new(NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone()));
     let acp_thread = match cx
         .update(|cx| {
             connection

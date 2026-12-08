@@ -791,6 +791,15 @@ mod tests {
     }
 
     fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
+        // zed-kask: keep extension installs hermetic. The install path calls
+        // `tempfile::tempdir_in(paths::extensions_dir().join("staging"))` on the
+        // real filesystem; on a dev machine that directory can exist, which
+        // silently diverts the install away from the injected remove_dir failure
+        // this test exercises. Point the data dir at a per-process path that
+        // does not exist so the failure path is deterministic.
+        let test_data_dir =
+            std::env::temp_dir().join(format!("zed-kask-test-{}", std::process::id()));
+        paths::set_custom_data_dir(&test_data_dir.to_string_lossy());
         cx.update(|cx| {
             let app_state = AppState::test(cx);
             // The extension store watches this directory, and watching a missing
@@ -800,6 +809,10 @@ mod tests {
                 .block_on(app_state.fs.create_dir(&installed_dir))
                 .unwrap();
             AppState::set_global(app_state.clone(), cx);
+            // zed-kask: D93 — the extension-install fetch reads zed.dev
+            // credentials through the keychain-backed provider; without a
+            // fake, that I/O parks the GPUI test scheduler.
+            zed_credentials_provider::set_fake_credentials_provider(cx);
             cx.update_global::<SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |content| {
                     content

@@ -63,6 +63,15 @@ impl FeatureFlag for LspToolFeatureFlag {
     fn enabled_for_staff() -> bool {
         false
     }
+
+    // zed-kask: upstream gates the LSP agent tools behind a staff/server
+    // rollout flag. zed-kask ships non-staff release builds, where the
+    // staff default and local `feature_flags` overrides are inert, so the
+    // tools must be enabled for all to exist in the co-research surface at
+    // all. Retire this when upstream enables the flag for everyone.
+    fn enabled_for_all() -> bool {
+        true
+    }
 }
 register_feature_flag!(LspToolFeatureFlag);
 
@@ -73,6 +82,13 @@ impl FeatureFlag for RenameToolFeatureFlag {
     type Value = PresenceFlag;
 
     fn enabled_for_staff() -> bool {
+        true
+    }
+
+    // zed-kask: same release constraint as LspToolFeatureFlag. The write
+    // profile already lists rename_symbol, so enable it for all rather
+    // than leaving it absent from non-staff release builds.
+    fn enabled_for_all() -> bool {
         true
     }
 }
