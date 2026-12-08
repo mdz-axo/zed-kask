@@ -1,7 +1,7 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 version: "2.14.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -10,7 +10,7 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-07 the corpus contains **76 implementation Mermaid fences, 76 active alignment records, and 76 registry table rows**, plus **1 conceptual fence** in an operator-retained `status: "Proposed"` plan that is excluded under §4.2 until implementation begins (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 61 inline records. The 2026-12-04 doc-update pass re-verified 48 records against current structure (ontology counts, tool/skill/crate inventories, and re-anchored citations); the remaining records retain their prior verification dates or were re-verified in the 2026-12-07 storage/registry pass.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-08 the corpus contains **77 implementation Mermaid fences, 77 active alignment records, and 77 registry table rows**, plus **1 conceptual fence** in an operator-retained `status: "Proposed"` plan that is excluded under §4.2 until implementation begins (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 62 inline records. The 2026-12-04 doc-update pass re-verified 48 records against current structure (ontology counts, tool/skill/crate inventories, and re-anchored citations); the remaining records retain their prior verification dates or were re-verified in the 2026-12-07 storage/registry pass.
 
 Retired diagram records are retained in git history rather than as table rows (including `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
@@ -66,6 +66,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-ONT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-ONT-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-PLAN-NIP100-001` | [`plans/nostr-kanban-improvement-plan-2026-11-28.md`](./plans/nostr-kanban-improvement-plan-2026-11-28.md) | 2026-11-28 | VERIFIED |
+| `DIAG-PLAN-RELIABILITY-001` | [`plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md`](./plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md) | 2026-12-08 | VERIFIED |
 | `DIAG-PL-MEMORY-ERD` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-04 | VERIFIED |
 | `DIAG-PL-MEMORY-INGEST` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-07 | VERIFIED |
 | `DIAG-PL-MEMORY-RECALL` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-07 | VERIFIED |
@@ -107,7 +108,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-WALLET-001` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-12-01 | VERIFIED |
 | `DIAG-WALLET-002` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-12-01 | VERIFIED |
 
-Metadata-date distribution: 20 records verified 2026-12-01, 44 records verified 2026-12-04, 6 records verified 2026-12-07 (`DIAG-BRIDGE-006`, `DIAG-BRIDGE-007`, `DIAG-MEM-ARCH`, `DIAG-PL-MEMORY-INGEST`, `DIAG-PL-MEMORY-RECALL`, `DIAG-STOR-005`), 2 records verified 2026-11-06 (`DIAG-MEDIA-PANEL-001`, `DIAG-MEDIA-PANEL-002`), 2 records verified 2026-09-28 (`DIAG-TYPES-002`, `DIAG-TYPES-005`), 1 record verified 2026-11-28 (`DIAG-PLAN-NIP100-001`), and 1 record verified 2026-11-30 (`DIAG-ARCH-LEARNING-LOOP-001`) (total: 76). All 76 active records carry `status: VERIFIED`.
+Metadata-date distribution: 20 records verified 2026-12-01, 44 records verified 2026-12-04, 6 records verified 2026-12-07 (`DIAG-BRIDGE-006`, `DIAG-BRIDGE-007`, `DIAG-MEM-ARCH`, `DIAG-PL-MEMORY-INGEST`, `DIAG-PL-MEMORY-RECALL`, `DIAG-STOR-005`), 2 records verified 2026-11-06 (`DIAG-MEDIA-PANEL-001`, `DIAG-MEDIA-PANEL-002`), 2 records verified 2026-09-28 (`DIAG-TYPES-002`, `DIAG-TYPES-005`), 1 record verified 2026-11-28 (`DIAG-PLAN-NIP100-001`), and 1 record verified 2026-11-30 (`DIAG-ARCH-LEARNING-LOOP-001`), and 1 record verified 2026-12-08 (`DIAG-PLAN-RELIABILITY-001`) (total: 77). All 77 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 

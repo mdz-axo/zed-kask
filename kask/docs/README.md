@@ -35,7 +35,7 @@ and zero anchor errors, and reconciled the skill (66), template (245 across 61
 namespaces), MCP tool (240) and kask-crate (27) counts; the tree is 78. The
 2026-12-05 pass recomposed the WoN/rubric core documents and the crate-local
 WoN and rubric specifications without changing the file count. Cap and target
-were lowered by operator ruling 2026-12-01.
+were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the upstream rebase to 7abc5cfe and the history condensation: it retired the D55/D73/D84 rows from the D-seam audit ledger, reconciled the ledger gate (85 active + 10 removal records = 95 rows; 33 retired numbers), added the DIAG-PLAN-RELIABILITY-001 alignment record and registry row (77 implementation fences = 77 records = 77 index rows), and recorded the D84 retention-5 decision in the core/MCP plan; the tree remains 79.
 `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
@@ -100,7 +100,7 @@ were lowered by operator ruling 2026-12-01.
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 76 current `DIAGRAM_ALIGNMENT` records representing 76 unique IDs; 15 records are in the four consolidated diagram files and 61 are inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 77 current `DIAGRAM_ALIGNMENT` records representing 77 unique IDs; 15 records are in the four consolidated diagram files and 62 are inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture diagrams. |
 | [`diagrams/kanban.md`](diagrams/kanban.md) | Kata-kanban state machines: task status, move controller, and the goal lifecycle (create → progress → human closure → assessment → current recall). |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures. |

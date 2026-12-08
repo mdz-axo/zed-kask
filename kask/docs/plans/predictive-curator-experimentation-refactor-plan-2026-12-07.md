@@ -451,7 +451,7 @@ Expected route: `["proceed_to_refactor", "ra-audit"]`. A `need_more_data` signal
 
 | Operation | Surfaces / siblings | Classification | Extraction decision |
 |---|---|---|---|
-| Recall ordering | `kask_bridge/src/memory.rs:1512-1577` (relevance × confidence × connectedness) vs `hkask-mcp-curator/src/hkask_mcp_curator.rs:947-991` (semantic-distance ordering) | **Divergent** | Extract `RecallRanker` for the bridge only. Curator is out of scope and keeps its policy; do not force a shared heuristic or a second production ranker. |
+| Recall ordering | `kask_bridge/src/memory.rs:1512-1577` (relevance × confidence × connectedness) vs `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:435` (semantic-distance ordering) | **Divergent** | Extract `RecallRanker` for the bridge only. Curator is out of scope and keeps its policy; do not force a shared heuristic or a second production ranker. |
 | Subagent usage accounting | `crates/agent/src/tools/spawn_agent_tool.rs:102-114` vs `crates/eval_cli/src/main.rs:944-990` | **Pass-through** | Reuse `SubagentUsage`; no new type. `eval_cli` remains a separate consumer. |
 | Evaluator outcome interpretation | `hkask-experimentation/src/types.rs:670-672` (no-headroom), `self-improvement/SKILL.md:220` (measurement-void), `experimentation.md:58-105` | **Divergent** | Extract `ReliabilityFeatures` + rules; `lineage_read` and the skill consume the same assessment. No new MCP tool. |
 | Inference snapshot construction | `kask/crates/kask_bridge/src/inference_chat.rs:1315+` vs `kask/crates/hkask-regulation/src/inference_resilience.rs:49-79` | **Pass-through with a cursor hazard** | Keep a separate snapshot port for cursor isolation, but both ports call one non-destructive snapshot helper. No second circuit model and no forecast call to `observe_since`. |
@@ -470,6 +470,13 @@ erDiagram
     INFERENCE_SNAPSHOT ||--o{ HEALTH_FORECAST : "informs"
     HEALTH_FORECAST ||--|| FORECAST_SENSOR : "emitted by"
 ```
+
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-PLAN-RELIABILITY-001
+verified_date: 2026-12-08
+verified_against: kask/crates/kask_bridge/src/memory.rs:1512-1577; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:435; crates/agent/src/tools/spawn_agent_tool.rs:102-114; crates/eval_cli/src/main.rs:944-990; kask/crates/hkask-experimentation/src/types.rs:670-672; kask/crates/kask_bridge/src/inference_chat.rs:1315; kask/crates/hkask-regulation/src/inference_resilience.rs:49-79
+status: VERIFIED
+-->
 
 ### 8.3 Five-force classification
 
