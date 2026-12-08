@@ -435,14 +435,11 @@ impl CommitView {
         });
 
         let snapshot = repository.read(cx).snapshot();
-        let remote_url = snapshot
-            .remote_upstream_url
-            .as_ref()
-            .or(snapshot.remote_origin_url.as_ref());
+        let remote_url = snapshot.preferred_remote_url();
 
         let remote = remote_url.and_then(|url| {
             let provider_registry = GitHostingProviderRegistry::default_global(cx);
-            parse_git_remote_url(provider_registry, url).map(|(host, parsed)| GitRemote {
+            parse_git_remote_url(provider_registry, &url).map(|(host, parsed)| GitRemote {
                 host,
                 owner: parsed.owner.into(),
                 repo: parsed.repo.into(),

@@ -5192,6 +5192,12 @@ fn lsp_pull_cancelled_with_retrigger(error: &anyhow::Error) -> bool {
         .is_some_and(|response_error| response_error.should_retrigger())
 }
 
+struct LocalLspResponses<T> {
+    responses: Vec<(LanguageServerId, T)>,
+    had_eligible_server: bool,
+    error: Option<String>,
+}
+
 impl LspStore {
     pub fn init(client: &AnyProtoClient) {
         client.add_entity_request_handler(Self::handle_lsp_query);
@@ -7665,16 +7671,23 @@ impl LspStore {
                 ))
             })
         } else {
-            let definitions_task = self.request_multiple_lsp_locally(
+            let definitions_task = self.request_multiple_lsp_locally_with_status(
                 buffer,
                 Some(position),
                 GetDefinitions { position },
                 cx,
             );
             cx.background_spawn(async move {
+                let result = definitions_task.await;
+                if !result.had_eligible_server {
+                    return Ok(None);
+                }
+                if let Some(error) = result.error {
+                    return Err(anyhow!(error));
+                }
                 Ok(Some(
-                    definitions_task
-                        .await
+                    result
+                        .responses
                         .into_iter()
                         .flat_map(|(_, definitions)| definitions)
                         .dedup()
@@ -8042,16 +8055,23 @@ impl LspStore {
                 Ok(Some(locations))
             })
         } else {
-            let references_task = self.request_multiple_lsp_locally(
+            let references_task = self.request_multiple_lsp_locally_with_status(
                 buffer,
                 Some(position),
                 GetReferences { position },
                 cx,
             );
             cx.background_spawn(async move {
+                let result = references_task.await;
+                if !result.had_eligible_server {
+                    return Ok(None);
+                }
+                if let Some(error) = result.error {
+                    return Err(anyhow!(error));
+                }
                 Ok(Some(
-                    references_task
-                        .await
+                    result
+                        .responses
                         .into_iter()
                         .flat_map(|(_, references)| references)
                         .dedup()
@@ -11159,7 +11179,25 @@ impl LspStore {
         <R::LspRequest as lsp::request::Request>::Result: Send,
         <R::LspRequest as lsp::request::Request>::Params: Send,
     {
-        self.request_filtered_lsp_locally(buffer, position, request, None, cx)
+        let task =
+            self.request_filtered_lsp_locally_with_status(buffer, position, request, None, cx);
+        cx.background_spawn(async move { task.await.responses })
+    }
+
+    fn request_multiple_lsp_locally_with_status<P, R>(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        position: Option<P>,
+        request: R,
+        cx: &mut Context<Self>,
+    ) -> Task<LocalLspResponses<R::Response>>
+    where
+        P: ToOffset,
+        R: LspCommand + Clone,
+        <R::LspRequest as lsp::request::Request>::Result: Send,
+        <R::LspRequest as lsp::request::Request>::Params: Send,
+    {
+        self.request_filtered_lsp_locally_with_status(buffer, position, request, None, cx)
     }
 
     fn request_filtered_lsp_locally<P, R>(
@@ -11176,8 +11214,36 @@ impl LspStore {
         <R::LspRequest as lsp::request::Request>::Result: Send,
         <R::LspRequest as lsp::request::Request>::Params: Send,
     {
+        let task = self.request_filtered_lsp_locally_with_status(
+            buffer,
+            position,
+            request,
+            only_servers,
+            cx,
+        );
+        cx.background_spawn(async move { task.await.responses })
+    }
+
+    fn request_filtered_lsp_locally_with_status<P, R>(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        position: Option<P>,
+        request: R,
+        only_servers: Option<&HashSet<LanguageServerId>>,
+        cx: &mut Context<Self>,
+    ) -> Task<LocalLspResponses<R::Response>>
+    where
+        P: ToOffset,
+        R: LspCommand + Clone,
+        <R::LspRequest as lsp::request::Request>::Result: Send,
+        <R::LspRequest as lsp::request::Request>::Params: Send,
+    {
         let Some(local) = self.as_local() else {
-            return Task::ready(Vec::new());
+            return Task::ready(LocalLspResponses {
+                responses: Vec::new(),
+                had_eligible_server: false,
+                error: None,
+            });
         };
 
         let snapshot = buffer.read(cx).snapshot();
@@ -11209,6 +11275,7 @@ impl LspStore {
                 })
                 .collect::<Vec<_>>()
         });
+        let had_eligible_server = !server_ids.is_empty();
 
         let mut response_results = server_ids
             .into_iter()
@@ -11225,17 +11292,27 @@ impl LspStore {
 
         cx.background_spawn(async move {
             let mut responses = Vec::with_capacity(response_results.len());
+            let mut error = None;
             while let Some((server_id, response_result)) = response_results.next().await {
                 match response_result {
                     Ok(response) => responses.push((server_id, response)),
-                    // rust-analyzer likes to error with this when its still loading up
-                    Err(e)
-                        if !should_log_lsp_response_error(&e)
-                            || !should_log_lsp_request_failure(&format!("{e:#}")) => {}
-                    Err(e) => log::error!("Error handling response for request {request:?}: {e:#}"),
+                    Err(e) => {
+                        if error.is_none() {
+                            error = Some(format!("{e:#}"));
+                        }
+                        if should_log_lsp_response_error(&e)
+                            && should_log_lsp_request_failure(&format!("{e:#}"))
+                        {
+                            log::error!("Error handling response for request {request:?}: {e:#}");
+                        }
+                    }
                 }
             }
-            responses
+            LocalLspResponses {
+                responses,
+                had_eligible_server,
+                error,
+            }
         })
     }
 
