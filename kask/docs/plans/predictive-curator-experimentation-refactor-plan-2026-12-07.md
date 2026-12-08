@@ -1,7 +1,7 @@
 ---
 title: "Predictive Curator & Experimentation Enhancements — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 version: "0.3.0"
 status: "Active"
 domain: "Cross-cutting"
