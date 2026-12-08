@@ -1,0 +1,296 @@
+//! Advisory inference-health forecast — a sensor, never an actuator.
+//!
+//! The forecaster consumes coherent `InferenceSnapshot`s through a
+//! cursor-isolated port and emits an advisory `Signal`. It never opens or
+//! closes a circuit, never calls `InferenceResilienceSource::observe_since`,
+//! and never claims a causal effect on failed calls. Its first evaluation is
+//! calibration-only: the probability fields are forecast scores until a
+//! shadow calibration study supports them.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+
+use crate::inference_resilience::{InferenceObservationError, InferenceSnapshot};
+use crate::loops::{LoopId, Signal, SignalMetric};
+use crate::sensor_provider::Sensor;
+
+/// Provisional forecaster defaults. They are configuration choices, not
+/// calibrated constants.
+pub(crate) const DEFAULT_ALPHA: f64 = 0.3;
+pub(crate) const DEFAULT_MIN_SAMPLES: u64 = 5;
+pub(crate) const DEFAULT_HORIZON_SECS: u64 = 60;
+
+/// Provenance for a forecast: the sample state behind the scores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForecastBasis {
+    pub sample_count: u64,
+    pub timeout_ewma: f64,
+    pub saturation_ewma: f64,
+    /// False until a shadow calibration study supports the probability fields.
+    pub calibrated: bool,
+}
+
+/// One advisory forecast. `timeout_probability` and `saturation_probability`
+/// are scores in `[0,1]` until `basis.calibrated` is true.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InferenceHealthForecast {
+    pub horizon_secs: u64,
+    pub timeout_probability: f64,
+    pub saturation_probability: f64,
+    pub confidence: f64,
+    pub basis: ForecastBasis,
+}
+
+/// Cursor-isolated snapshot port. Implementations must not consume or trim
+/// the resilience receipt history.
+#[async_trait::async_trait]
+pub trait InferenceSnapshotSource: Send + Sync {
+    async fn snapshot(&self) -> Result<InferenceSnapshot, InferenceObservationError>;
+}
+
+/// Deterministic EWMA forecaster. No ML, no causal claim.
+#[derive(Debug, Clone)]
+pub struct EwmaForecaster {
+    alpha: f64,
+    min_samples: u64,
+    horizon_secs: u64,
+    sample_count: u64,
+    timeout_ewma: f64,
+    saturation_ewma: f64,
+    timeout_variance: f64,
+    saturation_variance: f64,
+    last_observed_at: Option<DateTime<Utc>>,
+}
+
+impl EwmaForecaster {
+    pub fn new(alpha: f64, min_samples: u64, horizon_secs: u64) -> Self {
+        Self {
+            alpha: alpha.clamp(0.0, 1.0),
+            min_samples: min_samples.max(1),
+            horizon_secs,
+            sample_count: 0,
+            timeout_ewma: 0.0,
+            saturation_ewma: 0.0,
+            timeout_variance: 0.0,
+            saturation_variance: 0.0,
+            last_observed_at: None,
+        }
+    }
+
+    /// Observe one snapshot. Returns `None` before `min_samples` or when the
+    /// snapshot is older than the last observation (out-of-order input is
+    /// ignored deterministically, never allowed to rewrite the EWMA).
+    pub fn observe(&mut self, snapshot: &InferenceSnapshot) -> Option<InferenceHealthForecast> {
+        if self
+            .last_observed_at
+            .is_some_and(|last| snapshot.observed_at < last)
+        {
+            return None;
+        }
+        self.last_observed_at = Some(snapshot.observed_at);
+
+        let timeout_sample = snapshot.recent_timeout_count as f64;
+        let saturation_sample = if snapshot.max_concurrency == 0 {
+            0.0
+        } else {
+            snapshot.in_flight as f64 / snapshot.max_concurrency as f64
+        };
+
+        self.sample_count = self.sample_count.saturating_add(1);
+        if self.sample_count == 1 {
+            self.timeout_ewma = timeout_sample;
+            self.saturation_ewma = saturation_sample;
+        } else {
+            let timeout_delta = timeout_sample - self.timeout_ewma;
+            self.timeout_ewma += self.alpha * timeout_delta;
+            self.timeout_variance = (1.0 - self.alpha)
+                * (self.timeout_variance + self.alpha * timeout_delta * timeout_delta);
+
+            let saturation_delta = saturation_sample - self.saturation_ewma;
+            self.saturation_ewma += self.alpha * saturation_delta;
+            self.saturation_variance = (1.0 - self.alpha)
+                * (self.saturation_variance + self.alpha * saturation_delta * saturation_delta);
+        }
+
+        if self.sample_count < self.min_samples {
+            return None;
+        }
+
+        let sample_factor =
+            (self.sample_count as f64 / (self.sample_count as f64 + 10.0)).clamp(0.0, 1.0);
+        let variance = ((self.timeout_variance + self.saturation_variance) / 2.0).clamp(0.0, 1.0);
+        let confidence = (sample_factor * (1.0 - variance)).clamp(0.0, 1.0);
+
+        Some(InferenceHealthForecast {
+            horizon_secs: self.horizon_secs,
+            timeout_probability: self.timeout_ewma.clamp(0.0, 1.0),
+            saturation_probability: self.saturation_ewma.clamp(0.0, 1.0),
+            confidence,
+            basis: ForecastBasis {
+                sample_count: self.sample_count,
+                timeout_ewma: self.timeout_ewma,
+                saturation_ewma: self.saturation_ewma,
+                calibrated: false,
+            },
+        })
+    }
+}
+
+/// The advisory sensor. It writes the latest forecast to a shared readback
+/// slot and emits one Notify-only signal whose value is the worse of the two
+/// forecast scores.
+pub(crate) struct InferenceForecastSensor {
+    source: Arc<dyn InferenceSnapshotSource>,
+    forecaster: Mutex<EwmaForecaster>,
+    latest: Arc<RwLock<Option<InferenceHealthForecast>>>,
+    threshold: f64,
+}
+
+impl InferenceForecastSensor {
+    pub(crate) fn new(
+        source: Arc<dyn InferenceSnapshotSource>,
+        forecaster: EwmaForecaster,
+        latest: Arc<RwLock<Option<InferenceHealthForecast>>>,
+        threshold: f64,
+    ) -> Self {
+        Self {
+            source,
+            forecaster: Mutex::new(forecaster),
+            latest,
+            threshold,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Sensor for InferenceForecastSensor {
+    async fn observe(&self) -> Option<Signal> {
+        let snapshot = match self.source.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(
+                    target: "reg.inference",
+                    %error,
+                    "inference-health forecast snapshot failed"
+                );
+                return None;
+            }
+        };
+        let forecast = self.forecaster.lock().observe(&snapshot)?;
+        let value = forecast
+            .timeout_probability
+            .max(forecast.saturation_probability);
+        *self.latest.write() = Some(forecast);
+        Some(Signal::new(
+            LoopId::Cybernetics, // backfilled by SensorBus::sense_all
+            SignalMetric::InferenceHealthForecast,
+            value,
+            self.threshold,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference_resilience::InferenceCircuitState;
+
+    fn snapshot(at_secs: i64, timeouts: u64, in_flight: usize, max: usize) -> InferenceSnapshot {
+        InferenceSnapshot {
+            observed_at: DateTime::<Utc>::from_timestamp(at_secs, 0).expect("timestamp"),
+            in_flight,
+            max_concurrency: max,
+            recent_timeout_count: timeouts,
+            circuit_state: InferenceCircuitState::Closed,
+        }
+    }
+
+    #[test]
+    fn no_forecast_before_min_samples() {
+        let mut forecaster = EwmaForecaster::new(0.5, 3, 60);
+        assert!(forecaster.observe(&snapshot(1, 0, 0, 10)).is_none());
+        assert!(forecaster.observe(&snapshot(2, 0, 0, 10)).is_none());
+        let forecast = forecaster
+            .observe(&snapshot(3, 0, 0, 10))
+            .expect("third sample forecasts");
+        assert_eq!(forecast.basis.sample_count, 3);
+        assert!(!forecast.basis.calibrated);
+        assert_eq!(forecast.horizon_secs, 60);
+    }
+
+    #[test]
+    fn out_of_order_snapshots_are_ignored() {
+        let mut forecaster = EwmaForecaster::new(0.5, 1, 60);
+        assert!(forecaster.observe(&snapshot(10, 1, 1, 10)).is_some());
+        assert!(forecaster.observe(&snapshot(9, 5, 9, 10)).is_none());
+        let forecast = forecaster
+            .observe(&snapshot(11, 1, 1, 10))
+            .expect("next in-order sample");
+        assert_eq!(forecast.basis.sample_count, 2);
+    }
+
+    #[test]
+    fn scores_are_bounded_and_confidence_is_finite() {
+        let mut forecaster = EwmaForecaster::new(0.5, 1, 60);
+        let forecast = forecaster
+            .observe(&snapshot(1, 100, 20, 10))
+            .expect("forecast");
+        assert!((0.0..=1.0).contains(&forecast.timeout_probability));
+        assert!((0.0..=1.0).contains(&forecast.saturation_probability));
+        assert!((0.0..=1.0).contains(&forecast.confidence));
+        assert!(forecast.confidence.is_finite());
+    }
+
+    struct FakeSource {
+        snapshot: InferenceSnapshot,
+        fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl InferenceSnapshotSource for FakeSource {
+        async fn snapshot(&self) -> Result<InferenceSnapshot, InferenceObservationError> {
+            if self.fail {
+                Err(InferenceObservationError("fake failure".to_string()))
+            } else {
+                Ok(self.snapshot.clone())
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sensor_emits_notify_signal_and_updates_latest() {
+        let latest = Arc::new(RwLock::new(None));
+        let sensor = InferenceForecastSensor::new(
+            Arc::new(FakeSource {
+                snapshot: snapshot(1, 2, 5, 10),
+                fail: false,
+            }),
+            EwmaForecaster::new(0.5, 1, 60),
+            Arc::clone(&latest),
+            0.8,
+        );
+
+        let signal = sensor.observe().await.expect("signal");
+        assert_eq!(signal.metric, SignalMetric::InferenceHealthForecast);
+        assert_eq!(signal.set_point, 0.8);
+        assert!(signal.value >= 0.5, "max of timeout/saturation scores");
+        assert!(latest.read().is_some());
+    }
+
+    #[tokio::test]
+    async fn sensor_returns_none_on_source_failure() {
+        let sensor = InferenceForecastSensor::new(
+            Arc::new(FakeSource {
+                snapshot: snapshot(1, 0, 0, 10),
+                fail: true,
+            }),
+            EwmaForecaster::new(0.5, 1, 60),
+            Arc::new(RwLock::new(None)),
+            0.8,
+        );
+        assert!(sensor.observe().await.is_none());
+    }
+}
