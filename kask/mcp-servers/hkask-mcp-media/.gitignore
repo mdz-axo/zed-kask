@@ -1,0 +1,3 @@
+# tempfile::tempdir_in(CARGO_MANIFEST_DIR) artifacts from the test suite
+# (src/test_support.rs contained_tempdir/contained_tempfile)
+.tmp*
