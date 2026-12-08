@@ -647,4 +647,26 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].observation["success"], true);
     }
+
+    /// Operator feedback recorded in one session is still there after a
+    /// restart — the durable half of the D59 feedback history.
+    #[test]
+    fn operator_feedback_survives_archive_restart() {
+        let driver = hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
+        let archive = hkask_storage::RegulationArchive::from_driver(driver.clone())
+            .expect("regulation archive");
+        persist_operator_feedback(
+            &archive,
+            "code-review",
+            serde_json::json!({"accepted": false, "note": "missed the point"}),
+        )
+        .expect("feedback is durable");
+        let restarted =
+            hkask_storage::RegulationArchive::from_driver(driver).expect("reopened archive");
+        let feedback = load_operator_feedback(&restarted).expect("load operator feedback");
+        assert_eq!(feedback.len(), 1);
+        assert_eq!(feedback[0].0, "code-review");
+        assert_eq!(feedback[0].1["accepted"], false);
+        assert_eq!(feedback[0].1["note"], "missed the point");
+    }
 }
