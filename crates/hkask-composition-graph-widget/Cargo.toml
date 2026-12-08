@@ -1,0 +1,25 @@
+[package]
+name = "hkask-composition-graph-widget"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+description = "Read-only layered node-link view of the composition graph (GOLEM story + L1 process layers)"
+
+[lib]
+path = "src/hkask_composition_graph_widget.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+hkask-bridge-ontology.workspace = true
+theme.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+settings.workspace = true
+theme_settings.workspace = true
+
+[lints]
+workspace = true
