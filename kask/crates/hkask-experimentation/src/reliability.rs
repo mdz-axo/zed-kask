@@ -118,6 +118,10 @@ impl ReliabilitySettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReliabilityFeatures {
     pub baseline_pass_rate: Option<f64>,
+    /// Declared eval-set size (task `52a39301`); `None` = unknown. No
+    /// `SmallEvalSet` flag exists yet — the threshold is a later,
+    /// census-ratified setting.
+    pub eval_set_size: Option<u64>,
     pub rubric_count: usize,
     pub has_disqualifier: bool,
     pub max_runs: u64,
@@ -305,6 +309,7 @@ mod tests {
     fn features() -> ReliabilityFeatures {
         ReliabilityFeatures {
             baseline_pass_rate: Some(0.5),
+            eval_set_size: Some(12),
             rubric_count: 3,
             has_disqualifier: true,
             max_runs: 20,

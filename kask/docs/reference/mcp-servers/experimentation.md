@@ -62,7 +62,17 @@ such a setting is added only with the procedure that consumes it.
    declaration: it is stored, exposed through lineage/population reads, and
    joins the seal fingerprint (a post-seal design edit yields a different
    fingerprint rather than silently reusing a stale design); omit it for a
-   legacy artifact experiment. Optional `linked_goal_id` joins the
+   legacy artifact experiment. Optional reserved `eval_set` keys
+   `eval_set_size` (positive integer) and `eval_set_unit` (`task | case |
+   rollout | branch | item | scenario | problem | other`) declare the
+   eval-set size explicitly (task `52a39301`). Both are caller-asserted
+   declaration data: the registry validates type, positivity, and the unit
+   vocabulary but does not verify the number against the payload. Absent
+   both means **unknown** — never zero and never inferred; a size without a
+   unit, a unit without a size, a non-positive/non-integer size, or an
+   unknown unit is `invalid_argument`. The fields live inside the
+   `eval_set` JSON, so the seal fingerprint already covers them. Optional
+   `linked_goal_id` joins the
    experiment to a verification goal; its optional forecast is a separate declaration. Optional
    `experiment_key` converges retried calls. An optional id or key is
    omitted or meaningful: a blank string is refused. The declaration is
@@ -125,7 +135,9 @@ such a setting is added only with the procedure that consumes it.
 Readback: `lineage_read` takes an experiment id or a variant id and returns
 the full experiment declaration, its seal, fitness records, final evaluations
 and selections; with an experiment id also all variants, with a variant id
-that variant's ancestry chain. Both id forms also carry a read-only
+that variant's ancestry chain. The experiment record carries the declared
+`eval_set_size` / `eval_set_unit` (null when unknown). Both id forms also
+carry a read-only
 `reliability` block — a bounded `[0,1]` index (not a probability), named
 flags, and a field-citing rationale computed from typed registry state. It is
 advisory: it never blocks declaration or sealing, and its thresholds are the
@@ -155,7 +167,10 @@ measurement that was declared.
 - **Store**: `ExperimentationStore` over the `hkask_storage` database driver
   trait — SQLCipher in production, the in-memory driver in tests. One
   database per server (`HKASK_EXPERIMENTATION_DB` overrides the per-agent
-  default). Tables: experiments (with rubrics, max_runs, linked_goal_id),
+  default). Tables: experiments (with rubrics, max_runs, linked_goal_id,
+  and the additive guarded `eval_set_size INTEGER NULL` /
+  `eval_set_unit TEXT NULL` columns of task `52a39301` — existing rows stay
+  NULL = unknown, with no backfill or inference),
   variants (with role), fitness_records (with run_count, seal_id), seals
   (UNIQUE experiment_id — one seal per experiment), final_evaluations,
   selection_records. The full schema is declared at creation. One guarded

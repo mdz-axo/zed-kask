@@ -16,6 +16,13 @@ pub const LAYERS: &[&str] = &[
     "scientific_hypothesis",
 ];
 
+/// Closed vocabulary for the reserved `eval_set_unit` declaration (task
+/// `52a39301`). The unit names what one counted eval-set unit is; it does
+/// not change the arithmetic.
+pub const EVAL_SET_UNITS: &[&str] = &[
+    "task", "case", "rollout", "branch", "item", "scenario", "problem", "other",
+];
+
 /// Experiment lifecycle (§P8.4): proposed at registration, running once the
 /// first variant registers, resolved by the first selection. One selection
 /// resolves an experiment; a further selection is a failed_precondition
@@ -252,6 +259,57 @@ pub fn validate_rubrics(rubrics: &[Rubric]) -> Result<(), ExperimentationError> 
 }
 
 #[cfg(test)]
+mod eval_set_size_tests {
+    use super::*;
+
+    #[test]
+    fn absent_keys_are_unknown() {
+        assert_eq!(
+            validate_eval_set_size(&serde_json::json!({"task_set": "fixed-5"})).unwrap(),
+            None
+        );
+        assert_eq!(
+            validate_eval_set_size(&serde_json::json!("prose fixed_task_set")).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn valid_pairs_round_trip() {
+        let (size, unit) = validate_eval_set_size(&serde_json::json!({
+            "eval_set_size": 12,
+            "eval_set_unit": "task"
+        }))
+        .unwrap()
+        .expect("declared");
+        assert_eq!(size, 12);
+        assert_eq!(unit, "task");
+    }
+
+    #[test]
+    fn invalid_declarations_are_typed_errors() {
+        for eval_set in [
+            serde_json::json!({"eval_set_size": 0, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": -3, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 1.5, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": "12", "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 12}),
+            serde_json::json!({"eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "widgets"}),
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": 7}),
+        ] {
+            assert!(
+                matches!(
+                    validate_eval_set_size(&eval_set),
+                    Err(ExperimentationError::EvalSetSizeInvalid(_))
+                ),
+                "{eval_set}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod rubric_authority_tests {
     use super::*;
 
@@ -297,6 +355,51 @@ pub fn validate_design_spec(
     }
 }
 
+/// Validate the reserved eval-set size declaration (task `52a39301`).
+///
+/// `eval_set_size` is an optional positive integer; `eval_set_unit` is
+/// required with it and must be in [`EVAL_SET_UNITS`]. Absent both means
+/// **unknown** — never zero and never inferred from the heterogeneous
+/// payload. Returns the declared `(size, unit)` when present.
+pub fn validate_eval_set_size(
+    eval_set: &serde_json::Value,
+) -> Result<Option<(u64, String)>, ExperimentationError> {
+    let Some(object) = eval_set.as_object() else {
+        return Ok(None);
+    };
+    match (object.get("eval_set_size"), object.get("eval_set_unit")) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ExperimentationError::EvalSetSizeInvalid(
+            "eval_set_size requires eval_set_unit".to_string(),
+        )),
+        (None, Some(_)) => Err(ExperimentationError::EvalSetSizeInvalid(
+            "eval_set_unit requires eval_set_size (no orphan unit)".to_string(),
+        )),
+        (Some(size), Some(unit)) => {
+            let size = size
+                .as_u64()
+                .filter(|size| *size >= 1 && *size <= i64::MAX as u64)
+                .ok_or_else(|| {
+                    ExperimentationError::EvalSetSizeInvalid(
+                        "eval_set_size must be a positive integer within the i64 range".to_string(),
+                    )
+                })?;
+            let unit = unit.as_str().ok_or_else(|| {
+                ExperimentationError::EvalSetSizeInvalid(
+                    "eval_set_unit must be a string".to_string(),
+                )
+            })?;
+            if !EVAL_SET_UNITS.contains(&unit) {
+                return Err(ExperimentationError::EvalSetSizeInvalid(format!(
+                    "eval_set_unit must be one of {}; got {unit:?}",
+                    EVAL_SET_UNITS.join(", ")
+                )));
+            }
+            Ok(Some((size, unit.to_string())))
+        }
+    }
+}
+
 /// Validate a tagged scientific headroom criterion (task `f1a90cd2`): the
 /// design family and criterion must be non-empty. The evidence refs may be
 /// empty only when the criterion is self-evident from the design family; a
@@ -318,6 +421,11 @@ pub struct ExperimentRecord {
     pub layer: String,
     pub genotype_refs: Vec<String>,
     pub eval_set: serde_json::Value,
+    /// Declared eval-set size (task `52a39301`); `None` means unknown —
+    /// never zero and never inferred from the payload.
+    pub eval_set_size: Option<u64>,
+    /// Declared eval-set unit; `None` when the size is unknown.
+    pub eval_set_unit: Option<String>,
     pub fitness_fn: String,
     pub noise_band: serde_json::Value,
     pub prediction: Prediction,
@@ -595,6 +703,8 @@ pub enum ExperimentationError {
         "design_spec must be a versioned JSON object carrying a non-empty spec_version string; got {0}"
     )]
     DesignSpecInvalid(String),
+    #[error("eval_set size declaration invalid: {0}")]
+    EvalSetSizeInvalid(String),
     #[error("a selected experiment must name its selected_variant_id")]
     SelectedWithoutVariant,
     #[error("a rejected experiment must record at least one reject_reason")]

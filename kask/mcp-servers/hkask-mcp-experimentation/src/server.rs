@@ -73,6 +73,7 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::UnknownScientificOutcome(_)
         | ExperimentationError::SelectionResolutionConflict(_)
         | ExperimentationError::DesignSpecInvalid(_)
+        | ExperimentationError::EvalSetSizeInvalid(_)
         | ExperimentationError::ExperimentKeyDiffers(_)
         | ExperimentationError::VariantKeyDiffers(_)
         | ExperimentationError::SealAttestationConflict

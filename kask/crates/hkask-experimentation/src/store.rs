@@ -32,7 +32,7 @@ use crate::types::{
     SCIENTIFIC_OUTCOME_CORROBORATED, SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED,
     SCIENTIFIC_OUTCOMES, STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom,
     SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES,
-    VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord,
+    VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -67,6 +67,18 @@ fn optional_json<T: serde::de::DeserializeOwned>(
     match row.get_str(idx) {
         Ok(text) => serde_json::from_str(text).map(Some).map_err(|error| {
             ExperimentationError::Serialization(format!("JSON column {idx}: {error}"))
+        }),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Read an optional INTEGER column as u64. NULL or an absent cell reads as
+/// `None`; a negative value surfaces as a serialization error rather than a
+/// silently-normalized zero.
+fn optional_int(row: &DbRow, idx: usize) -> Result<Option<u64>, ExperimentationError> {
+    match row.get_int(idx) {
+        Ok(value) => u64::try_from(value).map(Some).map_err(|_| {
+            ExperimentationError::Serialization(format!("negative integer at column {idx}"))
         }),
         Err(_) => Ok(None),
     }
@@ -135,6 +147,8 @@ fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationE
         layer: row.get_str(2)?.to_string(),
         genotype_refs: row.get_json(3)?,
         eval_set: row.get_json(4)?,
+        eval_set_size: optional_int(row, 15)?,
+        eval_set_unit: optional_text(row, 16),
         fitness_fn: row.get_str(5)?.to_string(),
         noise_band: row.get_json(6)?,
         prediction: row.get_json(7)?,
@@ -253,6 +267,8 @@ impl ExperimentationStore {
                  layer TEXT NOT NULL, \
                  genotype_refs TEXT NOT NULL, \
                  eval_set TEXT NOT NULL, \
+                 eval_set_size INTEGER, \
+                 eval_set_unit TEXT, \
                  fitness_fn TEXT NOT NULL, \
                  noise_band TEXT NOT NULL, \
                  prediction TEXT NOT NULL, \
@@ -340,6 +356,25 @@ impl ExperimentationStore {
                 &[],
             )?;
         }
+        // Task 52a39301: additive guarded columns for the declared eval-set
+        // size/unit. Existing rows stay NULL (unknown); there is no backfill
+        // and no inference from the heterogeneous eval_set payload.
+        let experiment_cols = driver.query("PRAGMA table_info(experiments)", &[])?;
+        if !experiment_cols
+            .iter()
+            .any(|row| row.get_str(1).ok() == Some("eval_set_size"))
+        {
+            driver.execute(
+                "ALTER TABLE experiments ADD COLUMN eval_set_size INTEGER",
+                &[],
+            )?;
+        }
+        if !experiment_cols
+            .iter()
+            .any(|row| row.get_str(1).ok() == Some("eval_set_unit"))
+        {
+            driver.execute("ALTER TABLE experiments ADD COLUMN eval_set_unit TEXT", &[])?;
+        }
         Ok(Self { driver })
     }
 
@@ -367,14 +402,15 @@ impl ExperimentationStore {
             design_spec,
         } = proposal;
         let stored_budget = strip_max_runs_from_budget(budget);
+        let eval_set_declaration = validate_eval_set_size(eval_set)?;
         let id = format!("exp_{}", uuid::Uuid::new_v4().simple());
         let created_at = chrono::Utc::now().to_rfc3339();
         let inserted = self.driver.execute(
             "INSERT OR IGNORE INTO experiments \
              (id, experiment_key, hypothesis, layer, genotype_refs, eval_set, \
-              fitness_fn, noise_band, prediction, budget, max_runs, linked_goal_id, \
-              rubrics, design_spec, status, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+              eval_set_size, eval_set_unit, fitness_fn, noise_band, prediction, budget, \
+              max_runs, linked_goal_id, rubrics, design_spec, status, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             &[
                 DbValue::Text(id.clone()),
                 text_or_null(experiment_key),
@@ -382,6 +418,15 @@ impl ExperimentationStore {
                 DbValue::Text(layer.to_string()),
                 DbValue::Text(value_column(&genotype_refs)?),
                 DbValue::Text(value_column(eval_set)?),
+                eval_set_declaration
+                    .as_ref()
+                    .map(|(size, _)| db_int(*size))
+                    .transpose()?
+                    .unwrap_or(DbValue::Null),
+                eval_set_declaration
+                    .as_ref()
+                    .map(|(_, unit)| DbValue::Text(unit.clone()))
+                    .unwrap_or(DbValue::Null),
                 DbValue::Text(fitness_fn.to_string()),
                 DbValue::Text(value_column(noise_band)?),
                 DbValue::Text(value_column(prediction)?),
@@ -438,7 +483,7 @@ impl ExperimentationStore {
         let row = self.driver.query_optional(
             "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
              noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-             design_spec \
+             design_spec, eval_set_size, eval_set_unit \
              FROM experiments WHERE id = ?1",
             &[DbValue::Text(id.to_string())],
         )?;
@@ -451,7 +496,7 @@ impl ExperimentationStore {
         let row = self.driver.query_optional(
             "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
              noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-             design_spec \
+             design_spec, eval_set_size, eval_set_unit \
              FROM experiments WHERE experiment_key = ?1",
             &[DbValue::Text(key.to_string())],
         )?;
@@ -1452,7 +1497,7 @@ impl ExperimentationStore {
             &format!(
                 "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
                  noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-                 design_spec \
+                 design_spec, eval_set_size, eval_set_unit \
                  FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}",
             ),
             &params,
@@ -1567,6 +1612,7 @@ impl ExperimentationStore {
 
         Ok(ReliabilityFeatures {
             baseline_pass_rate: seal.and_then(|record| record.baseline_pass_rate),
+            eval_set_size: experiment.eval_set_size,
             rubric_count: experiment.rubrics.len(),
             has_disqualifier: experiment
                 .rubrics
@@ -4166,6 +4212,202 @@ mod tests {
         assert_eq!(
             features.prior_measurement_voids, 3,
             "two worded and one typed measurement-void fossil all count"
+        );
+    }
+
+    fn propose_eval_set(
+        store: &ExperimentationStore,
+        eval_set: &serde_json::Value,
+    ) -> Result<ExperimentRecord, ExperimentationError> {
+        store.propose_experiment(ExperimentProposal {
+            hypothesis: "eval-set declaration probe",
+            layer: "skill",
+            genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+            eval_set,
+            fitness_fn: "evaluator pass rate",
+            noise_band: &serde_json::json!({"cost_band_pct": 10}),
+            rubrics: &rubrics(),
+            prediction: &Prediction {
+                claim: "c".to_string(),
+                confidence: 0.7,
+            },
+            budget: &serde_json::json!({"max_runs": 18}),
+            max_runs: 18,
+            linked_goal_id: None,
+            experiment_key: None,
+            design_spec: None,
+        })
+    }
+
+    #[test]
+    fn eval_set_columns_are_added_to_a_legacy_schema() {
+        let driver = SqliteDriver::in_memory_driver();
+        driver
+            .execute_batch(
+                "CREATE TABLE experiments (\
+                     id TEXT PRIMARY KEY, \
+                     experiment_key TEXT UNIQUE, \
+                     hypothesis TEXT NOT NULL, \
+                     layer TEXT NOT NULL, \
+                     genotype_refs TEXT NOT NULL, \
+                     eval_set TEXT NOT NULL, \
+                     fitness_fn TEXT NOT NULL, \
+                     noise_band TEXT NOT NULL, \
+                     prediction TEXT NOT NULL, \
+                     budget TEXT NOT NULL, \
+                     max_runs INTEGER NOT NULL, \
+                     linked_goal_id TEXT, \
+                     rubrics TEXT NOT NULL, \
+                     design_spec TEXT, \
+                     status TEXT NOT NULL, \
+                     created_at TEXT NOT NULL \
+                 );",
+            )
+            .expect("legacy schema");
+        let store = ExperimentationStore::with_driver(driver).expect("guarded migration");
+        store
+            .driver
+            .execute(
+                "INSERT INTO experiments \
+                 (id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, noise_band, \
+                  prediction, budget, max_runs, rubrics, status, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                &[
+                    DbValue::Text("exp_legacy".to_string()),
+                    DbValue::Text("legacy declaration".to_string()),
+                    DbValue::Text("skill".to_string()),
+                    DbValue::Text("[]".to_string()),
+                    DbValue::Text("{}".to_string()),
+                    DbValue::Text("pass rate".to_string()),
+                    DbValue::Text("{}".to_string()),
+                    DbValue::Text("{\"claim\":\"c\",\"confidence\":0.5}".to_string()),
+                    DbValue::Text("{}".to_string()),
+                    DbValue::Integer(1),
+                    DbValue::Text("[]".to_string()),
+                    DbValue::Text(STATUS_PROPOSED.to_string()),
+                    DbValue::Text("2026-01-01T00:00:00Z".to_string()),
+                ],
+            )
+            .expect("legacy row");
+        let record = store.experiment_by_id("exp_legacy").expect("read legacy");
+        assert_eq!(record.eval_set_size, None);
+        assert_eq!(record.eval_set_unit, None);
+    }
+
+    #[test]
+    fn eval_set_size_declaration_round_trips_and_defaults_to_unknown() {
+        let store = store();
+        let declared = propose_eval_set(
+            &store,
+            &serde_json::json!({
+                "task_set": "fixed-5",
+                "eval_set_size": 12,
+                "eval_set_unit": "task"
+            }),
+        )
+        .expect("declared");
+        assert_eq!(declared.eval_set_size, Some(12));
+        assert_eq!(declared.eval_set_unit.as_deref(), Some("task"));
+
+        let reread = store.experiment_by_id(&declared.id).expect("reread");
+        assert_eq!(reread.eval_set_size, Some(12));
+        assert_eq!(reread.eval_set_unit.as_deref(), Some("task"));
+
+        let unknown =
+            propose_eval_set(&store, &serde_json::json!({"task_set": "fixed-5"})).expect("unknown");
+        assert_eq!(unknown.eval_set_size, None);
+        assert_eq!(unknown.eval_set_unit, None);
+    }
+
+    #[test]
+    fn eval_set_size_validation_refuses_bad_declarations() {
+        let store = store();
+        for eval_set in [
+            serde_json::json!({"eval_set_size": 0, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": -3, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 1.5, "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": "12", "eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 12}),
+            serde_json::json!({"eval_set_unit": "task"}),
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": "widgets"}),
+            serde_json::json!({"eval_set_size": 12, "eval_set_unit": 7}),
+        ] {
+            let error = propose_eval_set(&store, &eval_set).expect_err("refused");
+            assert!(
+                matches!(error, ExperimentationError::EvalSetSizeInvalid(_)),
+                "{eval_set}"
+            );
+        }
+    }
+
+    #[test]
+    fn eval_set_size_changes_the_seal_fingerprint() {
+        let store = store();
+        let seal_baseline = |experiment: &ExperimentRecord| -> SealRecord {
+            let baseline = variant_role(
+                &store,
+                &experiment.id,
+                "baseline",
+                None,
+                None,
+                VARIANT_ROLE_BASELINE,
+            );
+            store
+                .record_fitness(
+                    &experiment.id,
+                    &baseline.id,
+                    &["r".to_string()],
+                    1,
+                    &serde_json::json!({"pass_rate": 0.5}),
+                    None,
+                    &[],
+                )
+                .expect("baseline fitness");
+            store
+                .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+                .expect("seal")
+        };
+        let small = propose_eval_set(
+            &store,
+            &serde_json::json!({"task_set": "fixed-5", "eval_set_size": 5, "eval_set_unit": "task"}),
+        )
+        .expect("small");
+        let large = propose_eval_set(
+            &store,
+            &serde_json::json!({"task_set": "fixed-5", "eval_set_size": 10, "eval_set_unit": "task"}),
+        )
+        .expect("large");
+        assert_ne!(
+            seal_baseline(&small).fingerprint,
+            seal_baseline(&large).fingerprint,
+            "the declared size lives in eval_set, so the seal fingerprint covers it"
+        );
+    }
+
+    #[test]
+    fn reliability_features_carry_declared_eval_set_size() {
+        let store = store();
+        let declared = propose_eval_set(
+            &store,
+            &serde_json::json!({"eval_set_size": 12, "eval_set_unit": "task"}),
+        )
+        .expect("declared");
+        assert_eq!(
+            store
+                .reliability_features(&declared)
+                .expect("features")
+                .eval_set_size,
+            Some(12)
+        );
+
+        let unknown =
+            propose_eval_set(&store, &serde_json::json!({"task_set": "fixed-5"})).expect("unknown");
+        assert_eq!(
+            store
+                .reliability_features(&unknown)
+                .expect("features")
+                .eval_set_size,
+            None
         );
     }
 }

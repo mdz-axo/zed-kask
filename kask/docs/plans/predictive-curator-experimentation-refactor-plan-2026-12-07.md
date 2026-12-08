@@ -769,7 +769,8 @@ No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 
 - [ ] Safety Net Map with `RA-SN-1 = true` and production unchanged during pinning; E1 latency acceptance threshold declared before measurement. **Partial:** the map and threshold are recorded in §4.3 and the benchmark ran, but `RA-SN-1` is not asserted because the landed implementation has no transient-mutation receipts.
 - [x] E3: usage contract tests + updated GEPA skill; measured token/latency with an honest `unmeasured` state when usage is absent; no dollar/energy claim.
 - [x] E1: `ranking.rs` deep module, `RealMemoryPort` delegation, heuristic equivalence including stable ties, privacy/touch invariants, latency benchmark; Curator unchanged; no learned ranker, trace sink, or trainer.
-- [x] E2: `reliability.rs` deep module with concrete rule model, configurable provisional settings, store read method, `lineage_read` reliability block, skill integration; no `SmallEvalSet`, no new tool. Census run; prospective study registered, not sealed/run; threshold ratification pending the operator gate.
+- [x] E2: `reliability.rs` deep module with concrete rule model, configurable provisional settings, store read method, `lineage_read` reliability block, skill integration; no `SmallEvalSet`, no new tool. Census run and reconciled; prospective study registered, not sealed/run; threshold ratification pending the operator gate.
+- [x] Eval-set declaration schema (task `52a39301`): explicit validated `eval_set_size` + `eval_set_unit` reserved keys, additive guarded columns, `lineage_read` readback, seal-fingerprint coverage, and validation/round-trip/unknown/fingerprint tests. `SmallEvalSet` remains absent pending a declared-size census and threshold ratification.
 - [x] E4: `forecast.rs` deep module with concrete `EwmaForecaster`, cursor-isolated snapshot port and shared non-destructive helper, advisory sensor, metric/policy wiring, default off, calibration tooling. Shadow calibration report (**proposed—not run**).
 - [ ] `RA-CS-1 = true` for every domain; zero mixed commits.
 - [ ] `RA-2 overall_status = "pass"` for every domain with observed command output.
@@ -796,4 +797,4 @@ No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 
 
 ### 14.2 Remaining operator rulings
 
-None block implementation of this revised scope. Future rulings are required only when the deferred work is activated: the learned-ranker successor plan, the E4 advisory trial, ratification of reliability thresholds after a registry census, and any typed ontology claims.
+None block implementation of this revised scope. Future rulings are required only when the deferred work is activated: the learned-ranker successor plan, the E4 advisory trial, ratification of reliability thresholds after a registry census, a `SmallEvalSet` threshold after a declared-size census, and any typed ontology claims.

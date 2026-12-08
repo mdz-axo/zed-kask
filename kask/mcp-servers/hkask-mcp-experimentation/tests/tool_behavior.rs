@@ -676,6 +676,45 @@ async fn invalid_inputs_are_rejected_with_named_errors() {
     assert!(error.to_string().contains("run_count"), "{error}");
 }
 
+/// Task 52a39301: the reserved eval-set size declaration is validated at
+/// the tool seam; a valid pair round-trips and every malformed form is a
+/// typed invalid_argument naming the field.
+#[tokio::test]
+async fn eval_set_size_declaration_is_validated_at_the_tool_seam() {
+    let server = make_server();
+
+    let mut request = proposal("skill");
+    request.eval_set = AnyJsonValue(serde_json::json!({
+        "task_set": "fixed-5",
+        "eval_set_size": 12,
+        "eval_set_unit": "task"
+    }));
+    let proposed = invoke_tool!(server, experiment_propose, request);
+    assert_eq!(proposed["experiment"]["eval_set_size"], 12);
+    assert_eq!(proposed["experiment"]["eval_set_unit"], "task");
+
+    for eval_set in [
+        serde_json::json!({"eval_set_size": 0, "eval_set_unit": "task"}),
+        serde_json::json!({"eval_set_size": 1.5, "eval_set_unit": "task"}),
+        serde_json::json!({"eval_set_size": 12}),
+        serde_json::json!({"eval_set_unit": "task"}),
+        serde_json::json!({"eval_set_size": 12, "eval_set_unit": "widgets"}),
+    ] {
+        let mut request = proposal("skill");
+        request.eval_set = AnyJsonValue(eval_set.clone());
+        let error = server
+            .experiment_propose(Parameters(request))
+            .await
+            .expect_err("invalid declaration refused");
+        assert_eq!(
+            error.kind,
+            hkask_types::McpErrorKind::InvalidArgument,
+            "{eval_set}"
+        );
+        assert!(error.to_string().contains("eval_set"), "{error}");
+    }
+}
+
 /// Unknown records are not_found; a resolved experiment refuses further
 /// work; verdict validation is enforced at the tool boundary.
 #[tokio::test]
