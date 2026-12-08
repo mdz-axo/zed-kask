@@ -2,7 +2,7 @@
 title: "Predictive Curator & Experimentation Enhancements — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-12-08
-version: "0.3.0"
+version: "0.3.1"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -620,12 +620,14 @@ rows are retained at `~/Documents/zk-data/e2-registry-census-2026-12-07.json`;
 the reconciliation is
 `~/Documents/zk-data/e2-census-reconciliation-2026-12-08.json`.
 
-- **Eval-set shapes.** 34 distinct top-level shape signatures across 42
-  experiments. Only 5 carry a version-like key (all `schema`; two more carry
-  `design_spec_version`) and **0** carry an explicit size key. This confirms
-  Q4: `SmallEvalSet` is not computable and the versioned-schema task
-  `52a39301-a10a-4604-9afd-8d5142cb803a` is the prerequisite, not a
-  formality.
+- **Eval-set shapes.** At census time, 34 distinct top-level shape
+  signatures across 42 experiments. Only 5 carried a version-like key (all
+  `schema`; two more carried `design_spec_version`) and **0** carried an
+  explicit size key. That confirmed Q4 then: `SmallEvalSet` was not
+  computable and the versioned-schema task
+  `52a39301-a10a-4604-9afd-8d5142cb803a` was the prerequisite. The schema
+  has since landed; `SmallEvalSet` remains absent pending a declared-size
+  census and threshold ratification.
 - **Seals.** 17 `baseline_pass_rate`, 13 `scientific_headroom`, 12 unsealed.
   The 17 baseline rates are
   `0.0×4, 0.2, 0.25×4, 0.2857, 0.3333, 0.375, 0.5, 0.6, 0.75×2, 0.8`
@@ -700,6 +702,17 @@ been recorded.
   (`e2-operator-review-log-v1`); Phase 0 acceptance needs three consecutive
   logged proposals. Phase 0 failure is `measurement_void`, not a negative
   result.
+- **Instrument-change rule (operator-approved 2026-12-08).** From baseline
+  measurement until seal/resolution, pre-seal changes are limited to (i)
+  Phase 0 instrument repairs that reproduce the declared baseline and (ii)
+  additive schema/readback fields that do not change flags, scores, the
+  review protocol, or the estimand. Every such change is disclosed at seal.
+  Any change to the review protocol, flags, estimand, or baseline requires
+  revise/supersede and a new baseline, never silent continuation.
+  `b6d08655` (outcome-instrument normalization) and `1fc8c7b3` (declared
+  eval-set size/unit, no `SmallEvalSet` flag) are the disclosed pre-seal
+  instrument changes; neither alters the registered 4/35 baseline or the
+  advisory review protocol.
 - **Seal packet for the operator.** Frozen contract (eval set, rubrics,
   fitness function, noise band, design spec), scientific-headroom
   attestation (`prospective_cohort_with_historical_baseline`; criterion:
@@ -804,3 +817,17 @@ No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 
 ### 14.2 Remaining operator rulings
 
 None block implementation of this revised scope. Future rulings are required only when the deferred work is activated: the learned-ranker successor plan, the E4 advisory trial, ratification of reliability thresholds after a registry census, a `SmallEvalSet` threshold after a declared-size census, and any typed ontology claims.
+
+### 14.3 Decisions recorded in revision 0.3.1 (four-paper JEPA inquiry)
+
+Research run `3f6d373214a65327` and the 2026-12-08 fresh-look inquiry are
+the evidence record. The inquiry's candidate register and grill/essentialist
+review are not a second execution plan.
+
+| ID | Decision | Consequence |
+|---|---|---|
+| **Q9** | **No production JEPA module.** | P1-P4 supply research questions and evaluation constraints, not a current production mechanism. X1 individual counterfactual credit assignment is rejected as non-identifiable; C1/S2/S3/X2 are research-only with the triggers in Q11; E5 remains research-only, E6 not justified, E7 rejected. |
+| **Q10** | **One plan, one board, no annex or probe cards.** | The four-paper evidence stays in the research run and this decision entry. No standalone annex, new backlog cards, separate ADR files, or X3 amendment to task `52a39301`. |
+| **Q11** | **Dormant triggers, not active work.** | C1: next public embedding-model migration. S2/S3: resolved scenario forecasts plus a real trajectory representation. X2: paired item-level scores plus independent validity labels. A trigger opens a new task only if a consumer and operator approval exist. |
+| **Q12** | **Task `52a39301` is reviewed on its own criteria.** | The stale `reliability.rs` header is corrected in review; no score/usage schema scope is added. `SmallEvalSet` remains absent pending a declared-size census and threshold ratification. |
+| **Q13** | **`ShadowRecorder` is Serialize-only until persistence exists.** | `Deserialize` is removed because it would bypass constructor/mutation invariants; a validating `TryFrom` is required before any persistence path. |

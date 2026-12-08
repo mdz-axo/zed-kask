@@ -63,7 +63,12 @@ pub enum ShadowRecordError {
 /// `ForecastBasis::calibrated`. Forecasts without an outcome are missing,
 /// never imputed; outcomes are scoped to the sealed definition that produced
 /// them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Deliberately `Serialize`-only: `Deserialize` would bypass the constructor
+/// and mutation invariants (positive capacity, valid probabilities, one
+/// outcome per live forecast). Add a validating `TryFrom` before any
+/// persistence path.
+#[derive(Debug, Clone, Serialize)]
 pub struct ShadowRecorder {
     capacity: usize,
     forecasts: VecDeque<ShadowForecast>,

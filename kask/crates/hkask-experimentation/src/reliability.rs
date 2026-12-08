@@ -6,10 +6,10 @@
 //! experiment. The assessment is an index in `[0,1]` plus named flags and a
 //! field-citing rationale — not a probability and not an automatic verdict.
 //!
-//! `eval_set_size` is deliberately absent. The registry stores `eval_set` as
-//! opaque JSON with no registry-wide meaning of "size"; the versioned-schema
-//! work is tracked separately (kanban task
-//! `52a39301-a10a-4604-9afd-8d5142cb803a`).
+//! `eval_set_size` / `eval_set_unit` are optional declared fields (task
+//! `52a39301-a10a-4604-9afd-8d5142cb803a`). Absent both means unknown; no
+//! `SmallEvalSet` flag exists until a declared-size census and threshold
+//! ratification.
 
 use crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID;
 use serde::{Deserialize, Serialize};
