@@ -27,6 +27,9 @@ use super::{Stateful, StatefulInteractiveElement};
 /// The delay before showing the loading state.
 pub const LOADING_DELAY: Duration = Duration::from_millis(200);
 
+/// The maximum remote image body size the loader will read (32 MiB).
+pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
 /// A type alias to the resource loader that the `img()` element uses.
 ///
 /// Note: that this is only for Resources, like URLs or file paths.
@@ -629,7 +632,12 @@ impl Asset for ImageAssetLoader {
                         .await
                         .with_context(|| format!("loading image asset from {uri:?}"))?;
                     let mut body = Vec::new();
-                    response.body_mut().read_to_end(&mut body).await?;
+                    response
+                        .body_mut()
+                        .take(MAX_IMAGE_BYTES + 1)
+                        .read_to_end(&mut body)
+                        .await?;
+                    check_image_size(&uri, body.len())?;
                     if !response.status().is_success() {
                         let mut body = String::from_utf8_lossy(&body).into_owned();
                         let first_line = body.lines().next().unwrap_or("").trim_end();
@@ -669,6 +677,15 @@ impl Asset for ImageAssetLoader {
             }
         }
     }
+}
+
+fn check_image_size(uri: &SharedUri, len: usize) -> Result<(), ImageCacheError> {
+    if len as u64 > MAX_IMAGE_BYTES {
+        return Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!(
+            "remote image body from {uri} exceeds the {MAX_IMAGE_BYTES}-byte cap (32 MiB)"
+        ))));
+    }
+    Ok(())
 }
 
 /// An error that can occur when interacting with the image cache.
@@ -733,6 +750,24 @@ mod tests {
     use smallvec::SmallVec;
 
     const TEST_IMG_ID: &str = "test-img";
+
+    #[test]
+    fn test_check_image_size_enforces_cap() {
+        let uri = SharedUri::from("https://example.com/x.png");
+        assert!(check_image_size(&uri, MAX_IMAGE_BYTES as usize).is_ok());
+
+        let error = check_image_size(&uri, MAX_IMAGE_BYTES as usize + 1)
+            .expect_err("a body over the cap must be rejected");
+        let message = error.to_string();
+        assert!(
+            message.contains("https://example.com/x.png"),
+            "error must name the URI: {message}"
+        );
+        assert!(
+            message.contains(&MAX_IMAGE_BYTES.to_string()),
+            "error must name the cap: {message}"
+        );
+    }
 
     fn test_image(frame_count: usize) -> Arc<RenderImage> {
         let frame = Frame::new(ImageBuffer::from_pixel(1, 1, Rgba([0, 0, 0, 0])));
