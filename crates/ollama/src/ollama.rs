@@ -3,13 +3,34 @@ use anyhow::{Context, Result};
 use futures::{AsyncBufReadExt, AsyncReadExt, StreamExt, io::BufReader, stream::BoxStream};
 use http_client::{
     AsyncBody, CustomHeaders, HttpClient, HttpRequestExt, Method, Request as HttpRequest,
-    RequestBuilderExt,
+    RequestBuilderExt, StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use settings_content::KeepAlive;
 
 pub const OLLAMA_API_URL: &str = "http://localhost:11434";
+
+/// Typed HTTP error returned by [`stream_chat_completion`] when the Ollama API
+/// responds with a non-2xx status code, preserving the status for transient
+/// retry classification (e.g., `502 Bad Gateway` from a stalled cloud proxy).
+#[derive(Debug)]
+pub struct HttpResponseError {
+    pub status: StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for HttpResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Failed to connect to Ollama API: {} {}",
+            self.status, self.body
+        )
+    }
+}
+
+impl std::error::Error for HttpResponseError {}
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -21,6 +42,8 @@ pub struct Model {
     pub supports_tools: Option<bool>,
     pub supports_vision: Option<bool>,
     pub supports_thinking: Option<bool>,
+    #[serde(default)]
+    pub parameter_size: Option<String>,
     pub thinking: Option<Thinking>,
     pub disabled: Option<String>,
 }
@@ -47,9 +70,18 @@ impl Model {
             supports_tools,
             supports_vision,
             supports_thinking,
+            parameter_size: None,
             thinking,
             disabled: None,
         }
+    }
+
+    pub fn with_parameter_size(mut self, parameter_size: impl Into<String>) -> Self {
+        let size = parameter_size.into();
+        if !size.trim().is_empty() {
+            self.parameter_size = Some(size);
+        }
+        self
     }
 
     pub fn new_disabled(name: &str, reason: String) -> Self {
@@ -61,6 +93,7 @@ impl Model {
             supports_tools: None,
             supports_vision: None,
             supports_thinking: None,
+            parameter_size: None,
             thinking: None,
             disabled: Some(reason),
         }
@@ -340,13 +373,10 @@ pub async fn stream_chat_completion(
             })
             .boxed())
     } else {
+        let status = response.status();
         let mut body = String::new();
         response.body_mut().read_to_string(&mut body).await?;
-        anyhow::bail!(
-            "Failed to connect to Ollama API: {} {}",
-            response.status(),
-            body,
-        );
+        Err(HttpResponseError { status, body }.into())
     }
 }
 

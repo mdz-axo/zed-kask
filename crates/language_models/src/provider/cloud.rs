@@ -1,4 +1,3 @@
-use ai_onboarding::YoungAccountBanner;
 use anyhow::{Result, anyhow};
 use client::{
     Client, RefreshLlmTokenListener, TelemetrySettings, UserStore, global_llm_token, zed_urls,
@@ -638,19 +637,9 @@ impl RenderOnce for ZedAiConfiguration {
                 this.w_full()
             })
             .map(|this| {
-                if self.account_too_young {
-                    this.child(YoungAccountBanner).child(
-                        Button::new("upgrade", "Upgrade to Pro")
-                            .style(ui::ButtonStyle::Tinted(ui::TintColor::Accent))
-                            .when(!self.compact, |this| this.full_width())
-                            .on_click(|_, _, cx| {
-                                cx.open_url(&zed_urls::upgrade_to_zed_pro_url(cx))
-                            }),
-                    )
-                } else {
-                    this.when(!self.compact, |this| this.text_sm().child(description))
-                        .child(manage_subscription_buttons)
-                }
+                // zed-kask: D116 — ai_onboarding YoungAccountBanner removed.
+                this.when(!self.compact, |this| this.text_sm().child(description))
+                    .child(manage_subscription_buttons)
             })
     }
 }
@@ -719,6 +708,9 @@ mod tests {
     fn init_test(cx: &mut App) -> (Arc<Client>, Entity<UserStore>, CloudLanguageModelProvider) {
         let settings_store = SettingsStore::test(cx);
         cx.set_global(settings_store);
+        // zed-kask: D93 — the default provider is always the OS keychain, whose I/O
+        // runs outside the test scheduler; keep sign-in inside the test.
+        crate::tests::set_fake_credentials_provider(cx);
         cx.set_global(db::AppDatabase::test_new());
         let app_version = AppVersion::global(cx);
         release_channel::init_test(app_version, release_channel::ReleaseChannel::Dev, cx);

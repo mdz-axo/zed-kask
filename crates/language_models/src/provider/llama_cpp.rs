@@ -30,6 +30,7 @@ use ui_input::InputField;
 use util::ResultExt;
 
 use crate::AllLanguageModelSettings;
+use crate::provider::local_context::discovered_context_cap;
 use language_model::chat_completion::ChatCompletionEventMapper;
 
 const LLAMA_CPP_DOWNLOAD_URL: &str = "https://llama.app";
@@ -138,13 +139,7 @@ impl State {
                 Ok(()) => Ok(()),
                 Err(err) => {
                     // A refused connection means the server isn't running yet, not an error.
-                    let connection_refused = err.chain().any(|cause| {
-                        cause
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|io_err| {
-                                io_err.kind() == std::io::ErrorKind::ConnectionRefused
-                            })
-                    });
+                    let connection_refused = is_connection_refused(&err);
                     if connection_refused {
                         Err(AuthenticateError::ConnectionRefused)
                     } else {
@@ -268,7 +263,10 @@ impl State {
         self.model_event_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 if this
-                    .update(cx, |_, cx| crate::ai_disabled(cx))
+                    .update(cx, |_, cx| {
+                        crate::ai_disabled(cx)
+                            || !LlamaCppLanguageModelProvider::settings(cx).auto_discover
+                    })
                     .unwrap_or(true)
                 {
                     return;
@@ -324,7 +322,20 @@ impl State {
                             }
                         }
                     }
-                    // Endpoint missing (older build) or connection failed; retry after a backoff.
+                    // Server is not listening anymore: stop polling instead of
+                    // spamming reconnect warnings every 5s. A subsequent refresh
+                    // re-arms the stream if the server comes back.
+                    Err(error) if is_connection_refused(&error) => {
+                        log::info!(
+                            "llama.cpp server unreachable; stopping model event stream: {error:#}"
+                        );
+                        this.update(cx, |this, _| {
+                            this.model_event_task = None;
+                        })
+                        .ok();
+                        return;
+                    }
+                    // Endpoint missing (older build) or transient error; retry after a backoff.
                     Err(error) => {
                         log::warn!("llama.cpp model event stream unavailable: {error:#}");
                     }
@@ -338,7 +349,7 @@ impl State {
     }
 
     fn start_fetch_models(&mut self, cx: &mut Context<Self>) -> Task<Result<()>> {
-        if crate::ai_disabled(cx) {
+        if crate::ai_disabled(cx) || !LlamaCppLanguageModelProvider::settings(cx).auto_discover {
             self.fetch_model_task = None;
             self.model_event_task = None;
             return Task::ready(Ok(()));
@@ -367,6 +378,14 @@ impl State {
         cx.spawn(async move |_this, _cx| result.await.log_err())
             .detach();
     }
+}
+
+fn is_connection_refused(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::ConnectionRefused)
+    })
 }
 
 /// Capabilities that only become known once a router model loads. Re-discovery
@@ -415,12 +434,34 @@ fn compute_effective_models(
     fetched_models: &[llama_cpp::Model],
     settings: &LlamaCppSettings,
 ) -> HashMap<String, llama_cpp::Model> {
+    compute_effective_models_with_cap(
+        fetched_models,
+        settings,
+        discovered_context_cap(&settings.api_url),
+    )
+}
+
+/// zed-kask: D107 — `discovered_context_cap` bounds the context window Zed
+/// assumes for a discovered model to what this machine can serve (see
+/// `local_context`). llama.cpp fixes its context when the server loads the
+/// model, so the cap does not change the server's memory use: it bounds how
+/// much Zed plans to send. A value the user set in Zed is never capped.
+fn compute_effective_models_with_cap(
+    fetched_models: &[llama_cpp::Model],
+    settings: &LlamaCppSettings,
+    discovered_context_cap: Option<u64>,
+) -> HashMap<String, llama_cpp::Model> {
     let mut models: HashMap<String, llama_cpp::Model> = HashMap::default();
     if settings.auto_discover {
         for model in fetched_models {
             let mut model = model.clone();
             if let Some(context_window) = settings.context_window {
                 model.max_tokens = context_window;
+            } else if let Some(cap) = discovered_context_cap {
+                model.max_tokens = model.max_tokens.min(cap);
+            }
+            if settings::is_unsupported_small_local_tool_model(&model.name, None) {
+                model.supports_tools = false;
             }
             models.insert(model.name.clone(), model);
         }
@@ -502,6 +543,9 @@ impl LlamaCppLanguageModelProvider {
                         let settings_changed = current_settings != &last_settings;
                         if settings_changed {
                             let url_changed = last_settings.api_url != current_settings.api_url;
+                            let auto_discover_changed =
+                                last_settings.auto_discover != current_settings.auto_discover;
+                            let auto_discover = current_settings.auto_discover;
                             last_settings = current_settings.clone();
                             if url_changed {
                                 let credentials_provider = this.credentials_provider.clone();
@@ -518,6 +562,15 @@ impl LlamaCppLanguageModelProvider {
                                 this.model_event_task = None;
                                 write_recover(&this.loading_progress).clear();
                                 this.authenticate(cx).detach();
+                            } else if auto_discover_changed {
+                                if auto_discover {
+                                    this.restart_fetch_models_task(cx);
+                                } else {
+                                    this.fetched_models.clear();
+                                    this.fetch_model_task = None;
+                                    this.model_event_task = None;
+                                    write_recover(&this.loading_progress).clear();
+                                }
                             }
                             cx.notify();
                         }
@@ -638,9 +691,14 @@ impl LlamaCppLanguageModelProvider {
         cx: &AsyncApp,
     ) -> BoxFuture<
         'static,
-        Result<futures::stream::BoxStream<'static, Result<llama_cpp::ResponseStreamEvent>>>,
+        Result<
+            futures::stream::BoxStream<'static, Result<llama_cpp::ResponseStreamEvent>>,
+            LanguageModelCompletionError,
+        >,
     > {
         let http_client = self.http_client.clone();
+        let capability_cells = self.capability_cells.clone();
+        let model_name = request.model.clone();
         let (api_key, api_url, extra_headers) = self.state.read_with(cx, |state, cx| {
             let api_url = LlamaCppLanguageModelProvider::api_url(cx);
             let extra_headers = LlamaCppLanguageModelProvider::settings(cx)
@@ -657,7 +715,27 @@ impl LlamaCppLanguageModelProvider {
                 request,
                 &extra_headers,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                if let Some(http_err) = error.downcast_ref::<llama_cpp::HttpResponseError>() {
+                    if let Some(actual_n_ctx) =
+                        llama_cpp::parse_context_size_from_error_body(&http_err.body)
+                    {
+                        let mut cells = write_recover(&capability_cells);
+                        if let Some(cell) = cells.get_mut(&model_name) {
+                            cell.max_tokens = actual_n_ctx;
+                        }
+                    }
+                    LanguageModelCompletionError::from_http_status(
+                        PROVIDER_NAME,
+                        http_err.status,
+                        http_err.body.clone(),
+                        None,
+                    )
+                } else {
+                    LanguageModelCompletionError::Other(error)
+                }
+            })?;
             Ok(stream)
         });
 
@@ -1263,13 +1341,7 @@ impl ConfigurationView {
             self.api_key_editor.clone().into_any_element()
         } else {
             ConfiguredApiCard::new("llama-cpp-reset-key", configured_card_label)
-                .disabled(env_var_set)
                 .on_click(cx.listener(|this, _, window, cx| this.reset_api_key(window, cx)))
-                .when(env_var_set, |this| {
-                    this.tooltip_label(format!(
-                        "To reset your API key, unset the {API_KEY_ENV_VAR_NAME} environment variable."
-                    ))
-                })
                 .into_any_element()
         };
 
@@ -1618,6 +1690,62 @@ mod tests {
         assert!(model.supports_thinking);
         // Unspecified capability keeps the discovered value.
         assert!(!model.supports_images);
+    }
+
+    /// zed-kask: D107 — a discovered context is capped; Zed settings are not.
+    #[test]
+    fn discovered_context_is_capped_but_settings_are_not() {
+        let fetched = vec![
+            llama_cpp::Model::new("big", Some("big"), Some(40_960), true, false, false),
+            llama_cpp::Model::new(
+                "cold",
+                Some("cold"),
+                Some(ASSUMED_UNLOADED_CONTEXT),
+                true,
+                false,
+                false,
+            ),
+            llama_cpp::Model::new("tiny", Some("tiny"), Some(2_048), true, false, false),
+        ];
+        let discover = LlamaCppSettings {
+            auto_discover: true,
+            ..Default::default()
+        };
+
+        let capped = compute_effective_models_with_cap(&fetched, &discover, Some(4_096));
+        assert_eq!(capped["big"].max_tokens, 4_096);
+        assert_eq!(
+            capped["cold"].max_tokens, 4_096,
+            "the unloaded-model assumption is capped too"
+        );
+        assert_eq!(
+            capped["tiny"].max_tokens, 2_048,
+            "the cap never raises a model's own context"
+        );
+
+        let remote = compute_effective_models_with_cap(&fetched, &discover, None);
+        assert_eq!(remote["big"].max_tokens, 40_960);
+
+        let global_override = LlamaCppSettings {
+            context_window: Some(32_768),
+            ..discover.clone()
+        };
+        let overridden = compute_effective_models_with_cap(&fetched, &global_override, Some(4_096));
+        assert_eq!(overridden["big"].max_tokens, 32_768);
+
+        let per_model = LlamaCppSettings {
+            available_models: vec![AvailableModel {
+                name: "big".to_string(),
+                display_name: None,
+                max_tokens: 16_384,
+                supports_tools: None,
+                supports_images: None,
+                supports_thinking: None,
+            }],
+            ..discover
+        };
+        let listed = compute_effective_models_with_cap(&fetched, &per_model, Some(4_096));
+        assert_eq!(listed["big"].max_tokens, 16_384);
     }
 
     #[test]
@@ -2107,6 +2235,152 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn disables_discovery_and_event_stream_when_auto_discover_is_false(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+
+        let models_request_count = Arc::new(AtomicUsize::new(0));
+        let model_event_request_count = Arc::new(AtomicUsize::new(0));
+        let (release_event_stream, event_stream_released) = futures::channel::oneshot::channel();
+        let event_stream_released = Arc::new(Mutex::new(Some(event_stream_released)));
+        let http_client = FakeHttpClient::create({
+            let models_request_count = models_request_count.clone();
+            let model_event_request_count = model_event_request_count.clone();
+            move |request| {
+                let models_request_count = models_request_count.clone();
+                let model_event_request_count = model_event_request_count.clone();
+                let event_stream_released = event_stream_released.clone();
+                async move {
+                    if request.uri().path() == "/v1/models" {
+                        models_request_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if request.uri().path() == "/models/sse" {
+                        model_event_request_count.fetch_add(1, Ordering::SeqCst);
+                        let event_stream_released = event_stream_released.lock().take();
+                        if let Some(event_stream_released) = event_stream_released {
+                            event_stream_released.await.ok();
+                        }
+                    }
+                    let (status, body) = match request.uri().path() {
+                        "/v1/models" => (
+                            200,
+                            r#"{"data":[{"id":"test-model","status":{"value":"loaded"}}]}"#,
+                        ),
+                        "/props" => (200, "{}"),
+                        "/models/sse" => (200, ""),
+                        path => anyhow::bail!("unexpected request: {path}"),
+                    };
+                    Ok(http_client::Response::builder()
+                        .status(status)
+                        .body(http_client::AsyncBody::from(body))?)
+                }
+            }
+        });
+        let provider = cx.update(|cx| {
+            LlamaCppLanguageModelProvider::new(
+                http_client,
+                Arc::new(FakeCredentialsProvider::default()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(models_request_count.load(Ordering::SeqCst), 1);
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+
+        // Flipping auto_discover to false must drop the SSE task and clear discovered models.
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .language_models
+                    .get_or_insert_default()
+                    .llama_cpp
+                    .get_or_insert_default()
+                    .auto_discover = Some(false);
+            });
+        });
+        cx.run_until_parked();
+        release_event_stream.send(()).ok();
+        cx.run_until_parked();
+        assert!(cx.update(|cx| provider.provided_models(cx).is_empty()));
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+        assert!(
+            provider
+                .state
+                .read_with(cx, |state, _| state.model_event_task.is_none())
+        );
+
+        // Re-enabling auto_discover re-fetches and re-arms the stream.
+        cx.update_global::<SettingsStore, _>(|store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings
+                    .language_models
+                    .get_or_insert_default()
+                    .llama_cpp
+                    .get_or_insert_default()
+                    .auto_discover = Some(true);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(models_request_count.load(Ordering::SeqCst), 2);
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 2);
+    }
+
+    #[gpui::test]
+    async fn stops_model_event_stream_on_connection_refused(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let store = SettingsStore::test(cx);
+            cx.set_global(store);
+        });
+
+        let model_event_request_count = Arc::new(AtomicUsize::new(0));
+        let http_client = FakeHttpClient::create({
+            let model_event_request_count = model_event_request_count.clone();
+            move |request| {
+                let model_event_request_count = model_event_request_count.clone();
+                async move {
+                    match request.uri().path() {
+                        "/v1/models" => Ok(http_client::Response::builder().status(200).body(
+                            http_client::AsyncBody::from(
+                                r#"{"data":[{"id":"test-model","status":{"value":"loaded"}}]}"#,
+                            ),
+                        )?),
+                        "/props" => Ok(http_client::Response::builder()
+                            .status(200)
+                            .body(http_client::AsyncBody::from("{}"))?),
+                        "/models/sse" => {
+                            model_event_request_count.fetch_add(1, Ordering::SeqCst);
+                            Err(anyhow::Error::new(std::io::Error::new(
+                                std::io::ErrorKind::ConnectionRefused,
+                                "connection refused",
+                            )))
+                        }
+                        path => anyhow::bail!("unexpected request: {path}"),
+                    }
+                }
+            }
+        });
+
+        let provider = cx.update(|cx| {
+            LlamaCppLanguageModelProvider::new(
+                http_client,
+                Arc::new(FakeCredentialsProvider::default()),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(model_event_request_count.load(Ordering::SeqCst), 1);
+        assert!(
+            provider
+                .state
+                .read_with(cx, |state, _| state.model_event_task.is_none())
+        );
+    }
+
+    #[gpui::test]
     async fn authenticate_does_not_fetch_models_when_ai_is_disabled(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let mut store = SettingsStore::test(cx);
@@ -2288,5 +2562,70 @@ mod tests {
             error.is_some(),
             "a failed model fetch should be recorded, not silently dropped"
         );
+    }
+
+    #[gpui::test]
+    async fn exceed_context_size_error_maps_to_prompt_too_large_and_updates_live_n_ctx(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test(cx);
+            cx.set_global(settings_store);
+        });
+
+        let http_client = FakeHttpClient::create(|request| async move {
+            let uri = request.uri().to_string();
+            if uri.ends_with("/v1/models") {
+                return Ok(http_client::Response::builder().status(200).body(
+                    http_client::AsyncBody::from(
+                        r#"{"data":[{"id":"test-model","status":{"value":"unloaded"}}]}"#,
+                    ),
+                )?);
+            }
+            if uri.ends_with("/v1/chat/completions") {
+                return Ok(http_client::Response::builder()
+                    .status(400)
+                    .body(http_client::AsyncBody::from(
+                        r#"{"error":{"code":400,"message":"request (5264 tokens) exceeds the available context size (4096 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5264,"n_ctx":4096}}"#,
+                    ))?);
+            }
+            Ok(http_client::Response::builder()
+                .status(404)
+                .body(http_client::AsyncBody::default())?)
+        });
+
+        let credentials_provider = Arc::new(FakeCredentialsProvider::default());
+        let provider = cx
+            .update(|cx| LlamaCppLanguageModelProvider::new(http_client, credentials_provider, cx));
+        cx.run_until_parked();
+
+        let model = cx.read(|cx| {
+            provider
+                .provided_models(cx)
+                .into_iter()
+                .find(|m| m.id.0.as_ref() == "test-model")
+                .expect("discovered model")
+        });
+        assert_eq!(model.max_token_count(), ASSUMED_UNLOADED_CONTEXT);
+
+        let result = provider
+            .stream_completion(&model, LanguageModelRequest::default(), &cx.to_async())
+            .await;
+        match result {
+            Err(LanguageModelCompletionError::ProviderRejection {
+                category: language_model::ProviderErrorCategory::PromptTooLarge { tokens },
+                ..
+            }) => assert_eq!(tokens, Some(5264)),
+            Ok(_) => panic!("expected PromptTooLarge rejection, got Ok"),
+            Err(other) => panic!("expected PromptTooLarge rejection, got {other:?}"),
+        }
+
+        let updated = cx.read(|_cx| {
+            read_recover(&provider.capability_cells)
+                .get("test-model")
+                .copied()
+                .expect("live capabilities")
+        });
+        assert_eq!(updated.max_tokens, 4096);
     }
 }

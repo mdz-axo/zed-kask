@@ -437,6 +437,47 @@ impl ModelEvent {
     }
 }
 
+/// Typed HTTP error returned by the llama.cpp server so callers can inspect
+/// the status code and structured error body (for example, classifying
+/// `exceed_context_size_error` as `PromptTooLarge`).
+#[derive(Debug)]
+pub struct HttpResponseError {
+    pub status: http::StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for HttpResponseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Failed to connect to llama.cpp API: {} {}",
+            self.status, self.body
+        )
+    }
+}
+
+impl std::error::Error for HttpResponseError {}
+
+/// Extracts the server's reported `n_ctx` from a llama.cpp
+/// `exceed_context_size_error` JSON error body, when present and non-zero.
+pub fn parse_context_size_from_error_body(body: &str) -> Option<u64> {
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    let error = parsed.get("error")?;
+    let is_ctx_err = error.get("type").and_then(|v| v.as_str())
+        == Some("exceed_context_size_error")
+        || error
+            .get("message")
+            .and_then(|v| v.as_str())
+            .is_some_and(|m| m.contains("exceeds the available context size"));
+    if !is_ctx_err {
+        return None;
+    }
+    error
+        .get("n_ctx")
+        .and_then(|v| v.as_u64())
+        .filter(|&n| n > 0)
+}
+
 pub async fn stream_chat_completion(
     client: &dyn HttpClient,
     api_url: &str,
@@ -482,13 +523,10 @@ pub async fn stream_chat_completion(
             })
             .boxed())
     } else {
+        let status = response.status();
         let mut body = String::new();
         response.body_mut().read_to_string(&mut body).await?;
-        anyhow::bail!(
-            "Failed to connect to llama.cpp API: {} {}",
-            response.status(),
-            body,
-        );
+        Err(HttpResponseError { status, body }.into())
     }
 }
 
@@ -852,6 +890,16 @@ mod tests {
         assert_eq!(
             url.as_str(),
             "http://localhost:8080/props?model=unsloth%2FQwen3.5-2B-GGUF%3AQ4_1"
+        );
+    }
+
+    #[test]
+    fn parses_n_ctx_from_exceed_context_size_error_body() {
+        let body = r#"{"error":{"code":400,"message":"request (5264 tokens) exceeds the available context size (4096 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":5264,"n_ctx":4096}}"#;
+        assert_eq!(parse_context_size_from_error_body(body), Some(4096));
+        assert_eq!(
+            parse_context_size_from_error_body(r#"{"error":{"code":400,"message":"bad request"}}"#),
+            None
         );
     }
 }
