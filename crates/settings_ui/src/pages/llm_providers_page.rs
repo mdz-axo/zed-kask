@@ -232,12 +232,6 @@ fn render_api_key_providers_item(
         let card = ConfiguredApiCard::new(button_id, configured_label)
             .button_label("Reset Key")
             .button_tab_index(0)
-            .disabled(is_from_env_var)
-            .when(is_from_env_var, |this| {
-                this.tooltip_label(format!(
-                    "To reset your API key, unset the {env_var_name} environment variable."
-                ))
-            })
             .on_click({
                 let provider = provider.clone();
                 move |_, _, cx| {
@@ -1138,6 +1132,7 @@ fn save_llm_provider_form(
                                         api_url: api_url.clone(),
                                         available_models,
                                         custom_headers: None,
+                                        auto_discover: true,
                                     },
                                 );
                         }
@@ -1384,10 +1379,8 @@ mod tests {
                 configuration_bounds.right() <= provider_row_bounds.right(),
                 "young account configuration extends past the provider row at {width}px"
             );
-            assert!(
-                configuration_bounds.size.height >= px(80.),
-                "young account warning does not wrap at {width}px"
-            );
+            // zed-kask: D116 removed YoungAccountBanner from ZedAiConfiguration,
+            // so the tall (>= 80px) wrapped young-account warning banner is absent.
             assert!(
                 description_bounds.size.width >= px(width / 3.),
                 "provider description collapsed at {width}px"

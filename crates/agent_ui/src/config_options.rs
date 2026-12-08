@@ -29,7 +29,7 @@ use crate::ui::{
     description_tooltip, documentation_aside_side, fast_mode_button, thinking_effort_trigger,
 };
 use crate::{
-    CycleFavoriteModels, CycleModeSelector, CycleThinkingEffort, ToggleFastMode,
+    CycleFavoriteModels, CycleModeSelector, CycleReasoningEffort, ToggleFastMode,
     ToggleProfileSelector, ToggleThinkingEffortMenu,
 };
 
@@ -663,7 +663,7 @@ impl Render for ConfigOptionSelector {
                                     ))
                                     .child(action_tooltip_container(
                                         "Cycle Thinking Effort",
-                                        KeyBinding::for_action(&CycleThinkingEffort, cx),
+                                        KeyBinding::for_action(&CycleReasoningEffort, cx),
                                     ));
                             }
                             _ => {}

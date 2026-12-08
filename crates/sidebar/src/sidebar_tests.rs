@@ -7385,7 +7385,7 @@ async fn test_sidebar_title_edit_cancels_saved_thread_regeneration(cx: &mut Test
         (metadata.thread_id, metadata.folder_paths().clone())
     });
     let db_thread = serde_json::from_value(serde_json::json!({
-        "title": "Original", "messages": [], "updated_at": Utc::now()
+        "title": "Original", "messages": [], "updated_at": Utc::now(), "agent_id": "Zed Agent"
     }))
     .expect("saved native thread");
     cx.read(ThreadStore::global)

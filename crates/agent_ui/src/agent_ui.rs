@@ -63,6 +63,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use settings::{LanguageModelSelection, Settings as _, SettingsStore, SidebarSide};
 use std::any::TypeId;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use util::{
     paths::SanitizedPath,
@@ -73,7 +74,8 @@ use workspace::Workspace;
 use crate::agent_configuration::ManageProfilesModal;
 pub use crate::agent_connection_store::{ActiveAcpConnection, AgentConnectionStore};
 pub use crate::agent_panel::{
-    AgentPanel, AgentPanelEvent, AgentPanelTerminalInfo, TerminalId, ThreadTitleRegenerationResult,
+    AgentPanel, AgentPanelEvent, AgentPanelSiblingHost, AgentPanelTerminalInfo, TerminalId,
+    ThreadTitleRegenerationResult,
 };
 use crate::agent_registry_ui::AgentRegistryPage;
 pub use crate::inline_assistant::InlineAssistant;
@@ -97,10 +99,8 @@ pub(crate) fn resolve_agent_image(
     dest_url: &str,
     worktree_roots: &[PathBuf],
 ) -> Option<ImageSource> {
-    if dest_url.starts_with("http://") || dest_url.starts_with("https://") {
-        return Some(ImageSource::Resource(Resource::Uri(SharedUri::from(
-            dest_url.to_string(),
-        ))));
+    if let Some(source) = resolve_remote_agent_image(dest_url) {
+        return Some(source);
     }
 
     let path = Path::new(dest_url);
@@ -118,6 +118,60 @@ pub(crate) fn resolve_agent_image(
     }
 
     None
+}
+
+/// Resolve a remote agent-markdown image, admitting only public HTTPS URLs.
+///
+/// Returns `None` for non-URL strings (so the caller keeps its local path
+/// handling) and for URLs rejected by the synchronous public-URL policy:
+/// non-`https` schemes, embedded credentials, non-public literal IPs, and
+/// local/internal domain names.
+fn resolve_remote_agent_image(dest_url: &str) -> Option<ImageSource> {
+    let url = url::Url::parse(dest_url).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    match url.host()? {
+        url::Host::Ipv4(ip) => {
+            if is_non_public_image_ip(IpAddr::V4(ip)) {
+                return None;
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if is_non_public_image_ip(IpAddr::V6(ip)) {
+                return None;
+            }
+        }
+        url::Host::Domain(domain) => {
+            if is_local_image_domain(domain) {
+                return None;
+            }
+        }
+    }
+    Some(ImageSource::Resource(Resource::Uri(SharedUri::from(
+        dest_url.to_string(),
+    ))))
+}
+
+fn is_non_public_image_ip(ip: IpAddr) -> bool {
+    use hkask_types::net_guard;
+
+    net_guard::is_private_or_reserved_ip(ip)
+        || net_guard::is_loopback_ip(ip)
+        || net_guard::is_unspecified_ip(ip)
+}
+
+fn is_local_image_domain(domain: &str) -> bool {
+    let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+    domain == "localhost"
+        || domain.ends_with(".localhost")
+        || domain == "local"
+        || domain.ends_with(".local")
+        || domain == "internal"
+        || domain.ends_with(".internal")
 }
 
 pub(crate) fn project_path_for_file_link(
@@ -366,7 +420,7 @@ actions!(
         /// Toggles thinking mode for models that support extended thinking.
         ToggleThinkingMode,
         /// Cycles through available thinking effort levels for the current model.
-        CycleThinkingEffort,
+        CycleReasoningEffort,
         /// Toggles the thinking effort selector menu open or closed.
         ToggleThinkingEffortMenu,
         /// Toggles fast mode for models that support it.
@@ -495,6 +549,7 @@ where
         AgentIdOrLegacyAgent::AgentId(agent_id) => Ok(agent_id),
         AgentIdOrLegacyAgent::LegacyAgent(Agent::Custom { id }) => Ok(id),
         AgentIdOrLegacyAgent::LegacyAgent(Agent::NativeAgent) => Ok(Agent::NativeAgent.id()),
+        AgentIdOrLegacyAgent::LegacyAgent(Agent::Curator) => Ok(Agent::Curator.id()),
         #[cfg(any(test, feature = "test-support"))]
         AgentIdOrLegacyAgent::LegacyAgent(Agent::Stub) => Ok(Agent::Stub.id()),
     }
@@ -514,6 +569,9 @@ pub enum Agent {
     #[default]
     #[serde(alias = "NativeAgent", alias = "TextThread")]
     NativeAgent,
+    /// hKask Curator — the cybernetic regulator agent (D2).
+    /// A native in-process agent backed by hKask's Curator + guarded inference.
+    Curator,
     #[serde(alias = "Custom")]
     Custom {
         #[serde(rename = "name")]
@@ -528,6 +586,9 @@ impl From<AgentId> for Agent {
         if id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
             return Self::NativeAgent;
         }
+        if id.as_ref() == agent::CURATOR_AGENT_ID.as_ref() {
+            return Self::Curator;
+        }
         #[cfg(any(test, feature = "test-support"))]
         if id.as_ref() == "stub" {
             return Self::Stub;
@@ -540,6 +601,7 @@ impl Agent {
     pub fn id(&self) -> AgentId {
         match self {
             Self::NativeAgent => agent::ZED_AGENT_ID.clone(),
+            Self::Curator => agent::CURATOR_AGENT_ID.clone(),
             Self::Custom { id } => id.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => "stub".into(),
@@ -547,12 +609,13 @@ impl Agent {
     }
 
     pub fn is_native(&self) -> bool {
-        matches!(self, Self::NativeAgent)
+        matches!(self, Self::NativeAgent | Self::Curator)
     }
 
     pub fn label(&self) -> SharedString {
         match self {
             Self::NativeAgent => "Zed Agent".into(),
+            Self::Curator => "Curator".into(),
             Self::Custom { id, .. } => id.0.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => "Stub Agent".into(),
@@ -562,6 +625,7 @@ impl Agent {
     pub fn icon(&self) -> Option<IconName> {
         match self {
             Self::NativeAgent => None,
+            Self::Curator => Some(IconName::ZedAssistant),
             Self::Custom { .. } => Some(IconName::Sparkle),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => None,
@@ -575,6 +639,14 @@ impl Agent {
     ) -> Rc<dyn agent_servers::AgentServer> {
         match self {
             Self::NativeAgent => Rc::new(agent::NativeAgentServer::new(fs, thread_store)),
+            // The Curator is a distinct agent on the shared native engine:
+            // same coding tools, with its own prompt identity/role plus the
+            // metacognition and regulatory surface.
+            Self::Curator => Rc::new(agent::CuratorAgentServer::with_contract(
+                fs,
+                thread_store,
+                agent::AgentContract::curator(),
+            )),
             Self::Custom { id: name } => {
                 Rc::new(agent_servers::CustomAgentServer::new(name.clone()))
             }
@@ -593,6 +665,11 @@ pub enum AgentInitialContent {
     ContentBlock {
         blocks: Vec<acp_v2::ContentBlock>,
         auto_submit: bool,
+    },
+    /// Native sibling prompt whose authority must be applied before auto-submit.
+    DelegatedSibling {
+        blocks: Vec<acp_v2::ContentBlock>,
+        authority: agent::DelegationAuthority,
     },
     FromExternalSource(ExternalSourcePrompt),
 }
@@ -876,21 +953,21 @@ fn update_command_palette_filter(cx: &mut App) {
         ];
 
         let manage_skills_action = [TypeId::of::<zed_actions::assistant::ManageSkills>()];
-        let skill_creator_actions = [
-            TypeId::of::<zed_actions::assistant::OpenSkillCreator>(),
-            TypeId::of::<zed_actions::assistant::CreateSkillFromUrl>(),
-        ];
+        let skill_creator_actions = [TypeId::of::<zed_actions::assistant::OpenSkillCreator>()];
+
+        // zed-kask: D116 — ZedPredictModal, this action's only handler, was
+        // removed; the onboarding action must never appear in the palette.
+        filter.hide_namespace("zed_predict_onboarding");
+        filter.hide_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
 
         if disable_ai {
             filter.hide_namespace("agent");
             filter.hide_namespace("agents");
             filter.hide_namespace("assistant");
             filter.hide_namespace("copilot");
-            filter.hide_namespace("zed_predict_onboarding");
             filter.hide_namespace("edit_prediction");
 
             filter.hide_action_types(&edit_prediction_actions);
-            filter.hide_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
         } else {
             if agent_enabled {
                 filter.show_namespace("agent");
@@ -923,9 +1000,6 @@ fn update_command_palette_filter(cx: &mut App) {
                     filter.show_action_types(edit_prediction_actions.iter());
                 }
             }
-
-            filter.show_namespace("zed_predict_onboarding");
-            filter.show_action_types(&[TypeId::of::<zed_actions::OpenZedPredictOnboarding>()]);
 
             filter.show_namespace("multi_workspace");
         }
@@ -1240,10 +1314,6 @@ mod tests {
                 "OpenSkillCreator should be visible by default"
             );
             assert!(
-                !filter.is_hidden(&zed_actions::assistant::CreateSkillFromUrl),
-                "CreateSkillFromUrl should be visible by default"
-            );
-            assert!(
                 !filter.is_hidden(&zed_actions::assistant::OpenGlobalAgentsMdRules),
                 "OpenGlobalAgentsMdRules should be visible by default"
             );
@@ -1483,5 +1553,57 @@ mod tests {
         assert_eq!(action.agent, Agent::NativeAgent.id());
 
         assert!(serde_json::from_str::<NewExternalAgentThread>(r#"{}"#).is_err());
+    }
+
+    #[test]
+    fn test_resolve_agent_image_admits_public_https() {
+        let roots = [];
+        match resolve_agent_image("https://example.com/x.png", &roots) {
+            Some(ImageSource::Resource(Resource::Uri(uri))) => {
+                assert_eq!(uri.to_string(), "https://example.com/x.png");
+            }
+            _ => panic!("expected a public https URI image source"),
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_http() {
+        assert!(resolve_agent_image("http://example.com/x.png", &[]).is_none());
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_non_public_ip_literals() {
+        for url in [
+            "https://127.0.0.1/x.png",
+            "https://[::1]/x.png",
+            "https://10.0.0.1/x.png",
+            "https://169.254.169.254/x.png",
+            "https://0.0.0.0/x.png",
+        ] {
+            assert!(
+                resolve_agent_image(url, &[]).is_none(),
+                "{url} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_local_domains() {
+        for url in [
+            "https://localhost/x.png",
+            "https://api.localhost/x.png",
+            "https://printer.local/x.png",
+            "https://metadata.internal/x.png",
+        ] {
+            assert!(
+                resolve_agent_image(url, &[]).is_none(),
+                "{url} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_resolve_agent_image_rejects_embedded_credentials() {
+        assert!(resolve_agent_image("https://user:pass@example.com/x.png", &[]).is_none());
     }
 }

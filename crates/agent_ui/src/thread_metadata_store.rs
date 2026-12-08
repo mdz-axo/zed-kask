@@ -1504,6 +1504,18 @@ impl ThreadMetadataStore {
             .unwrap_or(Some(updated_at));
 
         let agent_id = thread_ref.connection().agent_id();
+        // S5: the connection reports the thread's intrinsic identity (the
+        // `DbThread` value), so metadata converges to it. A disagreement
+        // with the stored row is surfaced, never silently reconciled.
+        if let Some(metadata_agent_id) = metadata_identity_conflict(existing_thread, &agent_id) {
+            log::warn!(
+                target: "agent_ui::thread_metadata",
+                "thread {} identity differs from its metadata row: \
+                 metadata={metadata_agent_id}, thread={agent_id}; \
+                 the thread's intrinsic identity wins",
+                thread_id.to_key_string(),
+            );
+        }
 
         // Preserve project-dependent fields for archived threads.
         // The worktree may already have been removed from the
@@ -1556,6 +1568,18 @@ impl ThreadMetadataStore {
 
         self.save(metadata, cx);
     }
+}
+
+/// S5: the metadata row's agent id when it disagrees with the thread's
+/// intrinsic identity. The thread's identity wins; the caller surfaces the
+/// disagreement.
+fn metadata_identity_conflict<'a>(
+    existing: Option<&'a ThreadMetadata>,
+    thread_agent_id: &AgentId,
+) -> Option<&'a AgentId> {
+    existing
+        .map(|metadata| &metadata.agent_id)
+        .filter(|metadata_agent_id| *metadata_agent_id != thread_agent_id)
 }
 
 impl Global for ThreadMetadataStore {}
@@ -2053,16 +2077,20 @@ mod tests {
             request_token_usage: Default::default(),
             model: None,
             profile: None,
+            agent_id: agent::ZED_AGENT_ID.clone(),
+            delegation_authority: None,
             subagent_context: None,
             speed: None,
-            thinking_enabled: false,
             thinking_effort: None,
+            thinking_enabled: false,
             thread_only: false,
             profile_downgraded_for_restricted_workspace: false,
             draft_prompt: None,
             ui_scroll_position: None,
             sandboxed_terminal_temp_dir: None,
             sandbox_grants: Default::default(),
+            private_inference_marked: false,
+            request_provenance: Default::default(),
         }
     }
 
@@ -2091,6 +2119,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn metadata_identity_conflict_surfaces_only_on_disagreement() {
+        let metadata = make_metadata("s", "t", Utc::now(), PathList::default());
+        assert!(
+            metadata_identity_conflict(Some(&metadata), &agent::ZED_AGENT_ID).is_none(),
+            "matching identity is not a conflict"
+        );
+        let curator = agent::CURATOR_AGENT_ID.clone();
+        assert_eq!(
+            metadata_identity_conflict(Some(&metadata), &curator),
+            Some(&*agent::ZED_AGENT_ID),
+            "the metadata value is surfaced so the thread's identity can win"
+        );
+        assert!(
+            metadata_identity_conflict(None, &curator).is_none(),
+            "no row means nothing to surface"
+        );
+    }
+
     fn init_test(cx: &mut TestAppContext) {
         let fs = FakeFs::new(cx.executor());
         cx.update(|cx| {
@@ -2105,6 +2152,8 @@ mod tests {
             ThreadMetadataStore::init_global(cx);
             ThreadStore::init_global(cx);
             language_model::LanguageModelRegistry::test(cx);
+            // Use an isolated DB so parallel tests can't overwrite our global key.
+            cx.set_global(db::AppDatabase::test_new());
         });
         cx.run_until_parked();
     }
