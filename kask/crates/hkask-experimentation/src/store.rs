@@ -23,16 +23,16 @@ const MAX_VARIANT_ANCESTRY: usize = 128;
 
 use crate::reliability::{
     ReliabilityAssessment, ReliabilityFeatures, ReliabilitySettings, RuleBasedReliabilityModel,
+    classify_selection_fossil,
 };
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
     Prediction, RUBRIC_AUTHORITY_NAMED_HUMAN, RUBRIC_KIND_DISQUALIFIER, Rubric,
-    SCIENTIFIC_OUTCOME_CORROBORATED, SCIENTIFIC_OUTCOME_EQUIVALENCE,
-    SCIENTIFIC_OUTCOME_MEASUREMENT_VOID, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
-    STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom, SealRecord,
-    SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VERDICT_REJECTED,
-    VERDICT_SELECTED, VariantRecord,
+    SCIENTIFIC_OUTCOME_CORROBORATED, SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED,
+    SCIENTIFIC_OUTCOMES, STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom,
+    SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES,
+    VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -1552,20 +1552,14 @@ impl ExperimentationStore {
             }
             prior_experiments += 1;
             for selection in self.selections_for_experiment(&prior.id)? {
-                if selection.scientific_outcome.as_deref()
-                    == Some(SCIENTIFIC_OUTCOME_MEASUREMENT_VOID)
-                    || selection
-                        .reject_reasons
-                        .iter()
-                        .any(|reason| reason.contains("measurement-void"))
-                {
+                let classification = classify_selection_fossil(
+                    selection.scientific_outcome.as_deref(),
+                    &selection.reject_reasons,
+                );
+                if classification.measurement_void {
                     prior_measurement_voids += 1;
                 }
-                if selection
-                    .reject_reasons
-                    .iter()
-                    .any(|reason| reason.contains("no-headroom"))
-                {
+                if classification.no_headroom {
                     prior_no_headroom += 1;
                 }
             }
@@ -4109,6 +4103,69 @@ mod tests {
                 .rationale
                 .iter()
                 .any(|line| line.contains("design-family seal"))
+        );
+    }
+
+    fn resolve_rejected(
+        store: &ExperimentationStore,
+        layer: &str,
+        reason: &str,
+    ) -> ExperimentRecord {
+        let experiment = propose(store, layer, None);
+        store
+            .record_selection_with_outcomes(
+                &experiment.id,
+                VERDICT_REJECTED,
+                None,
+                &[reason.to_string()],
+                None,
+                None,
+                &[],
+            )
+            .expect("reject");
+        experiment
+    }
+
+    #[test]
+    fn reliability_features_normalize_selection_fossils() {
+        let store = store();
+        resolve_rejected(&store, "skill", "no-headroom (§5 Q6): baseline saturated");
+        resolve_rejected(
+            &store,
+            "skill",
+            "NO HEADROOM — the predeclared eval set does not discriminate",
+        );
+        resolve_rejected(&store, "skill", "No_Headroom: baseline at ceiling");
+        resolve_rejected(
+            &store,
+            "skill",
+            "drift-twin instrument: measurement-void for calibration purposes",
+        );
+        resolve_rejected(&store, "skill", "MEASUREMENT VOID — instrument unusable");
+        resolve_rejected(&store, "skill", "tie within the declared 30pp noise band");
+        let typed_void = propose(&store, "skill", None);
+        store
+            .record_selection_with_outcomes(
+                &typed_void.id,
+                crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID,
+                None,
+                &[],
+                None,
+                Some(crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID),
+                &[],
+            )
+            .expect("typed measurement void");
+
+        let probe = propose(&store, "skill", None);
+        let features = store.reliability_features(&probe).expect("features");
+        assert_eq!(features.prior_experiments, 7);
+        assert_eq!(
+            features.prior_no_headroom, 3,
+            "literal, upper-case/space, and underscore no-headroom fossils all count"
+        );
+        assert_eq!(
+            features.prior_measurement_voids, 3,
+            "two worded and one typed measurement-void fossil all count"
         );
     }
 }

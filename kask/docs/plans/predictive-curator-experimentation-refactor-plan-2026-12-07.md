@@ -610,9 +610,15 @@ Example `RA-2` input (E1 shown; repeat per domain):
 
 The census read `lineage_read` for all 43 experiments returned by
 `population_query`; 42 read and one (`exp_0d7db6e3292c4b2ba4d2ba4d0c1b133f5263f`)
-returned `not_found` despite appearing in the population list — a registry
-read inconsistency to investigate, not a silent omission. Per-experiment rows
-are retained at `~/Documents/zk-data/e2-registry-census-2026-12-07.json`.
+returned `not_found`. **Reconciled 2026-12-08:** that was a bad request id,
+not a registry inconsistency — the 41-char form duplicates a `2ba4d`
+segment; the registry's actual id is the 36-char
+`exp_0d7db6e3292c4b2ba4d0c1b133f5263f`, which reads in full, and
+`population_query` and `lineage_read` agree on all 44 current experiments.
+The corrected pre-E2 population is 43 experiments, 36 resolved. Per-experiment
+rows are retained at `~/Documents/zk-data/e2-registry-census-2026-12-07.json`;
+the reconciliation is
+`~/Documents/zk-data/e2-census-reconciliation-2026-12-08.json`.
 
 - **Eval-set shapes.** 34 distinct top-level shape signatures across 42
   experiments. Only 5 carry a version-like key (all `schema`; two more carry
@@ -630,17 +636,24 @@ are retained at `~/Documents/zk-data/e2-registry-census-2026-12-07.json`.
   `exp_f7e18e83ef0c442d8d95307c2ea074b5` ("NO HEADROOM", space). Two
   measurement-void cases: `exp_1d2d6140796a481eba7deb63fbfaf1f2` (typed
   `scientific_outcome`) and `exp_6b93488fb6a642c29e3595c70fd471fe`
-  (`measurement-void` reject reason). Base rates: 2/42 each; combined 4/42
-  (9.5%), or 4/35 resolved (11.4%).
-- **Matcher gap.** `reliability_features` matches the literal substring
-  `no-headroom`, so it misses the "NO HEADROOM" case: the current instrument
-  undercounts no-headroom by half on this registry. Normalizing case and
-  separators is a proposed instrument repair, separate from threshold
-  ratification.
-- **Readback not live.** No `lineage_read` response carried a `reliability`
-  block, including direct re-reads. The running MCP child predates the E2
-  code; the readback is unobservable until the server restarts. Prospective
-  data collection is blocked on that restart.
+  (`measurement-void` reject reason). The census's boolean flags were
+  literal-matcher outputs, so its `exp_f7e18e83…` no-headroom flag is a
+  false negative. The normalized classifier reproduces exactly these four
+  cycles; the corrected pre-E2 base rate is 4/36 resolved (11.1%). The
+  registered study baseline remains the declared 4/35 (11.4%); the
+  one-experiment denominator difference is disclosed at the seal gate, not
+  silently corrected.
+- **Matcher gap — repaired 2026-12-08.** `reliability_features` matched the
+  literal substring `no-headroom`, missing the "NO HEADROOM" case and
+  undercounting no-headroom by half. `reliability::classify_selection_fossil`
+  now normalizes case and separator runs (hyphen, space, underscore, em
+  dash) for both no-headroom and measurement-void, and the store reads
+  through it; unit tests pin the four registry fossils and a healthy
+  rejection, and a store test pins the normalized prior counts. This is an
+  instrument repair, separate from threshold ratification.
+- **Readback live (verified 2026-12-08).** `lineage_read` returns the
+  `reliability` block for the E2 study and for direct probes; the running
+  MCP child serves the E2 code. Phase 0(a) is met.
 
 **Threshold ratification input (operator gate).** The provisional `0.95`
 no-headroom threshold flags **0/17** historical baseline seals, so it has no
@@ -677,18 +690,25 @@ been recorded.
   halving ≈62 weeks. The sealed stopping rule targets elimination at
   N=61; halving is a separate continuation decision.
 - **Phase 0 calibration (blocking).** Before any prospective proposal
-  counts: (a) restart the MCP child so `lineage_read` exposes the
-  reliability block; (b) implement and pin the case/separator-normalized
-  selection-fossil classifier so it reproduces the 4/35 baseline; (c) stand
-  up the operator review log and capture three consecutive proposals. Phase
-  0 failure is `measurement_void`, not a negative result.
+  counts: (a) **met 2026-12-08** — `lineage_read` exposes the reliability
+  block; (b) **met 2026-12-08** — `classify_selection_fossil` is implemented
+  and pinned, and an independent all-registry audit reproduces the four
+  cycle fossils (corrected pre-E2 denominator 4/36; the registered 4/35
+  baseline stands as declared and the difference is disclosed at the seal
+  gate); (c) **instrument ready, capture open** — the operator review log is
+  stood up at `~/Documents/zk-data/e2-operator-review-log.json`
+  (`e2-operator-review-log-v1`); Phase 0 acceptance needs three consecutive
+  logged proposals. Phase 0 failure is `measurement_void`, not a negative
+  result.
 - **Seal packet for the operator.** Frozen contract (eval set, rubrics,
   fitness function, noise band, design spec), scientific-headroom
   attestation (`prospective_cohort_with_historical_baseline`; criterion:
   Phase 0 acceptance plus 61 prospective resolved seal-attempting
-  experiments), budget `max_runs = 155`, and the `named_human`
-  `novel_design_rejection` disqualifier. **Seal / revise / reject / stop is
-  the operator's decision; the agent has not sealed.**
+  experiments), budget `max_runs = 155`, the `named_human`
+  `novel_design_rejection` disqualifier, and the 2026-12-08 census
+  reconciliation (bad request id; corrected 4/36 denominator) as a
+  baseline-measurement limitation. **Seal / revise / reject / stop is the
+  operator's decision; the agent has not sealed.**
 
 ### 11.3 E4 shadow calibration: tooling landed, study not run
 

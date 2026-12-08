@@ -11,6 +11,7 @@
 //! work is tracked separately (kanban task
 //! `52a39301-a10a-4604-9afd-8d5142cb803a`).
 
+use crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID;
 use serde::{Deserialize, Serialize};
 
 /// Validated reliability settings. Defaults are provisional test fixtures,
@@ -125,6 +126,70 @@ pub struct ReliabilityFeatures {
     pub prior_experiments: u64,
     pub prior_no_headroom: u64,
     pub prior_measurement_voids: u64,
+}
+
+/// Normalize a selection-fossil reason for outcome classification:
+/// lowercase, and collapse every run of non-alphanumeric characters to a
+/// single `-`. `no-headroom`, `NO HEADROOM`, `No_Headroom`, and the
+/// em-dash form `no—headroom` all normalize to `no-headroom`.
+#[must_use]
+pub fn normalize_fossil(text: &str) -> String {
+    let mut normalized = String::with_capacity(text.len());
+    let mut separator_pending = false;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            if separator_pending && !normalized.is_empty() {
+                normalized.push('-');
+            }
+            separator_pending = false;
+            normalized.extend(ch.to_lowercase());
+        } else {
+            separator_pending = true;
+        }
+    }
+    normalized
+}
+
+/// True when a reject reason carries the no-headroom marker in any
+/// case/separator form.
+#[must_use]
+pub fn is_no_headroom_fossil(reason: &str) -> bool {
+    normalize_fossil(reason).contains("no-headroom")
+}
+
+/// True when a reject reason carries the measurement-void marker in any
+/// case/separator form.
+#[must_use]
+pub fn is_measurement_void_fossil(reason: &str) -> bool {
+    normalize_fossil(reason).contains("measurement-void")
+}
+
+/// The E2 outcome instrument over one selection fossil: the typed
+/// scientific outcome or a normalized reject-reason marker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FossilClassification {
+    pub no_headroom: bool,
+    pub measurement_void: bool,
+}
+
+/// Classify one selection fossil for the combined-cycle outcome. This is
+/// the single matcher for the reliability readback and the prospective
+/// study's outcome instrument; the literal-substring matcher it replaces
+/// missed the registry's `NO HEADROOM` case.
+#[must_use]
+pub fn classify_selection_fossil(
+    scientific_outcome: Option<&str>,
+    reject_reasons: &[String],
+) -> FossilClassification {
+    FossilClassification {
+        no_headroom: reject_reasons
+            .iter()
+            .any(|reason| is_no_headroom_fossil(reason)),
+        measurement_void: scientific_outcome == Some(SCIENTIFIC_OUTCOME_MEASUREMENT_VOID)
+            || reject_reasons
+                .iter()
+                .any(|reason| is_measurement_void_fossil(reason)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -362,5 +427,84 @@ mod tests {
         assert!(assessment.score >= 0.0 && assessment.score <= 1.0);
         assert_eq!(assessment.flags.len(), 5);
         assert_eq!(assessment.score, 0.0);
+    }
+
+    #[test]
+    fn fossil_normalization_ignores_case_and_separators() {
+        for reason in [
+            "no-headroom (§5 Q6): the measured baseline saturated",
+            "NO HEADROOM — the predeclared eval set does not discriminate",
+            "No_Headroom: baseline at ceiling",
+            "no—headroom: em dash",
+            "  NO   HEADROOM  ",
+        ] {
+            assert!(is_no_headroom_fossil(reason), "missed {reason:?}");
+        }
+        for reason in [
+            "measurement-void for calibration purposes",
+            "MEASUREMENT VOID — instrument unusable",
+            "Measurement_Void",
+        ] {
+            assert!(is_measurement_void_fossil(reason), "missed {reason:?}");
+        }
+        assert!(!is_no_headroom_fossil(
+            "tie within the declared 30pp noise band"
+        ));
+        assert!(!is_measurement_void_fossil(
+            "tie within the declared 30pp noise band"
+        ));
+    }
+
+    #[test]
+    fn fossil_classifier_reproduces_the_registry_cycle_cases() {
+        // The four combined-cycle fossils in the 2026-12-07 registry census.
+        let literal = classify_selection_fossil(
+            None,
+            &["no-headroom (§5 Q6): the measured baseline saturated at pass rate 1.0".to_string()],
+        );
+        assert_eq!(
+            literal,
+            FossilClassification {
+                no_headroom: true,
+                measurement_void: false
+            }
+        );
+
+        let upper_space = classify_selection_fossil(
+            None,
+            &["NO HEADROOM — the predeclared eval set does not discriminate".to_string()],
+        );
+        assert_eq!(
+            upper_space, literal,
+            "the case/separator variant must match"
+        );
+
+        let typed = classify_selection_fossil(Some(SCIENTIFIC_OUTCOME_MEASUREMENT_VOID), &[]);
+        assert_eq!(
+            typed,
+            FossilClassification {
+                no_headroom: false,
+                measurement_void: true
+            }
+        );
+
+        let worded = classify_selection_fossil(
+            None,
+            &["drift-twin instrument: measurement-void for calibration purposes".to_string()],
+        );
+        assert_eq!(worded, typed);
+
+        // A healthy rejection is neither cycle.
+        let healthy = classify_selection_fossil(
+            None,
+            &["tie within the declared 30pp noise band: +16.7pp".to_string()],
+        );
+        assert_eq!(
+            healthy,
+            FossilClassification {
+                no_headroom: false,
+                measurement_void: false
+            }
+        );
     }
 }
