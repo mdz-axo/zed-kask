@@ -727,11 +727,17 @@ sink: `InferenceCircuit` receipts are in-memory and trimmed by
 `observe_since`, and the forecast sensor is default-off. Enabling it is a
 **forecast-enablement human gate** requiring a shadow calibration report or
 an explicit `uncalibrated` state plus a false-notify/attention assessment.
-The remaining sequence is: (1) add a bounded shadow forecast/outcome
-recorder; (2) seal the outcome definitions (what counts as a timeout or
-saturation event within `horizon_secs`) and the calibration criterion before
-scoring; (3) run the sensor Notify-only in shadow mode under operator
-approval; (4) compute the report. No failed-call-cost, false-open, or
+The remaining sequence is: (1) **landed 2026-12-08** — a bounded,
+definition-scoped `ShadowRecorder` in `calibration.rs` (capacity-bounded,
+one caller-asserted outcome per forecast, missing outcomes never imputed,
+reports scoped to a named outcome definition; exported from
+`hkask-regulation`, not wired to the sensor); (2) seal the outcome
+definitions (what counts as a timeout or saturation event within
+`horizon_secs`) and the calibration criterion before scoring — a draft
+packet for that gate is at
+`~/Documents/zk-data/e4-shadow-calibration-design-2026-12-08.md`; (3) run
+the sensor Notify-only in shadow mode under operator approval; (4) compute
+the report. No failed-call-cost, false-open, or
 operator-benefit claim is made or implied.
 
 No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 advisory trial require the registered designs above. E4's calibration study is a measurement, not an efficacy claim; if it is used to support a comparative operational claim, it must be registered. Before any forecast is scored, the sealed calibration design declares the reliability-bin tolerance, minimum sample count, and Brier reference; `calibrated` is never set from an undeclared threshold chosen after seeing the forecasts.
@@ -771,7 +777,7 @@ No efficacy claim is made for E1 or E3. E2's prospective study and any later E4 
 - [x] E1: `ranking.rs` deep module, `RealMemoryPort` delegation, heuristic equivalence including stable ties, privacy/touch invariants, latency benchmark; Curator unchanged; no learned ranker, trace sink, or trainer.
 - [x] E2: `reliability.rs` deep module with concrete rule model, configurable provisional settings, store read method, `lineage_read` reliability block, skill integration; no `SmallEvalSet`, no new tool. Census run and reconciled; prospective study registered, not sealed/run; threshold ratification pending the operator gate.
 - [x] Eval-set declaration schema (task `52a39301`): explicit validated `eval_set_size` + `eval_set_unit` reserved keys, additive guarded columns, `lineage_read` readback, seal-fingerprint coverage, and validation/round-trip/unknown/fingerprint tests. `SmallEvalSet` remains absent pending a declared-size census and threshold ratification.
-- [x] E4: `forecast.rs` deep module with concrete `EwmaForecaster`, cursor-isolated snapshot port and shared non-destructive helper, advisory sensor, metric/policy wiring, default off, calibration tooling. Shadow calibration report (**proposed—not run**).
+- [x] E4: `forecast.rs` deep module with concrete `EwmaForecaster`, cursor-isolated snapshot port and shared non-destructive helper, advisory sensor, metric/policy wiring, default off, calibration tooling, and a bounded definition-scoped `ShadowRecorder`. Shadow calibration report (**proposed—not run**); outcome definitions and criterion await the seal gate.
 - [ ] `RA-CS-1 = true` for every domain; zero mixed commits.
 - [ ] `RA-2 overall_status = "pass"` for every domain with observed command output.
 - [ ] Docs updated: `kask/docs/reference/mcp-servers/experimentation.md`, regulation/memory references, settings reference, and this plan's lifecycle status. **Partial:** experimentation reference and this plan are current; regulation/memory reference pages were not re-audited in this pass.

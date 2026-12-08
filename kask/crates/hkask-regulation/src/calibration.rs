@@ -7,7 +7,210 @@
 //! scoring; a report computed here is evidence for that criterion, never a
 //! license to choose the threshold after seeing the forecasts.
 
+use std::collections::VecDeque;
+
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+/// Which forecast/outcome pair a calibration report scores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastKind {
+    Timeout,
+    Saturation,
+}
+
+/// One advisory forecast recorded for the shadow calibration study.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShadowForecast {
+    pub id: u64,
+    pub issued_at: DateTime<Utc>,
+    pub horizon_secs: u64,
+    pub timeout_probability: f64,
+    pub saturation_probability: f64,
+}
+
+/// One caller-asserted outcome for a recorded forecast. The recorder does
+/// not define the outcome: `definition_id` names the sealed outcome
+/// definition the caller applied, and scoring is always scoped to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShadowOutcome {
+    pub forecast_id: u64,
+    pub observed_at: DateTime<Utc>,
+    pub timeout_occurred: bool,
+    pub saturation_occurred: bool,
+    pub definition_id: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ShadowRecordError {
+    #[error("shadow recorder capacity must be positive")]
+    ZeroCapacity,
+    #[error("forecast probability must be finite and in [0,1], got {0}")]
+    InvalidProbability(f64),
+    #[error("outcome definition id must not be blank")]
+    BlankDefinition,
+    #[error("forecast {0} is not recorded (evicted or never recorded)")]
+    ForecastNotFound(u64),
+    #[error("forecast {0} already has an outcome")]
+    DuplicateOutcome(u64),
+    #[error("outcome for forecast {0} falls outside its horizon")]
+    OutsideHorizon(u64),
+}
+
+/// Bounded shadow forecast/outcome recorder. It is a sink only: it does not
+/// collect forecasts from the sensor, define outcomes, or set
+/// `ForecastBasis::calibrated`. Forecasts without an outcome are missing,
+/// never imputed; outcomes are scoped to the sealed definition that produced
+/// them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShadowRecorder {
+    capacity: usize,
+    forecasts: VecDeque<ShadowForecast>,
+    outcomes: Vec<ShadowOutcome>,
+    next_id: u64,
+}
+
+impl ShadowRecorder {
+    pub fn new(capacity: usize) -> Result<Self, ShadowRecordError> {
+        if capacity == 0 {
+            return Err(ShadowRecordError::ZeroCapacity);
+        }
+        Ok(Self {
+            capacity,
+            forecasts: VecDeque::new(),
+            outcomes: Vec::new(),
+            next_id: 1,
+        })
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn len(&self) -> usize {
+        self.forecasts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.forecasts.is_empty()
+    }
+
+    pub fn outcome_count(&self) -> usize {
+        self.outcomes.len()
+    }
+
+    pub fn pending_outcome_count(&self) -> usize {
+        self.forecasts.len() - self.outcomes.len()
+    }
+
+    /// Record one advisory forecast, evicting the oldest forecast and its
+    /// outcome when the bounded capacity is reached.
+    pub fn record_forecast(
+        &mut self,
+        issued_at: DateTime<Utc>,
+        horizon_secs: u64,
+        timeout_probability: f64,
+        saturation_probability: f64,
+    ) -> Result<u64, ShadowRecordError> {
+        for probability in [timeout_probability, saturation_probability] {
+            if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+                return Err(ShadowRecordError::InvalidProbability(probability));
+            }
+        }
+        if self.forecasts.len() == self.capacity {
+            if let Some(evicted) = self.forecasts.pop_front() {
+                self.outcomes
+                    .retain(|outcome| outcome.forecast_id != evicted.id);
+            }
+        }
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.forecasts.push_back(ShadowForecast {
+            id,
+            issued_at,
+            horizon_secs,
+            timeout_probability,
+            saturation_probability,
+        });
+        Ok(id)
+    }
+
+    /// Record the caller-asserted outcome for a forecast. One outcome per
+    /// forecast: a second outcome is refused rather than allowing a
+    /// post-hoc choice among definitions.
+    pub fn record_outcome(
+        &mut self,
+        forecast_id: u64,
+        observed_at: DateTime<Utc>,
+        timeout_occurred: bool,
+        saturation_occurred: bool,
+        definition_id: impl Into<String>,
+    ) -> Result<(), ShadowRecordError> {
+        let definition_id = definition_id.into();
+        if definition_id.trim().is_empty() {
+            return Err(ShadowRecordError::BlankDefinition);
+        }
+        let forecast = self
+            .forecasts
+            .iter()
+            .find(|forecast| forecast.id == forecast_id)
+            .ok_or(ShadowRecordError::ForecastNotFound(forecast_id))?;
+        if self
+            .outcomes
+            .iter()
+            .any(|outcome| outcome.forecast_id == forecast_id)
+        {
+            return Err(ShadowRecordError::DuplicateOutcome(forecast_id));
+        }
+        let deadline = forecast.issued_at
+            + chrono::Duration::seconds(forecast.horizon_secs.min(i64::MAX as u64) as i64);
+        if observed_at < forecast.issued_at || observed_at > deadline {
+            return Err(ShadowRecordError::OutsideHorizon(forecast_id));
+        }
+        self.outcomes.push(ShadowOutcome {
+            forecast_id,
+            observed_at,
+            timeout_occurred,
+            saturation_occurred,
+            definition_id,
+        });
+        Ok(())
+    }
+
+    /// Recorded `(forecast, outcome)` pairs for one kind and one sealed
+    /// outcome definition. Forecasts without an outcome, and outcomes from
+    /// another definition, are excluded — missing is never imputed.
+    pub fn pairs(&self, kind: ForecastKind, definition_id: &str) -> Vec<(f64, bool)> {
+        self.forecasts
+            .iter()
+            .filter_map(|forecast| {
+                let outcome = self.outcomes.iter().find(|outcome| {
+                    outcome.forecast_id == forecast.id && outcome.definition_id == definition_id
+                })?;
+                Some(match kind {
+                    ForecastKind::Timeout => {
+                        (forecast.timeout_probability, outcome.timeout_occurred)
+                    }
+                    ForecastKind::Saturation => {
+                        (forecast.saturation_probability, outcome.saturation_occurred)
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Calibration report over the recorded pairs, against a criterion that
+    /// was fixed before scoring.
+    pub fn report(
+        &self,
+        kind: ForecastKind,
+        definition_id: &str,
+        criterion: CalibrationCriterion,
+    ) -> CalibrationReport {
+        calibration_report(&self.pairs(kind, definition_id), criterion)
+    }
+}
 
 /// The pre-declared calibration criterion. All fields are fixed before the
 /// forecasts are scored.
@@ -208,5 +411,157 @@ mod tests {
         let report = calibration_report(&pairs, criterion());
         assert!(!report.meets_criterion);
         assert!(report.mean_reliability_error > 0.1);
+    }
+
+    fn at(secs: i64) -> DateTime<Utc> {
+        DateTime::<Utc>::from_timestamp(secs, 0).expect("timestamp")
+    }
+
+    #[test]
+    fn recorder_pairs_by_kind_and_definition() {
+        let mut recorder = ShadowRecorder::new(8).expect("recorder");
+        let first = recorder
+            .record_forecast(at(0), 60, 0.8, 0.2)
+            .expect("forecast");
+        let second = recorder
+            .record_forecast(at(10), 60, 0.3, 0.7)
+            .expect("forecast");
+        recorder
+            .record_outcome(first, at(30), true, false, "e4-outcome-v1")
+            .expect("outcome");
+        recorder
+            .record_outcome(second, at(40), false, true, "e4-outcome-v1")
+            .expect("outcome");
+
+        assert_eq!(
+            recorder.pairs(ForecastKind::Timeout, "e4-outcome-v1"),
+            vec![(0.8, true), (0.3, false)]
+        );
+        assert_eq!(
+            recorder.pairs(ForecastKind::Saturation, "e4-outcome-v1"),
+            vec![(0.2, false), (0.7, true)]
+        );
+        assert!(
+            recorder
+                .pairs(ForecastKind::Timeout, "another-definition")
+                .is_empty(),
+            "outcomes are scoped to the definition that produced them"
+        );
+        assert_eq!(recorder.pending_outcome_count(), 0);
+    }
+
+    #[test]
+    fn recorder_does_not_impute_missing_outcomes() {
+        let mut recorder = ShadowRecorder::new(8).expect("recorder");
+        let scored = recorder
+            .record_forecast(at(0), 60, 0.9, 0.1)
+            .expect("forecast");
+        recorder
+            .record_forecast(at(1), 60, 0.2, 0.8)
+            .expect("unscored forecast");
+        recorder
+            .record_outcome(scored, at(30), true, false, "e4-outcome-v1")
+            .expect("outcome");
+
+        assert_eq!(
+            recorder.pairs(ForecastKind::Timeout, "e4-outcome-v1"),
+            vec![(0.9, true)]
+        );
+        assert_eq!(recorder.pending_outcome_count(), 1);
+    }
+
+    #[test]
+    fn recorder_refuses_invalid_input() {
+        assert!(matches!(
+            ShadowRecorder::new(0),
+            Err(ShadowRecordError::ZeroCapacity)
+        ));
+        let mut recorder = ShadowRecorder::new(2).expect("recorder");
+        assert!(matches!(
+            recorder.record_forecast(at(0), 60, 1.5, 0.0),
+            Err(ShadowRecordError::InvalidProbability(_))
+        ));
+        assert!(matches!(
+            recorder.record_forecast(at(0), 60, f64::NAN, 0.0),
+            Err(ShadowRecordError::InvalidProbability(_))
+        ));
+        let id = recorder
+            .record_forecast(at(0), 60, 0.5, 0.5)
+            .expect("forecast");
+        assert!(matches!(
+            recorder.record_outcome(id, at(1), true, false, "  "),
+            Err(ShadowRecordError::BlankDefinition)
+        ));
+        assert!(matches!(
+            recorder.record_outcome(999, at(1), true, false, "e4-outcome-v1"),
+            Err(ShadowRecordError::ForecastNotFound(999))
+        ));
+    }
+
+    #[test]
+    fn recorder_refuses_duplicate_and_out_of_horizon_outcomes() {
+        let mut recorder = ShadowRecorder::new(2).expect("recorder");
+        let id = recorder
+            .record_forecast(at(100), 60, 0.5, 0.5)
+            .expect("forecast");
+        assert!(matches!(
+            recorder.record_outcome(id, at(99), true, false, "e4-outcome-v1"),
+            Err(ShadowRecordError::OutsideHorizon(_))
+        ));
+        assert!(matches!(
+            recorder.record_outcome(id, at(161), true, false, "e4-outcome-v1"),
+            Err(ShadowRecordError::OutsideHorizon(_))
+        ));
+        recorder
+            .record_outcome(id, at(160), true, false, "e4-outcome-v1")
+            .expect("boundary outcome");
+        assert!(matches!(
+            recorder.record_outcome(id, at(120), false, true, "e4-outcome-v1"),
+            Err(ShadowRecordError::DuplicateOutcome(_))
+        ));
+    }
+
+    #[test]
+    fn recorder_evicts_oldest_forecast_and_its_outcome_at_capacity() {
+        let mut recorder = ShadowRecorder::new(2).expect("recorder");
+        let first = recorder
+            .record_forecast(at(0), 60, 0.1, 0.1)
+            .expect("first");
+        recorder
+            .record_outcome(first, at(10), false, false, "e4-outcome-v1")
+            .expect("outcome");
+        recorder
+            .record_forecast(at(1), 60, 0.2, 0.2)
+            .expect("second");
+        recorder
+            .record_forecast(at(2), 60, 0.3, 0.3)
+            .expect("third evicts first");
+
+        assert_eq!(recorder.len(), 2);
+        assert_eq!(recorder.outcome_count(), 0, "evicted outcome is removed");
+        assert!(matches!(
+            recorder.record_outcome(first, at(10), false, false, "e4-outcome-v1"),
+            Err(ShadowRecordError::ForecastNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn recorder_report_uses_the_predeclared_criterion() {
+        let mut recorder = ShadowRecorder::new(8).expect("recorder");
+        for (index, (forecast, outcome)) in [(1.0, true), (0.0, false), (1.0, true), (0.0, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let id = recorder
+                .record_forecast(at(index as i64), 60, forecast, 0.0)
+                .expect("forecast");
+            recorder
+                .record_outcome(id, at(index as i64 + 1), outcome, false, "e4-outcome-v1")
+                .expect("outcome");
+        }
+        let report = recorder.report(ForecastKind::Timeout, "e4-outcome-v1", criterion());
+        assert!(report.meets_criterion);
+        assert_eq!(report.sample_count, 4);
+        assert_eq!(report.brier_score, 0.0);
     }
 }
