@@ -145,7 +145,8 @@ mod constants {
     pub const BASELINE_DIR: &str = "crates/zed/test_fixtures/visual_tests";
 
     /// Embedded test image (Zed app icon) for visual tests.
-    pub const EMBEDDED_TEST_IMAGE: &[u8] = include_bytes!("../resources/app-icon.png");
+    pub const EMBEDDED_TEST_IMAGE: &[u8] =
+        include_bytes!("../../../kask/assets/icons/app-icon.png");
 
     /// Threshold for image comparison (0.0 to 1.0)
     /// Images must match at least this percentage to pass
@@ -2073,6 +2074,8 @@ fn run_agent_thread_view_test(
         path: format!("{}/test-image.png", worktree_name),
         start_line: None,
         end_line: None,
+        start_byte: None,
+        end_byte: None,
     };
     let run_task = cx.update(|cx| {
         tool.clone()
@@ -2751,9 +2754,10 @@ fn run_multi_workspace_sidebar_visual_tests(
                             request_token_usage: Default::default(),
                             model: None,
                             profile: None,
+                            agent_id: agent::ZED_AGENT_ID.clone(),
+                            delegation_authority: None,
                             subagent_context: None,
                             speed: None,
-                            thinking_enabled: false,
                             thinking_effort: None,
                             thread_only: false,
                             profile_downgraded_for_restricted_workspace: false,
@@ -2761,6 +2765,8 @@ fn run_multi_workspace_sidebar_visual_tests(
                             draft_prompt: None,
                             sandboxed_terminal_temp_dir: None,
                             sandbox_grants: Default::default(),
+                            private_inference_marked: false,
+                            request_provenance: Default::default(),
                         },
                         path_list,
                         cx,
