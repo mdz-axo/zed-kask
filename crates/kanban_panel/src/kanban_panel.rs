@@ -2220,6 +2220,19 @@ mod tests {
         }
     }
 
+    /// The compact panel context must not claim the full MCP tool surface
+    /// the compact profile withholds.
+    #[test]
+    fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
+        let compact = steer_compact_prompt(Some("Alpha Board"), Some("board-1"));
+        assert!(compact.contains("compact profile exposes only"));
+        assert!(!compact.contains("full MCP"));
+        assert!(
+            hkask_steer::advertised_tool_names(&compact, &["kanban_"]).is_empty(),
+            "the compact panel context must not advertise kanban tools"
+        );
+    }
+
     /// The Steer overlay must state the current goal custody model — the
     /// frozen specification, worker verdicts and native human closure — not
     /// the retired snapshot-outbox/delivery-acknowledgment model.

@@ -363,6 +363,18 @@ mod tests {
         }
     }
 
+    /// The compact panel context must not claim the full MCP tool surface.
+    #[test]
+    fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
+        let compact = steer_compact_prompt();
+        assert!(compact.contains("compact profile exposes only"));
+        assert!(!compact.contains("full MCP"));
+        assert!(
+            hkask_steer::advertised_tool_names(&compact, TOOL_PREFIXES).is_empty(),
+            "the compact panel context must not advertise Nostr tools"
+        );
+    }
+
     /// The prompt carries the boundaries the operator relies on: the
     /// publish path's approval, third-party text is data, sources are
     /// reported, and no secret key is handled.

@@ -2455,6 +2455,23 @@ mod tests {
         }
     }
 
+    /// The compact panel context must not claim the full MCP tool surface.
+    #[test]
+    fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
+        let compact = steer_compact_prompt(Some("ACME"), Some("Will ACME ship v2?"));
+        assert!(compact.contains("compact profile exposes only"));
+        assert!(compact.contains("ACME"));
+        assert!(!compact.contains("full MCP"));
+        assert!(
+            hkask_steer::advertised_tool_names(
+                &compact,
+                &["scenario_", "forecast_", "market_", "mcda_"],
+            )
+            .is_empty(),
+            "the compact panel context must not advertise scenario tools"
+        );
+    }
+
     /// F012: detail and linked-board responses are applicable only when the
     /// selection generation (and, for linked tasks, the linked board) still
     /// matches the request.

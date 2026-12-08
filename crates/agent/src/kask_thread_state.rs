@@ -1636,6 +1636,36 @@ mod tests {
         ));
     }
 
+    /// S14-5: the child inherits the parent's prompt/display identity and
+    /// typed composition, minus the per-session state snapshot.
+    #[test]
+    fn inherit_from_carries_prompt_surface_without_session_state() {
+        let mut parent = KaskThreadState::new();
+        let contract = crate::AgentContract::curator().with_panel_extra("PANEL EXTRA".into());
+        parent.set_agent_id(crate::CURATOR_AGENT_ID.clone());
+        parent.set_agent_identity(contract.identity.clone());
+        parent.set_prompt_composition(
+            contract
+                .prompt
+                .clone()
+                .with_state_block("STATE SNAPSHOT".into()),
+        );
+
+        let child = KaskThreadState::inherit_from(&parent);
+
+        let identity = child.agent_identity().expect("child inherits identity");
+        assert_eq!(identity.id, contract.identity.id);
+        assert_eq!(identity.opening_line, contract.identity.opening_line);
+
+        let rendered = child
+            .prompt_composition()
+            .expect("child inherits prompt composition")
+            .render();
+        assert!(rendered.contains("## Curator Role"));
+        assert!(rendered.contains("PANEL EXTRA"));
+        assert!(!rendered.contains("STATE SNAPSHOT"));
+    }
+
     /// zed-kask: D100 (Seam A) — the privacy mark: threads start unmarked
     /// (the honest pre-D100 history), and subagents inherit the mark —
     /// a private thread's subagent content is private-thread content, so

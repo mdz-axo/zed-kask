@@ -322,6 +322,36 @@ mod tests {
         }
     }
 
+    /// The compact panel context must not claim the full MCP tool surface.
+    #[test]
+    fn steer_compact_prompt_omits_the_full_tool_surface_claim() {
+        let compact = steer_compact_prompt();
+        assert!(compact.contains("compact profile exposes only"));
+        assert!(!compact.contains("full MCP"));
+        assert!(
+            hkask_steer::advertised_tool_names(
+                &compact,
+                &[
+                    "gallery_",
+                    "image_",
+                    "media_fetch",
+                    "video_",
+                    "audio_",
+                    "face_",
+                    "transcribe",
+                    "record_",
+                    "educt_",
+                    "model_",
+                    "job_",
+                    "describe_",
+                    "voice_",
+                ],
+            )
+            .is_empty(),
+            "the compact panel context must not advertise media tools"
+        );
+    }
+
     /// expect: [P7] The approved research surface excludes creative operations
     /// while retaining source processing, annotations, retrieval, and history.
     #[test]

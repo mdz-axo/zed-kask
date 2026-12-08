@@ -118,7 +118,7 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 `BUILT_IN_MCP_SERVERS` contains 11 descriptors
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). IDs and descriptions
 are derived from that registry
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:450@builtin_mcp_server_ids,497@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:451@builtin_mcp_server_ids,498@builtin_mcp_server_pairs`).
 
 ```mermaid
 classDiagram
@@ -238,7 +238,7 @@ Add one `BuiltinMcpServer` value to `BUILT_IN_MCP_SERVERS`. Supply a unique
 registry order is stable and used by the panel
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). The ID and description
 views derive from the registry, so no companion list is maintained
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:450@builtin_mcp_server_ids,497@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:451@builtin_mcp_server_ids,498@builtin_mcp_server_pairs`).
 
 #### 2. Declare the credential boundary
 

@@ -18633,9 +18633,19 @@ mod tests {
         let (parent, _event_stream, _fake) = setup_thread_for_test(cx).await;
 
         let curator_id = crate::CURATOR_AGENT_ID.clone();
+        let contract = crate::AgentContract::curator()
+            .with_interaction_mode(settings::CuratorInteractionMode::LearningCollaboration);
         cx.update(|cx| {
             parent.update(cx, |thread, cx| {
                 thread.set_agent_id(curator_id.clone(), cx);
+                thread.set_agent_identity(contract.identity.clone(), cx);
+                thread.set_prompt_composition(
+                    contract
+                        .prompt
+                        .clone()
+                        .with_state_block("STATE SNAPSHOT".into()),
+                    cx,
+                );
             });
         });
 
@@ -18654,6 +18664,27 @@ mod tests {
             subagent_id, curator_id,
             "subagent must inherit parent's agent_id so curator-spawned subagents route turns to the curator's sovereign DB"
         );
+
+        let (static_context, opening) = cx.update(|cx| {
+            let static_context = subagent.read(cx).agent_static_context().cloned();
+            let opening = subagent
+                .update(cx, |thread, cx| {
+                    thread.render_system_prompt(Vec::new(), cx).to_string()
+                })
+                .lines()
+                .next()
+                .expect("opening line")
+                .to_string();
+            (static_context, opening)
+        });
+        assert!(
+            opening.starts_with("You are the Curator"),
+            "the subagent must inherit the parent's mode-aware opening"
+        );
+        assert!(opening.contains("Level 3 — learning collaboration"));
+        let static_context = static_context.expect("subagent inherits prompt composition");
+        assert!(static_context.contains("## Curator Role"));
+        assert!(!static_context.contains("STATE SNAPSHOT"));
     }
 
     #[gpui::test]
@@ -19714,5 +19745,88 @@ mod tests {
         assert!(learning_opening.starts_with("You are the Curator"));
         assert!(learning_opening.contains("Level 3 — learning collaboration"));
         assert!(!learning_prompt.starts_with("You are the Z-K agent"));
+    }
+
+    /// S14-5: a Curator subagent renders the Curator opening and overlay,
+    /// not the Z-K base identity, on the full profile.
+    #[gpui::test]
+    async fn test_curator_subagent_full_prompt_inherits_curator_surface(cx: &mut TestAppContext) {
+        let (parent, _event_stream, _fake) = setup_thread_for_test(cx).await;
+        let contract = crate::AgentContract::curator()
+            .with_interaction_mode(settings::CuratorInteractionMode::LearningCollaboration);
+        cx.update(|cx| {
+            parent.update(cx, |thread, cx| {
+                thread.set_agent_id(crate::CURATOR_AGENT_ID.clone(), cx);
+                thread.set_agent_identity(contract.identity.clone(), cx);
+                thread.set_prompt_composition(contract.prompt.clone(), cx);
+            });
+        });
+        let child = cx.new(|cx| {
+            Thread::new_subagent(
+                &parent,
+                None,
+                crate::harness_profile::PromptVariant::Full,
+                false,
+                cx,
+            )
+        });
+        let model = full_profile_production_model();
+        let prompt = cx.update(|cx| {
+            child.update(cx, |thread, cx| {
+                thread.set_model(model, cx);
+                thread.render_system_prompt(Vec::new(), cx).to_string()
+            })
+        });
+        let opening = prompt.lines().next().expect("opening line");
+        assert!(opening.starts_with("You are the Curator"));
+        assert!(opening.contains("Level 3 — learning collaboration"));
+        assert!(prompt.contains("## Curator Role"));
+        assert!(!prompt.starts_with("You are the Z-K agent"));
+    }
+
+    /// S14-5: a Curator subagent on the compact profile renders the honest
+    /// compact Curator context, not a bare Curator opening.
+    #[gpui::test]
+    async fn test_curator_subagent_compact_prompt_inherits_compact_context(
+        cx: &mut TestAppContext,
+    ) {
+        let (parent, _event_stream, _fake) = setup_thread_for_test(cx).await;
+        let contract = crate::AgentContract::curator()
+            .with_interaction_mode(settings::CuratorInteractionMode::Control);
+        cx.update(|cx| {
+            parent.update(cx, |thread, cx| {
+                thread.set_agent_id(crate::CURATOR_AGENT_ID.clone(), cx);
+                thread.set_agent_identity(contract.identity.clone(), cx);
+                thread.set_prompt_composition(contract.prompt.clone(), cx);
+            });
+        });
+        let child = cx.new(|cx| {
+            Thread::new_subagent(
+                &parent,
+                None,
+                crate::harness_profile::PromptVariant::Full,
+                false,
+                cx,
+            )
+        });
+        let provider = FakeLanguageModelProvider::new(
+            LanguageModelProviderId::from("ollama".to_string()),
+            LanguageModelProviderName::from("Ollama".to_string()),
+        );
+        let model = provider.update_model("llama3:8b", |model| {
+            model.max_token_count = 8_192;
+        });
+        let prompt = cx.update(|cx| {
+            child.update(cx, |thread, cx| {
+                thread.set_model(model, cx);
+                thread.render_system_prompt(Vec::new(), cx).to_string()
+            })
+        });
+        assert!(prompt.starts_with("You are the Curator in the Zed-Kask editor"));
+        assert!(prompt.contains("## Session Context"));
+        assert!(prompt.contains("## Curator Role"));
+        assert!(prompt.contains("Curator action tools and MCP tools are unavailable"));
+        assert!(prompt.contains("### Interaction mode: Level 1 — control"));
+        assert!(!prompt.contains("curator_directive"));
     }
 }

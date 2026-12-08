@@ -5955,6 +5955,74 @@ mod internal_tests {
         assert_eq!(curator.telemetry_id().as_ref(), "curator");
     }
 
+    /// S14-5: subagents inherit the Curator identity/prompt surface, not
+    /// the Curator action tools. Tool registration stays with
+    /// `register_session` plus the child's delegation ceiling.
+    #[gpui::test]
+    async fn test_curator_subagent_does_not_register_curator_action_tools(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/test"), json!({})).await;
+        let project = Project::test(fs.clone(), [path!("/test").as_ref()], cx).await;
+        let thread_store = cx.new(|cx| ThreadStore::new(cx));
+        let agent = cx.update(|cx| NativeAgent::new(thread_store, Templates::new(), fs, cx));
+        let connection = Rc::new(NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone()));
+        let acp_thread = cx
+            .update(|cx| connection.new_session(project, PathList::new(&[Path::new("/test")]), cx))
+            .await
+            .unwrap();
+        let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+        let parent_thread = agent.read_with(cx, |agent, _| {
+            agent.sessions.get(&session_id).unwrap().thread.clone()
+        });
+        let contract = crate::AgentContract::curator();
+        parent_thread.update(cx, |thread, cx| {
+            thread.set_agent_id(crate::CURATOR_AGENT_ID.clone(), cx);
+            thread.set_agent_identity(contract.identity.clone(), cx);
+            thread.set_prompt_composition(contract.prompt.clone(), cx);
+            thread.add_tool(CuratorDirectiveTool);
+            thread.add_tool(CuratorClearAlgedonicLogTool);
+            thread.add_tool(RecordSkillFeedbackTool::new());
+        });
+        let environment = NativeThreadEnvironment {
+            agent: agent.downgrade(),
+            thread: parent_thread.downgrade(),
+            acp_thread: acp_thread.downgrade(),
+        };
+        let child = cx
+            .update(|cx| {
+                environment.create_subagent_thread(
+                    "child".into(),
+                    None,
+                    crate::harness_profile::PromptVariant::Full,
+                    false,
+                    cx,
+                )
+            })
+            .unwrap();
+        let child_thread = agent.read_with(cx, |agent, _| {
+            agent.sessions.get(&child.id()).unwrap().thread.clone()
+        });
+        let (agent_id, has_action_tools) = cx.update(|cx| {
+            let thread = child_thread.read(cx);
+            (
+                thread.agent_id().clone(),
+                [
+                    "curator_status",
+                    "curator_directive",
+                    "curator_clear_algedonic_log",
+                    "record_skill_feedback",
+                ]
+                .map(|name| thread.has_registered_tool(name)),
+            )
+        });
+        assert_eq!(agent_id, crate::CURATOR_AGENT_ID.clone());
+        assert!(
+            has_action_tools.iter().all(|present| !present),
+            "subagent must inherit identity, not the Curator action tools"
+        );
+    }
+
     #[gpui::test]
     async fn test_explicit_subagent_model_preserves_configured_settings(cx: &mut TestAppContext) {
         init_test(cx);
