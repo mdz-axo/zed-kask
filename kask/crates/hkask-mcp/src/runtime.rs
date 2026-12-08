@@ -1881,6 +1881,10 @@ impl McpRuntime {
     /// `call_admits` filters admit the caller's own private rows — and
     /// only those. A stamp is a recall-routing signal, never a capability:
     /// it never widens what the call may do.
+    ///
+    /// `agent_id` (S10) is the calling thread's canonical agent identity
+    /// (`Zed Agent` / `Curator`), recorded in the `reg.mcp` call-settled
+    /// observation; `None` for non-thread-routed callers, which omit it.
     pub async fn invoke_with_call_provenance(
         &self,
         server: &str,
@@ -1895,9 +1899,11 @@ impl McpRuntime {
     }
 
     /// The governed dispatch body both entries share: metering, span emit,
-    /// the call, and the ledger's outcome/variety feeds. `call_provenance`
-    /// rides the request envelope's `_meta` only when the caller carried
-    /// one — `None` is the un-provenanced pre-M5 wire form.
+    /// the call, and the ledger's outcome/variety feeds. `agent_id` is the
+    /// S10 attribution dimension recorded in the call-settled observation
+    /// (`None` omits it). `call_provenance` rides the request envelope's
+    /// `_meta` only when the caller carried one — `None` is the
+    /// un-provenanced pre-M5 wire form.
     async fn invoke_governed(
         &self,
         server: &str,
