@@ -15,6 +15,12 @@ use serde_json::{Value, json};
 const CONDITION_MARKER: &str = "algedonic-condition: ";
 const CONTEXT_MARKER: &str = "algedonic-context: ";
 
+/// Board recovery reconciliation cadence. The cybernetics tick calls
+/// `reconcile_conditions` every 10s, but board cards change on human/review
+/// cadence; a full board read is only useful once a minute. New alerts and
+/// re-degradation bypass this throttle (see `force_reconcile`).
+const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct OpenCard {
     task_id: String,
     status: TaskStatus,
@@ -33,6 +39,9 @@ pub struct BoardAlertEscalationSink {
     /// `list_board_tasks` when a fetch fails, so a deleted board re-resolves
     /// (and re-creates) on the next call instead of erroring until restart.
     board_id: tokio::sync::Mutex<Option<String>>,
+    /// Last successful recovery reconciliation. `None` forces the next
+    /// call to run: startup, a failed read, a new alert, or re-degradation.
+    last_reconcile_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl BoardAlertEscalationSink {
@@ -40,7 +49,13 @@ impl BoardAlertEscalationSink {
         Self {
             invoker,
             board_id: tokio::sync::Mutex::new(None),
+            last_reconcile_at: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Force the next `reconcile_conditions` call to read the board.
+    async fn force_reconcile(&self) {
+        *self.last_reconcile_at.lock().await = None;
     }
 
     async fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
@@ -259,7 +274,20 @@ fn marker_value<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
 #[async_trait::async_trait]
 impl AlertEscalationSink for BoardAlertEscalationSink {
     async fn reconcile_conditions(&self, observations: &[Signal]) -> Result<(), AlertPersistError> {
-        self.reconcile_at(observations, chrono::Utc::now()).await
+        let now = tokio::time::Instant::now();
+        {
+            let last = self.last_reconcile_at.lock().await;
+            if let Some(last_at) = *last
+                && now.duration_since(last_at) < RECONCILE_INTERVAL
+            {
+                return Ok(());
+            }
+        }
+        // Record success only: a failed read must retry on the next tick
+        // rather than wait out the interval.
+        self.reconcile_at(observations, chrono::Utc::now()).await?;
+        *self.last_reconcile_at.lock().await = Some(now);
+        Ok(())
     }
 
     async fn try_persist_alert(
@@ -305,6 +333,9 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
                 )
                 .await
                 .map_err(AlertPersistError::BoardWrite)?;
+                // Re-degradation is an immediate transition; the next
+                // recovery reconciliation must observe it promptly.
+                self.force_reconcile().await;
             }
             return Ok(AlertDeliveryOutcome::Confirmed(None));
         }
@@ -325,6 +356,9 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
         let task_id = created["task_id"].as_str().ok_or_else(|| {
             AlertPersistError::BoardWrite("kanban_task_create: missing task_id".into())
         })?;
+        // A new condition is new information; do not make its first
+        // recovery check wait out the reconciliation interval.
+        self.force_reconcile().await;
         Ok(AlertDeliveryOutcome::Confirmed(Some(task_id.to_string())))
     }
 }
@@ -641,6 +675,64 @@ mod tests {
         assert_eq!(
             calls.last().expect("move").1["target_status"],
             json!("in_progress")
+        );
+    }
+
+    /// expect: "An idle hour of 10-second ticks performs 60 recovery reads, not 360"
+    #[tokio::test(start_paused = true)]
+    async fn recovery_reconciliation_is_throttled_to_one_board_read_per_minute() {
+        let mut replies = vec![board(), json!({ "tasks": [] })];
+        replies.extend(std::iter::repeat_with(|| json!({ "tasks": [] })).take(59));
+        let recorder = Recorder::with_replies(replies);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        for _ in 0..360 {
+            tokio::time::advance(std::time::Duration::from_secs(10)).await;
+            sink.reconcile_conditions(&[]).await.expect("reconcile");
+        }
+
+        let task_lists = recorder
+            .names()
+            .iter()
+            .filter(|name| *name == "kanban_task_list")
+            .count();
+        assert_eq!(task_lists, 60, "one board read per minute, not per tick");
+    }
+
+    /// expect: "A new alert forces reconciliation on the next tick"
+    #[tokio::test(start_paused = true)]
+    async fn new_alert_forces_next_tick_reconciliation() {
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+        let context = json!({ "kind": "skill_feedback_drift" });
+
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.reconcile_conditions(&[]).await.expect("first read");
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.try_persist_alert(
+            "skill_feedback_drift:demo-skill — new condition",
+            0.5,
+            &context.to_string(),
+        )
+        .await
+        .expect("new alert");
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.reconcile_conditions(&[]).await.expect("forced read");
+
+        let task_lists = recorder
+            .names()
+            .iter()
+            .filter(|name| *name == "kanban_task_list")
+            .count();
+        assert_eq!(
+            task_lists, 3,
+            "the new alert's own read plus the forced next-tick read"
         );
     }
 }
