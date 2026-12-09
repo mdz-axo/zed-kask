@@ -62,6 +62,79 @@ async fn forecast_sensor_registers_only_when_enabled() {
     assert!(enabled.inference_forecast_latest().is_some());
 }
 
+#[derive(Default)]
+struct CapturingBaselineSink {
+    snapshots: Mutex<Vec<crate::InferenceSnapshot>>,
+    fail: bool,
+}
+
+impl crate::BaselineSnapshotSink for CapturingBaselineSink {
+    fn append(
+        &self,
+        snapshot: &crate::InferenceSnapshot,
+    ) -> Result<(), crate::BaselineSnapshotError> {
+        if self.fail {
+            return Err(crate::BaselineSnapshotError("injected".to_string()));
+        }
+        self.snapshots.lock().unwrap().push(snapshot.clone());
+        Ok(())
+    }
+
+    fn summary(&self) -> Result<crate::BaselineWindowSummary, crate::BaselineSnapshotError> {
+        let snapshots = self.snapshots.lock().unwrap();
+        Ok(crate::BaselineWindowSummary {
+            snapshot_count: snapshots.len() as u64,
+            first_observed_at: snapshots.first().map(|snapshot| snapshot.observed_at),
+            last_observed_at: snapshots.last().map(|snapshot| snapshot.observed_at),
+        })
+    }
+
+    fn snapshots(&self) -> Result<Vec<crate::InferenceSnapshot>, crate::BaselineSnapshotError> {
+        Ok(self.snapshots.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn baseline_snapshots_accrue_while_the_forecast_sensor_stays_off() {
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let mut regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger));
+    regulation_loop.set_inference_snapshot_source(Arc::new(FakeForecastSnapshotSource));
+    let sink = Arc::new(CapturingBaselineSink::default());
+    regulation_loop.set_baseline_snapshot_sink(sink.clone());
+
+    regulation_loop.sense().await;
+    regulation_loop.sense().await;
+
+    assert_eq!(
+        sink.snapshots.lock().unwrap().len(),
+        2,
+        "one snapshot per sense cycle"
+    );
+    assert!(
+        regulation_loop.inference_forecast_latest().is_none(),
+        "the Notify sensor remains unregistered"
+    );
+}
+
+#[tokio::test]
+async fn baseline_sink_failure_does_not_break_sensing() {
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let mut regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger));
+    regulation_loop.set_inference_snapshot_source(Arc::new(FakeForecastSnapshotSource));
+    regulation_loop.set_baseline_snapshot_sink(Arc::new(CapturingBaselineSink {
+        snapshots: Mutex::new(Vec::new()),
+        fail: true,
+    }));
+
+    let signals = regulation_loop.sense().await;
+    assert!(
+        signals
+            .iter()
+            .any(|signal| signal.metric == SignalMetric::AlgedonicEvents),
+        "sensing continues after a baseline sink failure"
+    );
+}
+
 /// expect: "Unbound files cannot claim my code is healthy; real tool outcomes still inform regulation." [P1]
 #[test]
 fn unbound_metrics_cannot_become_quality_observations() {

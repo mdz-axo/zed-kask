@@ -777,10 +777,19 @@ The remaining sequence is: (1) **landed 2026-12-08** — a bounded,
 definition-scoped `ShadowRecorder` in `calibration.rs` (capacity-bounded,
 one caller-asserted outcome per forecast, missing outcomes never imputed,
 reports scoped to a named outcome definition; exported from
-`hkask-regulation`, not wired to the sensor); (2) seal the outcome
-definitions (what counts as a timeout or saturation event within
-`horizon_secs`) and the calibration criterion before scoring — a draft
-packet for that gate is at
+`hkask-regulation`, not wired to the sensor); (1b) **landed 2026-12-08** —
+the baseline observation-window recorder: a `BaselineSnapshotSink` port in
+`hkask-regulation`, a SQLCipher `BaselineSnapshotStore` in `kask_bridge`
+(`agents/curator/baseline-snapshots.db`, `HKASK_BASELINE_SNAPSHOT_DB`
+override, the shared `HKASK_DB_PASSPHRASE`, and a `managed_database_layout`
+entry so inventory and passphrase rotation cover it), and a passive
+per-sense-cycle tap in `CyberneticsLoop` wired at boot. It records
+snapshots only: the forecast sensor stays default-off, `calibrated` stays
+false, and no forecast is scored. The store's summary (count and
+first/last `observed_at`) is the seal packet's explicit baseline-window
+evidence. (2) seal the outcome definitions (what counts as a timeout or
+saturation event within `horizon_secs`) and the calibration criterion
+before scoring — a draft packet for that gate is at
 `~/Documents/zk-data/e4-shadow-calibration-design-2026-12-08.md`; (3) run
 the sensor Notify-only in shadow mode under operator approval; (4) compute
 the report. No failed-call-cost, false-open, or

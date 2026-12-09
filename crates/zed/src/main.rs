@@ -1556,6 +1556,49 @@ fn main() {
                             upgrade_regulation_archive(cx, &archive_wiring, passphrase.clone())
                                 .await;
 
+                        // E4 baseline observation window (snapshots only).
+                        // The forecast sensor stays default-off; this passive
+                        // tap records the disjoint pre-shadow history the
+                        // shadow-calibration seal packet's climatology Brier
+                        // reference is computed from. A failed open is logged
+                        // and leaves the loop running without a baseline sink.
+                        {
+                            let baseline_registry = database_registry.clone();
+                            let baseline_passphrase = passphrase.clone();
+                            let loop_for_baseline =
+                                cybernetics_loop_for_panel_deferred.clone();
+                            cx.spawn(async move |cx|
+                                {
+                                    let opened = cx
+                                        .background_spawn(async move {
+                                            kask_bridge::BaselineSnapshotStore::open(
+                                                &baseline_registry,
+                                                &baseline_passphrase,
+                                            )
+                                        })
+                                        .await;
+                                    match opened {
+                                        Ok(store) => {
+                                            let mut loop_guard =
+                                                loop_for_baseline.write().await;
+                                            loop_guard.set_baseline_snapshot_sink(
+                                                std::sync::Arc::new(store),
+                                            );
+                                            log::info!(
+                                                "E4 baseline snapshot recorder wired"
+                                            );
+                                        }
+                                        Err(error) => {
+                                            log::error!(
+                                                "E4 baseline snapshot recorder unavailable: \
+                                                 {error}"
+                                            );
+                                        }
+                                    }
+                                })
+                                .detach();
+                        }
+
 
                         // zed-kask: D8 — F14: embedding credentials (deferred task).
                         // Resolve embedding credentials by reading the API key

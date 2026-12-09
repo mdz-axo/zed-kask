@@ -133,6 +133,11 @@ pub struct CyberneticsLoop {
     inference_resilience_source: Option<Arc<dyn crate::InferenceResilienceSource>>,
     /// Cursor-isolated snapshot source for the advisory forecast sensor.
     inference_snapshot_source: Option<Arc<dyn crate::InferenceSnapshotSource>>,
+    /// Passive E4 baseline observation-window sink. Independent of the
+    /// forecast sensor's enablement: snapshots accrue whenever a source and
+    /// sink are both wired, so the shadow-calibration baseline can be
+    /// collected while the Notify sensor stays off.
+    baseline_snapshot_sink: Option<Arc<dyn crate::BaselineSnapshotSink>>,
     /// Latest advisory forecast, shared with the metacognition readback.
     inference_forecast_latest: Arc<parking_lot::RwLock<Option<crate::InferenceHealthForecast>>>,
     /// Last intervention receipt consumed from the resilience source.
@@ -240,6 +245,7 @@ impl CyberneticsLoop {
             inference_health_wired: false,
             inference_resilience_source: None,
             inference_snapshot_source: None,
+            baseline_snapshot_sink: None,
             inference_forecast_latest: Arc::new(parking_lot::RwLock::new(None)),
             experimentation_health_source: None,
             inference_intervention_cursor: std::sync::atomic::AtomicU64::new(0),
@@ -339,6 +345,13 @@ impl CyberneticsLoop {
     ) {
         self.inference_snapshot_source = Some(source);
         self.register_inference_forecast_sensor();
+    }
+
+    /// Wire the passive E4 baseline observation-window sink. Recording is
+    /// independent of `inference_forecast_enabled`: the baseline accrues
+    /// while the Notify sensor remains unregistered.
+    pub fn set_baseline_snapshot_sink(&mut self, sink: Arc<dyn crate::BaselineSnapshotSink>) {
+        self.baseline_snapshot_sink = Some(sink);
     }
 
     fn register_inference_forecast_sensor(&mut self) {

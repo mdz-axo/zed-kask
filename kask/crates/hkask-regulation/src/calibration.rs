@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::inference_resilience::InferenceSnapshot;
+
 /// Which forecast/outcome pair a calibration report scores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -347,6 +349,35 @@ pub fn calibration_report(
         meets_criterion,
     }
 }
+
+/// The E4 baseline observation window's durable sink. Snapshots only: the
+/// recorder does not enable the forecast sensor, score forecasts, or set
+/// `ForecastBasis::calibrated`. The window is the disjoint pre-shadow history
+/// the seal packet's climatology Brier reference is computed from.
+pub trait BaselineSnapshotSink: Send + Sync {
+    /// Append one snapshot. Implementations bound their own retention and
+    /// surface failure; the caller (the cybernetics loop) logs and continues.
+    fn append(&self, snapshot: &InferenceSnapshot) -> Result<(), BaselineSnapshotError>;
+
+    /// Count and observed-time bounds of the stored window. The seal packet
+    /// records these so the baseline window is explicit, never implied.
+    fn summary(&self) -> Result<BaselineWindowSummary, BaselineSnapshotError>;
+
+    /// Every stored snapshot in observed-time order.
+    fn snapshots(&self) -> Result<Vec<InferenceSnapshot>, BaselineSnapshotError>;
+}
+
+/// Count and observed-time bounds of a baseline observation window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaselineWindowSummary {
+    pub snapshot_count: u64,
+    pub first_observed_at: Option<DateTime<Utc>>,
+    pub last_observed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("baseline snapshot store: {0}")]
+pub struct BaselineSnapshotError(pub String);
 
 #[cfg(test)]
 mod tests {

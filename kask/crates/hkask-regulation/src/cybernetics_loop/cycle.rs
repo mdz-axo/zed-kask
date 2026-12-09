@@ -446,7 +446,32 @@ impl super::CyberneticsLoop {
             ));
         }
 
+        // Passive E4 baseline observation window. Independent of the forecast
+        // sensor's enablement: when a snapshot source and a baseline sink are
+        // both wired, one snapshot is recorded per sense cycle. Failures are
+        // logged and never break the loop.
+        self.record_baseline_snapshot().await;
+
         signals
+    }
+
+    async fn record_baseline_snapshot(&self) {
+        let (Some(source), Some(sink)) = (
+            self.inference_snapshot_source.as_ref(),
+            self.baseline_snapshot_sink.as_ref(),
+        ) else {
+            return;
+        };
+        match source.snapshot().await {
+            Ok(snapshot) => {
+                if let Err(error) = sink.append(&snapshot) {
+                    tracing::warn!("baseline snapshot append failed: {error}");
+                }
+            }
+            Err(error) => {
+                tracing::warn!("baseline snapshot read failed: {error}");
+            }
+        }
     }
 
     pub(super) async fn compute(&self, deviations: &[Deviation]) -> Vec<RegulatoryAction> {

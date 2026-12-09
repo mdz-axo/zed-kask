@@ -27,9 +27,9 @@ pub(crate) mod sensor_provider;
 pub(crate) mod runtime;
 pub use algedonic::{AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, RuntimeAlert};
 pub use calibration::{
-    CalibrationCriterion, CalibrationReport, ForecastKind, ReliabilityBin, ShadowForecast,
-    ShadowOutcome, ShadowRecordError, ShadowRecorder, brier_score, calibration_report,
-    reliability_bins,
+    BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary, CalibrationCriterion,
+    CalibrationReport, ForecastKind, ReliabilityBin, ShadowForecast, ShadowOutcome,
+    ShadowRecordError, ShadowRecorder, brier_score, calibration_report, reliability_bins,
 };
 pub use cybernetics_loop::CyberneticsLoop;
 pub use energy::{CallMeterOutcome, DEFAULT_RUNAWAY_CALL_CEILING};

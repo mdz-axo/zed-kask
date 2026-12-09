@@ -138,7 +138,7 @@ pub(crate) fn provision_db_passphrase() -> Result<String, ProvisionError> {
 
 // There is ONE DB passphrase (provisioned by
 // `hkask_keystore::provision_db_passphrase_string`) for every SQLCipher
-// database (curator, corpus, kanban, research).
+// database (curator, corpus, kanban, research, baseline snapshots).
 
 use hkask_memory::resolve_curator_db_path;
 
@@ -177,8 +177,8 @@ pub(crate) fn kask_db_paths() -> Vec<(&'static str, String)> {
         .collect()
 }
 
-pub(crate) fn managed_database_layout() -> [(&'static str, &'static str, std::path::PathBuf); 3] {
-    use hkask_types::agent_paths::{agent_db, mcp_server_db};
+pub(crate) fn managed_database_layout() -> [(&'static str, &'static str, std::path::PathBuf); 4] {
+    use hkask_types::agent_paths::{agent_db, agent_dir, mcp_server_db};
     [
         ("curator", "HKASK_CURATOR_DB", agent_db("curator")),
         (
@@ -191,6 +191,11 @@ pub(crate) fn managed_database_layout() -> [(&'static str, &'static str, std::pa
             "HKASK_RESEARCH_DB",
             mcp_server_db("research", "research"),
         ),
+        (
+            "baseline_snapshots",
+            "HKASK_BASELINE_SNAPSHOT_DB",
+            agent_dir("curator").join("baseline-snapshots.db"),
+        ),
     ]
 }
 
@@ -201,7 +206,8 @@ mod tests {
     // The requirement that drives this module:
     //
     // 1. **First run** — every SQLCipher DB (curator, corpus, RSS,
-    //    kata-kanan) opens with a randomly generated per-install passphrase
+    //    kata-kanban, baseline snapshots) opens with a randomly generated
+    //    per-install passphrase
     //    on first run. The generator and the whole provisioning chain
     //    (env → keychain → first-run generation, empty env treated as unset)
     //    live in `hkask-keystore` (`provision_db_passphrase_string`);

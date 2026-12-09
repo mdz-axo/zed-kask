@@ -24,9 +24,13 @@
 //! OS reaps on reboot or tmpdir cleanup.
 
 pub mod affordance;
+mod baseline_snapshot;
 mod condenser_bridge;
 mod context_injector;
 pub use affordance::{AffordanceInjector, PortAffordanceEmbedding};
+pub use baseline_snapshot::{
+    BASELINE_SNAPSHOT_DB_ENV, BaselineSnapshotStore, baseline_snapshot_db_path,
+};
 pub mod credential_recovery;
 mod credentials;
 pub mod regulation_archive_recovery;
