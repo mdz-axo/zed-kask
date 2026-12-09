@@ -11,9 +11,7 @@ use action_log::{ActionLog, ActionLogTelemetry, DiffStats};
 use agent::NativeAgentServer;
 use agent::{NoModelConfiguredError, ThreadStore};
 use agent_client_protocol::{schema::ProtocolVersion, v2::schema as acp_v2};
-#[cfg(test)]
-use agent_servers::AgentServerDelegate;
-use agent_servers::{AgentServer, GEMINI_TERMINAL_AUTH_METHOD_ID};
+use agent_servers::AgentServer;
 use agent_settings::{AgentProfileId, AgentSettings};
 use anyhow::{Context as _, Result, anyhow};
 #[cfg(feature = "audio")]
@@ -39,7 +37,7 @@ use markdown::{
     CodeBlockRenderer, CopyButtonVisibility, Markdown, MarkdownElement, MarkdownFont, MarkdownStyle,
 };
 use parking_lot::{Mutex, RwLock};
-use project::{AgentId, AgentServerStore, Project, ProjectEntryId, ProjectPath};
+use project::{AgentId, Project, ProjectEntryId, ProjectPath};
 
 use crate::conversation_view::elicitation::{
     ElicitationCard, ElicitationCardHandlers, ElicitationFormState, should_render_elicitation,
@@ -55,7 +53,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use std::{rc::Rc, time::Duration};
-use terminal_view::terminal_panel::TerminalPanel;
 use text::Anchor;
 use theme_settings::{AgentBufferFontSize, AgentUiFontSize};
 use ui::{
@@ -80,9 +77,7 @@ use super::config_options::ConfigOptionsView;
 use super::entry_view_state::EntryViewState;
 use crate::ModeSelector;
 use crate::ModelSelectorPopover;
-use crate::agent_connection_store::{
-    AgentConnectedState, AgentConnectionEntryEvent, AgentConnectionStore,
-};
+use crate::agent_connection_store::{AgentConnectedState, AgentConnectionStore};
 use crate::agent_diff::AgentDiff;
 use crate::completion_provider::{AgentContextSelection, AvailableSkill};
 use crate::entry_view_state::{EntryViewEvent, ViewEvent};
@@ -832,7 +827,6 @@ pub struct ConversationView {
     agent: Rc<dyn AgentServer>,
     connection_store: Entity<AgentConnectionStore>,
     connection_key: Agent,
-    agent_server_store: Entity<AgentServerStore>,
     workspace: WeakEntity<Workspace>,
     project: Entity<Project>,
     thread_store: Option<Entity<ThreadStore>>,
@@ -850,7 +844,6 @@ pub struct ConversationView {
     notification_for_action: bool,
     notification_subscriptions: Vec<Subscription>,
     auth_task: Option<Task<()>>,
-    loading_status: Option<SharedString>,
     /// When settings change, use this to see if the theme has changed (which
     /// causes mermaid diagrams to re-render).
     last_theme_id: Option<String>,
@@ -868,13 +861,11 @@ impl ConversationView {
         self.thread_store.clone()
     }
 
-    fn agent_display_name(&self, connection: &dyn AgentConnection, cx: &App) -> SharedString {
-        let id = self.agent.agent_id();
-        self.agent_server_store
-            .read(cx)
-            .agent_display_name(&id)
-            .or_else(|| connection.agent_display_name().map(SharedString::from))
-            .unwrap_or(id.0)
+    fn agent_display_name(&self, connection: &dyn AgentConnection) -> SharedString {
+        connection
+            .agent_display_name()
+            .map(SharedString::from)
+            .unwrap_or_else(|| self.agent.agent_id().0)
     }
 
     pub fn has_auth_methods(&self) -> bool {
@@ -1018,7 +1009,6 @@ pub struct ConnectedServerState {
     pub(crate) threads: HashMap<acp_v2::SessionId, Entity<ThreadView>>,
     connection: Rc<dyn AgentConnection>,
     conversation: Entity<Conversation>,
-    _connection_entry_subscription: Subscription,
     _request_elicitation_subscription: Option<Subscription>,
 }
 
@@ -1117,9 +1107,9 @@ impl ConnectedServerState {
     }
 }
 
-/// Whether `agent` may run in `project` (S6). Shared projects reject
-/// external/custom harnesses; the Z-K agent and Curator are both native
-/// agents on the shared engine and remain supported.
+/// Whether `agent` may run in `project` (S6). Shared projects accept the two
+/// native agents on the shared engine; the non-native test-only Stub is
+/// rejected.
 fn is_agent_supported_in_project(agent: &dyn AgentServer, project: &Project) -> bool {
     !project.is_via_collab() || agent.is_native()
 }
@@ -1141,18 +1131,12 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let agent_server_store = project.read(cx).agent_server_store().clone();
         let code_span_resolver = AgentCodeSpanResolver::new(&project.downgrade(), cx);
         let mut subscriptions = vec![
             cx.observe_global_in::<SettingsStore>(window, Self::agent_ui_font_size_changed),
             cx.observe_global_in::<SettingsStore>(window, Self::invalidate_mermaid_caches),
             cx.observe_global_in::<AgentUiFontSize>(window, Self::agent_ui_font_size_changed),
             cx.observe_global_in::<AgentBufferFontSize>(window, Self::agent_ui_font_size_changed),
-            cx.subscribe_in(
-                &agent_server_store,
-                window,
-                Self::handle_agent_servers_updated,
-            ),
         ];
         subscriptions.push(cx.subscribe(&project, {
             let resolver = code_span_resolver.clone();
@@ -1186,7 +1170,6 @@ impl ConversationView {
             agent: agent.clone(),
             connection_store: connection_store.clone(),
             connection_key: connection_key.clone(),
-            agent_server_store,
             workspace,
             project: project.clone(),
             thread_store,
@@ -1219,7 +1202,6 @@ impl ConversationView {
             notification_for_action: false,
             notification_subscriptions: Vec::new(),
             auth_task: None,
-            loading_status: None,
             last_theme_id: Some(cx.theme().id.clone()),
             draft_prompt_persist_task: None,
             code_span_resolver,
@@ -1353,7 +1335,6 @@ impl ConversationView {
             });
 
         self.clear_resolved_request_elicitations(cx);
-        self.loading_status = None;
 
         let state = Self::initial_state(
             self.agent.clone(),
@@ -1404,7 +1385,7 @@ impl ConversationView {
         if !is_agent_supported_in_project(agent.as_ref(), &project.read(cx)) {
             return ServerState::LoadError {
                 error: LoadError::Other(
-                    "External agents are not yet supported in shared projects.".into(),
+                    "Only native agents are supported in shared projects.".into(),
                 ),
             };
         }
@@ -1413,22 +1394,6 @@ impl ConversationView {
         let connection_entry = connection_store.update(cx, |store, cx| {
             store.request_connection(connection_key, agent.clone(), cx)
         });
-
-        let connection_entry_subscription =
-            cx.subscribe(&connection_entry, |this, _entry, event, cx| match event {
-                AgentConnectionEntryEvent::NewVersionAvailable(version) => {
-                    if let Some(thread) = this.root_thread_view() {
-                        thread.update(cx, |thread, cx| {
-                            thread.new_server_version_available = Some(version.clone());
-                            cx.notify();
-                        });
-                    }
-                }
-                AgentConnectionEntryEvent::LoadingStatusChanged(status) => {
-                    this.loading_status = status.clone();
-                    cx.notify();
-                }
-            });
 
         let connect_result = connection_entry.read(cx).wait_for_connection();
 
@@ -1636,7 +1601,6 @@ impl ConversationView {
                                 active_id: Some(root_session_id.clone()),
                                 threads: HashMap::from_iter([(root_session_id, current)]),
                                 conversation,
-                                _connection_entry_subscription: connection_entry_subscription,
                                 _request_elicitation_subscription: request_elicitation_subscription,
                             }),
                             cx,
@@ -1898,21 +1862,9 @@ impl ConversationView {
                 })
             });
 
-        let agent_display_name = self.agent_display_name(connection.as_ref(), cx);
+        let agent_display_name = self.agent_display_name(connection.as_ref());
 
         let agent_icon = self.agent.logo();
-        let agent_icon_from_external_svg = self
-            .agent_server_store
-            .read(cx)
-            .agent_icon(&self.agent.agent_id())
-            .or_else(|| {
-                project::AgentRegistryStore::try_global(cx).and_then(|store| {
-                    store
-                        .read(cx)
-                        .agent(&self.agent.agent_id())
-                        .and_then(|a| a.icon_path().cloned())
-                })
-            });
 
         let weak = cx.weak_entity();
         cx.new(|cx| {
@@ -1922,7 +1874,6 @@ impl ConversationView {
                 conversation,
                 weak,
                 agent_icon,
-                agent_icon_from_external_svg,
                 agent_id,
                 agent_display_name,
                 self.workspace.clone(),
@@ -1999,7 +1950,6 @@ impl ConversationView {
                         threads: HashMap::default(),
                         connection,
                         conversation: cx.new(|_cx| Conversation::default()),
-                        _connection_entry_subscription: Subscription::new(|| {}),
                         _request_elicitation_subscription: request_elicitation_subscription,
                     }),
                     cx,
@@ -2025,38 +1975,6 @@ impl ConversationView {
         self.set_server_state(ServerState::LoadError { error: err }, cx);
     }
 
-    fn handle_agent_servers_updated(
-        &mut self,
-        _agent_server_store: &Entity<project::AgentServerStore>,
-        _event: &project::AgentServersUpdated,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Reattachment after observation loss must not reuse the cached, closed connection.
-        if self.recovery.is_some() {
-            return;
-        }
-        // If we're in a LoadError state OR have a thread_error set (which can happen
-        // when agent.connect() fails during loading), retry loading the thread.
-        // This handles the case where a thread is restored before authentication completes.
-        let should_retry = match &self.server_state {
-            ServerState::Loading { .. } => false,
-            ServerState::LoadError { .. } => true,
-            ServerState::Connected(connected) => {
-                connected.auth_state.is_ok() && connected.has_thread_error(cx)
-            }
-        };
-
-        if should_retry {
-            if let Some(active) = self.root_thread_view() {
-                active.update(cx, |active, cx| {
-                    active.clear_thread_error(cx);
-                });
-            }
-            self.reset(window, cx);
-        }
-    }
-
     pub fn agent_key(&self) -> &Agent {
         &self.connection_key
     }
@@ -2079,10 +1997,7 @@ impl ConversationView {
                 .active_view()
                 .and_then(|v| v.read(cx).thread.read(cx).title())
                 .unwrap_or_else(|| DEFAULT_THREAD_TITLE.into()),
-            ServerState::Loading { .. } => self
-                .loading_status
-                .clone()
-                .unwrap_or_else(|| "Loading…".into()),
+            ServerState::Loading { .. } => "Loading…".into(),
             ServerState::LoadError { error, .. } => match error {
                 LoadError::Unsupported { .. } => {
                     format!("Upgrade {}", self.agent.agent_id()).into()
@@ -2493,7 +2408,7 @@ impl ConversationView {
                         .unwrap_or_default();
 
                     let agent_display_name =
-                        self.agent_display_name(thread.read(cx).connection().as_ref(), cx);
+                        self.agent_display_name(thread.read(cx).connection().as_ref());
 
                     thread_view.update(cx, |thread_view, cx| {
                         let has_slash_completions = {
@@ -2570,9 +2485,6 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.workspace.upgrade() else {
-            return;
-        };
         let Some(connected) = self.as_connected_mut() else {
             return;
         };
@@ -2592,58 +2504,6 @@ impl ConversationView {
         };
 
         let agent_telemetry_id = connection.telemetry_id();
-
-        if let Some(login_task) = connection.terminal_auth_task(&method, cx) {
-            pending_auth_method.replace(method.clone());
-
-            let project = self.project.clone();
-            cx.emit(StateChange);
-            cx.notify();
-            self.auth_task = Some(cx.spawn_in(window, {
-                async move |this, cx| {
-                    let result = async {
-                        let login = login_task.await?;
-                        this.update_in(cx, |_this, window, cx| {
-                            Self::spawn_external_agent_login(
-                                login,
-                                workspace,
-                                project,
-                                method.clone(),
-                                false,
-                                window,
-                                cx,
-                            )
-                        })?
-                        .await
-                    }
-                    .await;
-
-                    match &result {
-                        Ok(_) => telemetry::event!(
-                            "Authenticate Agent Succeeded",
-                            agent = agent_telemetry_id
-                        ),
-                        Err(_) => {
-                            telemetry::event!(
-                                "Authenticate Agent Failed",
-                                agent = agent_telemetry_id,
-                            )
-                        }
-                    }
-
-                    this.update_in(cx, |this, window, cx| {
-                        if let Err(err) = result {
-                            this.authentication_failed(err, cx);
-                        } else {
-                            this.authentication_succeeded(window, cx);
-                        }
-                        this.auth_task.take()
-                    })
-                    .ok();
-                }
-            }));
-            return;
-        }
 
         pending_auth_method.replace(method.clone());
 
@@ -2843,120 +2703,6 @@ impl ConversationView {
         .detach_and_log_err(cx);
     }
 
-    fn spawn_external_agent_login(
-        login: task::SpawnInTerminal,
-        workspace: Entity<Workspace>,
-        project: Entity<Project>,
-        method: acp_v2::AuthMethodId,
-        previous_attempt: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        let Some(terminal_panel) = workspace.read(cx).panel::<TerminalPanel>(cx) else {
-            return Task::ready(Err(anyhow!("Terminal panel is unavailable")));
-        };
-
-        window.spawn(cx, async move |cx| {
-            let mut task = project
-                .update(cx, |project, cx| {
-                    project.agent_server_store().update(cx, |store, cx| {
-                        store.prepare_login_command(login.clone(), cx)
-                    })
-                })
-                .await?;
-            task.shell = task::Shell::WithArguments {
-                program: task.command.take().expect("login command should be set"),
-                args: std::mem::take(&mut task.args),
-                title_override: None,
-            };
-
-            let terminal = terminal_panel
-                .update_in(cx, |terminal_panel, window, cx| {
-                    terminal_panel.spawn_task(&task, window, cx)
-                })?
-                .await?;
-
-            let success_patterns = match method.0.as_ref() {
-                "claude-login" | GEMINI_TERMINAL_AUTH_METHOD_ID => vec![
-                    "Login successful".to_string(),
-                    "Type your message".to_string(),
-                ],
-                _ => Vec::new(),
-            };
-            if success_patterns.is_empty() {
-                // No success patterns specified: wait for the process to exit and check exit code
-                let exit_status = terminal
-                    .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))?
-                    .await;
-
-                match exit_status {
-                    Some(status) if status.success() => Ok(()),
-                    Some(status) => Err(anyhow!(
-                        "Login command failed with exit code: {:?}",
-                        status.code()
-                    )),
-                    None => Err(anyhow!("Login command terminated without exit status")),
-                }
-            } else {
-                // Look for specific output patterns to detect successful login
-                let mut exit_status = terminal
-                    .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))?
-                    .fuse();
-
-                let logged_in = cx
-                    .spawn({
-                        let terminal = terminal.clone();
-                        async move |cx| {
-                            loop {
-                                cx.background_executor().timer(Duration::from_secs(1)).await;
-                                let content =
-                                    terminal.update(cx, |terminal, _cx| terminal.get_content())?;
-                                if success_patterns
-                                    .iter()
-                                    .any(|pattern| content.contains(pattern))
-                                {
-                                    return anyhow::Ok(());
-                                }
-                            }
-                        }
-                    })
-                    .fuse();
-                futures::pin_mut!(logged_in);
-                futures::select_biased! {
-                    result = logged_in => {
-                        if let Err(e) = result {
-                            log::error!("{e}");
-                            return Err(anyhow!("exited before logging in"));
-                        }
-                    }
-                    _ = exit_status => {
-                        if !previous_attempt
-                            && project.read_with(cx, |project, _| project.is_via_remote_server())
-                            && method.0.as_ref() == GEMINI_TERMINAL_AUTH_METHOD_ID
-                        {
-                            return cx
-                                .update(|window, cx| {
-                                    Self::spawn_external_agent_login(
-                                        login,
-                                        workspace,
-                                        project.clone(),
-                                        method,
-                                        true,
-                                        window,
-                                        cx,
-                                    )
-                                })?
-                                .await;
-                        }
-                        return Err(anyhow!("exited before logging in"));
-                    }
-                }
-                terminal.update(cx, |terminal, _| terminal.kill_active_task())?;
-                Ok(())
-            }
-        })
-    }
-
     pub fn has_user_submitted_prompt(&self, cx: &App) -> bool {
         self.root_thread_view().is_some_and(|active| {
             active
@@ -2983,7 +2729,7 @@ impl ConversationView {
             .filter(|method| acp_thread::auth_methods::is_supported(method))
             .collect::<Vec<_>>();
 
-        let agent_display_name = self.agent_display_name(connection.as_ref(), cx);
+        let agent_display_name = self.agent_display_name(connection.as_ref());
 
         let show_fallback_description =
             auth_methods.len() > 1 && description.is_none() && pending_auth_method.is_none();
@@ -3127,7 +2873,7 @@ impl ConversationView {
         };
 
         let handlers = Self::request_elicitation_card_handlers(view);
-        let agent_display_name = self.agent_display_name(connection.as_ref(), cx);
+        let agent_display_name = self.agent_display_name(connection.as_ref());
 
         store
             .read(cx)
@@ -4124,10 +3870,7 @@ impl Render for ConversationView {
             self.active_thread_renders_request_elicitations();
         let content = match &self.server_state {
             ServerState::Loading { .. } => {
-                let label_text = self
-                    .loading_status
-                    .clone()
-                    .unwrap_or_else(|| "Loading…".into());
+                let label_text: SharedString = "Loading…".into();
                 v_flex()
                     .flex_1()
                     .size_full()
@@ -4475,7 +4218,6 @@ pub(crate) mod tests {
     use action_log::ActionLog;
     use agent::{AgentTool, EditFileTool, FetchTool, TerminalTool, ToolPermissionContext};
     use agent_client_protocol::v1::schema as acp_v1;
-    use agent_servers::FakeAcpAgentServer;
     use editor::MultiBufferOffset;
     use editor::actions::Paste;
     use feature_flags::FeatureFlagAppExt as _;
@@ -7699,8 +7441,10 @@ pub(crate) mod tests {
     async fn test_notification_for_error(cx: &mut TestAppContext) {
         init_test(cx);
 
-        let server = FakeAcpAgentServer::new();
-        let (conversation_view, cx) = setup_conversation_view(server.clone(), cx).await;
+        let connection = StubAgentConnection::new();
+        connection.set_next_prompt_action(|_, _| Err(anyhow!("prompt failed")));
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection), cx).await;
 
         let message_editor = message_editor(&conversation_view, cx);
         message_editor.update_in(cx, |editor, window, cx| {
@@ -7708,7 +7452,6 @@ pub(crate) mod tests {
         });
 
         cx.deactivate_window();
-        server.fail_next_prompt();
 
         active_thread(&conversation_view, cx)
             .update_in(cx, |view, window, cx| view.send(window, cx));
@@ -8249,7 +7992,9 @@ pub(crate) mod tests {
     async fn test_concurrent_subagent_loads_create_one_thread_view(cx: &mut TestAppContext) {
         init_test(cx);
 
-        let (conversation_view, cx) = setup_conversation_view(FakeAcpAgentServer::new(), cx).await;
+        let connection = StubAgentConnection::new().with_supports_load_session(true);
+        let (conversation_view, cx) =
+            setup_conversation_view(StubAgentServer::new(connection), cx).await;
         let root_session_id =
             active_thread(&conversation_view, cx).read_with(cx, |view, _| view.session_id.clone());
         let subagent_session_id = acp_v2::SessionId::new("subagent");
@@ -8475,36 +8220,6 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    async fn test_acp_server_exit_transitions_conversation_to_load_error_without_panic(
-        cx: &mut TestAppContext,
-    ) {
-        init_test(cx);
-
-        let server = FakeAcpAgentServer::new();
-        let close_session_count = server.close_session_count();
-        let (conversation_view, cx) = setup_conversation_view(server.clone(), cx).await;
-
-        cx.run_until_parked();
-
-        server.simulate_server_exit();
-        cx.run_until_parked();
-
-        conversation_view.read_with(cx, |view, _cx| {
-            assert!(
-                matches!(view.server_state, ServerState::LoadError { .. }),
-                "Conversation should transition to LoadError when an ACP thread exits"
-            );
-        });
-
-        release_dropped_entities(cx);
-        assert_eq!(
-            close_session_count.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "dropping the thread views after a thread exit should close the ACP session"
-        );
-    }
-
-    #[gpui::test]
     async fn test_thread_view_seeds_existing_elicitation_form_state(cx: &mut TestAppContext) {
         init_test(cx);
 
@@ -8545,7 +8260,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::new(ResumeOnlyAgentConnection)),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     Some(acp_v2::SessionId::new("resume-session")),
                     None,
                     None,
@@ -8710,7 +8425,7 @@ pub(crate) mod tests {
                         RestoredAvailableCommandsConnection::default(),
                     )),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     Some(acp_v2::SessionId::new("restored-session")),
                     None,
                     None,
@@ -8895,7 +8610,7 @@ pub(crate) mod tests {
                     ConversationView::new(
                         Rc::new(StubAgentServer::new(connection)),
                         connection_store,
-                        Agent::Custom { id: "Test".into() },
+                        Agent::Stub,
                         Some(session_id),
                         Some(thread_id),
                         None,
@@ -8982,7 +8697,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::new(connection)),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     Some(acp_v2::SessionId::new("session-1")),
                     None,
                     Some(PathList::new(&[PathBuf::from("/project/subdir")])),
@@ -9145,15 +8860,6 @@ pub(crate) mod tests {
             serde_json::to_value(&receipt).expect("receipt evidence")
         );
         fail.store(false, Ordering::SeqCst);
-        conversation_view.update(cx, |view, cx| {
-            view.project
-                .read(cx)
-                .agent_server_store()
-                .clone()
-                .update(cx, |_, cx| {
-                    cx.emit(project::AgentServersUpdated);
-                });
-        });
         cx.run_until_parked();
         conversation_view.read_with(cx, |view, _| {
             assert!(matches!(view.server_state, ServerState::LoadError { .. }));
@@ -9403,7 +9109,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(server),
                     connection_store,
-                    Agent::Custom { id: "Flaky".into() },
+                    Agent::Stub,
                     Some(resume_session_id.clone()),
                     None,
                     None,
@@ -9433,14 +9139,10 @@ pub(crate) mod tests {
             );
         });
 
-        // Now let the agent come online and emit AgentServersUpdated. This is
-        // the moment the bug would have stomped on root_session_id.
+        // Now let the agent come online and retry. This is the moment the bug
+        // would have stomped on root_session_id.
         fail.store(false, Ordering::SeqCst);
-        project.update(cx, |project, cx| {
-            project
-                .agent_server_store()
-                .update(cx, |_store, cx| cx.emit(project::AgentServersUpdated));
-        });
+        conversation_view.update_in(cx, |view, window, cx| view.retry_connection(window, cx));
         cx.run_until_parked();
 
         // The retry should have resumed the ORIGINAL session, not created a
@@ -9885,13 +9587,6 @@ pub(crate) mod tests {
                 AuthGatedAgentConnection::AUTH_METHOD_ID
             )]
         );
-        assert_eq!(
-            *connection.terminal_auth_calls.lock(),
-            vec![acp_v2::AuthMethodId::new(
-                AuthGatedAgentConnection::AUTH_METHOD_ID
-            )]
-        );
-
         // After auth, the server should have an active thread in the Ok state.
         conversation_view.read_with(cx, |view, cx| {
             let connected = view
@@ -10269,11 +9964,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
-                Rc::new(StubAgentServer::default_response()),
-                window,
-                cx,
-            );
+            panel.open_thread_with_server(Rc::new(StubAgentServer::default_response()), window, cx);
         });
 
         cx.run_until_parked();
@@ -10292,7 +9983,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::default_response()),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -10388,7 +10079,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::default_response()),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -10461,7 +10152,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::default_response()),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -10526,7 +10217,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::default_response()),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -10615,7 +10306,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
 
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            panel.open_thread_with_server(
                 Rc::new(StubAgentServer::new(
                     RestoredAvailableCommandsConnection::default(),
                 )),
@@ -10645,7 +10336,7 @@ pub(crate) mod tests {
                         RestoredAvailableCommandsConnection::default(),
                     )),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -10903,7 +10594,7 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    async fn collab_gate_allows_native_agents_and_rejects_external(cx: &mut TestAppContext) {
+    async fn collab_gate_allows_native_agents_and_rejects_non_native(cx: &mut TestAppContext) {
         init_test(cx);
         let fs = FakeFs::new(cx.executor());
         let project = Project::test(fs.clone(), [], cx).await;
@@ -10911,18 +10602,18 @@ pub(crate) mod tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let native = NativeAgentServer::new(fs.clone(), thread_store.clone());
         let curator = agent::CuratorAgentServer::new(fs, thread_store);
-        let external = agent_servers::CustomAgentServer::new("external".into());
+        let non_native = StubAgentServer::new(StubAgentConnection::new());
 
-        let (native_ok, curator_ok, external_ok) = project.read_with(cx, |project, _cx| {
+        let (native_ok, curator_ok, non_native_ok) = project.read_with(cx, |project, _cx| {
             (
                 is_agent_supported_in_project(&native, project),
                 is_agent_supported_in_project(&curator, project),
-                is_agent_supported_in_project(&external, project),
+                is_agent_supported_in_project(&non_native, project),
             )
         });
         assert!(native_ok, "the Z-K agent is native in shared projects");
         assert!(curator_ok, "the Curator is native in shared projects");
-        assert!(!external_ok, "external agents remain rejected");
+        assert!(!non_native_ok, "non-native agents remain rejected");
     }
 
     async fn setup_conversation_view(
@@ -11377,7 +11068,7 @@ pub(crate) mod tests {
         let connection_store =
             cx.update(|_window, cx| cx.new(|cx| AgentConnectionStore::new(project.clone(), cx)));
 
-        let agent_key = Agent::Custom { id: "Test".into() };
+        let agent_key = Agent::Stub;
 
         let conversation_view = cx.update(|window, cx| {
             cx.new(|cx| {
@@ -11508,7 +11199,6 @@ pub(crate) mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             _cx: &mut App,
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -11533,7 +11223,6 @@ pub(crate) mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             _cx: &mut App,
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -11551,8 +11240,8 @@ pub(crate) mod tests {
     }
 
     /// Agent server whose `connect()` fails while `fail` is `true` and
-    /// returns the wrapped connection otherwise. Used to simulate the
-    /// race where an external agent isn't yet registered at startup.
+    /// returns the wrapped connection otherwise. Used to exercise reconnect
+    /// behavior around a transient startup failure.
     pub(crate) struct FlakyAgentServer {
         connection: StubAgentConnection,
         fail: Arc<std::sync::atomic::AtomicBool>,
@@ -11584,14 +11273,11 @@ pub(crate) mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             _cx: &mut App,
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
             if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
-                Task::ready(Err(anyhow!(
-                    "Custom agent server `Flaky` is not registered"
-                )))
+                Task::ready(Err(anyhow!("Test agent server `Flaky` is not registered")))
             } else {
                 Task::ready(Ok(Rc::new(self.connection.clone())))
             }
@@ -11731,7 +11417,6 @@ pub(crate) mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             _cx: &mut App,
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -11863,7 +11548,6 @@ pub(crate) mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             cx: &mut App,
         ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -12465,11 +12149,6 @@ pub(crate) mod tests {
         cx.read(|cx| thread.read(cx).message_editor.clone())
     }
 
-    fn release_dropped_entities(cx: &mut VisualTestContext) {
-        cx.update(|_, _| ());
-        cx.run_until_parked();
-    }
-
     #[gpui::test]
     async fn test_rewind_views(cx: &mut TestAppContext) {
         init_test(cx);
@@ -12498,7 +12177,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::new(connection.as_ref().clone())),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -12673,7 +12352,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::new(connection.as_ref().clone())),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,
@@ -22355,7 +22034,7 @@ pub(crate) mod tests {
                 ConversationView::new(
                     Rc::new(StubAgentServer::default_response()),
                     connection_store,
-                    Agent::Custom { id: "Test".into() },
+                    Agent::Stub,
                     None,
                     None,
                     None,

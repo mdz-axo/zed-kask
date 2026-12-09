@@ -2,8 +2,8 @@
 # Production dependency / workspace denylist gate (D124 — Ned-inspired).
 #
 # Fails if any operator-deleted upstream Zed crate (D90, D114, D116, D117,
-# D118, D119, D120, D121, D123) is silently resurrected as a directory under
-# `crates/` or in root `Cargo.toml`.
+# D118, D119, D120, D121, D123, D129) is silently resurrected as a directory
+# under `crates/` or in root `Cargo.toml`.
 #
 # Usage:
 #   bash kask/scripts/check-banned-crates.sh
@@ -54,6 +54,8 @@ BANNED_CRATES=(
     # D123: Zed onboarding + language onboarding
     onboarding
     language_onboarding
+    # D129: third-party/external agent debug surface
+    acp_tools
 )
 
 failed=0

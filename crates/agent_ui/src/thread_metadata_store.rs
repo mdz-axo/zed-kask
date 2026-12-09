@@ -353,7 +353,7 @@ pub struct ThreadMetadata {
     pub session_id: Option<acp::SessionId>,
     pub agent_id: AgentId,
     pub title: Option<SharedString>,
-    /// Local rename that takes precedence until an external agent confirms the stored title.
+    /// Local rename that takes precedence until the agent confirms the stored title.
     pub title_override: Option<SharedString>,
     pub updated_at: DateTime<Utc>,
     pub created_at: Option<DateTime<Utc>>,

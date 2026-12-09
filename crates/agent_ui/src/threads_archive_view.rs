@@ -2,15 +2,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::agent_connection_store::AgentConnectionStore;
-
 use crate::thread_metadata_store::{
     ThreadId, ThreadMetadata, ThreadMetadataStore, worktree_info_from_thread_paths,
 };
-use crate::{Agent, ArchiveSelectedThread, RemoveSelectedThread};
+use crate::{ArchiveSelectedThread, RemoveSelectedThread};
 
-use agent::ThreadStore;
-use agent_client_protocol::v2::schema as acp;
 use agent_settings::AgentSettings;
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeDelta, Utc};
 use collections::HashMap;
@@ -19,8 +15,8 @@ use fs::Fs;
 use fuzzy::{StringMatch, StringMatchCandidate};
 use gpui::{
     AnyElement, App, Context, Decorations, DismissEvent, Entity, EventEmitter, FocusHandle,
-    Focusable, ListState, Render, SharedString, Subscription, Task, TaskExt, WeakEntity, Window,
-    list, prelude::*, px,
+    Focusable, ListState, Render, SharedString, Subscription, Task, WeakEntity, Window, list,
+    prelude::*, px,
 };
 use itertools::Itertools as _;
 use menu::{Confirm, SelectFirst, SelectLast, SelectNext, SelectPrevious};
@@ -29,7 +25,6 @@ use picker::{
     highlighted_match_with_paths::{HighlightedMatch, HighlightedMatchWithPaths},
 };
 use platform_title_bar::{SidebarWindowControls, TitleBarSettings, apply_title_bar_insets};
-use project::{AgentId, AgentServerStore};
 use settings::Settings as _;
 use theme::ActiveTheme;
 use ui::{
@@ -132,7 +127,6 @@ pub enum ThreadsArchiveViewEvent {
     Close,
     Activate { thread: ThreadMetadata },
     CancelRestore { thread_id: ThreadId },
-    Import,
     NewThread,
 }
 
@@ -150,8 +144,6 @@ pub struct ThreadsArchiveView {
     _subscriptions: Vec<gpui::Subscription>,
     _refresh_history_task: Task<()>,
     workspace: WeakEntity<Workspace>,
-    agent_connection_store: WeakEntity<AgentConnectionStore>,
-    agent_server_store: WeakEntity<AgentServerStore>,
     restoring: HashSet<ThreadId>,
     archived_thread_ids: HashSet<ThreadId>,
     archived_branch_names: HashMap<ThreadId, HashMap<PathBuf, String>>,
@@ -162,8 +154,6 @@ pub struct ThreadsArchiveView {
 impl ThreadsArchiveView {
     pub fn new(
         workspace: WeakEntity<Workspace>,
-        agent_connection_store: WeakEntity<AgentConnectionStore>,
-        agent_server_store: WeakEntity<AgentServerStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -224,8 +214,6 @@ impl ThreadsArchiveView {
             ],
             _refresh_history_task: Task::ready(()),
             workspace,
-            agent_connection_store,
-            agent_server_store,
             restoring: HashSet::default(),
             archived_thread_ids: HashSet::default(),
             archived_branch_names: HashMap::default(),
@@ -626,15 +614,10 @@ impl ThreadsArchiveView {
                 let timestamp =
                     format_history_entry_timestamp(thread.created_at.unwrap_or(thread.updated_at));
 
-                let icon_from_external_svg = self
-                    .agent_server_store
-                    .upgrade()
-                    .and_then(|store| store.read(cx).agent_icon(&thread.agent_id));
-
                 let icon = if thread.agent_id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
                     IconName::ZedAgent
                 } else {
-                    IconName::Sparkle
+                    IconName::ZedAssistant
                 };
 
                 let is_restoring = self.restoring.contains(&thread.thread_id);
@@ -665,9 +648,6 @@ impl ThreadsArchiveView {
                         this.archived(true)
                             .icon_color(archived_color)
                             .title_label_color(Color::Muted)
-                    })
-                    .when_some(icon_from_external_svg, |this, svg| {
-                        this.custom_icon_from_external_svg(svg)
                     })
                     .timestamp(timestamp)
                     .highlight_positions(highlight_positions.clone())
@@ -724,17 +704,10 @@ impl ThreadsArchiveView {
                                 }
                             })
                             .on_click({
-                                let agent = thread.agent_id.clone();
                                 let thread_id = thread.thread_id;
-                                let session_id = thread.session_id.clone();
                                 cx.listener(move |this, _, _, cx| {
                                     this.preserve_selection_on_next_update = true;
-                                    this.delete_thread(
-                                        thread_id,
-                                        session_id.clone(),
-                                        agent.clone(),
-                                        cx,
-                                    );
+                                    this.delete_thread(thread_id, cx);
                                     cx.stop_propagation();
                                 })
                             }),
@@ -799,58 +772,16 @@ impl ThreadsArchiveView {
         };
 
         self.preserve_selection_on_next_update = true;
-        self.delete_thread(
-            thread.thread_id,
-            thread.session_id.clone(),
-            thread.agent_id.clone(),
-            cx,
-        );
+        self.delete_thread(thread.thread_id, cx);
     }
 
-    fn delete_thread(
-        &mut self,
-        thread_id: ThreadId,
-        session_id: Option<acp::SessionId>,
-        agent: AgentId,
-        cx: &mut Context<Self>,
-    ) {
+    fn delete_thread(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) {
         ThreadMetadataStore::global(cx).update(cx, |store, cx| store.delete(thread_id, cx));
 
-        let agent = Agent::from(agent);
-
-        let Some(agent_connection_store) = self.agent_connection_store.upgrade() else {
-            return;
-        };
-        let fs = <dyn Fs>::global(cx);
-
-        let task = agent_connection_store.update(cx, |store, cx| {
-            store
-                .request_connection(agent.clone(), agent.server(fs, ThreadStore::global(cx)), cx)
-                .read(cx)
-                .wait_for_connection()
-        });
         cx.spawn(async move |_this, cx| {
             crate::thread_worktree_archive::cleanup_thread_archived_worktrees(thread_id, cx).await;
-
-            let state = task.await?;
-            let task = cx.update(|cx| {
-                if let Some(session_id) = &session_id {
-                    if let Some(list) = state
-                        .connection
-                        .session_list(cx)
-                        .filter(|list| list.supports_delete())
-                    {
-                        list.delete_session(session_id, cx)
-                    } else {
-                        Task::ready(Ok(()))
-                    }
-                } else {
-                    Task::ready(Ok(()))
-                }
-            });
-            task.await
         })
-        .detach_and_log_err(cx);
+        .detach();
     }
 
     fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -995,14 +926,6 @@ impl ThreadsArchiveView {
                             .tooltip(Tooltip::text("Start New Agent Thread"))
                             .on_click(cx.listener(|_this, _, _, cx| {
                                 cx.emit(ThreadsArchiveViewEvent::NewThread);
-                            })),
-                    )
-                    .child(
-                        IconButton::new("thread-import", IconName::Download)
-                            .icon_size(IconSize::Small)
-                            .tooltip(Tooltip::text("Import Threads"))
-                            .on_click(cx.listener(|_this, _, _, cx| {
-                                cx.emit(ThreadsArchiveViewEvent::Import);
                             })),
                     )
                     .child(
@@ -1784,6 +1707,7 @@ async fn load_project_picker_workspaces(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_client_protocol::v2::schema as acp;
     use db::sqlez::statement::Statement;
     use std::path::Path;
     use util::path;
@@ -2059,9 +1983,7 @@ mod tests {
         });
         let view = cx.add_window(|window, cx| {
             let workspace = WeakEntity::new_invalid();
-            let connections = WeakEntity::new_invalid();
-            let servers = WeakEntity::new_invalid();
-            ThreadsArchiveView::new(workspace, connections, servers, window, cx)
+            ThreadsArchiveView::new(workspace, window, cx)
         });
 
         for (query, expected) in [("renamed", true), ("generated", false)] {

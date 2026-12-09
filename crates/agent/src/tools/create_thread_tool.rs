@@ -33,7 +33,8 @@ use crate::{AgentTool, SiblingThreadRequest, ThreadEnvironment, ToolCallEventStr
 /// - If you don't know what agents or models are available, call `list_agents_and_models`.
 /// - For bulk / lightweight work (e.g., spawning many parallel threads), prefer a
 ///   cheaper / faster model over the default.
-/// - Omit `agent` to use the native agent; external agents cannot enforce this ceiling.
+/// - Omit `agent` to use the current agent; delegated authority is enforced
+///   only for the native Z-K agent or Curator.
 /// - Omit `model` to use the configured default.
 ///
 /// ### Worktree support

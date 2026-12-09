@@ -32,12 +32,12 @@ Zed supports these first-class API providers for model-backed Zed AI features:
 
 ## What API Access Applies To {#support}
 
-Use API access for the Zed Agent, Inline Assistant, Git commit generation,
-thread summaries, and similar Zed-owned AI features.
+Use API access for the Zed Agent, Curator, Inline Assistant, Git commit
+generation, thread summaries, and similar Zed-owned AI features.
 
-External Agents and Terminal Threads usually configure model access in the
-agent or CLI itself. See [Agents](./agents.md) for the difference between
-agent paths and model access paths.
+Terminal Threads usually configure model access in the CLI itself. See
+[Agents](./agents.md) for the difference between agent paths and model access
+paths.
 
 ## API Keys and Environment Variables {#api-keys}
 
@@ -88,7 +88,7 @@ Headers managed by Zed for each provider, such as `Authorization`, `Content-Type
 
 Zed LLM providers for Zed AI features are initialized in the local Zed app. In SSH, dev container, and other remote projects, API keys saved in Zed are read from the local system keychain, and provider environment variables are read from the local Zed process environment.
 
-External Agents and Terminal Threads may run their own processes and use their own remote or local environment. See [External Agents](./external-agents.md) and [Terminal Threads](./terminal-threads.md).
+Terminal Threads may run their own processes and use their own remote or local environment. See [Terminal Threads](./terminal-threads.md).
 
 ## Provider Notes {#provider-notes}
 
@@ -351,8 +351,8 @@ Zed does not sign in to OpenCode with OAuth or detect your OpenCode subscription
 1. Visit [OpenCode Console](https://opencode.ai/auth) and create an account.
 2. To use Zen or Go models, make sure you have enough credits or an active
    subscription. OpenCode Free models are not available when using OpenCode as a
-   provider in Zed's Agent. You can use them in Zed by running OpenCode as an
-   [external agent through ACP](https://zed.dev/acp/agent/opencode).
+   provider in Zed's Agent. You can use them by running the OpenCode CLI in a
+   [Terminal Thread](./terminal-threads.md).
 3. Generate an API key from the API Keys section in the OpenCode Console.
 4. Open Agent Settings with {#action agent::OpenSettings} and go to the OpenCode section.
 5. Enter your OpenCode API key.

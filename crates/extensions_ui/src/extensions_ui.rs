@@ -296,9 +296,6 @@ enum ExtensionFilter {
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
 enum Feature {
-    AgentClaude,
-    AgentCodex,
-    AgentGemini,
     ExtensionBasedpyright,
     ExtensionRuff,
     ExtensionTailwind,
@@ -320,12 +317,6 @@ fn keywords_by_feature() -> &'static BTreeMap<Feature, Vec<&'static str>> {
     static KEYWORDS_BY_FEATURE: OnceLock<BTreeMap<Feature, Vec<&'static str>>> = OnceLock::new();
     KEYWORDS_BY_FEATURE.get_or_init(|| {
         BTreeMap::from_iter([
-            (
-                Feature::AgentClaude,
-                vec!["claude", "claude code", "claude agent"],
-            ),
-            (Feature::AgentCodex, vec!["codex", "codex cli"]),
-            (Feature::AgentGemini, vec!["gemini", "gemini cli"]),
             (
                 Feature::ExtensionBasedpyright,
                 vec!["basedpyright", "pyright"],
@@ -611,8 +602,9 @@ impl ExtensionsPage {
             .iter()
             .enumerate()
             .filter(|(_, extension)| {
-                provides_filter
-                    .is_none_or(|provides| extension.manifest.provides.contains(&provides))
+                is_supported_remote_extension(&extension.manifest.provides)
+                    && provides_filter
+                        .is_none_or(|provides| extension.manifest.provides.contains(&provides))
             });
         let installed_row = |(index, extension): (usize, &ExtensionIndexEntry)| {
             let remote_index = (!extension.dev).then(|| {
@@ -1193,24 +1185,6 @@ impl ExtensionsPage {
 
     fn render_feature_upsells(&self, cx: &Context<Self>) -> impl IntoElement {
         v_flex().children(self.upsells.iter().map(|feature| match feature {
-            Feature::AgentClaude => self.render_feature_upsell_banner(
-                "Claude Agent support is built-in to Zed!",
-                "https://zed.dev/docs/ai/external-agents#claude-agent",
-                false,
-                cx,
-            ),
-            Feature::AgentCodex => self.render_feature_upsell_banner(
-                "Codex CLI support is built-in to Zed!",
-                "https://zed.dev/docs/ai/external-agents#codex-cli",
-                false,
-                cx,
-            ),
-            Feature::AgentGemini => self.render_feature_upsell_banner(
-                "Gemini CLI support is built-in to Zed!",
-                "https://zed.dev/docs/ai/external-agents#gemini-cli",
-                false,
-                cx,
-            ),
             Feature::ExtensionBasedpyright => self.render_feature_upsell_banner(
                 "Basedpyright (Python language server) support is built-in to Zed!",
                 "https://zed.dev/docs/languages/python#basedpyright",
@@ -1571,13 +1545,7 @@ impl Render for ExtensionsPage {
                     )
                     .children(
                         ExtensionProvides::iter()
-                            .filter(|provides| match provides {
-                                ExtensionProvides::AgentServers
-                                | ExtensionProvides::Grammars // grammars do not add anything of value to users currently
-                                | ExtensionProvides::IndexedDocsProviders
-                                | ExtensionProvides::SlashCommands => false,
-                                _ => true,
-                            })
+                            .filter(|provides| is_visible_provides_category(*provides))
                             .map(|provides| {
                                 let label = extension_provides_label(provides);
                                 let button_id =
@@ -1663,5 +1631,64 @@ impl Item for ExtensionsPage {
 
     fn to_item_events(event: &Self::Event, f: &mut dyn FnMut(workspace::item::ItemEvent)) {
         f(*event)
+    }
+}
+
+fn is_visible_provides_category(provides: ExtensionProvides) -> bool {
+    !matches!(
+        provides,
+        ExtensionProvides::AgentServers
+            | ExtensionProvides::Grammars // grammars do not add anything of value to users currently
+            | ExtensionProvides::IndexedDocsProviders
+            | ExtensionProvides::SlashCommands
+    )
+}
+
+fn is_supported_remote_extension(provides: &BTreeSet<ExtensionProvides>) -> bool {
+    !(provides.contains(&ExtensionProvides::AgentServers)
+        && provides.iter().all(ExtensionProvides::is_deprecated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_categories_exclude_agent_servers() {
+        assert!(!is_visible_provides_category(
+            ExtensionProvides::AgentServers
+        ));
+        assert!(is_visible_provides_category(ExtensionProvides::Languages));
+        assert!(is_visible_provides_category(ExtensionProvides::Themes));
+        assert!(is_visible_provides_category(
+            ExtensionProvides::LanguageServers
+        ));
+        assert!(is_visible_provides_category(
+            ExtensionProvides::ContextServers
+        ));
+        assert!(is_visible_provides_category(
+            ExtensionProvides::DebugAdapters
+        ));
+    }
+
+    #[test]
+    fn remote_catalog_suppresses_agent_server_only_extensions() {
+        let agent_only = BTreeSet::from([ExtensionProvides::AgentServers]);
+        assert!(!is_supported_remote_extension(&agent_only));
+
+        let agent_and_deprecated = BTreeSet::from([
+            ExtensionProvides::AgentServers,
+            ExtensionProvides::SlashCommands,
+        ]);
+        assert!(!is_supported_remote_extension(&agent_and_deprecated));
+
+        let mixed = BTreeSet::from([
+            ExtensionProvides::AgentServers,
+            ExtensionProvides::LanguageServers,
+        ]);
+        assert!(is_supported_remote_extension(&mixed));
+
+        let normal = BTreeSet::from([ExtensionProvides::Themes]);
+        assert!(is_supported_remote_extension(&normal));
     }
 }

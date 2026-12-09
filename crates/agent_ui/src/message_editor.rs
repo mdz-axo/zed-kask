@@ -3917,7 +3917,9 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_insert_thread_summary_skipped_for_external_agents(cx: &mut TestAppContext) {
+    async fn test_insert_thread_summary_skipped_without_native_thread_store(
+        cx: &mut TestAppContext,
+    ) {
         init_test(cx);
         cx.update(LanguageModelRegistry::test);
 
@@ -3960,7 +3962,7 @@ mod tests {
         message_editor.read_with(cx, |editor, cx| {
             assert!(
                 editor.text(cx).is_empty(),
-                "Expected thread summary to be skipped for external agents"
+                "Expected thread summary to be skipped without a native thread store"
             );
             assert!(
                 editor.mention_set().read(cx).mentions().is_empty(),

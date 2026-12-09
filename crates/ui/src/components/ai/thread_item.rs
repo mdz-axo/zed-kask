@@ -40,7 +40,6 @@ pub struct ThreadItem {
     icon_char: Option<SharedString>,
     icon_color: Option<Color>,
     icon_visible: bool,
-    custom_icon_from_external_svg: Option<SharedString>,
     title: SharedString,
     title_slot: Option<AnyElement>,
     title_label_color: Option<Color>,
@@ -74,7 +73,6 @@ impl ThreadItem {
             icon_char: None,
             icon_color: None,
             icon_visible: true,
-            custom_icon_from_external_svg: None,
             title: title.into(),
             title_slot: None,
             title_label_color: None,
@@ -112,7 +110,7 @@ impl ThreadItem {
     }
 
     /// Renders the given character in place of the icon. Takes precedence over
-    /// [`Self::icon`] and [`Self::custom_icon_from_external_svg`].
+    /// [`Self::icon`].
     pub fn icon_char(mut self, icon_char: impl Into<SharedString>) -> Self {
         self.icon_char = Some(icon_char.into());
         self
@@ -125,11 +123,6 @@ impl ThreadItem {
 
     pub fn icon_visible(mut self, visible: bool) -> Self {
         self.icon_visible = visible;
-        self
-    }
-
-    pub fn custom_icon_from_external_svg(mut self, svg: impl Into<SharedString>) -> Self {
-        self.custom_icon_from_external_svg = Some(svg.into());
         self
     }
 
@@ -291,11 +284,6 @@ impl RenderOnce for ThreadItem {
             Label::new(icon_char)
                 .size(LabelSize::Small)
                 .color(icon_color)
-                .into_any_element()
-        } else if let Some(custom_svg) = self.custom_icon_from_external_svg {
-            Icon::from_external_svg(custom_svg)
-                .color(icon_color)
-                .size(IconSize::Small)
                 .into_any_element()
         } else {
             Icon::new(self.icon)

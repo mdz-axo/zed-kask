@@ -2,7 +2,6 @@ mod agent_configuration;
 pub mod agent_connection_store;
 mod agent_diff;
 mod agent_panel;
-mod agent_registry_ui;
 mod buffer_codegen;
 mod completion_provider;
 mod config_options;
@@ -72,12 +71,11 @@ use util::{
 use workspace::Workspace;
 
 use crate::agent_configuration::ManageProfilesModal;
-pub use crate::agent_connection_store::{ActiveAcpConnection, AgentConnectionStore};
+pub use crate::agent_connection_store::AgentConnectionStore;
 pub use crate::agent_panel::{
     AgentPanel, AgentPanelEvent, AgentPanelSiblingHost, AgentPanelTerminalInfo, TerminalId,
     ThreadTitleRegenerationResult,
 };
-use crate::agent_registry_ui::AgentRegistryPage;
 pub use crate::inline_assistant::InlineAssistant;
 pub use crate::message_editor::MessageEditorEvent;
 pub use crate::thread_metadata_store::ThreadId;
@@ -89,8 +87,7 @@ pub(crate) use mode_selector::ModeSelector;
 pub(crate) use model_selector::ModelSelector;
 pub(crate) use model_selector_popover::ModelSelectorPopover;
 pub use thread_import::{
-    AcpThreadImportOnboarding, CrossChannelImportOnboarding, ThreadImportModal,
-    channels_with_threads, import_threads_from_other_channels,
+    CrossChannelImportOnboarding, channels_with_threads, import_threads_from_other_channels,
 };
 pub use zed_actions::agent::CycleFavoriteModels;
 pub use zed_actions::{CreateWorktree, NewWorktreeBranchTarget, SwitchWorktree};
@@ -524,37 +521,6 @@ pub struct ToggleCommandPattern {
 #[serde(deny_unknown_fields)]
 pub struct NewThread;
 
-/// Creates a new external agent conversation thread.
-#[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
-#[action(namespace = agent)]
-#[serde(deny_unknown_fields)]
-pub struct NewExternalAgentThread {
-    /// The agent id to use for the conversation.
-    #[serde(deserialize_with = "deserialize_external_agent_id")]
-    agent: AgentId,
-}
-
-fn deserialize_external_agent_id<'de, D>(deserializer: D) -> Result<AgentId, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum AgentIdOrLegacyAgent {
-        LegacyAgent(Agent),
-        AgentId(AgentId),
-    }
-
-    match AgentIdOrLegacyAgent::deserialize(deserializer)? {
-        AgentIdOrLegacyAgent::AgentId(agent_id) => Ok(agent_id),
-        AgentIdOrLegacyAgent::LegacyAgent(Agent::Custom { id }) => Ok(id),
-        AgentIdOrLegacyAgent::LegacyAgent(Agent::NativeAgent) => Ok(Agent::NativeAgent.id()),
-        AgentIdOrLegacyAgent::LegacyAgent(Agent::Curator) => Ok(Agent::Curator.id()),
-        #[cfg(any(test, feature = "test-support"))]
-        AgentIdOrLegacyAgent::LegacyAgent(Agent::Stub) => Ok(Agent::Stub.id()),
-    }
-}
-
 #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
 #[action(namespace = agent)]
 #[serde(deny_unknown_fields)]
@@ -572,28 +538,25 @@ pub enum Agent {
     /// hKask Curator — the cybernetic regulator agent (D2).
     /// A native in-process agent backed by hKask's Curator + guarded inference.
     Curator,
-    #[serde(alias = "Custom")]
-    Custom {
-        #[serde(rename = "name")]
-        id: AgentId,
-    },
     #[cfg(any(test, feature = "test-support"))]
     Stub,
 }
 
-impl From<AgentId> for Agent {
-    fn from(id: AgentId) -> Self {
+impl Agent {
+    /// Resolve a persisted agent id. Unknown ids are not a third identity:
+    /// callers must skip or refuse them, never silently relabel them.
+    pub fn from_id(id: AgentId) -> Option<Self> {
         if id.as_ref() == agent::ZED_AGENT_ID.as_ref() {
-            return Self::NativeAgent;
+            return Some(Self::NativeAgent);
         }
         if id.as_ref() == agent::CURATOR_AGENT_ID.as_ref() {
-            return Self::Curator;
+            return Some(Self::Curator);
         }
         #[cfg(any(test, feature = "test-support"))]
         if id.as_ref() == "stub" {
-            return Self::Stub;
+            return Some(Self::Stub);
         }
-        Self::Custom { id }
+        None
     }
 }
 
@@ -602,7 +565,6 @@ impl Agent {
         match self {
             Self::NativeAgent => agent::ZED_AGENT_ID.clone(),
             Self::Curator => agent::CURATOR_AGENT_ID.clone(),
-            Self::Custom { id } => id.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => "stub".into(),
         }
@@ -616,7 +578,6 @@ impl Agent {
         match self {
             Self::NativeAgent => "Zed Agent".into(),
             Self::Curator => "Curator".into(),
-            Self::Custom { id, .. } => id.0.clone(),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => "Stub Agent".into(),
         }
@@ -626,7 +587,6 @@ impl Agent {
         match self {
             Self::NativeAgent => None,
             Self::Curator => Some(IconName::ZedAssistant),
-            Self::Custom { .. } => Some(IconName::Sparkle),
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => None,
         }
@@ -647,16 +607,13 @@ impl Agent {
                 thread_store,
                 agent::AgentContract::curator(),
             )),
-            Self::Custom { id: name } => {
-                Rc::new(agent_servers::CustomAgentServer::new(name.clone()))
-            }
             #[cfg(any(test, feature = "test-support"))]
             Self::Stub => Rc::new(crate::test_support::StubAgentServer::default_response()),
         }
     }
 }
 
-/// Content to initialize new external agent with.
+/// Content to initialize a new agent thread with.
 pub enum AgentInitialContent {
     ThreadSummary {
         session_id: acp_v2::SessionId,
@@ -762,38 +719,6 @@ pub fn init(
 
     inline_assistant::init(fs.clone(), prompt_builder.clone(), cx);
     terminal_inline_assistant::init(fs.clone(), prompt_builder, cx);
-    cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
-        workspace.register_action(
-            move |workspace: &mut Workspace,
-                  _: &zed_actions::AcpRegistry,
-                  window: &mut Window,
-                  cx: &mut Context<Workspace>| {
-                let existing = workspace
-                    .active_pane()
-                    .read(cx)
-                    .items()
-                    .find_map(|item| item.downcast::<AgentRegistryPage>());
-
-                if let Some(existing) = existing {
-                    existing.update(cx, |_, cx| {
-                        project::AgentRegistryStore::global(cx)
-                            .update(cx, |store, cx| store.refresh(cx));
-                    });
-                    workspace.activate_item(&existing, true, true, window, cx);
-                } else {
-                    let registry_page = AgentRegistryPage::new(workspace, window, cx);
-                    workspace.add_item_to_active_pane(
-                        Box::new(registry_page),
-                        None,
-                        true,
-                        window,
-                        cx,
-                    );
-                }
-            },
-        );
-    })
-    .detach();
     cx.observe_new(ManageProfilesModal::register).detach();
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(
@@ -1523,36 +1448,19 @@ mod tests {
     }
 
     #[test]
-    fn test_deserialize_external_agent_variants() {
+    fn test_deserialize_native_agent_variants() {
         assert_eq!(
             serde_json::from_str::<Agent>(r#""NativeAgent""#).unwrap(),
             Agent::NativeAgent,
         );
         assert_eq!(
-            serde_json::from_str::<Agent>(r#"{"Custom":{"name":"my-agent"}}"#).unwrap(),
-            Agent::Custom {
-                id: "my-agent".into(),
-            },
+            serde_json::from_str::<Agent>(r#""curator""#).unwrap(),
+            Agent::Curator,
         );
-    }
-
-    #[test]
-    fn test_deserialize_new_external_agent_thread() {
-        let action = serde_json::from_str::<NewExternalAgentThread>(r#"{"agent":"gemini"}"#)
-            .expect("should deserialize agent id");
-        assert_eq!(action.agent, AgentId::from("gemini"));
-
-        let action = serde_json::from_str::<NewExternalAgentThread>(
-            r#"{"agent":{"custom":{"name":"gemini"}}}"#,
-        )
-        .expect("should deserialize legacy custom agent payload");
-        assert_eq!(action.agent, AgentId::from("gemini"));
-
-        let action = serde_json::from_str::<NewExternalAgentThread>(r#"{"agent":"NativeAgent"}"#)
-            .expect("should deserialize legacy native agent payload");
-        assert_eq!(action.agent, Agent::NativeAgent.id());
-
-        assert!(serde_json::from_str::<NewExternalAgentThread>(r#"{}"#).is_err());
+        assert!(
+            serde_json::from_str::<Agent>(r#"{"Custom":{"name":"my-agent"}}"#).is_err(),
+            "a third-party agent identity must not deserialize"
+        );
     }
 
     #[test]

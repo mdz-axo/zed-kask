@@ -13647,17 +13647,7 @@ mod internal_tests {
             let server_struct = CuratorAgentServer::new(fs.clone(), thread_store)
                 .with_extra_static_context(format!("workflow for {server}").into());
             let connection = cx
-                .update(|cx| {
-                    server_struct.connect(
-                        agent_servers::AgentServerDelegate::new(
-                            project.read(cx).agent_server_store().clone(),
-                            None,
-                            None,
-                        ),
-                        project.clone(),
-                        cx,
-                    )
-                })
+                .update(|cx| server_struct.connect(project.clone(), cx))
                 .await
                 .expect("connect");
             let acp_thread = cx
@@ -13709,17 +13699,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server = CuratorAgentServer::new(fs.clone(), thread_store);
         let connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("connect");
         let agent = connection
@@ -13806,17 +13786,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server = CuratorAgentServer::new(fs.clone(), thread_store);
         let first_connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("connect");
         let acp_thread = cx
@@ -13863,17 +13833,7 @@ mod internal_tests {
             .expect("curator thread should save");
 
         let second_connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("reconnect");
         let resumed = cx
@@ -14007,17 +13967,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server = CuratorAgentServer::new(fs, thread_store);
         let connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("curator connect");
         let reopened_acp = cx
@@ -14097,17 +14047,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server = crate::NativeAgentServer::new(fs, thread_store);
         let connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("native connect");
         let reopened_acp = cx
@@ -14200,17 +14140,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server = CuratorAgentServer::new(fs.clone(), thread_store);
         let connection = cx
-            .update(|cx| {
-                server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server.connect(project.clone(), cx))
             .await
             .expect("connect");
 
@@ -14333,17 +14263,7 @@ mod internal_tests {
         let thread_store = cx.new(|cx| ThreadStore::new(cx));
         let server_struct = CuratorAgentServer::new(fs.clone(), thread_store);
         let connection = cx
-            .update(|cx| {
-                server_struct.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| server_struct.connect(project.clone(), cx))
             .await
             .expect("connect");
         let acp_thread = cx
@@ -14444,17 +14364,7 @@ mod internal_tests {
         // Curator connection → CURATOR_AGENT_ID
         let curator_server = CuratorAgentServer::new(fs.clone(), thread_store.clone());
         let curator_connection = cx
-            .update(|cx| {
-                curator_server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| curator_server.connect(project.clone(), cx))
             .await
             .expect("curator connect");
         assert_eq!(
@@ -14468,17 +14378,7 @@ mod internal_tests {
         // Native connection → ZED_AGENT_ID
         let native_server = NativeAgentServer::new(fs.clone(), thread_store);
         let native_connection = cx
-            .update(|cx| {
-                native_server.connect(
-                    agent_servers::AgentServerDelegate::new(
-                        project.read(cx).agent_server_store().clone(),
-                        None,
-                        None,
-                    ),
-                    project.clone(),
-                    cx,
-                )
-            })
+            .update(|cx| native_server.connect(project.clone(), cx))
             .await
             .expect("native connect");
         assert_eq!(

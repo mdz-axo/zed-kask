@@ -133,27 +133,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "acp_tools"
-version = "0.1.0"
-dependencies = [
- "acp_thread",
- "agent-client-protocol",
- "agent_servers",
- "agent_ui",
- "collections",
- "gpui",
- "language",
- "markdown",
- "project",
- "serde_json",
- "settings",
- "theme_settings",
- "ui",
- "util",
- "workspace",
-]
-
-[[package]]
 name = "action_log"
 version = "0.1.0"
 dependencies = [
@@ -435,40 +414,24 @@ name = "agent_servers"
 version = "0.1.0"
 dependencies = [
  "acp_thread",
- "action_log",
  "agent-client-protocol",
  "anyhow",
- "async-channel 2.5.0",
- "base64 0.22.1",
- "chrono",
  "client",
  "collections",
  "env_logger 0.11.8",
- "feature_flags",
  "fs",
  "futures 0.3.34",
  "gpui",
  "gpui_tokio",
- "http_client",
  "indoc",
  "language_model",
  "log",
  "project",
- "release_channel",
- "remote",
  "reqwest_client",
- "serde",
- "serde_json",
  "settings",
- "task",
  "tempfile",
- "terminal",
- "thiserror 2.0.21",
  "ui",
  "util",
- "uuid",
- "watch",
- "zed_credentials_provider",
 ]
 
 [[package]]
@@ -15003,7 +14966,6 @@ dependencies = [
  "fuzzy_nucleo",
  "git",
  "git_hosting_providers",
- "github_releases",
  "globset",
  "gpui",
  "http_client",
@@ -15019,7 +14981,6 @@ dependencies = [
  "parking_lot",
  "path",
  "paths",
- "percent-encoding",
  "postage",
  "prettier",
  "pretty_assertions",
@@ -16173,7 +16134,6 @@ dependencies = [
  "action_log",
  "agent",
  "agent-client-protocol",
- "agent_servers",
  "agent_skills",
  "anyhow",
  "askpass",
@@ -23352,7 +23312,6 @@ name = "zed"
 version = "0.42.0"
 dependencies = [
  "acp_thread",
- "acp_tools",
  "action_log",
  "activity_indicator",
  "agent",

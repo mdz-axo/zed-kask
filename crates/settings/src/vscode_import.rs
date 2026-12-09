@@ -182,7 +182,6 @@ impl VsCodeSettings {
     pub fn settings_content(&self) -> SettingsContent {
         SettingsContent {
             agent: self.agent_settings_content(),
-            agent_servers: None,
             audio: None,
             auto_update: None,
             base_keymap: Some(BaseKeymapContent::VSCode),

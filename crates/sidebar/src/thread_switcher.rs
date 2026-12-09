@@ -18,7 +18,6 @@ use super::ThreadEntryWorkspace;
 pub(crate) struct ThreadSwitcherThreadEntry {
     pub title: SharedString,
     pub icon: IconName,
-    pub icon_from_external_svg: Option<SharedString>,
     pub status: AgentThreadStatus,
     pub metadata: ThreadMetadata,
     pub workspace: ThreadEntryWorkspace,
@@ -98,14 +97,6 @@ impl ThreadSwitcherEntry {
             Self::Thread(entry) if entry.is_draft => IconName::Circle,
             Self::Thread(entry) => entry.icon,
             Self::Terminal(_) => IconName::Terminal,
-        }
-    }
-
-    fn icon_from_external_svg(&self) -> Option<SharedString> {
-        match self {
-            Self::Thread(entry) if entry.is_draft => None,
-            Self::Thread(entry) => entry.icon_from_external_svg.clone(),
-            Self::Terminal(_) => None,
         }
     }
 
@@ -424,9 +415,6 @@ impl Render for ThreadSwitcher {
                                 ))
                             })
                             .status(entry.status())
-                            .when_some(entry.icon_from_external_svg(), |this, svg| {
-                                this.custom_icon_from_external_svg(svg)
-                            })
                             .when_some(entry.project_name(), |this, name| this.project_name(name))
                             .worktrees(entry.worktrees())
                             .timestamp(entry.timestamp())

@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/acp_thread",
-    "crates/acp_tools",
     "crates/action_log",
     "crates/activity_indicator",
     "crates/agent",
@@ -337,7 +336,6 @@ license = "MIT"
 #
 
 acp_thread = { path = "crates/acp_thread" }
-acp_tools = { path = "crates/acp_tools" }
 action_log = { path = "crates/action_log" }
 activity_indicator = { path = "crates/activity_indicator" }
 agent = { path = "crates/agent" }

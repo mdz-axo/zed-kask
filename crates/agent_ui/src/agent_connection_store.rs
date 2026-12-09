@@ -1,15 +1,13 @@
 use std::rc::{Rc, Weak};
 
 use acp_thread::{AgentConnection, LoadError};
-use agent_servers::{AcpConnection, AcpDebugMessage, AcpV2Connection};
-use agent_servers::{AgentServer, AgentServerDelegate};
+use agent_servers::AgentServer;
 use anyhow::Result;
 use collections::HashMap;
 use futures::{FutureExt, future::Shared};
-use gpui::{App, AppContext, Context, Entity, EventEmitter, SharedString, Subscription, Task};
+use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task};
 
-use project::{AgentServerStore, AgentServersUpdated, Project};
-use watch::Receiver;
+use project::Project;
 
 use crate::Agent;
 
@@ -53,37 +51,6 @@ impl AgentConnectionEntry {
     }
 }
 
-pub enum AgentConnectionEntryEvent {
-    NewVersionAvailable(SharedString),
-    LoadingStatusChanged(Option<SharedString>),
-}
-
-impl EventEmitter<AgentConnectionEntryEvent> for AgentConnectionEntry {}
-
-#[derive(Clone)]
-pub struct ActiveAcpConnection {
-    pub agent_id: project::AgentId,
-    pub connection: Rc<dyn AgentConnection>,
-}
-
-impl ActiveAcpConnection {
-    pub fn subscribe_debug_messages(
-        &self,
-    ) -> Option<(
-        Vec<AcpDebugMessage>,
-        async_channel::Receiver<AcpDebugMessage>,
-    )> {
-        if let Some(connection) = self.connection.clone().downcast::<AcpConnection>() {
-            Some(connection.subscribe_debug_messages())
-        } else {
-            self.connection
-                .clone()
-                .downcast::<AcpV2Connection>()
-                .map(|connection| connection.subscribe_debug_messages())
-        }
-    }
-}
-
 pub struct AgentConnectionStore {
     project: Entity<Project>,
     entries: HashMap<Agent, Entity<AgentConnectionEntry>>,
@@ -94,8 +61,6 @@ pub struct AgentConnectionStore {
 
 impl AgentConnectionStore {
     pub fn new(project: Entity<Project>, cx: &mut Context<Self>) -> Self {
-        let agent_server_store = project.read(cx).agent_server_store().clone();
-        let subscription = cx.subscribe(&agent_server_store, Self::handle_agent_servers_updated);
         let (shutdown, _) = watch::channel(());
         cx.on_release(|this, _| this.shutdown_connections())
             .detach();
@@ -108,7 +73,7 @@ impl AgentConnectionStore {
             entries: HashMap::default(),
             owned_connections: Vec::new(),
             shutdown: Some(shutdown),
-            _subscriptions: vec![subscription, quit],
+            _subscriptions: vec![quit],
         }
     }
 
@@ -146,27 +111,6 @@ impl AgentConnectionStore {
         }
     }
 
-    pub fn active_acp_connections(&self, cx: &App) -> Vec<ActiveAcpConnection> {
-        self.entries
-            .values()
-            .filter_map(|entry| match entry.read(cx) {
-                AgentConnectionEntry::Connected(state) => {
-                    let connection = state.connection.clone();
-                    let concrete = connection.clone().into_any();
-                    (concrete.is::<AcpConnection>() || concrete.is::<AcpV2Connection>()).then(
-                        || ActiveAcpConnection {
-                            agent_id: connection.agent_id(),
-                            connection,
-                        },
-                    )
-                }
-                AgentConnectionEntry::Connecting { .. } | AgentConnectionEntry::Error { .. } => {
-                    None
-                }
-            })
-            .collect()
-    }
-
     pub fn restart_connection(
         &mut self,
         key: Agent,
@@ -193,8 +137,7 @@ impl AgentConnectionStore {
             return entry.clone();
         }
 
-        let (mut new_version_rx, mut loading_status_rx, connect_task) =
-            self.start_connection(server, cx);
+        let connect_task = self.start_connection(server, cx);
         let connect_task = connect_task.shared();
 
         let entry = cx.new(|_cx| AgentConnectionEntry::Connecting {
@@ -205,7 +148,6 @@ impl AgentConnectionStore {
         cx.notify();
 
         cx.spawn({
-            let key = key.clone();
             let entry = entry.downgrade();
             async move |this, cx| match connect_task.await {
                 Ok(connected_state) => {
@@ -249,104 +191,17 @@ impl AgentConnectionStore {
         })
         .detach();
 
-        cx.spawn({
-            let key = key.clone();
-            let entry = entry.downgrade();
-            async move |this, cx| {
-                while let Ok(version) = new_version_rx.recv().await {
-                    let Some(version) = version else {
-                        continue;
-                    };
-
-                    this.update(cx, move |this, cx| {
-                        if this.entries.get(&key) != entry.upgrade().as_ref() {
-                            return;
-                        }
-
-                        entry
-                            .update(cx, move |_entry, cx| {
-                                cx.emit(AgentConnectionEntryEvent::NewVersionAvailable(
-                                    version.into(),
-                                ));
-                            })
-                            .ok();
-                        this.entries.remove(&key);
-                        cx.notify();
-                    })
-                    .ok();
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        cx.spawn({
-            let entry = entry.downgrade();
-            async move |this, cx| {
-                while let Ok(status) = loading_status_rx.recv().await {
-                    let status = status.map(SharedString::from);
-                    let key = key.clone();
-                    let entry = entry.clone();
-                    this.update(cx, move |this, cx| {
-                        if this.entries.get(&key) != entry.upgrade().as_ref() {
-                            return;
-                        }
-
-                        entry
-                            .update(cx, move |_entry, cx| {
-                                cx.emit(AgentConnectionEntryEvent::LoadingStatusChanged(status));
-                            })
-                            .ok();
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-        })
-        .detach();
-
         entry
-    }
-
-    fn handle_agent_servers_updated(
-        &mut self,
-        store: Entity<AgentServerStore>,
-        _: &AgentServersUpdated,
-        cx: &mut Context<Self>,
-    ) {
-        let store = store.read(cx);
-        self.entries.retain(|key, _| match key {
-            Agent::NativeAgent => true,
-            Agent::Curator => true,
-            Agent::Custom { id } => store.external_agents.contains_key(id),
-            #[cfg(any(test, feature = "test-support"))]
-            Agent::Stub => true,
-        });
-        cx.notify();
     }
 
     fn start_connection(
         &self,
         server: Rc<dyn AgentServer>,
         cx: &mut Context<Self>,
-    ) -> (
-        Receiver<Option<String>>,
-        Receiver<Option<String>>,
-        Task<Result<AgentConnectedState, LoadError>>,
-    ) {
-        let (new_version_tx, new_version_rx) = watch::channel::<Option<String>>(None);
-        let (loading_status_tx, loading_status_rx) = watch::channel::<Option<String>>(None);
-
-        let agent_server_store = self.project.read(cx).agent_server_store().clone();
-        let delegate = AgentServerDelegate::new(
-            agent_server_store,
-            Some(new_version_tx),
-            Some(loading_status_tx),
-        );
-
+    ) -> Task<Result<AgentConnectedState, LoadError>> {
         let shutdown = self.shutdown.as_ref().map(watch::Sender::receiver);
         let connect_task =
-            shutdown.map(|shutdown| (server.connect(delegate, self.project.clone(), cx), shutdown));
+            shutdown.map(|shutdown| (server.connect(self.project.clone(), cx), shutdown));
         let connect_task = cx.spawn(async move |this, cx| {
             let owner_released = || LoadError::Other("Agent connection owner was released".into());
             let Some((connect_task, mut shutdown)) = connect_task else {
@@ -379,7 +234,7 @@ impl AgentConnectionStore {
             }
             Ok(AgentConnectedState { connection })
         });
-        (new_version_rx, loading_status_rx, connect_task)
+        connect_task
     }
 }
 
@@ -489,7 +344,6 @@ mod tests {
 
         fn connect(
             &self,
-            _delegate: AgentServerDelegate,
             _project: Entity<Project>,
             cx: &mut App,
         ) -> Task<Result<Rc<dyn AgentConnection>>> {

@@ -2249,7 +2249,6 @@ mod tests {
 
         fn connect(
             &self,
-            _delegate: agent_servers::AgentServerDelegate,
             _project: Entity<Project>,
             _cx: &mut App,
         ) -> Task<anyhow::Result<Rc<dyn AgentConnection>>> {

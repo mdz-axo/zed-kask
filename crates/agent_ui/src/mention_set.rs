@@ -2,7 +2,7 @@ use crate::diagnostics::{DiagnosticsOptions, codeblock_fence_for_path, collect_d
 use acp_thread::{MentionUri, selection_name};
 use agent::{ThreadStore, outline};
 use agent_client_protocol::v2::schema as acp;
-use agent_servers::{AgentServer, AgentServerDelegate};
+use agent_servers::AgentServer;
 use anyhow::{Context as _, Result, anyhow};
 use collections::{HashMap, HashSet};
 use editor::{
@@ -648,9 +648,7 @@ impl MentionSet {
             project.read(cx).fs().clone(),
             thread_store,
         ));
-        let delegate =
-            AgentServerDelegate::new(project.read(cx).agent_server_store().clone(), None, None);
-        let connection = server.connect(delegate, project.clone(), cx);
+        let connection = server.connect(project.clone(), cx);
         cx.spawn(async move |_, cx| {
             let agent = connection.await?;
             let agent = agent.downcast::<agent::NativeAgentConnection>().unwrap();

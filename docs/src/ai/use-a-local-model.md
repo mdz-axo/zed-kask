@@ -7,13 +7,13 @@ description: Configure llama.cpp, Ollama, LM Studio, local OpenAI-compatible ser
 
 Use local models when you run the model on your machine or on infrastructure you control.
 
-| Local path                        | Zed AI features      | External Agents | Terminal Threads | Notes                                              |
-| --------------------------------- | -------------------- | --------------- | ---------------- | -------------------------------------------------- |
-| llama.cpp                         | Yes                  | Separate config | Separate config  | Configure a llama.cpp server for Zed AI features   |
-| LM Studio                         | Yes                  | Separate config | Separate config  | Configure LM Studio for Zed AI features            |
-| Ollama                            | Yes                  | Separate config | Separate config  | Configure Ollama for Zed AI features               |
-| Local OpenAI-compatible server    | Yes                  | Separate config | Separate config  | Configure base URL, model, and key if needed       |
-| Local/self-hosted edit prediction | Edit Prediction only | No              | No               | Uses [Edit Prediction](./edit-prediction.md) setup |
+| Local path                        | Zed AI features      | Terminal Threads | Notes                                              |
+| --------------------------------- | -------------------- | ---------------- | -------------------------------------------------- |
+| llama.cpp                         | Yes                  | Separate config  | Configure a llama.cpp server for Zed AI features   |
+| LM Studio                         | Yes                  | Separate config  | Configure LM Studio for Zed AI features            |
+| Ollama                            | Yes                  | Separate config  | Configure Ollama for Zed AI features               |
+| Local OpenAI-compatible server    | Yes                  | Separate config  | Configure base URL, model, and key if needed       |
+| Local/self-hosted edit prediction | Edit Prediction only | No               | Uses [Edit Prediction](./edit-prediction.md) setup |
 
 ## llama.cpp {#llama-cpp}
 
@@ -185,4 +185,4 @@ Edit Prediction has its own provider setup. See [Edit Prediction](./edit-predict
 
 ## Agent Path Boundaries {#agent-path-boundaries}
 
-This page covers local models configured in Zed. [External Agents](./external-agents.md) and terminal CLIs may have their own local-model setup; configure those in the agent or CLI.
+This page covers local models configured in Zed. Terminal CLIs may have their own local-model setup; configure those in the CLI.

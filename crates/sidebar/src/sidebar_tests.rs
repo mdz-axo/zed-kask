@@ -1537,91 +1537,8 @@ async fn test_sidebar_background_with_transparent_panel(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-async fn test_import_threads_action_opens_import_modal_from_workspace(cx: &mut TestAppContext) {
-    let project = init_test_project_with_agent_panel("/my-project", cx).await;
-    cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-    let _sidebar = setup_sidebar(&multi_workspace, cx);
-    let workspace = multi_workspace.read_with(cx, |mw, _cx| mw.workspace().clone());
-
-    workspace.update_in(cx, |workspace, window, cx| {
-        window.focus(&workspace.active_pane().focus_handle(cx), cx);
-    });
-    cx.dispatch_action(zed_actions::agents_sidebar::ImportThreads);
-    cx.run_until_parked();
-
-    workspace.read_with(cx, |workspace, cx| {
-        assert!(
-            workspace.active_modal::<ThreadImportModal>(cx).is_some(),
-            "ImportThreads should open the thread import modal while focus is in the workspace"
-        );
-    });
-}
-
-#[gpui::test]
-async fn test_import_threads_action_cancels_open_thread_switcher(cx: &mut TestAppContext) {
-    let project_a = init_test_project_with_agent_panel("/project-a", cx).await;
-    cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
-    let fs = cx.update(|cx| <dyn fs::Fs>::global(cx));
-    fs.as_fake()
-        .insert_tree("/project-b", serde_json::json!({ "src": {} }))
-        .await;
-    let project_b = project::Project::test(fs, ["/project-b".as_ref()], cx).await;
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
-    let sidebar = setup_sidebar(&multi_workspace, cx);
-    let workspace_a = multi_workspace.read_with(cx, |mw, _cx| mw.workspace().clone());
-    let workspace_b = multi_workspace.update_in(cx, |mw, window, cx| {
-        mw.test_add_workspace(project_b, window, cx)
-    });
-    let panel_b = add_agent_panel(&workspace_b, cx);
-    for title in ["Build", "Server"] {
-        panel_b
-            .update_in(cx, |panel, window, cx| {
-                panel.insert_test_terminal(title, true, window, cx)
-            })
-            .expect("test terminal should be inserted");
-    }
-    multi_workspace.update_in(cx, |mw, window, cx| {
-        mw.activate(workspace_a.clone(), None, window, cx);
-    });
-    cx.run_until_parked();
-
-    // Opening the switcher previews a terminal in workspace B.
-    focus_sidebar(&sidebar, cx);
-    sidebar.update_in(cx, |sidebar, window, cx| {
-        sidebar.on_toggle_thread_switcher(&ToggleThreadSwitcher::default(), window, cx);
-    });
-    cx.run_until_parked();
-    multi_workspace.read_with(cx, |mw, _cx| {
-        assert_eq!(mw.workspace(), &workspace_b, "switcher should preview B");
-    });
-
-    cx.dispatch_action(zed_actions::agents_sidebar::ImportThreads);
-    cx.run_until_parked();
-
-    sidebar.read_with(cx, |sidebar, _cx| {
-        assert!(sidebar.thread_switcher.is_none(), "switcher should close");
-    });
-    multi_workspace.read_with(cx, |mw, _cx| {
-        assert_eq!(mw.workspace(), &workspace_a, "cancelling should restore A");
-    });
-    workspace_a.read_with(cx, |workspace, cx| {
-        assert!(
-            workspace.active_modal::<ThreadImportModal>(cx).is_some(),
-            "the import modal should open in the restored workspace"
-        );
-    });
-    workspace_b.read_with(cx, |workspace, cx| {
-        assert!(workspace.active_modal::<ThreadImportModal>(cx).is_none());
-    });
-}
-
-#[gpui::test]
 async fn test_sidebar_action_hover_contrasts_with_row(cx: &mut TestAppContext) {
     let project = init_test_project_with_agent_panel("/my-project", cx).await;
-    cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
     let (sidebar, _panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
@@ -2121,9 +2038,6 @@ async fn test_restore_serialized_archive_view_does_not_panic(cx: &mut TestAppCon
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
     let (sidebar, _panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
-    cx.update(|_window, cx| {
-        AgentRegistryStore::init_test_global(cx, vec![]);
-    });
 
     let serialized = serde_json::to_string(&SerializedSidebar {
         width: Some(400.0),
@@ -2409,7 +2323,6 @@ async fn test_neighboring_activatable_entry_stays_within_project(cx: &mut TestAp
                 remote_connection: None,
             },
             icon: IconName::ZedAgent,
-            icon_from_external_svg: None,
             status: AgentThreadStatus::Completed,
             workspace: ThreadEntryWorkspace::Open(workspace.clone()),
             is_live: false,
@@ -2501,7 +2414,6 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
                     remote_connection: None,
                 },
                 icon: IconName::ZedAgent,
-                icon_from_external_svg: None,
                 status: AgentThreadStatus::Completed,
                 workspace: ThreadEntryWorkspace::Open(workspace.clone()),
                 is_live: false,
@@ -2528,7 +2440,6 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
                     remote_connection: None,
                 },
                 icon: IconName::ZedAgent,
-                icon_from_external_svg: None,
                 status: AgentThreadStatus::Running,
                 workspace: ThreadEntryWorkspace::Open(workspace.clone()),
                 is_live: true,
@@ -2555,7 +2466,6 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
                     remote_connection: None,
                 },
                 icon: IconName::ZedAgent,
-                icon_from_external_svg: None,
                 status: AgentThreadStatus::Error,
                 workspace: ThreadEntryWorkspace::Open(workspace.clone()),
                 is_live: true,
@@ -2583,7 +2493,6 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
                     remote_connection: None,
                 },
                 icon: IconName::ZedAgent,
-                icon_from_external_svg: None,
                 status: AgentThreadStatus::WaitingForConfirmation,
                 workspace: ThreadEntryWorkspace::Open(workspace.clone()),
                 is_live: false,
@@ -2611,7 +2520,6 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
                     remote_connection: None,
                 },
                 icon: IconName::ZedAgent,
-                icon_from_external_svg: None,
                 status: AgentThreadStatus::Completed,
                 workspace: ThreadEntryWorkspace::Open(workspace.clone()),
                 is_live: true,
@@ -2981,7 +2889,6 @@ async fn test_window_frame_corners_follow_content(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn test_headers_follow_title_bar_visibility(cx: &mut TestAppContext) {
     let project = init_test_project_with_agent_panel("/my-project", cx).await;
-    cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
     let (sidebar, _panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
@@ -3000,7 +2907,6 @@ async fn test_headers_follow_title_bar_visibility(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn test_header_alignment_with_title_bar_and_tabs(cx: &mut TestAppContext) {
     let project = init_test_project_with_agent_panel("/my-project", cx).await;
-    cx.update(|cx| AgentRegistryStore::init_test_global(cx, Vec::new()));
     let (multi_workspace, cx) =
         cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
     let (sidebar, _panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
@@ -7255,113 +7161,6 @@ async fn test_thread_title_update_propagates_to_sidebar(cx: &mut TestAppContext)
             "  Friendly Greeting with AI *",
         ]
     );
-}
-
-#[gpui::test]
-async fn test_unopened_thread_title_sync_preserves_newer_edits_and_local_fallback(
-    cx: &mut TestAppContext,
-) {
-    let project = init_test_project_with_agent_panel("/my-project", cx).await;
-    let (multi_workspace, cx) =
-        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-    let (sidebar, panel) = setup_sidebar_with_agent_panel(&multi_workspace, cx);
-    let session_id = acp::SessionId::new("saved/external");
-    save_named_thread_metadata("saved/external", "Original", &project, cx).await;
-    let connection = StubAgentConnection::new();
-    let store = cx.update(|_, cx| ThreadMetadataStore::global(cx));
-    cx.update(|_, cx| cx.update_flags(false, vec!["acp-beta".into()]));
-    let thread_id = store.update(cx, |store, cx| {
-        let mut metadata = store
-            .entry_by_session(&session_id)
-            .expect("saved thread")
-            .clone();
-        let thread_id = metadata.thread_id;
-        metadata.agent_id = "Test".into();
-        store.save(metadata, cx);
-        thread_id
-    });
-    let connections = panel.read_with(cx, |panel, _| panel.connection_store().clone());
-    connections.update(cx, |connections, cx| {
-        connections.request_connection(
-            Agent::from(AgentId::new("Test")),
-            Rc::new(agent_ui::test_support::StubAgentServer::new(
-                connection.clone(),
-            )),
-            cx,
-        )
-    });
-    cx.run_until_parked();
-
-    let displayed_title = |cx: &VisualTestContext| {
-        store.read_with(cx, |store, _| {
-            store
-                .entry(thread_id)
-                .expect("saved thread")
-                .display_title()
-        })
-    };
-    let rename = |title: &'static str, cx: &mut VisualTestContext| {
-        start_thread_rename(&sidebar, thread_id, cx);
-        cx.simulate_input(title);
-        cx.run_until_parked();
-        assert_eq!(displayed_title(cx), title);
-        cx.dispatch_action(editor::actions::Newline);
-        cx.run_until_parked();
-    };
-    let first = connection.defer_next_title_response();
-    rename("first", cx);
-    assert_eq!(
-        connection.take_set_title_calls(),
-        vec![(session_id.clone(), "first".into())]
-    );
-    let second = connection.defer_next_title_response();
-    rename("second  title", cx);
-    assert!(connection.take_set_title_calls().is_empty());
-    first.send(Ok("First".into())).expect("finish first rename");
-    cx.run_until_parked();
-    assert_eq!(displayed_title(cx), "second  title");
-    assert_eq!(
-        connection.take_set_title_calls(),
-        vec![(session_id.clone(), "second  title".into())]
-    );
-    second
-        .send(Ok("Second title".into()))
-        .expect("finish second rename");
-    cx.run_until_parked();
-    assert_eq!(displayed_title(cx), "Second title");
-
-    let rejected = connection.defer_next_title_response();
-    rename("local title", cx);
-    rejected
-        .send(Err(anyhow::anyhow!("session is locked")))
-        .expect("reject rename");
-    cx.run_until_parked();
-    assert_eq!(displayed_title(cx), "local title");
-    assert!(panel.read_with(cx, |panel, cx| {
-        panel.conversation_view_for_id(&thread_id, cx).is_none()
-    }));
-    assert_eq!(
-        connection.take_set_title_calls(),
-        vec![(session_id.clone(), "local title".into())]
-    );
-
-    store.update(cx, |store, cx| {
-        let mut metadata = store.entry(thread_id).unwrap().clone();
-        metadata.worktree_paths = WorktreePaths::from_folder_paths(&PathList::new(&[Path::new(
-            util::path!("/closed-project"),
-        )]));
-        store.save(metadata, cx);
-        store.set_title_override(thread_id, "Closed project title".into(), cx);
-    });
-    sidebar.update_in(cx, |sidebar, window, cx| {
-        sidebar.sync_thread_rename(thread_id, "Closed project title".into(), window, cx);
-    });
-    cx.run_until_parked();
-    assert!(
-        connection.take_set_title_calls().is_empty(),
-        "A different local project must not receive the rename"
-    );
-    assert_eq!(displayed_title(cx), "Closed project title");
 }
 
 #[gpui::test]
@@ -15546,6 +15345,10 @@ mod property_test {
         worktree_counter: u32,
         saved_thread_ids: Vec<acp::SessionId>,
         unopened_worktrees: Vec<UnopenedWorktree>,
+        // One native agent connection backs every generated thread, as it
+        // does for real Curator threads. Distinct connections require a
+        // distinct native identity, not a synthetic third one.
+        connection: StubAgentConnection,
     }
 
     impl TestState {
@@ -15557,6 +15360,8 @@ mod property_test {
                 worktree_counter: 0,
                 saved_thread_ids: Vec::new(),
                 unopened_worktrees: Vec::new(),
+                connection: StubAgentConnection::new()
+                    .with_agent_id(agent::CURATOR_AGENT_ID.clone()),
             }
         }
 
@@ -15723,9 +15528,13 @@ mod property_test {
                 let panel =
                     workspace.read_with(cx, |workspace, cx| workspace.panel::<AgentPanel>(cx));
                 if let Some(panel) = panel {
-                    let agent_id = AgentId::new(format!("prop-agent-{}", state.thread_counter));
-                    let connection = StubAgentConnection::new().with_agent_id(agent_id.clone());
-                    open_thread_with_custom_connection(&panel, connection.clone(), cx);
+                    let connection = state.connection.clone();
+                    open_thread_with_custom_connection(
+                        &panel,
+                        Agent::Curator,
+                        connection.clone(),
+                        cx,
+                    );
                     let thread_id = active_thread_id(&panel, cx);
                     let session_id = active_session_id(&panel, cx);
                     // Make the thread non-draft without exercising the prompt
@@ -15751,7 +15560,7 @@ mod property_test {
                     let metadata = cx.update(|_, cx| ThreadMetadata {
                         thread_id,
                         session_id: Some(session_id),
-                        agent_id,
+                        agent_id: agent::CURATOR_AGENT_ID.clone(),
                         title: Some(title),
                         title_override: None,
                         updated_at,

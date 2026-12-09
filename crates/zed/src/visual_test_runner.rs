@@ -96,7 +96,7 @@ fn main() {
 use {
     acp_thread::{AgentConnection, StubAgentConnection},
     agent_client_protocol::v2::schema as acp_v2,
-    agent_servers::{AgentServer, AgentServerDelegate},
+    agent_servers::AgentServer,
     anyhow::{Context as _, Result},
     assets::Assets,
     editor::display_map::DisplayRow,
@@ -224,11 +224,6 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         );
         language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
         git_ui::init(cx);
-        project::AgentRegistryStore::init_global(
-            cx,
-            app_state.fs.clone(),
-            app_state.client.http_client(),
-        );
         agent_ui::init(
             app_state.fs.clone(),
             prompt_builder,
@@ -1995,7 +1990,6 @@ impl AgentServer for StubAgentServer {
 
     fn connect(
         &self,
-        _delegate: AgentServerDelegate,
         _project: Entity<Project>,
         _cx: &mut App,
     ) -> gpui::Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -2188,7 +2182,7 @@ fn run_agent_thread_view_test(
     // Inject the stub server and open the stub thread
     cx.update_window(workspace_window.into(), |_, window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.open_external_thread_with_server(stub_agent.clone(), window, cx);
+            panel.open_thread_with_server(stub_agent.clone(), window, cx);
         });
     })?;
 

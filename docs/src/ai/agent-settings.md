@@ -1,20 +1,20 @@
 ---
 title: Agent Settings - Zed
-description: Map the AI settings pages to Zed AI setup for LLM providers, External Agents, MCP servers, and related settings.
+description: Map the AI settings pages to Zed AI setup for LLM providers, MCP servers, and related settings.
 ---
 
 # Agent Settings
 
-Agent Settings live in the **AI** section of the Settings Editor, which configures model providers, External Agents, and MCP servers.
+Agent Settings live in the **AI** section of the Settings Editor, which configures model providers and MCP servers.
 Open it with {#action agent::OpenSettings} (also available from the top-right menu in the [Agent Panel](./agent-panel.md)), which takes you straight to the AI page.
 You can also reach the same page with {#action zed::OpenSettings} and selecting **AI** in the sidebar.
 
-Within the AI page, LLM Providers, External Agents, and MCP Servers each open as their own sub-page under the **General** section.
+Within the AI page, LLM Providers and MCP Servers each open as their own sub-page under the **General** section.
 
-| Surface         | Opens with                      | Use it for                                                                  |
-| --------------- | ------------------------------- | --------------------------------------------------------------------------- |
-| Settings Editor | {#action agent::OpenSettings}   | AI settings: LLM providers, External Agents, MCP servers, and related pages |
-| Settings file   | {#action zed::OpenSettingsFile} | Direct JSON edits and settings not exposed in UI                            |
+| Surface         | Opens with                      | Use it for                                                       |
+| --------------- | ------------------------------- | ---------------------------------------------------------------- |
+| Settings Editor | {#action agent::OpenSettings}   | AI settings: LLM providers, MCP servers, and related pages       |
+| Settings file   | {#action zed::OpenSettingsFile} | Direct JSON edits and settings not exposed in UI                 |
 
 For general settings mechanics, see [Configuring Zed](../configuring-zed.md).
 
@@ -107,16 +107,6 @@ By default, context compaction (both `/compact` and auto-compaction) uses the th
 
 - The configured model should have a context window at least as large as the thread's primary model for predictable behavior.
 
-## External Agents {#external-agents}
-
-The External Agents section configures ACP-integrated agents.
-
-Use `Add Agent` to:
-
-- `Install from Registry`
-- `Add Custom Agent`
-
-For setup details and support boundaries, see [External Agents](./external-agents.md).
 
 ## MCP Servers {#mcp-servers}
 
@@ -158,7 +148,7 @@ See [LLM Providers](./llm-providers.md) for model access, and [All Settings](../
 
 ### Subagent Models {#subagent-models}
 
-By default, Zed Agent's subagents inherit the parent thread's model, thinking setting, reasoning effort, and speed. Set `agent.subagent_model` in `settings.json` to choose separate model, reasoning, and speed settings. You can override the model by asking the agent to use a specific model for a subagent. When that model matches the provider and model in `agent.subagent_model`, its `enable_thinking`, `effort`, and `speed` settings are preserved. This setting does not configure [External Agents](./external-agents.md).
+By default, Zed Agent's subagents inherit the parent thread's model, thinking setting, reasoning effort, and speed. Set `agent.subagent_model` in `settings.json` to choose separate model, reasoning, and speed settings. You can override the model by asking the agent to use a specific model for a subagent. When that model matches the provider and model in `agent.subagent_model`, its `enable_thinking`, `effort`, and `speed` settings are preserved.
 
 Configure this setting with a `provider` and `model`. To choose a reasoning effort for a model that supports it, also set `enable_thinking` and `effort`:
 

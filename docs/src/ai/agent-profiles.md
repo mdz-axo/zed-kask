@@ -79,4 +79,4 @@ If a tool is not available in the active profile, the Zed Agent cannot use it. I
 
 ## Agent Path Boundaries {#agent-path-boundaries}
 
-Agent profiles apply to the Zed Agent. External Agents and [Terminal Threads](./terminal-threads.md) do not use Zed Agent profiles unless their integration explicitly supports similar behavior.
+Agent profiles apply to the Zed Agent. [Terminal Threads](./terminal-threads.md) do not use Zed Agent profiles.

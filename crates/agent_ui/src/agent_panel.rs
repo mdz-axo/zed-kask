@@ -7,9 +7,8 @@ use agent_servers::AgentServer;
 use agent_settings::UserAgentsMd;
 use collections::HashSet;
 use db::kvp::KeyValueStore;
-use itertools::Itertools;
-use project::agent_server_store::AllAgentServersSettings;
-use project::{AgentId, ProjectItem};
+
+use project::ProjectItem;
 use serde::{Deserialize, Serialize};
 
 use zed_actions::{
@@ -17,7 +16,7 @@ use zed_actions::{
     agent::{
         AddSelectionToThread, ConflictContent, LogoutAgent, OpenSettings, ReauthenticateAgent,
         ResetAgentZoom, ResetOnboarding, ResolveConflictedFilesWithAgent,
-        ResolveConflictsWithAgent, ReviewBranchDiff, SelectAgent,
+        ResolveConflictsWithAgent, ReviewBranchDiff,
     },
     assistant::{
         FocusAgent, ManageSkills, OpenGlobalAgentsMdRules, OpenProjectAgentsMdRules, Toggle,
@@ -36,7 +35,7 @@ use crate::terminal_thread_metadata_store::{
 };
 use crate::thread_metadata_store::{ThreadId, ThreadMetadataStore, ThreadMetadataStoreEvent};
 use crate::{
-    Agent, AgentInitialContent, AgentThreadSource, ExternalSourcePrompt, NewExternalAgentThread,
+    Agent, AgentInitialContent, AgentThreadSource, ExternalSourcePrompt,
     NewNativeAgentThreadFromSummary,
 };
 use crate::{
@@ -55,7 +54,6 @@ use audio::{Audio, Sound};
 use chrono::{DateTime, Utc};
 use collections::HashMap;
 use editor::{Editor, MultiBuffer};
-use extension_host::ExtensionStore;
 use feature_flags::{CreateThreadToolFeatureFlag, FeatureFlagAppExt as _};
 
 use fs::Fs;
@@ -499,22 +497,6 @@ pub fn init(cx: &mut App) {
                     if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
                         workspace.focus_panel::<AgentPanel>(window, cx);
                         panel.update(cx, |panel, cx| panel.open_configuration(window, cx));
-                    }
-                })
-                .register_action(|workspace, action: &NewExternalAgentThread, window, cx| {
-                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
-                        workspace.focus_panel::<AgentPanel>(window, cx);
-                        panel.update(cx, |panel, cx| {
-                            panel.new_external_agent_thread(action, window, cx);
-                        });
-                    }
-                })
-                .register_action(|workspace, action: &SelectAgent, window, cx| {
-                    if let Some(panel) = workspace.panel::<AgentPanel>(cx) {
-                        panel.update(cx, |panel, cx| {
-                            let agent = AgentId::new(action.agent.clone()).into();
-                            panel.select_agent(agent, window, cx);
-                        });
                     }
                 })
                 .register_action(|workspace, action: &ManageSkills, window, cx| {
@@ -1197,7 +1179,7 @@ impl BaseView {
 }
 
 /// S11: collaboration workspaces support the native agents (the Z-K agent
-/// and Curator) and clamp external/custom harnesses to the Z-K agent.
+/// and Curator) and clamp non-native test identities to the Z-K agent.
 fn clamp_agent_for_collab(agent: Agent, is_via_collab: bool) -> Agent {
     if is_via_collab && !agent.is_native() {
         Agent::NativeAgent
@@ -1227,7 +1209,6 @@ pub struct AgentPanel {
     test_terminal_spawn_gate: Option<futures::channel::oneshot::Receiver<()>>,
     new_thread_menu_handle: PopoverMenuHandle<ContextMenu>,
     agent_panel_menu_handle: PopoverMenuHandle<ContextMenu>,
-    _extension_subscription: Option<Subscription>,
     _project_subscription: Subscription,
     zoomed: bool,
     pending_serialization: Option<Task<Result<()>>>,
@@ -1465,8 +1446,8 @@ impl AgentPanel {
                 panel.update(cx, |panel, cx| {
                     let is_via_collab = panel.project.read(cx).is_via_collab();
                     // Collab workspaces support the native agents (Z-K and
-                    // Curator); clamp external/custom choices so `set_active`
-                    // can't bypass the collab guard in `external_thread`.
+                    // Curator); clamp non-native test identities so
+                    // `set_active` can't bypass the collab guard.
                     let clamp =
                         |agent: Agent| clamp_agent_for_collab(agent, is_via_collab);
                     let global_fallback =
@@ -1558,16 +1539,6 @@ impl AgentPanel {
 
         let base_view = BaseView::Uninitialized;
 
-        // Subscribe to extension events to sync agent servers when extensions change
-        let extension_subscription = ExtensionStore::try_global(cx).map(|store| {
-            cx.subscribe(&store, |this, _source, event, cx| match event {
-                extension_host::Event::ExtensionUninstalled(id) => {
-                    this.migrate_agent_server_from_extensions(id.clone(), cx);
-                }
-                _ => {}
-            })
-        });
-
         let connection_store = cx.new(|cx| AgentConnectionStore::new(project.clone(), cx));
         let _project_subscription =
             cx.subscribe(&project, |this, _project, event, cx| match event {
@@ -1622,8 +1593,6 @@ impl AgentPanel {
             test_terminal_spawn_gate: None,
             new_thread_menu_handle: PopoverMenuHandle::default(),
             agent_panel_menu_handle: PopoverMenuHandle::default(),
-
-            _extension_subscription: extension_subscription,
             _project_subscription,
             zoomed: false,
             pending_serialization: None,
@@ -1704,14 +1673,8 @@ impl AgentPanel {
         )
     }
 
-    fn should_restore_agent(&self, agent: &Agent, cx: &App) -> bool {
-        let Agent::Custom { id } = agent else {
-            return true;
-        };
-
-        // Local settings do not list remote agents, and the remote list may not have loaded yet.
-        self.project.read(cx).is_via_remote_server()
-            || AllAgentServersSettings::get_global(cx).contains_key(id.0.as_ref())
+    fn should_restore_agent(&self, _agent: &Agent, _cx: &App) -> bool {
+        true
     }
 
     fn restorable_agent_selection(&self, cx: &App) -> Agent {
@@ -1969,15 +1932,10 @@ impl AgentPanel {
             return;
         };
 
-        // Draft text is stored locally, so use the selected agent if the
-        // original was uninstalled. Collab clamps external/custom agents to
-        // the Z-K agent; Curator is native and restores as itself.
-        let agent = Agent::from(metadata.agent_id.clone());
-        let agent = if self.should_restore_agent(&agent, cx) {
-            clamp_agent_for_collab(agent, self.project.read(cx).is_via_collab())
-        } else {
-            self.restorable_agent_selection(cx)
-        };
+        // Draft text is stored locally. Unknown agent ids are not a third
+        // identity; fall back to the current native selection.
+        let agent = Agent::from_id(metadata.agent_id.clone())
+            .unwrap_or_else(|| self.restorable_agent_selection(cx));
         let initial_content = crate::draft_prompt_store::read(thread_id, cx).map(|blocks| {
             AgentInitialContent::ContentBlock {
                 blocks,
@@ -1998,20 +1956,6 @@ impl AgentPanel {
         );
         self.observe_draft_editor(&thread.conversation_view, cx);
         self.draft_thread = Some(thread.conversation_view);
-    }
-
-    pub fn new_external_agent_thread(
-        &mut self,
-        action: &NewExternalAgentThread,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.has_open_project(cx) {
-            return;
-        }
-
-        self.selected_agent = action.agent.clone().into();
-        self.activate_new_thread(true, AgentThreadSource::AgentPanel, window, cx);
     }
 
     fn set_selected_agent_and_persist(&mut self, agent: Agent, cx: &mut Context<Self>) {
@@ -4537,14 +4481,6 @@ impl AgentPanel {
         })
     }
 
-    fn migrate_agent_server_from_extensions(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
-        self.project.update(cx, |project, cx| {
-            project.agent_server_store().update(cx, |store, cx| {
-                store.migrate_agent_server_from_extensions(id, project.fs().clone(), cx);
-            });
-        });
-    }
-
     pub fn new_agent_thread_with_external_source_prompt(
         &mut self,
         external_source_prompt: Option<ExternalSourcePrompt>,
@@ -4910,7 +4846,8 @@ impl AgentPanelSiblingHost {
 
     fn resolve_agent(agent_id: Option<&str>, restricted: bool) -> Result<Option<Agent>> {
         match agent_id {
-            // Do not inherit a selected external agent: it cannot enforce native authority.
+            // Never inherit an unverified identity: only the native Z-K agent
+            // and Curator can enforce the delegated tool ceiling.
             None if restricted => Ok(Some(Agent::NativeAgent)),
             None => Err(anyhow!("Sibling creation requires inherited authority")),
             Some(_) if !restricted => Err(anyhow!("Sibling creation requires inherited authority")),
@@ -4934,7 +4871,8 @@ impl agent::SiblingThreadHost for AgentPanelSiblingHost {
         cx.spawn(async move |cx| {
             // zed-kask: D23/D90 — delegated siblings must run as a native Zed
             // or Curator agent: only those enforce the inherited tool ceiling.
-            // External agents are rejected up front with a structured error.
+            // Unknown or non-native identities are rejected up front with a
+            // structured error.
             let agent_choice = Self::resolve_agent(
                 request.agent_id.as_deref(),
                 request.delegation_authority.is_some(),
@@ -5074,7 +5012,7 @@ impl agent::SiblingThreadHost for AgentPanelSiblingHost {
     }
 
     fn list_available_agents(&self, cx: &mut App) -> Result<agent::AvailableAgents> {
-        let panel = self
+        let _ = self
             .panel
             .upgrade()
             .ok_or_else(|| anyhow!("Agent panel is no longer available"))?;
@@ -5114,32 +5052,14 @@ impl agent::SiblingThreadHost for AgentPanelSiblingHost {
             models: native_models.clone(),
         });
         // The Curator is a native in-process agent (S6), so collaboration
-        // workspaces can back it exactly like the Z-K agent; only
-        // external/custom harnesses are clamped out (see
-        // `create_thread_with_options`).
+        // workspaces can back it exactly like the Z-K agent; the test-only
+        // non-native Stub is clamped out (see `create_thread_with_options`).
         agents.push(agent::AvailableAgent {
             id: agent::CURATOR_AGENT_ID.to_string(),
             name: Agent::Curator.label(),
             is_native: true,
             models: native_models,
         });
-
-        let project = panel.read(cx).project.clone();
-        let agent_server_store = project.read(cx).agent_server_store().clone();
-        let store = agent_server_store.read(cx);
-        for agent_id in store.external_agents() {
-            let display = store
-                .agent_display_name(agent_id)
-                .unwrap_or_else(|| agent_id.0.clone());
-            agents.push(agent::AvailableAgent {
-                id: agent_id.0.to_string(),
-                name: display,
-                is_native: false,
-                // External agents pick their own models dynamically; we don't
-                // try to enumerate them ahead of time.
-                models: Vec::new(),
-            });
-        }
 
         Ok(agent::AvailableAgents { agents })
     }
@@ -6013,8 +5933,6 @@ impl AgentPanel {
     }
 
     fn render_toolbar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let agent_server_store = self.project.read(cx).agent_server_store().clone();
-
         let focus_handle = self.focus_handle(cx);
 
         let can_create_entries = self.has_open_project(cx);
@@ -6023,14 +5941,6 @@ impl AgentPanel {
 
         let (selected_agent_custom_icon, selected_agent_label) = if showing_terminal {
             (None, SharedString::from("Terminal"))
-        } else if let Agent::Custom { id, .. } = &self.selected_agent {
-            let store = agent_server_store.read(cx);
-            let icon = store.agent_icon(&id);
-
-            let label = store
-                .agent_display_name(&id)
-                .unwrap_or_else(|| self.selected_agent.label());
-            (icon, label)
         } else {
             (None, self.selected_agent.label())
         };
@@ -6042,17 +5952,10 @@ impl AgentPanel {
             let is_agent_selected = move |agent: Agent| selected_agent == agent;
 
             let workspace = self.workspace.clone();
-            let is_via_collab = workspace
-                .update(cx, |workspace, cx| {
-                    workspace.project().read(cx).is_via_collab()
-                })
-                .unwrap_or_default();
-
             let focus_handle = focus_handle.clone();
-            let agent_server_store = agent_server_store;
 
             Rc::new(move |window, cx| {
-                Some(ContextMenu::build(window, cx, |menu, _window, cx| {
+                Some(ContextMenu::build(window, cx, |menu, _window, _cx| {
                     menu.context(focus_handle.clone())
                         .item(
                             ContextMenuEntry::new("Zed Agent")
@@ -6148,107 +6051,6 @@ impl AgentPanel {
                                     }),
                             )
                         })
-                        .map(|mut menu| {
-                            let agent_server_store = agent_server_store.read(cx);
-                            let registry_store = project::AgentRegistryStore::try_global(cx);
-                            let registry_store_ref = registry_store.as_ref().map(|s| s.read(cx));
-
-                            struct AgentMenuItem {
-                                id: AgentId,
-                                display_name: SharedString,
-                            }
-
-                            let agent_items = agent_server_store
-                                .external_agents()
-                                .map(|agent_id| {
-                                    let display_name = agent_server_store
-                                        .agent_display_name(agent_id)
-                                        .or_else(|| {
-                                            registry_store_ref
-                                                .as_ref()
-                                                .and_then(|store| store.agent(agent_id))
-                                                .map(|a| a.name().clone())
-                                        })
-                                        .unwrap_or_else(|| agent_id.0.clone());
-                                    AgentMenuItem {
-                                        id: agent_id.clone(),
-                                        display_name,
-                                    }
-                                })
-                                .sorted_unstable_by_key(|e| e.display_name.to_lowercase())
-                                .collect::<Vec<_>>();
-
-                            if !agent_items.is_empty() {
-                                menu = menu.separator().header("External Agents");
-                            }
-                            for item in &agent_items {
-                                let mut entry = ContextMenuEntry::new(item.display_name.clone());
-
-                                let icon_path =
-                                    agent_server_store.agent_icon(&item.id).or_else(|| {
-                                        registry_store_ref
-                                            .as_ref()
-                                            .and_then(|store| store.agent(&item.id))
-                                            .and_then(|a| a.icon_path().cloned())
-                                    });
-
-                                if let Some(icon_path) = icon_path {
-                                    entry = entry.custom_icon_svg(icon_path);
-                                } else {
-                                    entry = entry.icon(IconName::Sparkle);
-                                }
-
-                                entry = entry
-                                    .when(
-                                        !showing_terminal
-                                            && is_agent_selected(Agent::Custom {
-                                                id: item.id.clone(),
-                                            }),
-                                        |this| this.action(Box::new(NewThread)),
-                                    )
-                                    .icon_color(Color::Muted)
-                                    .disabled(is_via_collab)
-                                    .handler({
-                                        let workspace = workspace.clone();
-                                        let agent_id = item.id.clone();
-                                        move |window, cx| {
-                                            if let Some(workspace) = workspace.upgrade() {
-                                                workspace.update(cx, |workspace, cx| {
-                                                    if let Some(panel) =
-                                                        workspace.panel::<AgentPanel>(cx)
-                                                    {
-                                                        panel.update(cx, |panel, cx| {
-                                                            panel.new_external_agent_thread(
-                                                                &NewExternalAgentThread {
-                                                                    agent: agent_id.clone(),
-                                                                },
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }
-                                                });
-                                            }
-                                        }
-                                    });
-
-                                menu = menu.item(entry);
-                            }
-
-                            menu
-                        })
-                        .separator()
-                        .item(
-                            ContextMenuEntry::new("Add More Agents")
-                                .icon(IconName::Plus)
-                                .icon_color(Color::Muted)
-                                .handler({
-                                    move |window, cx| {
-                                        window
-                                            .dispatch_action(Box::new(zed_actions::AcpRegistry), cx)
-                                    }
-                                }),
-                        )
                 }))
             })
         };
@@ -6762,23 +6564,30 @@ impl AgentPanel {
         self.remove_retained_thread(&id).is_some()
     }
 
-    /// Opens an external thread using an arbitrary AgentServer.
+    /// Opens a thread using an arbitrary test AgentServer.
     ///
     /// This is a test-only helper that allows visual tests and integration tests
     /// to inject a stub server without modifying production code paths.
     /// Not compiled into production builds.
-    pub fn open_external_thread_with_server(
+    pub fn open_thread_with_server(
         &mut self,
         server: Rc<dyn AgentServer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ext_agent = Agent::Custom {
-            id: server.agent_id(),
-        };
+        self.open_thread_with_agent_server(Agent::Stub, server, window, cx);
+    }
 
+    /// Opens a test thread under a chosen native/test agent identity.
+    pub fn open_thread_with_agent_server(
+        &mut self,
+        agent: Agent,
+        server: Rc<dyn AgentServer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let thread = self.create_agent_thread_with_server(
-            ext_agent,
+            agent,
             Some(server),
             None,
             None,
@@ -6792,8 +6601,8 @@ impl AgentPanel {
         self.set_base_view(thread.into(), true, window, cx);
     }
 
-    /// Opens a restored external thread with an arbitrary AgentServer and
-    /// a specific `resume_session_id` — as if we just restored from the KVP.
+    /// Opens a restored thread with an arbitrary test AgentServer and a
+    /// specific `resume_session_id` — as if we just restored from the KVP.
     ///
     /// Test-only helper. Not compiled into production builds.
     pub fn open_restored_thread_with_server(
@@ -6803,10 +6612,6 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ext_agent = Agent::Custom {
-            id: server.agent_id(),
-        };
-
         // The panel addresses threads by `ThreadId` after the draft work;
         // map the test-provided `session_id` back through the metadata
         // store so this helper still resumes the right thread.
@@ -6818,7 +6623,7 @@ impl AgentPanel {
         });
 
         let thread = self.create_agent_thread_with_server(
-            ext_agent,
+            Agent::Stub,
             Some(server),
             resume_thread_id,
             None,
@@ -6848,11 +6653,8 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ext_agent = Agent::Custom {
-            id: server.agent_id(),
-        };
         let thread = self.create_agent_thread_with_server(
-            ext_agent,
+            Agent::Stub,
             Some(server),
             None,
             None,
@@ -7024,10 +6826,9 @@ impl AgentPanel {
 mod tests {
     use super::*;
     use crate::NewWorktreeBranchTarget;
-    use crate::conversation_view::tests::{StubAgentServer, init_test};
+    use crate::conversation_view::tests::init_test;
     use crate::test_support::{
-        active_session_id, active_thread_id, open_thread_with_connection,
-        open_thread_with_custom_connection, register_test_sidebar, send_message,
+        StubAgentServer, active_session_id, active_thread_id, register_test_sidebar, send_message,
     };
     use acp_thread::{AgentConnection, StubAgentConnection, ThreadStatus};
     use action_log::ActionLog;
@@ -7037,6 +6838,7 @@ mod tests {
     use fs::FakeFs;
     use gpui::{App, Modifiers, TestAppContext, UpdateGlobal, VisualTestContext, px, size};
     use parking_lot::Mutex;
+    use project::AgentId;
     use project::{Project, WorktreePaths};
     use settings::{SettingsStore, WorkingDirectory};
     use std::any::Any;
@@ -7046,32 +6848,136 @@ mod tests {
     use std::sync::Arc;
     use std::time::Instant;
 
-    fn install_custom_agent(id: &str, cx: &mut App) {
-        SettingsStore::update_global(cx, |store, cx| {
-            store.update_user_settings(cx, |content| {
-                content.agent_servers.get_or_insert_default().insert(
-                    id.to_string(),
-                    settings::CustomAgentServerSettings::Custom {
-                        path: PathBuf::from("/usr/bin/fake-agent"),
-                        args: Vec::new(),
-                        env: Default::default(),
-                        default_mode: None,
-                        default_config_options: Default::default(),
-                        favorite_config_option_values: Default::default(),
-                    },
-                );
-            });
-        });
+    /// Opens a thread backed by `server` under `agent`, bypassing the removed
+    /// external-agent test helpers. `create_agent_thread_with_server` is the
+    /// production entry point; the test module supplies the native/Stub identity.
+    fn open_thread_with_test_server(
+        panel: &mut AgentPanel,
+        agent: Agent,
+        server: Rc<dyn AgentServer>,
+        window: &mut Window,
+        cx: &mut Context<AgentPanel>,
+    ) {
+        let thread = panel.create_agent_thread_with_server(
+            agent,
+            Some(server),
+            None,
+            None,
+            None,
+            None,
+            None,
+            AgentThreadSource::AgentPanel,
+            window,
+            cx,
+        );
+        panel.set_base_view(thread.into(), true, window, cx);
     }
 
-    fn uninstall_custom_agent(id: &str, cx: &mut App) {
-        SettingsStore::update_global(cx, |store, cx| {
-            store.update_user_settings(cx, |content| {
-                if let Some(agent_servers) = content.agent_servers.as_mut() {
-                    agent_servers.remove(id);
-                }
-            });
+    fn open_draft_with_test_server(
+        panel: &mut AgentPanel,
+        agent: Agent,
+        server: Rc<dyn AgentServer>,
+        window: &mut Window,
+        cx: &mut Context<AgentPanel>,
+    ) {
+        let thread = panel.create_agent_thread_with_server(
+            agent,
+            Some(server),
+            None,
+            None,
+            None,
+            None,
+            None,
+            AgentThreadSource::AgentPanel,
+            window,
+            cx,
+        );
+        panel.draft_thread = Some(thread.conversation_view.clone());
+        panel.set_base_view(thread.into(), true, window, cx);
+    }
+
+    fn open_restored_thread_with_test_server(
+        panel: &mut AgentPanel,
+        agent: Agent,
+        server: Rc<dyn AgentServer>,
+        thread_id: ThreadId,
+        window: &mut Window,
+        cx: &mut Context<AgentPanel>,
+    ) {
+        let thread = panel.create_agent_thread_with_server(
+            agent,
+            Some(server),
+            Some(thread_id),
+            None,
+            None,
+            None,
+            None,
+            AgentThreadSource::AgentPanel,
+            window,
+            cx,
+        );
+        panel.set_base_view(thread.into(), true, window, cx);
+    }
+
+    fn open_thread_with_test_connection(
+        panel: &Entity<AgentPanel>,
+        connection: StubAgentConnection,
+        cx: &mut VisualTestContext,
+    ) {
+        panel.update_in(cx, |panel, window, cx| {
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
+                Rc::new(StubAgentServer::new(connection)),
+                window,
+                cx,
+            );
         });
+        cx.run_until_parked();
+    }
+
+    fn open_thread_with_agent_test_connection<C>(
+        panel: &Entity<AgentPanel>,
+        agent: Agent,
+        connection: C,
+        cx: &mut VisualTestContext,
+    ) where
+        C: 'static + AgentConnection + Send + Clone,
+    {
+        panel.update_in(cx, |panel, window, cx| {
+            open_thread_with_test_server(
+                panel,
+                agent,
+                Rc::new(StubAgentServer::new(connection)),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    }
+
+    struct FailingAgentServer;
+
+    impl AgentServer for FailingAgentServer {
+        fn logo(&self) -> IconName {
+            IconName::ZedAgent
+        }
+
+        fn agent_id(&self) -> AgentId {
+            AgentId::new("Failing")
+        }
+
+        fn connect(
+            &self,
+            _project: Entity<Project>,
+            _cx: &mut App,
+        ) -> Task<Result<Rc<dyn AgentConnection>>> {
+            Task::ready(Err(anyhow!("simulated connection failure")))
+        }
+
+        fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
+            self
+        }
     }
 
     #[test]
@@ -7300,7 +7206,7 @@ mod tests {
             workspace.focus_panel::<AgentPanel>(window, cx);
             panel
         });
-        open_thread_with_connection(&panel, connection.clone(), cx);
+        open_thread_with_test_connection(&panel, connection.clone(), cx);
 
         let session_id = active_session_id(&panel, cx);
         let tool_call_id = acp_v2::ToolCallId::new("tool-call-output-focus-regression");
@@ -7418,7 +7324,7 @@ mod tests {
             workspace.focus_panel::<AgentPanel>(window, cx);
             panel
         });
-        open_thread_with_connection(&panel, connection.clone(), cx);
+        open_thread_with_test_connection(&panel, connection.clone(), cx);
         send_message(&panel, cx);
 
         panel.update_in(cx, |panel, window, cx| {
@@ -7491,7 +7397,9 @@ mod tests {
             cx.new(|cx| AgentPanel::new(workspace, window, cx))
         });
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::default_response()),
                 window,
                 cx,
@@ -7564,7 +7472,9 @@ mod tests {
         });
 
         panel_a.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::default_response()),
                 window,
                 cx,
@@ -7584,16 +7494,13 @@ mod tests {
 
         let agent_type_a = panel_a.read_with(cx, |panel, _cx| panel.selected_agent.clone());
 
-        // Set up workspace B: ClaudeCode, no active thread.
+        // Set up workspace B: Curator, no active thread.
         let panel_b = workspace_b.update_in(cx, |workspace, window, cx| {
             cx.new(|cx| AgentPanel::new(workspace, window, cx))
         });
 
-        cx.update(|_window, cx| install_custom_agent("claude-acp", cx));
         panel_b.update(cx, |panel, _cx| {
-            panel.selected_agent = Agent::Custom {
-                id: "claude-acp".into(),
-            };
+            panel.selected_agent = Agent::Curator;
         });
 
         // Serialize both panels.
@@ -7651,9 +7558,7 @@ mod tests {
         loaded_b.read_with(cx, |panel, _cx| {
             assert_eq!(
                 panel.selected_agent,
-                Agent::Custom {
-                    id: "claude-acp".into()
-                },
+                Agent::Curator,
                 "workspace B agent type should be restored"
             );
             assert!(
@@ -8224,73 +8129,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_non_native_thread_without_metadata_is_not_restored(cx: &mut TestAppContext) {
-        init_test(cx);
-        cx.update(|cx| {
-            agent::ThreadStore::init_global(cx);
-            language_model::LanguageModelRegistry::test(cx);
-        });
-
-        let fs = FakeFs::new(cx.executor());
-        let project = Project::test(fs, [], cx).await;
-
-        let multi_workspace =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-
-        let workspace = multi_workspace
-            .read_with(cx, |multi_workspace, _cx| {
-                multi_workspace.workspace().clone()
-            })
-            .unwrap();
-
-        workspace.update(cx, |workspace, _cx| {
-            workspace.set_random_database_id();
-        });
-
-        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
-
-        let panel = workspace.update_in(cx, |workspace, window, cx| {
-            cx.new(|cx| AgentPanel::new(workspace, window, cx))
-        });
-
-        panel.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
-                Rc::new(StubAgentServer::default_response()),
-                window,
-                cx,
-            );
-        });
-
-        cx.run_until_parked();
-
-        panel.read_with(cx, |panel, cx| {
-            assert!(
-                panel.active_agent_thread(cx).is_some(),
-                "should have an active thread after connection"
-            );
-        });
-
-        // Serialize without ever sending a message, so no thread metadata exists.
-        panel.update(cx, |panel, cx| panel.serialize(cx));
-        cx.run_until_parked();
-
-        let async_cx = cx.update(|window, cx| window.to_async(cx));
-        let loaded = AgentPanel::load(workspace.downgrade(), async_cx)
-            .await
-            .expect("panel load should succeed");
-        cx.run_until_parked();
-
-        loaded.read_with(cx, |panel, _cx| {
-            assert!(
-                panel.active_conversation_view().is_none(),
-                "thread without metadata should not be restored; the panel should have no active thread"
-            );
-        });
-    }
-
-    #[gpui::test]
     async fn test_serialize_preserves_session_id_in_load_error(cx: &mut TestAppContext) {
-        use crate::conversation_view::tests::FlakyAgentServer;
         use crate::thread_metadata_store::{ThreadId, ThreadMetadata};
         use chrono::Utc;
         use project::{AgentId as ProjectAgentId, WorktreePaths};
@@ -8345,15 +8184,22 @@ mod tests {
             cx.new(|cx| AgentPanel::new(workspace, window, cx))
         });
 
-        // Open a restored thread using a flaky server so the initial connect
+        // Open a restored thread using a failing server so the initial connect
         // fails and the view lands in LoadError — mirroring the cold-start
-        // race against a custom agent over SSH.
-        let (server, _fail) =
-            FlakyAgentServer::new(StubAgentConnection::new().with_supports_load_session(true));
+        // race against an unavailable agent backend.
+        let thread_id = cx.update(|_window, cx| {
+            ThreadMetadataStore::global(cx)
+                .read(cx)
+                .entry_by_session(&resume_session_id)
+                .map(|metadata| metadata.thread_id)
+                .expect("metadata row should exist")
+        });
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_restored_thread_with_server(
-                Rc::new(server),
-                resume_session_id.clone(),
+            open_restored_thread_with_test_server(
+                panel,
+                Agent::Stub,
+                Rc::new(FailingAgentServer),
+                thread_id,
                 window,
                 cx,
             );
@@ -8861,7 +8707,9 @@ mod tests {
         connection: &StubAgentConnection,
         cx: &mut VisualTestContext,
     ) -> (acp_v2::SessionId, ThreadId) {
-        open_thread_with_custom_connection(panel, connection.clone(), cx);
+        // Loadable and non-loadable fixtures need distinct connection keys;
+        // using one shared Stub key would reuse the first connection.
+        open_thread_with_agent_test_connection(panel, Agent::Curator, connection.clone(), cx);
         let session_id = active_session_id(panel, cx);
         let thread_id = active_thread_id(panel, cx);
         send_message(panel, cx);
@@ -8881,7 +8729,7 @@ mod tests {
         connection: &StubAgentConnection,
         cx: &mut VisualTestContext,
     ) -> (acp_v2::SessionId, ThreadId) {
-        open_thread_with_custom_connection(panel, connection.clone(), cx);
+        open_thread_with_agent_test_connection(panel, Agent::Stub, connection.clone(), cx);
         let session_id = active_session_id(panel, cx);
         let thread_id = active_thread_id(panel, cx);
 
@@ -9355,9 +9203,7 @@ mod tests {
 
         // Diverge `selected_agent` from the draft's bound agent before
         // serialize.
-        let other_agent = Agent::Custom {
-            id: "other-agent".into(),
-        };
+        let other_agent = Agent::Curator;
         panel.update(cx, |panel, _cx| {
             panel.selected_agent = other_agent.clone();
         });
@@ -9365,7 +9211,7 @@ mod tests {
         cx.run_until_parked();
 
         // Sanity-check: the draft's metadata row has agent_id="stub",
-        // not "other-agent".
+        // not "curator".
         cx.update(|_, cx| {
             let store = ThreadMetadataStore::global(cx).read(cx);
             let row = store
@@ -9442,13 +9288,6 @@ mod tests {
         panel.update_in(cx, |panel, window, cx| {
             panel.new_thread(&NewThread, window, cx);
             panel.activate_draft(true, AgentThreadSource::AgentPanel, window, cx);
-            panel.new_external_agent_thread(
-                &NewExternalAgentThread {
-                    agent: AgentId::new("external-agent"),
-                },
-                window,
-                cx,
-            );
         });
         cx.run_until_parked();
 
@@ -9506,7 +9345,6 @@ mod tests {
 
         fn connect(
             &self,
-            _delegate: agent_servers::AgentServerDelegate,
             _project: Entity<Project>,
             cx: &mut App,
         ) -> Task<Result<Rc<dyn AgentConnection>>> {
@@ -9525,7 +9363,7 @@ mod tests {
     #[gpui::test]
     async fn test_add_selection_to_loading_thread(cx: &mut TestAppContext) {
         let (panel, mut cx) = setup_visible_panel(cx).await;
-        open_thread_with_connection(&panel, StubAgentConnection::new(), &mut cx);
+        open_thread_with_test_connection(&panel, StubAgentConnection::new(), &mut cx);
         let (workspace, project, previous) = panel.read_with(&cx, |panel, _cx| {
             (
                 panel.workspace.upgrade().expect("workspace must exist"),
@@ -9563,10 +9401,9 @@ mod tests {
         let (release, ready) = async_channel::bounded(1);
         panel.update(&mut cx, |panel, cx| {
             let server = Rc::new(DelayedSelectionAgentServer { ready });
-            let agent = Agent::Custom {
-                id: server.agent_id(),
-            };
-            install_custom_agent(server.agent_id().0.as_ref(), cx);
+            // Use a key distinct from the already-open Stub thread so the
+            // delayed connection is actually the one the new draft awaits.
+            let agent = Agent::Curator;
             panel.connection_store.update(cx, |store, cx| {
                 store.request_connection(agent.clone(), server, cx);
             });
@@ -9665,7 +9502,9 @@ mod tests {
         let (panel, mut cx) = setup_visible_panel(cx).await;
         let (release, ready) = async_channel::bounded(1);
         let conversation = panel.update_in(&mut cx, |panel, window, cx| {
-            panel.open_draft_with_server(
+            open_draft_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(DelayedSelectionAgentServer { ready }),
                 window,
                 cx,
@@ -10176,7 +10015,7 @@ mod tests {
             workspace.add_panel(panel.clone(), window, cx);
             panel
         });
-        open_thread_with_connection(&panel, StubAgentConnection::new(), &mut cx);
+        open_thread_with_test_connection(&panel, StubAgentConnection::new(), &mut cx);
         let thread_id = active_thread_id(&panel, &cx);
 
         let file_path = PathBuf::from("/project/file.txt");
@@ -10289,7 +10128,7 @@ mod tests {
             workspace.add_panel(panel.clone(), window, cx);
             panel
         });
-        open_thread_with_connection(&panel, StubAgentConnection::new(), &mut cx);
+        open_thread_with_test_connection(&panel, StubAgentConnection::new(), &mut cx);
         workspace.update_in(&mut cx, |workspace, window, cx| {
             workspace.focus_panel::<AgentPanel>(window, cx);
         });
@@ -11543,7 +11382,7 @@ mod tests {
         let (panel, mut cx) = setup_panel(cx).await;
 
         let connection_a = StubAgentConnection::new();
-        open_thread_with_connection(&panel, connection_a.clone(), &mut cx);
+        open_thread_with_test_connection(&panel, connection_a.clone(), &mut cx);
         send_message(&panel, &mut cx);
 
         let session_id_a = active_session_id(&panel, &cx);
@@ -11568,7 +11407,7 @@ mod tests {
 
         // Open a new thread B — thread A should be retained in background.
         let connection_b = StubAgentConnection::new();
-        open_thread_with_connection(&panel, connection_b, &mut cx);
+        open_thread_with_test_connection(&panel, connection_b, &mut cx);
 
         panel.read_with(&cx, |panel, _cx| {
             assert_eq!(
@@ -11591,7 +11430,7 @@ mod tests {
         connection_a.set_next_prompt_updates(vec![acp::SessionUpdate::AgentMessageChunk(
             acp::ContentChunk::new("Response".into()),
         )]);
-        open_thread_with_connection(&panel, connection_a, &mut cx);
+        open_thread_with_test_connection(&panel, connection_a, &mut cx);
         send_message(&panel, &mut cx);
 
         let weak_view_a = panel.read_with(&cx, |panel, _cx| {
@@ -11607,7 +11446,7 @@ mod tests {
 
         // Open a new thread B — thread A should be retained because it is not loadable.
         let connection_b = StubAgentConnection::new();
-        open_thread_with_connection(&panel, connection_b, &mut cx);
+        open_thread_with_test_connection(&panel, connection_b, &mut cx);
 
         panel.read_with(&cx, |panel, _cx| {
             assert_eq!(
@@ -11632,7 +11471,7 @@ mod tests {
         let (panel, mut cx) = setup_panel(cx).await;
 
         let connection_a = StubAgentConnection::new();
-        open_thread_with_connection(&panel, connection_a.clone(), &mut cx);
+        open_thread_with_test_connection(&panel, connection_a.clone(), &mut cx);
         send_message(&panel, &mut cx);
 
         let session_id_a = active_session_id(&panel, &cx);
@@ -11650,7 +11489,7 @@ mod tests {
 
         // Open thread B — thread A goes to background.
         let connection_b = StubAgentConnection::new();
-        open_thread_with_connection(&panel, connection_b, &mut cx);
+        open_thread_with_test_connection(&panel, connection_b, &mut cx);
         send_message(&panel, &mut cx);
 
         let thread_id_b = active_thread_id(&panel, &cx);
@@ -12069,7 +11908,7 @@ mod tests {
         let connection = StubAgentConnection::new()
             .with_receipt_submissions(true)
             .with_supports_load_session(true);
-        open_thread_with_custom_connection(&panel, connection.clone(), &mut cx);
+        open_thread_with_agent_test_connection(&panel, Agent::Stub, connection.clone(), &mut cx);
         let saved = panel.read_with(&cx, |panel, _| {
             panel
                 .active_conversation_view()
@@ -12092,7 +11931,7 @@ mod tests {
                 cx,
             );
         });
-        open_thread_with_custom_connection(&panel, connection, &mut cx);
+        open_thread_with_agent_test_connection(&panel, Agent::Stub, connection, &mut cx);
         panel.update(&mut cx, |panel, cx| {
             panel.cleanup_retained_threads(cx);
             assert!(
@@ -12246,12 +12085,6 @@ mod tests {
             serde_json::from_str::<Agent>(r#""NativeAgent""#).unwrap(),
             Agent::NativeAgent,
         );
-        assert_eq!(
-            serde_json::from_str::<Agent>(r#"{"Custom":{"name":"my-agent"}}"#).unwrap(),
-            Agent::Custom {
-                id: "my-agent".into(),
-            },
-        );
 
         // Legacy TextThread variant deserializes to NativeAgent
         assert_eq!(
@@ -12265,11 +12098,20 @@ mod tests {
             Agent::NativeAgent,
         );
         assert_eq!(
-            serde_json::from_str::<Agent>(r#"{"custom":{"name":"my-agent"}}"#).unwrap(),
-            Agent::Custom {
-                id: "my-agent".into(),
-            },
+            serde_json::from_str::<Agent>(r#""curator""#).unwrap(),
+            Agent::Curator,
         );
+        assert_eq!(
+            serde_json::from_str::<Agent>(r#""stub""#).unwrap(),
+            Agent::Stub,
+        );
+
+        // Removed external/custom agents are not a third identity: legacy
+        // payloads naming them must fail to deserialize rather than silently
+        // relabeling the thread.
+        assert!(serde_json::from_str::<Agent>(r#"{"Custom":{"name":"my-agent"}}"#).is_err());
+        assert!(serde_json::from_str::<Agent>(r#"{"custom":{"name":"my-agent"}}"#).is_err());
+        assert!(serde_json::from_str::<Agent>(r#""external-agent""#).is_err());
 
         // Serialization uses snake_case
         assert_eq!(
@@ -12277,12 +12119,10 @@ mod tests {
             r#""native_agent""#,
         );
         assert_eq!(
-            serde_json::to_string(&Agent::Custom {
-                id: "my-agent".into()
-            })
-            .unwrap(),
-            r#"{"custom":{"name":"my-agent"}}"#,
+            serde_json::to_string(&Agent::Curator).unwrap(),
+            r#""curator""#,
         );
+        assert_eq!(serde_json::to_string(&Agent::Stub).unwrap(), r#""stub""#);
     }
 
     #[gpui::test]
@@ -12338,7 +12178,7 @@ mod tests {
         // Open thread A and send a message. With empty next_prompt_updates it
         // stays generating, so opening B will move A to retained_threads.
         let connection_a = StubAgentConnection::new().with_agent_id("agent-a".into());
-        open_thread_with_custom_connection(&panel, connection_a.clone(), &mut cx);
+        open_thread_with_agent_test_connection(&panel, Agent::Stub, connection_a.clone(), &mut cx);
         send_message(&panel, &mut cx);
         let session_id_a = active_session_id(&panel, &cx);
         let thread_id_a = active_thread_id(&panel, &cx);
@@ -12349,13 +12189,23 @@ mod tests {
         connection_c.set_next_prompt_updates(vec![acp::SessionUpdate::AgentMessageChunk(
             acp::ContentChunk::new("done".into()),
         )]);
-        open_thread_with_custom_connection(&panel, connection_c.clone(), &mut cx);
+        open_thread_with_agent_test_connection(
+            &panel,
+            Agent::Curator,
+            connection_c.clone(),
+            &mut cx,
+        );
         send_message(&panel, &mut cx);
         let thread_id_c = active_thread_id(&panel, &cx);
 
         // Open thread B — thread C (idle, non-loadable) is retained in background.
         let connection_b = StubAgentConnection::new().with_agent_id("agent-b".into());
-        open_thread_with_custom_connection(&panel, connection_b.clone(), &mut cx);
+        open_thread_with_agent_test_connection(
+            &panel,
+            Agent::Curator,
+            connection_b.clone(),
+            &mut cx,
+        );
         send_message(&panel, &mut cx);
         let session_id_b = active_session_id(&panel, &cx);
         let _thread_id_b = active_thread_id(&panel, &cx);
@@ -12513,15 +12363,12 @@ mod tests {
             cx.set_global(db::AppDatabase::test_new());
         });
 
-        let custom_agent = Agent::Custom {
-            id: "my-preferred-agent".into(),
-        };
-        cx.update(|cx| install_custom_agent("my-preferred-agent", cx));
+        let last_used_agent = Agent::Curator;
 
         // Write a known agent to the global KVP to simulate a user who has
         // previously used this agent in another workspace.
         let kvp = cx.update(|cx| KeyValueStore::global(cx));
-        write_global_last_used_agent(kvp, custom_agent.clone()).await;
+        write_global_last_used_agent(kvp, last_used_agent.clone()).await;
 
         let fs = FakeFs::new(cx.executor());
         let project = Project::test(fs.clone(), [], cx).await;
@@ -12551,7 +12398,7 @@ mod tests {
 
         panel.read_with(cx, |panel, _cx| {
             assert_eq!(
-                panel.selected_agent, custom_agent,
+                panel.selected_agent, last_used_agent,
                 "new workspace should inherit the global last-used agent"
             );
         });
@@ -12569,14 +12416,16 @@ mod tests {
             cx.set_global(db::AppDatabase::test_new());
         });
 
+        // Simulate a stale last-used agent written by a build that still had
+        // external/custom agents. The payload must no longer deserialize,
+        // so the workspace falls back to the Z-K agent.
         let kvp = cx.update(|cx| KeyValueStore::global(cx));
-        write_global_last_used_agent(
-            kvp,
-            Agent::Custom {
-                id: "uninstalled-agent".into(),
-            },
+        kvp.write_kvp(
+            LAST_USED_AGENT_KEY.to_string(),
+            r#"{"agent":{"custom":{"name":"uninstalled-agent"}}}"#.to_string(),
         )
-        .await;
+        .await
+        .expect("write stale last-used agent");
 
         let fs = FakeFs::new(cx.executor());
         let project = Project::test(fs.clone(), [], cx).await;
@@ -12612,131 +12461,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_reopened_workspace_uses_installed_global_agent_when_selected_agent_was_uninstalled(
-        cx: &mut TestAppContext,
-    ) {
-        init_test(cx);
-        cx.update(|cx| {
-            agent::ThreadStore::init_global(cx);
-            language_model::LanguageModelRegistry::test(cx);
-            install_custom_agent("workspace-agent", cx);
-            install_custom_agent("global-agent", cx);
-            // Use an isolated DB so parallel tests can't overwrite our global key.
-            cx.set_global(db::AppDatabase::test_new());
-        });
-
-        let global_agent = Agent::Custom {
-            id: "global-agent".into(),
-        };
-        let kvp = cx.update(|cx| KeyValueStore::global(cx));
-        write_global_last_used_agent(kvp, global_agent.clone()).await;
-
-        let fs = FakeFs::new(cx.executor());
-        let project = Project::test(fs.clone(), [], cx).await;
-        let multi_workspace =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace
-            .read_with(cx, |multi_workspace, _cx| {
-                multi_workspace.workspace().clone()
-            })
-            .unwrap();
-        workspace.update(cx, |workspace, _cx| {
-            workspace.set_random_database_id();
-        });
-        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
-
-        let panel = workspace.update_in(cx, |workspace, window, cx| {
-            cx.new(|cx| AgentPanel::new(workspace, window, cx))
-        });
-        panel.update(cx, |panel, cx| {
-            panel.selected_agent = Agent::Custom {
-                id: "workspace-agent".into(),
-            };
-            panel.serialize(cx);
-        });
-        cx.run_until_parked();
-
-        cx.update(|_window, cx| uninstall_custom_agent("workspace-agent", cx));
-
-        let async_cx = cx.update(|window, cx| window.to_async(cx));
-        let reloaded_panel = AgentPanel::load(workspace.downgrade(), async_cx)
-            .await
-            .expect("panel load should succeed");
-        cx.run_until_parked();
-
-        reloaded_panel.read_with(cx, |panel, _cx| {
-            assert_eq!(
-                panel.selected_agent, global_agent,
-                "an installed global agent should be used when the workspace agent was uninstalled"
-            );
-        });
-    }
-
-    #[gpui::test]
-    async fn test_opened_workspace_does_not_inherit_uninstalled_agent_from_source(
-        cx: &mut TestAppContext,
-    ) {
-        init_test(cx);
-        cx.update(|cx| {
-            agent::ThreadStore::init_global(cx);
-            language_model::LanguageModelRegistry::test(cx);
-            install_custom_agent("my-custom-agent", cx);
-        });
-
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree("/project_a", json!({ "file.txt": "" }))
-            .await;
-        fs.insert_tree("/project_b", json!({ "file.txt": "" }))
-            .await;
-        let project_a = Project::test(fs.clone(), [Path::new("/project_a")], cx).await;
-        let project_b = Project::test(fs.clone(), [Path::new("/project_b")], cx).await;
-
-        let multi_workspace =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(project_a.clone(), window, cx));
-        let workspace_a = multi_workspace
-            .read_with(cx, |mw, _cx| mw.workspace().clone())
-            .unwrap();
-        let workspace_b = multi_workspace
-            .update(cx, |multi_workspace, window, cx| {
-                multi_workspace.test_add_workspace(project_b.clone(), window, cx)
-            })
-            .unwrap();
-        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
-
-        let panel_a = workspace_a.update_in(cx, |workspace, window, cx| {
-            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
-            workspace.add_panel(panel.clone(), window, cx);
-            panel
-        });
-        panel_a.update(cx, |panel, _cx| {
-            panel.selected_agent = Agent::Custom {
-                id: "my-custom-agent".into(),
-            };
-        });
-
-        cx.update(|_window, cx| uninstall_custom_agent("my-custom-agent", cx));
-
-        let panel_b = workspace_b.update_in(cx, |workspace, window, cx| {
-            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
-            workspace.add_panel(panel.clone(), window, cx);
-            panel
-        });
-        panel_b.update_in(cx, |panel, window, cx| {
-            panel.initialize_from_source_workspace_if_needed(workspace_a.downgrade(), window, cx);
-        });
-        cx.run_until_parked();
-
-        panel_b.read_with(cx, |panel, _cx| {
-            assert_eq!(
-                panel.selected_agent,
-                Agent::NativeAgent,
-                "a newly opened project should not inherit an uninstalled agent"
-            );
-        });
-    }
-
-    #[gpui::test]
-    async fn test_restored_thread_keeps_uninstalled_agent(cx: &mut TestAppContext) {
+    async fn test_restored_thread_keeps_stub_agent(cx: &mut TestAppContext) {
         init_test(cx);
         cx.update(|cx| {
             agent::ThreadStore::init_global(cx);
@@ -12758,22 +12483,16 @@ mod tests {
         });
         let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
 
-        let external_agent_id = StubAgentServer::default_response().agent_id();
-        cx.update(|_window, cx| install_custom_agent(external_agent_id.0.as_ref(), cx));
-
         let panel = workspace.update_in(cx, |workspace, window, cx| {
             let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
             workspace.add_panel(panel.clone(), window, cx);
             panel
         });
 
-        open_thread_with_connection(&panel, StubAgentConnection::new(), cx);
+        open_thread_with_test_connection(&panel, StubAgentConnection::new(), cx);
         send_message(&panel, cx);
         let thread_id = active_thread_id(&panel, cx);
         panel.update(cx, |panel, cx| panel.serialize(cx));
-        cx.run_until_parked();
-
-        cx.update(|_window, cx| uninstall_custom_agent(external_agent_id.0.as_ref(), cx));
         cx.run_until_parked();
 
         let async_cx = cx.update(|window, cx| window.to_async(cx));
@@ -12793,9 +12512,7 @@ mod tests {
             );
             assert_eq!(
                 *conversation_view.read(cx).agent_key(),
-                Agent::Custom {
-                    id: external_agent_id.clone()
-                },
+                Agent::Stub,
                 "a restored thread should keep its original agent"
             );
         });
@@ -12826,22 +12543,45 @@ mod tests {
         });
         let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
 
-        let external_agent_id = StubAgentServer::default_response().agent_id();
-        cx.update(|_window, cx| install_custom_agent(external_agent_id.0.as_ref(), cx));
-
         let panel = workspace.update_in(cx, |workspace, window, cx| {
             let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
             workspace.add_panel(panel.clone(), window, cx);
             panel
         });
 
-        crate::test_support::open_draft_with_connection(&panel, StubAgentConnection::new(), cx);
+        panel.update_in(cx, |panel, window, cx| {
+            open_draft_with_test_server(
+                panel,
+                Agent::Stub,
+                Rc::new(StubAgentServer::new(StubAgentConnection::new())),
+                window,
+                cx,
+            );
+        });
+        cx.run_until_parked();
         crate::test_support::type_draft_prompt(&panel, "Unsent draft", cx);
         let draft_thread_id = active_thread_id(&panel, cx);
-        panel.update(cx, |panel, cx| panel.serialize(cx));
-        cx.run_until_parked();
 
-        cx.update(|_window, cx| uninstall_custom_agent(external_agent_id.0.as_ref(), cx));
+        // Simulate a draft persisted with an unknown agent id. Native-only
+        // resolution must fall back to the Z-K agent while preserving the
+        // typed prompt.
+        cx.update(|_window, cx| {
+            ThreadMetadataStore::global(cx).update(cx, |store, cx| {
+                let mut metadata = store
+                    .entry(draft_thread_id)
+                    .expect("draft metadata should exist")
+                    .clone();
+                metadata.agent_id = AgentId::new("external");
+                store.save(metadata, cx);
+            });
+        });
+        panel.update(cx, |panel, cx| {
+            panel.selected_agent = Agent::NativeAgent;
+            // Keep the stale draft out of `last_active_thread`; only the
+            // draft-slot pointer should drive restoration.
+            panel.base_view = BaseView::Uninitialized;
+            panel.serialize(cx);
+        });
         cx.run_until_parked();
 
         let async_cx = cx.update(|window, cx| window.to_async(cx));
@@ -12877,60 +12617,6 @@ mod tests {
         assert!(
             persisted_prompt.is_some_and(|blocks| !blocks.is_empty()),
             "a restored draft should keep the text the user had typed"
-        );
-    }
-
-    #[gpui::test(iterations = 25)]
-    async fn test_select_agent_action_updates_visible_draft(cx: &mut TestAppContext) {
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        cx.update(|cx| {
-            agent::ThreadStore::init_global(cx);
-            language_model::LanguageModelRegistry::test(cx);
-            <dyn fs::Fs>::set_global(fs.clone(), cx);
-        });
-
-        fs.insert_tree("/project", json!({ "file.txt": "" })).await;
-        let project = Project::test(fs.clone(), [Path::new("/project")], cx).await;
-        let multi_workspace =
-            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace
-            .read_with(cx, |multi_workspace, _cx| {
-                multi_workspace.workspace().clone()
-            })
-            .unwrap();
-        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
-
-        let panel = workspace.update_in(cx, |workspace, window, cx| {
-            let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
-            workspace.add_panel(panel.clone(), window, cx);
-            panel
-        });
-
-        panel.update_in(cx, |panel, window, cx| {
-            panel.activate_draft(false, AgentThreadSource::AgentPanel, window, cx);
-        });
-
-        cx.dispatch_action(SelectAgent {
-            agent: "my-configured-agent".to_string(),
-        });
-        cx.run_until_parked();
-
-        let expected_agent = Agent::Custom {
-            id: "my-configured-agent".into(),
-        };
-
-        panel.read_with(cx, |panel, cx| {
-            let draft = panel.draft_thread.as_ref().expect("draft should exist");
-            assert_eq!(panel.selected_agent, expected_agent);
-            assert_eq!(*draft.read(cx).agent_key(), expected_agent);
-        });
-
-        let kvp = cx.update(|_, cx| KeyValueStore::global(cx));
-        assert_eq!(
-            read_global_last_used_agent(&kvp),
-            Some(expected_agent),
-            "the selection should be persisted as the global last-used agent"
         );
     }
 
@@ -12970,16 +12656,8 @@ mod tests {
 
         let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
 
-        let agent_a = Agent::Custom {
-            id: "agent-alpha".into(),
-        };
-        let agent_b = Agent::Custom {
-            id: "agent-beta".into(),
-        };
-        cx.update(|_window, cx| {
-            install_custom_agent("agent-alpha", cx);
-            install_custom_agent("agent-beta", cx);
-        });
+        let agent_a = Agent::NativeAgent;
+        let agent_b = Agent::Curator;
 
         // Set up workspace A with agent_a
         let panel_a = workspace_a.update_in(cx, |workspace, window, cx| {
@@ -13018,14 +12696,14 @@ mod tests {
         loaded_a.read_with(cx, |panel, _cx| {
             assert_eq!(
                 panel.selected_agent, agent_a,
-                "workspace A should restore agent-alpha, not agent-beta"
+                "workspace A should restore its own native agent, not workspace B's"
             );
         });
 
         loaded_b.read_with(cx, |panel, _cx| {
             assert_eq!(
                 panel.selected_agent, agent_b,
-                "workspace B should restore agent-beta, not agent-alpha"
+                "workspace B should restore its own native agent, not workspace A's"
             );
         });
     }
@@ -13057,9 +12735,7 @@ mod tests {
 
         let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
 
-        let custom_agent = Agent::Custom {
-            id: "my-custom-agent".into(),
-        };
+        let selected_agent = Agent::Stub;
 
         let panel = workspace.update_in(cx, |workspace, window, cx| {
             let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
@@ -13067,9 +12743,9 @@ mod tests {
             panel
         });
 
-        // Set selected_agent to a custom agent
+        // Set selected_agent to the test-only Stub agent.
         panel.update(cx, |panel, _cx| {
-            panel.selected_agent = custom_agent.clone();
+            panel.selected_agent = selected_agent.clone();
         });
 
         // Call new_thread, which internally calls external_thread(None, ...)
@@ -13080,8 +12756,8 @@ mod tests {
 
         panel.read_with(cx, |panel, _cx| {
             assert_eq!(
-                panel.selected_agent, custom_agent,
-                "selected_agent should remain the custom agent after new_thread"
+                panel.selected_agent, selected_agent,
+                "selected_agent should remain the Stub agent after new_thread"
             );
             assert!(
                 panel.active_conversation_view().is_some(),
@@ -13137,13 +12813,11 @@ mod tests {
             draft.entity_id()
         });
 
-        // Switch selected_agent to a custom agent, then activate_draft again.
+        // Switch selected_agent to Curator, then activate_draft again.
         // The stale NativeAgent draft should be replaced.
-        let custom_agent = Agent::Custom {
-            id: "my-custom-agent".into(),
-        };
+        let curator = Agent::Curator;
         panel.update_in(cx, |panel, window, cx| {
-            panel.selected_agent = custom_agent.clone();
+            panel.selected_agent = curator.clone();
             panel.activate_draft(true, AgentThreadSource::AgentPanel, window, cx);
         });
 
@@ -13156,8 +12830,8 @@ mod tests {
             );
             assert_eq!(
                 *draft.read(cx).agent_key(),
-                custom_agent,
-                "the new draft should use the custom agent"
+                curator,
+                "the new draft should use Curator"
             );
         });
 
@@ -13386,7 +13060,7 @@ mod tests {
     /// draft for agent B — not reuse the existing ephemeral draft that
     /// was bound to agent A.
     #[gpui::test]
-    async fn test_new_external_agent_replaces_mismatched_ephemeral_draft(cx: &mut TestAppContext) {
+    async fn test_new_agent_replaces_mismatched_ephemeral_draft(cx: &mut TestAppContext) {
         init_test(cx);
         let fs = FakeFs::new(cx.executor());
         cx.update(|cx| {
@@ -13520,7 +13194,9 @@ mod tests {
 
         // Create a draft with a custom stub server that connects synchronously.
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_draft_with_server(
+            open_draft_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::new(StubAgentConnection::new())),
                 window,
                 cx,
@@ -13545,12 +13221,13 @@ mod tests {
         // into `retained_threads` (keeping the user's prompt accessible
         // from the sidebar) and a fresh empty draft on the new agent
         // should become active.
-        cx.dispatch_action(NewExternalAgentThread {
-            agent: Agent::Stub.id(),
+        panel.update_in(cx, |panel, window, cx| {
+            panel.selected_agent = Agent::Curator;
+            panel.activate_new_thread(true, AgentThreadSource::AgentPanel, window, cx);
         });
         cx.run_until_parked();
 
-        // A new draft should have been created for the Stub agent.
+        // A new draft should have been created for Curator.
         panel.read_with(cx, |panel, cx| {
             let draft = panel.draft_thread.as_ref().expect("draft should exist");
             assert_ne!(
@@ -13560,7 +13237,7 @@ mod tests {
             );
             assert_eq!(
                 *draft.read(cx).agent_key(),
-                Agent::Stub,
+                Agent::Curator,
                 "new draft should use the new agent"
             );
             assert!(
@@ -13891,14 +13568,14 @@ mod tests {
     async fn test_selected_agent_syncs_when_navigating_between_threads(cx: &mut TestAppContext) {
         let (panel, mut cx) = setup_panel(cx).await;
 
-        let stub_agent = Agent::Custom { id: "Test".into() };
+        let stub_agent = Agent::Stub;
 
         // Open thread A and send a message so it is retained.
         let connection_a = StubAgentConnection::new();
         connection_a.set_next_prompt_updates(vec![acp::SessionUpdate::AgentMessageChunk(
             acp::ContentChunk::new("response a".into()),
         )]);
-        open_thread_with_connection(&panel, connection_a, &mut cx);
+        open_thread_with_test_connection(&panel, connection_a, &mut cx);
         let _session_id_a = active_session_id(&panel, &cx);
         let thread_id_a = active_thread_id(&panel, &cx);
         send_message(&panel, &mut cx);
@@ -13909,23 +13586,21 @@ mod tests {
         });
 
         // Open thread B with a different agent — thread A goes to retained.
-        let custom_agent = Agent::Custom {
-            id: "my-custom-agent".into(),
-        };
+        let curator = Agent::Curator;
         let connection_b = StubAgentConnection::new()
-            .with_agent_id("my-custom-agent".into())
-            .with_telemetry_id("my-custom-agent".into());
+            .with_agent_id("curator".into())
+            .with_telemetry_id("curator".into());
         connection_b.set_next_prompt_updates(vec![acp::SessionUpdate::AgentMessageChunk(
             acp::ContentChunk::new("response b".into()),
         )]);
-        open_thread_with_custom_connection(&panel, connection_b, &mut cx);
+        open_thread_with_agent_test_connection(&panel, curator.clone(), connection_b, &mut cx);
         send_message(&panel, &mut cx);
         cx.run_until_parked();
 
         panel.read_with(&cx, |panel, _cx| {
             assert_eq!(
-                panel.selected_agent, custom_agent,
-                "selected_agent should have changed to the custom agent"
+                panel.selected_agent, curator,
+                "selected_agent should have changed to Curator"
             );
         });
 
@@ -14119,7 +13794,7 @@ mod tests {
         });
 
         // Open a thread so the panel has an active editor.
-        open_thread_with_connection(&panel, StubAgentConnection::new(), &mut cx);
+        open_thread_with_test_connection(&panel, StubAgentConnection::new(), &mut cx);
 
         // Focus the agent panel.
         workspace.update_in(&mut cx, |workspace, window, cx| {
@@ -14145,164 +13820,6 @@ mod tests {
                 "Focus should remain on the agent panel after pressing '/'"
             );
         });
-    }
-
-    /// Connection that tracks closed sessions and detects prompts against
-    /// sessions that no longer exist, used to reproduce session disassociation.
-    #[derive(Clone, Default)]
-    struct DisassociationTrackingConnection {
-        next_session_number: Arc<Mutex<usize>>,
-        sessions: Arc<Mutex<HashSet<acp_v2::SessionId>>>,
-        closed_sessions: Arc<Mutex<Vec<acp_v2::SessionId>>>,
-        missing_prompt_sessions: Arc<Mutex<Vec<acp_v2::SessionId>>>,
-    }
-
-    impl DisassociationTrackingConnection {
-        fn new() -> Self {
-            Self::default()
-        }
-
-        fn create_session(
-            self: Rc<Self>,
-            session_id: acp_v2::SessionId,
-            project: Entity<Project>,
-            work_dirs: PathList,
-            title: Option<SharedString>,
-            cx: &mut App,
-        ) -> Entity<AcpThread> {
-            self.sessions.lock().insert(session_id.clone());
-
-            let action_log = cx.new(|_| ActionLog::new(project.clone()));
-            cx.new(|cx| {
-                AcpThread::new(
-                    None,
-                    title,
-                    Some(work_dirs),
-                    self,
-                    project,
-                    action_log,
-                    session_id,
-                    watch::Receiver::constant(
-                        acp_v2::PromptCapabilities::new()
-                            .image(acp_v2::PromptImageCapabilities::new())
-                            .audio(acp_v2::PromptAudioCapabilities::new())
-                            .embedded_context(acp_v2::PromptEmbeddedContextCapabilities::new()),
-                    ),
-                    cx,
-                )
-            })
-        }
-    }
-
-    impl AgentConnection for DisassociationTrackingConnection {
-        fn agent_id(&self) -> AgentId {
-            agent::ZED_AGENT_ID.clone()
-        }
-
-        fn telemetry_id(&self) -> SharedString {
-            "disassociation-tracking-test".into()
-        }
-
-        fn new_session(
-            self: Rc<Self>,
-            project: Entity<Project>,
-            work_dirs: PathList,
-            cx: &mut App,
-        ) -> Task<Result<Entity<AcpThread>>> {
-            let session_id = {
-                let mut next_session_number = self.next_session_number.lock();
-                let session_id = acp_v2::SessionId::new(format!(
-                    "disassociation-tracking-session-{}",
-                    *next_session_number
-                ));
-                *next_session_number += 1;
-                session_id
-            };
-            let thread = self.create_session(session_id, project, work_dirs, None, cx);
-            Task::ready(Ok(thread))
-        }
-
-        fn supports_load_session(&self) -> bool {
-            true
-        }
-
-        fn load_session(
-            self: Rc<Self>,
-            session_id: acp_v2::SessionId,
-            project: Entity<Project>,
-            work_dirs: PathList,
-            title: Option<SharedString>,
-            cx: &mut App,
-        ) -> Task<Result<Entity<AcpThread>>> {
-            let thread = self.create_session(session_id, project, work_dirs, title, cx);
-            thread.update(cx, |thread, cx| {
-                thread
-                    .handle_session_update(
-                        acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new(
-                            "Restored user message".into(),
-                        )),
-                        cx,
-                    )
-                    .expect("restored user message should be applied");
-                thread
-                    .handle_session_update(
-                        acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(
-                            "Restored assistant message".into(),
-                        )),
-                        cx,
-                    )
-                    .expect("restored assistant message should be applied");
-            });
-            Task::ready(Ok(thread))
-        }
-
-        fn supports_close_session(&self) -> bool {
-            true
-        }
-
-        fn close_session(
-            self: Rc<Self>,
-            session_id: &acp_v2::SessionId,
-            _cx: &mut App,
-        ) -> Task<Result<()>> {
-            self.sessions.lock().remove(session_id);
-            self.closed_sessions.lock().push(session_id.clone());
-            Task::ready(Ok(()))
-        }
-
-        fn auth_methods(&self) -> &[acp_v2::AuthMethod] {
-            &[]
-        }
-
-        fn authenticate(
-            &self,
-            _method_id: acp_v2::AuthMethodId,
-            _cx: &mut App,
-        ) -> Task<Result<()>> {
-            Task::ready(Ok(()))
-        }
-
-        fn prompt(
-            &self,
-            params: acp_v2::PromptRequest,
-            _cx: &mut App,
-        ) -> Task<Result<acp::PromptResponse>> {
-            let session_id = params.session_id;
-            if !self.sessions.lock().contains(&session_id) {
-                self.missing_prompt_sessions.lock().push(session_id);
-                return Task::ready(Err(anyhow!("Session not found")));
-            }
-
-            Task::ready(Ok(acp::PromptResponse::new(acp::StopReason::EndTurn)))
-        }
-
-        fn cancel(&self, _session_id: &acp_v2::SessionId, _cx: &mut App) -> anyhow::Result<()> {
-            Ok(())
-        }
-
-        fn into_any(self: Rc<Self>) -> Rc<dyn Any> {
-            self
-        }
     }
 
     async fn setup_workspace_panel(
@@ -14337,202 +13854,6 @@ mod tests {
         (workspace, panel, cx)
     }
 
-    /// Reproduces the retained-thread reset race:
-    ///
-    /// 1. Thread A is active and Connected.
-    /// 2. User switches to thread B → A goes to retained_threads.
-    /// 3. A thread_error is set on retained A's thread view.
-    /// 4. AgentServersUpdated fires → retained A's handle_agent_servers_updated
-    ///    sees has_thread_error=true → calls reset() → close_all_sessions →
-    ///    session X removed, state = Loading.
-    /// 5. User reopens thread X via open_thread → load_agent_thread checks
-    ///    retained A's has_session → returns false (state is Loading) →
-    ///    creates new ConversationView C.
-    /// 6. Both A's reload task and C's load task complete → both call
-    ///    load_session(X) → both get Connected with session X.
-    /// 7. A is eventually cleaned up → on_release → close_all_sessions →
-    ///    removes session X.
-    /// 8. C sends → "Session not found".
-    #[gpui::test]
-    async fn test_retained_thread_reset_race_disassociates_session(cx: &mut TestAppContext) {
-        let (_workspace, panel, mut cx) = setup_workspace_panel(cx).await;
-        cx.run_until_parked();
-
-        let connection = DisassociationTrackingConnection::new();
-        panel.update(&mut cx, |panel, cx| {
-            panel.connection_store.update(cx, |store, cx| {
-                store.restart_connection(
-                    Agent::Stub,
-                    Rc::new(StubAgentServer::new(connection.clone())),
-                    cx,
-                );
-            });
-        });
-        cx.run_until_parked();
-
-        // Step 1: Open thread A and send a message.
-        panel.update_in(&mut cx, |panel, window, cx| {
-            panel.external_thread(
-                Some(Agent::Stub),
-                None,
-                None,
-                None,
-                None,
-                true,
-                AgentThreadSource::AgentPanel,
-                window,
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        send_message(&panel, &mut cx);
-
-        let session_id_a = active_session_id(&panel, &cx);
-        let _thread_id_a = active_thread_id(&panel, &cx);
-
-        // Step 2: Open thread B → A goes to retained_threads.
-        panel.update_in(&mut cx, |panel, window, cx| {
-            panel.external_thread(
-                Some(Agent::Stub),
-                None,
-                None,
-                None,
-                None,
-                true,
-                AgentThreadSource::AgentPanel,
-                window,
-                cx,
-            );
-        });
-        cx.run_until_parked();
-        send_message(&panel, &mut cx);
-
-        // Confirm A is retained.
-        panel.read_with(&cx, |panel, _cx| {
-            assert!(
-                panel.retained_threads.contains_key(&_thread_id_a),
-                "thread A should be in retained_threads after switching to B"
-            );
-        });
-
-        // Step 3: Set a thread_error on retained A's active thread view.
-        // This simulates an API error that occurred before the user switched
-        // away, or a transient failure.
-        let retained_conversation_a = panel.read_with(&cx, |panel, _cx| {
-            panel
-                .retained_threads
-                .get(&_thread_id_a)
-                .expect("thread A should be retained")
-                .clone()
-        });
-        retained_conversation_a.update(&mut cx, |conversation, cx| {
-            if let Some(thread_view) = conversation.active_thread() {
-                thread_view.update(cx, |view, cx| {
-                    view.handle_thread_error(
-                        crate::conversation_view::ThreadError::Other {
-                            message: "simulated error".into(),
-                            acp_error_code: None,
-                        },
-                        cx,
-                    );
-                });
-            }
-        });
-
-        // Confirm the thread error is set.
-        retained_conversation_a.read_with(&cx, |conversation, cx| {
-            let connected = conversation.as_connected().expect("should be connected");
-            assert!(
-                connected.has_thread_error(cx),
-                "retained A should have a thread error"
-            );
-        });
-
-        // Step 4: Emit AgentServersUpdated → retained A's
-        // handle_agent_servers_updated sees has_thread_error=true,
-        // calls reset(), which closes session X and sets state=Loading.
-        //
-        // Critically, we do NOT call run_until_parked between the emit
-        // and open_thread. The emit's synchronous effects (event delivery
-        // → reset() → close_all_sessions → state=Loading) happen during
-        // the update's flush_effects. But the async reload task spawned
-        // by initial_state has NOT been polled yet.
-        panel.update(&mut cx, |panel, cx| {
-            panel.project.update(cx, |project, cx| {
-                project
-                    .agent_server_store()
-                    .update(cx, |_store, cx| cx.emit(project::AgentServersUpdated));
-            });
-        });
-        // After this update returns, the retained ConversationView is in
-        // Loading state (reset ran synchronously), but its async reload
-        // task hasn't executed yet.
-
-        // Step 5: Immediately open thread X via open_thread, BEFORE
-        // the retained view's async reload completes. load_agent_thread
-        // checks retained A's has_session → returns false (state is
-        // Loading) → creates a NEW ConversationView C for session X.
-        panel.update_in(&mut cx, |panel, window, cx| {
-            panel.open_thread(session_id_a.clone(), None, None, window, cx);
-        });
-
-        // NOW settle everything: both async tasks (A's reload and C's load)
-        // complete, both register session X.
-        cx.run_until_parked();
-
-        // Verify session A is the active session via C.
-        panel.read_with(&cx, |panel, cx| {
-            let active_session = panel
-                .active_agent_thread(cx)
-                .map(|t| t.read(cx).session_id().clone());
-            assert_eq!(
-                active_session,
-                Some(session_id_a.clone()),
-                "session A should be the active session after open_thread"
-            );
-        });
-
-        // Step 6: Force the retained ConversationView A to be dropped
-        // while the active view (C) still has the same session.
-        // We can't use remove_thread because C shares the same ThreadId
-        // and remove_thread would kill the active view too. Instead,
-        // directly remove from retained_threads and drop the handle
-        // so on_release → close_all_sessions fires only on A.
-        drop(retained_conversation_a);
-        panel.update(&mut cx, |panel, _cx| {
-            panel.remove_retained_thread(&_thread_id_a);
-        });
-        cx.run_until_parked();
-
-        // The key assertion: sending messages on the ACTIVE view (C)
-        // must succeed. If the session was disassociated by A's cleanup,
-        // this will fail with "Session not found".
-        send_message(&panel, &mut cx);
-        send_message(&panel, &mut cx);
-
-        let missing = connection.missing_prompt_sessions.lock().clone();
-        assert!(
-            missing.is_empty(),
-            "session should not be disassociated after retained thread reset race, \
-             got missing prompt sessions: {:?}",
-            missing
-        );
-
-        panel.read_with(&cx, |panel, cx| {
-            let active_view = panel
-                .active_conversation_view()
-                .expect("conversation should remain open");
-            let connected = active_view
-                .read(cx)
-                .as_connected()
-                .expect("conversation should be connected");
-            assert!(
-                !connected.has_thread_error(cx),
-                "conversation should not have a thread error"
-            );
-        });
-    }
-
     #[gpui::test]
     async fn test_initialize_from_source_transfers_draft_to_fresh_panel(cx: &mut TestAppContext) {
         init_test(cx);
@@ -14564,13 +13885,6 @@ mod tests {
 
         let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
 
-        cx.update(|_window, cx| {
-            install_custom_agent(
-                StubAgentServer::default_response().agent_id().0.as_ref(),
-                cx,
-            )
-        });
-
         // Set up panel_a with an active thread and type draft text.
         let panel_a = workspace_a.update_in(cx, |workspace, window, cx| {
             let panel = cx.new(|cx| AgentPanel::new(workspace, window, cx));
@@ -14580,7 +13894,9 @@ mod tests {
         cx.run_until_parked();
 
         panel_a.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::default_response()),
                 window,
                 cx,
@@ -14830,7 +14146,9 @@ mod tests {
         cx.run_until_parked();
 
         panel_a.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::default_response()),
                 window,
                 cx,
@@ -14854,7 +14172,9 @@ mod tests {
         cx.run_until_parked();
 
         panel_b.update_in(cx, |panel, window, cx| {
-            panel.open_external_thread_with_server(
+            open_thread_with_test_server(
+                panel,
+                Agent::Stub,
                 Rc::new(StubAgentServer::default_response()),
                 window,
                 cx,
@@ -14921,27 +14241,20 @@ mod tests {
         }
     }
 
-    // expect: [S11] collab admits the native agents and clamps external ones.
+    // expect: [S11] collab admits the native agents and clamps the non-native
+    // test-only Stub agent. External/custom harnesses no longer exist.
     #[test]
-    fn collab_clamp_allows_native_agents_and_clamps_external() {
+    fn collab_clamp_allows_native_agents_and_clamps_non_native() {
         assert_eq!(
             clamp_agent_for_collab(Agent::NativeAgent, true),
             Agent::NativeAgent
         );
         assert_eq!(clamp_agent_for_collab(Agent::Curator, true), Agent::Curator);
         assert_eq!(
-            clamp_agent_for_collab(
-                Agent::Custom {
-                    id: "external".into()
-                },
-                true
-            ),
+            clamp_agent_for_collab(Agent::Stub, true),
             Agent::NativeAgent
         );
-        let custom = Agent::Custom {
-            id: "external".into(),
-        };
-        assert_eq!(clamp_agent_for_collab(custom.clone(), false), custom);
+        assert_eq!(clamp_agent_for_collab(Agent::Stub, false), Agent::Stub);
     }
 
     #[gpui::test]
@@ -14995,9 +14308,7 @@ mod tests {
         // side effect; `create_thread_with_options` must restore it so the
         // user's last-used agent isn't silently flipped by an agent-initiated
         // call.
-        let override_agent = Agent::Custom {
-            id: "override-agent".into(),
-        };
+        let override_agent = Agent::Curator;
         let (override_id, override_used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
             panel.create_thread_with_options(
                 CreateThreadOptions {
@@ -15031,8 +14342,8 @@ mod tests {
         });
     }
 
-    /// S11: collab admits Curator as a native agent; external/custom agents
-    /// remain clamped to the Z-K agent.
+    /// S11: collab admits Curator as a native agent; the non-native
+    /// test-only Stub remains clamped to the Z-K agent.
     #[gpui::test]
     async fn collab_selected_agent_allows_curator(cx: &mut TestAppContext) {
         let (panel, mut cx) = setup_panel(cx).await;
@@ -15049,14 +14360,12 @@ mod tests {
         );
 
         panel.update(&mut cx, |panel, _cx| {
-            panel.selected_agent = Agent::Custom {
-                id: "external".into(),
-            };
+            panel.selected_agent = Agent::Stub;
         });
         assert_eq!(
             panel.read_with(&cx, |panel, cx| panel.selected_agent(cx)),
             Agent::NativeAgent,
-            "external/custom agents remain clamped in collab"
+            "the non-native Stub agent is clamped in collab"
         );
     }
 
@@ -15114,9 +14423,7 @@ mod tests {
         let (_id, used_agent) = panel.update_in(&mut cx, |panel, window, cx| {
             panel.create_thread_with_options(
                 CreateThreadOptions {
-                    agent: Some(Agent::Custom {
-                        id: "external".into(),
-                    }),
+                    agent: Some(Agent::Stub),
                     ..Default::default()
                 },
                 AgentThreadSource::AgentPanel,
@@ -15132,8 +14439,7 @@ mod tests {
         );
     }
 
-    /// S11: collab restores a Curator draft as Curator and clamps an
-    /// installed external agent's draft to the Z-K agent.
+    /// S11: collab restores a Curator draft as Curator.
     #[gpui::test]
     async fn collab_restore_new_draft_allows_curator(cx: &mut TestAppContext) {
         let (panel, mut cx) = setup_panel(cx).await;
@@ -15172,39 +14478,6 @@ mod tests {
         panel.read_with(&cx, |panel, cx| {
             let draft = panel.draft_thread.as_ref().expect("draft restored");
             assert_eq!(*draft.read(cx).agent_key(), Agent::Curator);
-        });
-
-        // An installed external agent's draft clamps to the Z-K agent.
-        cx.update(|_window, cx| install_custom_agent("external", cx));
-        let external_draft = ThreadId::new();
-        cx.update(|_window, cx| {
-            ThreadMetadataStore::global(cx).update(cx, |store, cx| {
-                store.save(
-                    crate::thread_metadata_store::ThreadMetadata {
-                        thread_id: external_draft,
-                        session_id: None,
-                        agent_id: AgentId::new("external"),
-                        title: Some("External draft".into()),
-                        title_override: None,
-                        updated_at: Utc::now(),
-                        created_at: Some(Utc::now()),
-                        interacted_at: None,
-                        worktree_paths: WorktreePaths::from_folder_paths(&PathList::default()),
-                        remote_connection: None,
-                        archived: false,
-                    },
-                    cx,
-                );
-            });
-        });
-
-        panel.update_in(&mut cx, |panel, window, cx| {
-            panel.restore_new_draft(external_draft, window, cx);
-        });
-
-        panel.read_with(&cx, |panel, cx| {
-            let draft = panel.draft_thread.as_ref().expect("draft restored");
-            assert_eq!(*draft.read(cx).agent_key(), Agent::NativeAgent);
         });
     }
 

@@ -44,13 +44,9 @@ use lsp::{
     LanguageServerId, LanguageServerName,
 };
 #[cfg(not(windows))]
-use project::{
-    AgentId,
-    context_server_store::{ContextServerStatus, ServerStatusChangedEvent},
-};
+use project::context_server_store::{ContextServerStatus, ServerStatusChangedEvent};
 use project::{
     CompletionSource, LanguageServerLogType, ProgressToken, Project, ProjectPath,
-    agent_server_store::AgentServerCommand,
     buffer_store::BufferStoreEvent,
     image_store,
     lsp_store::log_store::{
@@ -6253,7 +6249,7 @@ async fn test_remote_global_skills_leave_the_index_when_their_agent_is_dropped(
     let project_id = test.project.entity_id();
 
     // A second agent that lists the project's skills without a session, as
-    // the settings page's refresh does while an external agent is selected.
+    // the settings page's refresh does.
     let local_fs = test
         .project
         .read_with(cx, |project, _| project.fs().clone());
@@ -6365,176 +6361,6 @@ async fn test_create_and_trash_remote_global_skills(
     );
     cx.run_until_parked();
     assert!(test.global_skills(cx).is_empty());
-}
-
-#[gpui::test]
-async fn test_remote_external_agent_server(
-    cx: &mut TestAppContext,
-    server_cx: &mut TestAppContext,
-) {
-    let fs = FakeFs::new(server_cx.executor());
-    fs.insert_tree(path!("/project"), json!({})).await;
-
-    let (project, _headless_project) = init_test(&fs, cx, server_cx).await;
-    project
-        .update(cx, |project, cx| {
-            project.find_or_create_worktree(path!("/project"), true, cx)
-        })
-        .await
-        .unwrap();
-    let names = project.update(cx, |project, cx| {
-        project
-            .agent_server_store()
-            .read(cx)
-            .external_agents()
-            .map(|name| name.to_string())
-            .collect::<Vec<_>>()
-    });
-    pretty_assertions::assert_eq!(names, Vec::<String>::new());
-    server_cx.update_global::<SettingsStore, _>(|settings_store, cx| {
-        settings_store
-            .set_server_settings(
-                &json!({
-                    "agent_servers": {
-                        "foo": {
-                            "type": "custom",
-                            "command": "foo-cli",
-                            "args": ["--flag"],
-                            "env": {
-                                "VAR": "val"
-                            }
-                        }
-                    }
-                })
-                .to_string(),
-                cx,
-            )
-            .unwrap();
-    });
-    server_cx.run_until_parked();
-    cx.run_until_parked();
-    let names = project.update(cx, |project, cx| {
-        project
-            .agent_server_store()
-            .read(cx)
-            .external_agents()
-            .map(|name| name.to_string())
-            .collect::<Vec<_>>()
-    });
-    pretty_assertions::assert_eq!(names, ["foo"]);
-    let command = project
-        .update(cx, |project, cx| {
-            project.agent_server_store().update(cx, |store, cx| {
-                store
-                    .get_external_agent(&"foo".into())
-                    .unwrap()
-                    .get_command(
-                        vec![],
-                        HashMap::from_iter([("OTHER_VAR".into(), "other-val".into())]),
-                        &mut cx.to_async(),
-                    )
-            })
-        })
-        .await
-        .unwrap()
-        .command;
-    assert_eq!(
-        command,
-        AgentServerCommand {
-            path: "foo-cli".into(),
-            args: vec!["--flag".into()],
-            env: Some(HashMap::from_iter([
-                ("NO_BROWSER".into(), "1".into()),
-                ("VAR".into(), "val".into()),
-                ("OTHER_VAR".into(), "other-val".into())
-            ]))
-        }
-    );
-}
-
-#[cfg(not(windows))]
-#[gpui::test]
-async fn test_remote_external_agent_receives_env_over_stdin(
-    cx: &mut TestAppContext,
-    server_cx: &mut TestAppContext,
-) {
-    let fs = FakeFs::new(server_cx.executor());
-    fs.insert_tree(path!("/project"), json!({})).await;
-    let (project, _headless_project) = init_test(&fs, cx, server_cx).await;
-    project
-        .update(cx, |project, cx| {
-            project.find_or_create_worktree(path!("/project"), true, cx)
-        })
-        .await
-        .unwrap();
-    cx.executor().allow_parking();
-
-    let output_dir = tempfile::tempdir().unwrap();
-    let output_path = output_dir.path().join("launch");
-    let args = stdio_launch_args(
-        &output_path,
-        r#"{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}"#,
-    );
-    server_cx.update_global(|settings_store: &mut SettingsStore, cx| {
-        settings_store
-            .set_server_settings(
-                &json!({
-                    "agent_servers": {
-                        "foo": {
-                            "type": "custom",
-                            "command": "/bin/sh",
-                            "args": args,
-                            "env": { "AGENT_TOKEN": "agent-secret-sentinel" }
-                        }
-                    }
-                })
-                .to_string(),
-                cx,
-            )
-            .unwrap();
-    });
-    server_cx.run_until_parked();
-    cx.run_until_parked();
-
-    let agent_server_store =
-        project.read_with(cx, |project, _| project.agent_server_store().clone());
-    let command = agent_server_store
-        .update(cx, |store, cx| {
-            store
-                .get_external_agent(&"foo".into())
-                .unwrap()
-                .get_command(vec![], HashMap::default(), &mut cx.to_async())
-        })
-        .await
-        .unwrap();
-    let connection = agent_servers::AcpConnection::stdio(
-        AgentId::new("foo"),
-        project.clone(),
-        command,
-        agent_server_store.downgrade(),
-        None,
-        HashMap::default(),
-        &mut cx.to_async(),
-    )
-    .await
-    .unwrap();
-
-    let (launched, first_message) = read_stdio_launch(&output_path);
-    assert_eq!(launched.program, "/bin/sh");
-    assert_eq!(launched.args, args);
-    assert_eq!(
-        launched.env,
-        HashMap::from_iter([
-            (String::from("NO_BROWSER"), String::from("1")),
-            (
-                String::from("AGENT_TOKEN"),
-                String::from("agent-secret-sentinel")
-            ),
-        ])
-    );
-    assert_eq!(launched.working_dir.as_deref(), Some(path!("/project")));
-    assert_eq!(first_message["method"], "initialize");
-    drop(connection);
 }
 
 #[cfg(not(windows))]

@@ -582,9 +582,9 @@ pub mod agent {
             ToggleModelSelector,
             /// Cycles through favorited models in the ACP model selector.
             CycleFavoriteModels,
-            /// Triggers re-authentication on Gemini
+            /// Triggers re-authentication for the active agent.
             ReauthenticateAgent,
-            /// Logs out of the current external agent
+            /// Logs out of the active agent.
             LogoutAgent,
             /// Add the current selection as context for threads in the agent panel.
             #[action(deprecated_aliases = ["assistant::QuoteSelection", "agent::QuoteSelection"])]
@@ -595,17 +595,6 @@ pub mod agent {
             PasteRaw,
         ]
     );
-
-    /// Selects the agent used for new threads in the agent panel, without
-    /// opening the panel. The selected agent is launched the next time the
-    /// panel is opened.
-    #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
-    #[action(namespace = agent)]
-    #[serde(deny_unknown_fields)]
-    pub struct SelectAgent {
-        /// The id of the agent to select.
-        pub agent: String,
-    }
 
     /// Opens a new agent thread with the provided branch diff for review.
     #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
@@ -923,8 +912,6 @@ pub mod agents_sidebar {
         [
             /// Moves focus to the sidebar's search/filter editor.
             FocusSidebarFilter,
-            /// Opens the modal that imports threads from external agents.
-            ImportThreads,
         ]
     );
 }

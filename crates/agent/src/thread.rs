@@ -1356,8 +1356,8 @@ pub struct AvailableAgent {
     pub name: SharedString,
     /// Whether this is Zed's built-in native agent.
     pub is_native: bool,
-    /// Models available for this agent. May be empty if models are not
-    /// enumerated up front (e.g., external agents that choose their own).
+    /// Models available for this agent. Empty when the agent does not
+    /// enumerate models up front.
     pub models: Vec<AvailableModel>,
 }
 
