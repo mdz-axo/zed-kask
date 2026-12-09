@@ -28,10 +28,9 @@ use crate::reliability::{
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
-    Prediction, RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
-    SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
-    ScientificHeadroom, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE,
-    VARIANT_ROLES, VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
+    Prediction, RUBRIC_KIND_DISQUALIFIER, ResolutionToken, Rubric, ScientificHeadroom,
+    ScientificOutcome, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE,
+    VARIANT_ROLES, VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -193,14 +192,44 @@ fn fitness_from_row(row: &DbRow) -> Result<FitnessRecord, ExperimentationError> 
 }
 
 fn selection_from_row(row: &DbRow) -> Result<SelectionRecord, ExperimentationError> {
+    let verdict_text = row.get_str(2)?;
+    let scientific_text = optional_text(row, 7);
+    // The stored pair is the fossil of the typed resolution: a scientific
+    // outcome always carries its own token in `verdict`, while a legacy
+    // verdict has no `scientific_outcome`. A mismatch is a corrupt row, not
+    // a resolution the registry can represent.
+    let verdict = match scientific_text.as_deref() {
+        Some(outcome_text) => {
+            let outcome = outcome_text.parse::<ScientificOutcome>().map_err(|_| {
+                ExperimentationError::InvalidStoredSelection(format!(
+                    "scientific_outcome {outcome_text:?} is not a known outcome"
+                ))
+            })?;
+            if verdict_text != outcome.as_str() {
+                return Err(ExperimentationError::InvalidStoredSelection(format!(
+                    "verdict {verdict_text:?} does not match scientific_outcome {outcome_text:?}"
+                )));
+            }
+            ResolutionToken::Scientific(outcome)
+        }
+        None => match verdict_text {
+            "selected" => ResolutionToken::Selected,
+            "rejected" => ResolutionToken::Rejected,
+            other => {
+                return Err(ExperimentationError::InvalidStoredSelection(format!(
+                    "verdict {other:?} has no scientific_outcome"
+                )));
+            }
+        },
+    };
     Ok(SelectionRecord {
         id: row.get_str(0)?.to_string(),
         experiment_id: row.get_str(1)?.to_string(),
-        verdict: row.get_str(2)?.to_string(),
+        verdict,
         selected_variant_id: optional_text(row, 3),
         reject_reasons: row.get_json(4)?,
         algedonic_reference: optional_text(row, 5),
-        scientific_outcome: optional_text(row, 7),
+        scientific_outcome: verdict.scientific_outcome(),
         rubric_outcomes: row.get_json(8)?,
         created_at: row.get_str(6)?.to_string(),
     })
@@ -1232,11 +1261,10 @@ impl ExperimentationStore {
     pub fn record_selection_with_outcomes(
         &self,
         experiment_id: &str,
-        verdict: &str,
+        resolution: ResolutionToken,
         selected_variant_id: Option<&str>,
         reject_reasons: &[String],
         algedonic_reference: Option<&str>,
-        scientific_outcome: Option<&str>,
         rubric_outcomes: &[DisqualifierOutcome],
     ) -> Result<(SelectionRecord, ExperimentRecord), ExperimentationError> {
         let experiment = self.experiment_by_id(experiment_id)?;
@@ -1245,44 +1273,15 @@ impl ExperimentationStore {
                 experiment_id.to_string(),
             ));
         }
-        // The resolution token is either a legacy verdict (selected/rejected)
-        // or a typed scientific outcome (task `f1a90cd2`). A scientific
-        // outcome is stored as itself — never renamed to selected/rejected,
-        // which would mislabel the fossil.
-        match scientific_outcome {
-            Some(outcome) => {
-                if !SCIENTIFIC_OUTCOMES.contains(&outcome) {
-                    return Err(ExperimentationError::UnknownScientificOutcome(
-                        outcome.to_string(),
-                    ));
-                }
-                if verdict != outcome {
-                    return Err(ExperimentationError::SelectionResolutionConflict(
-                        "a verdict beside a scientific_outcome",
-                    ));
-                }
-                // A rejection names why; every other outcome stands on the
-                // typed field alone.
-                if outcome == SCIENTIFIC_OUTCOME_REJECTED && reject_reasons.is_empty() {
-                    return Err(ExperimentationError::RejectedWithoutReasons);
-                }
-            }
-            // With no scientific outcome the token is a verdict, and the
-            // verdict vocabulary is closed: an outcome word here would be
-            // stored with a NULL scientific_outcome.
-            None => match verdict {
-                VERDICT_SELECTED => {
-                    if selected_variant_id.is_none() {
-                        return Err(ExperimentationError::SelectedWithoutVariant);
-                    }
-                }
-                VERDICT_REJECTED => {
-                    if reject_reasons.is_empty() {
-                        return Err(ExperimentationError::RejectedWithoutReasons);
-                    }
-                }
-                other => return Err(ExperimentationError::UnknownVerdict(other.to_string())),
-            },
+        // The typed resolution carries its own vocabulary: a legacy
+        // `Selected` names a winning variant, and either rejection form names
+        // why. A scientific outcome is stored as itself — never renamed to
+        // selected/rejected, which would mislabel the fossil.
+        if resolution.requires_selected_variant() && selected_variant_id.is_none() {
+            return Err(ExperimentationError::SelectedWithoutVariant);
+        }
+        if resolution.requires_reject_reasons() && reject_reasons.is_empty() {
+            return Err(ExperimentationError::RejectedWithoutReasons);
         }
         if reject_reasons.iter().any(|reason| reason.trim().is_empty()) {
             return Err(ExperimentationError::Empty("a reject_reasons entry"));
@@ -1330,11 +1329,7 @@ impl ExperimentationStore {
                 ));
             }
         }
-        let is_affirmative = verdict == VERDICT_SELECTED
-            || matches!(
-                scientific_outcome,
-                Some(SCIENTIFIC_OUTCOME_CORROBORATED | SCIENTIFIC_OUTCOME_EQUIVALENCE)
-            );
+        let is_affirmative = resolution.is_affirmative();
         // Q4: the algedonic review is the single selection surface. An
         // affirmative resolution must name its review record; the registry
         // records the review, it does not replace it.
@@ -1396,12 +1391,12 @@ impl ExperimentationStore {
                 &[
                     DbValue::Text(id.clone()),
                     DbValue::Text(experiment_id.to_string()),
-                    DbValue::Text(verdict.to_string()),
+                    DbValue::Text(resolution.as_str().to_string()),
                     text_or_null(selected_variant_id),
                     DbValue::Text(reject_reasons_column.clone()),
                     text_or_null(algedonic_reference),
                     DbValue::Text(created_at.clone()),
-                    text_or_null(scientific_outcome),
+                    text_or_null(resolution.scientific_outcome().map(|o| o.as_str())),
                     DbValue::Text(rubric_outcomes_column.clone()),
                 ],
             )?;
@@ -1434,11 +1429,11 @@ impl ExperimentationStore {
         let record = SelectionRecord {
             id,
             experiment_id: experiment_id.to_string(),
-            verdict: verdict.to_string(),
+            verdict: resolution,
             selected_variant_id: selected_variant_id.map(str::to_string),
             reject_reasons: reject_reasons.to_vec(),
             algedonic_reference: algedonic_reference.map(str::to_string),
-            scientific_outcome: scientific_outcome.map(str::to_string),
+            scientific_outcome: resolution.scientific_outcome(),
             rubric_outcomes: rubric_outcomes.to_vec(),
             created_at,
         };
@@ -1593,7 +1588,7 @@ impl ExperimentationStore {
             prior_experiments += 1;
             for selection in self.selections_for_experiment(&prior.id)? {
                 let classification = classify_selection_fossil(
-                    selection.scientific_outcome.as_deref(),
+                    selection.scientific_outcome,
                     &selection.reject_reasons,
                 );
                 if classification.measurement_void {
@@ -1659,8 +1654,8 @@ mod tests {
     use super::*;
     use crate::types::{
         Prediction, RUBRIC_KIND_GROUNDED_REPORT, RUBRIC_KIND_IMPLEMENTATION, RUBRIC_KIND_METRIC,
-        Rubric, RubricVerification, SCIENTIFIC_OUTCOME_INCONCLUSIVE, ScientificHeadroom,
-        VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLE_CHALLENGER, validate_rubrics,
+        Rubric, RubricVerification, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_ABLATION,
+        VARIANT_ROLE_BASELINE, VARIANT_ROLE_CHALLENGER, validate_rubrics,
     };
     use hkask_storage::database::sqlite::SqliteDriver;
 
@@ -1822,15 +1817,14 @@ mod tests {
         let (selection, updated) = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_SELECTED,
+                ResolutionToken::Selected,
                 Some(&challenger.id),
                 &[],
                 Some("algedonic 2026-09-30#1"),
-                None,
                 &[],
             )
             .expect("selection");
-        assert_eq!(selection.verdict, VERDICT_SELECTED);
+        assert_eq!(selection.verdict, ResolutionToken::Selected);
         assert_eq!(
             selection.selected_variant_id.as_deref(),
             Some(challenger.id.as_str())
@@ -1851,10 +1845,9 @@ mod tests {
         let error = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_REJECTED,
+                ResolutionToken::Rejected,
                 None,
                 &["late".into()],
-                None,
                 None,
                 &[],
             )
@@ -1985,10 +1978,9 @@ mod tests {
         let error = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_SELECTED,
+                ResolutionToken::Selected,
                 None,
                 &[],
-                None,
                 None,
                 &[],
             )
@@ -2000,10 +1992,9 @@ mod tests {
         let error = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_REJECTED,
+                ResolutionToken::Rejected,
                 None,
                 &[],
-                None,
                 None,
                 &[],
             )
@@ -2012,31 +2003,21 @@ mod tests {
             error,
             ExperimentationError::RejectedWithoutReasons
         ));
-        let error = store
-            .record_selection_with_outcomes(
-                &experiment.id,
-                "maybe",
-                None,
-                &["reason".into()],
-                None,
-                None,
-                &[],
-            )
-            .expect_err("unknown verdict");
-        assert!(matches!(error, ExperimentationError::UnknownVerdict(_)));
+        // The closed vocabulary is parsed at the tool boundary; an unknown
+        // token cannot reach the store as a typed resolution.
+        assert!("maybe".parse::<ResolutionToken>().is_err());
         // A valid rejected selection still resolves the experiment.
         let (record, updated) = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_REJECTED,
+                ResolutionToken::Rejected,
                 None,
                 &["no variant beat the noise band".to_string()],
-                None,
                 None,
                 &[],
             )
             .expect("rejected selection");
-        assert_eq!(record.verdict, VERDICT_REJECTED);
+        assert_eq!(record.verdict, ResolutionToken::Rejected);
         assert_eq!(updated.status, ExperimentStatus::Resolved);
     }
 
@@ -2347,11 +2328,10 @@ mod tests {
         store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_SELECTED,
+                ResolutionToken::Selected,
                 Some(&baseline.id),
                 &[],
                 Some("card 1"),
-                None,
                 &[],
             )
             .expect("selection");
@@ -2661,11 +2641,10 @@ mod tests {
                 handles.push(scope.spawn(move || {
                     store.record_selection_with_outcomes(
                         &experiment_id,
-                        VERDICT_SELECTED,
+                        ResolutionToken::Selected,
                         Some(&variant_id),
                         &[],
                         Some("algedonic test"),
-                        None,
                         &[],
                     )
                 }));
@@ -3443,11 +3422,11 @@ mod tests {
     /// name, with no variant required; only `rejected` needs a reason.
     #[test]
     fn every_scientific_outcome_is_stored_as_itself() {
-        for outcome in SCIENTIFIC_OUTCOMES {
+        for outcome in ScientificOutcome::ALL {
             let store = store();
             let experiment = propose_design(&store, &design_spec("fixed"));
             baseline_with_fitness(&store, &experiment.id, 0.6);
-            let reasons: Vec<String> = if *outcome == SCIENTIFIC_OUTCOME_REJECTED {
+            let reasons: Vec<String> = if *outcome == ScientificOutcome::Rejected {
                 vec!["no variant beat the margin".to_string()]
             } else {
                 Vec::new()
@@ -3455,59 +3434,38 @@ mod tests {
             let (selection, resolved) = store
                 .record_selection_with_outcomes(
                     &experiment.id,
-                    outcome,
+                    ResolutionToken::Scientific(*outcome),
                     None,
                     &reasons,
                     Some("algedonic test"),
-                    Some(outcome),
                     &[],
                 )
                 .expect("selection");
-            assert_eq!(selection.scientific_outcome.as_deref(), Some(*outcome));
-            assert_eq!(selection.verdict, *outcome);
+            assert_eq!(selection.scientific_outcome, Some(*outcome));
+            assert_eq!(selection.verdict, ResolutionToken::Scientific(*outcome));
             assert_eq!(resolved.status, ExperimentStatus::Resolved);
         }
     }
 
-    /// Criterion 3 (vocabulary): an unknown scientific outcome is a typed
-    /// refusal, and a resolution conflict (outcome without matching token) is
-    /// refused — a scientific outcome is never renamed selected/rejected.
+    /// Criterion 3 (vocabulary): the typed resolution parses only its closed
+    /// vocabularies. An unknown token is a parse failure at the tool boundary,
+    /// and a scientific outcome is never renamed selected/rejected.
     #[test]
     fn scientific_outcome_vocabulary_is_closed() {
-        let store = store();
-        let experiment = propose_design(&store, &design_spec("fixed"));
-        baseline_with_fitness(&store, &experiment.id, 0.6);
-        let error = store
-            .record_selection_with_outcomes(
-                &experiment.id,
-                "proved",
-                None,
-                &[],
-                None,
-                Some("proved"),
-                &[],
-            )
-            .expect_err("unknown outcome refused");
-        assert!(matches!(
-            error,
-            ExperimentationError::UnknownScientificOutcome(_)
-        ));
-        // A legacy verdict token paired with a scientific outcome is refused.
-        let error = store
-            .record_selection_with_outcomes(
-                &experiment.id,
-                VERDICT_REJECTED,
-                None,
-                &[],
-                None,
-                Some(SCIENTIFIC_OUTCOME_INCONCLUSIVE),
-                &[],
-            )
-            .expect_err("resolution conflict refused");
-        assert!(matches!(
-            error,
-            ExperimentationError::SelectionResolutionConflict(..)
-        ));
+        assert!("proved".parse::<ScientificOutcome>().is_err());
+        assert!("proved".parse::<ResolutionToken>().is_err());
+        assert_eq!(
+            "rejected".parse::<ScientificOutcome>(),
+            Ok(ScientificOutcome::Rejected)
+        );
+        assert_eq!(
+            "inconclusive".parse::<ResolutionToken>(),
+            Ok(ResolutionToken::Scientific(ScientificOutcome::Inconclusive))
+        );
+        assert_eq!(
+            "selected".parse::<ResolutionToken>(),
+            Ok(ResolutionToken::Selected)
+        );
     }
 
     /// Criterion 4 (legacy): a legacy artifact experiment still seals with a
@@ -3525,15 +3483,14 @@ mod tests {
         let (selection, updated) = store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_SELECTED,
+                ResolutionToken::Selected,
                 Some(&baseline.id),
                 &[],
                 Some("algedonic test"),
-                None,
                 &[],
             )
             .expect("legacy selection");
-        assert_eq!(selection.verdict, VERDICT_SELECTED);
+        assert_eq!(selection.verdict, ResolutionToken::Selected);
         assert!(selection.scientific_outcome.is_none());
         assert_eq!(updated.status, ExperimentStatus::Resolved);
     }
@@ -3811,11 +3768,10 @@ mod tests {
             let (selection, _) = store
                 .record_selection_with_outcomes(
                     &experiment.id,
-                    VERDICT_SELECTED,
+                    ResolutionToken::Selected,
                     Some(&challenger.id),
                     &[],
                     Some("algedonic-card-42"),
-                    None,
                     &[],
                 )
                 .expect("selection");
@@ -3894,7 +3850,7 @@ mod tests {
             .expect("selection survives reopen");
         assert_eq!(selections.len(), 1);
         assert_eq!(selections[0].id, selection_id);
-        assert_eq!(selections[0].verdict, VERDICT_SELECTED);
+        assert_eq!(selections[0].verdict, ResolutionToken::Selected);
         assert_eq!(
             selections[0].selected_variant_id.as_deref(),
             Some(challenger_id.as_str())
@@ -4173,10 +4129,9 @@ mod tests {
         store
             .record_selection_with_outcomes(
                 &experiment.id,
-                VERDICT_REJECTED,
+                ResolutionToken::Rejected,
                 None,
                 &[reason.to_string()],
-                None,
                 None,
                 &[],
             )
@@ -4205,11 +4160,10 @@ mod tests {
         store
             .record_selection_with_outcomes(
                 &typed_void.id,
-                crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID,
+                ResolutionToken::Scientific(ScientificOutcome::MeasurementVoid),
                 None,
                 &[],
                 None,
-                Some(crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID),
                 &[],
             )
             .expect("typed measurement void");

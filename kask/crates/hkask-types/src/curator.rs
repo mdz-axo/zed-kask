@@ -15,15 +15,25 @@ use crate::id::WebID;
 
 // ── CuratorDirective — Curation → Cybernetics directives ────────────────────
 
-/// Severity level for domain escalations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Severity level for domain escalations and algedonic alerts.
+///
+/// The single severity vocabulary for both Curation (`CuratorDirective`) and
+/// Regulation (`RuntimeAlert`, `RegulatoryAction`). The former
+/// `hkask_regulation::AlertSeverity` was consolidated here 2026-12-09; its
+/// PascalCase serde representation is retained as a decode alias so
+/// historical regulation rows still deserialize.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EscalationSeverity {
     /// Informational — no action needed.
+    #[serde(alias = "Info")]
     Info,
     /// Warning — attention recommended.
+    #[serde(alias = "Warning")]
     Warning,
     /// Critical — immediate attention required.
+    #[default]
+    #[serde(alias = "Critical")]
     Critical,
 }
 

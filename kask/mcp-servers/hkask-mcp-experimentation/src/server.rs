@@ -26,9 +26,9 @@ use serde::Deserialize;
 
 use hkask_experimentation::store::ExperimentationStore;
 use hkask_experimentation::types::{
-    DisqualifierOutcome, ExperimentStatus, ExperimentationError, LAYERS, Prediction, Rubric,
-    SCIENTIFIC_OUTCOMES, ScientificHeadroom, VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, VERDICTS,
-    validate_design_spec, validate_rubrics,
+    DisqualifierOutcome, ExperimentStatus, ExperimentationError, LAYERS, Prediction,
+    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_CHALLENGER,
+    VARIANT_ROLES, validate_design_spec, validate_rubrics,
 };
 
 hkask_mcp_server::mcp_server!(
@@ -98,7 +98,9 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::AffirmativeSelectionMissingReview => {
             McpToolError::new(McpErrorKind::FailedPrecondition, error.to_string())
         }
-        ExperimentationError::Database(_) | ExperimentationError::Serialization(_) => {
+        ExperimentationError::Database(_)
+        | ExperimentationError::Serialization(_)
+        | ExperimentationError::InvalidStoredSelection(_) => {
             McpToolError::internal(error.to_string())
         }
     }
@@ -159,11 +161,11 @@ fn optional_role_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 fn optional_verdict_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_string_enum(VERDICTS)
+    optional_string_enum(ResolutionToken::LEGACY_VERDICTS)
 }
 
 fn optional_outcome_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    optional_string_enum(SCIENTIFIC_OUTCOMES)
+    optional_string_enum(ScientificOutcome::ALL_STRS)
 }
 
 // ── Request types ───────────────────────────────────────────────────
@@ -568,11 +570,26 @@ impl ExperimentationServer {
             require_non_empty("experiment_id", &experiment_id)?;
             reject_blank("selected_variant_id", selected_variant_id.as_deref())?;
             reject_blank("algedonic_reference", algedonic_reference.as_deref())?;
-            // Exactly one resolution, never a default. The store checks the
-            // token against the vocabulary of the field it arrived in.
-            let token = match (&verdict, &scientific_outcome) {
-                (Some(verdict), None) => verdict.clone(),
-                (None, Some(outcome)) => outcome.clone(),
+            // Exactly one resolution, never a default. Parse the field it arrived
+            // in into the typed token; the store cannot represent a
+            // mismatched verdict/outcome pair.
+            let resolution = match (&verdict, &scientific_outcome) {
+                (Some(verdict), None) => match verdict.parse::<ResolutionToken>() {
+                    Ok(token @ (ResolutionToken::Selected | ResolutionToken::Rejected)) => token,
+                    _ => {
+                        return Err(map_experimentation_error(
+                            ExperimentationError::UnknownVerdict(verdict.clone()),
+                        ));
+                    }
+                },
+                (None, Some(outcome)) => {
+                    let parsed = outcome.parse::<ScientificOutcome>().map_err(|_| {
+                        map_experimentation_error(
+                            ExperimentationError::UnknownScientificOutcome(outcome.clone()),
+                        )
+                    })?;
+                    ResolutionToken::Scientific(parsed)
+                }
                 (Some(_), Some(_)) => {
                     return Err(map_experimentation_error(
                         ExperimentationError::SelectionResolutionConflict("both"),
@@ -589,11 +606,7 @@ impl ExperimentationServer {
             // recorded evaluations/fitness runs; negative/void resolutions stay
             // open on unsealed experiments so saturated/early-terminated designs
             // can resolve cleanly.
-            let is_affirmative = verdict.as_deref() == Some("selected")
-                || matches!(
-                    scientific_outcome.as_deref(),
-                    Some("corroborated" | "evidence_of_practical_equivalence")
-                );
+            let is_affirmative = resolution.is_affirmative();
             if is_affirmative {
                 let existing = self
                     .store
@@ -604,7 +617,7 @@ impl ExperimentationServer {
                         ExperimentationError::ExperimentResolved(experiment_id.clone()),
                     ));
                 }
-                if verdict.as_deref() == Some("selected") && selected_variant_id.is_none() {
+                if resolution.requires_selected_variant() && selected_variant_id.is_none() {
                     return Err(map_experimentation_error(
                         ExperimentationError::SelectedWithoutVariant,
                     ));
@@ -672,11 +685,10 @@ impl ExperimentationServer {
                 .store
                 .record_selection_with_outcomes(
                     &experiment_id,
-                    &token,
+                    resolution,
                     selected_variant_id.as_deref(),
                     &reject_reasons,
                     algedonic_reference.as_deref(),
-                    scientific_outcome.as_deref(),
                     &rubric_outcomes,
                 )
                 .map_err(map_experimentation_error)?;

@@ -78,34 +78,202 @@ impl std::str::FromStr for ExperimentStatus {
     }
 }
 
-pub const VERDICT_SELECTED: &str = "selected";
-pub const VERDICT_REJECTED: &str = "rejected";
+/// The legacy binary verdict for artifact-layer experiments.
+///
+/// This is the `verdict` request field's closed vocabulary. A scientific
+/// design resolves through [`ScientificOutcome`] instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Selected,
+    Rejected,
+}
 
-/// The closed verdict vocabulary: the `verdict` field accepts these two and
-/// nothing else. A scientific outcome goes in `scientific_outcome`.
-pub const VERDICTS: &[&str] = &[VERDICT_SELECTED, VERDICT_REJECTED];
+impl Verdict {
+    /// The wire vocabulary, for the tool schema.
+    pub const ALL_STRS: &'static [&'static str] = &["selected", "rejected"];
 
-/// Typed scientific outcome vocabulary (task `f1a90cd2`) — the design-family
-/// resolution set that replaces `selected`/`rejected` for a design with no
-/// meaningful binary baseline. Only the two genuinely binary resolutions
-/// (`rejected`, `corroborated`) enter Brier calibration; the bounded and the
-/// two void outcomes never test the preregistered binary claim and are
-/// excluded on this typed field, never by parsing reject-reason text.
-pub const SCIENTIFIC_OUTCOME_REJECTED: &str = "rejected";
-pub const SCIENTIFIC_OUTCOME_CORROBORATED: &str = "corroborated";
-pub const SCIENTIFIC_OUTCOME_EQUIVALENCE: &str = "evidence_of_practical_equivalence";
-pub const SCIENTIFIC_OUTCOME_INCONCLUSIVE: &str = "inconclusive";
-pub const SCIENTIFIC_OUTCOME_MEASUREMENT_VOID: &str = "measurement_void";
-pub const SCIENTIFIC_OUTCOME_DESIGN_VOID: &str = "design_void";
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Rejected => "rejected",
+        }
+    }
+}
 
-pub const SCIENTIFIC_OUTCOMES: &[&str] = &[
-    SCIENTIFIC_OUTCOME_REJECTED,
-    SCIENTIFIC_OUTCOME_CORROBORATED,
-    SCIENTIFIC_OUTCOME_EQUIVALENCE,
-    SCIENTIFIC_OUTCOME_INCONCLUSIVE,
-    SCIENTIFIC_OUTCOME_MEASUREMENT_VOID,
-    SCIENTIFIC_OUTCOME_DESIGN_VOID,
-];
+impl std::str::FromStr for Verdict {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "selected" => Ok(Self::Selected),
+            "rejected" => Ok(Self::Rejected),
+            other => Err(format!("unknown verdict {other:?}")),
+        }
+    }
+}
+
+/// Typed scientific outcome vocabulary (ED-2) — the design-family resolution
+/// set that replaces `selected`/`rejected` for a design with no meaningful
+/// binary baseline. Only the two genuinely binary resolutions (`rejected`,
+/// `corroborated`) enter Brier calibration; the bounded and the two void
+/// outcomes never test the preregistered binary claim and are excluded on
+/// this typed field, never by parsing reject-reason text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScientificOutcome {
+    Rejected,
+    Corroborated,
+    #[serde(rename = "evidence_of_practical_equivalence")]
+    Equivalence,
+    Inconclusive,
+    MeasurementVoid,
+    DesignVoid,
+}
+
+impl ScientificOutcome {
+    /// Every outcome in declaration order, for exhaustive tests.
+    pub const ALL: &'static [Self] = &[
+        Self::Rejected,
+        Self::Corroborated,
+        Self::Equivalence,
+        Self::Inconclusive,
+        Self::MeasurementVoid,
+        Self::DesignVoid,
+    ];
+
+    /// The wire vocabulary, for the tool schema.
+    pub const ALL_STRS: &'static [&'static str] = &[
+        "rejected",
+        "corroborated",
+        "evidence_of_practical_equivalence",
+        "inconclusive",
+        "measurement_void",
+        "design_void",
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rejected => "rejected",
+            Self::Corroborated => "corroborated",
+            Self::Equivalence => "evidence_of_practical_equivalence",
+            Self::Inconclusive => "inconclusive",
+            Self::MeasurementVoid => "measurement_void",
+            Self::DesignVoid => "design_void",
+        }
+    }
+}
+
+impl std::str::FromStr for ScientificOutcome {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "rejected" => Ok(Self::Rejected),
+            "corroborated" => Ok(Self::Corroborated),
+            "evidence_of_practical_equivalence" => Ok(Self::Equivalence),
+            "inconclusive" => Ok(Self::Inconclusive),
+            "measurement_void" => Ok(Self::MeasurementVoid),
+            "design_void" => Ok(Self::DesignVoid),
+            other => Err(format!("unknown scientific outcome {other:?}")),
+        }
+    }
+}
+
+/// The stored resolution token: a legacy [`Verdict`] or a typed
+/// [`ScientificOutcome`].
+///
+/// This replaces the former dual-use `verdict` string, which held either a
+/// legacy verdict or a scientific outcome and needed three error variants to
+/// police the union. The variant now carries which vocabulary resolved the
+/// experiment, so the store cannot represent a mismatched pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionToken {
+    Selected,
+    Rejected,
+    Scientific(ScientificOutcome),
+}
+
+impl ResolutionToken {
+    /// The legacy verdict vocabulary, for the `verdict` tool schema.
+    pub const LEGACY_VERDICTS: &'static [&'static str] = Verdict::ALL_STRS;
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Rejected => "rejected",
+            Self::Scientific(outcome) => outcome.as_str(),
+        }
+    }
+
+    /// The scientific outcome when this resolution came through the typed
+    /// field; `None` for a legacy verdict.
+    #[must_use]
+    pub const fn scientific_outcome(self) -> Option<ScientificOutcome> {
+        match self {
+            Self::Scientific(outcome) => Some(outcome),
+            Self::Selected | Self::Rejected => None,
+        }
+    }
+
+    /// Affirmative resolutions require a named human review record.
+    #[must_use]
+    pub const fn is_affirmative(self) -> bool {
+        matches!(
+            self,
+            Self::Selected
+                | Self::Scientific(
+                    ScientificOutcome::Corroborated | ScientificOutcome::Equivalence
+                )
+        )
+    }
+
+    /// A rejection must name why; every other resolution stands on its typed
+    /// field alone.
+    #[must_use]
+    pub const fn requires_reject_reasons(self) -> bool {
+        matches!(
+            self,
+            Self::Rejected | Self::Scientific(ScientificOutcome::Rejected)
+        )
+    }
+
+    /// Only a legacy `selected` names a winning variant.
+    #[must_use]
+    pub const fn requires_selected_variant(self) -> bool {
+        matches!(self, Self::Selected)
+    }
+}
+
+impl std::str::FromStr for ResolutionToken {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "selected" => Ok(Self::Selected),
+            "rejected" => Ok(Self::Rejected),
+            other => ScientificOutcome::from_str(other)
+                .map(Self::Scientific)
+                .map_err(|_| format!("unknown resolution token {other:?}")),
+        }
+    }
+}
+
+impl Serialize for ResolutionToken {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ResolutionToken {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
 
 // The pre-registered prediction is "the tiny controller" of the repair plan
 // (§P8.1): the confidence is the experiment's own probability for the claim.
@@ -654,15 +822,18 @@ pub struct DisqualifierOutcome {
 pub struct SelectionRecord {
     pub id: String,
     pub experiment_id: String,
-    pub verdict: String,
+    /// The resolution token. The field keeps its historical wire name
+    /// (`verdict`) but is now typed: a legacy `Selected`/`Rejected` or a
+    /// `Scientific(outcome)`.
+    pub verdict: ResolutionToken,
     pub selected_variant_id: Option<String>,
     pub reject_reasons: Vec<String>,
     pub algedonic_reference: Option<String>,
-    /// The typed scientific outcome (task `f1a90cd2`) when this selection
-    /// resolved a scientific design rather than a legacy artifact experiment.
-    /// `None` for legacy `selected`/`rejected` selections; the calibration
-    /// record keys on this field, never on reject-reason text.
-    pub scientific_outcome: Option<String>,
+    /// The typed scientific outcome when this selection resolved a scientific
+    /// design rather than a legacy artifact experiment. `None` for legacy
+    /// `selected`/`rejected` selections; the calibration record keys on this
+    /// field, never on reject-reason text.
+    pub scientific_outcome: Option<ScientificOutcome>,
     /// Recorded outcomes for declared `kind: disqualifier` rubrics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rubric_outcomes: Vec<DisqualifierOutcome>,
@@ -789,18 +960,20 @@ pub enum ExperimentationError {
     RunCountInvalid(u64),
     #[error(
         "verdict must be one of {}; got {:?} (a scientific outcome goes in scientific_outcome)",
-        VERDICTS.join(", "),
+        Verdict::ALL_STRS.join(", "),
         .0
     )]
     UnknownVerdict(String),
     #[error(
         "scientific_outcome must be one of {}; got {:?}",
-        SCIENTIFIC_OUTCOMES.join(", "),
+        ScientificOutcome::ALL_STRS.join(", "),
         .0
     )]
     UnknownScientificOutcome(String),
     #[error("supply exactly one of verdict or scientific_outcome; got {0}")]
     SelectionResolutionConflict(&'static str),
+    #[error("stored selection resolution is inconsistent: {0}")]
+    InvalidStoredSelection(String),
     #[error(
         "experiment_seal requires exactly one of baseline_pass_rate or scientific_headroom — a design either has a meaningful binary pass rate or it does not, never both and never neither"
     )]

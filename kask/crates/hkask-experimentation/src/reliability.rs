@@ -12,7 +12,7 @@
 //! declaration is unknown; no `SmallEvalSet` flag exists until a
 //! verified-size census and threshold ratification.
 
-use crate::types::SCIENTIFIC_OUTCOME_MEASUREMENT_VOID;
+use crate::types::ScientificOutcome;
 use serde::{Deserialize, Serialize};
 
 /// Validated reliability settings. `no_headroom_baseline_pass_rate` was
@@ -185,14 +185,14 @@ pub struct FossilClassification {
 /// missed the registry's `NO HEADROOM` case.
 #[must_use]
 pub fn classify_selection_fossil(
-    scientific_outcome: Option<&str>,
+    scientific_outcome: Option<ScientificOutcome>,
     reject_reasons: &[String],
 ) -> FossilClassification {
     FossilClassification {
         no_headroom: reject_reasons
             .iter()
             .any(|reason| is_no_headroom_fossil(reason)),
-        measurement_void: scientific_outcome == Some(SCIENTIFIC_OUTCOME_MEASUREMENT_VOID)
+        measurement_void: scientific_outcome == Some(ScientificOutcome::MeasurementVoid)
             || reject_reasons
                 .iter()
                 .any(|reason| is_measurement_void_fossil(reason)),
@@ -487,7 +487,7 @@ mod tests {
             "the case/separator variant must match"
         );
 
-        let typed = classify_selection_fossil(Some(SCIENTIFIC_OUTCOME_MEASUREMENT_VOID), &[]);
+        let typed = classify_selection_fossil(Some(ScientificOutcome::MeasurementVoid), &[]);
         assert_eq!(
             typed,
             FossilClassification {

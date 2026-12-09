@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use tokio::sync::RwLock as TokioRwLock;
 use tokio::sync::mpsc;
 
-use crate::loops::CurationInput;
+use crate::algedonic::RuntimeAlert;
 use crate::runtime::{OperatorFeedbackObservation, RegulationLedger, StoredSkillSpan};
 
 /// Default tick interval for the metacognition loop (30 seconds).
@@ -227,10 +227,10 @@ pub struct MetacognitionLoop {
     config: MetacognitionConfig,
     last_snapshot: RwLock<Option<HealthSnapshot>>,
     /// Optional channel to receive alerts FROM the CyberneticsLoop.
-    /// The CyberneticsLoop sends `CurationInput::Alert` when its algedonic
-    /// manager detects variety deficits. The metacognition loop logs and
-    /// forwards these to the user via the `curator_status` tool.
-    alert_rx: Option<tokio::sync::Mutex<mpsc::UnboundedReceiver<CurationInput>>>,
+    /// The CyberneticsLoop sends a `RuntimeAlert` when its algedonic manager
+    /// detects variety deficits. The metacognition loop logs and forwards
+    /// these to the user via the `curator_status` tool.
+    alert_rx: Option<tokio::sync::Mutex<mpsc::UnboundedReceiver<RuntimeAlert>>>,
     /// Optional user-facing alert sink. When set, critical alerts produced
     /// by `compare` and forwarded by the `CyberneticsLoop` are dispatched to
     /// this sink so the composition root can surface them as a UI
@@ -308,14 +308,14 @@ impl MetacognitionLoop {
 
     /// Wire a channel to receive alerts FROM the CyberneticsLoop.
     ///
-    /// The CyberneticsLoop sends `CurationInput::Alert` when its algedonic
-    /// manager detects variety deficits. The metacognition loop receives
-    /// these alerts, logs them, and includes them in health snapshots.
+    /// The CyberneticsLoop sends a `RuntimeAlert` when its algedonic manager
+    /// detects variety deficits. The metacognition loop receives these
+    /// alerts, logs them, and includes them in health snapshots.
     ///
     /// This closes the feedback loop: CyberneticsLoop senses → alerts →
     /// MetacognitionLoop receives → logs + surfaces to user via
     /// `curator_status` tool → user adjusts → CyberneticsLoop re-senses.
-    pub fn with_alert_receiver(mut self, rx: mpsc::UnboundedReceiver<CurationInput>) -> Self {
+    pub fn with_alert_receiver(mut self, rx: mpsc::UnboundedReceiver<RuntimeAlert>) -> Self {
         self.alert_rx = Some(tokio::sync::Mutex::new(rx));
         self
     }
@@ -845,8 +845,7 @@ impl MetacognitionLoop {
         // for observability and user-facing surfacing.
         if let Some(ref rx) = self.alert_rx {
             let mut rx_guard = rx.lock().await;
-            while let Ok(input) = rx_guard.try_recv() {
-                let CurationInput::Alert(alert) = input;
+            while let Ok(alert) = rx_guard.try_recv() {
                 tracing::warn!(
                     target: "reg.curator.metacognition",
                     domain = %alert.domain,

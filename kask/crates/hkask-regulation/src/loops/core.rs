@@ -4,7 +4,6 @@
 
 use super::actions::RegulatoryAction;
 use super::signals::Deviation;
-use crate::algedonic::RuntimeAlert;
 
 /// Delivery outcome of the typed dispositions one cycle routed.
 ///
@@ -551,17 +550,12 @@ impl StageActions {
 }
 
 // ── Inter-loop channel types ───────────────────────────────────────────────
-
-/// Cybernetics sends `Alert` through the `mpsc::Sender<CurationInput>` channel.
-///
-/// Each pathway gets its own typed `tokio::mpsc` channel. Channel identity
-/// replaces the former `LoopId` and `DispatchTarget` routing of the old
-/// Communication Loop.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum CurationInput {
-    /// Algedonic alert from Cybernetics (variety deficit escalation)
-    Alert(RuntimeAlert),
-}
+//
+// Cybernetics sends `RuntimeAlert` directly over the `tokio::mpsc` channel.
+// Each pathway gets its own typed channel; channel identity replaces the
+// former `LoopId` and `DispatchTarget` routing of the old Communication Loop.
+// The former single-variant `CurationInput::Alert` wrapper was removed
+// 2026-12-09: it added a layer without adding a distinction.
 
 #[cfg(test)]
 mod tests;

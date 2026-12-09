@@ -191,13 +191,13 @@ status: VERIFIED
 
 | Type | Contract | Evidence |
 |---|---|---|
-| `RegulationRecord` | observer, span, phase, observation, optional regulation/outcome, parent, visibility | `kask/crates/hkask-types/src/event.rs:15-28` |
+| `RegulationRecord` | observer, span, phase, observation, optional regulation/outcome, parent, visibility | `kask/crates/hkask-types/src/event.rs:16-28` |
 | `SpanNamespace` | validated namespace wrapper | `kask/crates/hkask-types/src/event.rs:60-65` |
-| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:258-330` |
-| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:359-409` |
-| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:411-459` |
-| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:497-502` |
-| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:537-546` |
+| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:260-281` |
+| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:358-403` |
+| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:405-442` |
+| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:488-494` |
+| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:528-537` |
 | `LedgerHealth`, `RegulationHealth`, `RegulationSpan` | Regulation measurements and typed namespace source | `kask/crates/hkask-types/src/regulation.rs:25-155` |
 
 ## Inference IPC surface

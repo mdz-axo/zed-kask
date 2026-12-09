@@ -121,7 +121,7 @@ async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result
             .await;
     }
     let alert = ledger.check_outcome("review").await.expect("90% must warn");
-    assert_eq!(alert.severity, crate::algedonic::AlertSeverity::Warning);
+    assert_eq!(alert.severity, hkask_types::EscalationSeverity::Warning);
     assert!(default_ledger.check_outcome("review").await.is_none());
     ledger
         .record_outcome("review", false, Some("internal"))
@@ -130,7 +130,7 @@ async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result
         .check_outcome("review")
         .await
         .expect("below 90% must escalate");
-    assert_eq!(alert.severity, crate::algedonic::AlertSeverity::Critical);
+    assert_eq!(alert.severity, hkask_types::EscalationSeverity::Critical);
     Ok(())
 }
 

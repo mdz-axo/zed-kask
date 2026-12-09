@@ -87,13 +87,13 @@ impl ProposedAction {
     /// correctness are Critical; degradations are Warning; observational
     /// Notify reasons are Info. This replaces the former hardcoded Critical
     /// on every policy escalation.
-    pub(crate) fn severity(&self) -> crate::algedonic::AlertSeverity {
-        use crate::algedonic::AlertSeverity;
+    pub(crate) fn severity(&self) -> hkask_types::EscalationSeverity {
+        use hkask_types::EscalationSeverity;
         match self.reason {
             RegulationReason::VarietyDeficitExceeded
             | RegulationReason::CircuitBreakerOpen
             | RegulationReason::ModelUnavailable
-            | RegulationReason::MetacognitionCriticalAlerts => AlertSeverity::Critical,
+            | RegulationReason::MetacognitionCriticalAlerts => EscalationSeverity::Critical,
             RegulationReason::ToolReliabilityDegraded
             | RegulationReason::MemoryStoreGrowth
             | RegulationReason::AlgedonicEventsExceeded
@@ -101,11 +101,13 @@ impl ProposedAction {
             | RegulationReason::MemoryLifeLow
             | RegulationReason::ContextServerFleetDegraded
             | RegulationReason::OcrSilentFailuresExceeded
-            | RegulationReason::ExperimentationStuckExperimentsExceeded => AlertSeverity::Warning,
+            | RegulationReason::ExperimentationStuckExperimentsExceeded => {
+                EscalationSeverity::Warning
+            }
             RegulationReason::LowConfidenceCountObserved
             | RegulationReason::ConsolidationCandidatesObserved
             | RegulationReason::PendingEscalationsObserved
-            | RegulationReason::InferenceHealthForecastAdvisory => AlertSeverity::Info,
+            | RegulationReason::InferenceHealthForecastAdvisory => EscalationSeverity::Info,
         }
     }
 }

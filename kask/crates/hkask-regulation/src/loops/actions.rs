@@ -2,7 +2,7 @@
 
 use super::core::LoopId;
 use super::signals::SignalMetric;
-use crate::algedonic::AlertSeverity;
+use hkask_types::EscalationSeverity;
 
 /// Typed regulation data — replaces the previous `serde_json::Value` pass-through.
 ///
@@ -133,7 +133,7 @@ pub struct RegulatoryAction {
     /// Severity carried by the policy disposition. Event-only escalations
     /// default to Critical; policy rules set their own severity.
     #[serde(default)]
-    pub severity: AlertSeverity,
+    pub severity: EscalationSeverity,
 }
 
 impl RegulatoryAction {
@@ -148,13 +148,13 @@ impl RegulatoryAction {
             action_type,
             parameters,
             metric: None,
-            severity: AlertSeverity::Critical,
+            severity: EscalationSeverity::Critical,
         }
     }
 
     /// Set the disposition's severity.
     #[must_use]
-    pub fn with_severity(mut self, severity: AlertSeverity) -> Self {
+    pub fn with_severity(mut self, severity: EscalationSeverity) -> Self {
         self.severity = severity;
         self
     }
@@ -171,7 +171,7 @@ impl RegulatoryAction {
             action_type,
             parameters,
             metric: Some(metric),
-            severity: AlertSeverity::Critical,
+            severity: EscalationSeverity::Critical,
         }
     }
 }

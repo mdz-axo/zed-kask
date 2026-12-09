@@ -6,13 +6,13 @@
 //! (`route_action_as_alert`), and the cycle-internal helpers
 //! (`deliver_alert_to_board`) is private to this module.
 
-use crate::algedonic::{AlertSeverity, RuntimeAlert};
+use crate::algedonic::RuntimeAlert;
 use crate::loops::RegulationData;
 use crate::loops::{
-    ActionType, CurationInput, Deviation, LoopId, RegulatoryAction, RegulatoryActionParams, Signal,
-    SignalMetric,
+    ActionType, Deviation, LoopId, RegulatoryAction, RegulatoryActionParams, Signal, SignalMetric,
 };
 use crate::regulation_policy::{self, RegulationPolicy, RegulationReason, alert_deficit_threshold};
+use hkask_types::EscalationSeverity;
 use hkask_types::WebID;
 use hkask_types::event::{CyclePhase, RegulationRecord, Span, SpanKind};
 
@@ -609,14 +609,14 @@ impl super::CyberneticsLoop {
                     domain: domain.clone(),
                     deficit: 1,
                     threshold: 1,
-                    severity: AlertSeverity::Warning,
+                    severity: EscalationSeverity::Warning,
                     escalated: true,
                     timestamp: chrono::Utc::now(),
                     message: message.clone(),
                     occurrence_count: 1,
                 };
                 let sent = if let Some(ref tx) = self.alerts_tx {
-                    tx.send(CurationInput::Alert(alert.clone())).is_ok()
+                    tx.send(alert.clone()).is_ok()
                 } else {
                     false
                 };
@@ -639,7 +639,7 @@ impl super::CyberneticsLoop {
                         serde_json::json!({
                             "domain": alert.domain,
                             "message": alert.message,
-                            "severity": "Warning",
+                            "severity": alert.severity,
                             "timestamp": alert.timestamp.to_rfc3339(),
                         }),
                         0,
@@ -821,10 +821,10 @@ impl super::CyberneticsLoop {
             .should_emit_live(&condition, occurrence.is_transition);
         if should_emit_live {
             sent_live = if let Some(ref alerts_tx) = self.alerts_tx {
-                match alerts_tx.send(CurationInput::Alert(alert.clone())) {
+                match alerts_tx.send(alert.clone()) {
                     Ok(()) => true,
                     Err(e) => {
-                        tracing::warn!(target: "reg.cybernetics", error = %e, "Failed to send CurationInput::Alert via live channel — falling back to persistence");
+                        tracing::warn!(target: "reg.cybernetics", error = %e, "Failed to send RuntimeAlert via live channel — falling back to persistence");
                         false
                     }
                 }
@@ -858,7 +858,7 @@ impl super::CyberneticsLoop {
                         "domain": alert.domain,
                         "deficit": alert.deficit,
                         "threshold": alert.threshold,
-                        "severity": "Critical",
+                        "severity": alert.severity,
                         "escalated": true,
                         "message": alert.message,
                         "occurrence_count": alert.occurrence_count,
@@ -913,7 +913,7 @@ impl super::CyberneticsLoop {
                         proposed.target,
                         at,
                         RegulatoryActionParams::with_data(
-                            "variety_deficit_exceeded",
+                            proposed.reason.as_str(),
                             RegulationData::VarietyDeficitExceeded {
                                 deficit: dev.signal.value,
                                 threshold: dev.signal.set_point,
@@ -943,7 +943,7 @@ impl super::CyberneticsLoop {
                         proposed.target,
                         at,
                         RegulatoryActionParams::with_data(
-                            "tool_reliability_degraded",
+                            proposed.reason.as_str(),
                             RegulationData::ToolReliabilityDegraded {
                                 reliability: dev.signal.value,
                                 threshold: dev.signal.set_point,

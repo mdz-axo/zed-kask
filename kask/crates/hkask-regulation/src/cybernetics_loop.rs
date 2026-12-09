@@ -35,8 +35,9 @@ use crate::sensor_provider::{SensorBus, VarietySensor};
 use crate::runtime::RegulationLedger;
 use crate::set_points::SetPoints;
 
+use crate::algedonic::RuntimeAlert;
 pub(crate) use crate::loops::core::DeliveryTally;
-use crate::loops::{CurationInput, LoopMetrics, TriggerOrigin};
+use crate::loops::{LoopMetrics, TriggerOrigin};
 
 use hkask_types::CuratorDirective;
 use hkask_types::WebID;
@@ -156,8 +157,8 @@ pub struct CyberneticsLoop {
     /// via the governed tool channel. The `event_sink` retains regulation
     /// history independently if board delivery fails.
     alert_escalation_sink: Option<Arc<dyn crate::algedonic::AlertEscalationSink>>,
-    /// Direct alerts channel: Cybernetics → Curation (CurationInput).
-    alerts_tx: Option<mpsc::UnboundedSender<CurationInput>>,
+    /// Direct alerts channel: Cybernetics → Curation (RuntimeAlert).
+    alerts_tx: Option<mpsc::UnboundedSender<RuntimeAlert>>,
     /// Direct tool consumption channel: McpRuntime::invoke → Cybernetics.
     /// Direct curator directive channel: Curation → Cybernetics.
     curator_directive_rx: Option<Arc<RwLock<mpsc::UnboundedReceiver<CuratorDirective>>>>,
@@ -297,12 +298,12 @@ impl CyberneticsLoop {
         self.alert_escalation_sink = sink;
     }
 
-    /// Wire the direct alerts channel for Cybernetics → Curation CurationInput delivery.
+    /// Wire the direct alerts channel for Cybernetics → Curation RuntimeAlert delivery.
     ///
     /// expect: "The system provides configurable cybernetic self-regulation"
     /// post: returns Self for chaining
     #[must_use = "builder methods must be chained or assigned"]
-    pub fn with_alerts_channel(mut self, tx: mpsc::UnboundedSender<CurationInput>) -> Self {
+    pub fn with_alerts_channel(mut self, tx: mpsc::UnboundedSender<RuntimeAlert>) -> Self {
         self.alerts_tx = Some(tx);
         self
     }

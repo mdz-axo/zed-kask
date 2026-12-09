@@ -8,6 +8,7 @@
 
 use crate::runtime::VarietyTracker;
 use chrono::{DateTime, Utc};
+use hkask_types::EscalationSeverity;
 use hkask_types::regulation::LedgerHealth;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,25 +30,13 @@ pub(crate) const DEFAULT_EXPECTED_VARIETY: u64 = 3;
 /// 0.8 → 160 of 200. Gives the operator a window to review before eviction.
 pub(crate) const ALERT_CAP_APPROACHING_FRACTION: f64 = 0.8;
 
-/// Alert severity levels — simple binary threshold classification.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AlertSeverity {
-    /// Informational - deficit detected but below threshold
-    Info,
-    /// Warning - deficit approaching threshold
-    Warning,
-    /// Critical - deficit exceeds threshold, escalation required
-    #[default]
-    Critical,
-}
-
 /// Algedonic alert
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeAlert {
     pub domain: String,
     pub deficit: u64,
     pub threshold: u64,
-    pub severity: AlertSeverity,
+    pub severity: EscalationSeverity,
     pub escalated: bool,
     #[serde(default = "default_datetime")]
     pub timestamp: DateTime<Utc>,
@@ -147,11 +136,11 @@ impl RuntimeAlert {
         }
 
         let severity = if deficit > threshold {
-            AlertSeverity::Critical
+            EscalationSeverity::Critical
         } else if deficit > threshold / 2 {
-            AlertSeverity::Warning
+            EscalationSeverity::Warning
         } else {
-            AlertSeverity::Info
+            EscalationSeverity::Info
         };
 
         let result = Self {
@@ -159,7 +148,7 @@ impl RuntimeAlert {
             deficit,
             threshold,
             severity,
-            escalated: severity == AlertSeverity::Critical,
+            escalated: severity == EscalationSeverity::Critical,
             timestamp: Utc::now(),
             message: format!(
                 "Variety deficit {} in domain '{}' (threshold: {})",
@@ -168,11 +157,11 @@ impl RuntimeAlert {
             occurrence_count: 1,
         };
         debug_assert!(
-            (result.severity == AlertSeverity::Critical && deficit > threshold)
-                || (result.severity == AlertSeverity::Warning
+            (result.severity == EscalationSeverity::Critical && deficit > threshold)
+                || (result.severity == EscalationSeverity::Warning
                     && deficit > threshold / 2
                     && deficit <= threshold)
-                || (result.severity == AlertSeverity::Info && deficit <= threshold / 2),
+                || (result.severity == EscalationSeverity::Info && deficit <= threshold / 2),
             "severity must match deficit vs threshold"
         );
         Some(result)
@@ -187,7 +176,7 @@ impl RuntimeAlert {
     pub fn should_escalate(&self) -> bool {
         let result = self.escalated;
         debug_assert!(
-            result == (self.severity == AlertSeverity::Critical),
+            result == (self.severity == EscalationSeverity::Critical),
             "result must match critical severity"
         );
         result
@@ -200,7 +189,7 @@ impl RuntimeAlert {
     /// \[P4\] Constraining: Clear Boundaries — severity boundary check
     /// post: returns true iff severity == Critical
     pub fn is_critical(&self) -> bool {
-        self.severity == AlertSeverity::Critical
+        self.severity == EscalationSeverity::Critical
     }
 
     /// Check if alert is warning severity.
@@ -210,7 +199,7 @@ impl RuntimeAlert {
     /// \[P4\] Constraining: Clear Boundaries — mid-range boundary check
     /// post: returns true iff severity == Warning
     pub fn is_warning(&self) -> bool {
-        self.severity == AlertSeverity::Warning
+        self.severity == EscalationSeverity::Warning
     }
 }
 
@@ -311,7 +300,7 @@ impl AlgedonicManager {
                     domain: domain.to_string(),
                     deficit,
                     threshold: self.threshold.max(1),
-                    severity: AlertSeverity::Info,
+                    severity: EscalationSeverity::Info,
                     escalated: false,
                     timestamp: Utc::now(),
                     message: format!(
@@ -416,9 +405,9 @@ impl AlgedonicManager {
         total_ops: u64,
     ) -> Option<&RuntimeAlert> {
         let severity = if success_rate < self.outcome_critical_threshold {
-            AlertSeverity::Critical
+            EscalationSeverity::Critical
         } else if success_rate < self.outcome_warning_threshold {
-            AlertSeverity::Warning
+            EscalationSeverity::Warning
         } else {
             return None; // Healthy — no alert needed
         };
@@ -428,7 +417,7 @@ impl AlgedonicManager {
             deficit: ((1.0 - success_rate) * 100.0) as u64, // failure rate as "deficit"
             threshold: ((1.0 - self.outcome_warning_threshold) * 100.0) as u64,
             severity,
-            escalated: severity == AlertSeverity::Critical,
+            escalated: severity == EscalationSeverity::Critical,
             timestamp: Utc::now(),
             message: format!(
                 "Outcome success rate {:.1}% in domain '{}' ({} operations, {} failures)",

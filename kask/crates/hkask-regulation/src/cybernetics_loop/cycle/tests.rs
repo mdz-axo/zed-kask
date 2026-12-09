@@ -1,8 +1,8 @@
 use crate::CyberneticsLoop;
 use crate::cybernetics_loop::test_support::CapturingSink;
 use crate::loops::{
-    ActionType, CurationInput, Deviation, DeviationDirection, LoopId, RegulationData,
-    RegulatoryAction, RegulatoryActionParams, Signal, SignalMetric,
+    ActionType, Deviation, DeviationDirection, LoopId, RegulationData, RegulatoryAction,
+    RegulatoryActionParams, Signal, SignalMetric,
 };
 use crate::regulation_policy::RegulationPolicy;
 use crate::runtime::RegulationLedger;
@@ -368,7 +368,6 @@ async fn cap_exhaustion_is_observed_after_window_refill() {
 
     cyber.tick().await;
     let alert = rx.try_recv().expect("exhaustion alert");
-    let CurationInput::Alert(alert) = alert;
     assert!(alert.message.contains("exhausted"));
     assert!(
         rx.try_recv().is_err(),
@@ -1008,7 +1007,7 @@ fn from_cycle_fidelity_requires_typed_metric() {
         action_type: ActionType::Escalate,
         parameters: RegulatoryActionParams::reason("some_unrelated_low_thing"),
         metric: None,
-        severity: crate::algedonic::AlertSeverity::Critical,
+        severity: hkask_types::EscalationSeverity::Critical,
     };
     let metrics = LoopMetrics::from_cycle(
         0,
@@ -2557,8 +2556,7 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
     }
 
     let mut live = Vec::new();
-    while let Ok(input) = alerts_rx.try_recv() {
-        let CurationInput::Alert(alert) = input;
+    while let Ok(alert) = alerts_rx.try_recv() {
         live.push(alert);
     }
     assert_eq!(live.len(), 1, "live emission is once per transition");
@@ -2667,8 +2665,7 @@ async fn recurrence_after_clear_is_a_new_live_transition() {
     regulation.act(std::slice::from_ref(&action)).await;
 
     let mut live = Vec::new();
-    while let Ok(input) = alerts_rx.try_recv() {
-        let CurationInput::Alert(alert) = input;
+    while let Ok(alert) = alerts_rx.try_recv() {
         live.push(alert);
     }
     assert_eq!(
@@ -2995,8 +2992,7 @@ async fn alerts_channel_without_board_confirmation_persists_archive_keeps_pendin
         };
 
         let mut tick1_live_circuit_alerts = 0usize;
-        while let Ok(msg) = alerts_rx.try_recv() {
-            let crate::CurationInput::Alert(alert) = msg;
+        while let Ok(alert) = alerts_rx.try_recv() {
             if alert.domain == "circuit_breaker_open" {
                 tick1_live_circuit_alerts += 1;
             }
