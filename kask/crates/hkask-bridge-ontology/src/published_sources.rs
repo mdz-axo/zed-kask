@@ -829,10 +829,8 @@ pub fn index_rdf_with_prefixes(
                         definition_rank(predicate).filter(|_| english(language))
                     {
                         entry.definitions.push((rank, clean(value)));
-                    } else if predicate == format!("{OWL}deprecated") && value == "true" {
-                        entry.deprecated = true;
-                    } else if predicate == format!("{VS}term_status")
-                        && value.trim() == "deprecated"
+                    } else if (predicate == format!("{OWL}deprecated") && value == "true")
+                        || (predicate == format!("{VS}term_status") && value.trim() == "deprecated")
                     {
                         entry.deprecated = true;
                     }

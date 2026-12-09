@@ -75,12 +75,7 @@ pub fn sanitize_text(text: &str) -> String {
     let mut prev_was_space = false;
     for ch in text.chars() {
         let o = ch as u32;
-        if o < 0x20 && o != 0x09 && o != 0x0a && o != 0x0d {
-            if !prev_was_space {
-                out.push(' ');
-                prev_was_space = true;
-            }
-        } else if ch == ' ' {
+        if (o < 0x20 && o != 0x09 && o != 0x0a && o != 0x0d) || ch == ' ' {
             if !prev_was_space {
                 out.push(' ');
                 prev_was_space = true;

@@ -168,20 +168,17 @@ impl BoardAlertEscalationSink {
                         );
                         None
                     }
-                    Ok(context) => match context.get("recovery_signal").cloned() {
-                        None => None,
-                        Some(signal) => match serde_json::from_value::<Signal>(signal) {
-                            Ok(signal) => Some(signal).filter(Signal::is_recovery_trigger),
-                            Err(error) => {
-                                tracing::warn!(
-                                    target: "reg.alert",
-                                    task_id,
-                                    %error,
-                                    "Malformed recovery_signal in algedonic-context; card is manual-review-only"
-                                );
-                                None
-                            }
-                        },
+                    Ok(context) => match parse_recovery_signal(&context) {
+                        Ok(signal) => signal,
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "reg.alert",
+                                task_id,
+                                %error,
+                                "Malformed recovery_signal in algedonic-context; card is manual-review-only"
+                            );
+                            None
+                        }
                     },
                 },
             };
@@ -293,6 +290,20 @@ fn marker_value<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|line| line.strip_prefix(marker))
         .map(str::trim)
+}
+
+/// Parse the `recovery_signal` member of an algedonic-context object.
+///
+/// The writer (`deliver_alert_to_board`) serializes a missing recovery
+/// signal as an explicit `null`, so both an absent key and `null` mean
+/// "manual-review-only". Only a present, non-null value that fails to
+/// deserialize is malformed.
+fn parse_recovery_signal(context: &Value) -> Result<Option<Signal>, serde_json::Error> {
+    match context.get("recovery_signal") {
+        None | Some(Value::Null) => Ok(None),
+        Some(signal) => serde_json::from_value::<Signal>(signal.clone())
+            .map(|signal| Some(signal).filter(Signal::is_recovery_trigger)),
+    }
 }
 
 #[async_trait::async_trait]
@@ -634,6 +645,40 @@ mod tests {
              {CONTEXT_MARKER}{context}"
         );
         json!({ "task_id": "t", "status": status, "description": description })
+    }
+
+    #[test]
+    fn null_recovery_signal_is_manual_review_only_not_malformed() {
+        // `deliver_alert_to_board` writes `"recovery_signal": null` for
+        // escalations with no measurable recovery trigger.
+        let context = json!({ "recovery_signal": null });
+        assert!(matches!(parse_recovery_signal(&context), Ok(None)));
+    }
+
+    #[test]
+    fn missing_recovery_signal_is_manual_review_only() {
+        assert!(matches!(parse_recovery_signal(&json!({})), Ok(None)));
+    }
+
+    #[test]
+    fn malformed_recovery_signal_is_an_error() {
+        let context = json!({ "recovery_signal": { "unexpected": true } });
+        assert!(parse_recovery_signal(&context).is_err());
+    }
+
+    #[test]
+    fn valid_recovery_signal_still_parses() {
+        let context = json!({ "recovery_signal": {
+            "source": "cybernetics",
+            "metric": "tool_reliability",
+            "value": 0.5,
+            "set_point": 0.8,
+            "timestamp": "2026-12-09T00:00:00Z",
+        }});
+        let signal = parse_recovery_signal(&context)
+            .expect("valid signal")
+            .expect("recovery trigger");
+        assert_eq!(signal.metric.as_str(), "tool_reliability");
     }
 
     /// expect: "Repeated skill feedback reuses one condition card and re-degradation returns it to work"

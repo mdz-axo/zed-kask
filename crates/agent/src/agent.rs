@@ -14237,7 +14237,7 @@ mod internal_tests {
                 "the state block must be fetched per session, not baked at \
                  connect time; got: {static_context}"
             );
-            assert!(static_context.contains("Regulation acceptance rate: 75%"));
+            assert!(static_context.contains("Escalations (current cycle): 1"));
         });
     }
 

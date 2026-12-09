@@ -883,7 +883,7 @@ impl Database {
         let Some(registry) = &self.registry else {
             return self.file_pool_inner(true);
         };
-        let key = self.registry_key()?;
+        let key = self.registry_key();
         registry.pool_for(
             key,
             || self.file_pool_inner(true),
@@ -911,7 +911,7 @@ impl Database {
     /// the file exists yet. This makes a first open of a new database key the
     /// same as every later open of it, and keeps a symlinked path on one key
     /// instead of splitting it from its target after the first open.
-    fn registry_key(&self) -> Result<DatabasePoolKey, DatabaseError> {
+    fn registry_key(&self) -> DatabasePoolKey {
         let path = std::path::Path::new(&self.path);
         let parent = path
             .parent()
@@ -928,10 +928,10 @@ impl Database {
             }
             other => other,
         };
-        Ok(DatabasePoolKey {
+        DatabasePoolKey {
             canonical_path,
             access,
-        })
+        }
     }
 
     fn file_pool_inner(
