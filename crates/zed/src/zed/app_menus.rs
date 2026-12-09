@@ -57,6 +57,7 @@ pub fn app_menus(cx: &mut App) -> Vec<Menu> {
         MenuItem::action("Scenarios", scenarios_panel::Toggle),
         MenuItem::separator(),
         MenuItem::action("Diagnostics", diagnostics::Deploy),
+        MenuItem::action("Extensions", zed_actions::Extensions::default()),
         MenuItem::separator(),
     ]);
 
@@ -348,5 +349,32 @@ mod tests {
             .first()
             .expect("app_menus should return at least one menu");
         assert_eq!(leftmost.name.as_ref(), "z-k");
+    }
+
+    #[test]
+    fn test_view_menu_includes_extensions() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            let mut store = settings::SettingsStore::new(cx, &settings::default_settings());
+            store.register_setting::<DisableAiSettings>();
+            cx.set_global(store);
+        });
+        let menus = cx.update(|cx| app_menus(cx));
+        let view_menu = menus
+            .iter()
+            .find(|menu| menu.name.as_ref() == "View")
+            .expect("app_menus should include a View menu");
+        let has_extensions = view_menu.items.iter().any(|item| {
+            matches!(
+                item,
+                MenuItem::Action { name, action, .. }
+                    if name.as_ref() == "Extensions"
+                        && action.as_any().is::<zed_actions::Extensions>()
+            )
+        });
+        assert!(
+            has_extensions,
+            "View menu should include an Extensions item dispatching zed_actions::Extensions"
+        );
     }
 }
