@@ -4686,6 +4686,124 @@ async fn test_agent_connection(cx: &mut TestAppContext) {
     );
 }
 
+struct ReceiptMemory {
+    result: std::sync::Mutex<Result<(), String>>,
+}
+
+impl crate::ThreadMemoryPort for ReceiptMemory {
+    fn ingest_turn(
+        &self,
+        _record: crate::ThreadTurnRecord,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
+        let result = self.result.lock().expect("result").clone();
+        Box::pin(async move { result })
+    }
+}
+
+/// expect: "Automatic turn-memory success and failure update the existing ACP provenance entry"
+#[gpui::test]
+async fn automatic_turn_memory_receipt_updates_acp_provenance(cx: &mut TestAppContext) {
+    cx.update(settings::init);
+    let templates = Templates::new();
+    let fake_fs = fs::FakeFs::new(cx.background_executor.clone());
+    cx.update(|cx| {
+        <dyn fs::Fs>::set_global(fake_fs.clone(), cx);
+        gpui_tokio::init(cx);
+        let http_client = FakeHttpClient::with_404_response();
+        let clock = Arc::new(clock::FakeSystemClock::new());
+        let client = Client::new(clock, http_client, cx);
+        let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
+        language_model::init(cx);
+        RefreshLlmTokenListener::register(client.clone(), user_store.clone(), cx);
+        language_models::init(user_store, client.clone(), cx);
+    });
+    let fake = cx.update(LanguageModelRegistry::test);
+    cx.executor().forbid_parking();
+    fake_fs.insert_tree(path!("/test"), json!({})).await;
+    let project = Project::test(fake_fs.clone(), [Path::new("/test")], cx).await;
+    let cwd = PathList::new(&[Path::new("/test")]);
+    let thread_store = cx.new(|cx| ThreadStore::new(cx));
+    let agent =
+        cx.update(|cx| NativeAgent::new(thread_store, templates.clone(), fake_fs.clone(), cx));
+    let connection = NativeAgentConnection(agent.clone(), ZED_AGENT_ID.clone());
+    let connection_rc = Rc::new(connection.clone());
+    let acp_thread = cx
+        .update(|cx| connection_rc.new_session(project, cwd, cx))
+        .await
+        .expect("new session");
+    let session_id = acp_thread.read_with(cx, |thread, _| thread.session_id().clone());
+    let selector = connection.model_selector(&session_id).expect("selector");
+    let model = cx
+        .update(|cx| selector.selected_model(cx))
+        .await
+        .expect("model");
+    let model = cx
+        .update(|cx| agent.read(cx).models().model_from_id(&model.id))
+        .expect("resolved model");
+
+    let memory = Arc::new(ReceiptMemory {
+        result: std::sync::Mutex::new(Ok(())),
+    });
+    let _memory_guard = crate::scoped_test_memory_port(memory.clone());
+
+    let first = acp_thread.update(cx, |thread, cx| thread.send(vec!["first".into()], cx));
+    cx.run_until_parked();
+    fake.send_last_text(&model, "first answer");
+    fake.end_last(&model);
+    cx.run_until_parked();
+    first.await.expect("first turn");
+    cx.run_until_parked();
+
+    let first_provenance = acp_thread.read_with(cx, |thread, _| {
+        thread.entries().iter().rev().find_map(|entry| match entry {
+            acp_thread::AgentThreadEntry::AssistantMessage(message) => message.provenance.clone(),
+            _ => None,
+        })
+    });
+    let first_provenance = first_provenance.expect("first assistant provenance");
+    assert_eq!(
+        first_provenance.memory_status.as_deref(),
+        Some("turn_memory=saved")
+    );
+    assert!(
+        !first_provenance
+            .summary_text()
+            .contains("turn_memory=failed"),
+        "success stays a provenance update, not a failure notice"
+    );
+
+    *memory.result.lock().expect("result") = Err("disk full".to_string());
+    let second = acp_thread.update(cx, |thread, cx| thread.send(vec!["second".into()], cx));
+    cx.run_until_parked();
+    fake.send_last_text(&model, "second answer");
+    fake.end_last(&model);
+    cx.run_until_parked();
+    second.await.expect("second turn");
+    cx.run_until_parked();
+
+    let (second_provenance, assistant_messages) = acp_thread.read_with(cx, |thread, _| {
+        let provenance = thread.entries().iter().rev().find_map(|entry| match entry {
+            acp_thread::AgentThreadEntry::AssistantMessage(message) => message.provenance.clone(),
+            _ => None,
+        });
+        let assistant_messages = thread
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry, acp_thread::AgentThreadEntry::AssistantMessage(_)))
+            .count();
+        (provenance, assistant_messages)
+    });
+    let second_provenance = second_provenance.expect("second assistant provenance");
+    assert_eq!(
+        second_provenance.memory_status.as_deref(),
+        Some("turn_memory=failed (disk full)")
+    );
+    assert_eq!(
+        assistant_messages, 2,
+        "the receipt must not append an AgentText message"
+    );
+}
+
 #[gpui::test]
 async fn test_tool_updates_to_completion(cx: &mut TestAppContext) {
     let ThreadTest {

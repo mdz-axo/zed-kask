@@ -675,6 +675,34 @@ impl KaskThreadState {
         self.latest_provenance.clone()
     }
 
+    /// Update the memory-status leg of an existing turn's provenance. The
+    /// provider/model/private legs were verified before generation; only the
+    /// asynchronous memory outcome arrives later. Returns the updated
+    /// provenance for the caller to refresh the UI through the existing
+    /// ACP provenance entry.
+    pub(crate) fn update_request_provenance_memory_status(
+        &mut self,
+        user_message_id: Option<&ClientUserMessageId>,
+        memory_status: SharedString,
+    ) -> Option<RequestProvenance> {
+        // An explicit private-memory write already owns this turn's status;
+        // automatic turn ingestion must not overwrite it.
+        if let Some(id) = user_message_id {
+            let entry = self.request_provenance.get_mut(id)?;
+            if entry.memory_status.is_none() {
+                entry.memory_status = Some(memory_status);
+            }
+            return Some(entry.clone());
+        }
+        if let Some(latest) = self.latest_provenance.as_mut() {
+            if latest.memory_status.is_none() {
+                latest.memory_status = Some(memory_status);
+            }
+            return Some(latest.clone());
+        }
+        None
+    }
+
     pub(crate) fn request_provenance_map(
         &self,
     ) -> &HashMap<ClientUserMessageId, RequestProvenance> {

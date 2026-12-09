@@ -1897,6 +1897,11 @@ pub struct Thread {
     // of nine field inits. See kask_thread_state.rs for the methods that
     // encapsulate the kask-specific turn-loop behaviors.
     pub(crate) kask: crate::kask_thread_state::KaskThreadState,
+    /// The session's ACP thread. Automatic memory ingestion completes after
+    /// the turn's event stream has stopped, so the receipt refreshes the
+    /// existing ACP provenance entry directly instead of relying on a late
+    /// `AgentProvenance` event the stopped stream would drop.
+    provenance_sink: Option<WeakEntity<acp_thread::AcpThread>>,
 }
 
 /// A rendered system prompt cached alongside a digest of its inputs. The
@@ -2086,6 +2091,7 @@ impl Thread {
             sandboxed_terminal_temp_dir: None,
             sandbox_grants: Rc::new(RefCell::new(ThreadSandboxGrants::default())),
             kask: crate::kask_thread_state::KaskThreadState::new(),
+            provenance_sink: None,
         }
     }
 
@@ -2565,6 +2571,7 @@ impl Thread {
                 &db_thread.sandbox_grants,
             ))),
             kask,
+            provenance_sink: None,
         }
     }
 
@@ -2977,6 +2984,12 @@ impl Thread {
     /// this; the ingest seams read it to stamp FR-4's provenance mark.
     pub fn is_private_inference(&self) -> bool {
         self.kask.is_private_inference()
+    }
+
+    /// Set the session's ACP thread for post-turn provenance refresh.
+    /// `NativeAgentConnection::run_turn` installs it before each turn.
+    pub(crate) fn set_provenance_sink(&mut self, sink: WeakEntity<acp_thread::AcpThread>) {
+        self.provenance_sink = Some(sink);
     }
 
     pub fn latest_request_provenance(&self) -> Option<&acp_thread::RequestProvenance> {
@@ -4098,9 +4111,19 @@ impl Thread {
                         let memory_isolated = this
                             .read_with(cx, |thread, _| thread.memory_isolated)
                             .unwrap_or(false);
-                        let memory_port =
-                            if memory_isolated { None } else { crate::memory_port() };
-                        if let Some(port) = memory_port {
+                        // The receipt is written after EndTurn, so capture
+                        // everything needed to persist it and refresh the
+                        // ACP provenance entry directly. `user_message_id`
+                        // is the identity guard against a newer turn.
+                        let memory_thread = this.clone();
+                        let memory_user_message_id = user_message_id.clone();
+                        let memory_sink = this
+                            .read_with(cx, |thread, _| thread.provenance_sink.clone())
+                            .unwrap_or(None);
+                        if memory_isolated {
+                            // Isolated threads deliberately neither ingest nor
+                            // receive a memory receipt.
+                        } else if let Some(port) = crate::memory_port() {
                             let record = this.update(cx, |thread, _cx| crate::ThreadTurnRecord {
                                 thread_id: thread.id().to_string(),
                                 user_input: thread
@@ -4143,9 +4166,10 @@ impl Thread {
                                 let port = port.clone();
                                 let is_private_record = record.private_inference;
                                 let thread_id = record.thread_id.clone();
-
+                                let (status_tx, status_rx) = oneshot::channel();
                                 cx.background_spawn(async move {
-                                    if let Err(e) = port.ingest_turn(record).await {
+                                    let result = port.ingest_turn(record).await;
+                                    if let Err(e) = &result {
                                         if is_private_record {
                                             log::error!(
                                                 target: "reg.memory",
@@ -4154,6 +4178,26 @@ impl Thread {
                                         } else {
                                             log::warn!("Memory ingestion failed: {e}");
                                         }
+                                    }
+                                    let _ = status_tx.send(turn_memory_status(
+                                        is_private_record,
+                                        result,
+                                    ));
+                                })
+                                .detach();
+
+                                // The ingestion ran on a background thread;
+                                // apply its receipt on the foreground through
+                                // the existing provenance/render path.
+                                cx.spawn(async move |cx| {
+                                    if let Ok(status) = status_rx.await {
+                                        record_turn_memory_status(
+                                            &memory_thread,
+                                            &memory_sink,
+                                            &memory_user_message_id,
+                                            status,
+                                            cx,
+                                        );
                                     }
                                 })
                                 .detach();
@@ -4164,6 +4208,13 @@ impl Thread {
                                 "turn ingest skipped (thread {thread_id_for_log}) — \
                                  memory port not yet wired (pre-login). \
                                  This turn will not be remembered."
+                            );
+                            record_turn_memory_status(
+                                &memory_thread,
+                                &memory_sink,
+                                &memory_user_message_id,
+                                "turn_memory=unavailable (memory port not initialized)".into(),
+                                cx,
                             );
                         }
                     }
@@ -9656,6 +9707,75 @@ struct ThreadEventStream {
     lisp_completions: Rc<RefCell<Vec<oneshot::Receiver<()>>>>,
 }
 
+/// The user-visible memory leg for automatic turn ingestion. Private
+/// failures never echo store internals or turn content; the diagnostic
+/// log carries the error.
+fn turn_memory_status(is_private: bool, result: Result<(), String>) -> SharedString {
+    match result {
+        Ok(()) => {
+            if is_private {
+                "turn_memory=saved (curator-private.db)".into()
+            } else {
+                "turn_memory=saved".into()
+            }
+        }
+        Err(error) => {
+            if is_private {
+                "turn_memory=failed (curator-private.db)".into()
+            } else {
+                format!("turn_memory=failed ({error})").into()
+            }
+        }
+    }
+}
+
+/// Persist an automatic turn-ingest result in the turn's
+/// `RequestProvenance` and refresh the live ACP assistant entry through
+/// the existing provenance path. The event stream stops at `Stop`, so the
+/// late result cannot ride a `ThreadEvent`; calling
+/// `set_assistant_provenance` directly is the same refresh the
+/// `AgentProvenance` event performs.
+fn record_turn_memory_status(
+    thread: &WeakEntity<Thread>,
+    provenance_sink: &Option<WeakEntity<acp_thread::AcpThread>>,
+    user_message_id: &Option<ClientUserMessageId>,
+    status: SharedString,
+    cx: &mut AsyncApp,
+) {
+    let updated = thread
+        .update(cx, |thread, cx| {
+            let updated = thread
+                .kask
+                .update_request_provenance_memory_status(user_message_id.as_ref(), status);
+            cx.notify();
+            updated
+        })
+        .ok()
+        .flatten();
+    let Some(provenance) = updated else {
+        return;
+    };
+    let Some(sink) = provenance_sink else {
+        return;
+    };
+    let Some(user_message_id) = user_message_id else {
+        return;
+    };
+    // A newer turn may have started while ingestion was in flight. Its
+    // assistant entry must not inherit this turn's memory status.
+    let still_current = thread
+        .read_with(cx, |thread, _| {
+            thread.last_user_message_id().as_ref() == Some(user_message_id)
+        })
+        .unwrap_or(false);
+    if !still_current {
+        return;
+    }
+    let _ = sink.update(cx, |acp_thread, cx| {
+        acp_thread.set_assistant_provenance(provenance, cx);
+    });
+}
+
 impl ThreadEventStream {
     fn new(sender: mpsc::UnboundedSender<Result<ThreadEvent>>) -> Self {
         Self {
@@ -11583,6 +11703,22 @@ mod tests {
     use serde_json::json;
     use settings::LanguageModelProviderSetting;
     use std::sync::Arc;
+
+    #[test]
+    fn private_turn_memory_failure_does_not_leak_content_into_provenance() {
+        let status = turn_memory_status(
+            true,
+            Err("curator-private.db write failed for secret user text".to_string()),
+        );
+        assert_eq!(status.as_ref(), "turn_memory=failed (curator-private.db)");
+        assert!(!status.contains("secret user text"));
+    }
+
+    #[test]
+    fn public_turn_memory_failure_names_the_error() {
+        let status = turn_memory_status(false, Err("disk full".to_string()));
+        assert_eq!(status.as_ref(), "turn_memory=failed (disk full)");
+    }
 
     /// expect: "Tools without raw titles retain one serde decode and one typed callback, including malformed input" [H5]
     #[gpui::test]

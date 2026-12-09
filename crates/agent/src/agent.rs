@@ -3123,6 +3123,12 @@ impl NativeAgentConnection {
         };
         log::debug!("Found session for: {}", session_id);
 
+        // The turn's event stream stops at `Stop`; automatic memory
+        // ingestion completes later and refreshes provenance through this
+        // direct ACP handle instead of a late event the stream would drop.
+        thread.update(cx, |thread, _| {
+            thread.set_provenance_sink(acp_thread.clone());
+        });
         let response_stream = match f(thread, cx) {
             Ok(stream) => stream,
             Err(err) => return Task::ready(Err(err)),
@@ -3757,6 +3763,22 @@ pub trait ThreadMemoryPort: Send + Sync {
 /// to a real port once the agent identity is known.
 static MEMORY_PORT: ProcessGlobal<Arc<dyn ThreadMemoryPort>> = ProcessGlobal::new();
 
+#[cfg(test)]
+thread_local! {
+    /// Test-scoped memory port. The production hook is process-global, so
+    /// tests running in parallel must not race each other's ingestion
+    /// outcomes through it.
+    static TEST_MEMORY_PORT: std::cell::RefCell<Option<Arc<dyn ThreadMemoryPort>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn scoped_test_memory_port(
+    port: Arc<dyn ThreadMemoryPort>,
+) -> ScopedTestOverride<Arc<dyn ThreadMemoryPort>> {
+    scoped_test_override(&TEST_MEMORY_PORT, port)
+}
+
 /// Set the global thread memory port (D6 composition root).
 ///
 /// Called by zed-kask's app startup to wire the `kask_bridge::BridgeMemoryPort`
@@ -3772,6 +3794,10 @@ pub fn set_memory_port(port: Option<Arc<dyn ThreadMemoryPort>>) {
 /// Returns an owned `Arc` clone so the caller doesn't hold the lock across
 /// an await point (the ingestion is fire-and-forget on a background task).
 pub(crate) fn memory_port() -> Option<Arc<dyn ThreadMemoryPort>> {
+    #[cfg(test)]
+    if let Some(port) = test_override(&TEST_MEMORY_PORT) {
+        return Some(port);
+    }
     MEMORY_PORT.get()
 }
 
