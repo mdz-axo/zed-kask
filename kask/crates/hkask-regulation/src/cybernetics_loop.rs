@@ -527,8 +527,9 @@ impl CyberneticsLoop {
     }
 
     /// Register a per-agent call cap (the hard ceiling on governed tool calls per
-    /// regulation tick). The composition root must seed a cap for every agent
-    /// that makes governed tool calls — agents without one are denied (fail-closed).
+    /// cap-owned window). The composition root should seed every governed agent.
+    /// `can_proceed` fails closed for an unseeded agent; metered dispatch instead
+    /// auto-registers one at the runaway ceiling and reports the wiring gap.
     ///
     /// expect: "The system enforces energy homeostasis through energy budget membrane regulation"
     pub async fn register_call_cap(&self, agent: WebID, ceiling: u32) {
@@ -539,7 +540,7 @@ impl CyberneticsLoop {
             .await;
     }
 
-    /// Check whether an agent still has calls available this tick.
+    /// Check whether an agent still has calls available in the current window.
     ///
     /// expect: "The system enforces energy homeostasis through energy budget membrane regulation"
     pub async fn can_proceed(&self, agent: &WebID) -> bool {
@@ -557,13 +558,6 @@ impl CyberneticsLoop {
             .await
             .charge_metered(agent)
             .await
-    }
-
-    /// Reset every registered cap to its ceiling (one regulation tick).
-    ///
-    /// expect: "The system enforces energy homeostasis through energy budget membrane regulation"
-    pub async fn reset_all_caps(&self) {
-        self.call_cap_manager.read().await.reset_all().await;
     }
 
     /// Called during sense() so directives are applied before computing actions.

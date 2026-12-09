@@ -48,7 +48,7 @@ pub enum CuratorDirective {
     /// Override energy budget beyond Cybernetics set-points.
     ///
     /// This is the Curation-level metacognitive override for an agent's
-    /// governed per-tick call cap. It is distinct from inference resilience.
+    /// governed per-window call cap. It is distinct from inference resilience.
     OverrideEnergyBudget {
         agent: WebID,
         new_budget: u64,

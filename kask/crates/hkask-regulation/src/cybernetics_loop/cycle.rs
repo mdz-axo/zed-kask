@@ -531,37 +531,22 @@ impl super::CyberneticsLoop {
             .unwrap_or_else(|error| error.into_inner())
             .begin_cycle(&active_alert_conditions);
 
-        // E04: capture call-cap exhaustion BEFORE the per-tick reset — the
-        // reset replenishes every cap (remaining = ceiling), so reading
-        // after it would never observe remaining == 0 and the exhaustion
-        // alert could never fire (the pre-fix defect: the alert was dead
-        // code). Charges land between ticks (metered dispatches), so the
-        // pre-reset read is the only moment the exhaustion is observable.
-        let exhausted: Vec<_> = {
-            let statuses = self
-                .call_cap_manager
-                .read()
-                .await
-                .all_agent_statuses()
-                .await;
-            statuses
-                .into_iter()
-                .filter(|(_, status)| status.remaining == 0)
-                .collect()
-        };
-        self.reset_all_caps().await;
+        // E04: drain the exhaustion events the cap recorded since the last
+        // tick. The flag survives the cap's own window refill, so an agent
+        // that exhausted and recovered between ticks is still reported once.
+        let exhausted = self.call_cap_manager.read().await.take_exhausted().await;
 
         // E04: Detect and escalate call-cap exhaustion via the algedonic pathway.
-        // A cap is exhausted when its remaining count hit zero this tick.
+        // The event carries the ceiling in force at exhaustion, even if a later
+        // refill or override changed the cap before this tick observed it.
         {
             let alert_entries: Vec<(String, String)> = exhausted
                 .iter()
-                .map(|(agent, status)| {
+                .map(|(agent, ceiling)| {
                     (
                         format!("call_cap:{agent}"),
                         format!(
-                            "Agent {agent} call cap exhausted (ceiling: {}, remaining: 0)",
-                            status.ceiling
+                            "Agent {agent} call cap exhausted (ceiling: {ceiling}, remaining: 0)"
                         ),
                     )
                 })

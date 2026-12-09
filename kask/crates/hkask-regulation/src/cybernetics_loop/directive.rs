@@ -200,7 +200,7 @@ impl super::CyberneticsLoop {
     }
 
     /// Curation override: install a new call ceiling for an agent. Survives
-    /// per-tick resets until `apply_clear_override` is called.
+    /// cap-window refills until `apply_clear_override` is called.
     async fn apply_override_cap(&self, agent: WebID, new_ceiling: u64) {
         self.call_cap_manager
             .read()
@@ -209,8 +209,8 @@ impl super::CyberneticsLoop {
             .await;
     }
 
-    /// Removes a curation override, restoring the agent's original ceiling on the
-    /// next `reset_all_caps`.
+    /// Removes a curation override, restoring the agent's original ceiling and
+    /// resetting its remaining calls to that ceiling.
     async fn apply_clear_override(&self, agent: WebID) {
         self.call_cap_manager
             .read()

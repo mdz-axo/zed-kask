@@ -343,17 +343,44 @@ async fn tick_does_not_verify_unapplied_ocr_advice() {
     );
 }
 
-/// Call-cap exhaustion is detected BEFORE the per-tick reset —
-/// the reset replenishes every cap (remaining = ceiling), so reading
-/// after it would never observe remaining == 0 and the E04 exhaustion
-/// alert could never fire (the pre-fix defect: the alert was dead
-/// code). Controls: the reset still replenishes; a replenished agent
-/// does not re-alert without new exhaustion; and the exhaustion alert IS
-/// board-reviewable (operator ruling 2026-11-07, dual-axis review T3:
-/// fresh cap exhaustion is escalated — the reset alone still earns no
-/// card, only a fresh post-reset exhaustion does).
-#[tokio::test]
-async fn cap_exhaustion_is_detected_before_the_reset_replenishes() {
+/// expect: "Exhaustion remains observable after the cap's own window refills it" [P9]
+#[tokio::test(start_paused = true)]
+async fn cap_exhaustion_is_observed_after_window_refill() {
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let cyber = CyberneticsLoop::new(ledger).with_alerts_channel(tx);
+    let agent = WebID::from_persona(b"window-refill-agent");
+    {
+        let manager = cyber.call_cap_manager.read().await;
+        manager.register_call_cap(agent, 1).await;
+        assert_eq!(
+            manager.charge_metered(&agent).await,
+            crate::CallMeterOutcome::Charged
+        );
+    }
+
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
+    assert_eq!(
+        cyber.charge_call_metered(&agent).await,
+        crate::CallMeterOutcome::Charged,
+        "the cap refills without a tick"
+    );
+
+    cyber.tick().await;
+    let alert = rx.try_recv().expect("exhaustion alert");
+    let CurationInput::Alert(alert) = alert;
+    assert!(alert.message.contains("exhausted"));
+    assert!(
+        rx.try_recv().is_err(),
+        "the same exhaustion must not be reported twice"
+    );
+}
+
+/// Call-cap exhaustion is observed once without a tick reset: the cap's
+/// own window refills it, the event flag survives until the tick drains it,
+/// and a second act() does not re-alert. The alert remains board-reviewable.
+#[tokio::test(start_paused = true)]
+async fn cap_exhaustion_is_observed_once_without_tick_reset() {
     let archive = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let escalation = Arc::new(RecordingEscalationSink::new());
     let mut regulation_loop =
@@ -400,7 +427,7 @@ async fn cap_exhaustion_is_detected_before_the_reset_replenishes() {
         );
     }
 
-    // The reset still replenished: the cap is back at its ceiling.
+    // The tick no longer resets the cap; only the cap's window does.
     let statuses = regulation_loop
         .call_cap_manager
         .read()
@@ -411,11 +438,20 @@ async fn cap_exhaustion_is_detected_before_the_reset_replenishes() {
         .iter()
         .find(|(id, _)| *id == agent)
         .expect("registered");
-    assert_eq!((status.1.ceiling, status.1.remaining), (2, 2));
+    assert_eq!((status.1.ceiling, status.1.remaining), (2, 0));
 
-    // Control: a second act() with no new charges does not re-alert —
-    // replenishment alone is not exhaustion.
+    // Control: a second act() with no new charges does not re-alert.
     regulation_loop.act(&[]).await;
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
+    assert_eq!(
+        regulation_loop
+            .call_cap_manager
+            .read()
+            .await
+            .charge_metered(&agent)
+            .await,
+        crate::CallMeterOutcome::Charged
+    );
     let records = archive.0.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(
         records

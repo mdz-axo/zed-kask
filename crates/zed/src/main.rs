@@ -211,13 +211,13 @@ static STARTUP_TIME: OnceLock<Instant> = OnceLock::new();
 // the state; `main.rs` calls `set_inference_socket_path` /
 // `get_inference_socket_path`.
 
-/// Per-tick call ceiling seeded for the `kask-panel` persona (the kask panels'
+/// Per-window call ceiling seeded for the `kask-panel` persona (the kask panels'
 /// `ToolInvoker`).
 ///
 /// This is a runaway-loop breaker and a usage meter, not an authority: one call
-/// is charged per tool invocation and the ceiling resets each regulation tick
-/// (10s), so normal activity never reaches it while a non-terminating delegated
-/// loop stays bounded to `ceiling` calls per tick.
+/// is charged per tool invocation and the cap owns a 10-second refill window, so
+/// normal activity never reaches it while a non-terminating delegated loop stays
+/// bounded to `ceiling` calls per window.
 ///
 /// Seeding is no longer load-bearing for correctness. `charge_call_metered`
 /// auto-registers an unseeded agent at
@@ -581,7 +581,7 @@ fn main() {
         // is wired here so all tool invocations are governed. The CyberneticsLoop
         // runs sense→compare→compute→act cycles on background tasks; the
         // RegulationLedger tracks variety and algedonic alerts; the per-agent
-        // `CallCap` bounds governed tool calls per regulation tick.
+        // `CallCap` bounds governed tool calls per cap-owned refill window.
         //
         // The event sink starts as `NoopEventSink` — the durable
         // `RegulationArchive` (on the curator's curator.db, the same DB the
@@ -762,7 +762,7 @@ fn main() {
             cx.foreground_executor()
                 .block_on(cybernetics_loop_inner.register_call_cap(panel_webid, KASK_PANEL_CALL_CAP));
             log::info!(
-                "seeded kask-panel call cap (ceiling {KASK_PANEL_CALL_CAP} calls/tick)"
+                "seeded kask-panel call cap (ceiling {KASK_PANEL_CALL_CAP} calls/window)"
             );
         }
         // zed-kask: context-server health source for the cybernetics loop.

@@ -777,7 +777,7 @@ impl McpRuntime {
     }
 
     /// Wire the cybernetic governance membrane (call-cap metering + Regulation spans).
-    /// All subsequent `invoke` calls charge one call against the agent's per-tick
+    /// All subsequent `invoke` calls charge one call against the agent's per-window
     /// cap and emit Regulation spans. There is deliberately **no** per-call OCAP
     /// capability check: the prior gate compared a `resource_id` built
     /// from the same tool name passed to `invoke`, so it was a value against
@@ -1951,20 +1951,20 @@ impl McpRuntime {
                 }
                 hkask_regulation::CallMeterOutcome::CeilingReached { ceiling } => {
                     // The only pre-dispatch refusal. A loop that has burned
-                    // its whole per-tick ceiling is almost certainly not
-                    // making progress; the cap resets next regulation tick.
+                    // its whole per-window ceiling is almost certainly not
+                    // making progress; the cap refills when its window elapses.
                     tracing::warn!(
                         target: "reg.mcp.cap",
                         agent = ?agent,
                         agent_id = agent_id.as_deref().unwrap_or("<none>"),
                         tool = %tool,
                         ceiling,
-                        "runaway-loop breaker tripped - agent exhausted its per-tick call ceiling"
+                        "runaway-loop breaker tripped - agent exhausted its per-window call ceiling"
                     );
                     return Err(crate::tool_port::ToolPortError::EnergyBudgetExceeded(
                         format!(
-                            "runaway-loop breaker: {agent:?} reached its per-tick ceiling of \
-                                 {ceiling} calls (tool {tool}); resets next regulation tick"
+                            "runaway-loop breaker: {agent:?} reached its per-window ceiling of \
+                                 {ceiling} calls (tool {tool}); refills when the cap window elapses"
                         ),
                     ));
                 }
@@ -3344,7 +3344,7 @@ mod metering_tests {
         );
     }
 
-    /// An agent that has exhausted its per-tick ceiling is refused with
+    /// An agent that has exhausted its per-window ceiling is refused with
     /// `EnergyBudgetExceeded` — the runaway-loop breaker. This is the ONE
     /// pre-dispatch refusal.
     #[tokio::test]

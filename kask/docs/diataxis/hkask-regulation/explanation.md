@@ -175,11 +175,13 @@ status: VERIFIED
 ## Why call caps are separate from inference resilience
 
 `CallCapManager` bounds governed tool invocations per agent, while inference
-resilience bounds inference admission. Exhausted call caps are observed before the
-per-tick reset and produce a targeted warning for that agent
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:485-561`). They never
-become a global inference throttle. This separation keeps a local agent's depleted
-budget from reducing capacity for unrelated agents.
+resilience bounds inference admission. Each cap owns its refill window, and an
+exhaustion event remains pending until the central loop observes it once, even if
+the cap refills first (`kask/crates/hkask-regulation/src/energy.rs`,
+`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs`). Exhaustion produces a
+targeted warning for that agent and never becomes a global inference throttle. This
+separation keeps a local agent's depleted budget from reducing capacity for
+unrelated agents.
 
 ## See also
 

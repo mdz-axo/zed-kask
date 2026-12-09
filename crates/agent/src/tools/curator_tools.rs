@@ -1105,7 +1105,7 @@ pub enum CuratorDirectiveRequest {
     OverrideEnergyBudget {
         /// Agent name.
         agent: String,
-        /// New energy budget (call cap per tick).
+        /// New energy budget (call cap per window).
         new_budget: u64,
     },
     /// Replenish an agent's energy budget by a specific amount.

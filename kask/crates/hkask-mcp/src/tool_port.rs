@@ -24,7 +24,7 @@ use hkask_types::NotFound;
 /// Tool dispatch error types.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ToolPortError {
-    /// The runaway-loop breaker tripped: this agent exhausted its per-tick call
+    /// The runaway-loop breaker tripped: this agent exhausted its per-window call
     /// ceiling. Not an authorization decision — see [`crate::McpRuntime::invoke`].
     #[error("Call cap exceeded: {0}")]
     EnergyBudgetExceeded(String),

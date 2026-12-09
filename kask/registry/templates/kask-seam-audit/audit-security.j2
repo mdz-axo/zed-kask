@@ -24,11 +24,11 @@ other D-seam as in scope. If you find an issue in an upstream non-D-seam
 file, report it with `deferred: true` and `deferred_reason: "upstream non-D-seam"`.
 
 ## Priority surfaces (OWASP LLM Top-10 2025, MITRE ATLAS v5.1, NIST SSDF SP 800-218A)
-1. MCP runtime gate — `McpRuntime::invoke`: per-tick call ceiling / runaway-loop breaker, fail-closed. Verify no per-call authorization gate remains (it was removed: it compared a value with itself).
+1. MCP runtime gate — `McpRuntime::invoke`: per-window call ceiling / runaway-loop breaker, fail-closed. Verify no per-call authorization gate remains (it was removed: it compared a value with itself).
 2. Credential/config scoping per MCP server — each `BuiltinMcpServer` uses `Some(&[])` minimum (not `None`); allowlist content aligns with what the server reads.
 3. `AnyJsonValue` vs `serde_json::Value` in MCP tool input structs (schemars renders `Value` as bare `true`).
 4. `unwrap_or(0)` on regulation-loop sense inputs.
-5. Inference IPC dispatch — delegated-tool allowlist enforced before dispatch; per-tick call ceiling for unbudgeted agents.
+5. Inference IPC dispatch — delegated-tool allowlist enforced before dispatch; per-window call ceiling for unbudgeted agents.
 6. Retired skill marketplace (D1/D30) — check for unexpected reintroduction of an install path; absence of marketplace signing is not a defect when no marketplace exists.
 7. Retired taint-propagation check (D3) — verify no live path claims a removed `input_mapping`/`context.insert` enforcement gate; assess active IPC authorization at item 5 instead.
 8. MCP tool error classification — per-variant, not blanket `McpToolError::internal`.

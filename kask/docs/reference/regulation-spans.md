@@ -87,7 +87,7 @@ The wrapper emits no child-side outcome event, avoiding unconsumed `reg.tool` st
 
 ### 3.2 Governed runtime dispatch: `reg.mcp` path with `ToolCompleted`
 
-For tools invoked through `McpRuntime`, governance performs the per-tick call-meter check, dispatches the tool, then constructs a `RegulationRecord` using `SpanKind::ToolCompleted` and persists it through the configured event sink (`kask/crates/hkask-mcp/src/runtime.rs`). The observation records `server`, `tool`, `calls`, and success/failure status. Persistence failure is surfaced with a warning at target `reg.mcp`.
+For tools invoked through `McpRuntime`, governance performs the per-window call-meter check, dispatches the tool, then constructs a `RegulationRecord` using `SpanKind::ToolCompleted` and persists it through the configured event sink (`kask/crates/hkask-mcp/src/runtime.rs`). The observation records `server`, `tool`, `calls`, and success/failure status. Persistence failure is surfaced with a warning at target `reg.mcp`.
 
 The same dispatch then records the result in `CyberneticsLoop::record_outcome` and the tool name in the variety feed (`kask/crates/hkask-mcp/src/runtime.rs`). Reliability is aggregated by MCP server name; tool names provide the observed variety states.
 

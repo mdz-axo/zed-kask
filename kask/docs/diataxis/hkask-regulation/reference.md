@@ -74,7 +74,7 @@ classDiagram
     }
     class CallCapManager {
         +charge_metered()
-        +reset_all()
+        +take_exhausted()
     }
     class InferenceResilienceSource {
         <<trait>>
@@ -173,10 +173,10 @@ permanent failure escalates to Curation
 `CallCapManager` provides a per-agent hard ceiling. `charge_metered` registers an
 unknown agent at `DEFAULT_RUNAWAY_CALL_CEILING`, charges one unit, and returns a
 `CallMeterOutcome` (`kask/crates/hkask-regulation/src/energy.rs:26-41,131-194`).
-Curation overrides survive `reset_all` until cleared
-(`kask/crates/hkask-regulation/src/energy.rs:124-133,216-230`). The central loop observes
-exhaustion before resetting caps each tick
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:485-561`).
+Each cap owns its refill window. Curation overrides survive cap-window refills until
+cleared (`kask/crates/hkask-regulation/src/energy.rs`). The central loop drains each
+recorded exhaustion event once (`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs`);
+the observation does not depend on the tick having run before the refill.
 
 ## Procedures
 

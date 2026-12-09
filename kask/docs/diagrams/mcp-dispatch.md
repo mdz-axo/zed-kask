@@ -18,7 +18,7 @@ loop, and the CMP research tool-call flow across servers. Unique
 ## MCP Runtime Invoke — Metering and Dispatch Flow
 
 **`invoke` does not authorize.** It charges one call against the agent's
-per-tick runaway ceiling, dispatches, and emits the outcome span. The only
+per-window runaway ceiling, dispatches, and emits the outcome span. The only
 pre-dispatch refusal is an exhausted ceiling. Verified current (unchanged
 since the 2026-08-12 capability-gate removal and fail-open breaker correction).
 
@@ -70,7 +70,7 @@ offered no MCP server tools at all, and only six built-in file and search
 tools (`read_file`, `edit_file`, `write_file`, `grep`, `find_path`,
 `list_directory`). The cut is fixed per model, not selected per turn.
 The enabled set reaches `McpRuntime::invoke`, which meters one call against
-the agent's per-tick runaway ceiling and dispatches — it does **not**
+the agent's per-window runaway ceiling and dispatches — it does **not**
 authorize. The result is unwrapped from its `{"content": value}` envelope
 by `unwrap_tool_envelope`. Verified current.
 
