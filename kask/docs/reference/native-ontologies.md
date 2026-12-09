@@ -159,7 +159,7 @@ resolve through the ladder (never a fabricated anchor), and an `authority`
 — an operator ruling with its date, a published standard, or both. The
 `every_entry_cites_authority` test pins the no-fabricated-definitions
 discipline; resolution is exact under the same normalization
-(`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3306@resolve_derived`).
+(`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3322@resolve_derived`).
 
 The reference-model corpus was refreshed on 2026-12-09 to sealed run
 `b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
