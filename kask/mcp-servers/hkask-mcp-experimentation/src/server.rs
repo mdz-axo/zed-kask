@@ -26,7 +26,7 @@ use serde::Deserialize;
 
 use hkask_experimentation::store::ExperimentationStore;
 use hkask_experimentation::types::{
-    DisqualifierOutcome, ExperimentStatus, ExperimentationError, LAYERS, Prediction,
+    DisqualifierOutcome, ExperimentStatus, ExperimentationError, FitnessKind, LAYERS, Prediction,
     ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_CHALLENGER,
     VARIANT_ROLES, validate_design_spec, validate_rubrics,
 };
@@ -46,6 +46,7 @@ hkask_mcp_server::mcp_server!(
 pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
     match error {
         ExperimentationError::ExperimentNotFound(_)
+        | ExperimentationError::ContinuationNotFound(_)
         | ExperimentationError::VariantNotFound(_)
         | ExperimentationError::ArtifactNotFound(_) => McpToolError::not_found(error.to_string()),
         ExperimentationError::VariantNotInExperiment(..)
@@ -89,6 +90,7 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::BudgetExhausted(..)
         | ExperimentationError::AlreadySealed(..)
         | ExperimentationError::ExperimentNotSealed(_)
+        | ExperimentationError::ConfirmationRequiresSeal
         | ExperimentationError::SealCitationMissing(..)
         | ExperimentationError::NoHeadroom(_)
         | ExperimentationError::SealFitnessMissing
@@ -204,6 +206,10 @@ pub struct ExperimentProposeRequest {
     /// The id of a kanban goal linked to this experiment. Stored and
     /// returned; the server does not read the goal.
     pub linked_goal_id: Option<String>,
+    /// The earlier experiment this revised inquiry continues. Distinct from
+    /// `experiment_key` replay: the parent must exist, keeps its own state,
+    /// and this metadata does not enter the seal fingerprint.
+    pub continues_experiment_id: Option<String>,
     /// A scientific design: a JSON object with a non-empty `spec_version`
     /// string. Sealed. Omit when the experiment has no separate design.
     pub design_spec: Option<AnyJsonValue>,
@@ -270,6 +276,11 @@ pub struct FitnessRecordRequest {
     /// guesses into checkable provenance). Blank entries are rejected.
     #[serde(default)]
     pub declared_assumptions: Vec<String>,
+    /// Post-seal measurement kind: `admission` (default) or `confirmation`.
+    /// The server derives baseline and held-out stages; neither is accepted
+    /// here. Confirmation requires the experiment's seal.
+    #[serde(default)]
+    pub kind: Option<FitnessKind>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -351,7 +362,7 @@ pub struct PopulationQueryRequest {
 #[tool_router(router = experimentation_router, vis = "pub")]
 impl ExperimentationServer {
     #[tool(
-        description = "Declare an experiment before any measurement: hypothesis, layer, eval contract, prediction and run budget. Returns the record with status proposed. The declaration is immutable: no tool edits it. A retry under the same experiment_key returns the existing record; a different declaration under that key is refused."
+        description = "Declare an experiment before any measurement: hypothesis, layer, eval contract, prediction and run budget. Returns the record with status proposed. The declaration is immutable: no tool edits it. A retry under the same experiment_key returns the existing record; a different declaration under that key is refused. continues_experiment_id links a revised inquiry to an earlier experiment without copying its state; it is not a replay key and does not enter the seal fingerprint."
     )]
     pub async fn experiment_propose(
         &self,
@@ -366,6 +377,7 @@ impl ExperimentationServer {
             prediction,
             budget,
             linked_goal_id,
+            continues_experiment_id,
             design_spec,
             experiment_key,
         }): Parameters<ExperimentProposeRequest>,
@@ -390,6 +402,10 @@ impl ExperimentationServer {
                 ));
             }
             reject_blank("linked_goal_id", linked_goal_id.as_deref())?;
+            reject_blank(
+                "continues_experiment_id",
+                continues_experiment_id.as_deref(),
+            )?;
             reject_blank("experiment_key", experiment_key.as_deref())?;
             validate_rubrics(&rubrics).map_err(map_experimentation_error)?;
             let design_spec_value = design_spec.map(|value| value.0);
@@ -418,6 +434,7 @@ impl ExperimentationServer {
                     budget: &budget,
                     max_runs,
                     linked_goal_id: linked_goal_id.as_deref(),
+                    continues_experiment_id: continues_experiment_id.as_deref(),
                     experiment_key: experiment_key.as_deref(),
                     design_spec: design_spec_value.as_ref(),
                 })
@@ -490,7 +507,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Record measured fitness for one variant: report references, the number of runs they cover, and scores. The references are the caller's assertion: the server stores them and does not open or verify the reports. A record that would take the experiment past budget.max_runs is refused. Records are immutable. A resolved experiment accepts none."
+        description = "Record measured fitness for one variant: report references, the number of runs they cover, and scores. The references are the caller's assertion: the server stores them and does not open or verify the reports. A record that would take the experiment past budget.max_runs is refused. Records are immutable. A resolved experiment accepts none. Pre-seal baseline fitness derives stage baseline; post-seal fitness derives admission or confirmation from kind; final evaluations are held_out."
     )]
     pub async fn fitness_record(
         &self,
@@ -502,6 +519,7 @@ impl ExperimentationServer {
             scores,
             seal_id,
             declared_assumptions,
+            kind,
         }): Parameters<FitnessRecordRequest>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "fitness_record", async {
@@ -519,6 +537,7 @@ impl ExperimentationServer {
                     &scores,
                     seal_id.as_deref(),
                     &declared_assumptions,
+                    kind.unwrap_or_default(),
                 )
                 .map_err(map_experimentation_error)?;
             Ok(serde_json::json!({ "status": "recorded", "fitness": record }))
@@ -623,7 +642,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Read one experiment's whole record by experiment id or variant id. Returns the experiment, its seal, and every fitness record, final evaluation and selection; with an experiment id also all variants, with a variant id that variant's ancestry, oldest parent first. Resolved and rejected experiments stay readable."
+        description = "Read one experiment's whole record by experiment id or variant id. Returns the experiment, its seal, and every fitness record, final evaluation and selection; with an experiment id also all variants, with a variant id that variant's ancestry, oldest parent first. Resolved and rejected experiments stay readable. The deterministic review block summarizes contract, budget, per-variant stage counts, caller-asserted evidence, and resolution without ranking a winner."
     )]
     pub async fn lineage_read(
         &self,
@@ -656,6 +675,7 @@ impl ExperimentationServer {
             })?;
             let members = members.map_err(map_experimentation_error)?;
             let reliability = model.reliability(self.reliability_settings);
+            let review = model.review();
             let mut body = serde_json::json!({
                 "kind": kind,
                 "experiment": model.experiment,
@@ -664,6 +684,7 @@ impl ExperimentationServer {
                 "final_evaluations": model.final_evaluations,
                 "selections": model.selections,
                 "reliability": reliability,
+                "review": review,
             });
             let members_key = if kind == "variant" {
                 "ancestry"

@@ -253,7 +253,7 @@ pub struct Prediction {
 // Added by the 2026-10-19 scientific-design evolution (task `f1a90cd2`).
 /// The seal attestation for a design with no meaningful binary baseline pass
 /// rate (single-arm calibration, observational estimation, equivalence).
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ScientificHeadroom {
     /// The design family, for example `measurement_or_calibration`,
     /// `observational_estimation`, `single_arm` or `equivalence`. Not blank.
@@ -676,6 +676,10 @@ pub struct ExperimentRecord {
     /// the pre-registered claim against the measured outcome; this field is
     /// the explicit registry ↔ goal-loop join.
     pub linked_goal_id: Option<String>,
+    /// The earlier experiment this revised inquiry continues. This is
+    /// inquiry metadata, distinct from replay's `experiment_key`; it is not
+    /// part of the sealed measurement contract.
+    pub continues_experiment_id: Option<String>,
     /// The typed rubric bundle (P1, the agentic-scientist-v3 integration) —
     /// the machine-checkable eval contract declared before measurement.
     pub rubrics: Vec<Rubric>,
@@ -708,6 +712,8 @@ pub struct ExperimentSummary {
     pub prediction: Prediction,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked_goal_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continues_experiment_id: Option<String>,
 }
 
 /// Variant roles (P4): the baseline is the pre-registered comparison
@@ -738,6 +744,68 @@ pub struct VariantRecord {
     pub created_at: String,
 }
 
+/// The caller-selectable post-seal fitness kind on the wire.
+///
+/// `Admission` is the default; `Confirmation` is a separate measurement
+/// under the same seal. The store derives `Baseline` and `HeldOut` itself,
+/// so neither is a caller-selectable kind.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FitnessKind {
+    #[default]
+    Admission,
+    Confirmation,
+}
+
+/// The registry-derived stage of a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasurementStage {
+    Baseline,
+    Admission,
+    Confirmation,
+    HeldOut,
+}
+
+impl MeasurementStage {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::Admission => "admission",
+            Self::Confirmation => "confirmation",
+            Self::HeldOut => "held_out",
+        }
+    }
+
+    /// Legacy rows have no stored stage. They derive one from their seal
+    /// citation; the registry does not backfill the column.
+    #[must_use]
+    pub const fn from_legacy_seal(seal_id: Option<&str>) -> Self {
+        if seal_id.is_some() {
+            Self::Admission
+        } else {
+            Self::Baseline
+        }
+    }
+}
+
+impl std::str::FromStr for MeasurementStage {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "baseline" => Ok(Self::Baseline),
+            "admission" => Ok(Self::Admission),
+            "confirmation" => Ok(Self::Confirmation),
+            "held_out" => Ok(Self::HeldOut),
+            other => Err(format!("unknown measurement stage {other:?}")),
+        }
+    }
+}
+
 /// A fitness record — recorded report refs the caller asserts name real
 /// reports (§P8.3); the server stores the declaration, it does not
 /// authenticate the reports.
@@ -755,6 +823,9 @@ pub struct FitnessRecord {
     /// The seal this record cites (P2) — required for post-seal records;
     /// NULL for the baseline's own pre-seal measurement.
     pub seal_id: Option<String>,
+    /// The store-derived measurement stage. New rows persist it; legacy
+    /// rows derive it from `seal_id` without a fabricated backfill.
+    pub stage: MeasurementStage,
     /// Explicit assumptions declared by the caller alongside this fitness
     /// record (Notes on Architectural Grounding, Implication 18).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -841,6 +912,8 @@ pub struct FinalEvaluationRecord {
     pub variant_id: String,
     /// The seal whose frozen contract this evaluation runs under.
     pub seal_id: String,
+    /// Derived stage: a final evaluation is always held out.
+    pub stage: MeasurementStage,
     pub runs: Vec<String>,
     pub run_count: u64,
     pub scores: serde_json::Value,
@@ -896,6 +969,8 @@ impl ExperimentationHealthSnapshot {
 pub enum ExperimentationError {
     #[error("experiment {0} not found")]
     ExperimentNotFound(String),
+    #[error("continued experiment {0} not found")]
+    ContinuationNotFound(String),
     #[error("variant {0} not found")]
     VariantNotFound(String),
     #[error(
@@ -1018,6 +1093,10 @@ pub enum ExperimentationError {
         "experiment {0} has no seal — record the baseline variant's fitness and seal before recording any other variant or a final evaluation"
     )]
     ExperimentNotSealed(String),
+    #[error(
+        "confirmation fitness requires an active seal — seal the experiment first, or record admission fitness"
+    )]
+    ConfirmationRequiresSeal,
     #[error(
         "experiment {0} is sealed by {1} — every fitness record after the seal must cite that seal_id"
     )]

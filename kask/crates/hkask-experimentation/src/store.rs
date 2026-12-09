@@ -25,10 +25,10 @@ use crate::read_model::{ExperimentReadModel, PriorOutcomeView};
 use crate::reliability::{ReliabilityAssessment, ReliabilitySettings, classify_selection_fossil};
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus, ExperimentSummary,
-    ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
-    Prediction, RUBRIC_KIND_DISQUALIFIER, ResolutionToken, Rubric, ScientificHeadroom,
-    ScientificOutcome, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE,
-    VARIANT_ROLES, VariantRecord, validate_eval_set_size,
+    ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessKind,
+    FitnessRecord, MeasurementStage, Prediction, RUBRIC_KIND_DISQUALIFIER, ResolutionToken, Rubric,
+    ScientificHeadroom, ScientificOutcome, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION,
+    VARIANT_ROLE_BASELINE, VARIANT_ROLES, VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -118,6 +118,7 @@ pub struct ExperimentProposal<'a> {
     pub budget: &'a serde_json::Value,
     pub max_runs: u64,
     pub linked_goal_id: Option<&'a str>,
+    pub continues_experiment_id: Option<&'a str>,
     pub experiment_key: Option<&'a str>,
     pub design_spec: Option<&'a serde_json::Value>,
 }
@@ -198,6 +199,7 @@ fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationE
         design_spec: optional_json(row, 14)?,
         status: experiment_status(row, 9)?,
         created_at: row.get_str(10)?.to_string(),
+        continues_experiment_id: optional_text(row, 17),
     })
 }
 
@@ -213,6 +215,15 @@ fn variant_from_row(row: &DbRow) -> Result<VariantRecord, ExperimentationError> 
 }
 
 fn fitness_from_row(row: &DbRow) -> Result<FitnessRecord, ExperimentationError> {
+    let seal_id = optional_text(row, 7);
+    let stage = match optional_text(row, 9) {
+        Some(stored) => stored.parse::<MeasurementStage>().map_err(|_| {
+            ExperimentationError::Serialization(format!(
+                "unknown stored measurement stage {stored:?}"
+            ))
+        })?,
+        None => MeasurementStage::from_legacy_seal(seal_id.as_deref()),
+    };
     Ok(FitnessRecord {
         id: row.get_str(0)?.to_string(),
         experiment_id: row.get_str(1)?.to_string(),
@@ -220,7 +231,8 @@ fn fitness_from_row(row: &DbRow) -> Result<FitnessRecord, ExperimentationError> 
         runs: row.get_json(3)?,
         run_count: required_int(row, 5)?,
         scores: row.get_json(4)?,
-        seal_id: optional_text(row, 7),
+        seal_id,
+        stage,
         declared_assumptions: row.get_json(8)?,
         created_at: row.get_str(6)?.to_string(),
     })
@@ -296,6 +308,7 @@ fn final_eval_from_row(row: &DbRow) -> Result<FinalEvaluationRecord, Experimenta
         experiment_id: row.get_str(1)?.to_string(),
         variant_id: row.get_str(2)?.to_string(),
         seal_id: row.get_str(3)?.to_string(),
+        stage: MeasurementStage::HeldOut,
         runs: row.get_json(4)?,
         run_count: required_int(row, 5)?,
         scores: row.get_json(6)?,
@@ -347,7 +360,8 @@ impl ExperimentationStore {
                  rubrics TEXT NOT NULL, \
                  design_spec TEXT, \
                  status TEXT NOT NULL, \
-                 created_at TEXT NOT NULL \
+                 created_at TEXT NOT NULL, \
+                 continues_experiment_id TEXT \
              ); \
              CREATE TABLE IF NOT EXISTS variants (\
                  id TEXT PRIMARY KEY, \
@@ -368,7 +382,8 @@ impl ExperimentationStore {
                  run_count INTEGER NOT NULL, \
                  seal_id TEXT, \
                  declared_assumptions TEXT NOT NULL DEFAULT '[]', \
-                 created_at TEXT NOT NULL \
+                 created_at TEXT NOT NULL, \
+                 stage TEXT \
              ); \
              CREATE TABLE IF NOT EXISTS selection_records (\
                  id TEXT PRIMARY KEY, \
@@ -415,6 +430,12 @@ impl ExperimentationStore {
                 &[],
             )?;
         }
+        let has_stage = fitness_cols
+            .iter()
+            .any(|row| row.get_str(1).ok() == Some("stage"));
+        if !has_stage {
+            driver.execute("ALTER TABLE fitness_records ADD COLUMN stage TEXT", &[])?;
+        }
         let selection_cols = driver.query("PRAGMA table_info(selection_records)", &[])?;
         let has_rubric_outcomes = selection_cols
             .iter()
@@ -444,6 +465,15 @@ impl ExperimentationStore {
         {
             driver.execute("ALTER TABLE experiments ADD COLUMN eval_set_unit TEXT", &[])?;
         }
+        if !experiment_cols
+            .iter()
+            .any(|row| row.get_str(1).ok() == Some("continues_experiment_id"))
+        {
+            driver.execute(
+                "ALTER TABLE experiments ADD COLUMN continues_experiment_id TEXT",
+                &[],
+            )?;
+        }
         Ok(Self { driver })
     }
 
@@ -467,19 +497,39 @@ impl ExperimentationStore {
             budget,
             max_runs,
             linked_goal_id,
+            continues_experiment_id,
             experiment_key,
             design_spec,
         } = proposal;
+        if continues_experiment_id.is_some_and(|parent| parent.trim().is_empty()) {
+            return Err(ExperimentationError::BlankOptional(
+                "continues_experiment_id",
+            ));
+        }
         let stored_budget = strip_max_runs_from_budget(budget);
         let eval_set_declaration = validate_eval_set_size(eval_set)?;
         let id = format!("exp_{}", uuid::Uuid::new_v4().simple());
+        if let Some(parent) = continues_experiment_id {
+            if parent == id {
+                return Err(ExperimentationError::ContinuationNotFound(
+                    parent.to_string(),
+                ));
+            }
+            self.experiment_by_id(parent).map_err(|error| match error {
+                ExperimentationError::ExperimentNotFound(_) => {
+                    ExperimentationError::ContinuationNotFound(parent.to_string())
+                }
+                other => other,
+            })?;
+        }
         let created_at = chrono::Utc::now().to_rfc3339();
         let inserted = self.driver.execute(
             "INSERT OR IGNORE INTO experiments \
              (id, experiment_key, hypothesis, layer, genotype_refs, eval_set, \
               eval_set_size, eval_set_unit, fitness_fn, noise_band, prediction, budget, \
-              max_runs, linked_goal_id, rubrics, design_spec, status, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+              max_runs, linked_goal_id, rubrics, design_spec, status, created_at, \
+              continues_experiment_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             &[
                 DbValue::Text(id.clone()),
                 text_or_null(experiment_key),
@@ -510,6 +560,7 @@ impl ExperimentationStore {
                     .unwrap_or(DbValue::Null),
                 DbValue::Text(ExperimentStatus::Proposed.as_str().to_string()),
                 DbValue::Text(created_at),
+                text_or_null(continues_experiment_id),
             ],
         )?;
         if inserted == 0 {
@@ -538,6 +589,7 @@ impl ExperimentationStore {
                 && strip_max_runs_from_budget(&existing.budget) == stored_budget
                 && existing.max_runs == max_runs
                 && existing.linked_goal_id.as_deref() == linked_goal_id
+                && existing.continues_experiment_id.as_deref() == continues_experiment_id
                 && value_column(&existing.rubrics)? == value_column(rubrics)?
                 && existing.design_spec.as_ref() == design_spec;
             if declaration_matches {
@@ -552,7 +604,7 @@ impl ExperimentationStore {
         let row = self.driver.query_optional(
             "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
              noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-             design_spec, eval_set_size, eval_set_unit \
+             design_spec, eval_set_size, eval_set_unit, continues_experiment_id \
              FROM experiments WHERE id = ?1",
             &[DbValue::Text(id.to_string())],
         )?;
@@ -565,7 +617,7 @@ impl ExperimentationStore {
         let row = self.driver.query_optional(
             "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
              noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-             design_spec, eval_set_size, eval_set_unit \
+             design_spec, eval_set_size, eval_set_unit, continues_experiment_id \
              FROM experiments WHERE experiment_key = ?1",
             &[DbValue::Text(key.to_string())],
         )?;
@@ -915,6 +967,7 @@ impl ExperimentationStore {
         scores: &serde_json::Value,
         seal_id: Option<&str>,
         declared_assumptions: &[String],
+        kind: FitnessKind,
     ) -> Result<FitnessRecord, ExperimentationError> {
         if declared_assumptions.iter().any(|a| a.trim().is_empty()) {
             return Err(ExperimentationError::Empty("declared_assumptions entry"));
@@ -966,6 +1019,14 @@ impl ExperimentationStore {
                 None
             }
         };
+        let stage = match (seal_column.as_deref(), kind) {
+            (Some(_), FitnessKind::Admission) => MeasurementStage::Admission,
+            (Some(_), FitnessKind::Confirmation) => MeasurementStage::Confirmation,
+            (None, FitnessKind::Admission) => MeasurementStage::Baseline,
+            (None, FitnessKind::Confirmation) => {
+                return Err(ExperimentationError::ConfirmationRequiresSeal);
+            }
+        };
         let id = format!("fit_{}", uuid::Uuid::new_v4().simple());
         let created_at = chrono::Utc::now().to_rfc3339();
         self.insert_record(
@@ -978,8 +1039,8 @@ impl ExperimentationStore {
                 final_evaluation: false,
             },
             "INSERT INTO fitness_records \
-             (id, experiment_id, variant_id, runs, run_count, scores, seal_id, declared_assumptions, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (id, experiment_id, variant_id, runs, run_count, scores, seal_id, declared_assumptions, created_at, stage) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             &[
                 DbValue::Text(id.clone()),
                 DbValue::Text(experiment_id.to_string()),
@@ -990,6 +1051,7 @@ impl ExperimentationStore {
                 text_or_null(seal_column.as_deref()),
                 DbValue::Text(value_column(&declared_assumptions)?),
                 DbValue::Text(created_at.clone()),
+                DbValue::Text(stage.as_str().to_string()),
             ],
         )?;
         Ok(FitnessRecord {
@@ -1000,6 +1062,7 @@ impl ExperimentationStore {
             run_count,
             scores: scores.clone(),
             seal_id: seal_column,
+            stage,
             declared_assumptions: declared_assumptions.to_vec(),
             created_at,
         })
@@ -1011,7 +1074,7 @@ impl ExperimentationStore {
     ) -> Result<Vec<FitnessRecord>, ExperimentationError> {
         let rows = self.driver.query(
             "SELECT id, experiment_id, variant_id, runs, scores, run_count, created_at, seal_id, \
-             declared_assumptions \
+             declared_assumptions, stage \
              FROM fitness_records WHERE experiment_id = ?1 ORDER BY created_at",
             &[DbValue::Text(experiment_id.to_string())],
         )?;
@@ -1272,6 +1335,7 @@ impl ExperimentationStore {
             experiment_id: experiment_id.to_string(),
             variant_id: variant_id.to_string(),
             seal_id: seal.id,
+            stage: MeasurementStage::HeldOut,
             runs: runs.to_vec(),
             run_count,
             scores: scores.clone(),
@@ -1543,7 +1607,7 @@ impl ExperimentationStore {
             &format!(
                 "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
                  noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
-                 design_spec, eval_set_size, eval_set_unit \
+                 design_spec, eval_set_size, eval_set_unit, continues_experiment_id \
                  FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}"
             ),
             &params,
@@ -1567,7 +1631,8 @@ impl ExperimentationStore {
         } = population_filter(layer, status, created_since);
         let rows = self.driver.query(
             &format!(
-                "SELECT id, hypothesis, layer, status, created_at, max_runs, prediction, linked_goal_id \
+                "SELECT id, hypothesis, layer, status, created_at, max_runs, prediction, linked_goal_id, \
+                 continues_experiment_id \
                  FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}",
             ),
             &params,
@@ -1583,6 +1648,7 @@ impl ExperimentationStore {
                     max_runs: required_int(row, 5)?,
                     prediction: row.get_json(6)?,
                     linked_goal_id: optional_text(row, 7),
+                    continues_experiment_id: optional_text(row, 8),
                 })
             })
             .collect()
@@ -1791,26 +1857,45 @@ mod tests {
     }
 
     fn propose(store: &ExperimentationStore, layer: &str, key: Option<&str>) -> ExperimentRecord {
-        store
-            .propose_experiment(ExperimentProposal {
-                hypothesis: "Variant B beats the baseline on the fixed task set",
-                layer,
-                genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
-                eval_set: &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
-                fitness_fn: "evaluator pass rate on the fixed set",
-                noise_band: &serde_json::json!({"cost_band_pct": 10}),
-                rubrics: &rubrics(),
-                prediction: &Prediction {
-                    claim: "variant B wins".to_string(),
-                    confidence: 0.7,
-                },
-                budget: &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
-                max_runs: 18,
-                linked_goal_id: None,
-                experiment_key: key,
-                design_spec: None,
-            })
-            .expect("propose")
+        propose_with(store, layer, key, None, 18)
+    }
+
+    fn propose_with(
+        store: &ExperimentationStore,
+        layer: &str,
+        key: Option<&str>,
+        continues_experiment_id: Option<&str>,
+        max_runs: u64,
+    ) -> ExperimentRecord {
+        try_propose_with(store, layer, key, continues_experiment_id, max_runs).expect("propose")
+    }
+
+    fn try_propose_with(
+        store: &ExperimentationStore,
+        layer: &str,
+        key: Option<&str>,
+        continues_experiment_id: Option<&str>,
+        max_runs: u64,
+    ) -> Result<ExperimentRecord, ExperimentationError> {
+        store.propose_experiment(ExperimentProposal {
+            hypothesis: "Variant B beats the baseline on the fixed task set",
+            layer,
+            genotype_refs: &[".agents/skills/self-improvement/SKILL.md".to_string()],
+            eval_set: &serde_json::json!({"task_set": "fixed-5", "pin_suites": ["lisp_eval_tool"]}),
+            fitness_fn: "evaluator pass rate on the fixed set",
+            noise_band: &serde_json::json!({"cost_band_pct": 10}),
+            rubrics: &rubrics(),
+            prediction: &Prediction {
+                claim: "variant B wins".to_string(),
+                confidence: 0.7,
+            },
+            budget: &serde_json::json!({"energy_budget": "one eval run", "max_runs": max_runs}),
+            max_runs,
+            linked_goal_id: None,
+            continues_experiment_id,
+            experiment_key: key,
+            design_spec: None,
+        })
     }
 
     fn variant(
@@ -1893,6 +1978,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.6}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -1907,6 +1993,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.8, "total_tokens": 1200}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect("fitness");
         assert_eq!(fitness.variant_id, challenger.id);
@@ -1989,6 +2076,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.6}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -2038,6 +2126,664 @@ mod tests {
     }
 
     #[test]
+    fn continuation_links_running_and_resolved_parents_without_copying_state() {
+        let store = store();
+        let running = propose(&store, "skill", None);
+        variant(&store, &running.id, "challenger", None, None);
+        assert_eq!(
+            store.experiment_by_id(&running.id).expect("running").status,
+            ExperimentStatus::Running
+        );
+        let running_child = propose_with(&store, "skill", None, Some(&running.id), 7);
+        assert_eq!(
+            running_child.continues_experiment_id.as_deref(),
+            Some(running.id.as_str())
+        );
+        assert_eq!(running_child.status, ExperimentStatus::Proposed);
+        assert_eq!(running_child.max_runs, 7);
+        assert_eq!(
+            store.experiment_by_id(&running.id).expect("parent").status,
+            ExperimentStatus::Running,
+            "continuation does not mutate the running parent"
+        );
+        assert!(
+            store
+                .variants_for_experiment(&running_child.id)
+                .expect("variants")
+                .is_empty()
+        );
+        assert!(
+            store
+                .seal_for_experiment(&running_child.id)
+                .expect("seal")
+                .is_none()
+        );
+        assert!(
+            store
+                .fitness_for_experiment(&running_child.id)
+                .expect("fitness")
+                .is_empty()
+        );
+        assert!(
+            store
+                .final_evaluations_for_experiment(&running_child.id)
+                .expect("final evaluations")
+                .is_empty()
+        );
+        assert!(
+            store
+                .selections_for_experiment(&running_child.id)
+                .expect("selections")
+                .is_empty()
+        );
+
+        let resolved = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &resolved.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &resolved.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        store
+            .seal_experiment(&resolved.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
+        store
+            .record_selection_with_outcomes(
+                &resolved.id,
+                ResolutionToken::Rejected,
+                None,
+                &["no effect".to_string()],
+                None,
+                &[],
+            )
+            .expect("resolve parent");
+        let resolved_child = propose_with(&store, "skill", None, Some(&resolved.id), 9);
+        assert_eq!(
+            resolved_child.continues_experiment_id.as_deref(),
+            Some(resolved.id.as_str())
+        );
+        assert_eq!(resolved_child.status, ExperimentStatus::Proposed);
+        assert_eq!(resolved_child.max_runs, 9);
+        assert_eq!(
+            store.experiment_by_id(&resolved.id).expect("parent").status,
+            ExperimentStatus::Resolved
+        );
+        assert!(
+            store
+                .variants_for_experiment(&resolved_child.id)
+                .expect("variants")
+                .is_empty()
+        );
+        assert!(
+            store
+                .seal_for_experiment(&resolved_child.id)
+                .expect("seal")
+                .is_none()
+        );
+        assert!(
+            store
+                .fitness_for_experiment(&resolved_child.id)
+                .expect("fitness")
+                .is_empty()
+        );
+        assert!(
+            store
+                .final_evaluations_for_experiment(&resolved_child.id)
+                .expect("final evaluations")
+                .is_empty()
+        );
+        assert!(
+            store
+                .selections_for_experiment(&resolved_child.id)
+                .expect("selections")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn continuation_requires_an_existing_nonblank_parent() {
+        let store = store();
+        let missing = try_propose_with(&store, "skill", None, Some("exp_missing"), 18)
+            .expect_err("missing parent is refused");
+        assert!(matches!(
+            missing,
+            ExperimentationError::ContinuationNotFound(ref id) if id == "exp_missing"
+        ));
+        let blank = try_propose_with(&store, "skill", None, Some("   "), 18)
+            .expect_err("blank parent is refused");
+        assert!(matches!(
+            blank,
+            ExperimentationError::BlankOptional("continues_experiment_id")
+        ));
+        assert_eq!(
+            store
+                .population(None, None, None, 50)
+                .expect("population")
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn continuation_replay_converges_and_refuses_changed_or_self_parent() {
+        let store = store();
+        let first_parent = propose(&store, "skill", None);
+        let second_parent = propose(&store, "prompt_template", None);
+        let first = propose_with(
+            &store,
+            "skill",
+            Some("continued-key"),
+            Some(&first_parent.id),
+            18,
+        );
+        let replay = propose_with(
+            &store,
+            "skill",
+            Some("continued-key"),
+            Some(&first_parent.id),
+            18,
+        );
+        assert_eq!(replay.id, first.id);
+        let changed = try_propose_with(
+            &store,
+            "skill",
+            Some("continued-key"),
+            Some(&second_parent.id),
+            18,
+        )
+        .expect_err("changed continuation is refused");
+        assert!(matches!(
+            changed,
+            ExperimentationError::ExperimentKeyDiffers(_)
+        ));
+        let removed = try_propose_with(&store, "skill", Some("continued-key"), None, 18)
+            .expect_err("removed continuation is refused");
+        assert!(matches!(
+            removed,
+            ExperimentationError::ExperimentKeyDiffers(_)
+        ));
+        let self_parent =
+            try_propose_with(&store, "skill", Some("continued-key"), Some(&first.id), 18)
+                .expect_err("self-referential replay is refused");
+        assert!(matches!(
+            self_parent,
+            ExperimentationError::ExperimentKeyDiffers(_)
+        ));
+    }
+
+    #[test]
+    fn continuation_does_not_change_the_seal_fingerprint() {
+        let store = store();
+        let parent = propose(&store, "skill", None);
+        let plain = propose_with(&store, "skill", None, None, 18);
+        let continued = propose_with(&store, "skill", None, Some(&parent.id), 18);
+        let seal = |experiment: &ExperimentRecord| {
+            let baseline = variant_role(
+                &store,
+                &experiment.id,
+                "baseline",
+                None,
+                Some("baseline"),
+                VARIANT_ROLE_BASELINE,
+            );
+            store
+                .record_fitness(
+                    &experiment.id,
+                    &baseline.id,
+                    &["baseline report".to_string()],
+                    1,
+                    &serde_json::json!({"pass_rate": 0.5}),
+                    None,
+                    &[],
+                    FitnessKind::Admission,
+                )
+                .expect("baseline fitness");
+            store
+                .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+                .expect("seal")
+        };
+        let plain_seal = seal(&plain);
+        let continued_seal = seal(&continued);
+        assert_eq!(plain_seal.fingerprint, continued_seal.fingerprint);
+    }
+
+    #[test]
+    fn review_snapshot_represents_empty_unsealed_and_budget_boundaries() {
+        let store = store();
+        let empty = propose(&store, "skill", None);
+        let empty_review = store.read_model(&empty.id).expect("read model").review();
+        assert_eq!(empty_review.experiment_id, empty.id);
+        assert_eq!(empty_review.status, ExperimentStatus::Proposed);
+        assert!(!empty_review.contract.sealed);
+        assert_eq!(empty_review.contract.fingerprint, None);
+        assert_eq!(
+            empty_review.budget,
+            crate::review::BudgetReview {
+                max_runs: 18,
+                recorded_runs: 0,
+                remaining_runs: 18,
+            }
+        );
+        assert!(empty_review.variants.is_empty());
+        assert!(empty_review.evidence.evaluator_report_refs.is_empty());
+        assert!(empty_review.evidence.declared_assumptions.is_empty());
+        assert!(empty_review.resolution.is_none());
+
+        let bounded = propose_with(&store, "skill", None, None, 3);
+        let baseline = variant_role(
+            &store,
+            &bounded.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &bounded.id,
+                &baseline.id,
+                &["r1".to_string()],
+                3,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &["declared but unverified".to_string()],
+                FitnessKind::Admission,
+            )
+            .expect("baseline at budget");
+        let review = store.read_model(&bounded.id).expect("read model").review();
+        assert_eq!(review.status, ExperimentStatus::Running);
+        assert!(!review.contract.sealed);
+        assert_eq!(
+            review.budget,
+            crate::review::BudgetReview {
+                max_runs: 3,
+                recorded_runs: 3,
+                remaining_runs: 0,
+            }
+        );
+        assert_eq!(review.variants.len(), 1);
+        assert_eq!(review.variants[0].role, VARIANT_ROLE_BASELINE);
+        assert_eq!(
+            review.variants[0].stage_counts,
+            crate::review::StageCounts {
+                baseline: 1,
+                admission: 0,
+                confirmation: 0,
+                held_out: 0,
+            }
+        );
+        assert_eq!(
+            review.evidence.evaluator_report_refs,
+            vec!["r1".to_string()]
+        );
+        assert_eq!(
+            review.evidence.declared_assumptions,
+            vec!["declared but unverified".to_string()]
+        );
+        let error = store
+            .record_fitness(
+                &bounded.id,
+                &baseline.id,
+                &["r2".to_string()],
+                1,
+                &serde_json::json!({}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect_err("budget is exhausted");
+        assert!(matches!(
+            error,
+            ExperimentationError::BudgetExhausted(_, 4, 3)
+        ));
+    }
+
+    #[test]
+    fn review_snapshot_reports_resolved_contract_evidence_and_resolution() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 10);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["base-1".to_string()],
+                2,
+                &serde_json::json!({"score": 1}),
+                None,
+                &["baseline assumption".to_string()],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        let seal = store
+            .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
+        let challenger = variant(&store, &experiment.id, "challenger", None, None);
+        store
+            .record_fitness(
+                &experiment.id,
+                &challenger.id,
+                &["admission-1".to_string()],
+                3,
+                &serde_json::json!({"score": 1}),
+                Some(&seal.id),
+                &["challenger assumption".to_string()],
+                FitnessKind::Admission,
+            )
+            .expect("admission");
+        store
+            .record_fitness(
+                &experiment.id,
+                &challenger.id,
+                &["confirmation-1".to_string()],
+                1,
+                &serde_json::json!({"score": 1}),
+                Some(&seal.id),
+                &[],
+                FitnessKind::Confirmation,
+            )
+            .expect("confirmation");
+        store
+            .record_final_evaluation(
+                &experiment.id,
+                &challenger.id,
+                &["held-out-1".to_string()],
+                2,
+                &serde_json::json!({"score": 1}),
+            )
+            .expect("held-out");
+        store
+            .record_selection_with_outcomes(
+                &experiment.id,
+                ResolutionToken::Selected,
+                Some(&challenger.id),
+                &[],
+                Some("algedonic review card 7"),
+                &[],
+            )
+            .expect("selection");
+
+        let review = store
+            .read_model(&experiment.id)
+            .expect("read model")
+            .review();
+        assert_eq!(review.status, ExperimentStatus::Resolved);
+        assert!(review.contract.sealed);
+        assert_eq!(review.contract.seal_id.as_deref(), Some(seal.id.as_str()));
+        assert_eq!(
+            review.contract.fingerprint.as_deref(),
+            Some(seal.fingerprint.as_str())
+        );
+        assert_eq!(review.contract.baseline_pass_rate, Some(0.5));
+        assert_eq!(review.budget.max_runs, 10);
+        assert_eq!(review.budget.recorded_runs, 8);
+        assert_eq!(review.budget.remaining_runs, 2);
+        let baseline_review = review
+            .variants
+            .iter()
+            .find(|variant| variant.variant_id == baseline.id)
+            .expect("baseline review");
+        assert_eq!(
+            baseline_review.stage_counts,
+            crate::review::StageCounts {
+                baseline: 1,
+                admission: 0,
+                confirmation: 0,
+                held_out: 0,
+            }
+        );
+        let challenger_review = review
+            .variants
+            .iter()
+            .find(|variant| variant.variant_id == challenger.id)
+            .expect("challenger review");
+        assert_eq!(
+            challenger_review.stage_counts,
+            crate::review::StageCounts {
+                baseline: 0,
+                admission: 1,
+                confirmation: 1,
+                held_out: 1,
+            }
+        );
+        assert_eq!(
+            challenger_review.latest_scores,
+            Some(serde_json::json!({"score": 1}))
+        );
+        assert_eq!(
+            review.evidence.evaluator_report_refs,
+            vec![
+                "admission-1".to_string(),
+                "base-1".to_string(),
+                "confirmation-1".to_string(),
+                "held-out-1".to_string(),
+            ]
+        );
+        assert_eq!(
+            review.evidence.declared_assumptions,
+            vec![
+                "baseline assumption".to_string(),
+                "challenger assumption".to_string(),
+            ]
+        );
+        let resolution = review.resolution.as_ref().expect("resolution");
+        assert_eq!(resolution.verdict, ResolutionToken::Selected);
+        assert_eq!(
+            resolution.selected_variant_id.as_deref(),
+            Some(challenger.id.as_str())
+        );
+        assert_eq!(
+            resolution.algedonic_reference.as_deref(),
+            Some("algedonic review card 7")
+        );
+    }
+
+    #[test]
+    fn review_snapshot_is_deterministic_and_does_not_rank_or_recommend() {
+        let store = store();
+        let experiment = propose(&store, "skill", None);
+        let model = store.read_model(&experiment.id).expect("read model");
+        let first = model.review();
+        let second = model.review();
+        assert_eq!(first, second);
+        let value = serde_json::to_value(&first).expect("review JSON");
+        for forbidden in ["winner", "recommended", "adoption", "rank"] {
+            assert!(
+                value.get(forbidden).is_none(),
+                "review must not carry {forbidden}: {value}"
+            );
+        }
+        assert_eq!(
+            store
+                .read_model(&experiment.id)
+                .expect("read model")
+                .review(),
+            first,
+            "a read-only projection leaves the registry unchanged"
+        );
+    }
+
+    #[test]
+    fn measurement_stages_are_derived_from_seal_state_and_kind() {
+        let store = store();
+        let experiment = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        let baseline_fit = store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        assert_eq!(baseline_fit.stage, MeasurementStage::Baseline);
+        let seal = store
+            .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
+        let admission = store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["admission report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.7}),
+                Some(&seal.id),
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("admission fitness");
+        assert_eq!(admission.stage, MeasurementStage::Admission);
+        let confirmation = store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["confirmation report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.75}),
+                Some(&seal.id),
+                &[],
+                FitnessKind::Confirmation,
+            )
+            .expect("confirmation fitness");
+        assert_eq!(confirmation.stage, MeasurementStage::Confirmation);
+        let held_out = store
+            .record_final_evaluation(
+                &experiment.id,
+                &baseline.id,
+                &["held-out report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.72}),
+            )
+            .expect("final evaluation");
+        assert_eq!(held_out.stage, MeasurementStage::HeldOut);
+
+        let loaded = store
+            .fitness_for_experiment(&experiment.id)
+            .expect("fitness readback");
+        let stage = |id: &str| {
+            loaded
+                .iter()
+                .find(|record| record.id == id)
+                .map(|record| record.stage)
+                .expect("stored stage")
+        };
+        assert_eq!(stage(&baseline_fit.id), MeasurementStage::Baseline);
+        assert_eq!(stage(&admission.id), MeasurementStage::Admission);
+        assert_eq!(stage(&confirmation.id), MeasurementStage::Confirmation);
+        assert_eq!(
+            store
+                .final_evaluations_for_experiment(&experiment.id)
+                .expect("final evaluation readback")[0]
+                .stage,
+            MeasurementStage::HeldOut
+        );
+
+        // Simulate legacy rows: the reader derives their stage from the seal
+        // citation and leaves the stored column NULL (no fabricated backfill).
+        for id in [&baseline_fit.id, &admission.id] {
+            store
+                .driver
+                .execute(
+                    "UPDATE fitness_records SET stage = NULL WHERE id = ?1",
+                    &[DbValue::Text(id.clone())],
+                )
+                .expect("simulate legacy row");
+        }
+        let legacy = store
+            .fitness_for_experiment(&experiment.id)
+            .expect("legacy readback");
+        let legacy_stage = |id: &str| {
+            legacy
+                .iter()
+                .find(|record| record.id == id)
+                .map(|record| record.stage)
+                .expect("legacy stage")
+        };
+        assert_eq!(legacy_stage(&baseline_fit.id), MeasurementStage::Baseline);
+        assert_eq!(legacy_stage(&admission.id), MeasurementStage::Admission);
+        for id in [&baseline_fit.id, &admission.id] {
+            let row = store
+                .driver
+                .query_optional(
+                    "SELECT stage FROM fitness_records WHERE id = ?1",
+                    &[DbValue::Text(id.clone())],
+                )
+                .expect("raw stage")
+                .expect("row");
+            assert!(row.get_str(0).is_err(), "legacy stage remains unbackfilled");
+        }
+    }
+
+    #[test]
+    fn confirmation_fitness_requires_a_seal_and_leaves_no_record() {
+        let store = store();
+        let experiment = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        let error = store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["confirmation report".to_string()],
+                1,
+                &serde_json::json!({}),
+                None,
+                &[],
+                FitnessKind::Confirmation,
+            )
+            .expect_err("pre-seal confirmation is refused");
+        assert!(matches!(
+            error,
+            ExperimentationError::ConfirmationRequiresSeal
+        ));
+        assert!(
+            store
+                .fitness_for_experiment(&experiment.id)
+                .expect("fitness")
+                .is_empty(),
+            "the refused confirmation leaves no stored row"
+        );
+    }
+
+    #[test]
     fn experiment_key_converges_replays() {
         let store = store();
         let first = propose(&store, "skill", Some("key-1"));
@@ -2071,6 +2817,7 @@ mod tests {
                 budget: &serde_json::json!({"energy_budget": "one eval run", "max_runs": 18}),
                 max_runs: 18,
                 linked_goal_id: None,
+                continues_experiment_id: None,
                 experiment_key: Some("key-1"),
                 design_spec: None,
             })
@@ -2253,6 +3000,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("zero-run baseline record");
         store
@@ -2298,6 +3046,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.5}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -2335,6 +3084,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.8}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect("challenger fitness");
         let (_, resolved) = store
@@ -2461,6 +3211,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("first half");
         // 9 more: exactly at the ceiling (18) — allowed (§P8.9 step 2: the
@@ -2474,6 +3225,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("at ceiling");
         // One more run would make 19 > 18 — typed refusal naming the
@@ -2487,6 +3239,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("over ceiling");
         assert!(
@@ -2522,6 +3275,7 @@ mod tests {
                 budget: &serde_json::json!({"max_runs": 18}),
                 max_runs: oversized,
                 linked_goal_id: None,
+                continues_experiment_id: None,
                 experiment_key: None,
                 design_spec: None,
             })
@@ -2561,6 +3315,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("oversized run_count rejected, never wrapped");
         assert!(
@@ -2600,6 +3355,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         // Seal so a final evaluation is possible.
@@ -2629,6 +3385,7 @@ mod tests {
                 &serde_json::json!({}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("fitness after final evaluation must count both");
         assert!(
@@ -2663,6 +3420,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("fitness");
         store
@@ -2846,6 +3604,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         store
@@ -2923,6 +3682,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("first baseline fitness");
 
@@ -2941,6 +3701,7 @@ mod tests {
                         &serde_json::json!({}),
                         None,
                         &[],
+                        FitnessKind::Admission,
                     )
                 }));
             }
@@ -3017,6 +3778,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.5}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -3032,6 +3794,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.8}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect("challenger fitness");
 
@@ -3284,6 +4047,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("pre-seal challenger fitness refused");
         assert!(matches!(
@@ -3301,6 +4065,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.6}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -3332,6 +4097,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.8}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect("post-seal challenger fitness");
         assert_eq!(fitness.seal_id.as_deref(), Some(seal.id.as_str()));
@@ -3346,6 +4112,7 @@ mod tests {
                 &serde_json::json!({}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("missing citation refused");
         assert!(matches!(
@@ -3363,6 +4130,7 @@ mod tests {
                 &serde_json::json!({}),
                 Some("seal_other"),
                 &[],
+                FitnessKind::Admission,
             )
             .expect_err("wrong seal refused");
         assert!(matches!(error, ExperimentationError::SealMismatch(_, _)));
@@ -3389,6 +4157,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 1.0}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("saturated baseline fitness");
 
@@ -3457,6 +4226,7 @@ mod tests {
                     &serde_json::json!({"pass_rate": 0.5}),
                     None,
                     &[],
+                    FitnessKind::Admission,
                 )
                 .expect("baseline fitness");
             store
@@ -3487,6 +4257,7 @@ mod tests {
                 budget: &serde_json::json!({"max_runs": 18}),
                 max_runs: 18,
                 linked_goal_id: None,
+                continues_experiment_id: None,
                 experiment_key: None,
                 design_spec: None,
             })
@@ -3533,6 +4304,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.6}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         let seal = store
@@ -3548,6 +4320,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.8}),
                 Some(&seal.id),
                 &[],
+                FitnessKind::Admission,
             )
             .expect("challenger fitness");
 
@@ -3626,6 +4399,7 @@ mod tests {
                 budget: &serde_json::json!({"max_runs": 24}),
                 max_runs: 24,
                 linked_goal_id: None,
+                continues_experiment_id: None,
                 experiment_key: None,
                 design_spec: Some(design_spec),
             })
@@ -3665,6 +4439,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": pass_rate}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("baseline fitness");
         baseline
@@ -4050,6 +4825,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.5}),
                 None,
                 &assumptions,
+                FitnessKind::Admission,
             )
             .expect("fitness with assumptions");
         assert_eq!(recorded.declared_assumptions, assumptions);
@@ -4069,6 +4845,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.6}),
                 None,
                 &["  ".to_string()],
+                FitnessKind::Admission,
             )
             .expect_err("blank assumption must be rejected");
         assert!(matches!(
@@ -4142,6 +4919,7 @@ mod tests {
                     &serde_json::json!({"pass_rate": 0.6}),
                     None,
                     &["fixed local eval harness".to_string()],
+                    FitnessKind::Admission,
                 )
                 .expect("baseline fitness");
 
@@ -4158,6 +4936,7 @@ mod tests {
                     &serde_json::json!({"pass_rate": 0.85}),
                     Some(&seal.id),
                     &["same eval harness as baseline".to_string()],
+                    FitnessKind::Admission,
                 )
                 .expect("challenger fitness");
 
@@ -4315,6 +5094,7 @@ mod tests {
                             max_runs: 10,
                             design_spec: None,
                             linked_goal_id: None,
+                            continues_experiment_id: None,
                             experiment_key: None,
                         })
                         .expect("propose");
@@ -4377,6 +5157,7 @@ mod tests {
                         max_runs,
                         design_spec: None,
                         linked_goal_id: None,
+                        continues_experiment_id: None,
                         experiment_key: None,
                     })
                     .expect("propose");
@@ -4407,6 +5188,7 @@ mod tests {
                         &serde_json::json!({"pass_rate": 0.5}),
                         None,
                         &[],
+                        FitnessKind::Admission,
                     )
                     .expect("baseline fitness");
                 let seal = store
@@ -4454,6 +5236,7 @@ mod tests {
                             &serde_json::json!({"pass_rate": 0.7}),
                             Some(&seal.id),
                             &[],
+                            FitnessKind::Admission,
                         );
                         if overlaps_final {
                             prop_assert!(
@@ -4609,6 +5392,7 @@ mod tests {
             budget: &serde_json::json!({"max_runs": 18}),
             max_runs: 18,
             linked_goal_id: None,
+            continues_experiment_id: None,
             experiment_key: None,
             design_spec: None,
         })
@@ -4781,6 +5565,7 @@ mod tests {
                     &serde_json::json!({"pass_rate": 0.5}),
                     None,
                     &[],
+                    FitnessKind::Admission,
                 )
                 .expect("baseline fitness");
             store

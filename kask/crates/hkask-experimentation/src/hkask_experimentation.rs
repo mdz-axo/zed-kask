@@ -10,8 +10,14 @@
 
 mod read_model;
 pub mod reliability;
+mod review;
 pub mod store;
 pub mod types;
+
+pub use review::{
+    BudgetReview, ContractReview, EvidenceReview, ResolutionReview, ReviewSnapshot, StageCounts,
+    VariantReview,
+};
 
 // ── Registry path (shared by the MCP child and the in-host bridge) ────────
 

@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::reliability::{
     ReliabilityAssessment, ReliabilityFeatures, ReliabilitySettings, RuleBasedReliabilityModel,
 };
+use crate::review::ReviewSnapshot;
 use crate::types::{
     ExperimentRecord, ExperimentationError, FinalEvaluationRecord, FitnessRecord, SealRecord,
     SelectionRecord, VariantRecord,
@@ -137,5 +138,11 @@ impl ExperimentReadModel {
     #[must_use]
     pub fn reliability(&self, settings: ReliabilitySettings) -> ReliabilityAssessment {
         RuleBasedReliabilityModel::new(settings).assess(&self.reliability_features())
+    }
+
+    /// Project the deterministic review snapshot from this same read model.
+    #[must_use]
+    pub fn review(&self) -> ReviewSnapshot {
+        ReviewSnapshot::from_read_model(self)
     }
 }

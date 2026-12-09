@@ -69,6 +69,7 @@ fn proposal(layer: &str) -> ExperimentProposeRequest {
         budget: AnyJsonValue(serde_json::json!({"energy_budget": "one eval run", "max_runs": 18})),
         design_spec: None,
         linked_goal_id: None,
+        continues_experiment_id: None,
         experiment_key: None,
     }
 }
@@ -176,6 +177,7 @@ async fn full_protocol_runs_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.6})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("baseline fitness_record succeeds");
@@ -210,6 +212,7 @@ async fn full_protocol_runs_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.8, "total_tokens": 1200})),
             seal_id: Some(seal_id.clone()),
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
     assert_eq!(fitness["fitness"]["variant_id"], challenger_id.as_str());
@@ -402,6 +405,7 @@ async fn experiment_seal_freezes_the_contract_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.6})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("baseline fitness");
@@ -437,6 +441,7 @@ async fn experiment_seal_freezes_the_contract_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect_err("missing citation refused");
@@ -452,6 +457,7 @@ async fn experiment_seal_freezes_the_contract_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.8})),
             seal_id: Some(seal_id.clone()),
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
     assert_eq!(fitness["fitness"]["seal_id"], seal_id.as_str());
@@ -486,6 +492,7 @@ async fn experiment_seal_freezes_the_contract_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 1.0})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("saturated baseline fitness");
@@ -526,6 +533,7 @@ async fn final_evaluation_record_enforces_disjointness_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.6})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("baseline fitness");
@@ -554,6 +562,7 @@ async fn final_evaluation_record_enforces_disjointness_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.8})),
             seal_id: Some(seal_id.clone()),
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("challenger fitness");
@@ -653,6 +662,7 @@ async fn invalid_inputs_are_rejected_with_named_errors() {
             scores: AnyJsonValue(serde_json::json!({})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect_err("empty runs rejected");
@@ -670,6 +680,7 @@ async fn invalid_inputs_are_rejected_with_named_errors() {
             scores: AnyJsonValue(serde_json::json!({})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect_err("zero run_count rejected");
@@ -741,6 +752,26 @@ async fn eval_set_size_is_verified_at_the_tool_seam() {
 
 /// Unknown records are not_found; a resolved experiment refuses further
 /// work; verdict validation is enforced at the tool boundary.
+#[tokio::test]
+async fn variant_lineage_review_is_the_parent_experiment_review() {
+    let server = make_server();
+    let (experiment, _baseline, challenger, _seal, _fingerprint) =
+        sealed(&server, wire_proposal()).await;
+    let experiment_read = invoke_tool!(
+        server,
+        lineage_read,
+        from_wire(serde_json::json!({"artifact_ref": experiment}))
+    );
+    let variant_read = invoke_tool!(
+        server,
+        lineage_read,
+        from_wire(serde_json::json!({"artifact_ref": challenger}))
+    );
+    assert_eq!(variant_read["review"], experiment_read["review"]);
+    assert_eq!(variant_read["review"]["experiment_id"], experiment.as_str());
+    assert_eq!(variant_read["review"]["status"], "running");
+}
+
 #[tokio::test]
 async fn unknown_records_are_not_found_and_resolved_experiments_refuse_work() {
     let server = make_server();
@@ -885,6 +916,7 @@ async fn budget_max_runs_is_enforced_through_the_tool_seam() {
                 scores: AnyJsonValue(serde_json::json!({})),
                 seal_id: None,
                 declared_assumptions: Vec::new(),
+                kind: None,
             }))
             .await
             .expect("records up to the ceiling are allowed");
@@ -898,6 +930,7 @@ async fn budget_max_runs_is_enforced_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect_err("over-ceiling record refused");
@@ -1002,6 +1035,7 @@ async fn oversized_run_count_is_rejected_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect_err("oversized run_count rejected");
@@ -1050,6 +1084,7 @@ fn design_proposal(design_spec: serde_json::Value) -> ExperimentProposeRequest {
         },
         budget: AnyJsonValue(serde_json::json!({"max_runs": 24})),
         linked_goal_id: None,
+        continues_experiment_id: None,
         design_spec: Some(AnyJsonValue(design_spec)),
         experiment_key: None,
     }
@@ -1112,6 +1147,7 @@ async fn scientific_headroom_seals_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.6})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("baseline fitness");
@@ -1160,6 +1196,7 @@ async fn scientific_headroom_seals_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.6})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }))
         .await
         .expect("baseline fitness");
@@ -1271,6 +1308,7 @@ async fn scientific_outcome_resolves_through_the_tool_seam() {
             scores: AnyJsonValue(serde_json::json!({"effect": 0.01})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
     invoke_tool!(
@@ -1606,12 +1644,184 @@ async fn a_selection_never_names_a_variant_that_is_not_in_the_experiment() {
 /// blank-keyed declaration was refused as a conflict with it, and
 /// `linked_goal_id: ""` was stored as a link to nothing.
 #[tokio::test]
+async fn continuation_round_trips_through_propose_lineage_and_population() {
+    let server = make_server();
+    let parent = wire_propose(&server, wire_proposal()).await;
+    let child = invoke_tool!(
+        server,
+        experiment_propose,
+        from_wire(with(
+            wire_proposal(),
+            serde_json::json!({"continues_experiment_id": parent})
+        ))
+    );
+    let child_id = child["experiment"]["id"].as_str().expect("child id");
+    assert_eq!(
+        child["experiment"]["continues_experiment_id"],
+        parent.as_str()
+    );
+    assert_eq!(child["experiment"]["status"], "proposed");
+
+    let lineage = invoke_tool!(
+        server,
+        lineage_read,
+        from_wire(serde_json::json!({"artifact_ref": child_id}))
+    );
+    assert_eq!(
+        lineage["experiment"]["continues_experiment_id"],
+        parent.as_str()
+    );
+    assert_eq!(lineage["variants"], serde_json::json!([]));
+
+    let population = invoke_tool!(server, population_query, from_wire(serde_json::json!({})));
+    let summary = population["experiments"]
+        .as_array()
+        .expect("summaries")
+        .iter()
+        .find(|summary| summary["id"] == child_id)
+        .expect("child summary");
+    assert_eq!(summary["continues_experiment_id"], parent.as_str());
+    assert!(summary.get("eval_set").is_none());
+
+    let missing = server
+        .experiment_propose(Parameters(from_wire(with(
+            wire_proposal(),
+            serde_json::json!({"continues_experiment_id": "exp_missing"}),
+        ))))
+        .await
+        .expect_err("missing continuation parent");
+    assert_eq!(missing.kind, McpErrorKind::NotFound);
+    assert!(missing.message.contains("continued experiment"));
+}
+
+#[tokio::test]
+async fn measurement_stages_derive_from_seal_state_and_kind_at_the_tool_seam() {
+    let server = make_server();
+    let experiment = wire_propose(&server, wire_proposal()).await;
+    let baseline = wire_variant(
+        &server,
+        serde_json::json!({"experiment_id": experiment, "genotype_config": "{}", "role": "baseline"}),
+    )
+    .await
+    .expect("baseline")["variant"]["id"]
+        .as_str()
+        .expect("baseline id")
+        .to_string();
+
+    let early_confirmation = wire_fitness(
+        &server,
+        serde_json::json!({
+            "experiment_id": experiment,
+            "variant_id": baseline,
+            "runs": ["early-confirmation"],
+            "run_count": 1,
+            "scores": "{}",
+            "kind": "confirmation"
+        }),
+    )
+    .await
+    .expect_err("pre-seal confirmation is refused");
+    assert_eq!(early_confirmation.kind, McpErrorKind::FailedPrecondition);
+    assert!(early_confirmation.message.contains("confirmation"));
+
+    let baseline_fit = wire_fitness(
+        &server,
+        serde_json::json!({
+            "experiment_id": experiment,
+            "variant_id": baseline,
+            "runs": ["base-stage"],
+            "run_count": 1,
+            "scores": "{}"
+        }),
+    )
+    .await
+    .expect("baseline fitness");
+    assert_eq!(baseline_fit["fitness"]["stage"], "baseline");
+
+    let seal = invoke_tool!(
+        server,
+        experiment_seal,
+        from_wire(serde_json::json!({
+            "experiment_id": experiment,
+            "baseline_variant_id": baseline,
+            "baseline_pass_rate": 0.5
+        }))
+    );
+    let seal_id = seal["seal"]["id"].as_str().expect("seal id").to_string();
+    let challenger = wire_variant(
+        &server,
+        serde_json::json!({"experiment_id": experiment, "genotype_config": "{}"}),
+    )
+    .await
+    .expect("challenger")["variant"]["id"]
+        .as_str()
+        .expect("challenger id")
+        .to_string();
+    let admission = wire_fitness(
+        &server,
+        serde_json::json!({
+            "experiment_id": experiment,
+            "variant_id": challenger,
+            "runs": ["admission-stage"],
+            "run_count": 1,
+            "scores": "{}",
+            "seal_id": seal_id
+        }),
+    )
+    .await
+    .expect("admission fitness");
+    assert_eq!(admission["fitness"]["stage"], "admission");
+    let confirmation = wire_fitness(
+        &server,
+        serde_json::json!({
+            "experiment_id": experiment,
+            "variant_id": challenger,
+            "runs": ["confirmation-stage"],
+            "run_count": 1,
+            "scores": "{}",
+            "seal_id": seal_id,
+            "kind": "confirmation"
+        }),
+    )
+    .await
+    .expect("confirmation fitness");
+    assert_eq!(confirmation["fitness"]["stage"], "confirmation");
+
+    let final_evaluation = invoke_tool!(
+        server,
+        final_evaluation_record,
+        from_wire(serde_json::json!({
+            "experiment_id": experiment,
+            "variant_id": challenger,
+            "runs": ["held-out-stage"],
+            "run_count": 1,
+            "scores": "{}"
+        }))
+    );
+    assert_eq!(final_evaluation["final_evaluation"]["stage"], "held_out");
+    let lineage = invoke_tool!(
+        server,
+        lineage_read,
+        from_wire(serde_json::json!({"artifact_ref": experiment}))
+    );
+    let stages: Vec<&str> = lineage["fitness"]
+        .as_array()
+        .expect("fitness records")
+        .iter()
+        .map(|record| record["stage"].as_str().expect("stage"))
+        .collect();
+    assert_eq!(stages, vec!["baseline", "admission", "confirmation"]);
+    assert_eq!(lineage["final_evaluations"][0]["stage"], "held_out");
+}
+
+#[tokio::test]
 async fn blank_optional_ids_and_keys_are_refused() {
     let server = make_server();
     for (field, value) in [
         ("experiment_key", ""),
         ("experiment_key", "  "),
         ("linked_goal_id", ""),
+        ("continues_experiment_id", ""),
     ] {
         let error = server
             .experiment_propose(Parameters(from_wire(with(
@@ -2145,6 +2355,7 @@ async fn acn_disqualifier_void_refusal() {
             declared_assumptions: vec![
                 "loopback relay only; zero mainnet or real sats spend".to_string()
             ],
+            kind: None,
         }
     );
     assert_eq!(
@@ -2273,6 +2484,7 @@ async fn sealed_disqualifier_blocks_omission_and_trigger_and_rejects_ai_judge_au
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.5})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
     let seal_id = invoke_tool!(
@@ -2305,6 +2517,7 @@ async fn sealed_disqualifier_blocks_omission_and_trigger_and_rejects_ai_judge_au
             scores: AnyJsonValue(serde_json::json!({"pass_rate": 0.9})),
             seal_id: Some(seal_id),
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
 
@@ -2435,6 +2648,7 @@ async fn affirmative_selection_requires_disqualifier_evidence_ref_and_named_huma
             scores: AnyJsonValue(serde_json::json!({"ok": true})),
             seal_id: None,
             declared_assumptions: Vec::new(),
+            kind: None,
         }
     );
     invoke_tool!(
