@@ -764,7 +764,7 @@ impl CyberneticsLoop {
             .filter(|dev| {
                 !actions
                     .iter()
-                    .any(|action| action.metric_name.as_deref() == Some(dev.signal.metric.as_str()))
+                    .any(|action| action.metric == Some(dev.signal.metric))
             })
             .count() as u64;
         debug_assert_eq!(

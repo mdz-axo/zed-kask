@@ -153,14 +153,15 @@ impl LoopMetrics {
             (actions.len() as f64 / deviations.len() as f64).min(1.0)
         };
 
-        // Fidelity: count how many deviations had a matching action by metric_name.
+        // Fidelity: count how many deviations had a matching action by typed
+        // metric identity. A missing metric never falls back to parsing the
+        // human-readable reason string.
         let matched = deviations
             .iter()
             .filter(|d| {
-                let metric_str = d.signal.metric.as_str();
                 actions
                     .iter()
-                    .any(|a| a.metric_name.as_deref() == Some(metric_str))
+                    .any(|action| action.metric == Some(d.signal.metric))
             })
             .count() as f64;
         let fidelity_score = if deviations.is_empty() {
@@ -168,8 +169,6 @@ impl LoopMetrics {
         } else {
             matched / deviations.len() as f64
         };
-        // All matches use metric_name directly.
-
         Self {
             delay_ms: elapsed_ms,
             response_coverage,
@@ -373,30 +372,28 @@ impl LoopView {
     /// Priority order (first match wins):
     /// 1. `NeverRun` -> `WiringClosed` — the loop is wired but has never
     ///    ticked. This is the dominant failure mode.
-    /// 2. `Stale` -> `WiringClosed` — the loop ticked before but its latest
-    ///    cycle is outside the expected interval; it is not turning now.
-    /// 3. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
+    /// 2. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
     ///    but can't sense.
-    /// 4. `Unknown` -> `Unobserved` — we can't read the sensor.
-    /// 5. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
+    /// 3. `Unknown` -> `Unobserved` — we can't read the sensor.
+    /// 4. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
     ///    observed, and claiming homeostasis would fabricate an observation.
-    /// 6. `NotProducing` -> `WiringClosed` — the chain is wired but not
+    /// 5. `NotProducing` -> `WiringClosed` — the chain is wired but not
     ///    turning (no ticks firing).
-    /// 7. `Untrusted` -> `Broken` — the loop is turning but actions are
+    /// 6. `Untrusted` -> `Broken` — the loop is turning but actions are
     ///    making things worse.
-    /// 8. `Stalled` -> `Broken` — deviations exist with no typed
+    /// 7. `Stalled` -> `Broken` — deviations exist with no typed
     ///    disposition (sensed, then dropped with no action) or a typed
     ///    disposition was not retained (computed, then lost): both are live
     ///    defects rather than "not enough data".
-    /// 9. `Stale` -> `WiringClosed` — the writer stopped; a stale loop
-    ///    cannot claim a current Homeostatic/Turning observation.
-    /// 10. `Trusted` + `Producing` -> `Turning` — the loop is turning and
-    ///     working with verified impact.
-    /// 11. `Producing` + `Unverified` -> `Homeostatic` — the loop is turning
-    ///     and met its latest cycle's demand (no deviations, or all
-    ///     dispositioned); impact is unverified, stated as a caveat rather
-    ///     than collapsing the state into "not enough data".
-    /// 12. Default -> `Unobserved` — genuinely not enough data to tell.
+    /// 8. `Stale` -> `WiringClosed` — the writer stopped; a stale loop
+    ///    cannot claim a current Homeostatic/Turning observation. Stronger
+    ///    fault/stalled evidence above keeps precedence over staleness.
+    /// 9. `Trusted` + `Producing` -> `Turning` — the loop is turning and
+    ///    working with verified impact.
+    /// 10. `Producing` -> `Homeostatic` — the loop met its latest cycle's
+    ///     demand with impact unverified, stated as a caveat rather than
+    ///     collapsing the state into "not enough data".
+    /// 11. Default -> `Unobserved` — genuinely not enough data to tell.
     pub fn compute_reading(
         loop_model: LoopModel,
         panel_absence: SenseReading,

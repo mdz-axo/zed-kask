@@ -4,16 +4,43 @@
 
 use super::core::LoopId;
 
-/// Metric names for afferent signals from loop sensing.
-///
-/// Each variant identifies the kind of measurement a signal carries,
-/// replacing magic strings with an exhaustive, type-safe enum
-/// (Fowler H7: Replace Type Code with Strategy).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SignalMetric {
+/// Declare the metric enum, its wire name, and its exhaustive test iteration
+/// order from one table. The table is the single source of truth: the serde
+/// name, `as_str`, and the wire-name consistency test cannot drift apart.
+macro_rules! signal_metric {
+    (
+        $(
+            $(#[$meta:meta])*
+            $variant:ident => $name:literal
+        ),+ $(,)?
+    ) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+        pub enum SignalMetric {
+            $(
+                $(#[$meta])*
+                #[serde(rename = $name)]
+                $variant,
+            )+
+        }
+
+        impl SignalMetric {
+            /// Every metric in declaration order, for exhaustive tests.
+            #[cfg(test)]
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// Returns the snake_case wire name for this metric.
+            pub const fn as_str(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+signal_metric! {
     /// Raw variety deficit count (Cybernetics Loop 6)
-    VarietyDeficit,
+    VarietyDeficit => "variety_deficit",
     // StorageUsage removed 2026-09-08 with the budget teardown (operator
     // ruling 2026-09-04): it was h_mem_count / storage_budget — a budget-framed
     // duplicate of TripleCount (h_mem_count vs an absolute set-point), and the
@@ -21,26 +48,26 @@ pub enum SignalMetric {
     /// Memory life S in days (Memory Loop 2).
     /// Wozniak-Gorzelanczyk (1995) forgetting curve: R(t) = exp(-t/S).
     /// Default 180 days. Configurable via HKASK_MEMORY_LIFE_DAYS.
-    MemoryLife,
+    MemoryLife => "memory_life",
     /// h_mem count (Memory Loop 2)
-    TripleCount,
+    TripleCount => "triple_count",
     /// Low-confidence h_mem count (Memory Loop 2)
-    LowConfidenceCount,
+    LowConfidenceCount => "low_confidence_count",
 
     /// Circuit breaker state 0.0/1.0 (Inference Loop 1)
-    CircuitBreakerState,
+    CircuitBreakerState => "circuit_breaker_state",
 
     /// Model availability 0.0/1.0 (Inference Loop 1)
-    InferenceModelAvailable,
+    InferenceModelAvailable => "inference_model_available",
     /// Advisory inference-health forecast score 0.0/1.0 (Inference Loop 1).
     /// Lower is healthier; Notify-only, never an actuator.
-    InferenceHealthForecast,
+    InferenceHealthForecast => "inference_health_forecast",
     /// Context server health fraction 0.0/1.0 (Cybernetics Loop 6).
     /// 1.0 = all registered context servers are Running; 0.0 = all are
     /// stuck in Starting, Error, or AuthRequired. The set-point is 1.0.
     /// Without this metric the loop reports `signal_count=0` while every
     /// MCP server is hung on `initialize` — the blind-feedback-loop trap.
-    ContextServerHealth,
+    ContextServerHealth => "context_server_health",
     /// OCR silent-failure count in the recent window (Cybernetics Loop 6).
     /// Empty LLM OCR output on a page — the dead-but-responsive-endpoint
     /// signature (HTTP 200 with empty content). Sensed from the corpus
@@ -49,21 +76,21 @@ pub enum SignalMetric {
     /// `signal_count=0` during an OCR silent-failure storm because the
     /// warns live in the corpus subprocess's tracing, not the loop's
     /// ledger/DB state — the same blind-feedback-loop trap.
-    OcrSilentFailures,
+    OcrSilentFailures => "ocr_silent_failures",
     /// Actionable algedonic alert count — Warning or Critical entries in
     /// the in-memory log (Cybernetics Loop 6). Info diagnostics don't count.
-    AlgedonicEvents,
+    AlgedonicEvents => "algedonic_events",
     /// Algedonic log approaching cap (Cybernetics Loop 6).
     /// 1.0 when the in-memory alert log is ≥ 80% of its cap, 0.0 otherwise.
     /// The operator (or the `algedonic-review` skill) should review and clear
     /// reviewed entries before they are evicted unread.
-    AlgedonicLogApproachingCap,
+    AlgedonicLogApproachingCap => "algedonic_log_approaching_cap",
     /// Pending escalation count (Curation Loop 5)
-    PendingEscalations,
+    PendingEscalations => "pending_escalations",
     /// Consolidation candidate count (Memory consolidation bridge)
-    ConsolidationCandidates,
+    ConsolidationCandidates => "consolidation_candidates",
     /// Metacognition critical alert count (Curation Loop 5)
-    MetacognitionCriticalAlerts,
+    MetacognitionCriticalAlerts => "metacognition_critical_alerts",
     /// Stuck experimentation-registry experiment count (Cybernetics Loop 6; §P8.9 step 1).
     /// Running experiments unresolved past the stale set point (D-3:
     /// 7 days) or with their whole declared budget recorded but no verdict.
@@ -71,7 +98,7 @@ pub enum SignalMetric {
     /// source. Set-point 0.0; any positive count is a deviation — without
     /// this metric the loop reports `signal_count=0` while experiments sit
     /// unresolved forever (the blind-feedback-loop trap).
-    ExperimentationStuckExperiments,
+    ExperimentationStuckExperiments => "experimentation_stuck_experiments",
 
     // MetacognitionVarietyDeficit removed 2026-08-30 — a pure duplicate of
     // VarietyDeficit (same ledger `overall_deficit`, same Escalate→Curation
@@ -82,7 +109,7 @@ pub enum SignalMetric {
     /// Tool reliability: success probability has dropped below threshold.
     /// 0.0 = 0% success rate, 1.0 = 100% success rate.
     /// Set-point: reliability_threshold (default 0.80).
-    ToolReliability,
+    ToolReliability => "tool_reliability",
     /// Native-first rate: the fraction of completed substantive agent turns
     /// that used zero kask instruments — no context-server (MCP) tool call
     /// and none of the host default instruments (`lisp_eval`,
@@ -90,70 +117,12 @@ pub enum SignalMetric {
     /// alerting rule was retired so ordinary editor-native coding does not
     /// page the operator. The metric stays decodable for historical spans
     /// and the `curator_status` readout.
-    NativeFirstRate,
+    NativeFirstRate => "native_first_rate",
 }
 
 impl std::fmt::Display for SignalMetric {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let s = serde_json::to_value(self)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| format!("{:?}", self));
-        write!(f, "{}", s)
-    }
-}
-
-impl SignalMetric {
-    /// Returns the snake_case string representation for comparison.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            SignalMetric::VarietyDeficit => "variety_deficit",
-            SignalMetric::MemoryLife => "memory_life",
-            SignalMetric::TripleCount => "triple_count",
-            SignalMetric::LowConfidenceCount => "low_confidence_count",
-
-            SignalMetric::CircuitBreakerState => "circuit_breaker_state",
-
-            SignalMetric::InferenceModelAvailable => "inference_model_available",
-            SignalMetric::InferenceHealthForecast => "inference_health_forecast",
-            SignalMetric::ContextServerHealth => "context_server_health",
-            SignalMetric::OcrSilentFailures => "ocr_silent_failures",
-            SignalMetric::AlgedonicEvents => "algedonic_events",
-            SignalMetric::AlgedonicLogApproachingCap => "algedonic_log_approaching_cap",
-            SignalMetric::PendingEscalations => "pending_escalations",
-            SignalMetric::ConsolidationCandidates => "consolidation_candidates",
-            SignalMetric::MetacognitionCriticalAlerts => "metacognition_critical_alerts",
-            SignalMetric::ExperimentationStuckExperiments => "experimentation_stuck_experiments",
-            SignalMetric::ToolReliability => "tool_reliability",
-            SignalMetric::NativeFirstRate => "native_first_rate",
-        }
-    }
-
-    /// Parse a metric from its snake_case name (the inverse of `as_str`).
-    /// `None` for unknown names — callers decide the fallback, never a
-    /// silent default that would mislabel the report.
-    pub fn from_str_name(name: &str) -> Option<Self> {
-        [
-            SignalMetric::VarietyDeficit,
-            SignalMetric::MemoryLife,
-            SignalMetric::TripleCount,
-            SignalMetric::LowConfidenceCount,
-            SignalMetric::CircuitBreakerState,
-            SignalMetric::InferenceModelAvailable,
-            SignalMetric::InferenceHealthForecast,
-            SignalMetric::ContextServerHealth,
-            SignalMetric::OcrSilentFailures,
-            SignalMetric::AlgedonicEvents,
-            SignalMetric::AlgedonicLogApproachingCap,
-            SignalMetric::PendingEscalations,
-            SignalMetric::ConsolidationCandidates,
-            SignalMetric::MetacognitionCriticalAlerts,
-            SignalMetric::ExperimentationStuckExperiments,
-            SignalMetric::ToolReliability,
-            SignalMetric::NativeFirstRate,
-        ]
-        .into_iter()
-        .find(|metric| metric.as_str() == name)
+        f.write_str(self.as_str())
     }
 }
 

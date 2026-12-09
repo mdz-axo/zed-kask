@@ -1,6 +1,7 @@
 //! Typed central regulation dispositions and evidence payloads.
 
 use super::core::LoopId;
+use super::signals::SignalMetric;
 
 /// Typed regulation data — replaces the previous `serde_json::Value` pass-through.
 ///
@@ -76,16 +77,9 @@ impl RegulationData {
 ///
 /// Replaces `serde_json::Value` to make the required `reason` field
 /// type-safe and compile-time verifiable. Extra structured data is
-/// stored in `data` for observation/metrics.
-///
-/// # Design note: why `reason` is a free-form `String`
-///
-/// `LoopMetrics::from_cycle` does string matching on `reason` to
-/// compute fidelity scores. Making `reason` a typed enum would prevent
-/// misspellings but would also require updating the enum every time a
-/// new action is added — coupling the type system to runtime heuristics.
-/// The current design keeps the heuristic flexible while ensuring the
-/// field is always present (no `Option`, no JSON key lookup).
+/// stored in `data` for observation/metrics. `reason` remains the
+/// human-readable disposition identity; fidelity is computed from the
+/// typed metric, never by parsing this string.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RegulatoryActionParams {
     /// Human-readable reason for the action (required for observability).
@@ -128,25 +122,42 @@ pub struct RegulatoryAction {
     pub target: LoopId,
     pub action_type: ActionType,
     pub parameters: RegulatoryActionParams,
-    /// The signal metric this action targets. Set by `compute()` so
-    /// downstream readers don't need to infer it from JSON key sniffing.
+    /// The sensor metric this action targets, when the action arose from a
+    /// measurable signal. `None` is deliberate for event-only escalations
+    /// (for example an observation gap or permanent inference failure):
+    /// they are manual-review conditions and must not acquire a recovery
+    /// signal by parsing their reason string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metric_name: Option<String>,
+    pub metric: Option<SignalMetric>,
 }
 
 impl RegulatoryAction {
-    /// Create an action with its target metric set for impact verification.
-    pub fn with_metric(
+    /// Create an event-only action with no measurable recovery metric.
+    pub fn new(
         target: LoopId,
         action_type: ActionType,
         parameters: RegulatoryActionParams,
-        metric_name: String,
     ) -> Self {
         Self {
             target,
             action_type,
             parameters,
-            metric_name: Some(metric_name),
+            metric: None,
+        }
+    }
+
+    /// Create an action tied to the sensor metric that produced it.
+    pub fn with_metric(
+        target: LoopId,
+        action_type: ActionType,
+        parameters: RegulatoryActionParams,
+        metric: SignalMetric,
+    ) -> Self {
+        Self {
+            target,
+            action_type,
+            parameters,
+            metric: Some(metric),
         }
     }
 }

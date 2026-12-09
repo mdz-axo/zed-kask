@@ -40,7 +40,7 @@ fn from_cycle_response_coverage_is_dispositions_over_deviations() {
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("tool_reliability_degraded"),
-        "tool_reliability".into(),
+        SignalMetric::ToolReliability,
     );
     let metrics = LoopMetrics::from_cycle(0, &deviations, &[action], TriggerOrigin::Scheduled);
     assert_eq!(
@@ -51,6 +51,30 @@ fn from_cycle_response_coverage_is_dispositions_over_deviations() {
         metrics.fidelity_score, 0.5,
         "1 matched / 2 deviations = 0.5"
     );
+}
+
+/// The action's wire shape carries the typed metric under `metric`; the
+/// retired string field is not kept as a compatibility alias. Event-only
+/// actions omit the field entirely.
+#[test]
+fn regulatory_action_serializes_typed_metric_identity() {
+    let metric_action = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("tool_reliability_degraded"),
+        SignalMetric::ToolReliability,
+    );
+    let value = serde_json::to_value(&metric_action).expect("action serializes");
+    assert_eq!(value["metric"], "tool_reliability");
+    assert!(value.get("metric_name").is_none());
+
+    let event_action = RegulatoryAction::new(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("inference_observation_gap"),
+    );
+    let value = serde_json::to_value(&event_action).expect("event action serializes");
+    assert!(value.get("metric").is_none());
 }
 
 // ── TriggerOrigin::Prompted tests (F1) ─────────────────────────────────
@@ -256,6 +280,67 @@ fn loop_view_composes_four_modules_into_reading() {
         view.reading,
         Reading::Unobserved,
         "Idle sensor + Unverified -> Unobserved"
+    );
+}
+
+/// Staleness must not mask a stronger live defect. The priority order in
+/// `compute_reading` is part of the shared feedback contract, so pin the
+/// combinations where `Stale` competes with Fault, Unknown, Idle, and
+/// Stalled rather than only testing Stale in an otherwise healthy view.
+#[test]
+fn loop_view_stale_does_not_mask_live_defects() {
+    let stale_view = |loop_model, panel_absence, outcome_trust| {
+        LoopView::new(
+            loop_model,
+            panel_absence,
+            outcome_trust,
+            LivenessTrust::Stale,
+        )
+        .reading
+    };
+
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Fault,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Broken,
+        "a broken sensor outranks a stale writer"
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Stalled,
+            SenseReading::Empty,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Broken,
+        "unmet demand outranks a stale writer"
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Unknown,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Unobserved
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Idle,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Unobserved
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Empty,
+            OutcomeTrust::Unverified
+        ),
+        Reading::WiringClosed,
+        "a healthy prior reading cannot remain current after the writer stops"
     );
 }
 

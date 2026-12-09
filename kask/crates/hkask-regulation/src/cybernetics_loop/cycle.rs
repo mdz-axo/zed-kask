@@ -241,14 +241,13 @@ impl super::CyberneticsLoop {
                     );
                     break;
                 }
-                let action = RegulatoryAction::with_metric(
+                let action = RegulatoryAction::new(
                     LoopId::Curation,
                     ActionType::Escalate,
                     RegulatoryActionParams::reason(format!(
                         "inference_observation_gap: event ids {first_lost_id}..={} dropped before observation",
                         gap.last_lost_id
                     )),
-                    "inference_observation_gap".to_string(),
                 );
                 if !self.route_action_as_alert(&action).await {
                     break;
@@ -287,7 +286,7 @@ impl super::CyberneticsLoop {
                                 LoopId::Curation,
                                 ActionType::Escalate,
                                 RegulatoryActionParams::reason("circuit_breaker_open"),
-                                SignalMetric::CircuitBreakerState.as_str().to_string(),
+                                SignalMetric::CircuitBreakerState,
                             );
                             self.route_action_as_alert(&action).await
                         } else {
@@ -342,14 +341,13 @@ impl super::CyberneticsLoop {
                     }
                 }
                 ResilienceEvent::PermanentFailure(failure) => {
-                    let action = RegulatoryAction::with_metric(
+                    let action = RegulatoryAction::new(
                         LoopId::Curation,
                         ActionType::Escalate,
                         RegulatoryActionParams::reason(format!(
                             "inference_permanent_failure:{:?} — {}",
                             failure.kind, failure.detail
                         )),
-                        "inference_permanent_failure".to_string(),
                     );
                     self.route_action_as_alert(&action).await
                 }
@@ -706,7 +704,7 @@ impl super::CyberneticsLoop {
         if action.action_type == ActionType::Notify {
             tracing::info!(
                 target: "reg.cybernetics",
-                metric = action.metric_name.as_deref().unwrap_or("unknown"),
+                metric = action.metric.map_or("unknown", |metric| metric.as_str()),
                 "Notify disposition observed"
             );
             return true;
@@ -752,9 +750,7 @@ impl super::CyberneticsLoop {
         // observations; such an escalation becomes manual-review-only
         // (null recovery signal), like permanent inference failures.
         let observation = action
-            .metric_name
-            .as_deref()
-            .and_then(SignalMetric::from_str_name)
+            .metric
             .and_then(|metric| self.observations.lock().get(&metric).cloned())
             .filter(|signal| signal.is_recovery_trigger());
         let delivery = if occurrence.board_due {
@@ -922,7 +918,7 @@ impl super::CyberneticsLoop {
                             threshold: dev.signal.set_point,
                         },
                     ),
-                    dev.signal.metric.as_str().into(),
+                    dev.signal.metric,
                 ))
             }
 
@@ -949,7 +945,7 @@ impl super::CyberneticsLoop {
                             threshold: dev.signal.set_point,
                         },
                     ),
-                    dev.signal.metric.as_str().into(),
+                    dev.signal.metric,
                 ))
             }
             // -- Observational metrics → Notify (no substitution ladder) --
@@ -961,7 +957,7 @@ impl super::CyberneticsLoop {
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::reason(proposed.reason.as_str()),
-                    dev.signal.metric.as_str().into(),
+                    dev.signal.metric,
                 ))
             }
             // -- Meta-regulatory and domain-specific Escalate dispositions.
@@ -976,7 +972,7 @@ impl super::CyberneticsLoop {
                 proposed.target,
                 proposed.action_type,
                 RegulatoryActionParams::reason(proposed.reason.as_str()),
-                dev.signal.metric.as_str().into(),
+                dev.signal.metric,
             )),
             // Carry the observed storm count into escalation evidence.
             RegulationReason::OcrSilentFailuresExceeded => Some(RegulatoryAction::with_metric(
@@ -989,7 +985,7 @@ impl super::CyberneticsLoop {
                         threshold: dev.signal.set_point,
                     },
                 ),
-                dev.signal.metric.as_str().into(),
+                dev.signal.metric,
             )),
             // Carry the stuck-experiment count into escalation evidence; the
             // delivery path enriches the board card's context with the ids.
@@ -1004,7 +1000,7 @@ impl super::CyberneticsLoop {
                             threshold: dev.signal.set_point,
                         },
                     ),
-                    dev.signal.metric.as_str().into(),
+                    dev.signal.metric,
                 ))
             }
             // Carry typed fleet-health data so extract_deficit_threshold can
@@ -1029,7 +1025,7 @@ impl super::CyberneticsLoop {
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::with_data(proposed.reason.as_str(), data),
-                    dev.signal.metric.as_str().into(),
+                    dev.signal.metric,
                 ))
             }
         }

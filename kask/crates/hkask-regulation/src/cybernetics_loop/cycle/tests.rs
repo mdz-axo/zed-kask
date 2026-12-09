@@ -522,11 +522,10 @@ async fn routing_advice_does_not_resolve_alert() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(sink.clone()));
-    let action = RegulatoryAction::with_metric(
+    let action = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("test_escalation"),
-        "test_metric".to_string(),
     );
     regulation_loop.route_action_as_alert(&action).await;
     assert_eq!(sink.persisted.lock().expect("persisted").len(), 1);
@@ -539,11 +538,10 @@ async fn delivery_tally_counts_notify_and_confirmed_escalation_as_retained() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(escalation));
-    let notify = RegulatoryAction::with_metric(
+    let notify = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Notify,
         RegulatoryActionParams::reason("informational_observation"),
-        "test_metric".to_string(),
     );
 
     let tally = regulation_loop
@@ -605,11 +603,10 @@ async fn delivery_tally_separates_retained_from_lost() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(Arc::new(SelectiveEscalationSink)));
-    let lost = RegulatoryAction::with_metric(
+    let lost = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("unconfirmed_condition"),
-        "test_metric".to_string(),
     );
 
     let tally = regulation_loop.act(&[fallback_alert_action(), lost]).await;
@@ -651,11 +648,10 @@ async fn repeat_uses_the_delivery_result_without_a_second_board_read() {
     let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())))
         .with_event_sink(archive.clone() as Arc<dyn hkask_types::RegulationSink>);
     regulation.set_alert_escalation_sink(Some(recorder.clone()));
-    let action = RegulatoryAction::with_metric(
+    let action = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("repeat_delivery_contract"),
-        "test_metric".to_string(),
     );
     assert!(regulation.route_action_as_alert(&action).await);
     assert!(regulation.route_action_as_alert(&action).await);
@@ -714,7 +710,7 @@ async fn experimentation_alert_carries_stuck_experiment_ids() {
                 threshold: 0.0,
             },
         ),
-        "experimentation_stuck_experiments".into(),
+        SignalMetric::ExperimentationStuckExperiments,
     );
     regulation_loop.route_action_as_alert(&action).await;
 
@@ -779,7 +775,7 @@ async fn tool_reliability_alert_carries_outcome_breakdown() {
                 threshold: 0.8,
             },
         ),
-        "tool_reliability".into(),
+        SignalMetric::ToolReliability,
     );
     regulation_loop.route_action_as_alert(&action).await;
 
@@ -934,7 +930,7 @@ async fn growth_breach_escalates_to_the_board_and_recovery_does_not() {
     let actions = regulation.compute(&[growth]).await;
     let escalation = actions
         .iter()
-        .find(|action| action.metric_name.as_deref() == Some("triple_count"))
+        .find(|action| action.metric == Some(SignalMetric::TripleCount))
         .expect("the growth breach must produce an action");
     assert_eq!(
         escalation.action_type,
@@ -998,31 +994,25 @@ async fn additive_only_store_above_the_old_ceiling_does_not_breach() {
     );
 }
 
-/// Pins B2: fidelity matching must use metric_name only, not string
-/// fallback on reason. An action without metric_name but with a reason
-/// that would have matched under the old fallback (e.g., "low" matching
-/// "energy_budget_low") must NOT count as a match. Before the fix, the
-/// string fallback produced false positives by conflating direction
-/// semantics ("low" matched both "energy_budget_low" and
-/// "low_confidence_count").
+/// Fidelity matching uses typed metric identity only. An event-only
+/// action has no metric, and its reason must not be parsed as a substitute:
+/// the retired string fallback produced false positives by conflating
+/// direction words such as "low" across unrelated conditions.
 #[test]
-fn from_cycle_fidelity_no_string_fallback() {
+fn from_cycle_fidelity_requires_typed_metric() {
     use crate::loops::core::{LoopMetrics, TriggerOrigin};
     let signal = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
     let deviation = Deviation::from_signal(&signal).unwrap();
-    // An action with no metric_name but a reason that contains "low" —
-    // under the old fallback this would have matched the deviation's
-    // metric via reason.contains("low").
     let action = RegulatoryAction {
         target: LoopId::Curation,
         action_type: ActionType::Escalate,
         parameters: RegulatoryActionParams::reason("some_unrelated_low_thing"),
-        metric_name: None,
+        metric: None,
     };
     let metrics = LoopMetrics::from_cycle(0, &[deviation], &[action], TriggerOrigin::Scheduled);
     assert_eq!(
         metrics.fidelity_score, 0.0,
-        "action without metric_name must not match via string fallback"
+        "an action without a typed metric must not match via reason-string fallback"
     );
 }
 
@@ -1420,7 +1410,7 @@ async fn escalate_with_circuit_observation(signal_value: f64) -> Arc<RecordingEs
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("circuit_breaker_open"),
-        SignalMetric::CircuitBreakerState.as_str().to_string(),
+        SignalMetric::CircuitBreakerState,
     );
     regulation_loop.route_action_as_alert(&action).await;
     escalation
@@ -2502,7 +2492,7 @@ fn fallback_alert_action() -> RegulatoryAction {
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("persistent_fallback_condition"),
-        "inference_model_available".to_string(),
+        SignalMetric::InferenceModelAvailable,
     )
 }
 
@@ -3014,7 +3004,7 @@ async fn alerts_channel_without_board_confirmation_persists_archive_keeps_pendin
             LoopId::Curation,
             ActionType::Escalate,
             RegulatoryActionParams::reason("circuit_breaker_open"),
-            SignalMetric::CircuitBreakerState.as_str().to_string(),
+            SignalMetric::CircuitBreakerState,
         );
         regulation.sense().await;
         regulation

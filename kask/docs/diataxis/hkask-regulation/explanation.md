@@ -22,10 +22,10 @@ regulates.[^conant-ashby] The ledger and its current health surfaces are defined
 
 The central action vocabulary is deliberately smaller than the system's complete
 response vocabulary. `ActionType` contains only `Escalate` and `Notify` at
-`kask/crates/hkask-regulation/src/loops/actions.rs:143-148`. `Notify` records an
+`kask/crates/hkask-regulation/src/loops/actions.rs:167-172`. `Notify` records an
 informational observation; `Escalate` is accepted only when its target is Curation
 and then follows the evidence-bearing review path
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-643`).
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:702-717`).
 
 Automatic control belongs beside the resource it can actually govern. The central
 loop therefore does not claim generic throttle, circuit-break, calibration,
@@ -47,8 +47,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-005
-verified_date: 2026-12-01
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:336-438 (sense),456-569 (act),575-723 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:143-160
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:387-516 (sense),519-552 (compute),554-677 (act),695-897 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:121-172
 status: VERIFIED
 -->
 

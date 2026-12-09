@@ -20,35 +20,24 @@ fn from_signal_returns_none_at_set_point_equality() {
 }
 
 #[test]
-fn metric_name_round_trips() {
-    // Every variant must survive as_str -> from_str_name. A variant
-    // missing from the parse table would silently fall to the caller's
-    // fallback and mislabel impact reports.
-    let names = [
-        "variety_deficit",
-        "memory_life",
-        "triple_count",
-        "low_confidence_count",
-        "circuit_breaker_state",
-        "inference_model_available",
-        "inference_health_forecast",
-        "context_server_health",
-        "ocr_silent_failures",
-        "algedonic_events",
-        "algedonic_log_approaching_cap",
-        "pending_escalations",
-        "consolidation_candidates",
-        "metacognition_critical_alerts",
-        "experimentation_stuck_experiments",
-        "tool_reliability",
-    ];
-    for name in names {
-        let parsed =
-            SignalMetric::from_str_name(name).unwrap_or_else(|| panic!("{name} must parse"));
-        assert_eq!(parsed.as_str(), name);
+fn metric_wire_names_are_consistent_for_every_variant() {
+    // `SignalMetric::ALL` is the single declaration table, so this test
+    // covers every current and future variant instead of maintaining a
+    // second hand-written list.
+    let mut names = Vec::with_capacity(SignalMetric::ALL.len());
+    for metric in SignalMetric::ALL {
+        let name = metric.as_str();
+        names.push(name);
+        assert_eq!(
+            serde_json::to_value(metric).expect("metric serializes"),
+            serde_json::Value::String(name.to_string()),
+            "serde and as_str must share the declaration-table name"
+        );
     }
-    // Unknown names are None, not a silent default.
-    assert!(SignalMetric::from_str_name("not_a_metric").is_none());
+    names.sort_unstable();
+    let unique = names.len();
+    names.dedup();
+    assert_eq!(names.len(), unique, "wire names must be unique");
 }
 
 /// The healthy side of a higher-is-worse ratio is not a deviation: a
