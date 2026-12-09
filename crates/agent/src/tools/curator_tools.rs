@@ -136,6 +136,11 @@ pub struct CuratorStatusOutput {
     /// verified) from broken (running but failing) from unobserved (can't
     /// tell). `None` when the metacognition provider isn't wired.
     pub loop_reading: Option<String>,
+    /// Whether `kask.curator.always_on` started regulation ticking. `None`
+    /// when the metacognition provider isn't wired; `false` is an explicit
+    /// operator-disabled mode, not a loop failure.
+    #[serde(default)]
+    pub regulation_enabled: Option<bool>,
     /// Total regulation cycles the ledger has recorded this process — the
     /// loop's own liveness evidence (one `record_cycle` per
     /// cybernetics tick). Rendered as "Loop Cycles" so the operator can
@@ -192,10 +197,14 @@ fn read_native_first_rate(snapshot: &serde_json::Value) -> Option<f64> {
 }
 
 fn status_line(
+    regulation_enabled: Option<bool>,
     editor_store_degraded: Option<bool>,
     loop_reading: Option<&str>,
     alert_log_approaching_cap: Option<bool>,
 ) -> String {
+    if regulation_enabled == Some(false) {
+        return "disabled (Curator regulation off; kask.curator.always_on=false)".to_string();
+    }
     if let Some(reading @ ("broken" | "wiring-closed")) = loop_reading {
         return format!("degraded (regulation loop {reading})");
     }
@@ -260,13 +269,16 @@ mod status_snapshot_tests {
     #[test]
     fn status_line_never_calls_a_broken_or_unobserved_loop_healthy() {
         assert_eq!(
-            status_line(Some(false), Some("broken"), Some(false)),
+            status_line(Some(true), Some(false), Some("broken"), Some(false)),
             "degraded (regulation loop broken)"
         );
-        assert!(status_line(None, None, None).starts_with("partial"));
-        assert!(status_line(Some(false), Some("unobserved"), Some(false)).starts_with("partial"));
+        assert!(status_line(None, None, None, None).starts_with("partial"));
         assert!(
-            status_line(Some(false), Some("turning"), Some(true))
+            status_line(Some(true), Some(false), Some("unobserved"), Some(false))
+                .starts_with("partial")
+        );
+        assert!(
+            status_line(Some(true), Some(false), Some("turning"), Some(true))
                 .contains("alert log approaching cap")
         );
     }
@@ -279,7 +291,7 @@ mod status_snapshot_tests {
     /// conflation this state splits).
     #[test]
     fn status_line_labels_homeostasis_healthy() {
-        let line = status_line(Some(false), Some("homeostatic"), Some(false));
+        let line = status_line(Some(true), Some(false), Some("homeostatic"), Some(false));
         assert!(
             line.starts_with("healthy"),
             "observed homeostasis is healthy; got: {line}"
@@ -298,13 +310,25 @@ mod status_snapshot_tests {
         );
     }
 
+    /// An operator-disabled Curator is named as disabled, not as a broken loop.
+    #[test]
+    fn status_line_names_disabled_mode_without_calling_it_a_failure() {
+        let line = status_line(Some(false), None, None, None);
+        assert!(line.starts_with("disabled"), "got: {line}");
+        assert!(line.contains("always_on"), "got: {line}");
+        // The operator's setting is the primary fact even if a stale
+        // snapshot still carries a prior reading.
+        let stale = status_line(Some(false), Some(false), Some("homeostatic"), Some(false));
+        assert!(stale.starts_with("disabled"), "got: {stale}");
+    }
+
     /// `unobserved` is the honest can't-tell (the sensor cannot be read)
     /// — the ordinary quiet session reads `homeostatic` instead. It must
     /// never read healthy, and it must not claim homeostasis it cannot
     /// observe.
     #[test]
     fn status_line_labels_unobserved_as_genuinely_unknown() {
-        let line = status_line(Some(false), Some("unobserved"), Some(false));
+        let line = status_line(Some(true), Some(false), Some("unobserved"), Some(false));
         assert!(
             line.starts_with("partial"),
             "never healthy (Goodhart); got: {line}"
@@ -337,7 +361,7 @@ mod status_snapshot_tests {
              not the loop-quality tick_count"
         );
         let output = CuratorStatusOutput {
-            status: status_line(Some(false), Some("homeostatic"), Some(false)),
+            status: status_line(Some(true), Some(false), Some("homeostatic"), Some(false)),
             regulation_acceptance_rate: None,
             escalation_count: Some(0),
             pending_escalations: Some(6),
@@ -348,6 +372,7 @@ mod status_snapshot_tests {
             alert_log_cap: Some(200),
             alert_log_approaching_cap: Some(false),
             loop_reading: Some("homeostatic".to_string()),
+            regulation_enabled: Some(true),
             loop_cycles: Some(720),
             native_first_rate: None,
             native_first_samples: None,
@@ -371,8 +396,9 @@ mod status_snapshot_tests {
     #[test]
     fn status_serializes_only_the_measured_rate_name() {
         let output = CuratorStatusOutput {
-            status: status_line(None, None, None),
+            status: status_line(None, None, None, None),
             regulation_acceptance_rate: Some(0.75),
+            regulation_enabled: None,
             escalation_count: None,
             pending_escalations: None,
             critical_alerts: None,
@@ -400,8 +426,9 @@ mod status_snapshot_tests {
 
     fn rendered(escalation_count: Option<usize>, pending: Option<usize>) -> String {
         let output = CuratorStatusOutput {
-            status: status_line(None, None, None),
+            status: status_line(None, None, None, None),
             regulation_acceptance_rate: None,
+            regulation_enabled: None,
             escalation_count,
             pending_escalations: pending,
             critical_alerts: None,
@@ -453,7 +480,7 @@ mod status_snapshot_tests {
             "out-of-range rates are dropped, not clamped"
         );
         let output = CuratorStatusOutput {
-            status: status_line(Some(false), Some("unobserved"), Some(false)),
+            status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
             regulation_acceptance_rate: None,
             escalation_count: None,
             pending_escalations: None,
@@ -464,6 +491,7 @@ mod status_snapshot_tests {
             alert_log_cap: None,
             alert_log_approaching_cap: None,
             loop_reading: None,
+            regulation_enabled: Some(true),
             loop_cycles: None,
             native_first_rate: Some(0.62),
             native_first_samples: Some(26),
@@ -501,7 +529,7 @@ mod status_snapshot_tests {
     #[test]
     fn status_output_carries_advisory_forecast() {
         let output = CuratorStatusOutput {
-            status: status_line(Some(false), Some("unobserved"), Some(false)),
+            status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
             regulation_acceptance_rate: None,
             escalation_count: None,
             pending_escalations: None,
@@ -512,6 +540,7 @@ mod status_snapshot_tests {
             alert_log_cap: None,
             alert_log_approaching_cap: None,
             loop_reading: None,
+            regulation_enabled: Some(true),
             loop_cycles: None,
             native_first_rate: None,
             native_first_samples: None,
@@ -580,6 +609,7 @@ impl AgentTool for CuratorStatusTool {
                 alert_log_cap: None,
                 alert_log_approaching_cap: None,
                 loop_reading: None,
+                regulation_enabled: None,
                 loop_cycles: None,
                 native_first_rate: None,
                 native_first_samples: None,
@@ -605,6 +635,7 @@ impl AgentTool for CuratorStatusTool {
                     alert_log_cap: None,
                     alert_log_approaching_cap: None,
                     loop_reading: None,
+                    regulation_enabled: None,
                     loop_cycles: None,
                     native_first_rate: None,
                     native_first_samples: None,
@@ -625,6 +656,7 @@ impl AgentTool for CuratorStatusTool {
                     alert_log_cap: None,
                     alert_log_approaching_cap: None,
                     loop_reading: None,
+                    regulation_enabled: None,
                     loop_cycles: None,
                     native_first_rate: None,
                     native_first_samples: None,
@@ -679,6 +711,7 @@ impl AgentTool for CuratorStatusTool {
                 .get("loop_reading")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+            let regulation_enabled = snapshot.get("regulation_enabled").and_then(|v| v.as_bool());
             // Declared human doors for Manual/Prompted stages (Fermi
             // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
             let declared_doors = snapshot
@@ -704,6 +737,7 @@ impl AgentTool for CuratorStatusTool {
             // The status line never promotes an available snapshot into a
             // healthy loop reading; the named observations remain authoritative.
             let status = status_line(
+                regulation_enabled,
                 editor_store_degraded,
                 loop_reading.as_deref(),
                 alert_log_approaching_cap,
@@ -724,6 +758,7 @@ impl AgentTool for CuratorStatusTool {
                 alert_log_cap,
                 alert_log_approaching_cap,
                 loop_reading,
+                regulation_enabled,
                 loop_cycles,
                 native_first_rate,
                 native_first_samples,
@@ -738,6 +773,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
     fn from(output: CuratorStatusOutput) -> Self {
         let text = format!(
             "Curator Status: {}\n\
+             Regulation Enabled: {}\n\
              Regulation Acceptance Rate: {}\n\
              New Alerts (latest cycle): {}\n\
              Algedonic Review Cards Not Done: {}\n\
@@ -751,6 +787,11 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Declared Doors: {}\n\
              Inference Forecast: {}",
             output.status,
+            match output.regulation_enabled {
+                Some(true) => "yes".to_string(),
+                Some(false) => "no (kask.curator.always_on=false)".to_string(),
+                None => "not available".to_string(),
+            },
             output
                 .regulation_acceptance_rate
                 .map(|v| format!("{:.1}%", v * 100.0))
@@ -1142,8 +1183,9 @@ pub enum CuratorDirectiveRequest {
 /// `EscalateDomain` never requires permission so the human safety channel
 /// cannot be suppressed. The cybernetics loop dampens repeated directives to
 /// prevent feedback oscillation — a dampened directive returns
-/// `accepted: false`. When the directive channel is not wired, returns an
-/// error.
+/// `accepted: false`. When the directive channel is not wired, or the
+/// Curator is disabled by `kask.curator.always_on=false`, returns an error
+/// instead of queueing work that cannot run.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default)]
 pub struct CuratorDirectiveTool;
 
@@ -1174,7 +1216,8 @@ where
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CuratorDirectiveOutput {
-    /// `true` if the directive was accepted; `false` if dampened (duplicate within cooldown).
+    /// `true` if the directive was accepted; `false` if dampened (duplicate
+    /// within cooldown) or refused because regulation is disabled.
     pub accepted: bool,
     /// Human-readable status message.
     pub message: String,

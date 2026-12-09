@@ -833,6 +833,14 @@ pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
         .and_then(|v| v.as_f64())
         .map(|v| format!("{:.0}%", v * 100.0))
         .unwrap_or_else(|| "unavailable".to_string());
+    let regulation_enabled = match snapshot
+        .get("regulation_enabled")
+        .and_then(|value| value.as_bool())
+    {
+        Some(true) => "yes".to_string(),
+        Some(false) => "no (kask.curator.always_on=false)".to_string(),
+        None => "unavailable".to_string(),
+    };
     let measured_count = |field| {
         snapshot
             .get(field)
@@ -891,6 +899,7 @@ pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
     format!(
         "## Current System State (snapshot at session start — pull curator_status for live updates)\n\
         - Regulation acceptance rate: {acceptance_rate}\n\
+        - Regulation enabled: {regulation_enabled}\n\
         - Escalations (current cycle): {escalations}\n\
         - Algedonic review cards not Done: {pending_escalations}\n\
         - Critical alerts: {critical}\n\
@@ -1313,6 +1322,15 @@ mod status_snapshot_tests {
         assert!(state.contains("Loop reading: unavailable"));
         assert!(state.contains("Native first rate: unavailable"));
         assert!(!state.contains("nominal"));
+    }
+
+    #[test]
+    fn session_state_names_disabled_regulation() {
+        let state = format_state_block(&json!({ "regulation_enabled": false }));
+        assert!(
+            state.contains("Regulation enabled: no (kask.curator.always_on=false)"),
+            "got: {state}"
+        );
     }
 
     #[test]

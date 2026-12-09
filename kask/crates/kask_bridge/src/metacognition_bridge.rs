@@ -15,6 +15,10 @@ use serde_json::json;
 /// `MetacognitionLoop`.
 pub struct BridgeMetacognitionProvider {
     loop_: Arc<MetacognitionLoop>,
+    /// Whether `kask.curator.always_on` started the regulation tick cycles.
+    /// Status must distinguish an operator-disabled loop from a loop that is
+    /// wired but has not produced a snapshot.
+    regulation_enabled: bool,
     /// Editor-process memory-health probe — the editor's self-awareness of
     /// its own memory outage. When set, the snapshot includes an
     /// `editor_store` section so the curator (and `CuratorStatusTool`
@@ -35,9 +39,16 @@ impl BridgeMetacognitionProvider {
     pub fn new(loop_: Arc<MetacognitionLoop>) -> Self {
         Self {
             loop_,
+            regulation_enabled: true,
             memory_port: None,
             board: None,
         }
+    }
+
+    /// Set whether the composition root started regulation ticking.
+    pub fn with_regulation_enabled(mut self, enabled: bool) -> Self {
+        self.regulation_enabled = enabled;
+        self
     }
 
     /// Attach the governed board reader (composition root, deferred task).
@@ -57,12 +68,72 @@ impl BridgeMetacognitionProvider {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::algedonic_board::ALGEDONIC_BOARD_NAME;
+    use agent::MetacognitionProvider;
+    use hkask_tool_invoker::{InvokeError, ToolInvoker};
+    use std::sync::Mutex;
+
+    /// A fixed-reply board invoker: the bridge test needs the real board
+    /// connector's read shape, not a kanban implementation.
+    struct Recorder {
+        replies: Mutex<Vec<Result<serde_json::Value, InvokeError>>>,
+    }
+
+    impl ToolInvoker for Recorder {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: serde_json::Value,
+        ) -> gpui::Task<Result<String, InvokeError>> {
+            let reply = self.replies.lock().expect("replies").remove(0);
+            gpui::Task::ready(match reply {
+                Ok(reply) => Ok(json!({ "content": reply }).to_string()),
+                Err(error) => Err(error),
+            })
+        }
+    }
+
+    /// expect: "A disabled Curator still reports its mode and its board backlog"
+    #[gpui::test]
+    async fn no_snapshot_still_reports_mode_and_board_backlog(cx: &mut gpui::TestAppContext) {
+        let recorder = Arc::new(Recorder {
+            replies: Mutex::new(vec![
+                Ok(json!({ "boards": [{ "board_id": "b", "name": ALGEDONIC_BOARD_NAME }] })),
+                Ok(json!({ "tasks": [{ "status": "backlog" }] })),
+            ]),
+        });
+        let board = Arc::new(crate::algedonic_board::BoardAlertEscalationSink::new(
+            recorder,
+        ));
+        let ledger = Arc::new(tokio::sync::RwLock::new(
+            hkask_regulation::RegulationLedger::default(),
+        ));
+        let loop_ = Arc::new(MetacognitionLoop::new(ledger));
+        let provider = BridgeMetacognitionProvider::new(loop_)
+            .with_regulation_enabled(false)
+            .with_board(board, cx.background_executor.clone());
+
+        let snapshot = provider
+            .health_snapshot_json()
+            .await
+            .expect("the mode is known before the first tick");
+
+        assert_eq!(snapshot["regulation_enabled"], json!(false));
+        assert_eq!(snapshot["pending_escalations"], json!(1));
+    }
+}
+
 impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
     fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>> {
         // `last_snapshot_blocking` uses a parking_lot RwLock read — it parks
         // the thread briefly if the metacognition loop is mid-write, then
         // returns. Safe to call synchronously from `Task::ready`.
-        let result = self.loop_.last_snapshot_blocking().map(|s| {
+        let regulation_enabled = self.regulation_enabled;
+        let snapshot = self.loop_.last_snapshot_blocking().map(|s| {
             let mut snapshot = json!({
                 "timestamp": s.timestamp.to_rfc3339(),
                 "variety_deficit": s.variety_deficit,
@@ -105,7 +176,6 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
             if let Some(ref port) = self.memory_port {
                 snapshot["editor_store"] = port.memory_health_json();
             }
-            snapshot["pending_escalations"] = serde_json::Value::Null;
             // Declared human doors for Manual/Prompted stages (Fermi
             // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
             let doors = self.loop_.stage_actions().all_doors();
@@ -125,12 +195,21 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
             }
             snapshot
         });
+        // The mode is a fact even before the first tick. Without this, a
+        // disabled Curator and a not-yet-ticked Curator both collapsed to
+        // "snapshot unavailable", hiding the operator's own setting.
+        let mut snapshot = snapshot.unwrap_or_else(|| json!({}));
+        snapshot["regulation_enabled"] = json!(regulation_enabled);
+        // Absent until the board read below resolves (or fails): unknown,
+        // never a fabricated zero.
+        snapshot["pending_escalations"] = serde_json::Value::Null;
         let Some((board, executor)) = self.board.as_ref() else {
-            return Task::ready(result);
+            return Task::ready(Some(snapshot));
         };
         let board = board.clone();
         executor.spawn(async move {
-            let mut snapshot = result?;
+            // The board count is independent of the regulation snapshot:
+            // an empty/disabled loop must still report its review backlog.
             match board.awaiting_review_count().await {
                 Ok(count) => snapshot["pending_escalations"] = json!(count),
                 Err(error) => tracing::warn!(target: "reg.alert", %error,

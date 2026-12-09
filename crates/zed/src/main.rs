@@ -1102,11 +1102,18 @@ fn main() {
         // the curator can see its own memory outage.
         let metacognition_loop_for_deferred = metacognition_loop.clone();
 
+        // zed-kask: D8 — F10: the operator's `kask.curator.always_on` decision is
+        // a mode fact, not a loop failure. The provider and directive sink
+        // carry it so status can say "disabled" and a directive cannot be
+        // accepted into a loop that will never drain it.
+        let curator_always_on = kask_settings_for_mcp.curator.always_on;
+
         // zed-kask: D8 — F7: metacognition provider hook (set_metacognition_provider).
         // Wire the metacognition provider so the CuratorStatusTool can read
         // health snapshots from the agent's tool surface.
         let provider = std::sync::Arc::new(
-            kask_bridge::BridgeMetacognitionProvider::new(metacognition_loop),
+            kask_bridge::BridgeMetacognitionProvider::new(metacognition_loop)
+                .with_regulation_enabled(curator_always_on),
         );
         agent::set_metacognition_provider(Some(provider));
         log::info!("Curator metacognition provider wired to CuratorStatusTool");
@@ -1118,7 +1125,10 @@ fn main() {
         // `hkask_types::CuratorDirective` (WebIDs) before sending via the
         // tokio channel.
         let directive_sink: std::sync::Arc<dyn agent::CuratorDirectiveSink> =
-            std::sync::Arc::new(kask_bridge::BridgeCuratorDirectiveSink::new(directive_tx));
+            std::sync::Arc::new(kask_bridge::BridgeCuratorDirectiveSink::new(
+                directive_tx,
+                curator_always_on,
+            ));
         agent::set_curator_directive_sink(Some(directive_sink));
         log::info!("Curator directive sink wired to CuratorDirectiveTool");
 
@@ -1179,7 +1189,6 @@ fn main() {
         // This wires the previously-dead `always_on` setting to a real
         // enforcement point (the `.rules` "Advertised invariants need
         // enforcement points" trap).
-        let curator_always_on = kask_settings_for_mcp.curator.always_on;
         if curator_always_on {
             gpui_tokio::Tokio::spawn(cx, async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -2151,7 +2160,9 @@ fn main() {
                     // open; memory health remains attached when available.
                     let mut status_provider = kask_bridge::BridgeMetacognitionProvider::new(
                         metacognition_loop_for_deferred.clone(),
-                    ).with_board(
+                    )
+                    .with_regulation_enabled(kask_settings.curator.always_on)
+                    .with_board(
                         std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
                             panel_tool_invoker.clone(),
                         )),

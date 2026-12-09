@@ -766,6 +766,23 @@ fn project_skill_files_from_worktree(worktree: &Worktree) -> Vec<ProjectSkillFil
     skill_files
 }
 
+/// Whether a Curator session should keep waiting for the regulation
+/// loop's first real snapshot. A disabled mode is a complete answer, not a
+/// missing one; an enabled provider that returned only mode metadata has
+/// not ticked yet.
+fn curator_state_snapshot_pending(snapshot: &Option<serde_json::Value>) -> bool {
+    match snapshot {
+        None => true,
+        Some(value) => {
+            value
+                .get("regulation_enabled")
+                .and_then(|enabled| enabled.as_bool())
+                == Some(true)
+                && value.get("loop_reading").is_none()
+        }
+    }
+}
+
 impl NativeAgent {
     pub fn new(
         thread_store: Entity<ThreadStore>,
@@ -1102,7 +1119,7 @@ impl NativeAgent {
                 // (bounded) for the first snapshot instead of baking the
                 // block empty for the thread's lifetime.
                 let mut remaining_waits = 12u32;
-                while snapshot.is_none() && remaining_waits > 0 {
+                while curator_state_snapshot_pending(&snapshot) && remaining_waits > 0 {
                     remaining_waits -= 1;
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(5))
@@ -14085,6 +14102,25 @@ mod internal_tests {
             *CURATOR_AGENT_ID,
             "the session connection reports the restored Curator identity"
         );
+    }
+
+    #[test]
+    fn curator_state_waits_only_for_an_enabled_missing_snapshot() {
+        assert!(curator_state_snapshot_pending(&None));
+        assert!(curator_state_snapshot_pending(&Some(
+            serde_json::json!({ "regulation_enabled": true })
+        )));
+        assert!(!curator_state_snapshot_pending(&Some(
+            serde_json::json!({ "regulation_enabled": false })
+        )));
+        assert!(!curator_state_snapshot_pending(&Some(
+            serde_json::json!({ "regulation_enabled": true, "loop_reading": "homeostatic" })
+        )));
+        // A provider that does not report the mode keeps the prior
+        // "Some means delivered" behavior.
+        assert!(!curator_state_snapshot_pending(&Some(
+            serde_json::json!({ "escalation_count": 1 })
+        )));
     }
 
     /// A Curator session fetches the Current System State block per session,
