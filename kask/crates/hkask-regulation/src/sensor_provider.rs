@@ -12,38 +12,55 @@
 //! `CyberneticsLoop` and `SetPoints` in `hkask-regulation`,
 //! the crate responsible for homeostatic self-regulation.
 
-use super::loops::{LoopId, Signal, SignalMetric};
+use super::loops::{LoopId, SenseReading, Signal, SignalMetric};
 use parking_lot::Mutex;
 use std::sync::Arc;
+
+/// What one sensor observed. `NoData` is a legitimate idle/empty state;
+/// `Unavailable` means a configured source could not be read.
+#[derive(Debug, Clone)]
+pub(crate) enum SensorOutcome {
+    Signal(Signal),
+    NoData,
+    Unavailable,
+}
+
+/// The bus's signals plus the sense-input reading the loop must not collapse
+/// into a fabricated zero.
+#[derive(Debug, Clone)]
+pub(crate) struct SensorReport {
+    pub signals: Vec<Signal>,
+    pub reading: SenseReading,
+}
 
 /// A pluggable sensor that produces one kind of signal metric.
 ///
 /// Each implementation senses a single `SignalMetric` from its data source.
-/// Fermi pattern: the `Extractor` trait takes a domain payload and produces
-/// a scalar; `Sensor` takes system state and produces an optional
-/// `Signal`. Healthy observations are returned too; `None` means unavailable.
-/// The compare phase, not the sensor, decides whether action is needed.
+/// Healthy observations are returned too; the compare phase, not the sensor,
+/// decides whether action is needed.
 #[async_trait::async_trait]
 pub(crate) trait Sensor: Send + Sync {
-    /// Read the current state, including health. None is not evidence of recovery.
-    async fn observe(&self) -> Option<Signal>;
+    async fn observe(&self) -> SensorOutcome;
 
     #[cfg(test)]
     async fn sense(&self) -> Option<Signal> {
-        self.observe()
-            .await
-            .filter(|signal| super::loops::Deviation::from_signal(signal).is_some())
+        match self.observe().await {
+            SensorOutcome::Signal(signal) => {
+                super::loops::Deviation::from_signal(&signal).map(|_| signal)
+            }
+            SensorOutcome::NoData | SensorOutcome::Unavailable => None,
+        }
     }
 }
 
 /// Sensor bus for a single loop — actively walks sensors each tick.
 ///
-/// Providers are registered at construction time and executed in order.
-/// Order doesn't matter — each provider independently decides whether
-/// to emit a signal. The bus aggregates their signals into a single
-/// `Vec<Signal>` for the loop's `sense()` phase.
+/// Providers are keyed by metric so late wiring replaces the previous source
+/// instead of duplicating it. Every registered source is required: an
+/// `Unavailable` outcome makes the aggregate reading `Fault`, while
+/// `NoData` remains an explicit idle state.
 pub(crate) struct SensorBus {
-    providers: Mutex<Vec<(Option<SignalMetric>, Arc<dyn Sensor>)>>,
+    providers: Mutex<Vec<(SignalMetric, Arc<dyn Sensor>)>>,
 }
 
 impl SensorBus {
@@ -54,21 +71,15 @@ impl SensorBus {
         }
     }
 
-    /// expect: "The system provides pluggable metric sensing for the cybernetic regulation loop"
-    pub fn register(&self, provider: Arc<dyn Sensor>) {
-        self.providers.lock().push((None, provider));
-    }
-
-    /// Replace a late-wired provider for one metric instead of retaining stale
-    /// sources across model or store rewires.
-    pub fn replace(&self, metric: SignalMetric, provider: Arc<dyn Sensor>) {
+    /// Register or replace the source for one metric.
+    pub fn register(&self, metric: SignalMetric, provider: Arc<dyn Sensor>) {
         let mut providers = self.providers.lock();
-        providers.retain(|(registered_metric, _)| *registered_metric != Some(metric));
-        providers.push((Some(metric), provider));
+        providers.retain(|(registered_metric, _)| *registered_metric != metric);
+        providers.push((metric, provider));
     }
 
     /// expect: "The system provides pluggable metric sensing for the cybernetic regulation loop"
-    pub async fn sense_all(&self, source: LoopId) -> Vec<Signal> {
+    pub async fn sense_all(&self, source: LoopId) -> SensorReport {
         let providers: Vec<Arc<dyn Sensor>> = self
             .providers
             .lock()
@@ -76,15 +87,26 @@ impl SensorBus {
             .map(|(_, provider)| Arc::clone(provider))
             .collect();
         let mut signals = Vec::new();
+        let mut any_no_data = false;
+        let mut any_unavailable = false;
         for provider in &providers {
-            if let Some(signal) = provider.observe().await {
-                signals.push(signal);
+            match provider.observe().await {
+                SensorOutcome::Signal(mut signal) => {
+                    signal.source = source;
+                    signals.push(signal);
+                }
+                SensorOutcome::NoData => any_no_data = true,
+                SensorOutcome::Unavailable => any_unavailable = true,
             }
         }
-        for s in &mut signals {
-            s.source = source;
-        }
-        signals
+        let reading = if any_unavailable {
+            SenseReading::Fault
+        } else if any_no_data || signals.is_empty() {
+            SenseReading::Idle
+        } else {
+            SenseReading::Empty
+        };
+        SensorReport { signals, reading }
     }
 }
 
@@ -112,10 +134,10 @@ impl VarietySensor {
 
 #[async_trait::async_trait]
 impl Sensor for VarietySensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let ledger = self.ledger.read().await;
         let health = ledger.health().await;
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics, // placeholder — registry backfills
             SignalMetric::VarietyDeficit,
             health.overall_deficit as f64,
@@ -184,7 +206,7 @@ impl ToolReliabilitySensor {
 
 #[async_trait::async_trait]
 impl Sensor for ToolReliabilitySensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let breakdown = {
             let ledger = self.ledger.read().await;
             ledger.outcome_breakdown().await
@@ -193,8 +215,10 @@ impl Sensor for ToolReliabilitySensor {
         // floor (small-sample domains are noise, not signal); a domain with
         // zero operations falls out by the same floor (no data, not 0%
         // success).
-        let aggregate = aggregate_tool_reliability(&breakdown)?;
-        Some(Signal::new(
+        let Some(aggregate) = aggregate_tool_reliability(&breakdown) else {
+            return SensorOutcome::NoData;
+        };
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             SignalMetric::ToolReliability,
             aggregate,
@@ -253,13 +277,13 @@ impl ContextServerHealthSensor {
 
 #[async_trait::async_trait]
 impl Sensor for ContextServerHealthSensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let total = self.source.total_count().await;
-        // No servers registered — nothing to report. Return None (not a
+        // No servers registered — nothing to report. This is NoData (not a
         // signal with value 1.0, which would mask a broken source as
         // "healthy" — the `.rules` `unwrap_or(0)` trap).
         if total == 0 {
-            return None;
+            return SensorOutcome::NoData;
         }
         let healthy = self.source.healthy_count().await;
 
@@ -267,7 +291,7 @@ impl Sensor for ContextServerHealthSensor {
         // 1.0 = all Running, 0.0 = none Running.
         let health_ratio = healthy as f64 / total as f64;
 
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             SignalMetric::ContextServerHealth,
             health_ratio,
@@ -343,7 +367,7 @@ impl OcrHealthSensor {
 
 #[async_trait::async_trait]
 impl Sensor for OcrHealthSensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let count = match self.source.recent_silent_failures().await {
             Ok(count) => count,
             Err(error) => {
@@ -353,13 +377,13 @@ impl Sensor for OcrHealthSensor {
                 tracing::warn!(
                     target: "hkask.sensor.ocr",
                     error = %error,
-                    "OcrHealthSensor: OCR health file unreadable — returning no signal (not 'no deviation')"
+                    "OcrHealthSensor: OCR health file unreadable"
                 );
-                return None;
+                return SensorOutcome::Unavailable;
             }
         };
         // A real zero proves recovery; a missing reading does not.
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             SignalMetric::OcrSilentFailures,
             count as f64,
@@ -461,35 +485,45 @@ impl MemoryHealthSensor {
 
 #[async_trait::async_trait]
 impl Sensor for MemoryHealthSensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let (value, set_point) = match self.metric {
             // Configuration is observable even when the store is unavailable.
             SignalMetric::MemoryLife => (
                 self.source.memory_life_days().await,
                 self.memory_life_min_days,
             ),
-            SignalMetric::TripleCount => (
-                self.source.sheddable_h_mem_count().await? as f64,
-                self.triple_count_max as f64,
-            ),
-            SignalMetric::LowConfidenceCount => (
-                self.source
+            SignalMetric::TripleCount => {
+                let Some(count) = self.source.sheddable_h_mem_count().await else {
+                    return SensorOutcome::Unavailable;
+                };
+                (count as f64, self.triple_count_max as f64)
+            }
+            SignalMetric::LowConfidenceCount => {
+                let Some(count) = self
+                    .source
                     .low_confidence_count(self.low_confidence_threshold)
-                    .await? as f64,
-                self.low_confidence_max as f64,
-            ),
-            SignalMetric::ConsolidationCandidates => (
-                self.source
+                    .await
+                else {
+                    return SensorOutcome::Unavailable;
+                };
+                (count as f64, self.low_confidence_max as f64)
+            }
+            SignalMetric::ConsolidationCandidates => {
+                let Some(count) = self
+                    .source
                     .low_confidence_count(self.consolidation_floor)
-                    .await? as f64,
-                self.consolidation_candidates_max as f64,
-            ),
+                    .await
+                else {
+                    return SensorOutcome::Unavailable;
+                };
+                (count as f64, self.consolidation_candidates_max as f64)
+            }
             _ => {
                 tracing::warn!(target: "reg.sensor", "Non-memory metric registered as memory sensor");
-                return None;
+                return SensorOutcome::Unavailable;
             }
         };
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             self.metric,
             value,
@@ -553,7 +587,7 @@ impl ExperimentationHealthSensor {
 
 #[async_trait::async_trait]
 impl Sensor for ExperimentationHealthSensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let stuck = match self.source.stuck_running_experiments(self.stale_days).await {
             Ok(stuck) => stuck,
             Err(error) => {
@@ -563,13 +597,13 @@ impl Sensor for ExperimentationHealthSensor {
                 tracing::warn!(
                     target: "hkask.sensor.evolution",
                     error = %error,
-                    "ExperimentationHealthSensor: experimentation registry unreadable — returning no signal (not 'no deviation')"
+                    "ExperimentationHealthSensor: experimentation registry unreadable"
                 );
-                return None;
+                return SensorOutcome::Unavailable;
             }
         };
         // A real zero proves recovery; a missing reading does not.
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             SignalMetric::ExperimentationStuckExperiments,
             stuck.len() as f64,

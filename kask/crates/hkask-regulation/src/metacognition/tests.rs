@@ -10,7 +10,8 @@ fn loop_cycles_stay_outcome_unverified() {
     };
     for health in [empty, active] {
         assert_eq!(
-            MetacognitionLoop::compute_loop_view(&health).outcome_trust,
+            MetacognitionLoop::compute_loop_view(&health, crate::loops::SenseReading::Empty)
+                .outcome_trust,
             crate::loops::OutcomeTrust::Unverified
         );
     }
@@ -41,7 +42,7 @@ fn loop_view_reads_the_live_cycle_demand() {
         total_cycles: 10,
         ..Default::default()
     };
-    let view = MetacognitionLoop::compute_loop_view(&met);
+    let view = MetacognitionLoop::compute_loop_view(&met, crate::loops::SenseReading::Empty);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Producing);
     assert_eq!(view.reading, crate::loops::Reading::Homeostatic);
 
@@ -50,14 +51,42 @@ fn loop_view_reads_the_live_cycle_demand() {
         last_cycle_deviations: 1,
         last_cycle_undispositioned: 1,
     };
-    let view = MetacognitionLoop::compute_loop_view(&defect);
+    let view = MetacognitionLoop::compute_loop_view(&defect, crate::loops::SenseReading::Empty);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);
     assert_eq!(view.reading, crate::loops::Reading::Broken);
 
     let never = RegulationHealth::default();
-    let view = MetacognitionLoop::compute_loop_view(&never);
+    let view = MetacognitionLoop::compute_loop_view(&never, crate::loops::SenseReading::Idle);
     assert_eq!(view.loop_model, crate::loops::LoopModel::NotProducing);
     assert_eq!(view.reading, crate::loops::Reading::WiringClosed);
+}
+
+/// expect: "A configured sensor that cannot be read makes LoopView Broken, not Homeostatic"
+#[test]
+fn loop_view_treats_sensor_fault_as_broken() {
+    let health = RegulationHealth {
+        total_cycles: 10,
+        ..Default::default()
+    };
+    let view = MetacognitionLoop::compute_loop_view(&health, crate::loops::SenseReading::Fault);
+    assert_eq!(view.reading, crate::loops::Reading::Broken);
+    assert_eq!(view.panel_absence, crate::loops::SenseReading::Fault);
+}
+
+/// expect: "No data yet is Unobserved, never a fabricated healthy zero"
+#[test]
+fn loop_view_treats_no_data_and_unknown_as_unobserved() {
+    let health = RegulationHealth {
+        total_cycles: 10,
+        ..Default::default()
+    };
+    for reading in [
+        crate::loops::SenseReading::Idle,
+        crate::loops::SenseReading::Unknown,
+    ] {
+        let view = MetacognitionLoop::compute_loop_view(&health, reading);
+        assert_eq!(view.reading, crate::loops::Reading::Unobserved);
+    }
 }
 
 /// expect: "Operator acceptance uses the emitted boolean payload and excludes malformed observations."

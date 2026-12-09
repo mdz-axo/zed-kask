@@ -398,9 +398,12 @@ impl super::CyberneticsLoop {
         // Energy remaining, variety deficit, and tool reliability are all sensed
         // by registered Sensor implementations.
 
-        // Append signals from pluggable sensor providers.
-        let registry_signals = self.sensor_registry.sense_all(LoopId::Cybernetics).await;
-        signals.extend(registry_signals);
+        // Append signals from pluggable sensor providers and retain the
+        // aggregate sense-input reading for LoopView. A required source that
+        // cannot be read makes the reading Fault; it is not dropped as zero.
+        let report = self.sensor_registry.sense_all(LoopId::Cybernetics).await;
+        *self.sensor_reading.write() = report.reading;
+        signals.extend(report.signals);
         signals.extend(self.sense_inference_resilience().await);
 
         // Sense the in-memory algedonic log cap. When the log approaches its

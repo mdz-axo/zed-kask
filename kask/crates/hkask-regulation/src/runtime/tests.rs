@@ -1,4 +1,5 @@
 use super::*;
+use crate::sensor_provider::SensorOutcome;
 
 async fn success_rate(ledger: &RegulationLedger, domain: &str) -> Option<f64> {
     ledger
@@ -60,10 +61,10 @@ async fn observations_expire_without_another_write() {
             .record_outcome("sampled", false, Some("internal"))
             .await;
     }
-    assert_eq!(
-        sensor.observe().await.expect("active observation").value,
-        0.0
-    );
+    let SensorOutcome::Signal(signal) = sensor.observe().await else {
+        panic!("expected an active observation");
+    };
+    assert_eq!(signal.value, 0.0);
     assert!(ledger.health().await.overall_deficit > 0);
     {
         let mut state = ledger.state.write().await;
@@ -79,7 +80,7 @@ async fn observations_expire_without_another_write() {
     }
     assert_eq!(success_rate(&ledger, "quiet").await, None);
     assert!(
-        sensor.observe().await.is_none(),
+        matches!(sensor.observe().await, SensorOutcome::NoData),
         "idle is no sample, not healthy"
     );
     assert!(ledger.check_outcome("quiet").await.is_none());
@@ -94,10 +95,10 @@ async fn observations_expire_without_another_write() {
         }
     }
     assert_eq!(rates, vec![1.0]);
-    assert_eq!(
-        sensor.observe().await.expect("new active sample").value,
-        1.0
-    );
+    let SensorOutcome::Signal(signal) = sensor.observe().await else {
+        panic!("expected a new active sample");
+    };
+    assert_eq!(signal.value, 1.0);
 }
 
 /// expect: "My configured outcome thresholds control alerts from startup" [P9]

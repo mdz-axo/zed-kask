@@ -28,8 +28,8 @@ struct FixedSensor(f64);
 
 #[async_trait::async_trait]
 impl Sensor for FixedSensor {
-    async fn observe(&self) -> Option<Signal> {
-        Some(Signal::new(
+    async fn observe(&self) -> SensorOutcome {
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics,
             SignalMetric::CircuitBreakerState,
             self.0,
@@ -45,18 +45,71 @@ impl Sensor for FixedSensor {
 #[tokio::test]
 async fn sensor_bus_replaces_late_wired_metric_source() {
     let bus = SensorBus::new();
-    bus.replace(
+    bus.register(
         SignalMetric::CircuitBreakerState,
         Arc::new(FixedSensor(0.0)),
     );
-    bus.replace(
+    bus.register(
         SignalMetric::CircuitBreakerState,
         Arc::new(FixedSensor(1.0)),
     );
 
-    let signals = bus.sense_all(LoopId::Cybernetics).await;
-    assert_eq!(signals.len(), 1);
-    assert_eq!(signals.first().map(|signal| signal.value), Some(1.0));
+    let report = bus.sense_all(LoopId::Cybernetics).await;
+    assert_eq!(report.signals.len(), 1);
+    assert_eq!(report.signals.first().map(|signal| signal.value), Some(1.0));
+    assert_eq!(report.reading, SenseReading::Empty);
+}
+
+struct NoDataSensor;
+
+#[async_trait::async_trait]
+impl Sensor for NoDataSensor {
+    async fn observe(&self) -> SensorOutcome {
+        SensorOutcome::NoData
+    }
+}
+
+struct UnavailableSensor;
+
+#[async_trait::async_trait]
+impl Sensor for UnavailableSensor {
+    async fn observe(&self) -> SensorOutcome {
+        SensorOutcome::Unavailable
+    }
+}
+
+#[tokio::test]
+async fn sensor_bus_keeps_no_data_distinct_from_unavailable() {
+    let idle = SensorBus::new();
+    idle.register(SignalMetric::ToolReliability, Arc::new(NoDataSensor));
+    assert_eq!(
+        idle.sense_all(LoopId::Cybernetics).await.reading,
+        SenseReading::Idle
+    );
+
+    let faulted = SensorBus::new();
+    faulted.register(SignalMetric::TripleCount, Arc::new(UnavailableSensor));
+    let report = faulted.sense_all(LoopId::Cybernetics).await;
+    assert_eq!(report.reading, SenseReading::Fault);
+    assert!(report.signals.is_empty());
+
+    let mixed = SensorBus::new();
+    mixed.register(SignalMetric::TripleCount, Arc::new(UnavailableSensor));
+    mixed.register(SignalMetric::ToolReliability, Arc::new(FixedSensor(0.0)));
+    let report = mixed.sense_all(LoopId::Cybernetics).await;
+    assert_eq!(report.reading, SenseReading::Fault);
+    assert_eq!(report.signals.len(), 1, "a real measurement is retained");
+
+    let no_data = SensorBus::new();
+    no_data.register(SignalMetric::ToolReliability, Arc::new(NoDataSensor));
+    no_data.register(SignalMetric::VarietyDeficit, Arc::new(FixedSensor(0.0)));
+    let report = no_data.sense_all(LoopId::Cybernetics).await;
+    assert_eq!(
+        report.reading,
+        SenseReading::Idle,
+        "one legitimate no-data source prevents a fabricated healthy reading"
+    );
+    assert_eq!(report.signals.len(), 1, "the real measurement is retained");
 }
 
 /// The variety feed is the tool-dispatch twin of the outcome feed: one
@@ -301,7 +354,9 @@ async fn evolution_sensor_signals_stuck_experiments() {
         }),
         DEFAULT_EXPERIMENTATION_STALE_DAYS,
     );
-    let signal = sensor.observe().await.expect("signal");
+    let SensorOutcome::Signal(signal) = sensor.observe().await else {
+        panic!("expected a measured signal");
+    };
     assert_eq!(signal.metric, SignalMetric::ExperimentationStuckExperiments);
     assert_eq!(signal.value, 2.0);
     assert_eq!(signal.set_point, 0.0);
@@ -317,7 +372,9 @@ async fn evolution_sensor_zero_when_healthy() {
         }),
         DEFAULT_EXPERIMENTATION_STALE_DAYS,
     );
-    let signal = sensor.observe().await.expect("signal");
+    let SensorOutcome::Signal(signal) = sensor.observe().await else {
+        panic!("expected a measured zero");
+    };
     assert_eq!(signal.value, 0.0);
     assert!(
         crate::loops::Deviation::from_signal(&signal).is_none(),
@@ -326,7 +383,7 @@ async fn evolution_sensor_zero_when_healthy() {
 }
 
 #[tokio::test]
-async fn experimentation_sensor_returns_none_on_broken_source() {
+async fn experimentation_sensor_reports_unavailable_on_broken_source() {
     let sensor = ExperimentationHealthSensor::new(
         Arc::new(MockExperimentationSource {
             stuck: Err(ExperimentationHealthError::Snapshot(
@@ -335,5 +392,5 @@ async fn experimentation_sensor_returns_none_on_broken_source() {
         }),
         DEFAULT_EXPERIMENTATION_STALE_DAYS,
     );
-    assert!(sensor.observe().await.is_none());
+    assert!(matches!(sensor.observe().await, SensorOutcome::Unavailable));
 }

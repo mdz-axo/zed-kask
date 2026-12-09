@@ -1061,19 +1061,21 @@ fn main() {
             tokio::sync::mpsc::unbounded_channel::<hkask_regulation::AlertEvent>();
         spawn_alert_toast_drainer(alert_sink_rx, cx);
         let alert_sink = std::sync::Arc::new(ToastAlertSink::new(alert_sink_tx));
-        let (shared_set_points, inference_forecast) = {
+        let (shared_set_points, inference_forecast, sensor_reading) = {
             let loop_guard = cybernetics_loop_for_tick
                 .try_read()
                 .expect("cybernetics loop uncontended at startup");
             (
                 loop_guard.set_points().clone(),
                 loop_guard.inference_forecast_handle(),
+                loop_guard.sensor_reading_handle(),
             )
         };
         let metacognition_loop = std::sync::Arc::new(
             hkask_regulation::MetacognitionLoop::new(regulation_ledger.clone())
                 .with_set_points(&shared_set_points)
                 .with_inference_forecast_source(inference_forecast)
+                .with_sensor_reading_source(sensor_reading)
                 .with_alert_receiver(alert_rx)
                 .with_alert_sink(alert_sink)
                 .with_stage_actions({

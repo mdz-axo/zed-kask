@@ -175,6 +175,9 @@ pub struct CyberneticsLoop {
     pending_alerts: Mutex<alert_ledger::PendingAlertLedger>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
+    /// Latest aggregate sense-input reading, shared with metacognition so
+    /// LoopView can distinguish a real zero from a missing or broken sensor.
+    sensor_reading: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
     observations: parking_lot::Mutex<HashMap<crate::loops::SignalMetric, crate::loops::Signal>>,
     /// Optional context-server health source retained so advisory construction
     /// can carry the current fleet counts as quantitative trigger evidence.
@@ -224,16 +227,20 @@ impl CyberneticsLoop {
         let sensor_registry = {
             let registry = SensorBus::new();
 
-            registry.register(Arc::new(VarietySensor::new(
-                Arc::clone(&ledger),
-                set_points.variety_max_deficit,
-            )));
-            registry.register(Arc::new(
-                crate::sensor_provider::ToolReliabilitySensor::new(
+            registry.register(
+                crate::loops::SignalMetric::VarietyDeficit,
+                Arc::new(VarietySensor::new(
+                    Arc::clone(&ledger),
+                    set_points.variety_max_deficit,
+                )),
+            );
+            registry.register(
+                crate::loops::SignalMetric::ToolReliability,
+                Arc::new(crate::sensor_provider::ToolReliabilitySensor::new(
                     Arc::clone(&ledger),
                     set_points.tool_reliability_threshold,
-                ),
-            ));
+                )),
+            );
             Arc::new(registry)
         };
 
@@ -260,6 +267,7 @@ impl CyberneticsLoop {
             condition_log_state: Mutex::new(ConditionLogState::default()),
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
             sensor_registry,
+            sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
             observations: parking_lot::Mutex::new(HashMap::new()),
             context_server_health_source: None,
         }
@@ -371,7 +379,7 @@ impl CyberneticsLoop {
             Arc::clone(&self.inference_forecast_latest),
             self.set_points.inference_forecast_threshold,
         );
-        self.sensor_registry.replace(
+        self.sensor_registry.register(
             crate::loops::SignalMetric::InferenceHealthForecast,
             Arc::new(sensor),
         );
@@ -387,6 +395,11 @@ impl CyberneticsLoop {
         &self,
     ) -> Arc<parking_lot::RwLock<Option<crate::InferenceHealthForecast>>> {
         Arc::clone(&self.inference_forecast_latest)
+    }
+
+    /// Latest aggregate sense-input reading for LoopView.
+    pub fn sensor_reading_handle(&self) -> Arc<parking_lot::RwLock<crate::loops::SenseReading>> {
+        Arc::clone(&self.sensor_reading)
     }
 
     /// Wire a context-server health source so the cybernetics loop can sense
@@ -405,7 +418,7 @@ impl CyberneticsLoop {
         mut self,
         source: Arc<dyn crate::sensor_provider::ContextServerHealthSource>,
     ) -> Self {
-        self.sensor_registry.replace(
+        self.sensor_registry.register(
             crate::loops::SignalMetric::ContextServerHealth,
             Arc::new(crate::sensor_provider::ContextServerHealthSensor::new(
                 Arc::clone(&source),
@@ -433,10 +446,10 @@ impl CyberneticsLoop {
         self,
         source: Arc<dyn crate::sensor_provider::OcrHealthSource>,
     ) -> Self {
-        self.sensor_registry
-            .register(Arc::new(crate::sensor_provider::OcrHealthSensor::new(
-                source,
-            )));
+        self.sensor_registry.register(
+            crate::loops::SignalMetric::OcrSilentFailures,
+            Arc::new(crate::sensor_provider::OcrHealthSensor::new(source)),
+        );
         self
     }
 
@@ -455,7 +468,7 @@ impl CyberneticsLoop {
             SignalMetric::LowConfidenceCount,
             SignalMetric::ConsolidationCandidates,
         ] {
-            self.sensor_registry.replace(
+            self.sensor_registry.register(
                 metric,
                 Arc::new(crate::sensor_provider::MemoryHealthSensor::new(
                     source.clone(),
@@ -481,7 +494,7 @@ impl CyberneticsLoop {
         // Retain the source for the alert-delivery path (the stuck ids in
         // the board card's context); the sensor takes its own Arc.
         self.experimentation_health_source = Some(Arc::clone(&source));
-        self.sensor_registry.replace(
+        self.sensor_registry.register(
             crate::loops::SignalMetric::ExperimentationStuckExperiments,
             Arc::new(crate::sensor_provider::ExperimentationHealthSensor::new(
                 source,

@@ -68,9 +68,8 @@ classDiagram
         +regulation_health()
     }
     class SensorBus {
-        +register()
-        +replace()
-        +sense_all()
+        +register(metric, sensor)
+        +sense_all() SensorReport
     }
     class CallCapManager {
         +charge_metered()
@@ -202,6 +201,14 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:206-259@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:143-160` |
 
+`Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
+measurement (including a healthy zero), `NoData` is a legitimate idle state,
+and `Unavailable` means a configured source could not be read. `SensorBus` folds
+these into one `SenseReading`: any unavailable source gives `Fault`, otherwise
+any no-data source gives `Idle`, otherwise a fully measured set gives `Empty`.
+`Fault` makes `LoopView` read `Broken`; `Idle` and `Unknown` read `Unobserved`.
+A measured zero is therefore never the default for a missing or broken source.
+
 The procedure:
 
 ```mermaid
@@ -209,7 +216,7 @@ flowchart TD
     A[Add SignalMetric variant and string mapping] --> B[Add RegulationReason and policy rule]
     B --> C[Add set-point configuration and validation]
     C --> D[Implement Sensor observe]
-    D --> E[Register or replace the sensor]
+    D --> E[Register sensor by metric]
     E --> F[Choose Notify or Escalate]
     F --> G[Add behavior tests]
     G --> H[Run crate tests and project clippy]
@@ -268,10 +275,10 @@ metric so one deficit cannot hide another metric's recovery.
 #### 5. Wire the sensor
 
 For a startup-stable source, register the sensor in `CyberneticsLoop::build`
-(`kask/crates/hkask-regulation/src/cybernetics_loop.rs:200-250`). For a source
-that can be rewired after startup, replace the provider by metric identity through
-`SensorBus::replace` rather than registering a duplicate
-(`kask/crates/hkask-regulation/src/sensor_provider.rs:64-71`).
+(`kask/crates/hkask-regulation/src/cybernetics_loop.rs:200-250`). Register every
+sensor by `SignalMetric` through `SensorBus::register`; re-registering the same
+metric replaces the prior source, so late wiring cannot duplicate a sensor
+(`kask/crates/hkask-regulation/src/sensor_provider.rs`).
 
 #### 6. Pin the behavior
 

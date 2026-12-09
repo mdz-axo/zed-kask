@@ -984,6 +984,11 @@ async fn memory_observations_report_all_metrics_and_recovery() {
         1,
         "only configuration remains observable without a store"
     );
+    assert_eq!(
+        *regulation.sensor_reading_handle().read(),
+        crate::loops::SenseReading::Fault,
+        "an unavailable configured store must not read as healthy"
+    );
 }
 
 /// D-sensing (2026-08-30): the algedonic log's population state must be

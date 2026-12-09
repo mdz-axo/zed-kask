@@ -223,6 +223,8 @@ pub struct MetacognitionLoop {
     stage_actions: crate::loops::StageActions,
     /// Shared readback slot written by the advisory forecast sensor.
     inference_forecast: Arc<parking_lot::RwLock<Option<crate::InferenceHealthForecast>>>,
+    /// Latest aggregate sense-input reading from CyberneticsLoop.
+    sensor_reading: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
 }
 
 impl MetacognitionLoop {
@@ -244,6 +246,7 @@ impl MetacognitionLoop {
             alert_sink: None,
             stage_actions: crate::loops::StageActions::new(),
             inference_forecast: Arc::new(parking_lot::RwLock::new(None)),
+            sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
         }
     }
 
@@ -254,6 +257,17 @@ impl MetacognitionLoop {
         source: Arc<parking_lot::RwLock<Option<crate::InferenceHealthForecast>>>,
     ) -> Self {
         self.inference_forecast = source;
+        self
+    }
+
+    /// Share CyberneticsLoop's aggregate sense-input reading so LoopView can
+    /// distinguish a real zero from a missing or broken sensor.
+    #[must_use = "builder methods must be chained or assigned"]
+    pub fn with_sensor_reading_source(
+        mut self,
+        source: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
+    ) -> Self {
+        self.sensor_reading = source;
         self
     }
 
@@ -330,11 +344,14 @@ impl MetacognitionLoop {
     ///   sensed-but-dropped defect class), `Producing` otherwise — the
     ///   chain met its cycle's demand, which includes the zero-deviation
     ///   homeostatic cycle.
-    /// - `panel_absence`: `Idle` if `total_cycles == 0`, otherwise `Empty`
-    ///   (the sensor ticked and returned a real deficit value, including 0).
+    /// - `panel_absence`: `Idle` before the first cycle, otherwise the sensor
+    ///   bus reading (`Empty` for a measured zero, `Idle` for no data,
+    ///   `Fault` for a configured source that could not be read, `Unknown`
+    ///   when the reading itself is unavailable).
     /// - `outcome_trust`: `Unverified`; acceptance cannot establish causal efficacy.
     fn compute_loop_view(
         regulation_health: &hkask_types::regulation::RegulationHealth,
+        sensor_reading: crate::loops::SenseReading,
     ) -> crate::loops::LoopView {
         use crate::loops::{LivenessTrust, LoopModel, OutcomeTrust, SenseReading};
 
@@ -360,11 +377,13 @@ impl MetacognitionLoop {
             LoopModel::Producing
         };
 
-        // Panel absence: is the sense input a real zero or an absence?
+        // Panel absence: preserve the distinction the sensor bus reports.
+        // Before the first cycle the loop has not ticked; after it, a Fault
+        // or Idle reading must not be flattened into a real zero.
         let panel_absence = if total_cycles == 0 {
             SenseReading::Idle
         } else {
-            SenseReading::Empty
+            sensor_reading
         };
 
         // Observational acceptance is not causal evidence that advice worked.
@@ -383,12 +402,13 @@ impl MetacognitionLoop {
         let native_first_rate = ledger.native_first_rate().await;
         drop(ledger); // release the read lock before acting
 
+        let sensor_reading = *self.sensor_reading.read();
         let mut snapshot = HealthSnapshot {
             timestamp: chrono::Utc::now(),
             inference_forecast: self.inference_forecast.read().clone(),
             variety_deficit: ledger_health.overall_deficit,
             critical_alerts: ledger_health.critical_count,
-            loop_view: Self::compute_loop_view(&regulation_health),
+            loop_view: Self::compute_loop_view(&regulation_health, sensor_reading),
             ledger_health,
             regulation_health,
             // Filled in after `compare` produces the alerts below.

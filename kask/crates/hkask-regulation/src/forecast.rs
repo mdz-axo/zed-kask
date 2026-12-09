@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inference_resilience::{InferenceObservationError, InferenceSnapshot};
 use crate::loops::{LoopId, Signal, SignalMetric};
-use crate::sensor_provider::Sensor;
+use crate::sensor_provider::{Sensor, SensorOutcome};
 
 /// Provisional forecaster defaults. They are configuration choices, not
 /// calibrated constants.
@@ -246,7 +246,7 @@ impl InferenceForecastSensor {
 
 #[async_trait::async_trait]
 impl Sensor for InferenceForecastSensor {
-    async fn observe(&self) -> Option<Signal> {
+    async fn observe(&self) -> SensorOutcome {
         let snapshot = match self.source.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -255,15 +255,17 @@ impl Sensor for InferenceForecastSensor {
                     %error,
                     "inference-health forecast snapshot failed"
                 );
-                return None;
+                return SensorOutcome::Unavailable;
             }
         };
-        let forecast = self.forecaster.lock().observe(&snapshot)?;
+        let Some(forecast) = self.forecaster.lock().observe(&snapshot) else {
+            return SensorOutcome::NoData;
+        };
         let value = forecast
             .timeout_probability
             .max(forecast.saturation_probability);
         *self.latest.write() = Some(forecast);
-        Some(Signal::new(
+        SensorOutcome::Signal(Signal::new(
             LoopId::Cybernetics, // backfilled by SensorBus::sense_all
             SignalMetric::InferenceHealthForecast,
             value,
@@ -403,7 +405,9 @@ mod tests {
             0.8,
         );
 
-        let signal = sensor.observe().await.expect("signal");
+        let SensorOutcome::Signal(signal) = sensor.observe().await else {
+            panic!("expected a measured signal");
+        };
         assert_eq!(signal.metric, SignalMetric::InferenceHealthForecast);
         assert_eq!(signal.set_point, 0.8);
         // One healthy snapshot has no prior event in its trailing window.
@@ -422,6 +426,6 @@ mod tests {
             Arc::new(RwLock::new(None)),
             0.8,
         );
-        assert!(sensor.observe().await.is_none());
+        assert!(matches!(sensor.observe().await, SensorOutcome::Unavailable));
     }
 }
