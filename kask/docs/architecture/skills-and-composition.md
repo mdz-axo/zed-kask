@@ -655,7 +655,7 @@ When a skill is invoked in-process:
 2. **Body resolution** — The injected resolver obtains the body; production tool and slash activation share `skill_body_resolver_for_project`, so project-local unsaved/remote content is authoritative (`crates/agent/src/agent.rs:5539-5605@skill_body_resolver_for_project`).
 3. **Envelope rendering** — `render_skill_envelope(&skill, &body)` (`crates/agent/src/tools/skill_tool.rs:48-74`) wraps the body in a structured envelope and returns `SkillToolOutput::Found { rendered }` (`crates/agent/src/tools/skill_tool.rs:235`).
 4. **Agent follows instructions** — The agent reads the envelope content and calls `lisp_eval`, `render_template`, and MCP tools as the skill directs.
-5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@main`, `crates/zed/src/main.rs:3322-3340@upgrade_regulation_archive`).
+5. **Regulation feedback** — activation success or resolver/dependency failure is persisted as `reg.skill.<skill-id>.outcome`; direct ratings persist `reg.skill.<skill-id>.operator_feedback` (`kask/crates/hkask-regulation/src/runtime.rs:45-93`; wiring at `crates/zed/src/main.rs:978-1015@main`, `crates/zed/src/main.rs:3360-3378@upgrade_regulation_archive`).
 
 ### Convergence (Model-Coordinated)
 

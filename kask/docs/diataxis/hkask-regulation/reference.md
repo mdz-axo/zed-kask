@@ -150,7 +150,7 @@ status: VERIFIED
 
 | Disposition | Implemented behavior | Evidence |
 |---|---|---|
-| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:702-709@CyberneticsLoop::route_action_as_alert_inner` |
+| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:703-710@CyberneticsLoop::route_action_as_alert_inner` |
 | `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:710-717@CyberneticsLoop::route_action_as_alert_inner` |
 | `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:720-897@CyberneticsLoop::route_action_as_alert_inner` |
 
@@ -226,10 +226,10 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:45-80` |
 | `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-138@signal_metric` |
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:142-256@Signal` |
-| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:115-350@RegulationPolicy::default` |
+| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:143-378@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:212-265@CyberneticsLoop::with_set_points` |
-| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:121-172@RegulatoryAction` |
+| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
 measurement (including a healthy zero), `NoData` is a legitimate idle state,
@@ -262,7 +262,7 @@ status: VERIFIED
 #### 1. Add the metric identity
 
 Add one `Variant => "snake_case_name"` entry to the `signal_metric!` declaration
-table (`kask/crates/hkask-regulation/src/loops/signals.rs:52-133@signal_metric`).
+table (`kask/crates/hkask-regulation/src/loops/signals.rs:10-39@signal_metric`).
 The same entry generates the enum variant, its serde name, `as_str()`, and the
 test-only `SignalMetric::ALL` iteration order — do not add a second name or
 parser list. Name-based metric parsing is not a production extension point:
@@ -277,7 +277,7 @@ Add a `RegulationReason` variant and its wire string
 (`kask/crates/hkask-regulation/src/regulation_policy.rs:18-63@RegulationReason`). Add one
 `RegulationRule` to `RegulationPolicy::default()` with the metric, deviation
 direction, target, reason, and an `ActionType`
-(`kask/crates/hkask-regulation/src/regulation_policy.rs:115-350@RegulationPolicy::default`).
+(`kask/crates/hkask-regulation/src/regulation_policy.rs:143-378@RegulationPolicy::default`).
 
 Choose only:
 
@@ -287,7 +287,7 @@ Choose only:
 Do not add an action label without an implemented handler. Automatic control
 belongs in a target-local controller with a typed observation or receipt seam back
 to Regulation. The implemented central action enum is exactly
-`Escalate | Notify` (`kask/crates/hkask-regulation/src/loops/actions.rs:167-172@ActionType`).
+`Escalate | Notify` (`kask/crates/hkask-regulation/src/loops/actions.rs:181-186@ActionType`).
 
 #### 3. Add the set-point
 
