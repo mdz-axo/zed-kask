@@ -245,7 +245,7 @@ impl RealMemoryPort {
         tokio_handle: tokio::runtime::Handle,
         curator_store: CuratorStoreHandle,
         registry: DatabaseRegistry,
-    ) -> Result<Self, String> {
+    ) -> Self {
         if embedding_dim == 0 {
             tracing::warn!(
                 target: "reg.memory",
@@ -288,7 +288,7 @@ impl RealMemoryPort {
             &private_curator_store.get(),
         )));
 
-        Ok(Self {
+        Self {
             curator_store,
             private_curator_store,
             ranker: Arc::new(hkask_memory::HeuristicRanker),
@@ -309,7 +309,7 @@ impl RealMemoryPort {
             forgetting_days,
             tokio_handle,
             ingest_semaphore: tokio::sync::Semaphore::new(resolve_ingest_concurrency()),
-        })
+        }
     }
 
     /// Start a background timer that fires a consolidation pass on the
