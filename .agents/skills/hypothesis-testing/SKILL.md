@@ -178,10 +178,12 @@ A false result returns to mapping once; a second failure stops as `registry_mapp
 Then:
 
 1. Create a linked verification goal when useful, with confirmed criteria and actual source. Omit routine goal forecast; a binary claim alone is not a complete prospective declaration. Do not count linked experiment and goal as independent forecast events.
-2. `experiment_propose` with the versioned eval-set object, the top-level `design_spec`, rubrics, fitness function, noise band, budget and optional linked verification goal id.
+2. `experiment_propose` with the versioned eval-set object, the top-level `design_spec`, rubrics, fitness function, noise band, budget and optional linked verification goal id. When a revised inquiry follows an earlier experiment, pass `continues_experiment_id`: the parent must exist, keeps its own seal/variants/runs/budget/resolution, and the new experiment receives independent state. This is not `experiment_key` replay; a changed or self-referential continuation is refused, and continuation stays outside the seal fingerprint.
 3. `variant_register` **every arm the DesignSpec predeclared**, before measurement: the control as `role="baseline"` (exactly one), each comparator as `role="challenger"`, and each ablation as `role="ablation"` naming the `parent_variant_id` whose component it ablates — the server refuses a parentless ablation. Registration is not measurement: pre-seal challenger *fitness* is refused by the server (`ExperimentNotSealed`), so registering the full arm set early cannot leak a pre-seal measurement. Freeze the arm-selection rule here, before any feedback result is read.
 4. Execute the baseline arm through the DesignSpec-bound executor and `fitness_record(seal_id=null)` its real report references. Pre-seal fitness is baseline-only.
 5. `experiment_seal` with **exactly one** attestation, matching the HT-R arm: `baseline_pass_rate` for `compatible_binary` (the scientifically meaningful measured rate), or `scientific_headroom` — `{design_family, criterion, evidence}` with recorded report refs — for `compatible_scientific`. Supplying both, or neither, is a typed refusal. A binary pass rate at 1.0 is a typed no-headroom refusal. For a scientific design, resolve that information-inadequate study through human review as `scientific_outcome="design_void"`, with the no-headroom reason preserved in `reject_reasons` or the FindingsSpec; redesign and re-declare, never weaken evaluators. Literal `no-headroom` closure remains only for artifact-layer experiments.
+
+   Measurement stages are store-derived, never caller-labelled. The pre-seal baseline record is `baseline` (its default `kind` is `admission`, which is not a caller-supplied stage); post-seal records are `admission` by default or `confirmation` when `kind="confirmation"`; pre-seal confirmation is refused; and `final_evaluation_record` is `held_out` in the read model. Use confirmation only for the protocol's prespecified confirmatory measurement under the same seal; a revised inquiry that needs a new contract is a new experiment linked by `continues_experiment_id`, not a rewrite of the parent. Legacy rows derive their stage from `seal_id` and are not backfilled.
 
 Treat proposal as immutable preregistration. Seal fingerprints the already-preregistered eval contract; it is not permission to design after seeing baseline results.
 
@@ -196,7 +198,7 @@ Execute only through the `DesignSpec.executor_binding`. Every post-seal `fitness
 
 A missing report or failed executor becomes a visible measurement void, never a refuted hypothesis. Physical, biological and human-subject procedures are handed to the operator; never report them as performed by the agent.
 
-Use `final_evaluation_record` only with run references disjoint from all prior records; the server enforces this mechanically. Do not reimplement the split.
+Use `final_evaluation_record` only with run references disjoint from all prior records; the server enforces this mechanically. Do not reimplement the split. Read `lineage_read.review` to inspect contract state, budget remaining, per-variant stage counts, evaluator report refs, declared assumptions, and resolution; it is deterministic and read-only, ranks no winner, and authenticates neither the report refs nor the declared assumptions. Variant-id reads return the parent experiment's review.
 
 ### 6. Interpret and audit
 
@@ -229,7 +231,7 @@ Supply `scientific_outcome` **alone**. Do not also supply `verdict`: the tool la
 
 Literal `no-headroom` / `measurement-void` markers remain the closure path for **artifact-layer experiments only** (`self-improvement` owns those; they resolve through `verdict`, which has no typed field). A scientific design never needs them.
 
-Refinement requires a new versioned `HypothesisSpec` with lineage. Evidence that suggested it is exploratory and cannot confirm it; use a fresh sealed experiment or disjoint confirmatory set.
+Refinement requires a new versioned `HypothesisSpec` with lineage. Evidence that suggested it is exploratory and cannot confirm it; use a fresh sealed experiment or disjoint confirmatory set. When the refinement becomes a new registry declaration, set `continues_experiment_id` to the earlier experiment so the scientific ancestry is typed; never reuse `experiment_key` for that purpose, and never copy the parent's seal, runs, budget, or resolution.
 
 ### 8. Metacognitive check and bounded improvement
 
@@ -304,4 +306,6 @@ These tests do not invoke a registry write, authenticate executor reports, estab
 - The study report separates proposed checks from checks actually executed.
 - Lesson capture is the memory architecture's automatic thread distillation — reports never call memory tools and propose no memory candidates (corrected 2026-10-24: the earlier human-gated-candidates reading inflated the D5 bar, which forbids automated memory_insert paths in loops, not natural thread capture).
 - Semantic templates classify evidence; only `lisp_eval` HT-R/HT-RM authorize compatibility and mapping. Never carry a model-typed compatibility verdict across the registry seam.
-- `BudgetExhausted` ends the declaration. A changed mechanism or design is a fresh declaration with lineage.
+- `BudgetExhausted` ends the declaration. A changed mechanism or design is a fresh declaration with lineage, linked by `continues_experiment_id`, never by abusing `experiment_key`.
+- `runs` are caller-asserted report references; `declared_assumptions` are unverified statements. Keep them separate in evidence and review; the registry authenticates neither.
+- `lineage_read.review` is read-only and deterministic. It reports contract, budget, stage coverage, evidence, and resolution; it never ranks a winner or recommends adoption.

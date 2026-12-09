@@ -1,8 +1,8 @@
 ---
 title: "Experimentation MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-07
-version: "0.45.0"
+last_updated: 2026-12-09
+version: "0.46.0"
 status: "Active"
 domain: "Composition"
 mds_categories: [domain, composition, lifecycle, trust]
@@ -11,7 +11,6 @@ mds_categories: [domain, composition, lifecycle, trust]
 # Experimentation MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-experimentation`
-**Tools:** 8 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`
 **Auto-start:** Yes by default with the full built-in set; `kask.mcp.load_default=false` disables the fleet and `kask.mcp.overrides.experimentation=false` disables this server (server id `experimentation`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:332-354@BUILT_IN_MCP_SERVERS`).
 
 The experimentation server is the **experiment registry** for the sharded
@@ -22,6 +21,28 @@ records, final evaluations, and selection verdicts. It is a registry, not an
 executor — fitness entries are recorded report references; the caller asserts
 they name real harness runs (the registry stores the declaration, it does not
 authenticate the reports).
+
+## Five capabilities
+
+The eight-tool surface is organized around the researcher's lifecycle, not
+around storage tables:
+
+1. **Frame the inquiry** — declare the hypothesis, contract, prediction, budget,
+   and optional `continues_experiment_id` for a revised inquiry that follows an
+   earlier experiment without copying its state.
+2. **Qualify the test** — register variant roles and a discriminating baseline,
+   then seal exactly one headroom attestation over the eval contract.
+3. **Measure within the contract** — record baseline, admission, confirmation,
+   and held-out measurements with caller-asserted report references and
+   explicitly unverified declared assumptions; the store derives the stage.
+4. **Review the search** — read one deterministic `review` block for contract
+   state, budget remaining, variant stage coverage, evidence references, and
+   resolution, without a ranked winner or adoption recommendation.
+5. **Resolve honestly** — record the human-chaired selection or typed
+   scientific outcome, with affirmative resolutions requiring a sealed,
+   measured experiment and a named `algedonic_reference`.
+
+**Tools:** 8 — `experiment_propose`, `variant_register`, `experiment_seal`, `fitness_record`, `final_evaluation_record`, `selection_record`, `lineage_read`, `population_query`.
 
 ## Settings
 
@@ -77,9 +98,17 @@ such a setting is added only with the procedure that consumes it.
    `eval_set` JSON, so the seal fingerprint already covers them. Optional
    `linked_goal_id` joins the
    experiment to a verification goal; its optional forecast is a separate declaration. Optional
-   `experiment_key` converges retried calls. An optional id or key is
-   omitted or meaningful: a blank string is refused. The declaration is
-   immutable — no tool edits it.
+   `experiment_key` converges retried calls. Optional
+   `continues_experiment_id` names an earlier experiment that this revised
+   inquiry follows: the parent must exist, a blank id is refused, and the
+   parent keeps its own seal, variants, runs, budget, and resolution — a
+   continuation copies none of them. Replay and continuation are different
+   questions: an identical keyed retry converges, while a new declaration
+   with a new id continues an earlier inquiry. A replay whose continuation
+   changed (including a self-reference) is refused. Continuation is inquiry
+   metadata, not measurement-contract content, so it does not enter the seal
+   fingerprint. An optional id or key is omitted or meaningful: a blank
+   string is refused. The declaration is immutable — no tool edits it.
 2. **Vary** — `variant_register`: genotype configurations with an optional
    **role** (P4: baseline | challenger | ablation — exactly one baseline per
    experiment; an ablation names its parent variant) and optional parent
@@ -102,11 +131,21 @@ such a setting is added only with the procedure that consumes it.
    different attempt is a typed refusal. The fingerprint covers the five
    fields exactly as declared, object key order included: the same eval set
    with its keys in another order seals to a different fingerprint.
+   Continuation metadata and measurement stages are deliberately outside
+   that fingerprint.
 4. **Test** — `fitness_record`: fitness — caller-asserted report references plus
    run_count (summed against `budget.max_runs`, typed `budget_exhausted`
    refusal past the ceiling), per-objective scores, and optional non-blank
    `declared_assumptions` provenance. Immutable once written. A run ref a final
-   evaluation already used is refused.
+   evaluation already used is refused. Optional `kind` is `admission`
+   (default) or `confirmation`; the store derives the measurement stage:
+   pre-seal baseline fitness is `baseline`, post-seal admission/confirmation
+   are `admission`/`confirmation`, and a confirmation without the seal is a
+   `failed_precondition`. The caller cannot request `baseline` or `held_out`.
+   `runs` and `declared_assumptions` remain separate evidence classes: the
+   former are caller-asserted report references, the latter are explicitly
+   unverified statements. Legacy rows derive `baseline` when `seal_id` is NULL
+   and `admission` otherwise; the additive `stage` column is not backfilled.
 5. **Final evaluation** — `final_evaluation_record` (P3): the leading
    variant re-scored on the selection set. Run refs must be disjoint from
    every prior fitness record and final evaluation for the experiment (the
@@ -114,7 +153,8 @@ such a setting is added only with the procedure that consumes it.
    within the call; a later fitness record may not reuse one. The server
    compares the ref strings only — whether two refs name disjoint data is
    the caller's assertion. run_count joins the budget ceiling in the same
-   write transaction as the insert.
+   write transaction as the insert. The read model labels every final
+      evaluation `held_out`; that stage is derived, not caller-selectable.
 6. **Select** — `selection_record`: **exactly one of** a legacy `verdict` —
    selected (naming the winning variant) or rejected (with at least one
    reason) — **or** a typed `scientific_outcome` for a scientific design:
@@ -128,7 +168,11 @@ such a setting is added only with the procedure that consumes it.
    resolution (`selected`, `corroborated`,
    `evidence_of_practical_equivalence`) requires a non-empty
    `algedonic_reference` naming the human review record — the registry
-   records the review, it does not replace it. On affirmative resolutions,
+   records the review, it does not replace it. The store, not only the MCP
+   adapter, enforces these preconditions: an affirmative resolution needs an
+   active seal and at least one recorded fitness/final-evaluation run (on the
+   selected variant when one is named). Non-affirmative and void outcomes may
+   still resolve an unsealed experiment. On affirmative resolutions,
    every declared `kind: disqualifier` rubric must appear in
    `rubric_outcomes` with `triggered: false` and a
    non-empty `evidence_ref` (omission, missing `evidence_ref`, or `triggered:
@@ -142,17 +186,28 @@ Readback: `lineage_read` takes an experiment id or a variant id and returns
 the full experiment declaration, its seal, fitness records, final evaluations
 and selections; with an experiment id also all variants, with a variant id
 that variant's ancestry chain. The experiment record carries the verified
-`eval_set_size` / `eval_set_unit` (null when unknown). Both id forms also
+`eval_set_size` / `eval_set_unit` (null when unknown) and
+`continues_experiment_id`. Both id forms also
 carry a read-only
 `reliability` block — a bounded `[0,1]` index (not a probability), named
 flags, and a field-citing rationale computed from typed registry state. It is
 advisory: it never blocks declaration or sealing, and its thresholds are the
 ratified/provisional `kask.experimentation.reliability` settings.
+
+Both id forms also carry the deterministic, read-only `review` block:
+`contract` (seal state, fingerprint, headroom), `budget` (`max_runs`,
+`recorded_runs`, `remaining_runs`), `variants` (role, parent, stage counts,
+latest scores), `evidence` (`evaluator_report_refs` separate from
+`declared_assumptions`), and `resolution` (typed outcome and human review
+reference). A variant read returns its parent experiment's review, matching
+reliability semantics. The snapshot does not rank a winner, recommend
+adoption, authenticate report references, or turn declared assumptions into
+verified facts. Population summaries add only `continues_experiment_id`.
 `population_query` lists compact summaries
 (`id`, `hypothesis`, `layer`, `status`, `created_at`, `max_runs`,
-`prediction`, optional `linked_goal_id`), newest first (50 by default, at
-most 200) — the registry's population view for the algedonic agenda and the
-curator's ORIENT.
+`prediction`, optional `linked_goal_id`, optional `continues_experiment_id`),
+newest first (50 by default, at most 200) — the registry's population view
+for the algedonic agenda and the curator's ORIENT.
 
 Every tool refuses an unknown parameter, and the closed vocabularies (layer,
 role, verdict, scientific outcome, rubric kind, status) are enumerated in
@@ -175,10 +230,13 @@ measurement that was declared.
   trait — SQLCipher in production, the in-memory driver in tests. One
   database per server (`HKASK_EXPERIMENTATION_DB` overrides the per-agent
   default). Tables: experiments (with rubrics, max_runs, linked_goal_id,
-  and the additive guarded `eval_set_size INTEGER NULL` /
-  `eval_set_unit TEXT NULL` columns of task `52a39301` — existing rows stay
-  NULL = unknown, with no backfill or inference),
-  variants (with role), fitness_records (with run_count, seal_id), seals
+  `continues_experiment_id`, and the additive guarded
+  `eval_set_size INTEGER NULL` / `eval_set_unit TEXT NULL` columns of task
+  `52a39301` — existing rows stay NULL = unknown, with no backfill or
+  inference), variants (with role), fitness_records (with run_count,
+  seal_id, and the additive guarded `stage` column — legacy NULL rows derive
+  `baseline` when `seal_id` is NULL and `admission` otherwise, with no
+  fabricated backfill), seals
   (UNIQUE experiment_id — one seal per experiment), final_evaluations,
   selection_records. The full schema is declared at creation. One guarded
   additive migration runs at open (`store.rs`
@@ -187,12 +245,21 @@ measurement that was declared.
   rebuilds `seals` in one transaction so `baseline_pass_rate` may be NULL,
   keeping every existing row. The earlier pre-contract accommodations were
   removed 2026-10-15 under the operator's no-backward-compatibility ruling.
+- **Shared read model**: `ExperimentationStore::read_model` loads the
+  experiment, seal, variants, fitness records, final evaluations, selections,
+  derived budget totals, and reliability's bounded prior-outcome view once.
+  `lineage_read` and reliability project that same model; the pure
+  `review.rs` projection adds the deterministic `review` block. The read-model
+  module is crate-private and the MCP adapter stays a thin serializer.
 - **Write transactions**: each of `variant_register`, `fitness_record`,
   `final_evaluation_record` and `selection_record` re-reads what its insert
   depends on (the experiment is open, one baseline, the seal state, run-ref
   overlap, the run budget) inside the same immediate write transaction as
   the insert, so two concurrent calls cannot both pass a check the other
-  invalidates.
+  invalidates. Affirmative selection's seal and recorded-run preconditions
+  live in `record_selection_with_outcomes`, so direct store callers receive
+  the same protection as MCP callers; non-affirmative/void resolutions stay
+  open on unsealed experiments.
 - **Seal fingerprint**: SHA-256 (workspace `sha2`) over the JSON text of
   (eval_set, fitness_fn, noise_band, rubrics, design_spec) in that order,
   each object in its declared key order (the workspace builds `serde_json`
@@ -208,10 +275,10 @@ measurement that was declared.
   `AlreadySealed` refusals).
 - **Errors**: `ExperimentationError` classified per-variant for MCP dispatch
   via `map_experimentation_error` — never a blanket internal. An unknown
-  experiment, variant or lineage reference is not_found. State refusals (a
-  resolved experiment, a second baseline, budget exhausted, not sealed /
-  already sealed / citation missing / no headroom / baseline not measured)
-  are failed_precondition. Malformed input — a value outside a closed set,
+  experiment, variant, continuation parent or lineage reference is not_found.
+  State refusals (a resolved experiment, a second baseline, budget exhausted,
+  not sealed / confirmation before seal / already sealed / citation missing /
+  no headroom / baseline not measured) are failed_precondition. Malformed input — a value outside a closed set,
   both or neither headroom form, a blank optional, overlapping run refs, a
   key reused for a different payload — is invalid_argument. A request that
   fails to deserialize (a wrong type, a missing or unknown parameter) is
@@ -240,20 +307,32 @@ The tool count is pinned by `tool_surface_is_exactly_8_registered_tools`
 (build-generated TOOL_NAMES against the live router); the tool-behavior
 suite drives all eight tools through their `Parameters` seams (rubric
 validation, role enforcement, the sealed lifecycle, disjointness, budget
-boundaries, replay convergence, the credential pin), and its 2026-11-12 wire
-pins build each request from JSON the way a tool call arrives (unknown
-parameters, blank optionals, keyed retries, held-out refs in both
-directions, `created_since` across UTC offsets, the pinned fingerprint
-digests, error kinds); the lib suite pins the live schemas (closed inputs,
-enumerated vocabularies, described parameters, descriptions that lead with a
-complete sentence); the store suite drives the full registry lifecycle on
-the in-memory driver and three races on a file-backed pool (concurrent
+boundaries, replay convergence, continuation readback, measurement stages,
+review snapshots, the credential pin), and its 2026-11-12 wire pins build
+each request from JSON the way a tool call arrives (unknown parameters,
+blank optionals, keyed retries, held-out refs in both directions,
+`created_since` across UTC offsets, the pinned fingerprint digests, error
+kinds); the lib suite pins the live schemas (closed inputs, enumerated
+vocabularies, described parameters, descriptions that lead with a complete
+sentence); the store suite drives the full registry lifecycle on the
+in-memory driver and three races on a file-backed pool (concurrent
 selections, baseline registrations and final evaluations on one run ref).
+New store pins cover the shared read model, store-side selection
+preconditions, continuation versus replay, stage derivation and legacy-row
+reads, and deterministic review projections; new tool pins cover
+continuation and stage readback and the parent-experiment review for variant
+reads. These are regression/conformance tests, not efficacy evidence.
 
 ## Reference models
 
 The repair plan §P8 and the experimentation reference model
 (`kask/docs/research/experimentation-reference-model.md` — design authority);
+the capability recomposition plan
+(`kask/docs/plans/experimentation-mcp-capability-refactor-2026-12-09.md` —
+read model, continuation, measurement stages, review snapshot) and its
+predecessor
+(`kask/docs/plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md`
+— reliability/readback; retained as history, not rewritten);
 the agentic-scientist-v3 integration (landed 2026-10-15 — the D1–D4 operator
 rulings are recorded in the derived ontology registry,
 `kask/crates/hkask-bridge-ontology/src/derived.rs`; the proposal record
