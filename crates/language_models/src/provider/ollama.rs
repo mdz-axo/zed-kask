@@ -34,7 +34,6 @@ use ui_input::InputField;
 use util::ResultExt;
 
 use crate::AllLanguageModelSettings;
-use crate::provider::local_context::discovered_context_cap;
 
 const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
 const OLLAMA_LIBRARY_URL: &str = "https://ollama.com/library";
@@ -51,7 +50,6 @@ pub struct OllamaSettings {
     pub api_url: String,
     pub auto_discover: bool,
     pub available_models: Vec<AvailableModel>,
-    pub context_window: Option<u64>,
     pub custom_headers: CustomHeaders,
 }
 
@@ -146,7 +144,6 @@ impl State {
                     let extra_headers = extra_headers.clone();
                     async move {
                         let name = model.name.as_str();
-                        let parameter_size = model.details.parameter_size.clone();
 
                         show_model(
                             http_client.as_ref(),
@@ -172,7 +169,6 @@ impl State {
                                     Some(model.supports_thinking()),
                                     model.thinking,
                                 )
-                                .with_parameter_size(parameter_size)
                             },
                         )
                     }
@@ -261,12 +257,18 @@ impl OllamaLanguageModelProvider {
     /// Every model this provider offers, keyed by id: the fetched list when
     /// auto-discovery is on, with settings entries merged over it.
     fn ollama_models(&self, cx: &App) -> HashMap<String, ollama::Model> {
+        let mut models: HashMap<String, ollama::Model> = HashMap::default();
         let settings = OllamaLanguageModelProvider::settings(cx);
-        compute_effective_models(
-            &self.state.read(cx).fetched_models,
-            settings,
-            discovered_context_cap(&settings.api_url),
-        )
+
+        if settings.auto_discover {
+            for model in self.state.read(cx).fetched_models.iter() {
+                models.insert(model.name.clone(), model.clone());
+            }
+        }
+
+        merge_settings_into_models(&mut models, &settings.available_models);
+
+        models
     }
 
     /// The current configuration of `model`, if this provider still offers it.
@@ -692,7 +694,6 @@ fn map_to_language_model_completion_events(
 struct ConfigurationView {
     api_key_editor: Entity<InputField>,
     api_url_editor: Entity<InputField>,
-    context_window_editor: Entity<InputField>,
     state: Entity<State>,
 }
 
@@ -706,14 +707,6 @@ impl ConfigurationView {
             input
         });
 
-        let context_window_editor = cx.new(|cx| {
-            let input = InputField::new(window, cx, "8192").label("Context Window");
-            if let Some(context_window) = OllamaLanguageModelProvider::settings(cx).context_window {
-                input.set_text(&context_window.to_string(), window, cx);
-            }
-            input
-        });
-
         cx.observe(&state, |_, _, cx| {
             cx.notify();
         })
@@ -722,7 +715,6 @@ impl ConfigurationView {
         Self {
             api_key_editor,
             api_url_editor,
-            context_window_editor,
             state,
         }
     }
@@ -810,56 +802,6 @@ impl ConfigurationView {
         cx.notify();
     }
 
-    fn save_context_window(&mut self, cx: &mut Context<Self>) {
-        let context_window_str = self
-            .context_window_editor
-            .read(cx)
-            .text(cx)
-            .trim()
-            .to_string();
-        let current_context_window = OllamaLanguageModelProvider::settings(cx).context_window;
-
-        if let Ok(context_window) = context_window_str.parse::<u64>() {
-            if Some(context_window) != current_context_window {
-                let fs = <dyn Fs>::global(cx);
-                update_settings_file(fs, cx, move |settings, _| {
-                    settings
-                        .language_models
-                        .get_or_insert_default()
-                        .ollama
-                        .get_or_insert_default()
-                        .context_window = Some(context_window);
-                });
-            }
-        } else if context_window_str.is_empty() && current_context_window.is_some() {
-            let fs = <dyn Fs>::global(cx);
-            update_settings_file(fs, cx, move |settings, _| {
-                settings
-                    .language_models
-                    .get_or_insert_default()
-                    .ollama
-                    .get_or_insert_default()
-                    .context_window = None;
-            });
-        }
-    }
-
-    fn reset_context_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_window_editor
-            .update(cx, |input, cx| input.set_text("", window, cx));
-        let fs = <dyn Fs>::global(cx);
-        update_settings_file(fs, cx, |settings, _cx| {
-            if let Some(settings) = settings
-                .language_models
-                .as_mut()
-                .and_then(|models| models.ollama.as_mut())
-            {
-                settings.context_window = None;
-            }
-        });
-        cx.notify();
-    }
-
     fn render_instructions(cx: &App) -> Div {
         v_flex()
             .gap_2()
@@ -933,55 +875,6 @@ impl ConfigurationView {
           )
     }
 
-    fn render_context_window_editor(&self, cx: &Context<Self>) -> Div {
-        let settings = OllamaLanguageModelProvider::settings(cx);
-        let custom_context_window_set = settings.context_window.is_some();
-
-        if custom_context_window_set {
-            h_flex()
-                .p_1()
-                .justify_between()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().colors().border_variant)
-                .bg(cx.theme().colors().background.opacity(0.5))
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(Icon::new(IconName::Check).color(Color::Success))
-                        .child(Label::new(format!(
-                            "Context Window: {}",
-                            settings.context_window.unwrap()
-                        ))),
-                )
-                .child(
-                    Button::new("reset-context-window", "Reset")
-                        .style(ButtonStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .start_icon(Icon::new(IconName::Undo).size(IconSize::Small))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.reset_context_window(window, cx)
-                            }),
-                        ),
-                )
-        } else {
-            v_flex()
-                .on_action(
-                    cx.listener(|this, _: &menu::Confirm, _window, cx| {
-                        this.save_context_window(cx)
-                    }),
-                )
-                .child(self.context_window_editor.clone())
-                .gap_1p5()
-                .child(
-                    Label::new("Default: Model specific")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-        }
-    }
-
     fn render_api_url_editor(&self, cx: &Context<Self>) -> Div {
         let api_url = OllamaLanguageModelProvider::api_url(cx);
         let custom_api_url_set = api_url != OLLAMA_API_URL;
@@ -1030,7 +923,6 @@ impl Render for ConfigurationView {
             .child(Headline::new("Ollama").size(HeadlineSize::Small))
             .child(Self::render_instructions(cx))
             .child(self.render_api_url_editor(cx))
-            .child(self.render_context_window_editor(cx))
             .child(self.render_api_key_editor(cx))
             .child(Divider::horizontal())
             .child(
@@ -1127,63 +1019,13 @@ impl Render for ConfigurationView {
     }
 }
 
-/// The models `provided_models` exposes: discovery merged with the
-/// `available_models` and `context_window` overrides.
-///
-/// zed-kask: D107 — `discovered_context_cap` bounds the context window of a
-/// discovered model to what this machine can serve (see `local_context`).
-/// The window is sent to Ollama as `num_ctx`, so an uncapped trained length
-/// (`qwen3:1.7b` reports 40,960) made a CPU-only laptop evaluate a prompt
-/// it could not finish in useful time. A cloud-proxied model runs elsewhere and
-/// is not capped; neither is any value the user set in Zed.
-fn compute_effective_models(
-    fetched_models: &[ollama::Model],
-    settings: &OllamaSettings,
-    discovered_context_cap: Option<u64>,
-) -> HashMap<String, ollama::Model> {
-    let mut models: HashMap<String, ollama::Model> = HashMap::default();
-
-    if settings.auto_discover {
-        for model in fetched_models {
-            let mut model = model.clone();
-            if let Some(context_window) = settings.context_window {
-                model.max_tokens = context_window;
-            } else if !settings::is_ollama_cloud_model_name(&model.name)
-                && let Some(cap) = discovered_context_cap
-            {
-                model.max_tokens = model.max_tokens.min(cap);
-            }
-            if !settings::is_ollama_cloud_model_name(&model.name)
-                && settings::is_unsupported_small_local_tool_model(
-                    &model.name,
-                    model.parameter_size.as_deref(),
-                )
-            {
-                model.supports_tools = Some(false);
-            }
-            models.insert(model.name.clone(), model);
-        }
-    }
-
-    merge_settings_into_models(
-        &mut models,
-        &settings.available_models,
-        settings.context_window,
-    );
-
-    models
-}
-
 fn merge_settings_into_models(
     models: &mut HashMap<String, ollama::Model>,
     available_models: &[AvailableModel],
-    context_window: Option<u64>,
 ) {
     for setting_model in available_models {
         if let Some(model) = models.get_mut(&setting_model.name) {
-            if context_window.is_none() {
-                model.max_tokens = setting_model.max_tokens;
-            }
+            model.max_tokens = setting_model.max_tokens;
             model.display_name = setting_model.display_name.clone();
             model.keep_alive = setting_model.keep_alive.clone();
             model.supports_tools = setting_model.supports_tools;
@@ -1195,12 +1037,11 @@ fn merge_settings_into_models(
                 ollama::Model {
                     name: setting_model.name.clone(),
                     display_name: setting_model.display_name.clone(),
-                    max_tokens: context_window.unwrap_or(setting_model.max_tokens),
+                    max_tokens: setting_model.max_tokens,
                     keep_alive: setting_model.keep_alive.clone(),
                     supports_tools: setting_model.supports_tools,
                     supports_vision: setting_model.supports_images,
                     supports_thinking: setting_model.supports_thinking,
-                    parameter_size: None,
                     thinking: None,
                     disabled: None,
                 },
@@ -1355,112 +1196,6 @@ mod tests {
         assert!(!other.is_transient());
     }
 
-    /// zed-kask: D107 — the reported bug: `qwen3:1.7b` discovered with its
-    /// trained 40,960 context on a 15 GiB CPU-only machine. Cloud models are
-    /// not local and keep their discovered window.
-    #[test]
-    fn discovered_context_is_capped_but_settings_are_not() {
-        let fetched = vec![
-            ollama::Model::new(
-                "qwen3:1.7b",
-                Some(40_960),
-                Some(true),
-                None,
-                Some(true),
-                None,
-            ),
-            ollama::Model::new("tiny:latest", Some(2_048), None, None, None, None),
-            ollama::Model::new("glm-5.3:cloud", Some(200_000), Some(true), None, None, None),
-            ollama::Model::new("ergo:cloud", Some(1_048_576), None, None, None, None),
-        ];
-        let discover = OllamaSettings {
-            auto_discover: true,
-            ..Default::default()
-        };
-
-        let capped = compute_effective_models(&fetched, &discover, Some(4_096));
-        assert_eq!(capped["qwen3:1.7b"].max_tokens, 4_096);
-        assert_eq!(
-            capped["qwen3:1.7b"].supports_tools,
-            Some(false),
-            "sub-3B local models disable default tool calling unless overridden in settings"
-        );
-        assert_eq!(
-            capped["tiny:latest"].max_tokens, 2_048,
-            "the cap never raises a model's own context"
-        );
-        assert_eq!(
-            capped["glm-5.3:cloud"].max_tokens, 200_000,
-            "this machine's tier (4,096 here) never bounds a cloud model, and no bound ever raises a window"
-        );
-        assert_eq!(
-            capped["ergo:cloud"].max_tokens, 1_048_576,
-            "a cloud model keeps its discovered window — the local memory tier never bounds it"
-        );
-
-        let remote = compute_effective_models(&fetched, &discover, None);
-        assert_eq!(
-            remote["qwen3:1.7b"].max_tokens, 40_960,
-            "a remote server is not capped by this machine's memory"
-        );
-        assert_eq!(
-            remote["ergo:cloud"].max_tokens, 1_048_576,
-            "a cloud model keeps its discovered window wherever the server runs"
-        );
-
-        let global_override = OllamaSettings {
-            context_window: Some(32_768),
-            ..discover.clone()
-        };
-        let overridden = compute_effective_models(&fetched, &global_override, Some(4_096));
-        assert_eq!(
-            overridden["qwen3:1.7b"].max_tokens, 32_768,
-            "the `context_window` setting wins over the cap"
-        );
-        assert_eq!(
-            overridden["ergo:cloud"].max_tokens, 32_768,
-            "the `context_window` setting wins over the discovered window too"
-        );
-
-        let per_model = OllamaSettings {
-            available_models: vec![
-                AvailableModel {
-                    name: "qwen3:1.7b".to_string(),
-                    display_name: None,
-                    max_tokens: 16_384,
-                    keep_alive: None,
-                    supports_tools: Some(true),
-                    supports_images: None,
-                    supports_thinking: None,
-                },
-                AvailableModel {
-                    name: "ergo:cloud".to_string(),
-                    display_name: None,
-                    max_tokens: 1_048_576,
-                    keep_alive: None,
-                    supports_tools: None,
-                    supports_images: None,
-                    supports_thinking: None,
-                },
-            ],
-            ..discover
-        };
-        let listed = compute_effective_models(&fetched, &per_model, Some(4_096));
-        assert_eq!(
-            listed["qwen3:1.7b"].max_tokens, 16_384,
-            "a per-model `max_tokens` setting wins over the cap"
-        );
-        assert_eq!(
-            listed["qwen3:1.7b"].supports_tools,
-            Some(true),
-            "an explicit `available_models` `supports_tools` setting overrides the sub-3B default"
-        );
-        assert_eq!(
-            listed["ergo:cloud"].max_tokens, 1_048_576,
-            "a per-model `max_tokens` setting wins over the discovered window"
-        );
-    }
-
     #[gpui::test]
     async fn ollama_stream_emits_wire_response_model_once() {
         let deltas = vec![
@@ -1526,7 +1261,6 @@ mod tests {
                 supports_tools: None,
                 supports_vision: None,
                 supports_thinking: None,
-                parameter_size: None,
                 thinking: None,
                 disabled: None,
             },
@@ -1541,7 +1275,6 @@ mod tests {
                 supports_tools: None,
                 supports_vision: None,
                 supports_thinking: None,
-                parameter_size: None,
                 thinking: None,
                 disabled: None,
             },
@@ -1568,7 +1301,7 @@ mod tests {
             },
         ];
 
-        merge_settings_into_models(&mut models, &available_models, None);
+        merge_settings_into_models(&mut models, &available_models);
 
         let model_1_5b = models
             .get("qwen2.5-coder:1.5b")
@@ -1660,7 +1393,6 @@ mod tests {
             supports_tools: None,
             supports_vision: None,
             supports_thinking: Some(true),
-            parameter_size: None,
             thinking: Some(ollama::Thinking { values, default }),
             disabled: None,
         }

@@ -118,39 +118,32 @@ Zed automatically discovers models that Ollama has pulled. To disable autodiscov
 
 ### Ollama Context Length {#ollama-context}
 
-Zed requests to Ollama include context length as the `num_ctx` parameter. For a discovered model, Zed uses the context length Ollama reports for it: `num_ctx` from the model's parameters if set, otherwise the length the model was trained with. If Ollama reports neither, Zed uses `4096` tokens.
+Zed requests to Ollama include context length as the `num_ctx` parameter. For a discovered model, Zed uses the context length Ollama reports for it: `num_ctx` from the model's parameters if set, otherwise the length the model was trained with. If Ollama reports neither, Zed uses `4096` tokens. This is the same for local and cloud-proxied models: the model's own reported window is the only default, and there is no machine-memory cap or provider-wide override.
 
-When Ollama runs on this machine, Zed caps a discovered model's context length by the machine's total memory:
-
-| System memory  | Maximum context length |
-| -------------- | ---------------------- |
-| Under 23 GiB   | 4,096                  |
-| 23–47 GiB      | 32,768                 |
-| 47 GiB or more | 262,144                |
-
-These are Ollama's own default tiers, applied to system memory instead of GPU memory. The memory cap does not apply to an Ollama server at a non-local `api_url`, or to any value you set yourself below.
-
-Cloud-proxied models (names ending in a `cloud` token) run on ollama.com, so this machine's memory says nothing about them and Zed does not cap their context length. Zed uses the context length Ollama reports for the model. A `context_window` or per-model `max_tokens` you set yourself is never capped.
-
-Set a context length for all Ollama models:
+Set a context length for a specific model with `max_tokens` in `available_models`:
 
 ```json [settings]
 {
   "language_models": {
     "ollama": {
-      "context_window": 8192
+      "available_models": [
+        {
+          "name": "qwen3:1.7b",
+          "max_tokens": 16384
+        }
+      ]
     }
   }
 }
 ```
 
-You can also configure context length per model with `max_tokens` in `available_models`.
+A per-model `max_tokens` replaces the discovered window for that model. Everything else keeps what Ollama reports.
 
 ### Small Context Windows {#small-context}
 
 A model served by Ollama or llama.cpp with a context length below 16,384 tokens cannot hold the agent's full system prompt and tool list. For these models the agent sends a compact system prompt carrying verified runtime provenance (`provider`, `model`, `private`). Sub-3B parameter local models (such as `qwen3:1.7b`) disable tool calling by default unless `supports_tools: true` is set in `available_models`, and plain conversational turns withhold tool schemas on local models. When a request on a tool-capable compact model requires file work, only `read_file`, `edit_file`, `write_file`, `grep`, `find_path`, and `list_directory` are offered, with all tool arguments validated before execution. Locked (private) threads still persist and recall private preferences and turns through `curator-private.db`.
 
-To get the full agent with a local model, set its context length to 16,384 or more with `context_window` or `max_tokens`. A larger context needs more memory and, on a CPU-only machine, much more time before the first response.
+To get the full agent with a local model, set its context length to 16,384 or more: for Ollama use a per-model `max_tokens` in `available_models`, and for llama.cpp use `context_window` or `max_tokens`. A larger context needs more memory and, on a CPU-only machine, much more time before the first response.
 
 If your Ollama server requires a key, enter the key in the provider UI or set `OLLAMA_API_KEY`. For remote Ollama services such as Ollama Turbo, set the API URL to the remote endpoint and provide an API key.
 

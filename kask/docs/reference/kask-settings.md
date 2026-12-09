@@ -498,14 +498,14 @@ machine.
 Two behaviours follow the local model itself, on marked and unmarked threads
 alike, and have no key in this section (D107):
 
-- **Context cap.** When the provider's server is on this machine, a
+- **Context cap.** For llama.cpp only, when the server is on this machine, a
   discovered model's context window is capped by total system memory: 4,096
   tokens under 23 GiB, 32,768 from 23 GiB, 262,144 from 47 GiB. The provider
-  settings `language_models.ollama.context_window` and
-  `language_models."llama.cpp".context_window`, and a per-model `max_tokens`,
-  are never capped. An Ollama cloud-proxied model runs on ollama.com, so it
-  is not memory-capped either: Zed uses the context length Ollama reports
-  for that model.
+  setting `language_models."llama.cpp".context_window` and a per-model
+  `max_tokens` are never capped. Ollama has no provider-wide context setting
+  or memory cap: a discovered model uses the context length Ollama reports
+  for it, and a per-model `max_tokens` in `available_models` is the only
+  override.
 - **Compact profile.** A local model with a context window below 16,384
   tokens gets a short system prompt and only the six file and search tools:
   no MCP server tools, project rules, skills or memory recall. Setting the
