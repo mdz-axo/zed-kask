@@ -710,7 +710,7 @@ cargo test -p hkask-mcp-experimentation --lib --tests
 - [x] Structure-only commits preserve assertions and behavior — commits
       `ca6f5665` and `91b72f47` were tested at their respective states
       (67 then 76 library tests; 35 then 38 tool-behavior tests); docs commit
-      `758e0391` is behavior-preserving.
+      `64c2da53` is behavior-preserving.
 - [ ] Behavior slices have failing-first tests and mutation receipts —
       mutation receipts are observed; red-before-green evidence was not
       captured for every behavior slice.
@@ -728,11 +728,12 @@ cargo test -p hkask-mcp-experimentation --lib --tests
 
 ## 12. Implementation evidence (2026-12-09)
 
-**Status.** Slices 1–6 are implemented and committed. The commit series is
+**Status.** Slices 1–6 are implemented and committed. The code series is
 `ca6f5665` (structure: read model + store selection invariants) →
-`91b72f47` (behavior: continuation, measurement stages, review snapshot) →
-`758e0391` (documentation). `RA-CS-1` passes over that observed list. Slice M
-was not implemented: the registry still executes no evaluator math.
+`91b72f47` (behavior: continuation, measurement stages, review snapshot),
+followed by the documentation/evidence commits. `RA-CS-1` passes over the
+observed list. Slice M was not implemented: the registry still executes no
+evaluator math.
 
 A post-implementation cleanup pass removed the test-only
 `reliability_features` wrapper from `ExperimentationStore` (the tests now
@@ -769,8 +770,9 @@ slice.
 
 - `RA-1`: `proceed_to_refactor` → `["proceed_to_refactor", "ra-audit"]`.
 - `RA-CS-1`: `true` over `ca6f5665` (structure),
-  `91b72f47` (behavior), and `758e0391` (structure); zero mixed commits and
-  green tests between.
+  `91b72f47` (behavior), `64c2da53` (structure), and the final
+  documentation/evidence commit (structure); zero mixed commits and green
+  tests between.
 - `RA-2`: `overall_status = partial`, `target_condition_status = met`, 17
   checklist items: 16 done, 0 not done, 1 unmeasured (failing-first
   red-green evidence).
