@@ -78,42 +78,6 @@ impl std::str::FromStr for ExperimentStatus {
     }
 }
 
-/// The legacy binary verdict for artifact-layer experiments.
-///
-/// This is the `verdict` request field's closed vocabulary. A scientific
-/// design resolves through [`ScientificOutcome`] instead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Selected,
-    Rejected,
-}
-
-impl Verdict {
-    /// The wire vocabulary, for the tool schema.
-    pub const ALL_STRS: &'static [&'static str] = &["selected", "rejected"];
-
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Selected => "selected",
-            Self::Rejected => "rejected",
-        }
-    }
-}
-
-impl std::str::FromStr for Verdict {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "selected" => Ok(Self::Selected),
-            "rejected" => Ok(Self::Rejected),
-            other => Err(format!("unknown verdict {other:?}")),
-        }
-    }
-}
-
 /// Typed scientific outcome vocabulary (ED-2) — the design-family resolution
 /// set that replaces `selected`/`rejected` for a design with no meaningful
 /// binary baseline. Only the two genuinely binary resolutions (`rejected`,
@@ -182,8 +146,8 @@ impl std::str::FromStr for ScientificOutcome {
     }
 }
 
-/// The stored resolution token: a legacy [`Verdict`] or a typed
-/// [`ScientificOutcome`].
+/// The stored resolution token: a legacy `selected`/`rejected` verdict or a
+/// typed [`ScientificOutcome`].
 ///
 /// This replaces the former dual-use `verdict` string, which held either a
 /// legacy verdict or a scientific outcome and needed three error variants to
@@ -198,7 +162,7 @@ pub enum ResolutionToken {
 
 impl ResolutionToken {
     /// The legacy verdict vocabulary, for the `verdict` tool schema.
-    pub const LEGACY_VERDICTS: &'static [&'static str] = Verdict::ALL_STRS;
+    pub const LEGACY_VERDICTS: &'static [&'static str] = &["selected", "rejected"];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -960,7 +924,7 @@ pub enum ExperimentationError {
     RunCountInvalid(u64),
     #[error(
         "verdict must be one of {}; got {:?} (a scientific outcome goes in scientific_outcome)",
-        Verdict::ALL_STRS.join(", "),
+        ResolutionToken::LEGACY_VERDICTS.join(", "),
         .0
     )]
     UnknownVerdict(String),
