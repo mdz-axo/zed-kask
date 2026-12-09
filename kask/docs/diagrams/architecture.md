@@ -492,7 +492,8 @@ flowchart TD
         S[curator_status - board cards not Done, log cap] --> R[Algedonic review board - alert cards triaged in standard columns]
         R --> W[Gemba walk - reg_query reg.skill, issue memories, proposal cards]
         W --> V[record_skill_feedback - operator verdict, Curator session only]
-        LV[S4 label-validity sense - outcome >= 85 pct vs operator <= 50 pct, 5/3 floor] -->|FeedbackDrift alert| R
+        FD[Feedback drift sense - outcome or operator acceptance decline] -->|skill_feedback_drift condition| R
+                LV[S4 label-validity sense - outcome >= 85 pct vs operator <= 50 pct, 5/3 floor] -->|skill_label_validity condition| R
     end
     subgraph Propose
         P1[skill-maintenance proposal - board card]
@@ -532,7 +533,7 @@ status: VERIFIED
 | Observe | `Thread::run_tool` (active skill set) | `reg.skill.<id>.tool_failure` — unclassified evidence | automatic |
 | Observe | `curator_report_skill_use_issue` | `skill_use_issue:<skill>` h_mem with `failure_origin` | Curator, unprompted |
 | Observe | native `kanban_goal_close` | Retained human choice, blinded findings and optional forecast projection (D58) | human ActionChoice; host drainer |
-| Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `FeedbackDrift` alert when `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans) | automatic |
+| Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `skill_feedback_drift:{skill_id}` on outcome/operator decline and `skill_label_validity:{skill_id}` on `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans); delivered to the review board | automatic |
 | Evaluate | `algedonic-review` (triage, then gemba walk) | one Algedonic review board + `reg.skill.<id>.operator_feedback` | operator with Curator |
 | Propose | `skill-maintenance`, delegated kanban task (schema evolution), `memory_insert` / `therapy` | proposal card, kanban task, curator memory | Curator / agent |
 | Execute | same card assigned or delegated to a spawned agent | card comments and deliverables | delegated agent |

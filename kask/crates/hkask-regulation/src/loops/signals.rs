@@ -86,12 +86,10 @@ pub enum SignalMetric {
     /// Native-first rate: the fraction of completed substantive agent turns
     /// that used zero kask instruments — no context-server (MCP) tool call
     /// and none of the host default instruments (`lisp_eval`,
-    /// `render_template`, `skill`). Higher is worse: the turn did real work
-    /// from native generation alone, the drift class the
-    /// affordance-injection intervention targets. Set-point:
-    /// native_first_rate_threshold (default 0.75). Without this metric the
-    /// loop senses tool FAILURES but never instrument ABSENCE — the
-    /// unsensed leg of the drift feedback loop.
+    /// `render_template`, `skill`). Report-only since 2026-11-17: the
+    /// alerting rule was retired so ordinary editor-native coding does not
+    /// page the operator. The metric stays decodable for historical spans
+    /// and the `curator_status` readout.
     NativeFirstRate,
 }
 

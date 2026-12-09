@@ -4316,8 +4316,9 @@ impl ToastAlertSink {
 
 impl hkask_regulation::AlertSink for ToastAlertSink {
     fn on_alert(&self, event: &hkask_regulation::AlertEvent) {
-        // Only critical alerts warrant a toast — warnings are surfaced via
-        // the Kask panel status bar and the `curator_status` tool.
+        // Only critical alerts warrant a toast. Warning/info alerts stay on
+        // their owning surfaces (logs, the review board, and aggregate
+        // counts in `curator_status`); this sink does not forward them.
         if !event.critical {
             return;
         }

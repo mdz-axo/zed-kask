@@ -8,17 +8,18 @@
 //!
 //! ```text
 //! MetacognitionLoop
-//! ├── sense()     — read RegulationLedger: health, variety, observation acceptance
-//! ├── compare()   — check thresholds: variety deficit, critical alerts, acceptance
-//! ├── compute()   — decide: escalate? calibrate? replenish?
-//! └── act()       — emit directives, log alerts, update thresholds
+//! ├── sense()     — read RegulationLedger health, variety, and skill feedback
+//! ├── compare()   — check variety/critical thresholds and skill-drift windows
+//! └── act()       — log alerts, forward critical toasts, deliver skill-feedback
+//!                   conditions to the review board
 //! ```
 //!
 //! ## Thresholds
 //!
 //! - Variety deficit > 100 → escalation (warning)
 //! - Critical alerts > 3 → escalation (critical)
-//! - Observation acceptance < 0.5 → self-calibration (not a causal-effect score)
+//! - Outcome/operator drift and label-validity divergence → review-board
+//!   conditions (never automatic self-calibration or remediation)
 //!
 //! ## Integration
 //!

@@ -185,8 +185,6 @@ pub struct CyberneticsLoop {
     /// Direct tool consumption channel: McpRuntime::invoke → Cybernetics.
     /// Direct curator directive channel: Curation → Cybernetics.
     curator_directive_rx: Option<Arc<RwLock<mpsc::UnboundedReceiver<CuratorDirective>>>>,
-    /// Loop-quality telemetry from the most recent tick cycle.
-    loop_quality: RwLock<LoopMetrics>,
     /// Coalesces only semantically identical persistent signal telemetry.
     loop_telemetry_state: Mutex<LoopTelemetryState>,
     /// Log-surface condition coalescing for the degradation warn arms —
@@ -291,7 +289,6 @@ impl CyberneticsLoop {
             alert_escalation_sink: None,
             alerts_tx: None,
             curator_directive_rx: None,
-            loop_quality: RwLock::new(LoopMetrics::default()),
             loop_telemetry_state: Mutex::new(LoopTelemetryState::default()),
             condition_log_state: Mutex::new(ConditionLogState::default()),
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
@@ -809,7 +806,6 @@ impl CyberneticsLoop {
 
         let quality =
             LoopMetrics::from_cycle(elapsed_ms, &deviations, &actions, TriggerOrigin::Scheduled);
-        *self.loop_quality.write().await = quality;
 
         // Coalesce only semantically identical persistent deviation/advisory
         // cycles. Changed values and clearing always emit. Exact repeats
