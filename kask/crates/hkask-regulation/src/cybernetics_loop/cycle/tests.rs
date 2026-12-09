@@ -397,8 +397,17 @@ async fn cap_exhaustion_is_observed_once_without_tick_reset() {
         cap_manager.charge_metered(&agent).await;
     }
 
-    // No live alerts channel wired — the alert falls to the archive.
-    regulation_loop.act(&[]).await;
+    // No live alerts channel wired — the alert falls to the archive, which
+    // is durable retention: the cap alert is typed and retained.
+    let tally = regulation_loop.act(&[]).await;
+    assert_eq!(
+        tally,
+        crate::cybernetics_loop::DeliveryTally {
+            typed: 1,
+            retained: 1,
+            lost: 0,
+        }
+    );
 
     {
         let records = archive.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -440,8 +449,12 @@ async fn cap_exhaustion_is_observed_once_without_tick_reset() {
         .expect("registered");
     assert_eq!((status.1.ceiling, status.1.remaining), (2, 0));
 
-    // Control: a second act() with no new charges does not re-alert.
-    regulation_loop.act(&[]).await;
+    // Control: a second act() with no new charges does not re-alert or
+    // contribute another typed disposition.
+    assert_eq!(
+        regulation_loop.act(&[]).await,
+        crate::cybernetics_loop::DeliveryTally::default()
+    );
     tokio::time::advance(std::time::Duration::from_secs(10)).await;
     assert_eq!(
         regulation_loop
@@ -483,6 +496,25 @@ async fn cap_exhaustion_is_observed_once_without_tick_reset() {
     );
 }
 
+/// expect: "Cap-exhaustion delivery with no board, archive, or live channel reaches cycle health as a delivery failure"
+#[tokio::test(start_paused = true)]
+async fn cap_exhaustion_without_sinks_records_delivery_failure() {
+    let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
+    let regulation_loop = CyberneticsLoop::new(Arc::clone(&ledger));
+    let agent = WebID::from_persona(b"sinkless-agent");
+    {
+        let manager = regulation_loop.call_cap_manager.read().await;
+        manager.register_call_cap(agent, 2).await;
+        manager.charge_metered(&agent).await;
+        manager.charge_metered(&agent).await;
+    }
+
+    regulation_loop.tick().await;
+
+    let health = ledger.read().await.regulation_health().await;
+    assert_eq!(health.last_cycle_delivery_failures, 1);
+}
+
 /// expect: "Routing advice does not prove that an alert cleared" [P9]
 #[tokio::test]
 async fn routing_advice_does_not_resolve_alert() {
@@ -498,6 +530,98 @@ async fn routing_advice_does_not_resolve_alert() {
     );
     regulation_loop.route_action_as_alert(&action).await;
     assert_eq!(sink.persisted.lock().expect("persisted").len(), 1);
+}
+
+/// expect: "Notify is a handled observation and a board-confirmed Escalate is retained"
+#[tokio::test]
+async fn delivery_tally_counts_notify_and_confirmed_escalation_as_retained() {
+    let escalation = Arc::new(ConfirmingEscalationSink::new());
+    let mut regulation_loop =
+        CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+    regulation_loop.set_alert_escalation_sink(Some(escalation));
+    let notify = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Notify,
+        RegulatoryActionParams::reason("informational_observation"),
+        "test_metric".to_string(),
+    );
+
+    let tally = regulation_loop
+        .act(&[notify, fallback_alert_action()])
+        .await;
+
+    assert_eq!(
+        tally,
+        crate::cybernetics_loop::DeliveryTally {
+            typed: 2,
+            retained: 2,
+            lost: 0,
+        }
+    );
+}
+
+/// expect: "A computed escalation with no board, archive, or live channel is lost, not handled"
+#[tokio::test]
+async fn delivery_tally_marks_sinkless_escalation_lost() {
+    let regulation_loop = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+
+    let tally = regulation_loop.act(&[fallback_alert_action()]).await;
+
+    assert_eq!(
+        tally,
+        crate::cybernetics_loop::DeliveryTally {
+            typed: 1,
+            retained: 0,
+            lost: 1,
+        }
+    );
+}
+
+/// expect: "One retained and one lost escalation is a delivery failure"
+#[tokio::test]
+async fn delivery_tally_separates_retained_from_lost() {
+    struct SelectiveEscalationSink;
+
+    #[async_trait::async_trait]
+    impl crate::AlertEscalationSink for SelectiveEscalationSink {
+        async fn try_persist_alert(
+            &self,
+            output: &str,
+            _confidence: f64,
+            _error_context: &str,
+        ) -> Result<crate::AlertDeliveryOutcome, crate::AlertPersistError> {
+            if output.contains("persistent_fallback_condition") {
+                Ok(crate::AlertDeliveryOutcome::Confirmed(Some(
+                    "card-1".to_string(),
+                )))
+            } else {
+                Err(crate::AlertPersistError::BoardWrite(
+                    "board unavailable".to_string(),
+                ))
+            }
+        }
+    }
+
+    let mut regulation_loop =
+        CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+    regulation_loop.set_alert_escalation_sink(Some(Arc::new(SelectiveEscalationSink)));
+    let lost = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("unconfirmed_condition"),
+        "test_metric".to_string(),
+    );
+
+    let tally = regulation_loop.act(&[fallback_alert_action(), lost]).await;
+
+    assert_eq!(
+        tally,
+        crate::cybernetics_loop::DeliveryTally {
+            typed: 2,
+            retained: 1,
+            lost: 1,
+        }
+    );
 }
 
 /// expect: "A repeat is written once to its open card and does not replay the live alert" [P9]

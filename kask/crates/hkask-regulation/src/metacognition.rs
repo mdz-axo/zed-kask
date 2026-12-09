@@ -341,9 +341,10 @@ impl MetacognitionLoop {
     /// - `liveness_trust`: `NeverRun` if `total_cycles == 0`, otherwise `Live`.
     /// - `loop_model`: `NotProducing` if `total_cycles == 0`, `Stalled` when
     ///   the latest cycle left deviations with no typed disposition (the
-    ///   sensed-but-dropped defect class), `Producing` otherwise — the
-    ///   chain met its cycle's demand, which includes the zero-deviation
-    ///   homeostatic cycle.
+    ///   sensed-but-dropped defect class) or when a typed disposition's
+    ///   delivery was not retained (the computed-but-not-delivered defect
+    ///   class), `Producing` otherwise — the chain met its cycle's demand,
+    ///   which includes the zero-deviation homeostatic cycle.
     /// - `panel_absence`: `Idle` before the first cycle, otherwise the sensor
     ///   bus reading (`Empty` for a measured zero, `Idle` for no data,
     ///   `Fault` for a configured source that could not be read, `Unknown`
@@ -366,12 +367,15 @@ impl MetacognitionLoop {
 
         // Loop model: does the chain meet the cycle's demand? A cycle whose
         // deviations all received typed dispositions — including the
-        // zero-deviation homeostatic cycle — met its demand; one that left
-        // deviations undispositioned is stalled in the unacknowledged-alarm
-        // sense and must surface as a defect, not as "not enough data".
+        // zero-deviation homeostatic cycle — met its demand only when those
+        // dispositions were also retained. A sensed-but-dropped deviation or
+        // a computed-but-undelivered alert is a live defect, not "not enough
+        // data".
         let loop_model = if total_cycles == 0 {
             LoopModel::NotProducing
-        } else if regulation_health.last_cycle_undispositioned > 0 {
+        } else if regulation_health.last_cycle_undispositioned > 0
+            || regulation_health.last_cycle_delivery_failures > 0
+        {
             LoopModel::Stalled
         } else {
             LoopModel::Producing

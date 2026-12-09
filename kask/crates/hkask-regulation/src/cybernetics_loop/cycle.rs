@@ -555,7 +555,7 @@ impl super::CyberneticsLoop {
         actions
     }
 
-    pub(super) async fn act(&self, actions: &[RegulatoryAction]) {
+    pub(super) async fn act(&self, actions: &[RegulatoryAction]) -> super::DeliveryTally {
         // Reconcile the pending-alert ledger against the conditions this
         // cycle's actions carry: a condition that left the action set clears,
         // so a later recurrence is a new transition and emits again.
@@ -630,6 +630,7 @@ impl super::CyberneticsLoop {
                 let delivery = self.deliver_alert_to_board(&alert, None).await;
                 let board_confirmed =
                     matches!(delivery, Some(crate::AlertDeliveryOutcome::Confirmed(_)));
+                let mut archive_persisted = false;
                 if (!board_confirmed || !sent)
                     && let Some(ref sink) = self.event_sink
                 {
@@ -645,10 +646,17 @@ impl super::CyberneticsLoop {
                         }),
                         0,
                     );
-                    if let Err(e) = sink.persist(&event) {
-                        tracing::error!(target: "reg.cybernetics", error = %e, "Failed to persist call-cap exhaustion alert");
+                    match sink.persist(&event) {
+                        Ok(()) => archive_persisted = true,
+                        Err(e) => {
+                            tracing::error!(target: "reg.cybernetics", error = %e, "Failed to persist call-cap exhaustion alert");
+                        }
                     }
                 }
+                // Cap exhaustion is a typed disposition like any other: a
+                // fresh alert that no durable surface retained is a delivery
+                // failure, not handled work.
+                self.record_delivery(board_confirmed || archive_persisted);
             }
         }
 
@@ -664,6 +672,9 @@ impl super::CyberneticsLoop {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .end_cycle();
+        // Sense-phase escalations and this act phase have both recorded by
+        // now; hand the cycle's delivery truth to `tick`.
+        self.take_delivery_tally()
     }
 
     /// Route an escalation through the review board, live Curator channel,
@@ -681,7 +692,17 @@ impl super::CyberneticsLoop {
     /// is emitted per occurrence — emission is deduped, loss never is.
     ///
     /// Returns true only when the board or archive confirms retention.
+    ///
+    /// This boundary records the outcome into the cycle's `DeliveryTally`:
+    /// a typed disposition that was not retained is a delivery failure even
+    /// though an action exists.
     async fn route_action_as_alert(&self, action: &RegulatoryAction) -> bool {
+        let retained = self.route_action_as_alert_inner(action).await;
+        self.record_delivery(retained);
+        retained
+    }
+
+    async fn route_action_as_alert_inner(&self, action: &RegulatoryAction) -> bool {
         if action.action_type == ActionType::Notify {
             tracing::info!(
                 target: "reg.cybernetics",

@@ -194,8 +194,10 @@ pub enum SenseReading {
 pub enum LoopModel {
     /// The chain is producing — ticks fire and actions are emitted.
     Producing,
-    /// The chain is stalled — ticks fire but no actions are emitted. The loop
-    /// is turning but not producing output.
+    /// The chain is stalled — ticks fire but the latest cycle's demand is
+    /// unmet: a deviation received no typed disposition, or a typed
+    /// disposition's delivery was not retained. The loop is turning but
+    /// its feedback did not close.
     Stalled,
     /// The chain is not producing — ticks are not firing. The loop is wired
     /// but not turning.
@@ -254,8 +256,9 @@ pub enum Reading {
     /// "working" state — the loop is actually doing its job.
     Turning,
     /// The loop is turning and met its latest cycle's demand: no
-    /// deviations, or every deviation received a typed disposition (open
-    /// conditions are carried by the review board). Impact is unverified —
+    /// deviations, or every deviation received a typed disposition whose
+    /// delivery was retained (open conditions are carried by the review
+    /// board). Impact is unverified —
     /// the only impact producer (the rollout-impact pathway) retired
     /// 2026-10-31 — so this is healthy homeostasis with the caveat stated
     /// rather than read as health. Distinct from `Unobserved` (cannot
@@ -267,10 +270,11 @@ pub enum Reading {
     /// working).
     WiringClosed,
     /// The loop is turning but not working — actions are not improving
-    /// metrics, the sensor is broken, or deviations exist with no typed
+    /// metrics, the sensor is broken, deviations exist with no typed
     /// disposition (the unacknowledged-alarm class: sensed, then dropped
-    /// with no action). Distinct from `WiringClosed` (which means the loop
-    /// is not turning at all).
+    /// with no action), or a typed disposition was not retained by any
+    /// durable feedback surface (computed, then lost). Distinct from
+    /// `WiringClosed` (which means the loop is not turning at all).
     Broken,
     /// The loop is unobserved — not enough data to tell. Distinct from all
     /// other variants: we genuinely cannot determine the state.
@@ -354,8 +358,9 @@ impl LoopView {
     /// 6. `Untrusted` -> `Broken` — the loop is turning but actions are
     ///    making things worse.
     /// 7. `Stalled` -> `Broken` — deviations exist with no typed
-    ///    disposition: the unacknowledged-alarm class (sensed, then dropped
-    ///    with no action), a live defect rather than "not enough data".
+    ///    disposition (sensed, then dropped with no action) or a typed
+    ///    disposition was not retained (computed, then lost): both are live
+    ///    defects rather than "not enough data".
     /// 8. `Trusted` + `Producing` -> `Turning` — the loop is turning and
     ///    working with verified impact.
     /// 9. `Producing` + `Unverified` -> `Homeostatic` — the loop is turning
@@ -406,11 +411,12 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 7: Deviations with no typed disposition — the
-        // unacknowledged-alarm class. This used to fall to the default
-        // `Unobserved` ("not enough data"), reading a live defect as an
-        // absence (observed live through 2026-11-02: the chronic
-        // `deviations: 1, advisories_computed: 0` signature read
+        // Priority 7: Demand unmet — a deviation with no typed disposition
+        // (the unacknowledged-alarm class) or a typed disposition whose
+        // delivery was not retained (the computed-but-lost class). This used
+        // to fall to the default `Unobserved` ("not enough data"), reading a
+        // live defect as an absence (observed live through 2026-11-02: the
+        // chronic `deviations: 1, advisories_computed: 0` signature read
         // `unobserved` for weeks while a below-threshold native-first rate
         // was silently dropped by the policy).
         if loop_model == LoopModel::Stalled {

@@ -50,6 +50,7 @@ fn loop_view_reads_the_live_cycle_demand() {
         total_cycles: 10,
         last_cycle_deviations: 1,
         last_cycle_undispositioned: 1,
+        ..Default::default()
     };
     let view = MetacognitionLoop::compute_loop_view(&defect, crate::loops::SenseReading::Empty);
     assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);
@@ -59,6 +60,30 @@ fn loop_view_reads_the_live_cycle_demand() {
     let view = MetacognitionLoop::compute_loop_view(&never, crate::loops::SenseReading::Idle);
     assert_eq!(view.loop_model, crate::loops::LoopModel::NotProducing);
     assert_eq!(view.reading, crate::loops::Reading::WiringClosed);
+}
+
+/// expect: "A typed disposition whose delivery was not retained reads Stalled/Broken, even with zero undispositioned deviations"
+#[test]
+fn loop_view_treats_delivery_failure_as_broken() {
+    let lost = RegulationHealth {
+        total_cycles: 10,
+        last_cycle_delivery_failures: 1,
+        ..Default::default()
+    };
+    let view = MetacognitionLoop::compute_loop_view(&lost, crate::loops::SenseReading::Empty);
+    assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);
+    assert_eq!(view.reading, crate::loops::Reading::Broken);
+
+    // Mixed: one deviation typed-but-undelivered, another undispositioned.
+    let mixed = RegulationHealth {
+        total_cycles: 10,
+        last_cycle_deviations: 2,
+        last_cycle_undispositioned: 1,
+        last_cycle_delivery_failures: 1,
+    };
+    let view = MetacognitionLoop::compute_loop_view(&mixed, crate::loops::SenseReading::Empty);
+    assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);
+    assert_eq!(view.reading, crate::loops::Reading::Broken);
 }
 
 /// expect: "A configured sensor that cannot be read makes LoopView Broken, not Homeostatic"

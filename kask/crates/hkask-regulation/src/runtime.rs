@@ -672,14 +672,21 @@ impl RegulationLedger {
     ///
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"
     /// pre:  called once per completed cycle with that cycle's deviation
-    ///       count and the subset that received no typed disposition
+    ///       count, the subset that received no typed disposition, and the
+    ///       typed dispositions whose delivery was not retained
     /// post: regulation health cycle counter and the latest cycle's
-    ///       deviation/undispositioned state updated
-    pub(crate) async fn record_cycle(&self, deviations: u64, undispositioned: u64) {
+    ///       deviation/undispositioned/delivery-failure state updated
+    pub(crate) async fn record_cycle(
+        &self,
+        deviations: u64,
+        undispositioned: u64,
+        delivery_failures: u64,
+    ) {
         let mut state = self.state.write().await;
         state.regulation_health.total_cycles += 1;
         state.regulation_health.last_cycle_deviations = deviations;
         state.regulation_health.last_cycle_undispositioned = undispositioned;
+        state.regulation_health.last_cycle_delivery_failures = delivery_failures;
     }
 
     /// Get regulation health summary for metacognition.

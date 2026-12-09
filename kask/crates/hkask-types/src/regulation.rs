@@ -48,10 +48,12 @@ pub struct LedgerHealth {
 /// The former `accepted`/`staged`/`blocked` counters aggregated the retired
 /// rollout-impact pathway's verdicts and were deleted (REF-02, P5.5) once that
 /// pathway retired (2026-10-31, D79). Live fields: `total_cycles` (one per
-/// completed cycle) and the latest cycle's deviation/disposition outcome
+/// completed cycle), the latest cycle's deviation/disposition outcome
 /// (`last_cycle_deviations`, `last_cycle_undispositioned`) — the demand signal
 /// the LoopView assembly reads to distinguish healthy homeostasis from a live
-/// defect.
+/// defect — and the latest cycle's delivery outcome
+/// (`last_cycle_delivery_failures`), which keeps "action computed" distinct
+/// from "feedback retained".
 #[derive(Debug, Clone, Default)]
 pub struct RegulationHealth {
     /// Total regulation cycles recorded.
@@ -65,6 +67,13 @@ pub struct RegulationHealth {
     /// there were none. Positive is a live defect: the sensed-but-dropped
     /// class the LoopView assembly must read as Broken, never Unobserved.
     pub last_cycle_undispositioned: u64,
+    /// Typed dispositions on the most recent cycle whose delivery was not
+    /// retained by the board or the regulation archive. Notify counts as a
+    /// handled observation; Escalate uses the routing boundary's retention
+    /// result. Zero means every typed disposition was retained (or there
+    /// were none); positive is a feedback-delivery failure the LoopView
+    /// assembly must read as Broken, never Homeostatic.
+    pub last_cycle_delivery_failures: u64,
 }
 
 // ── RegulationSpan — Core Regulation Span Identifiers ────────────────────────────────────

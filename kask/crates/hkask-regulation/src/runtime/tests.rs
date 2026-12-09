@@ -282,3 +282,17 @@ fn noop_event_sink_reports_unconfigured_instead_of_false_persistence() {
         "NoopEventSink drops records and must not report confirmed durable persistence"
     );
 }
+
+/// expect: "Delivery failure is a distinct cycle-health fact; it never rewrites the undispositioned count"
+#[tokio::test]
+async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
+    let ledger = RegulationLedger::default();
+
+    ledger.record_cycle(2, 1, 1).await;
+
+    let health = ledger.regulation_health().await;
+    assert_eq!(health.total_cycles, 1);
+    assert_eq!(health.last_cycle_deviations, 2);
+    assert_eq!(health.last_cycle_undispositioned, 1);
+    assert_eq!(health.last_cycle_delivery_failures, 1);
+}

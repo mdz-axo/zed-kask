@@ -111,6 +111,31 @@ impl ConditionLogState {
     }
 }
 
+/// Delivery outcome of the typed dispositions one cycle routed.
+///
+/// `typed` counts every disposition sent through the routing boundary
+/// (Notify observations and Escalate deliveries); `retained` counts those a
+/// board or the regulation archive durably accepted; `lost` counts the
+/// remainder. Notify is a handled observation, so it is retained by
+/// construction.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DeliveryTally {
+    pub(crate) typed: u64,
+    pub(crate) retained: u64,
+    pub(crate) lost: u64,
+}
+
+impl DeliveryTally {
+    fn record(&mut self, retained: bool) {
+        self.typed = self.typed.saturating_add(1);
+        if retained {
+            self.retained = self.retained.saturating_add(1);
+        } else {
+            self.lost = self.lost.saturating_add(1);
+        }
+    }
+}
+
 /// The Cybernetics Loop — homeostatic self-regulation.
 ///
 /// Implements the sense→compare→compute→act regulation cycle.
@@ -173,6 +198,10 @@ pub struct CyberneticsLoop {
     /// bounded board retries while pending, and one archive retention per
     /// condition. Replaces the former `fallback_alert_conditions` latch.
     pending_alerts: Mutex<alert_ledger::PendingAlertLedger>,
+    /// Delivery truth for the current cycle. Routing records every typed
+    /// disposition; `act` drains the tally so `tick` can write it into
+    /// regulation health.
+    delivery_tally: Mutex<DeliveryTally>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
     /// Latest aggregate sense-input reading, shared with metacognition so
@@ -266,6 +295,7 @@ impl CyberneticsLoop {
             loop_telemetry_state: Mutex::new(LoopTelemetryState::default()),
             condition_log_state: Mutex::new(ConditionLogState::default()),
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
+            delivery_tally: Mutex::new(DeliveryTally::default()),
             sensor_registry,
             sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
             observations: parking_lot::Mutex::new(HashMap::new()),
@@ -317,6 +347,27 @@ impl CyberneticsLoop {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .rearm_archive();
+    }
+
+    /// Record one typed disposition's delivery outcome for the current
+    /// cycle. The routing boundary is the single recording point, so every
+    /// return path of `route_action_as_alert` contributes exactly once.
+    fn record_delivery(&self, retained: bool) {
+        self.delivery_tally
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .record(retained);
+    }
+
+    /// Drain the current cycle's delivery tally. Called by `act`, after
+    /// sense-phase and act-phase routing have both contributed.
+    fn take_delivery_tally(&self) -> DeliveryTally {
+        std::mem::take(
+            &mut *self
+                .delivery_tally
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+        )
     }
 
     /// Wire the direct curator directive channel: Curation → Cybernetics.
@@ -723,7 +774,7 @@ impl CyberneticsLoop {
         }
         let deviations = self.compare(&signals).await;
         let actions = self.compute(&deviations).await;
-        self.act(&actions).await;
+        let delivery = self.act(&actions).await;
         // §9.4's clearing leg on the log surface: a warned condition that
         // left deviation announces once and re-arms its warn latch. Runs
         // after compute/act so this tick's own entries are never cleared.
@@ -743,10 +794,15 @@ impl CyberneticsLoop {
                     .any(|action| action.metric_name.as_deref() == Some(dev.signal.metric.as_str()))
             })
             .count() as u64;
+        debug_assert_eq!(
+            delivery.typed,
+            delivery.retained + delivery.lost,
+            "delivery tally must partition typed dispositions"
+        );
         self.ledger
             .read()
             .await
-            .record_cycle(deviations.len() as u64, undispositioned)
+            .record_cycle(deviations.len() as u64, undispositioned, delivery.lost)
             .await;
 
         let elapsed_ms = start.elapsed().as_millis() as u64;
