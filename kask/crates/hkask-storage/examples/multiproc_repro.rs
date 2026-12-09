@@ -91,7 +91,7 @@ fn store_writer(path: &str, writer_id: usize, iterations: usize) {
     let db = open(path);
     let pool = db.sqlite_pool().expect("pool");
     let driver = Arc::new(SqliteDriver::new_labeled(pool, path));
-    let _hmem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+    let _hmem_store = HMemStore::from_driver(driver.clone());
     let embedding_store = EmbeddingStore::from_driver(driver, 1024).expect("embedding store");
     let owner = WebID::from_persona(b"curator");
     let vector = vec![0.001_f32; 1024];
@@ -128,7 +128,7 @@ fn dual_pool_writer(path: &str, writer_id: usize, iterations: usize) {
     let db_memory = open(path);
     let memory_pool = db_memory.sqlite_pool().expect("memory pool");
     let memory_driver = Arc::new(SqliteDriver::new_labeled(memory_pool, path));
-    let hmem_store = HMemStore::from_driver(memory_driver.clone()).expect("hmem store");
+    let hmem_store = HMemStore::from_driver(memory_driver.clone());
     let embedding_store =
         EmbeddingStore::from_driver(memory_driver.clone(), 1024).expect("embedding store");
     let memory_ledger = RegulationArchive::from_driver(memory_driver).expect("memory-pool ledger");

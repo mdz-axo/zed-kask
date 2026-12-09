@@ -366,7 +366,7 @@ fn make_server_with_regulation_archive() -> (CuratorServer, Arc<RegulationArchiv
     // Memory degrades independently — curator recall is entity/EAV based, so
     // the embedding-free constructor matches the production degradation path
     // when an EmbeddingStore is unavailable.
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let regulation_store =
         Arc::new(RegulationArchive::from_driver(driver.clone()).expect("regulation archive init"));
     // CU-25: production parity — the memory store's ledger sink is the
@@ -406,7 +406,7 @@ fn make_server_with_embedding_port(
 ) -> (CuratorServer, Arc<hkask_memory::MemoryStore>) {
     ensure_embedding_model_env();
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store =
         EmbeddingStore::from_driver(driver.clone(), test_dim()).expect("embedding store init");
     let regulation_store =
@@ -444,7 +444,7 @@ fn encrypted_file_server(
     let pool = database.sqlite_pool().expect("file pool");
     let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
         Arc::new(SqliteDriver::new_labeled(pool, path));
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store =
         EmbeddingStore::from_driver(driver.clone(), test_dim()).expect("embedding store");
     let regulation_store =
@@ -2213,7 +2213,7 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
         let pool = SqliteDriver::file_pool_with_schema(path).expect("file pool");
         let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
             Arc::new(SqliteDriver::new_labeled(pool, path));
-        let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+        let h_mem_store = HMemStore::from_driver(driver.clone());
         let embedding_store =
             EmbeddingStore::from_driver(driver, test_dim()).expect("embedding store");
         let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
@@ -2468,7 +2468,7 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
     // The degraded shape: a live memory store with NO embedding store and a
     // failing inference port.
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let memory = Arc::new(
         hkask_memory::MemoryStore::try_new_without_embeddings(h_mem_store)
             .expect("memory store init"),
@@ -3981,7 +3981,7 @@ fn federated_search_server(
     text: &str,
 ) -> Result<CuratorServer, Box<dyn std::error::Error>> {
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone())?;
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store = EmbeddingStore::from_driver(driver.clone(), test_dim())?;
     let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
     let local = hkask_storage::HMem::new(entity, "lesson", serde_json::json!(text), WebID::new());
@@ -5346,8 +5346,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     }
 
     let outcome = hkask_memory::MemoryConsolidator::new(Arc::clone(&memory))
-        .consolidate(&WebID::new(), FLOOR)
-        .expect("consolidation pass");
+        .consolidate(&WebID::new(), FLOOR);
     assert_eq!(outcome.deleted_count, 2, "{outcome:?}");
     assert!(
         memory.get_by_id(&low_id).expect("read").is_none(),
@@ -5565,7 +5564,7 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
 
     let pub_driver = SqliteDriver::in_memory_driver();
     let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&pub_driver)).expect("pub hmem"),
+        HMemStore::from_driver(Arc::clone(&pub_driver)),
         EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
     ));
     let pub_reg =
@@ -5573,7 +5572,7 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
 
     let priv_driver = SqliteDriver::in_memory_driver();
     let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&priv_driver)).expect("priv hmem"),
+        HMemStore::from_driver(Arc::clone(&priv_driver)),
         EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
     ));
     let priv_reg =
@@ -5676,7 +5675,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
 
     let pub_driver = SqliteDriver::in_memory_driver();
     let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&pub_driver)).expect("pub hmem"),
+        HMemStore::from_driver(Arc::clone(&pub_driver)),
         EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
     ));
     let pub_reg =
@@ -5684,7 +5683,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
 
     let priv_driver = SqliteDriver::in_memory_driver();
     let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&priv_driver)).expect("priv hmem"),
+        HMemStore::from_driver(Arc::clone(&priv_driver)),
         EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
     ));
     let priv_reg =
@@ -5866,7 +5865,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     ensure_embedding_model_env();
     let driver = SqliteDriver::in_memory_driver();
     let memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&driver)).expect("hmem"),
+        HMemStore::from_driver(Arc::clone(&driver)),
         EmbeddingStore::from_driver(Arc::clone(&driver), test_dim()).expect("embed"),
     ));
     let reg = Arc::new(RegulationArchive::from_driver(Arc::clone(&driver)).expect("reg"));

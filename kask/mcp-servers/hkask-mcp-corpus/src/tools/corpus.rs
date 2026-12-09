@@ -84,19 +84,17 @@ impl CorpusServer {
                 }
                 _ => req.db_path,
             };
-            PromptBuilderService::new()
-                .build_prompts(ServiceBuildPromptsRequest {
-                    tagged_jsonl: req.tagged_jsonl,
-                    output: req.output,
-                    db_path,
-                    passphrase,
-                    prefix: req.prefix,
-                    context_k: req.context_k,
-                    qa_pairs_per_chunk: req.qa_pairs_per_chunk,
-                    type_distribution: req.type_distribution,
-                    max_pairs: req.max_pairs,
-                })
-                .await
+            PromptBuilderService::new().build_prompts(ServiceBuildPromptsRequest {
+                tagged_jsonl: req.tagged_jsonl,
+                output: req.output,
+                db_path,
+                passphrase,
+                prefix: req.prefix,
+                context_k: req.context_k,
+                qa_pairs_per_chunk: req.qa_pairs_per_chunk,
+                type_distribution: req.type_distribution,
+                max_pairs: req.max_pairs,
+            })
         })
         .await
     }

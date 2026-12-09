@@ -39,7 +39,7 @@ impl PromptBuilderService {
         Self
     }
 
-    pub async fn build_prompts(
+    pub fn build_prompts(
         &self,
         request: BuildPromptsRequest,
     ) -> Result<serde_json::Value, McpToolError> {

@@ -2091,8 +2091,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
                 // Clone the handle before `HMemStore` takes ownership: replay
                 // protection lives in the same database as the writes it guards.
                 let idempotency_driver = driver.clone();
-                let store = HMemStore::from_driver(driver)
-                    .map_err(|e| anyhow::anyhow!("hmem store init: {e}"))?;
+                let store = HMemStore::from_driver(driver);
                 let service = KanbanService::new(store);
 
                 let worktree_spawn_port = tokio::task::block_in_place(|| {
@@ -2262,8 +2261,7 @@ async fn a_refused_kata_stage_names_the_accepted_stages() {
     use hkask_storage::database::sqlite::SqliteDriver;
 
     let driver = SqliteDriver::in_memory_driver();
-    let service =
-        KanbanService::new(HMemStore::from_driver(Arc::clone(&driver)).expect("hmem store"));
+    let service = KanbanService::new(HMemStore::from_driver(Arc::clone(&driver)));
     let idempotency = Arc::new(
         crate::idempotency::IdempotencyStore::with_driver(driver).expect("idempotency schema"),
     );

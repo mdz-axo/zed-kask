@@ -54,7 +54,7 @@ fn server_over_driver_pair(
     idempotency_driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
     caller: WebID,
 ) -> KanbanServer {
-    let store = HMemStore::from_driver(board_driver).expect("hmem store init");
+    let store = HMemStore::from_driver(board_driver);
     let idempotency = Arc::new(
         crate::idempotency::IdempotencyStore::with_driver(idempotency_driver)
             .expect("idempotency schema"),

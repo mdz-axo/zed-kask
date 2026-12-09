@@ -34,7 +34,7 @@ async fn live_repaired_passages_resolve_to_their_own_rows() -> Result<(), Box<dy
             regulation_store: None,
             memory: Some(Arc::clone(&memory)),
         })),
-        hkask_inference::resolve_inference_port().await,
+        hkask_inference::resolve_inference_port(),
     );
     let mut results = Vec::with_capacity(repairs.len());
     for repair in repairs {

@@ -44,11 +44,7 @@ impl MemoryConsolidator {
     /// deletions — skipped when nothing can have changed since the last
     /// pass (hang-audit Pr4 over F5: the observed passes deleted 0 rows on
     /// every tick, ~2s a sweep).
-    pub fn consolidate(
-        &self,
-        perspective: &WebID,
-        confidence_floor: f64,
-    ) -> anyhow::Result<ConsolidationOutcome> {
+    pub fn consolidate(&self, perspective: &WebID, confidence_floor: f64) -> ConsolidationOutcome {
         // Gate on (hmems high-water rowid, confidence_floor): every insert
         // moves the rowid and every update is delete-plus-reinsert, so an
         // unchanged pair means no new deletion candidates since the last
@@ -72,12 +68,12 @@ impl MemoryConsolidator {
                         confidence_floor,
                         "Consolidation skipped — no h_mem writes or floor change since the last successful pass"
                     );
-                    return Ok(ConsolidationOutcome {
+                    return ConsolidationOutcome {
                         deleted_count: 0,
                         failed_count: 0,
                         skipped: true,
                         protected_count: 0,
-                    });
+                    };
                 }
                 Some(key)
             }
@@ -165,12 +161,12 @@ impl MemoryConsolidator {
             "Consolidation complete"
         );
 
-        Ok(ConsolidationOutcome {
+        ConsolidationOutcome {
             deleted_count,
             failed_count,
             skipped: false,
             protected_count,
-        })
+        }
     }
 }
 
@@ -189,7 +185,7 @@ mod tests {
     fn consolidate_skips_when_nothing_landed_since_the_last_pass() {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)).unwrap(),
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim()).unwrap(),
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -203,14 +199,14 @@ mod tests {
         store.store(below_floor).unwrap();
 
         let consolidator = MemoryConsolidator::new(Arc::clone(&store));
-        let first = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let first = consolidator.consolidate(&perspective, 0.5);
         assert_eq!(first.deleted_count, 1, "cold start always sweeps");
         assert!(!first.skipped);
 
         // The first pass deleted the max row, so the high-water rowid
         // DROPPED — the gate fails open and re-runs once (documented:
         // over-run, never under-run). It finds nothing and re-arms.
-        let second = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let second = consolidator.consolidate(&perspective, 0.5);
         assert!(
             !second.skipped,
             "a lowered rowid re-runs the pass (fail-open)"
@@ -218,7 +214,7 @@ mod tests {
         assert_eq!(second.deleted_count, 0);
 
         // Nothing has landed since: now the pass is skipped.
-        let third = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let third = consolidator.consolidate(&perspective, 0.5);
         assert!(
             third.skipped,
             "no writes between passes — the pass is skipped"
@@ -233,7 +229,7 @@ mod tests {
         )
         .with_confidence(Confidence::new(0.2));
         store.store(below_floor).unwrap();
-        let fourth = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let fourth = consolidator.consolidate(&perspective, 0.5);
         assert!(!fourth.skipped, "a fresh write re-arms the pass");
         assert_eq!(fourth.deleted_count, 1);
     }
@@ -247,19 +243,19 @@ mod tests {
     fn the_gate_sees_writes_through_another_store_over_the_same_db() {
         let driver = SqliteDriver::in_memory_driver();
         let store_a = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)).unwrap(),
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
                 .unwrap(),
         ));
         let store_b = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)).unwrap(),
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim()).unwrap(),
         ));
         let perspective = WebID::from_persona(b"curator");
         let consolidator = MemoryConsolidator::new(store_b);
 
         // Cold sweep through B (empty store): runs, arms the gate.
-        let first = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let first = consolidator.consolidate(&perspective, 0.5);
         assert!(!first.skipped);
 
         // A below-floor write lands through STORE A — another instance over
@@ -275,7 +271,7 @@ mod tests {
 
         // B's next pass must NOT skip — the rowid moved under it, and B's
         // sweep deletes A's row.
-        let second = consolidator.consolidate(&perspective, 0.5).unwrap();
+        let second = consolidator.consolidate(&perspective, 0.5);
         assert!(!second.skipped, "another store's write re-arms the gate");
         assert_eq!(second.deleted_count, 1);
     }
@@ -284,7 +280,7 @@ mod tests {
     fn confidence_floor_is_inclusive_and_preserves_higher_confidence_rows() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -306,7 +302,7 @@ mod tests {
             store.store(row)?;
         }
         let consolidator = MemoryConsolidator::new(Arc::clone(&store));
-        let outcome = consolidator.consolidate(&perspective, 0.5)?;
+        let outcome = consolidator.consolidate(&perspective, 0.5);
         assert_eq!(outcome.deleted_count, 3);
         assert_eq!(outcome.failed_count, 0);
         for id in deleted_ids {
@@ -317,7 +313,7 @@ mod tests {
         }
         assert_eq!(store.h_mem_count()?, 3);
 
-        let repeated = consolidator.consolidate(&perspective, 0.5)?;
+        let repeated = consolidator.consolidate(&perspective, 0.5);
         assert_eq!(repeated.deleted_count, 0);
         assert_eq!(repeated.failed_count, 0);
         assert_eq!(store.h_mem_count()?, 3);
@@ -328,7 +324,7 @@ mod tests {
     fn knowledge_layer_rows_are_not_deleted_by_the_confidence_sweep() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -355,7 +351,7 @@ mod tests {
         store.store(protected)?;
         store.store(episodic)?;
 
-        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.3)?;
+        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.3);
         assert_eq!(
             outcome.deleted_count, 1,
             "only the episodic row is prunable"
@@ -370,7 +366,7 @@ mod tests {
     {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -420,7 +416,7 @@ mod tests {
         assert_eq!(store.connectedness("curator:thread:consolidation-live")?, 2);
         assert_eq!(store.connectedness("curator:thread:consolidation-peer")?, 2);
 
-        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.5)?;
+        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.5);
         assert_eq!(outcome.deleted_count, 2);
         assert_eq!(outcome.failed_count, 0);
         for id in deleted_ids {
@@ -461,7 +457,7 @@ mod tests {
     fn deletion_failure_is_counted_and_does_not_stop_confidence_cleanup() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -492,7 +488,7 @@ mod tests {
              BEGIN SELECT RAISE(FAIL, 'forced consolidation deletion failure'); END;",
             )?;
 
-        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.5)?;
+        let outcome = MemoryConsolidator::new(Arc::clone(&store)).consolidate(&perspective, 0.5);
         assert_eq!(outcome.deleted_count, 2);
         assert_eq!(outcome.failed_count, 1);
         for id in deleted_ids {
@@ -513,7 +509,7 @@ mod tests {
     fn failed_sweep_leaves_gate_unarmed_and_retries() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -537,7 +533,7 @@ mod tests {
             )?;
 
         let consolidator = MemoryConsolidator::new(Arc::clone(&store));
-        let first = consolidator.consolidate(&perspective, 0.5)?;
+        let first = consolidator.consolidate(&perspective, 0.5);
         assert_eq!(first.failed_count, 1);
         assert!(!first.skipped);
 
@@ -548,7 +544,7 @@ mod tests {
             .expect("SQLite fixture pool")
             .get()?
             .execute_batch("DROP TRIGGER fail_consolidation_delete;")?;
-        let second = consolidator.consolidate(&perspective, 0.5)?;
+        let second = consolidator.consolidate(&perspective, 0.5);
         assert!(
             !second.skipped,
             "a failed sweep must leave the gate unarmed so the retry runs"
@@ -565,7 +561,7 @@ mod tests {
     fn changed_confidence_floor_re_runs_sweep() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?,
         ));
         let perspective = WebID::from_persona(b"curator");
@@ -582,11 +578,11 @@ mod tests {
             )?;
         }
         let consolidator = MemoryConsolidator::new(Arc::clone(&store));
-        let first = consolidator.consolidate(&perspective, 0.5)?;
+        let first = consolidator.consolidate(&perspective, 0.5);
         assert_eq!(first.deleted_count, 1);
         assert!(!first.skipped);
 
-        let second = consolidator.consolidate(&perspective, 0.9)?;
+        let second = consolidator.consolidate(&perspective, 0.9);
         assert!(
             !second.skipped,
             "a changed confidence floor must re-run the sweep"

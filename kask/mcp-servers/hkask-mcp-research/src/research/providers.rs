@@ -1121,7 +1121,7 @@ impl ProviderPool {
 
     /// R-13: free local health check — reports registered providers and their
     /// circuit-breaker state without firing paid search/extract requests.
-    pub async fn health_check_all(&self) -> Vec<ProviderHealthEntry> {
+    pub fn health_check_all(&self) -> Vec<ProviderHealthEntry> {
         let mut entries = Vec::new();
         let breaker_reason = |kind: &str| self.breakers.lock().ok().and_then(|reg| reg.check(kind));
         for p in &self.search_providers {
@@ -1374,7 +1374,7 @@ impl WebSearchPort for ProviderPool {
     }
 
     async fn health_check(&self) -> Vec<ProviderHealthEntry> {
-        self.health_check_all().await
+        self.health_check_all()
     }
 
     fn provider_fingerprint(&self) -> String {
@@ -1865,7 +1865,7 @@ mod tests {
             None,
             None,
         );
-        let entries = pool.health_check_all().await;
+        let entries = pool.health_check_all();
         assert_eq!(entries.len(), 2, "one entry per surface registration");
         let surfaces: Vec<&str> = entries.iter().map(|e| e.surface.as_str()).collect();
         assert!(surfaces.contains(&"search"), "surfaces: {surfaces:?}");

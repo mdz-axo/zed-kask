@@ -54,7 +54,7 @@ fn ack_for<'a>(acks: &'a [serde_json::Value], name: &str) -> &'a serde_json::Val
         .unwrap_or_else(|| panic!("no acknowledgment for {name}: {acks:#?}"))
 }
 
-async fn loop_with_sink(
+fn loop_with_sink(
     sink: Arc<dyn hkask_types::RegulationSink>,
 ) -> (CyberneticsLoop, mpsc::UnboundedSender<CuratorDirective>) {
     let ledger = Arc::new(RwLock::new(RegulationLedger::default()));
@@ -87,7 +87,7 @@ async fn directive_acknowledgments_report_actual_outcomes() {
     // Loop A — the variants with no call-cap effect.
     let sink_a = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (loop_a, tx_a) =
-        loop_with_sink(Arc::clone(&sink_a) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink_a) as Arc<dyn hkask_types::RegulationSink>);
 
     let agent = WebID::from_persona(b"agent-a");
     for directive in [
@@ -128,7 +128,7 @@ async fn directive_acknowledgments_report_actual_outcomes() {
     // first to make the replenish observable.
     let sink_b = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (loop_b, tx_b) =
-        loop_with_sink(Arc::clone(&sink_b) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink_b) as Arc<dyn hkask_types::RegulationSink>);
     let cap_manager = loop_b.call_cap_manager.read().await;
     cap_manager.register_call_cap(agent, 10).await;
     for _ in 0..8 {
@@ -194,7 +194,7 @@ async fn directive_acknowledgments_report_actual_outcomes() {
 async fn dampened_directive_is_not_acknowledged() {
     let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (regulation_loop, tx) =
-        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
 
     for _ in 0..2 {
         tx.send(CuratorDirective::CalibrateThreshold {
@@ -219,7 +219,7 @@ async fn dampened_directive_is_not_acknowledged() {
 #[tokio::test]
 async fn persist_failure_does_not_wedge_the_inbox() {
     let (regulation_loop, tx) =
-        loop_with_sink(Arc::new(FailingSink) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::new(FailingSink) as Arc<dyn hkask_types::RegulationSink>);
 
     tx.send(CuratorDirective::CalibrateThreshold {
         domain: "inference".to_string(),
@@ -310,7 +310,7 @@ async fn escalate_with_sink(
 ) -> (Arc<CapturingSink>, Vec<serde_json::Value>) {
     let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (mut regulation_loop, tx) =
-        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
     regulation_loop.set_alert_escalation_sink(Some(escalation_sink));
     tx.send(escalate_directive()).expect("send escalation");
     regulation_loop.process_inbox().await;
@@ -328,7 +328,7 @@ async fn escalate_with_sink(
 async fn explicit_escalation_confirmed_in_queue() {
     let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (mut regulation_loop, tx) =
-        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
     let escalation_sink = Arc::new(ScriptedEscalationSink::confirmed("esc-42"));
     regulation_loop.set_alert_escalation_sink(Some(
         Arc::clone(&escalation_sink) as Arc<dyn crate::AlertEscalationSink>
@@ -414,7 +414,7 @@ async fn explicit_escalation_repeat_reports_confirmed_without_new_id() {
 async fn explicit_escalation_without_sink_reports_missing_sink() {
     let sink = Arc::new(CapturingSink(Mutex::new(Vec::new())));
     let (regulation_loop, tx) =
-        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>).await;
+        loop_with_sink(Arc::clone(&sink) as Arc<dyn hkask_types::RegulationSink>);
 
     tx.send(escalate_directive()).expect("send escalation");
     regulation_loop.process_inbox().await;

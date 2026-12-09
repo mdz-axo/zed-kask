@@ -374,7 +374,7 @@ impl<'a> ConvertService<'a> {
             Some(max_concurrency()),
         )
         .await;
-        self.persist_pipeline_outcome(&outcome).await;
+        self.persist_pipeline_outcome(&outcome);
         outcome
     }
 
@@ -518,13 +518,13 @@ impl<'a> ConvertService<'a> {
             Some(max_concurrency()),
         )
         .await;
-        self.persist_pipeline_outcome(&outcome).await;
+        self.persist_pipeline_outcome(&outcome);
         let llm_breaker_open = self.llm_ocr.breaker_open();
         assemble_pipeline_outcome(outcome, llm_breaker_open)
     }
 
     /// Persist pipeline outcome for Regulation observability.
-    pub async fn persist_pipeline_outcome(&self, outcome: &PipelineOutcome) {
+    pub fn persist_pipeline_outcome(&self, outcome: &PipelineOutcome) {
         let data = serde_json::json!({
             "total_pages": outcome.results.len(),
             "error_count": outcome.errors.len(),

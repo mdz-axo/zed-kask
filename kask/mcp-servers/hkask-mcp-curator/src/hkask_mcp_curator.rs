@@ -2045,14 +2045,14 @@ pub fn credential_requirements() -> Vec<hkask_mcp_server::CredentialRequirement>
 }
 
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
-    // The async resolution must happen before the sync server-construction
+    // The resolution must happen before the sync server-construction
     // closure — the canonical explanation lives on
     // `hkask_inference::resolve_inference_port` (the near-verbatim copies
     // collapsed there, 2026-11-07). Used by `curator_semantic_search` and
     // `curator_consult` to embed recall queries, by the insert paths
     // (`memory_insert`, `curator_report_skill_use_issue`) to embed stored
     // memories, and by the distillation timer to embed lessons.
-    let inference_port = hkask_inference::resolve_inference_port().await;
+    let inference_port = hkask_inference::resolve_inference_port();
     hkask_mcp_server::run_server(
         SERVER_NAME,
         env!("CARGO_PKG_VERSION"),

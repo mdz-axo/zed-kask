@@ -746,7 +746,7 @@ impl CyberneticsLoop {
                 tracing::warn!(target: "reg.alert", %error, "Alert condition reconciliation failed");
             }
         }
-        let deviations = self.compare(&signals).await;
+        let deviations = self.compare(&signals);
         let actions = self.compute(&deviations).await;
         let delivery = self.act(&actions).await;
         // §9.4's clearing leg on the log surface: a warned condition that
@@ -846,8 +846,7 @@ impl CyberneticsLoop {
             if decision.condition_cleared {
                 observation["condition_cleared"] = serde_json::Value::Bool(true);
             }
-            self.emit_regulation_span(SpanKind::LoopMetricsTelemetry, observation)
-                .await;
+            self.emit_regulation_span(SpanKind::LoopMetricsTelemetry, observation);
             // The idle heartbeat also carries the per-domain tool-outcome
             // breakdown when any domain has samples. Persistent-condition
             // summaries stay one record so the coalescer cannot amplify itself.

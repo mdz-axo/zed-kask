@@ -17,7 +17,7 @@ fn fixture_vector(first: f32, second: f32) -> Vec<f32> {
 fn stores(database: &Database, label: &str) -> anyhow::Result<(HMemStore, EmbeddingStore)> {
     let pool = database.sqlite_pool()?;
     let driver: Arc<dyn DatabaseDriver> = Arc::new(SqliteDriver::new_labeled(pool, label));
-    let h_mems = HMemStore::from_driver(Arc::clone(&driver))?;
+    let h_mems = HMemStore::from_driver(Arc::clone(&driver));
     let embeddings = EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())?;
     Ok((h_mems, embeddings))
 }

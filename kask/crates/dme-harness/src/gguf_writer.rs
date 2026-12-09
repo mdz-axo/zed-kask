@@ -380,7 +380,7 @@ fn edit_weighted_columns(
         });
     }
     match ty {
-        GGML_Q8_0 => edit_q8_weighted(raw, n_elem, ne0, cols, alpha, dir),
+        GGML_Q8_0 => Ok(edit_q8_weighted(raw, n_elem, ne0, cols, alpha, dir)),
         GGML_F16 | GGML_BF16 => edit_half_weighted(raw, ty, n_elem, ne0, cols, alpha, dir),
         ty => Err(GgufError::UnsupportedType {
             ty,
@@ -396,7 +396,7 @@ fn edit_q8_weighted(
     cols: &BTreeMap<usize, f32>,
     alpha: f32,
     dir: &[f32],
-) -> Result<(Vec<u8>, StridedEditStats), GgufError> {
+) -> (Vec<u8>, StridedEditStats) {
     let mut w = dequant_q8_0(raw, n_elem);
     let mut delta_sq = 0.0f64;
     for (&j, &wj) in cols {
@@ -458,7 +458,7 @@ fn edit_q8_weighted(
             unedited_changed += 1;
         }
     }
-    Ok((
+    (
         patched,
         StridedEditStats {
             weights_touched: dir.len() as u64 * cols.len() as u64,
@@ -469,7 +469,7 @@ fn edit_q8_weighted(
             roundtrip_rel_l2: rel,
             roundtrip_max_abs: max,
         },
-    ))
+    )
 }
 
 fn edit_half_weighted(

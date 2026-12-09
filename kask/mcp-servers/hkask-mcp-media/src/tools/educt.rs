@@ -2721,7 +2721,7 @@ mod researcher_tests {
     /// two tokens under a realigned correction — the cardinality change
     /// that shifts realigned indices off source indices (the 2026-11-02
     /// defect class).
-    async fn expansion_transcript() -> Result<(MediaServer, String), Box<dyn std::error::Error>> {
+    fn expansion_transcript() -> Result<(MediaServer, String), Box<dyn std::error::Error>> {
         let server = research_server();
         let driver = &**server.gallery_store.driver();
         let bundle = recording("/missing/locate.wav", &["alpha", "beta", "gamma"]);
@@ -2764,7 +2764,7 @@ mod researcher_tests {
     #[tokio::test]
     async fn researcher_locate_declares_the_realigned_working_basis()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (server, transcript_id) = expansion_transcript().await?;
+        let (server, transcript_id) = expansion_transcript()?;
         let result = payload(
             &server
                 .educt_locate(Parameters(EductLocateRequest {
@@ -2795,7 +2795,7 @@ mod researcher_tests {
     #[tokio::test]
     async fn researcher_locate_source_basis_maps_through_the_index_map()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (server, transcript_id) = expansion_transcript().await?;
+        let (server, transcript_id) = expansion_transcript()?;
         let result = payload(
             &server
                 .educt_locate(Parameters(EductLocateRequest {
@@ -2824,7 +2824,7 @@ mod researcher_tests {
     #[tokio::test]
     async fn researcher_locate_rejects_an_unknown_basis() -> Result<(), Box<dyn std::error::Error>>
     {
-        let (server, transcript_id) = expansion_transcript().await?;
+        let (server, transcript_id) = expansion_transcript()?;
         let error = server
             .educt_locate(Parameters(EductLocateRequest {
                 transcript_id,

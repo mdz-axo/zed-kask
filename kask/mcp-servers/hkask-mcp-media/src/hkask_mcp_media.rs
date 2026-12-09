@@ -643,7 +643,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // - `generate_with_model` / `embed` → `DirectEmbeddingPort` (Ollama)
     // - `generate_vision` / `list_models` / `generate_batch` → socket-named
     //   error (no direct fallback — these require the bridge)
-    let vision_port = hkask_inference::resolve_inference_port().await;
+    let vision_port = hkask_inference::resolve_inference_port();
 
     // One registry per process: the voice-profile DB opener shares one pool
     // per canonical path with any other opener in this process.

@@ -524,7 +524,7 @@ impl MediaServer {
 }
 
 /// Resolve the default face reference folder: `{kask_data_dir}/mcp/media/faces/`.
-pub(crate) fn default_face_folder() -> Option<std::path::PathBuf> {
+pub(crate) fn default_face_folder() -> std::path::PathBuf {
     let dir =
         hkask_types::agent_paths::resolve_under_data_dir(std::path::Path::new("mcp/media/faces"));
     if let Some(parent) = dir.parent() {
@@ -537,7 +537,7 @@ pub(crate) fn default_face_folder() -> Option<std::path::PathBuf> {
             );
         }
     }
-    Some(dir)
+    dir
 }
 
 #[cfg(test)]

@@ -282,45 +282,34 @@ pub fn open_curator_store_set(
         }
     };
 
-    let memory = match HMemStore::from_driver(driver) {
-        Ok(h_mem_store) => match embedding_store {
-            Some(embeddings) => Some(Arc::new(attach_ledger(
-                MemoryStore::new(h_mem_store, embeddings)
-                    .with_memory_life_days(config.memory_life_days),
-            ))),
-            None => match MemoryStore::try_new_without_embeddings(h_mem_store) {
-                Ok(store) => {
-                    tracing::warn!(
-                        target: "reg.memory",
-                        db_path = %db_path,
-                        "EmbeddingStore unavailable — Curator memory opened without embeddings"
-                    );
-                    Some(Arc::new(attach_ledger(
-                        store.with_memory_life_days(config.memory_life_days),
-                    )))
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        target: "reg.memory",
-                        %error,
-                        db_path = %db_path,
-                        "Failed to open Curator memory without embeddings"
-                    );
-                    fault = Some(format!("the memory store did not initialise: {error}"));
-                    None
-                }
-            },
+    let h_mem_store = HMemStore::from_driver(driver);
+    let memory = match embedding_store {
+        Some(embeddings) => Some(Arc::new(attach_ledger(
+            MemoryStore::new(h_mem_store, embeddings)
+                .with_memory_life_days(config.memory_life_days),
+        ))),
+        None => match MemoryStore::try_new_without_embeddings(h_mem_store) {
+            Ok(store) => {
+                tracing::warn!(
+                    target: "reg.memory",
+                    db_path = %db_path,
+                    "EmbeddingStore unavailable — Curator memory opened without embeddings"
+                );
+                Some(Arc::new(attach_ledger(
+                    store.with_memory_life_days(config.memory_life_days),
+                )))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    target: "reg.memory",
+                    %error,
+                    db_path = %db_path,
+                    "Failed to open Curator memory without embeddings"
+                );
+                fault = Some(format!("the memory store did not initialise: {error}"));
+                None
+            }
         },
-        Err(error) => {
-            tracing::warn!(
-                target: "reg.memory",
-                %error,
-                db_path = %db_path,
-                "Failed to initialize HMemStore on shared Curator driver"
-            );
-            fault = Some(format!("the memory store did not initialise: {error}"));
-            None
-        }
     };
 
     let open_duration_ms = opened_at.elapsed().as_millis() as u64;

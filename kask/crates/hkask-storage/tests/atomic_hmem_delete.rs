@@ -8,7 +8,7 @@ use hkask_types::{HMemOntology, WebID};
 /// entity enumerates its row keys sorted.
 #[test]
 fn txn_reads_see_committed_rows_and_name_missing_keys() -> anyhow::Result<()> {
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
     store.insert(&HMem::new(
         "guard:index",
@@ -70,7 +70,7 @@ fn txn_reads_see_committed_rows_and_name_missing_keys() -> anyhow::Result<()> {
 /// post: both target rows and the unrelated row remain; a later successful retry deletes only the targets
 #[test]
 fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result<()> {
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let first = HMem::new(
         "delete:target",
         "first",
@@ -134,7 +134,7 @@ fn atomic_key_delete_rolls_back_earlier_rows_on_late_failure() -> anyhow::Result
 /// post: both current primary and dependent key are absent; unrelated records remain
 #[test]
 fn atomic_key_delete_follows_replaced_row_identity() -> anyhow::Result<()> {
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
     let payload = HMem::new("kanban:task", "task-1", serde_json::json!("before"), owner);
     let index = HMem::new(
@@ -176,7 +176,7 @@ fn atomic_key_delete_follows_replaced_row_identity() -> anyhow::Result<()> {
 /// post: after both operations finish, no row for that procedure remains
 #[test]
 fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow::Result<()> {
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let owner = WebID::new();
     let procedure = "board-race";
     let board = HMem::new(
@@ -263,7 +263,7 @@ fn guarded_publication_raced_with_procedure_delete_leaves_no_orphans() -> anyhow
 fn procedure_delete_rejects_unanchored_or_mismatched_root_without_deleting_children()
 -> anyhow::Result<()> {
     for root_ontology in [None, Some("another-procedure")] {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let owner = WebID::new();
         let mut root = HMem::new("kanban:board", "board-1", serde_json::json!("board"), owner);
         if let Some(procedure) = root_ontology {
@@ -296,7 +296,7 @@ fn goal_value_transitions_serialize_under_immediate_write_lock() -> anyhow::Resu
     use std::sync::mpsc;
     use std::time::Duration;
 
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     let goal = HMem::new("kanban:goal", "goal-1", serde_json::json!([]), WebID::new());
     store.insert(&goal)?;
     let (entered_tx, entered_rx) = mpsc::channel();

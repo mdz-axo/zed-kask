@@ -24,11 +24,7 @@ impl super::CyberneticsLoop {
     /// give the Curator visibility into regulatory effectiveness — which
     /// actions are working, which are being substituted, and which are
     /// being blocked.
-    pub(super) async fn emit_regulation_span(
-        &self,
-        kind: SpanKind,
-        observation: serde_json::Value,
-    ) {
+    pub(super) fn emit_regulation_span(&self, kind: SpanKind, observation: serde_json::Value) {
         if let Some(ref sink) = self.event_sink {
             let event = RegulationRecord::new(
                 WebID::from_persona(b"regulation"),
@@ -161,12 +157,11 @@ impl super::CyberneticsLoop {
         self.emit_regulation_span(
             SpanKind::ToolOutcomeBreakdown,
             serde_json::json!({ "domains": breakdown }),
-        )
-        .await;
+        );
     }
 
     /// Compare: detect deviations from set-points.
-    pub(super) async fn compare(&self, signals: &[Signal]) -> Vec<Deviation> {
+    pub(super) fn compare(&self, signals: &[Signal]) -> Vec<Deviation> {
         signals.iter().filter_map(Deviation::from_signal).collect()
     }
 

@@ -30,8 +30,7 @@ fn connectedness_surfaces_store_errors_instead_of_silent_zero() {
 /// the curator has its own `curator.db`.
 fn in_memory_curator_store() -> Arc<MemoryStore> {
     let curator_driver: Arc<dyn hkask_storage::DatabaseDriver> = SqliteDriver::in_memory_driver();
-    let curator_h_mem_store =
-        HMemStore::from_driver(Arc::clone(&curator_driver)).expect("curator hmem store init");
+    let curator_h_mem_store = HMemStore::from_driver(Arc::clone(&curator_driver));
     let curator_embedding_store =
         EmbeddingStore::from_driver(curator_driver, 1024).expect("embedding store init");
     Arc::new(MemoryStore::new(
@@ -2082,8 +2081,7 @@ async fn recall_connectedness_queries_are_bounded_by_unique_entities() {
         statement_threads: Default::default(),
     });
     let h_mem_store =
-        HMemStore::from_driver(Arc::clone(&counting) as Arc<dyn hkask_storage::DatabaseDriver>)
-            .expect("curator hmem store init");
+        HMemStore::from_driver(Arc::clone(&counting) as Arc<dyn hkask_storage::DatabaseDriver>);
     let embedding_store = EmbeddingStore::from_driver(
         Arc::clone(&counting) as Arc<dyn hkask_storage::DatabaseDriver>,
         1024,
@@ -2151,7 +2149,7 @@ async fn context_injection_keeps_store_statements_off_the_calling_thread() {
     });
     let driver: Arc<dyn hkask_storage::DatabaseDriver> = observing.clone();
     let store = Arc::new(MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&driver)).expect("curator hmem store init"),
+        HMemStore::from_driver(Arc::clone(&driver)),
         EmbeddingStore::from_driver(driver, 1024).expect("embedding store init"),
     ));
     let port = port_with(
@@ -3377,7 +3375,7 @@ async fn curator_store_heals_after_outage() {
     // Heal: restore a fresh in-memory store and verify reads see it.
     let curator_driver: Arc<dyn hkask_storage::DatabaseDriver> = SqliteDriver::in_memory_driver();
     let healed = Arc::new(MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&curator_driver)).expect("hmem init"),
+        HMemStore::from_driver(Arc::clone(&curator_driver)),
         EmbeddingStore::from_driver(curator_driver, 1024).expect("embedding store init"),
     ));
     port.curator_store.set_for_tests(Some(Arc::clone(&healed)));

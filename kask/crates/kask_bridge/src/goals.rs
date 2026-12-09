@@ -225,7 +225,7 @@ impl GoalHost {
         let driver = Arc::new(hkask_storage::SqliteDriver::new(db.sqlite_pool()?));
         let host = Self::new(
             execution_owner,
-            HMemStore::from_driver(driver)?,
+            HMemStore::from_driver(driver),
             memory,
             chat,
             embed,

@@ -441,27 +441,16 @@ fn fire_curator_consolidation_pass(
     confidence_floor: f64,
     log_label: &str,
 ) {
-    match curator_consolidation.consolidate(&curator_webid, confidence_floor) {
-        Ok(outcome) => {
-            tracing::info!(
-                target: "reg.memory",
-                label = log_label,
-                deleted = outcome.deleted_count,
-                failed = outcome.failed_count,
-                skipped = outcome.skipped,
-                protected = outcome.protected_count,
-                "Curator consolidation pass complete"
-            );
-        }
-        Err(e) => {
-            tracing::warn!(
-                target: "reg.memory",
-                label = log_label,
-                error = %e,
-                "Curator consolidation pass failed"
-            );
-        }
-    }
+    let outcome = curator_consolidation.consolidate(&curator_webid, confidence_floor);
+    tracing::info!(
+        target: "reg.memory",
+        label = log_label,
+        deleted = outcome.deleted_count,
+        failed = outcome.failed_count,
+        skipped = outcome.skipped,
+        protected = outcome.protected_count,
+        "Curator consolidation pass complete"
+    );
 }
 
 /// zed-kask: D100 (operator ruling 2026-11-06, the review's item 4) — fire

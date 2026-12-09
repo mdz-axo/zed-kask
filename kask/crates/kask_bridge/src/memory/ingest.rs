@@ -1017,8 +1017,7 @@ mod tests {
         let private_driver: std::sync::Arc<dyn hkask_storage::DatabaseDriver> =
             hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
         let private_h_mem =
-            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&private_driver))
-                .expect("private hmem store init");
+            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&private_driver));
         let private_embed = hkask_storage::EmbeddingStore::from_driver(private_driver, 1024)
             .expect("private embedding store init");
         let private_store = CuratorStore::for_tests(Some(std::sync::Arc::new(

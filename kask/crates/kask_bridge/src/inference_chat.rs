@@ -705,7 +705,7 @@ impl LanguageModelInferencePort {
     /// override resolved to a text model drops the images and returns
     /// garbage/empty output that reads like an endpoint failure (observed:
     /// ollama OCR overrides "failing" while the local endpoint was fine).
-    async fn resolve_model(
+    fn resolve_model(
         model_for_task: &Arc<LanguageModel>,
         override_name: Option<&str>,
         cx: &AsyncApp,
@@ -956,14 +956,14 @@ impl LanguageModelInferencePort {
             &tokio::sync::mpsc::UnboundedSender<Result<InferenceStreamChunk, InferenceError>>,
         >,
     ) -> Result<StreamAccumulator, InferenceError> {
-        let model = Self::resolve_model(model_for_task, model_override.as_deref(), cx)
-            .await
-            .ok_or_else(|| {
+        let model = Self::resolve_model(model_for_task, model_override.as_deref(), cx).ok_or_else(
+            || {
                 InferenceError::Model(format!(
                     "model_override '{}' not found; no default substitution",
                     model_override.as_deref().unwrap_or("")
                 ))
-            })?;
+            },
+        )?;
         let provider = cx
             .update(|cx| {
                 language_model::LanguageModelRegistry::read_global(cx).provider_for_model(&model)

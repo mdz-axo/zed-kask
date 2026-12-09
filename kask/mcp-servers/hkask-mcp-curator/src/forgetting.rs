@@ -538,7 +538,7 @@ mod tests {
         Arc<dyn hkask_storage::database::driver::DatabaseDriver>,
     ) {
         let driver = SqliteDriver::in_memory_driver();
-        let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+        let h_mem_store = HMemStore::from_driver(driver.clone());
         let embedding_store =
             EmbeddingStore::from_driver(driver.clone(), hkask_storage::embedding_dim())
                 .expect("embedding store");

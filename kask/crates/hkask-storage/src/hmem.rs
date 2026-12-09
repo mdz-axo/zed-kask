@@ -336,13 +336,11 @@ impl HMemStore {
     /// EXISTS` here declared `recalled_at TEXT` nullable while `schema.sql`
     /// declared it `NOT NULL DEFAULT`, and the `IF NOT EXISTS` no-op meant
     /// the live schema depended on which ran first).
-    pub fn from_driver(
-        driver: Arc<dyn crate::database::driver::DatabaseDriver>,
-    ) -> Result<Self, InfrastructureError> {
-        Ok(Self {
+    pub fn from_driver(driver: Arc<dyn crate::database::driver::DatabaseDriver>) -> Self {
+        Self {
             driver,
             structural_probe: Arc::new(Mutex::new(None)),
-        })
+        }
     }
 
     /// Access the underlying driver for bulk operations.
@@ -1886,7 +1884,7 @@ mod tests {
     /// prunable row behind the cap.
     #[test]
     fn prunable_queries_filter_spared_rows_before_the_limit() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let now = chrono::Utc::now();
         let old = now - chrono::Duration::days(100);
         let owner = WebID::new();
@@ -1939,7 +1937,7 @@ mod tests {
 
     #[test]
     fn entity_prefix_reads_are_literal_not_like_wildcards() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         store.insert(&HMem::new(
             "skill_use_issue:a",
             "note",
@@ -1995,7 +1993,7 @@ mod tests {
     /// literally. The delete removes exactly that set and nothing else.
     #[test]
     fn prefix_boundary_set_is_exact_across_query_count_and_delete() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entities = ["a", "ab", "abc", "ab:x", "ab\u{007F}", "ac", "b"];
         for (index, entity) in entities.iter().enumerate() {
             store.insert(&HMem::new(
@@ -2061,7 +2059,7 @@ mod tests {
     /// model-synthesized memory never retrieves as tool-observed).
     #[test]
     fn provenance_round_trips_and_defaults_to_model_inference() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unstamped = HMem::new(
             "company:A",
             "lesson",
@@ -2114,7 +2112,7 @@ mod tests {
     /// ingest path's `PrivateInference` stamp survives the round trip.
     #[test]
     fn inference_mark_round_trips_and_defaults_to_public_provider() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let unmarked = HMem::new(
             "company:A",
             "lesson",
@@ -2157,7 +2155,7 @@ mod tests {
     /// recall and public exports the moment the per-surface filters land.
     #[test]
     fn update_carries_the_inference_mark_through() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let marked = HMem::new(
             "company:A",
             "lesson",
@@ -2184,7 +2182,7 @@ mod tests {
     /// executed DELETE must roll back before the pool connection is reused.
     #[test]
     fn prefix_deletion_rolls_back_and_returns_exact_distinct_entities() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let first = HMem::new("qa:target", "first", serde_json::json!("one"), WebID::new());
         let second = HMem::new(
             "qa:target",
@@ -2228,7 +2226,7 @@ mod tests {
 
     #[test]
     fn atomic_batch_rolls_back_earlier_inserts_when_commit_marker_fails() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let lesson = HMem::new(
             "lesson:atomic",
             "fact",
@@ -2267,7 +2265,7 @@ mod tests {
     /// post: prior marker survives; replacement marker and lesson are absent
     #[test]
     fn atomic_replacement_failure_preserves_prior_marker() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let entity = "curator:distilled:replace";
         let old_marker = HMem::new(
             entity,
@@ -2357,7 +2355,7 @@ mod tests {
         // Retain the observer so insert_batch_atomic must use a different
         // connection. Its own leased connection owns BEGIN, writes and COMMIT.
         let observer = pool.get()?;
-        let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool.clone())))?;
+        let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool.clone())));
         let owner = WebID::new();
         let records = [
             HMem::new("batch:data", "fact", serde_json::json!("payload"), owner),
@@ -2388,7 +2386,7 @@ mod tests {
         let reopened_pool = r2d2::Pool::builder()
             .max_size(2)
             .build(crate::SqliteConnectionManager::file(path).with_init(crate::init_wal_pragmas))?;
-        let reopened = HMemStore::from_driver(Arc::new(SqliteDriver::new(reopened_pool)))?;
+        let reopened = HMemStore::from_driver(Arc::new(SqliteDriver::new(reopened_pool)));
         for original in records {
             let stored = reopened
                 .get_by_id(&original.id)?
@@ -2402,7 +2400,7 @@ mod tests {
 
     #[test]
     fn update_deletes_prior_row_and_preserves_metadata() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let original = HMem::new("entity", "fact", serde_json::json!("old"), WebID::new())
             .with_perspective(WebID::new())
             .with_visibility(Visibility::Shared)
@@ -2447,7 +2445,7 @@ mod tests {
 
     #[test]
     fn update_rolls_back_deletion_when_replacement_insert_fails() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let original = HMem::new("entity", "fact", serde_json::json!("old"), WebID::new());
         store.insert(&original)?;
         store.driver().execute_batch(
@@ -2486,7 +2484,7 @@ mod tests {
         let pool = r2d2::Pool::builder().max_size(8).build(
             crate::SqliteConnectionManager::file(&path).with_init(crate::init_wal_pragmas),
         )?;
-        let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool)))?;
+        let store = HMemStore::from_driver(Arc::new(SqliteDriver::new(pool)));
 
         const WRITERS: usize = 8;
         const ROUNDS: usize = 25;
@@ -2534,7 +2532,7 @@ mod tests {
     /// [P1] Motivating: deleting one corpus must not delete a similarly named corpus.
     #[test]
     fn delete_prefix_matches_literal_entities() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         for prefix in ["corpus:a_", "corpus:a%", "corpus:a\\", "Corpus:Case"] {
             let target = HMem::new(
                 &format!("{prefix}:target"),
@@ -2571,7 +2569,7 @@ mod tests {
 
     #[test]
     fn deletion_removes_rows_without_hiding_them() -> anyhow::Result<()> {
-        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver())?;
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
         let owner = WebID::new();
         let first = HMem::new("thread:first", "chunk:0", serde_json::json!("one"), owner);
         let second = HMem::new("thread:second", "chunk:0", serde_json::json!("two"), owner);

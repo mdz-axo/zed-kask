@@ -203,8 +203,7 @@ mod tests {
         use std::sync::Arc;
 
         let driver = SqliteDriver::in_memory_driver();
-        let service =
-            KanbanService::new(HMemStore::from_driver(Arc::clone(&driver)).expect("hmem store"));
+        let service = KanbanService::new(HMemStore::from_driver(Arc::clone(&driver)));
         let idempotency = Arc::new(
             crate::idempotency::IdempotencyStore::with_driver(driver).expect("idempotency schema"),
         );

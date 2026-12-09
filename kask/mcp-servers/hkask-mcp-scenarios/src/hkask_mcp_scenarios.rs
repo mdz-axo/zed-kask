@@ -2574,7 +2574,7 @@ mod tests {
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
-    let inference_port = hkask_inference::resolve_inference_port().await;
+    let inference_port = hkask_inference::resolve_inference_port();
     hkask_mcp_server::run_server(
         "hkask-mcp-scenarios",
         SERVER_VERSION,

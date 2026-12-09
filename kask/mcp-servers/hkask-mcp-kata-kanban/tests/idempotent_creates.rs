@@ -254,7 +254,7 @@ async fn failed_import_rolls_back_before_same_key_retry() {
         .await;
     assert!(first.is_err());
     assert_eq!(board_count(&server).await, 0);
-    let raw_store = HMemStore::from_driver(driver.clone()).expect("raw h_mem store");
+    let raw_store = HMemStore::from_driver(driver.clone());
     assert!(
         raw_store
             .query_by_entity(&hkask_storage::EntityRef::from("kanban:board"))
@@ -691,7 +691,7 @@ async fn replay_is_absorbed_across_processes() {
     let first_id = first["task_id"].as_str().expect("task_id").to_string();
 
     // A second server over the same database — the two-instance production shape.
-    let store = HMemStore::from_driver(shared_driver.clone()).expect("hmem store");
+    let store = HMemStore::from_driver(shared_driver.clone());
     let process_b = KanbanServer::new(
         process_a.webid,
         KanbanService::new(store),
@@ -730,7 +730,7 @@ async fn replay_is_absorbed_across_processes() {
 /// a restart, so a caller relying on that must be able to tell.
 #[tokio::test]
 async fn non_durable_protection_is_labelled_in_the_response() {
-    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver()).expect("hmem store");
+    let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
     // The in-memory (non-durable) replay-protection backend.
     let server = KanbanServer::new(
         WebID::new(),
@@ -1146,7 +1146,7 @@ fn make_spawn_server() -> (
 ) {
     let driver = SqliteDriver::in_memory_driver();
     let idempotency_driver = driver.clone();
-    let store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let store = HMemStore::from_driver(driver.clone());
     let service = KanbanService::new(store);
     let idempotency =
         hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(idempotency_driver)
@@ -1312,7 +1312,7 @@ async fn pending_claim_survives_reopen_and_refuses_the_spawn() {
     // A second server over the same database — the restart.
     let restarted = KanbanServer::new(
         server.webid,
-        KanbanService::new(HMemStore::from_driver(driver.clone()).expect("hmem store")),
+        KanbanService::new(HMemStore::from_driver(driver.clone())),
         Arc::new(CountingWorktreeSpawn {
             spawns: std::sync::atomic::AtomicUsize::new(0),
         }) as Arc<dyn WorktreeSpawnPort>,
@@ -1370,7 +1370,7 @@ async fn pre_effect_failure_releases_the_claim_for_a_clean_retry() {
 async fn goal_listing_surfaces_invalid_current_records_as_tool_errors() {
     let (server, driver) = make_server_with_shared_driver();
     create_goal(&server, "Current goal", None).await;
-    let store = HMemStore::from_driver(driver).expect("store");
+    let store = HMemStore::from_driver(driver);
     store
         .insert(&hkask_storage::HMem::new(
             "kanban:goal",
@@ -1419,7 +1419,7 @@ async fn goal_listing_returns_current_goals_or_errors_without_cross_owner_disclo
         .expect("goals array");
     assert_eq!(ordinary_goals.len(), 1);
     assert_eq!(ordinary_goals[0]["id"], supported["id"]);
-    let store = HMemStore::from_driver(driver.clone()).expect("store");
+    let store = HMemStore::from_driver(driver.clone());
     let unsupported_id = hkask_types::GoalID::new().to_string();
     let raw = serde_json::json!({"schema_version":2,"id":unsupported_id});
     let row = hkask_storage::HMem::new("kanban:goal", &unsupported_id, raw, owner);
@@ -1565,7 +1565,7 @@ async fn an_ungranted_spawn_is_permission_denied_naming_the_grant() {
     );
     let server = KanbanServer::new(
         WebID::new(),
-        KanbanService::new(HMemStore::from_driver(driver).expect("hmem store")),
+        KanbanService::new(HMemStore::from_driver(driver)),
         Arc::new(UngrantedWorktreeSpawn),
         Arc::clone(&idempotency),
         idempotency,
