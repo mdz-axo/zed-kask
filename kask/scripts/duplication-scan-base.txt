@@ -1,9 +1,11 @@
-008f850512daa8334231736c5230f27dbde3048b
+7abc5cfe5bdc22a4a980a98c75e14449cb1291de
 # The upstream commit the duplication scan diverges from — currently the
-# upstream/main merge parent (008f850512, second parent of b7bc6558b9).
-# The pin, not a live upstream ref, defines the fork-diverged scan set so a
-# bare CI clone computes the same set as a full clone. Refresh in the
-# upstream-merge or upstream-rebase commit, together with
-# duplication-ratchet-baseline.txt.
+# upstream/main merge-base (7abc5cfe5b, "Update to ACP SDK 5.7.0 and enable
+# stable auth status"). The pin, not a live upstream ref, defines the
+# fork-diverged scan set so a bare CI clone computes the same set as a full
+# clone. Refresh in the upstream-merge or upstream-rebase commit, together
+# with duplication-ratchet-baseline.txt.
 #
-# Refreshed 2026-11-30: updated to 008f850512 after upstream merge b7bc6558b9.
+# Refreshed 2026-12-09: updated to 7abc5cfe5b, the merge-base with
+# upstream/main after the 2026-12 upstream sync (linear history; no merge
+# commit in this clone).
