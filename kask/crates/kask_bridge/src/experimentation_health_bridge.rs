@@ -178,7 +178,7 @@ mod tests {
         // A verdict un-sticks it: the experiment resolves and leaves the
         // running set entirely.
         // (Resolved experiments are never stuck — stuck_running filters on
-        // STATUS_RUNNING; this is pinned in the experimentation crate's snapshot
+        // ExperimentStatus::Running; this is pinned in the experimentation crate's snapshot
         // tests. Here the budget-spent branch is the bridge's own path.)
     }
 }

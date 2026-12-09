@@ -1,13 +1,5 @@
 use super::*;
 
-/// Entity prefixes the MCP `curator_memory_prune` tool may hard-delete from
-/// (security remediation R3). Episodic only: shared turn storage and the
-/// skill-use incident log. A model caller must never reach the knowledge
-/// layer through this tool — full-store pruning is refused, and any prefix
-/// outside this allowlist is rejected. The automatic consolidation sweep
-/// honors the same boundary (`hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES`).
-const PRUNABLE_PREFIX_ALLOWLIST: &[&str] = hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES;
-
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl CuratorServer {
     // ── Skill-use issue reporting (Co-evolution Phase 2) ────────────────
@@ -710,7 +702,6 @@ impl CuratorServer {
             let memories = read_memories_for_call(&self.db)?;
             let call_provenance = hkask_mcp_server::current_call_provenance();
 
-            let all_layers = req.all_layers.unwrap_or(false);
             // R3 fail-closed scope: a model caller may only prune the
             // allowlisted episodic prefixes — turn storage and the
             // skill-use incident log. Full-store pruning is refused
@@ -719,17 +710,17 @@ impl CuratorServer {
             // Empty, conflicting, and non-allowlisted scope requests are
             // rejected visibly — a silent no-op or a silently-picked scope
             // is a broken feedback loop.
-            if all_layers && req.prefixes.is_some() {
-                return Err(McpToolError::invalid_argument(
-                    "conflicting scopes: all_layers=true and prefixes are both set — name one scope",
-                ));
-            }
-            if all_layers {
+            if req.all_layers == Some(true) {
+                if req.prefixes.is_some() {
+                    return Err(McpToolError::invalid_argument(
+                        "conflicting scopes: all_layers=true and prefixes are both set — name one scope",
+                    ));
+                }
                 return Err(McpToolError::invalid_argument(format!(
                     "all_layers=true is not available through curator_memory_prune: full-store \
                      pruning is refused so a model caller cannot delete knowledge-layer memories. \
                      Name an allowlisted episodic prefix instead: {}",
-                    PRUNABLE_PREFIX_ALLOWLIST.join(", ")
+                    hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES.join(", ")
                 )));
             }
             if let Some(prefixes) = req.prefixes.as_deref() {
@@ -739,12 +730,12 @@ impl CuratorServer {
                     ));
                 }
                 for prefix in prefixes {
-                    if !PRUNABLE_PREFIX_ALLOWLIST.contains(&prefix.as_str()) {
+                    if !hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES.contains(&prefix.as_str()) {
                         return Err(McpToolError::invalid_argument(format!(
                             "prefix '{prefix}' is not allowlisted for curator_memory_prune: \
                              allowed episodic prefixes are [{}]. Knowledge-layer and unknown \
                              prefixes are refused so a model caller cannot delete durable memory.",
-                            PRUNABLE_PREFIX_ALLOWLIST.join(", ")
+                            hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES.join(", ")
                         )));
                     }
                 }

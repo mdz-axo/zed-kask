@@ -30,9 +30,8 @@ use crate::types::{
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
     Prediction, RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
     SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
-    STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom, SealRecord,
-    SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VERDICT_REJECTED,
-    VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
+    ScientificHeadroom, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE,
+    VARIANT_ROLES, VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -445,7 +444,7 @@ impl ExperimentationStore {
                     .transpose()?
                     .map(DbValue::Text)
                     .unwrap_or(DbValue::Null),
-                DbValue::Text(STATUS_PROPOSED.to_string()),
+                DbValue::Text(ExperimentStatus::Proposed.as_str().to_string()),
                 DbValue::Text(created_at),
             ],
         )?;
@@ -589,7 +588,7 @@ impl ExperimentationStore {
                 .query_optional("SELECT status FROM experiments WHERE id = ?1", &experiment_key)?
                 .map(|row| row.get_str(0).map(str::to_string))
                 .transpose()?;
-            if status.as_deref() == Some(STATUS_RESOLVED) {
+            if status.as_deref() == Some(ExperimentStatus::Resolved.as_str()) {
                 refusal = Some(ExperimentationError::ExperimentResolved(
                     experiment_id.to_string(),
                 ));
@@ -630,8 +629,8 @@ impl ExperimentationStore {
                     "UPDATE experiments SET status = ?2 WHERE id = ?1 AND status = ?3",
                     &[
                         DbValue::Text(experiment_id.to_string()),
-                        DbValue::Text(STATUS_RUNNING.to_string()),
-                        DbValue::Text(STATUS_PROPOSED.to_string()),
+                        DbValue::Text(ExperimentStatus::Running.as_str().to_string()),
+                        DbValue::Text(ExperimentStatus::Proposed.as_str().to_string()),
                     ],
                 )?;
             }
@@ -751,7 +750,7 @@ impl ExperimentationStore {
                 .query_optional("SELECT status FROM experiments WHERE id = ?1", &experiment)?
                 .map(|row| row.get_str(0).map(str::to_string))
                 .transpose()?;
-            if status.as_deref() == Some(STATUS_RESOLVED) {
+            if status.as_deref() == Some(ExperimentStatus::Resolved.as_str()) {
                 refusal = Some(ExperimentationError::ExperimentResolved(
                     write.experiment_id.to_string(),
                 ));
@@ -1410,7 +1409,7 @@ impl ExperimentationStore {
                 "UPDATE experiments SET status = ?2 WHERE id = ?1 AND status != ?2",
                 &[
                     DbValue::Text(experiment_id.to_string()),
-                    DbValue::Text(STATUS_RESOLVED.to_string()),
+                    DbValue::Text(ExperimentStatus::Resolved.as_str().to_string()),
                 ],
             )?;
             if resolved == 0 {
@@ -2068,12 +2067,22 @@ mod tests {
         // Registering a variant moves the template experiment to running.
         variant(&store, &template.id, "v1", None, None);
         let running = store
-            .population(Some("prompt_template"), Some(STATUS_RUNNING), None, 50)
+            .population(
+                Some("prompt_template"),
+                Some(ExperimentStatus::Running.as_str()),
+                None,
+                50,
+            )
             .expect("running");
         assert_eq!(running.len(), 1);
         assert_eq!(running[0].id, template.id);
         let proposed = store
-            .population(Some("skill"), Some(STATUS_PROPOSED), None, 50)
+            .population(
+                Some("skill"),
+                Some(ExperimentStatus::Proposed.as_str()),
+                None,
+                50,
+            )
             .expect("proposed");
         assert_eq!(proposed.len(), 1);
         assert_eq!(proposed[0].id, skill.id);
@@ -4287,7 +4296,7 @@ mod tests {
                     DbValue::Text("{}".to_string()),
                     DbValue::Integer(1),
                     DbValue::Text("[]".to_string()),
-                    DbValue::Text(STATUS_PROPOSED.to_string()),
+                    DbValue::Text(ExperimentStatus::Proposed.as_str().to_string()),
                     DbValue::Text("2026-01-01T00:00:00Z".to_string()),
                 ],
             )

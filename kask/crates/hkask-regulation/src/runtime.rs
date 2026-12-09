@@ -77,22 +77,6 @@ impl SkillPhase {
             Self::ToolFailure => "tool_failure",
         }
     }
-
-    #[must_use]
-    pub fn from_str_name(name: &str) -> Option<Self> {
-        match name {
-            "outcome" => Some(Self::Outcome),
-            "operator_feedback" => Some(Self::OperatorFeedback),
-            "tool_failure" => Some(Self::ToolFailure),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for SkillPhase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
 }
 
 /// A stored skill feedback span with its field payload.

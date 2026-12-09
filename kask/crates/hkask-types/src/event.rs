@@ -416,15 +416,6 @@ pub enum SpanKind {
     VarietyAlgedonicAlert,
 
     // ── Regulation spans (reg.outcome.*) — v0.31.0 Fermi impact-gate ──
-    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
-    /// `reg.outcome.impact_verified`. No production emitter.
-    ImpactVerified,
-    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
-    /// `reg.outcome.action_blocked`. No production emitter.
-    ActionBlocked,
-    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
-    /// `reg.outcome.plateau_detected`. No production emitter.
-    RegulatoryPlateauDetected,
     /// Loop-quality telemetry recorded: `reg.outcome.loop_quality`
     LoopMetricsTelemetry,
 
@@ -444,9 +435,6 @@ impl SpanKind {
             SpanKind::ToolCompleted => ("reg.tool", "completed"),
             SpanKind::CurationDirectiveAcknowledged => ("reg.curation", "directive_acknowledged"),
             SpanKind::VarietyAlgedonicAlert => ("reg.variety", "algedonic_alert"),
-            SpanKind::ImpactVerified => ("reg.outcome", "impact_verified"),
-            SpanKind::ActionBlocked => ("reg.outcome", "action_blocked"),
-            SpanKind::RegulatoryPlateauDetected => ("reg.outcome", "plateau_detected"),
             SpanKind::LoopMetricsTelemetry => ("reg.outcome", "loop_quality"),
 
             SpanKind::ToolOutcomeBreakdown => ("reg.outcome", "tool_domains"),
@@ -559,9 +547,6 @@ mod tests {
             SpanKind::ToolCompleted,
             SpanKind::CurationDirectiveAcknowledged,
             SpanKind::VarietyAlgedonicAlert,
-            SpanKind::ImpactVerified,
-            SpanKind::ActionBlocked,
-            SpanKind::RegulatoryPlateauDetected,
             SpanKind::LoopMetricsTelemetry,
             SpanKind::ToolOutcomeBreakdown,
             SpanKind::InferenceCircuitTransition,

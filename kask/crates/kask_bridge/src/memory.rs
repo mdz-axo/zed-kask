@@ -449,6 +449,7 @@ fn fire_curator_consolidation_pass(
                 deleted = outcome.deleted_count,
                 failed = outcome.failed_count,
                 skipped = outcome.skipped,
+                protected = outcome.protected_count,
                 "Curator consolidation pass complete"
             );
         }

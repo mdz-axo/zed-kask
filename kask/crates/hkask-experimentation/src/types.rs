@@ -42,10 +42,7 @@ const RESERVED_EVAL_SET_KEYS: &[&str] = &[
 /// first variant registers, resolved by the first selection. One selection
 /// resolves an experiment; a further selection is a failed_precondition
 /// conflict, never a silent overwrite.
-pub const STATUS_PROPOSED: &str = "proposed";
-pub const STATUS_RUNNING: &str = "running";
-pub const STATUS_RESOLVED: &str = "resolved";
-
+///
 /// Closed status vocabulary for population queries — parse-don't-validate
 /// at the tool boundary: the tool schema renders the closed set and invalid
 /// values reject at deserialization instead of reaching the handler.
@@ -61,9 +58,9 @@ impl ExperimentStatus {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Proposed => STATUS_PROPOSED,
-            Self::Running => STATUS_RUNNING,
-            Self::Resolved => STATUS_RESOLVED,
+            Self::Proposed => "proposed",
+            Self::Running => "running",
+            Self::Resolved => "resolved",
         }
     }
 }
@@ -73,17 +70,11 @@ impl std::str::FromStr for ExperimentStatus {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
-            STATUS_PROPOSED => Ok(Self::Proposed),
-            STATUS_RUNNING => Ok(Self::Running),
-            STATUS_RESOLVED => Ok(Self::Resolved),
+            "proposed" => Ok(Self::Proposed),
+            "running" => Ok(Self::Running),
+            "resolved" => Ok(Self::Resolved),
             other => Err(format!("unknown experiment status {other:?}")),
         }
-    }
-}
-
-impl std::fmt::Display for ExperimentStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
     }
 }
 

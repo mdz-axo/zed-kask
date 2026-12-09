@@ -41,26 +41,6 @@ pub enum AlertSeverity {
     Critical,
 }
 
-impl From<AlertSeverity> for hkask_types::EscalationSeverity {
-    fn from(severity: AlertSeverity) -> Self {
-        match severity {
-            AlertSeverity::Info => Self::Info,
-            AlertSeverity::Warning => Self::Warning,
-            AlertSeverity::Critical => Self::Critical,
-        }
-    }
-}
-
-impl From<hkask_types::EscalationSeverity> for AlertSeverity {
-    fn from(severity: hkask_types::EscalationSeverity) -> Self {
-        match severity {
-            hkask_types::EscalationSeverity::Info => Self::Info,
-            hkask_types::EscalationSeverity::Warning => Self::Warning,
-            hkask_types::EscalationSeverity::Critical => Self::Critical,
-        }
-    }
-}
-
 /// Algedonic alert
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeAlert {
