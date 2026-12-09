@@ -724,7 +724,8 @@ cargo test -p hkask-mcp-experimentation --lib --tests
 - [x] No Python/TypeScript runtime or Sakana dependency is added.
 - [x] The mathematical parity specification is honored by any future executor
       implementation, including its deliberate divergences and undefined-value
-      semantics. No executor was added; Slice M remains unimplemented.
+      semantics. No executor was added in this change; Slice M is authorized
+      but blocked on its executor target (see §13).
 
 ## 12. Implementation evidence (2026-12-09)
 
@@ -790,6 +791,32 @@ slice.
   slice was executed with a captured red-before-green cycle before its
   implementation. That failing-first evidence is reported unmeasured rather
   than reconstructed after the fact.
+
+## 13. Operator authorization follow-up (2026-12-09)
+
+**Derived rulings.** The operator authorized the two requested derived
+registry rulings. `kask/crates/hkask-bridge-ontology/src/derived.rs` now
+carries `run_budget` and `continuation` with constituents resolving to
+published anchors (experiment, run, hypothesis), explicit identities, and
+`operator ruling 2026-12-09` authority. The new
+`capability_refactor_rulings_resolve_with_authority` test covers canonical
+terms and aliases; `cargo test -p hkask-bridge-ontology` passes 122 unit +
+4 literal-guard tests.
+
+**Slice M is authorized but blocked on its executor target.** The plan's
+condition is a real executor binding that needs the formulas, with the pure
+module placed in that executor crate. The workspace has no such binding:
+`dme-harness` is the direct-model-edit instrument, and the design templates
+only describe executor bindings. No formula has been added to
+`hkask-experimentation`, the MCP server, or an invented executor. The
+operator decision required is the executor crate/binding that will consume
+`residual_quality`, the anchor-relative score, and runtime aggregation; once
+named, §7's golden vectors and property tests can be implemented there.
+
+**RA-CS-1** remains `true` over the growing list: `ca6f5665` (structure),
+`91b72f47` (behavior), `64c2da53` (structure), `e1cc911d` (structure), the
+derived-rulings commit (behavior), and this evidence commit (structure), with
+green tests between.
 - `kask/crates/kask_bridge/src/experimentation_health_bridge.rs` needed the
   new `ExperimentProposal.continues_experiment_id` field and the
   `record_fitness` `FitnessKind` argument. Its two `experimentation` tests
