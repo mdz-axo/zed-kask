@@ -775,15 +775,6 @@ impl super::CyberneticsLoop {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .record_board_outcome(&condition, board_delivery);
-        if matches!(
-            board_delivery,
-            crate::cybernetics_loop::alert_ledger::BoardDelivery::Confirmed { repeat: true }
-        ) {
-            // The existing card received a repeat; no second live alert or
-            // archive event should compete with its review record.
-            return true;
-        }
-
         let Some(status) = self
             .pending_alerts
             .lock()
@@ -792,6 +783,22 @@ impl super::CyberneticsLoop {
         else {
             return false;
         };
+
+        if matches!(
+            board_delivery,
+            crate::cybernetics_loop::alert_ledger::BoardDelivery::Confirmed { repeat: true }
+        ) || (matches!(
+            board_delivery,
+            crate::cybernetics_loop::alert_ledger::BoardDelivery::NotAttempted
+        ) && status.board_confirmed)
+        {
+            // The existing card received a repeat, or this occurrence's
+            // repeat delivery was cadence-skipped: either way the board
+            // already retains the condition, so no second live alert,
+            // diagnosis span, or archive event should compete with its
+            // review record.
+            return true;
+        }
 
         // Preserve the archive fallback's quiet steady state: once the
         // archive retains a condition while the board is unavailable, a

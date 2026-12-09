@@ -653,6 +653,14 @@ async fn repeat_uses_the_delivery_result_without_a_second_board_read() {
         RegulatoryActionParams::reason("repeat_delivery_contract"),
     );
     assert!(regulation.route_action_as_alert(&action).await);
+    // A confirmed repeat is delivered on the repeat cadence, not every cycle.
+    for _ in 0..crate::cybernetics_loop::alert_ledger::BOARD_REPEAT_INTERVAL_CYCLES {
+        regulation
+            .pending_alerts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .end_cycle();
+    }
     assert!(regulation.route_action_as_alert(&action).await);
     assert_eq!(recorder.0.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(
@@ -1666,8 +1674,8 @@ async fn reopened_inference_circuit_routes_native_escalation() {
         .unwrap_or_else(|error| error.into_inner());
     assert_eq!(
         persisted.len(),
-        2,
-        "the repeated condition reaches the card sink"
+        1,
+        "a same-cycle duplicate reaches the card sink once; repeats wait for the repeat cadence"
     );
     assert_eq!(
         persisted.first().map(String::as_str),
@@ -2551,7 +2559,7 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
     regulation.set_alert_escalation_sink(Some(board.clone()));
     let action = fallback_alert_action();
 
-    for _ in 0..7 {
+    for _ in 0..11 {
         regulation.act(std::slice::from_ref(&action)).await;
     }
 
@@ -2577,8 +2585,8 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
         contexts[1]
     );
     assert!(
-        contexts[2].contains("\"occurrence_count\":7"),
-        "a confirmed condition keeps coalescing repeats: {}",
+        contexts[2].contains("\"occurrence_count\":11"),
+        "a confirmed condition keeps coalescing repeats on the repeat cadence: {}",
         contexts[2]
     );
     drop(contexts);
@@ -2598,7 +2606,7 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
         .unwrap_or_else(|error| error.into_inner())
         .status("persistent_fallback_condition")
         .expect("the condition stays tracked while active");
-    assert_eq!(status.occurrence_count, 7);
+    assert_eq!(status.occurrence_count, 11);
     assert!(status.live_emitted);
     assert!(status.board_confirmed);
     assert!(!status.board_pending, "confirmation clears pending");
