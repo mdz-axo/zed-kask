@@ -75,7 +75,7 @@ sequenceDiagram
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-008
 verified_date: 2026-12-04
-verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:334-361@OcrHealthSensor
+verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:358-385@OcrHealthSensor
 status: VERIFIED
 -->
 
