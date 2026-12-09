@@ -992,6 +992,8 @@ pub enum ExperimentationError {
         "affirmative resolution requires a non-empty algedonic_reference naming the human review record — the registry records the review, it does not replace it"
     )]
     AffirmativeSelectionMissingReview,
+    #[error("{0}")]
+    SelectionWithoutEvidence(String),
     #[error("duplicate rubric id {0:?} — rubric ids must be unique and stable")]
     DuplicateRubricId(String),
     #[error(

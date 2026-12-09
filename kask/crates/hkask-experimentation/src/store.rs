@@ -21,10 +21,8 @@ use sha2::{Digest, Sha256};
 /// Maximum variant-ancestry walk before a parent cycle is suspected.
 const MAX_VARIANT_ANCESTRY: usize = 128;
 
-use crate::reliability::{
-    ReliabilityAssessment, ReliabilityFeatures, ReliabilitySettings, RuleBasedReliabilityModel,
-    classify_selection_fossil,
-};
+use crate::read_model::{ExperimentReadModel, PriorOutcomeView};
+use crate::reliability::{ReliabilityAssessment, ReliabilitySettings, classify_selection_fossil};
 use crate::types::{
     DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
@@ -122,6 +120,43 @@ pub struct ExperimentProposal<'a> {
     pub linked_goal_id: Option<&'a str>,
     pub experiment_key: Option<&'a str>,
     pub design_spec: Option<&'a serde_json::Value>,
+}
+
+/// The shared filter construction behind `population` and
+/// `population_summaries`. The two methods keep their own projections.
+struct PopulationFilter {
+    where_clause: String,
+    params: Vec<DbValue>,
+}
+
+fn population_filter(
+    layer: Option<&str>,
+    status: Option<&str>,
+    created_since: Option<&str>,
+) -> PopulationFilter {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<DbValue> = Vec::new();
+    if let Some(layer) = layer {
+        params.push(DbValue::Text(layer.to_string()));
+        clauses.push(format!("layer = ?{}", params.len()));
+    }
+    if let Some(status) = status {
+        params.push(DbValue::Text(status.to_string()));
+        clauses.push(format!("status = ?{}", params.len()));
+    }
+    if let Some(created_since) = created_since {
+        params.push(DbValue::Text(created_since.to_string()));
+        clauses.push(format!("created_at >= ?{}", params.len()));
+    }
+    let where_clause = if clauses.is_empty() {
+        "1 = 1".to_string()
+    } else {
+        clauses.join(" AND ")
+    };
+    PopulationFilter {
+        where_clause,
+        params,
+    }
 }
 
 /// Strip `max_runs` from the stored `budget` JSON object so the run ceiling
@@ -975,7 +1010,8 @@ impl ExperimentationStore {
         experiment_id: &str,
     ) -> Result<Vec<FitnessRecord>, ExperimentationError> {
         let rows = self.driver.query(
-            "SELECT id, experiment_id, variant_id, runs, scores, run_count, created_at, seal_id, declared_assumptions \
+            "SELECT id, experiment_id, variant_id, runs, scores, run_count, created_at, seal_id, \
+             declared_assumptions \
              FROM fitness_records WHERE experiment_id = ?1 ORDER BY created_at",
             &[DbValue::Text(experiment_id.to_string())],
         )?;
@@ -1297,6 +1333,42 @@ impl ExperimentationStore {
                 ));
             }
         }
+        let is_affirmative = resolution.is_affirmative();
+        // Affirmative resolutions require both a frozen contract and measured
+        // evidence. These were formerly checked only in the MCP handler; the
+        // store owns them so every caller receives the same protection.
+        if is_affirmative {
+            if self.seal_for_experiment(experiment_id)?.is_none() {
+                return Err(ExperimentationError::ExperimentNotSealed(
+                    experiment_id.to_string(),
+                ));
+            }
+            let fitness = self.fitness_for_experiment(experiment_id)?;
+            let final_evaluations = self.final_evaluations_for_experiment(experiment_id)?;
+            let has_runs = if let Some(variant_id) = selected_variant_id {
+                fitness
+                    .iter()
+                    .any(|record| record.variant_id == variant_id && record.run_count > 0)
+                    || final_evaluations
+                        .iter()
+                        .any(|record| record.variant_id == variant_id && record.run_count > 0)
+            } else {
+                fitness.iter().any(|record| record.run_count > 0)
+                    || final_evaluations.iter().any(|record| record.run_count > 0)
+            };
+            if !has_runs {
+                let message = if let Some(variant_id) = selected_variant_id {
+                    format!(
+                        "cannot select variant '{variant_id}' with zero recorded fitness or final-evaluation runs"
+                    )
+                } else {
+                    format!(
+                        "cannot record affirmative scientific_outcome on experiment '{experiment_id}' with zero recorded evaluations"
+                    )
+                };
+                return Err(ExperimentationError::SelectionWithoutEvidence(message));
+            }
+        }
         // Fish-papers PDCA-1 / ADOPT-2: bind declared disqualifier rubrics to
         // affirmative resolutions so omission or triggered disqualifiers cannot
         // silently pass selection.
@@ -1329,7 +1401,6 @@ impl ExperimentationStore {
                 ));
             }
         }
-        let is_affirmative = resolution.is_affirmative();
         // Q4: the algedonic review is the single selection surface. An
         // affirmative resolution must name its review record; the registry
         // records the review, it does not replace it.
@@ -1464,31 +1535,16 @@ impl ExperimentationStore {
         created_since: Option<&str>,
         limit: u32,
     ) -> Result<Vec<ExperimentRecord>, ExperimentationError> {
-        let mut clauses: Vec<String> = Vec::new();
-        let mut params: Vec<DbValue> = Vec::new();
-        if let Some(layer) = layer {
-            params.push(DbValue::Text(layer.to_string()));
-            clauses.push(format!("layer = ?{}", params.len()));
-        }
-        if let Some(status) = status {
-            params.push(DbValue::Text(status.to_string()));
-            clauses.push(format!("status = ?{}", params.len()));
-        }
-        if let Some(created_since) = created_since {
-            params.push(DbValue::Text(created_since.to_string()));
-            clauses.push(format!("created_at >= ?{}", params.len()));
-        }
-        let where_clause = if clauses.is_empty() {
-            "1 = 1".to_string()
-        } else {
-            clauses.join(" AND ")
-        };
+        let PopulationFilter {
+            where_clause,
+            params,
+        } = population_filter(layer, status, created_since);
         let rows = self.driver.query(
             &format!(
                 "SELECT id, hypothesis, layer, genotype_refs, eval_set, fitness_fn, \
                  noise_band, prediction, budget, status, created_at, max_runs, linked_goal_id, rubrics, \
                  design_spec, eval_set_size, eval_set_unit \
-                 FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}",
+                 FROM experiments WHERE {where_clause} ORDER BY created_at DESC LIMIT {limit}"
             ),
             &params,
         )?;
@@ -1505,25 +1561,10 @@ impl ExperimentationStore {
         created_since: Option<&str>,
         limit: u32,
     ) -> Result<Vec<ExperimentSummary>, ExperimentationError> {
-        let mut clauses: Vec<String> = Vec::new();
-        let mut params: Vec<DbValue> = Vec::new();
-        if let Some(layer) = layer {
-            params.push(DbValue::Text(layer.to_string()));
-            clauses.push(format!("layer = ?{}", params.len()));
-        }
-        if let Some(status) = status {
-            params.push(DbValue::Text(status.to_string()));
-            clauses.push(format!("status = ?{}", params.len()));
-        }
-        if let Some(created_since) = created_since {
-            params.push(DbValue::Text(created_since.to_string()));
-            clauses.push(format!("created_at >= ?{}", params.len()));
-        }
-        let where_clause = if clauses.is_empty() {
-            "1 = 1".to_string()
-        } else {
-            clauses.join(" AND ")
-        };
+        let PopulationFilter {
+            where_clause,
+            params,
+        } = population_filter(layer, status, created_since);
         let rows = self.driver.query(
             &format!(
                 "SELECT id, hypothesis, layer, status, created_at, max_runs, prediction, linked_goal_id \
@@ -1547,7 +1588,34 @@ impl ExperimentationStore {
             .collect()
     }
 
-    // ── Evaluator reliability (read-only) ───────────────────────────────
+    // ── Shared read model and evaluator reliability (read-only) ─────────
+
+    /// Load one experiment and every record reliability and lineage project.
+    ///
+    /// The returned model is the single read seam for both surfaces. Its
+    /// module is crate-private; callers use the store method and the model's
+    /// projection methods rather than treating it as a second registry API.
+    pub fn read_model(
+        &self,
+        experiment_id: &str,
+    ) -> Result<ExperimentReadModel, ExperimentationError> {
+        let experiment = self.experiment_by_id(experiment_id)?;
+        let seal = self.seal_for_experiment(experiment_id)?;
+        let variants = self.variants_for_experiment(experiment_id)?;
+        let fitness = self.fitness_for_experiment(experiment_id)?;
+        let final_evaluations = self.final_evaluations_for_experiment(experiment_id)?;
+        let selections = self.selections_for_experiment(experiment_id)?;
+        let prior_outcomes = self.prior_outcome_view(&experiment)?;
+        ExperimentReadModel::from_parts(
+            experiment,
+            seal,
+            variants,
+            fitness,
+            final_evaluations,
+            selections,
+            prior_outcomes,
+        )
+    }
 
     /// Assess one experiment with the default provisional settings.
     pub fn reliability_for_experiment(
@@ -1557,64 +1625,48 @@ impl ExperimentationStore {
         self.reliability_for_experiment_with_settings(experiment_id, ReliabilitySettings::default())
     }
 
-    /// Assess one experiment with explicit settings. Reads the same records
-    /// as `lineage_read`; never writes and never rejects the experiment.
+    /// Assess one experiment with explicit settings from its read model.
+    /// Reads never write and never reject the experiment.
     pub fn reliability_for_experiment_with_settings(
         &self,
         experiment_id: &str,
         settings: ReliabilitySettings,
     ) -> Result<ReliabilityAssessment, ExperimentationError> {
-        let experiment = self.experiment_by_id(experiment_id)?;
-        let features = self.reliability_features(&experiment)?;
-        Ok(RuleBasedReliabilityModel::new(settings).assess(&features))
+        let model = self.read_model(experiment_id)?;
+        Ok(model.reliability(settings))
     }
 
-    fn reliability_features(
+    /// Reliability's bounded prior-outcome view: newest 200 experiments in
+    /// the same layer, excluding the experiment being assessed.
+    fn prior_outcome_view(
         &self,
         experiment: &ExperimentRecord,
-    ) -> Result<ReliabilityFeatures, ExperimentationError> {
-        let seal = self.seal_for_experiment(&experiment.id)?;
-        let registered_variants = self.variants_for_experiment(&experiment.id)?.len() as u64;
-
-        // Prior outcomes in the same layer. Bounded to the newest 200
-        // experiments; this is a readback path, not a hot loop.
-        let mut prior_experiments = 0;
-        let mut prior_no_headroom = 0;
-        let mut prior_measurement_voids = 0;
-        for prior in self.population(Some(&experiment.layer), None, None, 200)? {
+    ) -> Result<PriorOutcomeView, ExperimentationError> {
+        let mut view = PriorOutcomeView::empty();
+        for prior in self.population(
+            Some(&experiment.layer),
+            None,
+            None,
+            PriorOutcomeView::POPULATION_BOUND as u32,
+        )? {
             if prior.id == experiment.id {
                 continue;
             }
-            prior_experiments += 1;
+            view.prior_experiments += 1;
             for selection in self.selections_for_experiment(&prior.id)? {
                 let classification = classify_selection_fossil(
                     selection.scientific_outcome,
                     &selection.reject_reasons,
                 );
                 if classification.measurement_void {
-                    prior_measurement_voids += 1;
+                    view.prior_measurement_voids += 1;
                 }
                 if classification.no_headroom {
-                    prior_no_headroom += 1;
+                    view.prior_no_headroom += 1;
                 }
             }
         }
-
-        Ok(ReliabilityFeatures {
-            baseline_pass_rate: seal.and_then(|record| record.baseline_pass_rate),
-            eval_set_size: experiment.eval_set_size,
-            rubric_count: experiment.rubrics.len(),
-            has_disqualifier: experiment
-                .rubrics
-                .iter()
-                .any(|rubric| rubric.kind == RUBRIC_KIND_DISQUALIFIER),
-            max_runs: experiment.max_runs,
-            registered_variants,
-            layer: experiment.layer.clone(),
-            prior_experiments,
-            prior_no_headroom,
-            prior_measurement_voids,
-        })
+        Ok(view)
     }
 
     // ── Regulation health (§P8.9 step 1) ────────────────────────────────
@@ -1662,6 +1714,54 @@ mod tests {
     fn store() -> ExperimentationStore {
         ExperimentationStore::with_driver(SqliteDriver::in_memory_driver())
             .expect("in-memory driver store")
+    }
+
+    fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
+        serde_json::to_value(value).expect("serialize read-model comparison")
+    }
+
+    fn assert_read_model_matches_store(store: &ExperimentationStore, experiment_id: &str) {
+        let model = store.read_model(experiment_id).expect("read model");
+        assert_eq!(
+            json(&model.experiment),
+            json(&store.experiment_by_id(experiment_id).expect("experiment"))
+        );
+        assert_eq!(
+            json(&model.seal),
+            json(&store.seal_for_experiment(experiment_id).expect("seal"))
+        );
+        assert_eq!(
+            json(&model.variants),
+            json(
+                &store
+                    .variants_for_experiment(experiment_id)
+                    .expect("variants")
+            )
+        );
+        assert_eq!(
+            json(&model.fitness),
+            json(
+                &store
+                    .fitness_for_experiment(experiment_id)
+                    .expect("fitness")
+            )
+        );
+        assert_eq!(
+            json(&model.final_evaluations),
+            json(
+                &store
+                    .final_evaluations_for_experiment(experiment_id)
+                    .expect("final evaluations")
+            )
+        );
+        assert_eq!(
+            json(&model.selections),
+            json(
+                &store
+                    .selections_for_experiment(experiment_id)
+                    .expect("selections")
+            )
+        );
     }
 
     /// A valid rubric bundle (P1): one metric rubric verified by a recorded
@@ -1856,6 +1956,88 @@ mod tests {
     }
 
     #[test]
+    fn read_model_matches_individual_store_reads_for_empty_and_resolved_experiments() {
+        let store = store();
+        let empty = propose(&store, "skill", None);
+        assert_read_model_matches_store(&store, &empty.id);
+        let empty_model = store.read_model(&empty.id).expect("empty read model");
+        assert_eq!(
+            empty_model.budget,
+            crate::read_model::BudgetTotals {
+                max_runs: 18,
+                recorded_runs: 0,
+                remaining_runs: 18,
+            }
+        );
+        assert_eq!(empty_model.prior_outcomes.prior_experiments, 0);
+
+        let resolved = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &resolved.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &resolved.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                3,
+                &serde_json::json!({"pass_rate": 0.6}),
+                None,
+                &[],
+            )
+            .expect("baseline fitness");
+        let seal = store
+            .seal_experiment(&resolved.id, &baseline.id, Some(0.6), None)
+            .expect("seal");
+        store
+            .record_final_evaluation(
+                &resolved.id,
+                &baseline.id,
+                &["held-out report".to_string()],
+                2,
+                &serde_json::json!({"pass_rate": 0.55}),
+            )
+            .expect("final evaluation");
+        store
+            .record_selection_with_outcomes(
+                &resolved.id,
+                ResolutionToken::Rejected,
+                None,
+                &["no headroom: baseline saturated".to_string()],
+                None,
+                &[],
+            )
+            .expect("resolve");
+        assert_read_model_matches_store(&store, &resolved.id);
+        let resolved_model = store.read_model(&resolved.id).expect("resolved read model");
+        assert_eq!(resolved_model.experiment.status, ExperimentStatus::Resolved);
+        assert_eq!(
+            resolved_model.seal.as_ref().map(|s| s.id.as_str()),
+            Some(seal.id.as_str())
+        );
+        assert_eq!(
+            resolved_model.budget,
+            crate::read_model::BudgetTotals {
+                max_runs: 18,
+                recorded_runs: 5,
+                remaining_runs: 13,
+            }
+        );
+        assert_eq!(resolved_model.prior_outcomes.prior_experiments, 1);
+        assert_eq!(resolved_model.prior_outcomes.prior_no_headroom, 0);
+
+        let observer = propose(&store, "skill", None);
+        let observer_model = store.read_model(&observer.id).expect("observer read model");
+        assert_eq!(observer_model.prior_outcomes.prior_experiments, 2);
+        assert_eq!(observer_model.prior_outcomes.prior_no_headroom, 1);
+    }
+
+    #[test]
     fn experiment_key_converges_replays() {
         let store = store();
         let first = propose(&store, "skill", Some("key-1"));
@@ -2019,6 +2201,194 @@ mod tests {
             .expect("rejected selection");
         assert_eq!(record.verdict, ResolutionToken::Rejected);
         assert_eq!(updated.status, ExperimentStatus::Resolved);
+    }
+
+    #[test]
+    fn affirmative_selection_preconditions_are_enforced_by_the_store() {
+        let store = store();
+        let unsealed = propose(&store, "skill", None);
+        let unsealed_variant = variant(&store, &unsealed.id, "challenger", None, None);
+        for resolution in [
+            ResolutionToken::Scientific(ScientificOutcome::Corroborated),
+            ResolutionToken::Scientific(ScientificOutcome::Equivalence),
+            ResolutionToken::Selected,
+        ] {
+            let selected = resolution
+                .requires_selected_variant()
+                .then_some(unsealed_variant.id.as_str());
+            let error = store
+                .record_selection_with_outcomes(
+                    &unsealed.id,
+                    resolution,
+                    selected,
+                    &[],
+                    Some("algedonic test"),
+                    &[],
+                )
+                .expect_err("unsealed affirmative resolution is refused");
+            assert!(
+                matches!(error, ExperimentationError::ExperimentNotSealed(_)),
+                "{resolution:?}: {error:?}"
+            );
+        }
+
+        // A seal attests baseline fitness even when that row records zero
+        // runs, so the store's evidence check is reachable without MCP's
+        // positive-run-count validation.
+        let zero = propose(&store, "skill", None);
+        let zero_baseline = variant_role(
+            &store,
+            &zero.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &zero.id,
+                &zero_baseline.id,
+                &["zero-run report".to_string()],
+                0,
+                &serde_json::json!({}),
+                None,
+                &[],
+            )
+            .expect("zero-run baseline record");
+        store
+            .seal_experiment(&zero.id, &zero_baseline.id, Some(0.5), None)
+            .expect("seal");
+        let error = store
+            .record_selection_with_outcomes(
+                &zero.id,
+                ResolutionToken::Scientific(ScientificOutcome::Corroborated),
+                None,
+                &[],
+                Some("algedonic test"),
+                &[],
+            )
+            .expect_err("zero recorded evaluations are refused");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot record affirmative scientific_outcome on experiment '{}' with zero recorded evaluations",
+                zero.id
+            )
+        );
+        assert!(matches!(
+            error,
+            ExperimentationError::SelectionWithoutEvidence(_)
+        ));
+
+        let sealed = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &sealed.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &sealed.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+            )
+            .expect("baseline fitness");
+        let seal = store
+            .seal_experiment(&sealed.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
+        let challenger = variant(&store, &sealed.id, "challenger", None, None);
+        let error = store
+            .record_selection_with_outcomes(
+                &sealed.id,
+                ResolutionToken::Selected,
+                Some(&challenger.id),
+                &[],
+                Some("algedonic test"),
+                &[],
+            )
+            .expect_err("an unmeasured selected variant is refused");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot select variant '{}' with zero recorded fitness or final-evaluation runs",
+                challenger.id
+            )
+        );
+        assert!(matches!(
+            error,
+            ExperimentationError::SelectionWithoutEvidence(_)
+        ));
+        // Measurement under the seal makes the same selection valid.
+        store
+            .record_fitness(
+                &sealed.id,
+                &challenger.id,
+                &["challenger report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.8}),
+                Some(&seal.id),
+                &[],
+            )
+            .expect("challenger fitness");
+        let (_, resolved) = store
+            .record_selection_with_outcomes(
+                &sealed.id,
+                ResolutionToken::Selected,
+                Some(&challenger.id),
+                &[],
+                Some("algedonic test"),
+                &[],
+            )
+            .expect("measured selection");
+        assert_eq!(resolved.status, ExperimentStatus::Resolved);
+    }
+
+    #[test]
+    fn non_affirmative_and_void_outcomes_resolve_unsealed_experiments_in_the_store() {
+        let cases = [
+            (ResolutionToken::Rejected, true),
+            (
+                ResolutionToken::Scientific(ScientificOutcome::Rejected),
+                true,
+            ),
+            (
+                ResolutionToken::Scientific(ScientificOutcome::Inconclusive),
+                false,
+            ),
+            (
+                ResolutionToken::Scientific(ScientificOutcome::MeasurementVoid),
+                false,
+            ),
+            (
+                ResolutionToken::Scientific(ScientificOutcome::DesignVoid),
+                false,
+            ),
+        ];
+        for (resolution, needs_reason) in cases {
+            let store = store();
+            let experiment = propose(&store, "skill", None);
+            let reasons = needs_reason
+                .then(|| vec!["falsified before measurement".to_string()])
+                .unwrap_or_default();
+            let (_, resolved) = store
+                .record_selection_with_outcomes(
+                    &experiment.id,
+                    resolution,
+                    None,
+                    &reasons,
+                    None,
+                    &[],
+                )
+                .expect("non-affirmative resolution stays open on an unsealed experiment");
+            assert_eq!(resolved.status, ExperimentStatus::Resolved);
+        }
     }
 
     #[test]
@@ -2630,7 +3000,40 @@ mod tests {
         let store = Arc::new(ExperimentationStore::with_driver(driver).expect("race store"));
 
         let experiment = propose(&store, "skill", None);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            Some("baseline"),
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+            )
+            .expect("baseline fitness");
+        let seal = store
+            .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
         let variant = variant(&store, &experiment.id, "challenger", None, None);
+        store
+            .record_fitness(
+                &experiment.id,
+                &variant.id,
+                &["challenger report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.8}),
+                Some(&seal.id),
+                &[],
+            )
+            .expect("challenger fitness");
 
         let (winners, losers) = std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -3425,7 +3828,10 @@ mod tests {
         for outcome in ScientificOutcome::ALL {
             let store = store();
             let experiment = propose_design(&store, &design_spec("fixed"));
-            baseline_with_fitness(&store, &experiment.id, 0.6);
+            let baseline = baseline_with_fitness(&store, &experiment.id, 0.6);
+            store
+                .seal_experiment(&experiment.id, &baseline.id, Some(0.6), None)
+                .expect("seal");
             let reasons: Vec<String> = if *outcome == ScientificOutcome::Rejected {
                 vec!["no variant beat the margin".to_string()]
             } else {
@@ -4169,7 +4575,10 @@ mod tests {
             .expect("typed measurement void");
 
         let probe = propose(&store, "skill", None);
-        let features = store.reliability_features(&probe).expect("features");
+        let features = store
+            .read_model(&probe.id)
+            .expect("read model")
+            .reliability_features();
         assert_eq!(features.prior_experiments, 7);
         assert_eq!(
             features.prior_no_headroom, 3,
@@ -4417,8 +4826,9 @@ mod tests {
         .expect("declared");
         assert_eq!(
             store
-                .reliability_features(&declared)
-                .expect("features")
+                .read_model(&declared.id)
+                .expect("read model")
+                .reliability_features()
                 .eval_set_size,
             Some(12)
         );
@@ -4427,8 +4837,9 @@ mod tests {
             propose_eval_set(&store, &serde_json::json!({"task_set": "fixed-5"})).expect("unknown");
         assert_eq!(
             store
-                .reliability_features(&unknown)
-                .expect("features")
+                .read_model(&unknown.id)
+                .expect("read model")
+                .reliability_features()
                 .eval_set_size,
             None
         );

@@ -8,6 +8,7 @@
 //! MCP server (`hkask-mcp-experimentation`) and the host health bridge
 //! (`kask_bridge::experimentation_health_bridge`).
 
+mod read_model;
 pub mod reliability;
 pub mod store;
 pub mod types;

@@ -95,7 +95,8 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::DisqualifierOutcomeMissing(_)
         | ExperimentationError::DisqualifierTriggered(_)
         | ExperimentationError::DisqualifierEvidenceMissing(_)
-        | ExperimentationError::AffirmativeSelectionMissingReview => {
+        | ExperimentationError::AffirmativeSelectionMissingReview
+        | ExperimentationError::SelectionWithoutEvidence(_) => {
             McpToolError::new(McpErrorKind::FailedPrecondition, error.to_string())
         }
         ExperimentationError::Database(_)
@@ -584,9 +585,9 @@ impl ExperimentationServer {
                 },
                 (None, Some(outcome)) => {
                     let parsed = outcome.parse::<ScientificOutcome>().map_err(|_| {
-                        map_experimentation_error(
-                            ExperimentationError::UnknownScientificOutcome(outcome.clone()),
-                        )
+                        map_experimentation_error(ExperimentationError::UnknownScientificOutcome(
+                            outcome.clone(),
+                        ))
                     })?;
                     ResolutionToken::Scientific(parsed)
                 }
@@ -601,86 +602,6 @@ impl ExperimentationServer {
                     ));
                 }
             };
-            // S047-F01: Affirmative resolutions (`selected`, `corroborated`,
-            // `evidence_of_practical_equivalence`) require an active seal and
-            // recorded evaluations/fitness runs; negative/void resolutions stay
-            // open on unsealed experiments so saturated/early-terminated designs
-            // can resolve cleanly.
-            let is_affirmative = resolution.is_affirmative();
-            if is_affirmative {
-                let existing = self
-                    .store
-                    .experiment_by_id(&experiment_id)
-                    .map_err(map_experimentation_error)?;
-                if existing.status == ExperimentStatus::Resolved {
-                    return Err(map_experimentation_error(
-                        ExperimentationError::ExperimentResolved(experiment_id.clone()),
-                    ));
-                }
-                if resolution.requires_selected_variant() && selected_variant_id.is_none() {
-                    return Err(map_experimentation_error(
-                        ExperimentationError::SelectedWithoutVariant,
-                    ));
-                }
-                if let Some(ref var_id) = selected_variant_id {
-                    let variant = self
-                        .store
-                        .variant_by_id(var_id)
-                        .map_err(map_experimentation_error)?;
-                    if variant.experiment_id != experiment_id {
-                        return Err(map_experimentation_error(
-                            ExperimentationError::VariantNotInExperiment(
-                                var_id.clone(),
-                                experiment_id.clone(),
-                            ),
-                        ));
-                    }
-                }
-                let seal = self
-                    .store
-                    .seal_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?;
-                if seal.is_none() {
-                    return Err(map_experimentation_error(
-                        ExperimentationError::ExperimentNotSealed(experiment_id.clone()),
-                    ));
-                }
-                let fitness = self
-                    .store
-                    .fitness_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?;
-                let final_evals = self
-                    .store
-                    .final_evaluations_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?;
-                if let Some(ref var_id) = selected_variant_id {
-                    let has_runs = fitness
-                        .iter()
-                        .any(|f| f.variant_id == *var_id && f.run_count > 0)
-                        || final_evals
-                            .iter()
-                            .any(|e| e.variant_id == *var_id && e.run_count > 0);
-                    if !has_runs {
-                        return Err(McpToolError::new(
-                            McpErrorKind::FailedPrecondition,
-                            format!(
-                                "cannot select variant '{var_id}' with zero recorded fitness or final-evaluation runs"
-                            ),
-                        ));
-                    }
-                } else {
-                    let has_runs = fitness.iter().any(|f| f.run_count > 0)
-                        || final_evals.iter().any(|e| e.run_count > 0);
-                    if !has_runs {
-                        return Err(McpToolError::new(
-                            McpErrorKind::FailedPrecondition,
-                            format!(
-                                "cannot record affirmative scientific_outcome on experiment '{experiment_id}' with zero recorded evaluations"
-                            ),
-                        ));
-                    }
-                }
-            }
             let (record, experiment) = self
                 .store
                 .record_selection_with_outcomes(
@@ -725,7 +646,7 @@ impl ExperimentationServer {
                 ),
                 Err(error) => return Err(map_experimentation_error(error)),
             };
-            let experiment = store.experiment_by_id(&experiment_id).map_err(|error| {
+            let model = store.read_model(&experiment_id).map_err(|error| {
                 map_experimentation_error(match error {
                     ExperimentationError::ExperimentNotFound(_) => {
                         ExperimentationError::ArtifactNotFound(artifact_ref.clone())
@@ -734,24 +655,14 @@ impl ExperimentationServer {
                 })
             })?;
             let members = members.map_err(map_experimentation_error)?;
-            let reliability = store
-                .reliability_for_experiment_with_settings(&experiment_id, self.reliability_settings)
-                .map_err(map_experimentation_error)?;
+            let reliability = model.reliability(self.reliability_settings);
             let mut body = serde_json::json!({
                 "kind": kind,
-                "experiment": experiment,
-                "seal": store
-                    .seal_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?,
-                "fitness": store
-                    .fitness_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?,
-                "final_evaluations": store
-                    .final_evaluations_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?,
-                "selections": store
-                    .selections_for_experiment(&experiment_id)
-                    .map_err(map_experimentation_error)?,
+                "experiment": model.experiment,
+                "seal": model.seal,
+                "fitness": model.fitness,
+                "final_evaluations": model.final_evaluations,
+                "selections": model.selections,
                 "reliability": reliability,
             });
             let members_key = if kind == "variant" {
