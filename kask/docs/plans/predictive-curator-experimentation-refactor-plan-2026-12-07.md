@@ -787,7 +787,9 @@ per-sense-cycle tap in `CyberneticsLoop` wired at boot. It records
 snapshots only: the forecast sensor stays default-off, `calibrated` stays
 false, and no forecast is scored. The store's summary (count and
 first/last `observed_at`) is the seal packet's explicit baseline-window
-evidence. (2) seal the outcome definitions (what counts as a timeout or
+evidence. **Operator decision 2026-12-09:** let the baseline accrue before
+sealing; the initial ~10-minute zero-event window is not a representative
+climatology reference. (2) seal the outcome definitions (what counts as a timeout or
 saturation event within `horizon_secs`) and the calibration criterion
 before scoring — a draft packet for that gate is at
 `~/Documents/zk-data/e4-shadow-calibration-design-2026-12-08.md`; (3) run
