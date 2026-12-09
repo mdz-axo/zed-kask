@@ -43,6 +43,9 @@ use crate::runtime::{OperatorFeedbackObservation, RegulationLedger, StoredSkillS
 /// Default tick interval for the metacognition loop (30 seconds).
 pub(crate) const DEFAULT_TICK_INTERVAL: Duration = Duration::from_secs(30);
 
+/// Three missed 10s cybernetics ticks: the regulation loop is no longer live.
+const REGULATION_STALE_AFTER: chrono::Duration = chrono::Duration::seconds(30);
+
 /// Default variety deficit threshold for escalation.
 const DEFAULT_VARIETY_DEFICIT_THRESHOLD: u64 = 100;
 
@@ -116,6 +119,11 @@ pub struct HealthSnapshot {
     /// phase. Zero means no threshold was breached; a positive count means
     /// the Curator should self-calibrate or surface the breach to the user.
     pub escalation_count: usize,
+    /// Skill-feedback dispositions whose board delivery was not confirmed
+    /// on the most recent cycle. Zero means every computed skill alert was
+    /// retained (or there were none); positive makes the LoopView `Stalled`
+    /// so computed-but-undelivered feedback cannot read as healthy.
+    pub metacognition_delivery_failures: u64,
     /// Trust/absence assembly verdict (Fermi `LoopView`). Composes liveness,
     /// loop_model, panel_absence, and outcome_trust into a single `Reading`
     /// that distinguishes wiring-closed from turning from working.
@@ -363,13 +371,17 @@ impl MetacognitionLoop {
     /// ledger health and regulation health.
     ///
     /// Derives the four module readings:
-    /// - `liveness_trust`: `NeverRun` if `total_cycles == 0`, otherwise `Live`.
+    /// - `liveness_trust`: `NeverRun` if `total_cycles == 0`, `Stale` when the
+    ///   last cycle timestamp is missing or older than
+    ///   [`REGULATION_STALE_AFTER`], otherwise `Live`.
     /// - `loop_model`: `NotProducing` if `total_cycles == 0`, `Stalled` when
     ///   the latest cycle left deviations with no typed disposition (the
     ///   sensed-but-dropped defect class) or when a typed disposition's
     ///   delivery was not retained (the computed-but-not-delivered defect
     ///   class), `Producing` otherwise — the chain met its cycle's demand,
-    ///   which includes the zero-deviation homeostatic cycle.
+    ///   which includes the zero-deviation homeostatic cycle. Skill-feedback
+    ///   delivery failures from this loop's own act phase count as unmet
+    ///   demand too: computed-but-undelivered feedback is a live defect.
     /// - `panel_absence`: `Idle` before the first cycle, otherwise the sensor
     ///   bus reading (`Empty` for a measured zero, `Idle` for no data,
     ///   `Fault` for a configured source that could not be read, `Unknown`
@@ -378,14 +390,26 @@ impl MetacognitionLoop {
     fn compute_loop_view(
         regulation_health: &hkask_types::regulation::RegulationHealth,
         sensor_reading: crate::loops::SenseReading,
+        delivery_failures: u64,
     ) -> crate::loops::LoopView {
         use crate::loops::{LivenessTrust, LoopModel, OutcomeTrust, SenseReading};
 
         let total_cycles = regulation_health.total_cycles;
 
-        // Liveness: has the writer ever run?
+        // Liveness: has the writer run recently? A timestamped cycle older than
+        // the staleness threshold (or a legacy health record with none) is
+        // not evidence of a live loop, so it cannot carry a healthy reading.
+        let stale = total_cycles > 0
+            && regulation_health
+                .last_cycle_completed_at
+                .as_ref()
+                .is_none_or(|completed| {
+                    chrono::Utc::now().signed_duration_since(*completed) > REGULATION_STALE_AFTER
+                });
         let liveness_trust = if total_cycles == 0 {
             LivenessTrust::NeverRun
+        } else if stale {
+            LivenessTrust::Stale
         } else {
             LivenessTrust::Live
         };
@@ -400,6 +424,7 @@ impl MetacognitionLoop {
             LoopModel::NotProducing
         } else if regulation_health.last_cycle_undispositioned > 0
             || regulation_health.last_cycle_delivery_failures > 0
+            || delivery_failures > 0
         {
             LoopModel::Stalled
         } else {
@@ -437,11 +462,12 @@ impl MetacognitionLoop {
             inference_forecast: self.inference_forecast.read().clone(),
             variety_deficit: ledger_health.overall_deficit,
             critical_alerts: ledger_health.critical_count,
-            loop_view: Self::compute_loop_view(&regulation_health, sensor_reading),
+            loop_view: Self::compute_loop_view(&regulation_health, sensor_reading, 0),
             ledger_health,
             regulation_health,
             // Filled in after `compare` produces the alerts below.
             escalation_count: 0,
+            metacognition_delivery_failures: 0,
             native_first_rate,
         };
 
@@ -451,7 +477,13 @@ impl MetacognitionLoop {
         snapshot.escalation_count = alerts.len();
 
         // ── Act ────────────────────────────────────────────────────────
-        self.act(&snapshot, &alerts).await;
+        let delivery = self.act(&snapshot, &alerts).await;
+        snapshot.metacognition_delivery_failures = delivery.lost;
+        // The act phase can discover a delivery failure; recompute the
+        // composite reading so the stored snapshot does not report healthy
+        // feedback that never reached its review surface.
+        snapshot.loop_view =
+            Self::compute_loop_view(&snapshot.regulation_health, sensor_reading, delivery.lost);
 
         // Store the snapshot for external queries.
         *self.last_snapshot.write() = Some(snapshot);
@@ -677,7 +709,11 @@ impl MetacognitionLoop {
     }
 
     /// Act on the snapshot and alerts — log, drain incoming CyberneticsLoop alerts.
-    async fn act(&self, snapshot: &HealthSnapshot, alerts: &[EscalationAlert]) {
+    async fn act(
+        &self,
+        snapshot: &HealthSnapshot,
+        alerts: &[EscalationAlert],
+    ) -> crate::loops::core::DeliveryTally {
         // Log the health snapshot at `debug`. This tick fires every 30s
         // regardless of activity; the structured snapshot is diagnostic, not
         // an actionable signal. Actionable alerts (critical alerts, threshold
@@ -695,6 +731,7 @@ impl MetacognitionLoop {
         // Snapshot the board sink once per tick; never hold the lock across the
         // async delivery call.
         let escalation_sink = self.alert_escalation_sink.read().clone();
+        let mut delivery = crate::loops::core::DeliveryTally::default();
 
         // Log each alert produced by the metacognition loop's own threshold checks.
         for alert in alerts {
@@ -755,30 +792,42 @@ impl MetacognitionLoop {
                 )),
                 _ => None,
             };
-            if let (Some((condition, next_action)), Some(sink)) =
-                (board_condition, escalation_sink.as_ref())
-            {
-                let mut context = alert.context.clone();
-                if !context.is_object() {
-                    context = json!({});
-                }
-                if let Some(object) = context.as_object_mut() {
-                    object.insert("condition".to_string(), json!(condition.clone()));
-                    object.insert("next_action".to_string(), json!(next_action));
-                }
+            if let Some((condition, next_action)) = board_condition {
                 let output = format!("{condition} — {}; {next_action}", alert.message);
-                let confidence = if critical { 1.0 } else { 0.5 };
-                if let Err(error) = sink
-                    .try_persist_alert(&output, confidence, &context.to_string())
-                    .await
-                {
-                    tracing::warn!(
-                        target: "reg.curator.metacognition",
-                        condition = %condition,
-                        %error,
-                        "Failed to deliver skill feedback alert to the review board"
-                    );
+                let mut retained = false;
+                if let Some(sink) = escalation_sink.as_ref() {
+                    let mut context = alert.context.clone();
+                    if !context.is_object() {
+                        context = json!({});
+                    }
+                    if let Some(object) = context.as_object_mut() {
+                        object.insert("condition".to_string(), json!(condition.clone()));
+                        object.insert("next_action".to_string(), json!(next_action));
+                    }
+                    let confidence = if critical { 1.0 } else { 0.5 };
+                    match sink
+                        .try_persist_alert(&output, confidence, &context.to_string())
+                        .await
+                    {
+                        Ok(crate::AlertDeliveryOutcome::Confirmed(_)) => retained = true,
+                        Ok(crate::AlertDeliveryOutcome::Attempted) => {
+                            tracing::warn!(
+                                target: "reg.curator.metacognition",
+                                condition = %condition,
+                                "Skill feedback alert was only attempted, not confirmed"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "reg.curator.metacognition",
+                                condition = %condition,
+                                %error,
+                                "Failed to deliver skill feedback alert to the review board"
+                            );
+                        }
+                    }
                 }
+                delivery.record(retained);
             }
         }
 
@@ -812,6 +861,8 @@ impl MetacognitionLoop {
                 }
             }
         }
+
+        delivery
     }
 
     /// Get the last health snapshot synchronously (blocking RwLock read).

@@ -6,6 +6,31 @@ use super::actions::RegulatoryAction;
 use super::signals::Deviation;
 use crate::algedonic::RuntimeAlert;
 
+/// Delivery outcome of the typed dispositions one cycle routed.
+///
+/// `typed` counts every disposition sent through a delivery boundary;
+/// `retained` counts those a durable review surface accepted; `lost` counts
+/// the remainder. Notify is a handled observation, so it is retained by
+/// construction. Shared by CyberneticsLoop's alert routing and
+/// MetacognitionLoop's skill-feedback routing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DeliveryTally {
+    pub(crate) typed: u64,
+    pub(crate) retained: u64,
+    pub(crate) lost: u64,
+}
+
+impl DeliveryTally {
+    pub(crate) fn record(&mut self, retained: bool) {
+        self.typed = self.typed.saturating_add(1);
+        if retained {
+            self.retained = self.retained.saturating_add(1);
+        } else {
+            self.lost = self.lost.saturating_add(1);
+        }
+    }
+}
+
 /// Loop identifiers for the 4-loop model.
 ///
 /// VSM correspondence:
@@ -348,26 +373,30 @@ impl LoopView {
     /// Priority order (first match wins):
     /// 1. `NeverRun` -> `WiringClosed` — the loop is wired but has never
     ///    ticked. This is the dominant failure mode.
-    /// 2. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
+    /// 2. `Stale` -> `WiringClosed` — the loop ticked before but its latest
+    ///    cycle is outside the expected interval; it is not turning now.
+    /// 3. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
     ///    but can't sense.
-    /// 3. `Unknown` -> `Unobserved` — we can't read the sensor.
-    /// 4. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
+    /// 4. `Unknown` -> `Unobserved` — we can't read the sensor.
+    /// 5. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
     ///    observed, and claiming homeostasis would fabricate an observation.
-    /// 5. `NotProducing` -> `WiringClosed` — the chain is wired but not
+    /// 6. `NotProducing` -> `WiringClosed` — the chain is wired but not
     ///    turning (no ticks firing).
-    /// 6. `Untrusted` -> `Broken` — the loop is turning but actions are
+    /// 7. `Untrusted` -> `Broken` — the loop is turning but actions are
     ///    making things worse.
-    /// 7. `Stalled` -> `Broken` — deviations exist with no typed
+    /// 8. `Stalled` -> `Broken` — deviations exist with no typed
     ///    disposition (sensed, then dropped with no action) or a typed
     ///    disposition was not retained (computed, then lost): both are live
     ///    defects rather than "not enough data".
-    /// 8. `Trusted` + `Producing` -> `Turning` — the loop is turning and
-    ///    working with verified impact.
-    /// 9. `Producing` + `Unverified` -> `Homeostatic` — the loop is turning
-    ///    and met its latest cycle's demand (no deviations, or all
-    ///    dispositioned); impact is unverified, stated as a caveat rather
-    ///    than collapsing the state into "not enough data".
-    /// 10. Default -> `Unobserved` — genuinely not enough data to tell.
+    /// 9. `Stale` -> `WiringClosed` — the writer stopped; a stale loop
+    ///    cannot claim a current Homeostatic/Turning observation.
+    /// 10. `Trusted` + `Producing` -> `Turning` — the loop is turning and
+    ///     working with verified impact.
+    /// 11. `Producing` + `Unverified` -> `Homeostatic` — the loop is turning
+    ///     and met its latest cycle's demand (no deviations, or all
+    ///     dispositioned); impact is unverified, stated as a caveat rather
+    ///     than collapsing the state into "not enough data".
+    /// 12. Default -> `Unobserved` — genuinely not enough data to tell.
     pub fn compute_reading(
         loop_model: LoopModel,
         panel_absence: SenseReading,
@@ -423,13 +452,19 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 8: If the output is trusted and the chain is producing,
+        // Priority 8: If the writer stopped, a current Homeostatic/Turning
+        // observation would be fabricated from stale state.
+        if liveness_trust == LivenessTrust::Stale {
+            return Reading::WiringClosed;
+        }
+
+        // Priority 9: If the output is trusted and the chain is producing,
         // the loop is turning and working.
         if outcome_trust == OutcomeTrust::Trusted && loop_model == LoopModel::Producing {
             return Reading::Turning;
         }
 
-        // Priority 9: The chain met its cycle's demand with impact
+        // Priority 10: The chain met its cycle's demand with impact
         // unverified — healthy homeostasis, the ordinary quiet session.
         // `Unverified` is the only production outcome reading since the
         // rollout-impact pathway retired (2026-10-31); before this branch

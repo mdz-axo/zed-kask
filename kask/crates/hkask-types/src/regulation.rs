@@ -74,6 +74,11 @@ pub struct RegulationHealth {
     /// were none); positive is a feedback-delivery failure the LoopView
     /// assembly must read as Broken, never Homeostatic.
     pub last_cycle_delivery_failures: u64,
+    /// When the latest cycle completed. `None` means no cycle has written
+    /// this health record (or it predates the timestamp); a `Some` older
+    /// than the staleness threshold means the tick has stopped and the
+    /// LoopView must not read a stale Homeostatic.
+    pub last_cycle_completed_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 // ── RegulationSpan — Core Regulation Span Identifiers ────────────────────────────────────

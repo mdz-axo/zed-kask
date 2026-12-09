@@ -217,8 +217,8 @@ fn loop_view_composes_four_modules_into_reading() {
         "Producing (demand met) + Unverified -> Homeostatic, never Unobserved"
     );
 
-    // Stale + Empty + Producing + Unverified -> Homeostatic (was running,
-    // demand met; impact still unverified)
+    // Stale + Empty + Producing + Unverified -> WiringClosed: a stopped
+    // writer cannot claim a current healthy observation.
     let view = LoopView::new(
         LoopModel::Producing,
         SenseReading::Empty,
@@ -227,11 +227,12 @@ fn loop_view_composes_four_modules_into_reading() {
     );
     assert_eq!(
         view.reading,
-        Reading::Homeostatic,
-        "Stale + Producing + Unverified -> Homeostatic"
+        Reading::WiringClosed,
+        "Stale + Producing + Unverified -> WiringClosed"
     );
 
-    // Stale + Empty + Producing + Trusted -> Turning (was running, still verified)
+    // Stale + Empty + Producing + Trusted -> WiringClosed: even a verified
+    // prior outcome is not a current observation.
     let view = LoopView::new(
         LoopModel::Producing,
         SenseReading::Empty,
@@ -240,8 +241,8 @@ fn loop_view_composes_four_modules_into_reading() {
     );
     assert_eq!(
         view.reading,
-        Reading::Turning,
-        "Stale + Trusted + Producing -> Turning (stale but still verified)"
+        Reading::WiringClosed,
+        "Stale + Trusted + Producing -> WiringClosed"
     );
 
     // Live + Idle + Producing + Unverified -> Unobserved (sensor hasn't ticked)

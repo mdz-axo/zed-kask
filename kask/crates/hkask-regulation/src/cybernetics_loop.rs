@@ -35,6 +35,7 @@ use crate::sensor_provider::{SensorBus, VarietySensor};
 use crate::runtime::RegulationLedger;
 use crate::set_points::SetPoints;
 
+pub(crate) use crate::loops::core::DeliveryTally;
 use crate::loops::{CurationInput, LoopMetrics, TriggerOrigin};
 
 use hkask_types::CuratorDirective;
@@ -108,31 +109,6 @@ impl ConditionLogState {
             }
         });
         cleared
-    }
-}
-
-/// Delivery outcome of the typed dispositions one cycle routed.
-///
-/// `typed` counts every disposition sent through the routing boundary
-/// (Notify observations and Escalate deliveries); `retained` counts those a
-/// board or the regulation archive durably accepted; `lost` counts the
-/// remainder. Notify is a handled observation, so it is retained by
-/// construction.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct DeliveryTally {
-    pub(crate) typed: u64,
-    pub(crate) retained: u64,
-    pub(crate) lost: u64,
-}
-
-impl DeliveryTally {
-    fn record(&mut self, retained: bool) {
-        self.typed = self.typed.saturating_add(1);
-        if retained {
-            self.retained = self.retained.saturating_add(1);
-        } else {
-            self.lost = self.lost.saturating_add(1);
-        }
     }
 }
 

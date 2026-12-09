@@ -295,4 +295,8 @@ async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
     assert_eq!(health.last_cycle_deviations, 2);
     assert_eq!(health.last_cycle_undispositioned, 1);
     assert_eq!(health.last_cycle_delivery_failures, 1);
+    assert!(
+        health.last_cycle_completed_at.is_some(),
+        "a completed cycle carries its liveness timestamp"
+    );
 }

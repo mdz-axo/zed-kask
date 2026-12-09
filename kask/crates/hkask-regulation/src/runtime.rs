@@ -687,6 +687,7 @@ impl RegulationLedger {
         state.regulation_health.last_cycle_deviations = deviations;
         state.regulation_health.last_cycle_undispositioned = undispositioned;
         state.regulation_health.last_cycle_delivery_failures = delivery_failures;
+        state.regulation_health.last_cycle_completed_at = Some(chrono::Utc::now());
     }
 
     /// Get regulation health summary for metacognition.
