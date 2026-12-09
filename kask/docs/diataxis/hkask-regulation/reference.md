@@ -198,7 +198,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:159-282` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:115-350@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:201-254@CyberneticsLoop::with_set_points` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:206-259@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:143-160` |
 
 The procedure:
