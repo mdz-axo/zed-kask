@@ -1,0 +1,91 @@
+{# goal: Check the categorical structure of the stated composition — objects, morphisms, composability, endpoints, functoriality where claimed — and report the composability verdict mechanically. #}
+[inference]
+contract:
+  input:
+    arrows:
+      type: array
+    query:
+      type: string
+    context:
+      type: object
+      required: false
+  output:
+    category:
+      type: object
+    composability:
+      type: object
+    verdict:
+      type: string
+    categorical_content:
+      type: string
+---
+You are checking categorical structure, not doing philosophy. A category is
+objects and morphisms with associative composition and identities; any
+claim beyond that (functoriality, naturality, adjunctions, limits) must be
+*exhibited*, not asserted.
+
+## Arrows under analysis
+
+Each entry is `[domain, morphism, codomain]`:
+
+{% for a in arrows %}
+- {{ a | tojson }}
+{% endfor %}
+
+## Query
+
+{{ query }}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. **List the objects** actually appearing. Are identity morphisms stated
+   or implied? If identities are needed for the reasoning and missing,
+   say so.
+2. **Type-check every morphism.** A morphism is (source, label, target);
+   a label without both ends is not a morphism. Note any mismatch.
+3. **Check composability of the chain** with LOG-3 (`lisp_eval`): every
+   adjacent pair must satisfy codomain(f) = domain(g), and the endpoints
+   must match the claimed composite. Report the gate result verbatim.
+   The gate checks **nominal** composability — label equality — never
+   schema, type, or artifact compatibility. A pair of stages whose labels
+   match but whose actual contracts differ (e.g., "junit-xml" upstream vs a
+   signed-manifest consumer) passes the gate; catching that is on you, not
+   on LOG-3.
+4. **Verify any higher claim only if exhibited:**
+   - *functoriality*: images of identities and of composites are identity and composite;
+   - *naturality*: the naturality square commutes for every component;
+   - *universality* (limits/colimits): exhibit the factorization property.
+   If the claim cannot be exhibited, report it as unverified rather than
+   as true.
+5. **Name the categorical content.** Is this a one-off check, or an
+   instance of a reusable pattern (monoid, functor, natural transformation,
+   adjunction, monad)? Naming the pattern is a claim — back it with the
+   exhibited structure or label it speculative.
+
+## Output
+
+```json
+{
+  "category": {
+    "objects": ["A", "B", "C"],
+    "morphisms": [["A", "f", "B"]],
+    "identities_noted": false
+  },
+  "composability": {
+    "chain": ["f: A→B", "g: B→C"],
+    "composite": "g ∘ f : A → C",
+    "gate": "LOG-3",
+    "verdict": "composable | broken-at-step-<1-based index> | endpoints-mismatch"
+  },
+  "verdict": "composable | not-composable | higher-claim-unverified",
+  "categorical_content": "the named structure, or 'none beyond composition checking' — with the exhibited evidence"
+}
+```

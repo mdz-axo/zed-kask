@@ -1,171 +1,100 @@
-#!/usr/bin/env sh
-set -eu
+#!/usr/bin/env bash
+# zed-kask bootstrap installer.
+#
+# Two modes:
+#   source (default): clone the pinned release tag and build locally.
+#   binary (--binary): download the published release archive, verify its
+#     SHA-256 checksum, and install the prebuilt binaries.
+#
+# This wrapper is the supported curl|bash entry point. It always pins a
+# version (HKASK_VERSION, default 0.42.0); it never silently installs a
+# floating main branch. The lower-level kask/scripts/build/install.sh must be
+# run from a checkout (or through this wrapper) because it sources sibling
+# files.
+#
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --source
+#   bash script/install.sh --fast --skip-deps
+#
+# Environment:
+#   HKASK_VERSION       Release tag to install (default: 0.42.0)
+#   HKASK_REPO_URL      Git URL (default: https://github.com/mdz-axo/zed-kask.git)
+#   HKASK_RAW_URL_BASE  Raw script base (default: the zed-kask GitHub repo)
+#   HKASK_ALLOW_FALLBACK  Source mode only: fall back to main if tag is missing
+#
+set -euo pipefail
 
-# Downloads a tarball from https://zed.dev/releases and unpacks it
-# into ~/.local/. If you'd prefer to do this manually, instructions are at
-# https://zed.dev/docs/linux.
+HKASK_VERSION="${HKASK_VERSION:-0.42.0}"
+HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
+HKASK_RAW_URL_BASE="${HKASK_RAW_URL_BASE:-https://raw.githubusercontent.com/mdz-axo/zed-kask}"
+HKASK_ALLOW_FALLBACK="${HKASK_ALLOW_FALLBACK:-false}"
 
-main() {
-    platform="$(uname -s)"
-    arch="$(uname -m)"
-    channel="${ZED_CHANNEL:-stable}"
-    ZED_VERSION="${ZED_VERSION:-latest}"
-    # Use TMPDIR if available (for environments with non-standard temp directories)
-    if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ]; then
-        temp="$(mktemp -d "$TMPDIR/zed-XXXXXX")"
-    else
-        temp="$(mktemp -d "/tmp/zed-XXXXXX")"
-    fi
-
-    if [ "$platform" = "Darwin" ]; then
-        platform="macos"
-    elif [ "$platform" = "Linux" ]; then
-        platform="linux"
-    else
-        echo "Unsupported platform $platform"
+case "$HKASK_VERSION" in
+    *[!A-Za-z0-9.-]*)
+        echo "Invalid HKASK_VERSION: $HKASK_VERSION" >&2
         exit 1
-    fi
+        ;;
+esac
 
-    case "$platform-$arch" in
-        macos-arm64* | linux-arm64* | linux-aarch64)
-            arch="aarch64"
-            ;;
-        macos-x86* | linux-x86*)
-            arch="x86_64"
-            ;;
-        *)
-            echo "Unsupported platform or architecture"
+binary_mode=false
+for arg in "$@"; do
+    case "$arg" in
+        --binary) binary_mode=true ;;
+        --source) binary_mode=false ;;
+    esac
+done
+
+# File-based invocation: use this checkout directly. Piped invocation has no
+# usable BASH_SOURCE path, so it always bootstraps below.
+script_path="${BASH_SOURCE[0]:-}"
+if [ -n "$script_path" ] && [ -f "$script_path" ]; then
+    repo_root="$(cd "$(dirname "$script_path")/.." && pwd)"
+    if [ -x "$repo_root/kask/scripts/build/install.sh" ]; then
+        exec "$repo_root/kask/scripts/build/install.sh" "$@"
+    fi
+fi
+
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+
+if [ "$binary_mode" = true ]; then
+    # Download the installer scripts from the same pinned tag. The binary
+    # installer then downloads and verifies the release archive itself.
+    mkdir -p "$temp/kask/scripts/build"
+    for script in install.sh install-common.sh mcp-servers.txt build-monitor.sh; do
+        url="$HKASK_RAW_URL_BASE/v${HKASK_VERSION}/kask/scripts/build/$script"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL --retry 2 -o "$temp/kask/scripts/build/$script" "$url"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -qO "$temp/kask/scripts/build/$script" "$url"
+        else
+            echo "Binary installation requires curl or wget" >&2
             exit 1
-            ;;
-    esac
+        fi
+    done
+    chmod +x "$temp/kask/scripts/build/install.sh"
+    export HKASK_VERSION
+    "$temp/kask/scripts/build/install.sh" --binary "$@"
+    exit $?
+fi
 
-    if command -v curl >/dev/null 2>&1; then
-        curl () {
-            command curl -fL "$@"
-        }
-    elif command -v wget >/dev/null 2>&1; then
-        curl () {
-            wget -O- "$@"
-        }
+# Source mode: clone the pinned tag. --binary is the only path that skips
+# this checkout.
+if clone_err="$(git clone --depth 1 --branch "v${HKASK_VERSION}" "$HKASK_REPO_URL" "$temp/repo" 2>&1)"; then
+    :
+else
+    if [ "$HKASK_ALLOW_FALLBACK" = "true" ]; then
+        echo "Tag v${HKASK_VERSION} not found; HKASK_ALLOW_FALLBACK=true, cloning main" >&2
+        git clone --depth 1 "$HKASK_REPO_URL" "$temp/repo"
     else
-        echo "Could not find 'curl' or 'wget' in your path"
+        echo "Failed to clone tag v${HKASK_VERSION} from $HKASK_REPO_URL" >&2
+        echo "$clone_err" >&2
+        echo "Set HKASK_ALLOW_FALLBACK=true to clone main instead (not reproducible)." >&2
         exit 1
     fi
+fi
 
-    "$platform" "$@"
-
-    if [ "$(command -v zed)" = "$HOME/.local/bin/zed" ]; then
-        echo "Zed has been installed. Run with 'zed'"
-    else
-        echo "To run Zed from your terminal, you must add ~/.local/bin to your PATH"
-        echo "Run:"
-
-        case "$SHELL" in
-            *zsh)
-                echo "   echo 'export PATH=\$HOME/.local/bin:\$PATH' >> ~/.zshrc"
-                echo "   source ~/.zshrc"
-                ;;
-            *fish)
-                echo "   fish_add_path -U $HOME/.local/bin"
-                ;;
-            *)
-                echo "   echo 'export PATH=\$HOME/.local/bin:\$PATH' >> ~/.bashrc"
-                echo "   source ~/.bashrc"
-                ;;
-        esac
-
-        echo "To run Zed now, '~/.local/bin/zed'"
-    fi
-}
-
-linux() {
-    if [ -n "${ZED_BUNDLE_PATH:-}" ]; then
-        cp "$ZED_BUNDLE_PATH" "$temp/zed-linux-$arch.tar.gz"
-    else
-        echo "Downloading Zed version: $ZED_VERSION"
-        curl "https://cloud.zed.dev/releases/$channel/$ZED_VERSION/download?asset=zed&arch=$arch&os=linux&source=install.sh" > "$temp/zed-linux-$arch.tar.gz"
-    fi
-
-    suffix=""
-    if [ "$channel" != "stable" ]; then
-        suffix="-$channel"
-    fi
-
-    appid=""
-    case "$channel" in
-      stable)
-        appid="dev.zed.Zed"
-        ;;
-      nightly)
-        appid="dev.zed.Zed-Nightly"
-        ;;
-      preview)
-        appid="dev.zed.Zed-Preview"
-        ;;
-      dev)
-        appid="dev.zed.Zed-Dev"
-        ;;
-      *)
-        echo "Unknown release channel: ${channel}. Using stable app ID."
-        appid="dev.zed.Zed"
-        ;;
-    esac
-
-    # Unpack
-    rm -rf "$HOME/.local/zed$suffix.app"
-    mkdir -p "$HOME/.local/zed$suffix.app"
-    tar -xzf "$temp/zed-linux-$arch.tar.gz" -C "$HOME/.local/"
-
-    zed_editor="$HOME/.local/zed$suffix.app/libexec/zed-editor"
-    if [ -f "$zed_editor" ] && command -v ldd >/dev/null 2>&1; then
-        missing="$(ldd "$zed_editor" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/\1/p')"
-        if [ -n "$missing" ]; then
-            echo "Warning: your system is missing libraries that Zed needs:"
-            echo "$missing" | sed 's/^/    /'
-            echo "Install them with your package manager, or Zed will fail to start."
-        fi
-    fi
-
-    # Setup ~/.local directories
-    mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
-
-    # Link the binary
-    if [ -f "$HOME/.local/zed$suffix.app/bin/zed" ]; then
-        ln -sf "$HOME/.local/zed$suffix.app/bin/zed" "$HOME/.local/bin/zed"
-    else
-        # support for versions before 0.139.x.
-        ln -sf "$HOME/.local/zed$suffix.app/bin/cli" "$HOME/.local/bin/zed"
-    fi
-
-    # Copy .desktop file
-    desktop_file_path="$HOME/.local/share/applications/${appid}.desktop"
-    src_dir="$HOME/.local/zed$suffix.app/share/applications"
-    if [ -f "$src_dir/${appid}.desktop" ]; then
-        cp "$src_dir/${appid}.desktop" "${desktop_file_path}"
-    else
-        # Fallback for older tarballs
-        cp "$src_dir/zed$suffix.desktop" "${desktop_file_path}"
-    fi
-    sed -i "s|Icon=zed|Icon=$HOME/.local/zed$suffix.app/share/icons/hicolor/512x512/apps/zed.png|g" "${desktop_file_path}"
-    sed -i "s|Exec=zed|Exec=$HOME/.local/zed$suffix.app/bin/zed|g" "${desktop_file_path}"
-}
-
-macos() {
-    echo "Downloading Zed version: $ZED_VERSION"
-    curl "https://cloud.zed.dev/releases/$channel/$ZED_VERSION/download?asset=zed&os=macos&arch=$arch&source=install.sh" > "$temp/Zed-$arch.dmg"
-    hdiutil attach -quiet "$temp/Zed-$arch.dmg" -mountpoint "$temp/mount"
-    app="$(cd "$temp/mount/"; echo *.app)"
-    echo "Installing $app"
-    if [ -d "/Applications/$app" ]; then
-        echo "Removing existing $app"
-        rm -rf "/Applications/$app"
-    fi
-    ditto "$temp/mount/$app" "/Applications/$app"
-    hdiutil detach -quiet "$temp/mount"
-
-    mkdir -p "$HOME/.local/bin"
-    # Link the binary
-    ln -sf "/Applications/$app/Contents/MacOS/cli" "$HOME/.local/bin/zed"
-}
-
-main "$@"
+export HKASK_VERSION
+"$temp/repo/kask/scripts/build/install.sh" --source "$@"
+exit $?

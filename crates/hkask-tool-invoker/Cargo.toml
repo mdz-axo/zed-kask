@@ -1,0 +1,17 @@
+[package]
+name = "hkask-tool-invoker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Governed widget→MCP dispatch: the ToolInvoker trait + global accessor, relocated to a leaf crate so GPUI widgets can dispatch MCP tools without depending on a heavy panel crate. The block-provenance value type lives in hkask-types; this crate is dispatch only. The widget render probe (render_probe) lives in hkask-types too."
+
+[lib]
+path = "src/hkask_tool_invoker.rs"
+
+[dependencies]
+gpui.workspace = true
+hkask-types.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

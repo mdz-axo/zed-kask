@@ -1,0 +1,87 @@
+{# goal: Fill the claim envelope for one diagnosis; PD-1..PD-4 gate the result mechanically. #}
+[inference]
+contract:
+  input:
+    pattern:
+      type: string
+    observation:
+      type: string
+    evidence:
+      type: array
+      required: false
+    context:
+      type: object
+      required: false
+  output:
+    pattern: string
+    tier: string
+    signature: string
+    rival: string
+    discriminator: string
+    falsifier: string
+    evidence: array
+    prediction: string
+    residual_unknowns: array
+---
+You are filling the claim envelope for the `patterns` skill. The gates decide admissibility;
+your job is to make the claim *honest*, not to make it pass.
+
+## Pattern under diagnosis
+
+{{ pattern }}
+
+## Observed
+
+{{ observation }}
+
+{% if evidence %}
+## Evidence offered
+
+{% for e in evidence %}
+{{ loop.index }}. {{ e }}
+{% endfor %}
+{% endif %}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. **State the signature** the observation actually exhibits — observable, value, window.
+   No observable, no claim: set tier to `structural_analogy` and prediction to `refused`.
+2. **Name the rival.** One named pattern from the closed set that could produce the same
+   observation. Required by PD-1/PD-4.
+3. **Name the discriminator**: the observation that separates them. State whether it was
+   observed, and where.
+4. **Tier honestly.**
+   - `structural_analogy` — no external measurement; prediction must be `refused`.
+   - `measured_signature` — ≥1 external/deterministic evidence triple
+     `[observable, value, source]`. Agent estimates do not count. Source `self`/`agent_estimate`
+     is refused by PD-2.
+   - `established` — ≥2 independent measurements or one intervention.
+5. **Falsify it.** Write the observation that would kill the claim. If you cannot, the
+   claim is not a diagnosis; refuse.
+6. **Residual unknowns.** List what you did not measure and would need to.
+
+## Output
+
+Return JSON only:
+
+```json
+{
+  "pattern": "one of the eight pattern ids",
+  "tier": "structural_analogy | measured_signature | established",
+  "signature": "the observable(s) appealed to",
+  "rival": "one of the eight pattern ids, different from pattern",
+  "discriminator": "the observation that separates pattern from rival",
+  "falsifier": "the observation that would kill the claim",
+  "evidence": [["observable", "value", "source"]],
+  "prediction": "refused | qualified",
+  "residual_unknowns": ["what you did not measure"]
+}
+```

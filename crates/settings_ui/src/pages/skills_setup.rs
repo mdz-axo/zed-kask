@@ -2,7 +2,8 @@ use agent_skills::{Skill, SkillIndex, SkillSource, encode_skill_share_link};
 use anyhow::Context as _;
 use fs::RemoveOptions;
 use gpui::{
-    App, ClipboardItem, Entity, EntityId, PromptLevel, ScrollHandle, SharedString, Task, prelude::*,
+    App, ClipboardItem, Entity, EntityId, FontWeight, PromptLevel, ScrollHandle, SharedString,
+    Task, prelude::*,
 };
 use project::{Project, Worktree, WorktreeId};
 use std::path::PathBuf;
@@ -73,7 +74,6 @@ fn skill_location(
     cx: &App,
 ) -> SkillLocation {
     let worktree_id = match &skill.source {
-        SkillSource::BuiltIn => return SkillLocation::Local,
         SkillSource::Global => return SkillLocation::global(remote_project),
         SkillSource::ProjectLocal { worktree_id, .. } => worktree_id,
     };
@@ -135,6 +135,11 @@ pub(crate) fn copy_skill_share_link(
     })
 }
 
+/// Move a skill directory to the trash, project-aware: a project-local
+/// skill trashes through the project entry (so worktrees see the deletion)
+/// and a global skill through the host filesystem. The row is hidden from
+/// the settings list immediately (`hidden_deleted_skill_directory_paths`)
+/// and re-shown only if the trash fails.
 pub(crate) fn trash_skill(
     skill: &Skill,
     remote_project: Option<Entity<Project>>,
@@ -306,6 +311,9 @@ pub(crate) fn render_skills_setup_page(
                         ),
                 )
             } else {
+                let sections = group_skills_by_audience(&skills);
+                let show_section_headers = should_show_audience_headers(&sections);
+
                 this.track_scroll(scroll_handle)
                     .overflow_y_scroll()
                     .when_some(remote_host, |this, remote_host| {
@@ -317,28 +325,90 @@ pub(crate) fn render_skills_setup_page(
                             ),
                         )
                     })
-                    .children(skills.iter().enumerate().flat_map(|(i, skill)| {
-                        let mut elements: Vec<AnyElement> = vec![render_skill_row(
-                            skill,
-                            remote_project.clone(),
-                            settings_window,
-                            cx,
-                        )];
+                    .children(sections.into_iter().enumerate().flat_map(
+                        |(section_idx, (heading, group_skills))| {
+                            let mut elements: Vec<AnyElement> = Vec::new();
+                            if show_section_headers {
+                                elements.push(
+                                    div()
+                                        .px_8()
+                                        .pt(if section_idx == 0 {
+                                            rems_from_px(4.0_f32)
+                                        } else {
+                                            rems_from_px(16.0_f32)
+                                        })
+                                        .pb_1()
+                                        .child(
+                                            Label::new(format!(
+                                                "{heading} ({})",
+                                                group_skills.len()
+                                            ))
+                                            .size(LabelSize::Small)
+                                            .weight(FontWeight::SEMIBOLD)
+                                            .color(Color::Muted),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
 
-                        if i + 1 < skills.len() {
-                            elements.push(
-                                div()
-                                    .px_8()
-                                    .child(Divider::horizontal().flex_grow_1())
-                                    .into_any_element(),
-                            );
-                        }
+                            for (i, skill) in group_skills.iter().enumerate() {
+                                elements.push(render_skill_row(
+                                    skill,
+                                    remote_project.clone(),
+                                    settings_window,
+                                    cx,
+                                ));
 
-                        elements
-                    }))
+                                if i + 1 < group_skills.len() {
+                                    elements.push(
+                                        div()
+                                            .px_8()
+                                            .child(Divider::horizontal().flex_grow_1())
+                                            .into_any_element(),
+                                    );
+                                }
+                            }
+
+                            elements
+                        },
+                    ))
             }
         })
         .into_any_element()
+}
+
+/// Group skills into ordered audience sections for the Settings > Skills page.
+/// Empty sections are omitted so project tabs with only custom skills stay clean.
+fn group_skills_by_audience(skills: &[Skill]) -> Vec<(&'static str, Vec<&Skill>)> {
+    let mut user = Vec::new();
+    let mut platform = Vec::new();
+    let mut curator = Vec::new();
+    let mut other = Vec::new();
+
+    for skill in skills {
+        match skill.audience.as_deref() {
+            Some("user") => user.push(skill),
+            Some("platform") => platform.push(skill),
+            Some("curator") => curator.push(skill),
+            _ => other.push(skill),
+        }
+    }
+
+    [
+        ("User", user),
+        ("Platform", platform),
+        ("Curator", curator),
+        ("Other", other),
+    ]
+    .into_iter()
+    .filter(|(_, group)| !group.is_empty())
+    .collect()
+}
+
+/// Omit section headers when every displayed skill is uncategorized ("Other"),
+/// such as a project tab containing only custom skills without `audience:`.
+fn should_show_audience_headers(sections: &[(&'static str, Vec<&Skill>)]) -> bool {
+    !(sections.len() == 1 && sections[0].0 == "Other")
 }
 
 /// `remote_project` is the one this row was rendered for. Its actions use it
@@ -355,6 +425,7 @@ fn render_skill_row(
     let skill_file_path = skill.skill_file_path.clone();
     let directory_path = skill.directory_path.clone();
     let skill_name = skill.name.clone();
+    let is_core = skill.core;
 
     let (skill_scope, shared_scope) = match &skill.source {
         SkillSource::ProjectLocal { .. } => ("project", "used in this project"),
@@ -379,25 +450,51 @@ fn render_skill_row(
     let title = h_flex()
         .ml(rems_from_px(-22.0_f32))
         .gap_1()
-        .child({
+        // Core skills: show a shield icon with "Core skill" tooltip instead
+        // of the visibility toggle. Core skills cannot be edited or deleted.
+        .when(is_core, |this| {
+            this.child(
+                IconButton::new(
+                    SharedString::from(format!("core-{}", skill.name)),
+                    IconName::BoltOutlined,
+                )
+                .tab_index(0_isize)
+                .shape(ui::IconButtonShape::Square)
+                .icon_size(IconSize::Small)
+                .icon_color(Color::Accent)
+                .tooltip(Tooltip::text("Core skill — always on, not editable")),
+            )
+        })
+        .when(!is_core, |this| {
             let share_skill = skill.clone();
             let remote_project = remote_project.clone();
-            IconButton::new(
-                SharedString::from(format!("share-{}", skill.name)),
-                share_icon,
+            this.child(
+                IconButton::new(
+                    SharedString::from(format!("share-{}", skill.name)),
+                    share_icon,
+                )
+                .tab_index(0_isize)
+                .shape(ui::IconButtonShape::Square)
+                .icon_size(IconSize::Small)
+                .icon_color(share_icon_color)
+                .tooltip(Tooltip::text("Copy Share Link"))
+                .visible_on_hover(&group)
+                .on_click(cx.listener(
+                    move |settings_window, _event, _window, cx| {
+                        copy_skill_share_link(
+                            &share_skill,
+                            remote_project.clone(),
+                            settings_window,
+                            cx,
+                        )
+                        .detach();
+                    },
+                )),
             )
-            .tab_index(0_isize)
-            .shape(ui::IconButtonShape::Square)
-            .icon_size(IconSize::Small)
-            .icon_color(share_icon_color)
-            .tooltip(Tooltip::text("Copy Share Link"))
-            .visible_on_hover(&group)
-            .on_click(cx.listener(move |settings_window, _event, _window, cx| {
-                copy_skill_share_link(&share_skill, remote_project.clone(), settings_window, cx)
-                    .detach();
-            }))
         })
-        .child(Label::new(skill.name.clone()))
+        .child(
+            Label::new(skill.name.clone()).when(is_core, |this| this.weight(FontWeight::SEMIBOLD)),
+        )
         .when_some(warning_message, |this, warning_message| {
             this.child(
                 h_flex()
@@ -429,97 +526,171 @@ fn render_skill_row(
         .child(
             h_flex()
                 .gap_2()
-                .child(
-                    IconButton::new(
-                        SharedString::from(format!("delete-{}", skill.name)),
-                        IconName::Trash,
-                    )
-                    .tab_index(0_isize)
-                    .icon_size(IconSize::Small)
-                    .tooltip(Tooltip::text("Delete Skill"))
-                    .on_click(cx.listener(
-                        move |settings_window, _event, window, cx| {
-                            let directory_path = directory_path.clone();
-                            if settings_window
-                                .hidden_deleted_skills
-                                .contains(&deleted_skill)
-                            {
-                                return;
-                            }
-
-                            let prompt_message =
-                                format!("Delete the {skill_scope} skill \"{skill_name}\"?");
-                            let prompt_detail = format!(
-                                "This will move {} to the trash. This skill is shared with other \
-                                 agent tools {shared_scope}, so it will no longer be available to \
-                                 them either.",
-                                directory_path.compact().display(),
-                            );
-                            let answer = window.prompt(
-                                PromptLevel::Info,
-                                &prompt_message,
-                                Some(&prompt_detail),
-                                &["Delete", "Cancel"],
-                                cx,
-                            );
-
-                            let delete_skill = delete_skill.clone();
-                            let remote_project = remote_project.clone();
-                            cx.spawn(async move |settings_window, cx| {
-                                if answer.await != Ok(0) {
+                // Core skills: no delete or open buttons — they are locked.
+                .when(!is_core, |this| {
+                    this.child(
+                        IconButton::new(
+                            SharedString::from(format!("delete-{}", skill.name)),
+                            IconName::Trash,
+                        )
+                        .tab_index(0_isize)
+                        .icon_size(IconSize::Small)
+                        .tooltip(Tooltip::text("Delete Skill"))
+                        .on_click(cx.listener(
+                            move |settings_window, _event, window, cx| {
+                                let directory_path = directory_path.clone();
+                                if settings_window
+                                    .hidden_deleted_skills
+                                    .contains(&deleted_skill)
+                                {
                                     return;
                                 }
-                                let Ok(trash_task) =
-                                    settings_window.update(cx, |settings_window, cx| {
-                                        trash_skill(
-                                            &delete_skill,
-                                            remote_project,
-                                            settings_window,
-                                            cx,
-                                        )
-                                    })
-                                else {
-                                    return;
-                                };
-                                trash_task.await;
-                            })
-                            .detach();
-                        },
-                    )),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("open-{}", skill.name)), "Open")
-                        .tab_index(0_isize)
-                        .style(ButtonStyle::OutlinedGhost)
-                        .size(ButtonSize::Medium)
-                        .end_icon(
-                            Icon::new(IconName::ArrowUpRight)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .on_click(cx.listener(move |settings_window, _event, window, cx| {
-                            let skill_file_path = skill_file_path.clone();
-                            let Some(original_window) = settings_window.original_window else {
-                                return;
-                            };
-                            original_window
-                                .update(cx, |multi_workspace, original_window, cx| {
-                                    let workspace = multi_workspace.workspace().clone();
-                                    workspace.update(cx, |workspace, cx| {
-                                        workspace
-                                            .open_abs_path(
-                                                skill_file_path,
-                                                Default::default(),
-                                                original_window,
+
+                                let prompt_message =
+                                    format!("Delete the {skill_scope} skill \"{skill_name}\"?");
+                                let prompt_detail = format!(
+                                    "This will move {} to the trash. This skill is shared with other \
+                                     agent tools {shared_scope}, so it will no longer be available to \
+                                     them either.",
+                                    directory_path.compact().display(),
+                                );
+                                let answer = window.prompt(
+                                    PromptLevel::Info,
+                                    &prompt_message,
+                                    Some(&prompt_detail),
+                                    &["Delete", "Cancel"],
+                                    cx,
+                                );
+
+                                let delete_skill = delete_skill.clone();
+                                let remote_project = remote_project.clone();
+                                cx.spawn(async move |settings_window, cx| {
+                                    if answer.await != Ok(0) {
+                                        return;
+                                    }
+
+                                    let Ok(trash_task) =
+                                        settings_window.update(cx, |settings_window, cx| {
+                                            trash_skill(
+                                                &delete_skill,
+                                                remote_project,
+                                                settings_window,
                                                 cx,
                                             )
-                                            .detach_and_log_err(cx);
-                                    });
+                                        })
+                                    else {
+                                        return;
+                                    };
+                                    trash_task.await;
                                 })
-                                .log_err();
-                            window.remove_window();
-                        })),
-                ),
+                                .detach();
+                            },
+                        )),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("open-{}", skill.name)), "Open")
+                            .tab_index(0_isize)
+                            .style(ButtonStyle::OutlinedGhost)
+                            .size(ButtonSize::Medium)
+                            .end_icon(
+                                Icon::new(IconName::ArrowUpRight)
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted),
+                            )
+                            .on_click(cx.listener(move |settings_window, _event, window, cx| {
+                                let skill_file_path = skill_file_path.clone();
+                                let Some(original_window) = settings_window.original_window else {
+                                    return;
+                                };
+                                original_window
+                                    .update(cx, |multi_workspace, original_window, cx| {
+                                        let workspace = multi_workspace.workspace().clone();
+                                        workspace.update(cx, |workspace, cx| {
+                                            workspace
+                                                .open_abs_path(
+                                                    skill_file_path,
+                                                    Default::default(),
+                                                    original_window,
+                                                    cx,
+                                                )
+                                                .detach_and_log_err(cx);
+                                        });
+                                    })
+                                    .log_err();
+                                window.remove_window();
+                            })),
+                    )
+                })
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skill_with_audience(name: &str, audience: Option<&str>) -> Skill {
+        Skill {
+            name: name.to_string(),
+            description: format!("Description for {name}"),
+            source: SkillSource::Global,
+            directory_path: PathBuf::from(format!("/skills/{name}")),
+            skill_file_path: PathBuf::from(format!("/skills/{name}/SKILL.md")),
+            load_warnings: Vec::new(),
+            disable_model_invocation: false,
+            dependencies: Vec::new(),
+            core: false,
+            audience: audience.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn group_skills_by_audience_orders_sections_and_omits_empty() {
+        let skills = vec![
+            skill_with_audience("alpha", Some("curator")),
+            skill_with_audience("beta", None),
+            skill_with_audience("gamma", Some("user")),
+            skill_with_audience("delta", Some("user")),
+        ];
+
+        let grouped = group_skills_by_audience(&skills);
+        let summary: Vec<(&str, Vec<&str>)> = grouped
+            .into_iter()
+            .map(|(heading, items)| {
+                (
+                    heading,
+                    items.into_iter().map(|s| s.name.as_str()).collect(),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            summary,
+            vec![
+                ("User", vec!["gamma", "delta"]),
+                ("Curator", vec!["alpha"]),
+                ("Other", vec!["beta"]),
+            ]
+        );
+        assert!(should_show_audience_headers(&group_skills_by_audience(
+            &skills
+        )));
+    }
+
+    #[test]
+    fn solo_other_section_omits_audience_header() {
+        let custom_only = vec![
+            skill_with_audience("custom-a", None),
+            skill_with_audience("custom-b", None),
+        ];
+        let sections = group_skills_by_audience(&custom_only);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].0, "Other");
+        assert!(!should_show_audience_headers(&sections));
+
+        let user_only = vec![skill_with_audience("user-a", Some("user"))];
+        assert!(should_show_audience_headers(&group_skills_by_audience(
+            &user_only
+        )));
+    }
 }

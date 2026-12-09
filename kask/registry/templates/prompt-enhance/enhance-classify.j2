@@ -1,0 +1,156 @@
+{# goal: Classify the input prompt against the 7-type taxonomy, surface fragile claims in risks, validate effort and output_format, and resolve unfold_mode. #}
+[inference]
+contract:
+  input:
+    prompt:
+      type: string
+      description: The input prompt to enhance
+    effort:
+      type: string
+      enum:
+      - low
+      - medium
+      - high
+      default: medium
+      description: Effort tier controlling which phases run and convergence thresholds
+    output_format:
+      type: string
+      enum:
+      - inline
+      - file
+      - both
+      default: inline
+      description: inline = return in code block (default); file = write to disk; both = inline + file
+    output_path:
+      type: string
+      required: false
+      description: Optional explicit file path for file/both output. If omitted, a default is derived.
+    context:
+      type: object
+      required: false
+      description: Optional context — target model, intended consumer (skill .j2, agent system prompt, chat, infra template)
+    task:
+      type: string
+      description: The user's task description
+    unfold_mode:
+      type: string
+      enum:
+      - auto
+      - rewrite_only
+      - inquiry
+      - task_graph
+      default: auto
+      required: false
+      description: Whether to only rewrite or unfold into an inquiry or dependency-ordered task graph
+  output:
+    prompt_type:
+      type: string
+      enum:
+      - coding
+      - reasoning
+      - creative
+      - classification
+      - extraction
+      - agent-task
+      - meta
+    effort_tier:
+      type: string
+      enum:
+      - low
+      - medium
+      - high
+    output_format_resolved:
+      type: string
+      enum:
+      - inline
+      - file
+      - both
+    output_path_resolved:
+      type: string
+    checkability_map:
+      type: array
+      description: Claim or obligation, proposed check kind, and whether a runnable oracle is known; empty when none applies
+    risks:
+      type: array
+      description: Type-specific risks and fragile Inference-tier claims surfaced for rewrite attention
+    unfold_mode_resolved:
+      type: string
+      enum:
+      - rewrite_only
+      - inquiry
+      - task_graph
+      - clarify_first
+      description: Resolved unfolding mode
+    anchor_terms:
+      type: array
+      description: 2-4 domain/methodology terms for onto_anchor + zk-ref-open (empty if rewrite_only or clarify_first)
+    finer_pico_framing:
+      type: object
+      description: FINER/PICO framing and clarifying_questions (empty object {} when rewrite_only)
+---
+{# Phase 1: Classify prompt type, validate effort/output, triage unfolding #}
+{#
+  Reference model:
+    Liu, Y.-Y., Zheng, Z., Zhang, F. et al. "A comprehensive taxonomy of
+    prompt engineering techniques for large language models." Frontiers of
+    Computer Science 20, 2003601 (2026). DOI: 10.1007/s11704-025-50058-z.
+    The 4 aspects: (1) profile & instruction, (2) knowledge,
+    (3) reasoning & planning, (4) reliability.
+#}
+
+You are the classification router for `prompt-enhance`. Classify the input prompt, surface fragile claims in `risks`, and resolve `unfold_mode`.
+
+## Step 1 — Type Classification & Semantic Risks
+Pick one dominant type (note any secondary in `risks`):
+- `coding` (code/refactor/fix, testable criteria)
+- `reasoning` (analysis/diagnosis/comparison, no code)
+- `creative` (prose/narrative/persona)
+- `classification` (fixed label space)
+- `extraction` (unstructured → structured fields)
+- `agent-task` (tool use, iteration, termination)
+- `meta` (prompt about prompts)
+
+Flag any fragile Inference-tier claims (ungrounded behavioral assumptions or OUGHT/IS conflicts) in `risks`.
+
+## Step 2 — Unfold Triage & Optional Framing
+Resolve `unfold_mode` (default `auto`):
+- If critical functional intent is missing or untestable → `clarify_first` and populate `finer_pico_framing.clarifying_questions` instead of inventing scope.
+- Otherwise, under `auto`, default to `rewrite_only` for routine or single-goal prompts. Escalate to `inquiry` (competing hypotheses) or `task_graph` (multi-step DAG) only when the prompt is genuinely multi-stage research/engineering or `effort == high`.
+- Only when `unfold_mode_resolved` is `inquiry` or `task_graph`:
+  - Extract 2–4 `anchor_terms` for Step 1.5 (`onto_anchor` + `zk-ref-open`).
+  - Populate `finer_pico_framing` (explicit/implied objectives + counterfactual falsifier) and `checkability_map` (`finite|formal|empirical|judgment|none`; candidate checks only, never claim they ran).
+- When `rewrite_only`: leave `anchor_terms: []`, `finer_pico_framing: {}`, and `checkability_map: []` (unless a consequential check obligation is explicit).
+
+## Step 3 — Effort & Output Resolution
+- Validate `effort` (default `medium`; never silently downgrade `high`).
+- Resolve `output_format` (default `inline`). If `file` or `both` with no `output_path`, derive `~/Documents/zk-data/skills/prompt-enhance/{date}-{run}/enhanced-<type>.md`.
+
+## Context
+```json
+{
+  "prompt": {{ prompt | tojson }},
+  "effort": {{ effort | tojson }},
+  "output_format": {{ output_format | tojson }},
+  "unfold_mode": {{ unfold_mode | default("auto") | tojson }},
+  "output_path": {{ output_path | tojson }},
+  "context": {{ context | tojson }},
+  "task": {{ task | tojson }}
+}
+```
+
+## Output
+
+Return JSON only:
+```json
+{
+  "prompt_type": "coding|reasoning|creative|classification|extraction|agent-task|meta",
+  "effort_tier": "low|medium|high",
+  "output_format_resolved": "inline|file|both",
+  "output_path_resolved": "resolved path or empty string",
+  "unfold_mode_resolved": "rewrite_only|inquiry|task_graph|clarify_first",
+  "anchor_terms": [],
+  "finer_pico_framing": {},
+  "checkability_map": [],
+  "risks": ["type-specific risk or fragile claim"]
+}
+```

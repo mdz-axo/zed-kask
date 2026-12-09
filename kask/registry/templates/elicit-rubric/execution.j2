@@ -1,0 +1,70 @@
+{# goal: Render a stage-aware execution worksheet for a validated rubric assessment: automated findings and deferrals, human-mediated proposals for confirmation, or a blank human-managed worksheet. Deterministic; no model call and no verdict computation. #}
+[inference]
+contract:
+  input:
+    pack: object
+    subject_uri: string
+    subject_digest: string
+    worksheet: object
+    analytic_descriptors: array|null
+  output:
+    worksheet_markdown: string
+---
+# Execution worksheet: {{ pack.id }}
+
+- **Pack version:** {{ pack.version }}
+- **Subject:** {{ subject_uri }}
+- **Subject digest:** {{ subject_digest }}
+- **Execution stage:** {{ worksheet.stage }}
+- **Reviewer:** {{ worksheet.reviewer | default("not assigned") }}
+
+{{ worksheet.instructions }}
+
+## Criteria
+
+{% for row in worksheet.rows | default([]) %}
+### {{ row.criterion.id }} — {{ row.criterion.class }}
+
+- **Statement:** {{ row.criterion.statement }}
+- **Authority:** {{ row.criterion.authority }}
+- **Evidence rule:** {{ row.criterion.evidence_rule }}
+- **Assignment:** {{ row.assignment.mode | default("unassigned") }} ({{ row.assignment.assignee | default("unassigned") }})
+- **Prompt:** {{ row.prompt }}
+{% for descriptor in analytic_descriptors | default([]) %}
+{% if descriptor.a_plus_criterion_id == row.criterion.id or descriptor.b_criterion_id == row.criterion.id %}
+- **Analytic descriptor:** {{ descriptor.id }}
+- **Descriptor context:** {{ descriptor.context }}
+{% if descriptor.a_plus_criterion_id == row.criterion.id %}
+- **Descriptor role:** A+ (more consequential, still independently assessed)
+{% else %}
+- **Descriptor role:** B (independent, not a substitute for A+)
+{% endif %}
+- **Independence check:** {{ descriptor.independence_note }} (confirmed by {{ descriptor.independence_confirmed_by }})
+- **Priority check:** {{ descriptor.priority_note }} (confirmed by {{ descriptor.priority_confirmed_by }})
+- **Qualitative labels only:** both met = Excellent; A+ only = Achieved; B only = In progress; neither = Not achieved. No score, total, or aggregate is computed.
+{% endif %}
+{% endfor %}
+{% if row.finding %}
+- **Finding:** {{ row.finding.verdict }}
+- **Assessor:** {{ row.finding.assessor }}
+- **Produced by:** {{ row.finding.produced_by }}
+- **Confirmed by:** {{ row.finding.confirmed_by | default("not confirmed") }}
+- **Evidence:**{% for ref in row.finding.evidence_refs | default([]) %} {{ ref }}{% if not loop.last %};{% endif %}{% endfor %}
+- **Note:** {{ row.finding.note }}
+{% if row.finding.rating is defined and row.finding.rating is not none %}
+- **Rating:** {{ row.finding.rating }}
+{% endif %}
+{% else %}
+- **Finding:** ______________________________________________
+- **Evidence:** _____________________________________________
+- **Rationale:** ____________________________________________
+{% endif %}
+
+{% endfor %}
+## Closure
+
+This worksheet is an assessment instrument, not acceptance. A named human must
+close the assessment. The rubric outcome is evidence for that decision; it
+never replaces it.
+
+Output: `worksheet_markdown`.

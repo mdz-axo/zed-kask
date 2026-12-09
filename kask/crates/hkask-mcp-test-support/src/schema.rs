@@ -1,0 +1,80 @@
+//! Shared assertions for tool-schema pin tests.
+//!
+//! Three per-server test modules re-implemented the same two checks: every
+//! registered tool publishes a closed input schema (`additionalProperties:
+//! false`), and every closed-vocabulary property enumerates its values in
+//! the live schema. The `$ref`-following navigation in particular drifted
+//! between copies (one site did not follow `$ref` inside `anyOf` arms). One
+//! implementation lives here; the servers pass their tool list in.
+
+/// Assert every tool publishes `additionalProperties: false`, except the
+/// names in `except` (e.g. a tool that takes no arguments at all).
+pub fn assert_closed_schemas(tools: &[rmcp::model::Tool], except: &[&str]) {
+    for tool in tools {
+        if except.contains(&tool.name.as_ref()) {
+            continue;
+        }
+        let schema =
+            serde_json::to_value(&tool.input_schema).expect("tool input schema serializes");
+        assert_eq!(
+            schema["additionalProperties"],
+            serde_json::json!(false),
+            "{} must refuse unknown arguments in its schema",
+            tool.name
+        );
+    }
+}
+
+/// Navigate `path` within a tool's schema, following `$ref` pointers into
+/// the schema's own `$defs` at every step (top level and inside `anyOf`
+/// arms), and return the `enum` values carried there as strings.
+///
+/// Panics when the tool is not registered, a path segment is missing, or no
+/// enum is found — these are pin tests, so a loud failure is the point.
+pub fn enum_values(tools: &[rmcp::model::Tool], tool: &str, path: &[&str]) -> Vec<String> {
+    let schema = tools
+        .iter()
+        .find(|candidate| candidate.name == tool)
+        .map(|candidate| serde_json::to_value(&candidate.input_schema).expect("schema serializes"))
+        .unwrap_or_else(|| panic!("{tool} is registered"));
+
+    fn follow_ref<'s>(
+        schema: &'s serde_json::Value,
+        node: &'s serde_json::Value,
+    ) -> &'s serde_json::Value {
+        match node.get("$ref").and_then(|value| value.as_str()) {
+            Some(reference) => {
+                let name = reference
+                    .rsplit('/')
+                    .next()
+                    .expect("$ref names a definition");
+                &schema["$defs"][name]
+            }
+            None => node,
+        }
+    }
+
+    let mut node = follow_ref(&schema, &schema);
+    for key in path {
+        node = follow_ref(&schema, &node[*key]);
+    }
+
+    let values = node
+        .get("enum")
+        .or_else(|| {
+            node.get("anyOf")
+                .and_then(|arms| arms.as_array())
+                .and_then(|arms| {
+                    arms.iter()
+                        .map(|arm| follow_ref(&schema, arm))
+                        .find_map(|arm| arm.get("enum"))
+                })
+        })
+        .and_then(|values| values.as_array())
+        .unwrap_or_else(|| panic!("{tool} {path:?} carries no enum: {node}"));
+
+    values
+        .iter()
+        .map(|value| value.as_str().expect("enum value is a string").to_string())
+        .collect()
+}

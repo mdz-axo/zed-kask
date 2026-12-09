@@ -7,19 +7,17 @@ use fs::Fs;
 use futures::channel::mpsc;
 use futures::{Future, StreamExt};
 use gpui::{App, AppContext as _, BackgroundExecutor, Task};
-use http_client::{self, AsyncBody, HttpClient, HttpClientWithUrl, Method, Request};
+use http_client::HttpClientWithUrl;
 use parking_lot::Mutex;
 use regex::Regex;
 use release_channel::ReleaseChannel;
 use settings::{Settings, SettingsStore};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::Write;
 use std::sync::LazyLock;
 use std::time::Instant;
-use std::{env, mem, path::PathBuf, sync::Arc, time::Duration};
-use telemetry_events::{Event, EventRequestBody, EventWrapper};
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use telemetry_events::{Event, EventWrapper};
 
 pub struct TelemetrySubscription {
     pub historical_events: Result<HistoricalEvents>,
@@ -38,7 +36,6 @@ use self::event_coalescer::EventCoalescer;
 
 pub struct Telemetry {
     clock: Arc<dyn SystemClock>,
-    http_client: Arc<HttpClientWithUrl>,
     executor: BackgroundExecutor,
     state: Arc<Mutex<TelemetryState>>,
 }
@@ -49,12 +46,9 @@ struct TelemetryState {
     installation_id: Option<Arc<str>>, // Per app installation (different for dev, nightly, preview, and stable)
     session_id: Option<String>,        // Per app launch
     metrics_id: Option<Arc<str>>,      // Per logged-in user
-    release_channel: Option<ReleaseChannel>,
-    architecture: &'static str,
     events_queue: Vec<EventWrapper>,
     flush_events_task: Option<Task<()>>,
 
-    log_file: Option<File>,
     is_staff: Option<bool>,
     first_event_date_time: Option<Instant>,
     event_coalescer: EventCoalescer,
@@ -62,7 +56,6 @@ struct TelemetryState {
     worktrees_with_project_type_events_sent: HashSet<WorktreeId>,
 
     os_name: String,
-    desktop_environment: Option<String>,
     app_version: String,
     os_version: Option<String>,
 
@@ -215,20 +208,17 @@ pub fn os_version() -> String {
 impl Telemetry {
     pub fn new(
         clock: Arc<dyn SystemClock>,
-        client: Arc<HttpClientWithUrl>,
+        _client: Arc<HttpClientWithUrl>,
         cx: &mut App,
     ) -> Arc<Self> {
         let state = Arc::new(Mutex::new(TelemetryState {
             settings: *TelemetrySettings::get_global(cx),
-            architecture: env::consts::ARCH,
-            release_channel: ReleaseChannel::try_global(cx),
             system_id: None,
             installation_id: None,
             session_id: None,
             metrics_id: None,
             events_queue: Vec::new(),
             flush_events_task: None,
-            log_file: None,
             is_staff: None,
             first_event_date_time: None,
             event_coalescer: EventCoalescer::new(clock.clone()),
@@ -237,24 +227,12 @@ impl Telemetry {
 
             os_version: None,
             os_name: os_name(cx),
-            desktop_environment: cx
-                .graphical_environment()
-                .and_then(|environment| environment.desktop_environment()),
             app_version: release_channel::AppVersion::global(cx).to_string(),
             subscribers: Vec::new(),
         }));
 
-        cx.background_spawn({
-            let state = state.clone();
-            let os_version = os_version();
-            state.lock().os_version = Some(os_version);
-            async move {
-                if let Some(tempfile) = File::create(Self::log_file_path()).ok() {
-                    state.lock().log_file = Some(tempfile);
-                }
-            }
-        })
-        .detach();
+        // zed-kask: D122 — do not create/truncate `telemetry.log` upload spool.
+        state.lock().os_version = Some(os_version());
 
         cx.observe_global::<SettingsStore>({
             let state = state.clone();
@@ -268,7 +246,6 @@ impl Telemetry {
 
         let this = Arc::new(Self {
             clock,
-            http_client: client,
             executor: cx.background_executor().clone(),
             state,
         });
@@ -641,78 +618,15 @@ impl Telemetry {
         self.state.lock().is_staff
     }
 
-    fn build_request(
-        self: &Arc<Self>,
-        // We take in the JSON bytes buffer so we can reuse the existing allocation.
-        mut json_bytes: Vec<u8>,
-        event_request: &EventRequestBody,
-    ) -> Result<Request<AsyncBody>> {
-        json_bytes.clear();
-        serde_json::to_writer(&mut json_bytes, event_request)?;
-
-        let checksum = calculate_json_checksum(&json_bytes).unwrap_or_default();
-
-        Ok(Request::builder()
-            .method(Method::POST)
-            .uri(
-                self.http_client
-                    .build_zed_api_url("/telemetry/events", &[])?
-                    .as_ref(),
-            )
-            .header("Content-Type", "application/json")
-            .header("x-zed-checksum", checksum)
-            .body(json_bytes.into())?)
-    }
-
     pub async fn flush_events_inner(self: &Arc<Self>) -> Result<()> {
-        let (json_bytes, request_body) = {
-            let mut state = self.state.lock();
-            state.first_event_date_time = None;
-            let events = mem::take(&mut state.events_queue);
-            state.flush_events_task.take();
-            if events.is_empty() {
-                return Ok(());
-            }
-
-            let mut json_bytes = Vec::new();
-
-            if let Some(file) = &mut state.log_file {
-                for event in &events {
-                    json_bytes.clear();
-                    serde_json::to_writer(&mut json_bytes, event)?;
-                    file.write_all(&json_bytes)?;
-                    file.write_all(b"\n")?;
-                }
-            }
-
-            (
-                json_bytes,
-                EventRequestBody {
-                    system_id: state.system_id.as_deref().map(Into::into),
-                    installation_id: state.installation_id.as_deref().map(Into::into),
-                    session_id: state.session_id.clone(),
-                    metrics_id: state.metrics_id.as_deref().map(Into::into),
-                    is_staff: state.is_staff,
-                    app_version: state.app_version.clone(),
-                    os_name: state.os_name.clone(),
-                    desktop_environment: state.desktop_environment.clone(),
-                    os_version: state.os_version.clone(),
-                    architecture: state.architecture.to_string(),
-
-                    release_channel: state
-                        .release_channel
-                        .map(|channel| channel.display_name().to_owned()),
-                    events,
-                },
-            )
-        };
-
-        let request = self.build_request(json_bytes, &request_body)?;
-        let response = self.http_client.send(request).await?;
-        if response.status() != 200 {
-            log::error!("Failed to send events: HTTP {:?}", response.status());
-        }
-
+        // zed-kask: D122 — inert telemetry upload sink (Ned pattern).
+        // Keeping the `telemetry` / `telemetry_events` crates intact avoids a
+        // 29-crate rebase tax and preserves D89's local `hang-incidents.jsonl`
+        // sink, while suppressing all outbound uploads to zed.dev.
+        let mut state = self.state.lock();
+        state.first_event_date_time = None;
+        state.events_queue.clear();
+        state.flush_events_task.take();
         anyhow::Ok(())
     }
 
@@ -822,6 +736,47 @@ mod tests {
         });
 
         // Run the spawned flush task to completion
+        executor.run_until_parked();
+
+        cx.update(|_cx| {
+            assert!(is_empty_state(&telemetry));
+        });
+    }
+
+    // zed-kask: D122 — pins that telemetry flush drains the queue locally and
+    // never sends an outbound HTTP request to zed.dev.
+    #[gpui::test]
+    async fn test_telemetry_flush_is_inert_and_sends_no_http_requests(
+        executor: BackgroundExecutor,
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        let clock = Arc::new(FakeSystemClock::new());
+        let http = FakeHttpClient::create(|_req| async {
+            panic!("D122: telemetry flush must never send outbound HTTP requests");
+        });
+
+        let telemetry = cx.update(|cx| {
+            let telemetry = Telemetry::new(clock.clone(), http, cx);
+            telemetry.state.lock().max_queue_size = 2;
+            telemetry.start(
+                Some("system_id".to_string()),
+                Some("installation_id".to_string()),
+                "session_id".to_string(),
+                cx,
+            );
+            telemetry
+        });
+
+        cx.update(|_cx| {
+            let event = FlexibleEvent {
+                event_type: "test".to_string(),
+                event_properties: HashMap::default(),
+            };
+            telemetry.report_event(Event::Flexible(event.clone()));
+            telemetry.report_event(Event::Flexible(event));
+        });
+
         executor.run_until_parked();
 
         cx.update(|_cx| {
@@ -1069,7 +1024,17 @@ mod tests {
 
     fn init_test(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = SettingsStore::test(cx);
+            let mut settings_store = SettingsStore::test(cx);
+            // zed-kask disables telemetry metrics by default in
+            // `assets/settings/default.json` (a fork sending events to Zed's
+            // pipeline is noise + a minor info leak). These tests exercise
+            // telemetry behavior, so they must opt back in — otherwise
+            // `report_event` early-returns and every assertion sees an empty
+            // queue. This pins the divergence: production defaults off, tests
+            // that need it opt in.
+            settings_store.update_user_settings(cx, |content| {
+                content.telemetry.get_or_insert_default().metrics = Some(true);
+            });
             cx.set_global(settings_store);
         });
     }

@@ -29,16 +29,11 @@ Start in the [Agent Panel](./agent-panel.md) to prompt the agent, add context, r
 
 Use this path for Claude, Codex, OpenCode, Copilot, Cursor, Pi Coding Agent, Gemini CLI, or another coding agent.
 
-| If the agent...                 | Use                                       |
-| ------------------------------- | ----------------------------------------- |
-| Integrates with Zed through ACP | [External Agents](./external-agents.md)   |
-| Runs as a CLI or TUI            | [Terminal Threads](./terminal-threads.md) |
-
-External Agents and Terminal Threads usually own their own auth, model configuration, subscriptions, tools, instructions, and MCP configuration.
+Run these CLIs in [Terminal Threads](./terminal-threads.md). The CLI or TUI usually owns its own auth, model configuration, subscriptions, tools, instructions, and MCP configuration.
 
 ## Choose Which Models the Zed Agent Uses {#model-access}
 
-The Zed Agent and other model-backed Zed AI features use models configured through [LLM Providers](./llm-providers.md).
+The Zed Agent, Curator, and other model-backed Zed AI features use models configured through [LLM Providers](./llm-providers.md).
 
 | If you want to...                                                             | Use                                                               |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
@@ -54,7 +49,7 @@ Provider keys saved through Zed are stored in the system keychain, not in `setti
 
 | If you want to...                                                           | Go to                                                                    |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Configure LLM providers, External Agents, or MCP servers                    | [Agent Settings](./agent-settings.md) with {#action agent::OpenSettings} |
+| Configure LLM providers or MCP servers                                      | [Agent Settings](./agent-settings.md) with {#action agent::OpenSettings} |
 | Disable AI, configure tool permissions, or set up edit prediction providers | Settings Editor with {#action zed::OpenSettings}                         |
 | Edit advanced JSON-only settings                                            | Settings file with {#action zed::OpenSettingsFile}                       |
 

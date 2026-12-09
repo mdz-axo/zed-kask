@@ -1,7 +1,6 @@
 use anyhow::Result;
 use client::{Client, UserStore, zed_urls};
 use cloud_llm_client::UsageLimit;
-use copilot::Status;
 use edit_prediction::EditPredictionStore;
 use edit_prediction_types::EditPredictionDelegateHandle;
 use editor::{
@@ -28,14 +27,13 @@ use settings::{
 };
 use std::{ops::Range, rc::Rc, sync::Arc, time::Duration};
 use ui::{
-    Clickable, ContextMenu, ContextMenuEntry, DocumentationSide, IconButton, IconButtonShape,
-    Indicator, PopoverMenu, PopoverMenuHandle, ProgressBar, Tooltip, prelude::*,
+    ContextMenu, ContextMenuEntry, DocumentationSide, IconButton, IconButtonShape, Indicator,
+    PopoverMenu, PopoverMenuHandle, ProgressBar, Tooltip, prelude::*,
 };
 use util::ResultExt as _;
 
 use workspace::{
-    HideStatusItem, StatusItemView, Toast, Workspace, create_and_open_local_file, item::ItemHandle,
-    notifications::NotificationId,
+    HideStatusItem, StatusItemView, Workspace, create_and_open_local_file, item::ItemHandle,
 };
 use zed_actions::{OpenBrowser, OpenSettingsAt};
 
@@ -49,11 +47,7 @@ actions!(
     ]
 );
 
-const COPILOT_SETTINGS_PATH: &str = "/settings/copilot";
-const COPILOT_SETTINGS_URL: &str = concat!("https://github.com", "/settings/copilot");
 const PRIVACY_DOCS: &str = "https://zed.dev/docs/ai/privacy-and-security";
-
-struct CopilotErrorToast;
 
 pub struct EditPredictionButton {
     editor_subscription: Option<(Subscription, usize)>,
@@ -83,185 +77,8 @@ impl Render for EditPredictionButton {
         }
 
         match language_settings.edit_predictions.provider {
-            EditPredictionProvider::Copilot => {
-                let Some(copilot) = EditPredictionStore::try_global(cx)
-                    .and_then(|store| store.read(cx).copilot_for_project(&self.project.upgrade()?))
-                else {
-                    return div().hidden();
-                };
-                let status = copilot.read(cx).status();
-
-                let enabled = self.editor_enabled.unwrap_or(false);
-
-                let icon = match status {
-                    Status::Error(_) => IconName::CopilotError,
-                    Status::Authorized => {
-                        if enabled {
-                            IconName::Copilot
-                        } else {
-                            IconName::CopilotDisabled
-                        }
-                    }
-                    _ => IconName::CopilotInit,
-                };
-
-                if let Status::Error(e) = status {
-                    return div().child(
-                        IconButton::new("copilot-error", icon)
-                            .icon_size(IconSize::Small)
-                            .tab_index(0isize)
-                            .aria_label("GitHub Copilot")
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                if let Some(workspace) = Workspace::for_window(window, cx) {
-                                    workspace.update(cx, |workspace, cx| {
-                                        let copilot = copilot.clone();
-                                        workspace.show_toast(
-                                            Toast::new(
-                                                NotificationId::unique::<CopilotErrorToast>(),
-                                                format!(
-                                                    "Copilot Edit Predictions can't be started: {}",
-                                                    e
-                                                ),
-                                            )
-                                            .on_click(
-                                                "Reinstall Copilot Edit Predictions",
-                                                move |window, cx| {
-                                                    copilot_ui::reinstall_and_sign_in(
-                                                        copilot.clone(),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                },
-                                            ),
-                                            cx,
-                                        );
-                                    });
-                                }
-                            }))
-                            .tooltip(|_window, cx| {
-                                Tooltip::for_action(
-                                    "GitHub Copilot Edit Predictions",
-                                    &ToggleMenu,
-                                    cx,
-                                )
-                            }),
-                    );
-                }
-                let this = cx.weak_entity();
-                let project = self.project.clone();
-                let file = self.file.clone();
-                let language = self.language.clone();
-                div().child(
-                    PopoverMenu::new("copilot")
-                        .on_open({
-                            let file = file.clone();
-                            let language = language;
-                            let project = project.clone();
-                            Rc::new(move |_window, cx| {
-                                emit_edit_prediction_menu_opened(
-                                    "copilot", &file, &language, &project, cx,
-                                );
-                            })
-                        })
-                        .menu(move |window, cx| {
-                            let current_status = EditPredictionStore::try_global(cx)
-                                .and_then(|store| {
-                                    store.read(cx).copilot_for_project(&project.upgrade()?)
-                                })?
-                                .read(cx)
-                                .status();
-                            match current_status {
-                                Status::Authorized => this.update(cx, |this, cx| {
-                                    this.build_copilot_context_menu(window, cx)
-                                }),
-                                _ => this.update(cx, |this, cx| {
-                                    this.build_copilot_start_menu(window, cx)
-                                }),
-                            }
-                            .ok()
-                        })
-                        .anchor(Anchor::BottomRight)
-                        .trigger_with_tooltip(
-                            IconButton::new("copilot-icon", icon)
-                                .tab_index(0isize)
-                                .aria_label("GitHub Copilot"),
-                            |_window, cx| {
-                                Tooltip::for_action(
-                                    "GitHub Copilot Edit Predictions",
-                                    &ToggleMenu,
-                                    cx,
-                                )
-                            },
-                        )
-                        .with_handle(self.popover_menu_handle.clone()),
-                )
-            }
-            EditPredictionProvider::Codestral => {
-                let enabled = self.editor_enabled.unwrap_or(true);
-                let has_api_key = codestral::codestral_api_key(cx).is_some();
-                let this = cx.weak_entity();
-                let file = self.file.clone();
-                let language = self.language.clone();
-                let project = self.project.clone();
-
-                let tooltip_meta = if has_api_key {
-                    "Powered by Codestral"
-                } else {
-                    "Missing API key for Codestral"
-                };
-
-                div().child(
-                    PopoverMenu::new("codestral")
-                        .on_open({
-                            let file = file.clone();
-                            let language = language;
-                            let project = project;
-                            Rc::new(move |_window, cx| {
-                                emit_edit_prediction_menu_opened(
-                                    "codestral",
-                                    &file,
-                                    &language,
-                                    &project,
-                                    cx,
-                                );
-                            })
-                        })
-                        .menu(move |window, cx| {
-                            this.update(cx, |this, cx| {
-                                this.build_codestral_context_menu(window, cx)
-                            })
-                            .ok()
-                        })
-                        .anchor(Anchor::BottomRight)
-                        .trigger_with_tooltip(
-                            IconButton::new("codestral-icon", IconName::AiMistral)
-                                .shape(IconButtonShape::Square)
-                                .tab_index(0isize)
-                                .aria_label("Edit Prediction")
-                                .when(!has_api_key, |this| {
-                                    this.indicator(Indicator::dot().color(Color::Error))
-                                        .indicator_border_color(Some(
-                                            cx.theme().colors().status_bar_background,
-                                        ))
-                                })
-                                .when(has_api_key && !enabled, |this| {
-                                    this.indicator(Indicator::dot().color(Color::Ignored))
-                                        .indicator_border_color(Some(
-                                            cx.theme().colors().status_bar_background,
-                                        ))
-                                }),
-                            move |_window, cx| {
-                                Tooltip::with_meta(
-                                    "Edit Prediction",
-                                    Some(&ToggleMenu),
-                                    tooltip_meta,
-                                    cx,
-                                )
-                            },
-                        )
-                        .with_handle(self.popover_menu_handle.clone()),
-                )
-            }
+            // zed-kask: D117 — Copilot and Codestral crates removed.
+            EditPredictionProvider::Copilot | EditPredictionProvider::Codestral => div().hidden(),
             EditPredictionProvider::OpenAiCompatibleApi => {
                 let enabled = self.editor_enabled.unwrap_or(true);
                 let this = cx.weak_entity();
@@ -393,36 +210,6 @@ impl Render for EditPredictionButton {
                         tooltip_meta = "Powered by Zeta"
                     }
                 };
-
-                if edit_prediction::should_show_upsell_modal(cx) {
-                    let tooltip_meta = if self.user_store.read(cx).current_user().is_some() {
-                        "Choose a Plan"
-                    } else {
-                        "Configure a Provider"
-                    };
-
-                    return div().child(
-                        IconButton::new("zed-predict-pending-button", ep_icon)
-                            .shape(IconButtonShape::Square)
-                            .tab_index(0isize)
-                            .aria_label("Edit Predictions")
-                            .indicator(Indicator::dot().color(Color::Muted))
-                            .indicator_border_color(Some(cx.theme().colors().status_bar_background))
-                            .tooltip(move |_window, cx| {
-                                Tooltip::with_meta("Edit Predictions", None, tooltip_meta, cx)
-                            })
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                telemetry::event!(
-                                    "Pending ToS Clicked",
-                                    source = "Edit Prediction Status Button"
-                                );
-                                window.dispatch_action(
-                                    zed_actions::OpenZedPredictOnboarding.boxed_clone(),
-                                    cx,
-                                );
-                            })),
-                    );
-                }
 
                 let mut over_limit = false;
 
@@ -571,13 +358,6 @@ impl EditPredictionButton {
         project: Entity<Project>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let copilot = EditPredictionStore::try_global(cx).and_then(|store| {
-            store.update(cx, |this, cx| this.start_copilot_for_project(&project, cx))
-        });
-        if let Some(copilot) = copilot {
-            cx.observe(&copilot, |_, _, cx| cx.notify()).detach()
-        }
-
         cx.observe_global::<SettingsStore>(move |_, cx| {
             load_provider_credentials(cx);
             cx.notify();
@@ -593,7 +373,6 @@ impl EditPredictionButton {
         for key_state in [
             edit_prediction::mercury::mercury_api_token(cx),
             edit_prediction::open_ai_compatible::open_ai_compatible_api_token(cx),
-            codestral::codestral_api_key_state(cx),
         ] {
             cx.observe(&key_state, |_, _, cx| cx.notify()).detach();
         }
@@ -697,54 +476,6 @@ impl EditPredictionButton {
                     );
                 }),
         )
-    }
-
-    pub fn build_copilot_start_menu(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ContextMenu> {
-        let fs = self.fs.clone();
-        let project = self.project.clone();
-        ContextMenu::build(window, cx, |menu, _, cx| {
-            let menu = menu
-                .entry(
-                    "Sign In to Copilot Edit Predictions",
-                    None,
-                    move |window, cx| {
-                        telemetry::event!(
-                            "Edit Prediction Menu Action",
-                            action = "sign_in",
-                            provider = "copilot",
-                        );
-                        if let Some(copilot) =
-                            EditPredictionStore::try_global(cx).and_then(|store| {
-                                store.update(cx, |this, cx| {
-                                    this.start_copilot_for_project(&project.upgrade()?, cx)
-                                })
-                            })
-                        {
-                            copilot_ui::initiate_sign_in(copilot, window, cx);
-                        }
-                    },
-                )
-                .entry("Disable Copilot Edit Predictions", None, {
-                    let fs = fs.clone();
-                    move |_window, cx| {
-                        telemetry::event!(
-                            "Edit Prediction Menu Action",
-                            action = "disable_provider",
-                            provider = "copilot",
-                        );
-                        hide_copilot(fs.clone(), cx)
-                    }
-                });
-
-            let menu =
-                self.add_provider_switching_section(menu, EditPredictionProvider::Copilot, cx);
-            let menu = self.add_configure_providers_item(menu);
-            menu
-        })
     }
 
     pub fn build_language_settings_menu(
@@ -1071,80 +802,6 @@ impl EditPredictionButton {
         }
 
         menu
-    }
-
-    fn build_copilot_context_menu(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ContextMenu> {
-        let all_language_settings = all_language_settings(None, cx);
-        let next_edit_suggestions = all_language_settings
-            .edit_predictions
-            .copilot
-            .enable_next_edit_suggestions
-            .unwrap_or(true);
-        let settings_url = copilot_settings_url(
-            settings::CopilotSettings::get_global(cx)
-                .enterprise_uri
-                .as_deref(),
-        );
-
-        ContextMenu::build(window, cx, |menu, window, cx| {
-            let menu = self.build_language_settings_menu(menu, window, cx);
-            let menu =
-                self.add_provider_switching_section(menu, EditPredictionProvider::Copilot, cx);
-
-            let menu = self.add_configure_providers_item(menu);
-            let menu = menu
-                .separator()
-                .item(
-                    ContextMenuEntry::new("Copilot: Next Edit Suggestions")
-                        .toggleable(IconPosition::Start, next_edit_suggestions)
-                        .handler({
-                            let fs = self.fs.clone();
-                            move |_, cx| {
-                                update_settings_file(fs.clone(), cx, move |settings, _| {
-                                    settings
-                                        .project
-                                        .all_languages
-                                        .edit_predictions
-                                        .get_or_insert_default()
-                                        .copilot
-                                        .get_or_insert_default()
-                                        .enable_next_edit_suggestions =
-                                        Some(!next_edit_suggestions);
-                                });
-                            }
-                        }),
-                )
-                .separator()
-                .link(
-                    "Go to Copilot Settings",
-                    OpenBrowser { url: settings_url }.boxed_clone(),
-                )
-                .entry("Sign Out", None, |window, cx| {
-                    if let Some(auth) = copilot::GlobalCopilotAuth::try_global(cx) {
-                        copilot_ui::initiate_sign_out(auth.0.clone(), window, cx);
-                    }
-                });
-            menu
-        })
-    }
-
-    fn build_codestral_context_menu(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ContextMenu> {
-        ContextMenu::build(window, cx, |menu, window, cx| {
-            let menu = self.build_language_settings_menu(menu, window, cx);
-            let menu =
-                self.add_provider_switching_section(menu, EditPredictionProvider::Codestral, cx);
-
-            let menu = self.add_configure_providers_item(menu);
-            menu
-        })
     }
 
     fn build_edit_prediction_context_menu(
@@ -1585,17 +1242,6 @@ pub fn get_available_providers(cx: &mut App) -> Vec<EditPredictionProvider> {
 
     providers.push(EditPredictionProvider::Zed);
 
-    let app_state = workspace::AppState::global(cx);
-    if copilot::GlobalCopilotAuth::try_get_or_init(app_state, cx)
-        .is_some_and(|copilot| copilot.0.read(cx).is_authenticated())
-    {
-        providers.push(EditPredictionProvider::Copilot);
-    };
-
-    if codestral::codestral_api_key(cx).is_some() {
-        providers.push(EditPredictionProvider::Codestral);
-    }
-
     if all_language_settings(None, cx)
         .edit_predictions
         .ollama
@@ -1638,17 +1284,6 @@ fn toggle_show_edit_predictions_for_language(
             .entry(language.name().0.to_string())
             .or_default()
             .show_edit_predictions = Some(!show_edit_predictions);
-    });
-}
-
-fn hide_copilot(fs: Arc<dyn Fs>, cx: &mut App) {
-    update_settings_file(fs, cx, move |settings, _| {
-        settings
-            .project
-            .all_languages
-            .edit_predictions
-            .get_or_insert(Default::default())
-            .provider = Some(EditPredictionProvider::None);
     });
 }
 
@@ -1775,14 +1410,6 @@ fn load_provider_credentials(cx: &mut App) {
     let _mercury_task = edit_prediction::mercury::load_mercury_api_token(cx);
     let _open_ai_compatible_task =
         edit_prediction::open_ai_compatible::load_open_ai_compatible_api_token(cx);
-    let _codestral_task = codestral::load_codestral_api_key(cx);
-}
-
-fn copilot_settings_url(enterprise_uri: Option<&str>) -> Arc<str> {
-    match enterprise_uri {
-        Some(uri) => format!("{}{}", uri.trim_end_matches('/'), COPILOT_SETTINGS_PATH).into(),
-        None => COPILOT_SETTINGS_URL.into(),
-    }
 }
 
 #[cfg(test)]
@@ -1823,7 +1450,6 @@ mod tests {
             for key_state in [
                 edit_prediction::mercury::mercury_api_token(cx),
                 edit_prediction::open_ai_compatible::open_ai_compatible_api_token(cx),
-                codestral::codestral_api_key_state(cx),
             ] {
                 key_state.update(cx, |state, _| {
                     *state = ApiKeyState::new(state.url.clone(), env_var.clone());
@@ -1858,7 +1484,6 @@ mod tests {
             credentials.take_reads(),
             [
                 "https://api.inceptionlabs.ai/v1/edit/completions",
-                "https://codestral.mistral.ai",
                 "https://edit.example",
             ]
         );
@@ -1975,77 +1600,5 @@ mod tests {
                 "{content}",
             );
         }
-    }
-
-    #[gpui::test]
-    async fn test_copilot_settings_url_with_enterprise_uri(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let settings_store = SettingsStore::test(cx);
-            cx.set_global(settings_store);
-        });
-
-        cx.update_global(|settings_store: &mut SettingsStore, cx| {
-            settings_store
-                .set_user_settings(
-                    r#"{"copilot":{"enterprise_uri":"https://my-company.ghe.com"}}"#,
-                    cx,
-                )
-                .unwrap();
-        });
-
-        let url = cx.update(|cx| {
-            copilot_settings_url(
-                settings::CopilotSettings::get_global(cx)
-                    .enterprise_uri
-                    .as_deref(),
-            )
-        });
-
-        assert_eq!(url.as_ref(), "https://my-company.ghe.com/settings/copilot");
-    }
-
-    #[gpui::test]
-    async fn test_copilot_settings_url_with_enterprise_uri_trailing_slash(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let settings_store = SettingsStore::test(cx);
-            cx.set_global(settings_store);
-        });
-
-        cx.update_global(|settings_store: &mut SettingsStore, cx| {
-            settings_store
-                .set_user_settings(
-                    r#"{"copilot":{"enterprise_uri":"https://my-company.ghe.com/"}}"#,
-                    cx,
-                )
-                .unwrap();
-        });
-
-        let url = cx.update(|cx| {
-            copilot_settings_url(
-                settings::CopilotSettings::get_global(cx)
-                    .enterprise_uri
-                    .as_deref(),
-            )
-        });
-
-        assert_eq!(url.as_ref(), "https://my-company.ghe.com/settings/copilot");
-    }
-
-    #[gpui::test]
-    async fn test_copilot_settings_url_without_enterprise_uri(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let settings_store = SettingsStore::test(cx);
-            cx.set_global(settings_store);
-        });
-
-        let url = cx.update(|cx| {
-            copilot_settings_url(
-                settings::CopilotSettings::get_global(cx)
-                    .enterprise_uri
-                    .as_deref(),
-            )
-        });
-
-        assert_eq!(url.as_ref(), "https://github.com/settings/copilot");
     }
 }

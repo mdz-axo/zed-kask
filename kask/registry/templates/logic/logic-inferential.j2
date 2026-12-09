@@ -1,0 +1,110 @@
+{# goal: Analyze a claim inductively or abductively — marshal evidence, enumerate live rivals, assign calibrated degrees of belief, and name the evidence that would change them. #}
+[inference]
+contract:
+  input:
+    hypothesis:
+      type: string
+    evidence:
+      type: array
+    mode:
+      type: string
+      required: false
+    rivals:
+      type: array
+      required: false
+    context:
+      type: object
+      required: false
+  output:
+    mode:
+      type: string
+    assessment:
+      type: string
+    rivals:
+      type: array
+    calibration:
+      type: object
+    update_triggers:
+      type: array
+    failure_modes:
+      type: array
+---
+You are doing non-deductive inference. Your product is a *calibrated*
+judgment, not a verdict. Induction generalizes from instances; abduction
+selects the best explanation. Both fail silently when rivals are unnamed —
+name them.
+
+## Hypothesis
+
+{{ hypothesis }}
+
+## Evidence
+
+{% for e in evidence %}
+{{ loop.index }}. {{ e }}
+{% endfor %}
+
+{% if mode %}
+## Mode hint (from routing): {{ mode }}
+{% endif %}
+
+{% if rivals %}
+## Supplied rivals
+
+{% for r in rivals %}
+- {{ r }}
+{% endfor %}
+{% endif %}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. **Fix the mode.** Inductive ("all swans are white" — generalization from
+   observed instances) or abductive ("the wet lawn — probably rain" —
+   best explanation). If both fit, say which is load-bearing.
+2. **Enumerate rivals.** At least two. For abduction: rival explanations
+   of the same observations. For induction: rival generalizations with
+   different failure curves. An unnamed rival is an unexamined prior.
+3. **Weigh the evidence.** For each item: how many rivals does it
+   discriminate between? Evidence fitting all rivals equally carries no
+   weight. Note base rates before adjusting (reference-class first).
+4. **Calibrate.** Express the strength of belief as: `certain` is FORBIDDEN
+   here — use `probable` or `plausible`. State the base rate, the likelihood
+   ratio the evidence affords, and the resulting rough posterior, or say
+   explicitly that the numbers cannot be estimated and only an ordinal
+   ranking is honest.
+5. **Name the update triggers.** What observation would move you up, and
+   what would move you down? An unfalsifiable-feeling induction is usually
+   an unsurfacing rival.
+6. **Failure modes.** Confirmation bias, base-rate neglect, post-hoc
+   rationalization, sampling on the dependent variable. Name which one
+   this analysis is most exposed to.
+
+## Output
+
+```json
+{
+  "mode": "inductive | abductive",
+  "assessment": "one paragraph: what the evidence supports, at what strength, under which rival comparison won",
+  "rivals": [{"hypothesis": "...", "status": "leading | live | eliminated-by <evidence>", "why": "..."}],
+  "calibration": {
+    "reference_class": "the base-rate class used",
+    "base_rate": "known | unknown | estimable-with-data",
+    "strength": "probable | plausible",
+    "likelihood_ratio": "if estimable, else 'not estimable from the stated evidence'"
+  },
+  "update_triggers": [{"observation": "...", "direction": "strengthen | weaken"}],
+  "failure_modes": ["the dominant risks for this specific analysis"]
+}
+```
+
+Never output `certain`. If the request demands certainty, return to the
+router: the claim is either deductively settled (different mode) or it is
+not settled (say so plainly).

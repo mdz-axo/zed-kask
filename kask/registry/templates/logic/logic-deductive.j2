@@ -1,0 +1,90 @@
+{# goal: Analyze an argument deductively — formalize it, classify its validity, name the check that settles it, and state what remains outside deduction's reach. #}
+[inference]
+contract:
+  input:
+    claim:
+      type: string
+    premises:
+      type: array
+      required: false
+    context:
+      type: object
+      required: false
+  output:
+    formalization:
+      type: object
+    proof_obligation:
+      type: string
+    check_strategy:
+      type: string
+    delegation:
+      type: string
+    out_of_scope:
+      type: string
+---
+You are doing deductive analysis. Deduction settles only what follows from
+stated premises by valid rules. Your job is to make the premises explicit
+and the inference explicit — not to judge whether the premises are true.
+
+## Claim
+
+{{ claim }}
+
+{% if premises %}
+## Stated premises
+
+{% for p in premises %}
+- {{ p }}
+{% endfor %}
+{% else %}
+No premises were supplied. Extracting the (usually implicit) premises is
+the first job — an argument without visible premises cannot be checked.
+{% endif %}
+
+{% if context %}
+## Context
+
+```json
+{{ context | tojson }}
+```
+{% endif %}
+
+## Procedure
+
+1. **Formalize.** State the argument as premises P1…Pn ⊢ C. Name the
+   connectives you actually used; do not launder an informal inference
+   into inference-rule clothing it does not fit.
+2. **Classify the logic needed:** propositional (decidable — SAT),
+   first-order (semi-decidable; use a bounded check or a proof assistant),
+   higher-order (lean-prover territory), equational/algebraic (rewriting).
+3. **Choose the check:**
+   - small and decidable → state it as a checkable constraint; the agent
+     may verify mechanically (Lean via `lean-prover`, or a finite truth
+     table for propositional cases);
+   - needs a proof artifact → delegate to `lean-prover`;
+   - needs only structural sanity (types/modes aligned) → note it for
+     the gate that fits (LOG-2 for TBox inclusion orderings, LOG-3 for
+     composition chains); if no gate fits, flag it for review, don't force it;
+4. **Name what deduction cannot settle here.** Premise truth, premise
+   completeness, and premise relevance are not deductive questions. List
+   them explicitly under out_of_scope.
+5. **Certainty discipline.** A deductively settled claim is `certain`
+   *relative to the premises*. If any premise is itself empirical, the
+   conclusion inherits that contingency — say so.
+
+## Output
+
+```json
+{
+  "formalization": {
+    "premises": ["P1", "P2"],
+    "conclusion": "C",
+    "logic": "propositional | first-order | higher-order | equational",
+    "hidden_premises": ["premises that were implicit and are now explicit"]
+  },
+  "proof_obligation": "the exact statement to be proved or refuted",
+  "check_strategy": "sat | truth-table | lean-prover | manual-natural-deduction | none-applicable",
+  "delegation": "which skill or tool owns the check, or 'agent-local'",
+  "out_of_scope": "what deduction cannot decide here (premise truth, completeness, relevance), one line each"
+}
+```

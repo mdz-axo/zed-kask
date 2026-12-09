@@ -1,0 +1,521 @@
+# zed-kask primitive / invariant registry — the machine-checkable specification
+# of what the system IS, and how (and whether) each primitive is enforced.
+#
+# Method (mirrors kask/docs/architecture/principle-constraints.yaml):
+#   * This file is the specification. The prose docs (PRINCIPLES.md, the
+#     Magna Carta, the specs under kask/docs/architecture/) explain WHY;
+#     this registry records WHAT holds and HOW it is held.
+#   * `status` is the honesty field, not an aspiration ladder:
+#       runtime_enforced   — a code path refuses/breaks on violation
+#       ci_enforced        — a CI gate in .github/workflows fails on violation
+#       test_pinned        — no gate, but named regression tests pin the behavior
+#       documented_process — convention, review, or structural absence; no gate
+#       gap                — known hole; nothing enforces it today
+#   * `enforced_at` names the artifact that holds the line. For ci_enforced it
+#     MUST be the workflow that runs the gate. For everything else it is the
+#     authoritative code or spec.
+#   * Promotion path: documented_process -> test_pinned -> runtime_enforced /
+#     ci_enforced. A promotion edits this file and adds the check; the
+#     validator refuses a status that claims more than its `check` shows.
+#   * This file is validated by `kask/scripts/check-primitives.sh`
+#     (kask/crates/hkask-regulation/src/bin/check_primitives.rs), wired into
+#     kask-invariants.yml. The default run checks structure, path existence,
+#     symbol presence, and status/check consistency. With `--run-checks` the
+#     gate also EXECUTES each runtime_enforced/test_pinned entry's
+#     check.command from the repo root (ci_enforced entries are skipped —
+#     the named workflow runs them; gaps and documented_process carry none).
+#     A green inventory means structure is coherent; a green --run-checks
+#     means the pinned tests actually pass at execution time.
+#
+# Audited 2026-11-30 against the tree at HEAD. `gap` entries are stated,
+# not hidden: the Magna Carta keeps an IS/OUGHT table for the same reason.
+schema: primitives/1
+primitives:
+
+  # ── Constitutional tier ────────────────────────────────────────────────
+  - id: cons-goal-human-closure
+    tier: constitutional
+    name: Goals close only through a human ActionChoice
+    assertion: >-
+      A goal's spec (goal_text, criteria, spec_digest) is immutable after
+      declaration; worker verdicts (done/continue/blocked) never close a
+      goal; closure is a native host ActionChoice recorded with the source
+      event and checked against the spec digest.
+    status: runtime_enforced
+    scope: Goal lifecycle only; forecast scores and worker progress are not human acceptance
+    owner: kata-kanban maintainer
+    enforced_at: kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+      command: cargo test -p hkask-mcp-kata-kanban --test goal_lifecycle
+
+  - id: cons-parent-grant-narrowing
+    tier: constitutional
+    name: P4 — authority is parent grant intersected with child narrowing
+    assertion: >-
+      A child worktree thread's effective tool set is the parent-held
+      delegation grant intersected with the per-request tool_allowlist,
+      fail-closed. A caller can narrow, never enlarge, its own authority.
+      No fourth boundary exists; caller-supplied values are never authority.
+    status: runtime_enforced
+    scope: Inference-IPC create_worktree_thread and tool dispatch only; not memory reads, not MCP server env
+    owner: kask_bridge maintainer
+    enforced_at: kask/crates/kask_bridge/src/delegation_grants.rs
+    check:
+      path: kask/crates/kask_bridge/src/delegation_grants.rs
+      symbol: worktree_tools
+      command: cargo test -p kask_bridge delegation_grants
+
+  - id: cons-sovereignty-gates
+    tier: constitutional
+    name: P2/P4 sovereignty gates (require_sovereignty, SovereigntyConsent)
+    assertion: >-
+      Default-deny data-class gates for h_mem access. Declared in the Magna
+      Carta as the enforcement of user sovereignty.
+    status: gap
+    scope: No data path enforces this today; zero hits for require_sovereignty / SovereigntyConsent / DataSovereigntyBoundary in kask/ as of 2026-11-30
+    owner: operator (Magna Carta owner)
+    enforced_at: kask/docs/architecture/core/magna-carta.md
+    note: >-
+      The IS/OUGHT table in magna-carta.md is the source of truth: these are
+      OUGHT. The live perimeter is cons-parent-grant-narrowing plus per-server
+      env allowlists; information-flow control is absent by decision. Promotion
+      requires a design for the gate and a caller audit, not a rename.
+
+  - id: cons-shared-store-needs-gate
+    tier: constitutional
+    name: Semantic memory defaults to Shared while no consent gate exists
+    assertion: >-
+      P2.1 declares Shared data consent-bound and requiring
+      require_sovereignty + require_capability — both unimplemented — while
+      the memory subsystem defaults ingested turns to Shared visibility.
+    status: gap
+    scope: Memory ingestion default; orthogonal to per-user file isolation
+    owner: operator (Magna Carta owner)
+    enforced_at: kask/docs/architecture/core/magna-carta.md
+    note: >-
+      Visibility enum (hkask-types/src/visibility.rs) exists but nothing
+      consumes it as a gate. Either the default flips to Private or the gate
+      lands; today the invariant is aspirational.
+
+  - id: cons-per-user-perimeter
+    tier: constitutional
+    name: P6 — per-user data directory is the isolation perimeter
+    assertion: >-
+      Each user owns exactly one data directory with its own SQLCipher
+      database; no user holds a handle into another's store; MCP servers
+      receive no cross-user paths.
+    status: documented_process
+    scope: Storage and server launch; not a runtime check
+    owner: hkask-storage maintainer
+    enforced_at: kask/crates/hkask-storage/src/core/connection.rs
+    note: Structural isolation (no handle is minted cross-user), not an audited gate; isolation rests on path construction in the launch path.
+
+  # ── Architectural tier ─────────────────────────────────────────────────
+  - id: arch-dependency-direction
+    tier: architectural
+    name: §13.1 — hKask never depends on Zed; kask_bridge is the only seam
+    assertion: >-
+      No crate under kask/ depends on a zed-kask crate; the sole bidirectional
+      seam is kask_bridge; enforced on every push/PR.
+    status: ci_enforced
+    scope: Dependency graph of the whole workspace
+    owner: fork maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-hkask-no-zed-deps.sh
+      command: bash kask/scripts/check-hkask-no-zed-deps.sh
+
+  - id: arch-kask-additive
+    tier: architectural
+    name: kask/ is additive; outside it, divergence only via numbered D-seams
+    assertion: >-
+      Everything under kask/ is additive; upstream-facing edits exist only as
+      registered D-seams in DIVERGENCE.md; deletions of upstream subsystems
+      are operator-ruled and registered.
+    status: documented_process
+    scope: Merge discipline with upstream/main; not CI-verifiable in general
+    owner: fork maintainer
+    enforced_at: DIVERGENCE.md
+    note: >-
+      Mechanized only at the boundaries (check-hkask-no-zed-deps, zed-isolation
+      gate). D-seam registration itself is review-enforced.
+
+  - id: arch-reg-canonical
+    tier: architectural
+    name: reg.* spans are registered; performative logs use hkask.*
+    assertion: >-
+      Every reg.* tracing target is in CANONICAL_NAMESPACES and mapped to a
+      category; log-only telemetry uses hkask.* and is never registered.
+    status: ci_enforced
+    scope: kask/ crates and servers
+    owner: hkask-types maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-reg-canonical.sh
+      command: bash kask/scripts/check-reg-canonical.sh
+
+  - id: arch-mcp-env-allowlist
+    tier: architectural
+    name: Per-server MCP env/credential allowlists, fail-closed
+    assertion: >-
+      Each built-in MCP server receives only the env keys its catalog entry
+      allowlists; unknown server ids fail closed; credentials reach children
+      only through this path.
+    status: ci_enforced
+    scope: MCP server launch environment
+    owner: kask_bridge maintainer
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-mcp-config-env.sh
+      command: bash kask/scripts/check-mcp-config-env.sh
+
+  - id: arch-mcp-tool-surface-pin
+    tier: architectural
+    name: Each MCP server's tool surface is pinned
+    assertion: >-
+      Every built-in server registers a tool_surface pin; media is pinned at
+      exactly 91 tools; the catalog test suite fails on silent surface drift.
+    status: ci_enforced
+    scope: MCP tool registration across the 11 servers
+    owner: MCP servers maintainers
+    enforced_at: .github/workflows/kask-invariants.yml
+    check:
+      path: kask/scripts/check-mcp-registration.sh
+      command: bash kask/scripts/check-mcp-registration.sh
+
+  # ── Runtime tier ───────────────────────────────────────────────────────
+  - id: rt-call-ceiling
+    tier: runtime
+    name: McpRuntime meters calls and trips a runaway breaker; fail-open when unseeded
+    assertion: >-
+      Every governed tool call is charged against a per-agent CallCap; the
+      ceiling is refilled per tick; exhaustion trips a breaker before the
+      call is dispatched. An agent never seeded by the composition root is
+      NOT bounded (fail-open by construction — documented, not hidden).
+    status: runtime_enforced
+    scope: Tool dispatch through McpRuntime only; host-native tools excluded
+    owner: hkask-mcp maintainer
+    enforced_at: kask/crates/hkask-mcp/src/runtime.rs
+    check:
+      path: kask/crates/hkask-mcp/src/runtime.rs
+      command: cargo test -p hkask-mcp exhausted_ceiling_trips_the_runaway_breaker
+
+  - id: rt-lisp-admission
+    tier: runtime
+    name: lisp_eval admission limits are enforced, not advisory
+    assertion: >-
+      Source bytes, env bytes, step budget, depth, output bytes, string and
+      list size caps are checked at the sandbox entry; over-budget input is
+      refused before evaluation.
+    status: runtime_enforced
+    scope: The lisp_eval tool and every skill step that calls it
+    owner: hkask-lisp maintainer
+    enforced_at: kask/crates/hkask-lisp/src/hkask_lisp.rs
+    check:
+      path: kask/crates/hkask-lisp/src/hkask_lisp.rs
+      symbol: eval_with_budget
+      command: cargo test -p hkask-lisp
+
+  - id: rt-goal-spec-digest
+    tier: runtime
+    name: Goal spec is immutable after declaration
+    assertion: >-
+      goal_close_native refuses closure when the supplied spec digest does
+      not match the stored one; amendments are superseding goals, never edits.
+    status: runtime_enforced
+    scope: Goal closure path
+    owner: kata-kanban maintainer
+    enforced_at: kask/crates/hkask-kata-kanban/src/kanban/service_impl/goals.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs
+      command: cargo test -p hkask-mcp-kata-kanban --test goal_lifecycle
+
+  - id: rt-hmem-single-store
+    tier: runtime
+    name: One memory store type; no episodic/semantic split
+    assertion: >-
+      All h_mem rows — chat turns, curator facts — flow through one
+      MemoryStore; there is no second personality or shadow store; deletion
+      is hard (no soft-delete state).
+    status: documented_process
+    scope: hkask-memory, hkask-storage
+    owner: hkask-memory maintainer
+    enforced_at: kask/docs/architecture/memory-system-specification.md
+    note: >-
+      Enforced by there being one store and no flag to fork behavior; nothing
+      mechanical stops a second store from being added. Promotion candidate:
+      a check that no second store type exists.
+
+  - id: rt-entity-ref-invariant
+    tier: runtime
+    name: embedding.entity_ref == h_mem.entity
+    assertion: >-
+      Every embedding row names its owning h_mem by the same string key; KNN
+      results join back to rows on it.
+    status: test_pinned
+    scope: hkask-storage embeddings, hkask-memory
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/memory_store.rs
+    check:
+      path: kask/crates/hkask-memory/src/memory_store.rs
+      symbol: entity_ref_joins_embedding_to_its_own_h_mem
+      command: cargo test -p hkask-memory entity_ref_joins
+    note: >-
+      Pinned 2026-11-30 by a dedicated store-level join test (KNN hit
+      resolves to exactly the h_mem under the same entity). Still no type
+      no FK; both stores now take the shared `EntityRef` newtype (landed 2026-11-30),
+      and the regression test pins the recall-side join.
+
+  - id: rt-skill-single-source
+    tier: runtime
+    name: SKILL.md is the only skill specification
+    assertion: >-
+      A skill's method lives in its SKILL.md; .j2 files are render
+      scaffolds, not parallel specs; bodies resolve through the project-aware
+      resolver (project buffers first, filesystem fallback).
+    status: documented_process
+    scope: All skills in .agents/skills/ and the global seed
+    owner: skills maintainer
+    enforced_at: crates/agent/src/tools/skill_tool.rs
+    note: Resolution path is code; the "one file, one method" invariant is review- and prescreen-enforced only.
+
+  - id: rt-consolidation-floor
+    tier: runtime
+    name: Consolidation only prunes low-confidence memories; lessons cite evidence
+    assertion: >-
+      The distillation pass inserts lessons additively at the 0.5 floor with
+      cited evidence, and consolidation deletes only below the confidence
+      floor; it never rewrites high-confidence rows.
+    status: runtime_enforced
+    scope: hkask-memory consolidation passes
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/consolidation_service.rs
+    check:
+      path: kask/crates/hkask-memory/src/consolidation_service.rs
+      command: cargo test -p hkask-memory consolidation
+
+  - id: proc-dp-labelling
+    tier: architectural
+    name: D/P labelling on computation-prescribing skills
+    assertion: >-
+      Every computation-prescribing SKILL.md names its deterministic oracles
+      and skeleton; the prescreen enforces presence (floor), not correctness.
+    status: documented_process
+    scope: .agents/skills/
+    owner: skills maintainer
+    enforced_at: kask/scripts/audit/skill-corpus-prescreen.sh
+    note: Advisory audit script, not a CI gate; correctness is human review (P reading).
+
+  - id: cons-information-flow
+    tier: constitutional
+    name: Information-flow control (taint) on tool paths
+    assertion: >-
+      No taint tracking exists on any tool path; by operator decision
+      (2026-08 layer removals). Every tool path must be treated as
+      taint-unaware; secrets must never enter prompts that reach tools.
+    status: gap
+    scope: All agent/tool paths
+    owner: operator (accepted risk)
+    enforced_at: kask/docs/architecture/core/PRINCIPLES.md
+    note: >-
+      Recorded here so the absence is a decision with an owner, not an
+      oversight. Reopening requires a layer design, not a lint.
+
+  - id: arch-consolidation-candidate-floor-distinct
+    tier: architectural
+    name: Consolidation candidate sensor floor is not the editor deletion floor
+    assertion: >-
+      The regulation `ConsolidationCandidates` sensor threshold (0.1) is a
+      distinct concept from the editor's memory-retention confidence_floor
+      (0.3); the former shared constant name is removed so the two cannot be
+      conflated.
+    status: test_pinned
+    scope: hkask-regulation set-points; the curator/editor floor is separate
+    owner: hkask-regulation maintainer
+    enforced_at: kask/crates/hkask-regulation/src/set_points.rs
+    check:
+      path: kask/crates/hkask-regulation/src/set_points/tests.rs
+      symbol: consolidation_candidate_floor_is_distinct_from_low_confidence_threshold
+      command: cargo test -p hkask-regulation consolidation_candidate_floor
+    note: Added 2026-12-04 from the magic-number audit (X-01) Wave 1.
+
+  - id: arch-exact-marginalization-parent-cap
+    tier: architectural
+    name: Exact-marginalization parent cap is shared by engine and widget
+    assertion: >-
+      One constant (MAX_EXACT_MARGINALIZATION_PARENTS = 20) bounds exact
+      O(2^n) marginalization in hkask-forecast and the graph widget's
+      pre-render validation; neither side carries a private copy.
+    status: test_pinned
+    scope: hkask-forecast posterior engine, hkask-graph-widget validation
+    owner: hkask-forecast maintainer
+    enforced_at: kask/crates/hkask-forecast/src/posterior.rs
+    check:
+      path: kask/crates/hkask-forecast/src/posterior.rs
+      symbol: high_fan_in_falls_back_to_base_marginal
+      command: cargo test -p hkask-forecast high_fan_in && cargo test -p hkask-graph-widget validate_conditionals_skips_high_fan_in
+    note: Added 2026-12-04 from the magic-number audit (X-03) Wave 1.
+
+  - id: arch-maintenance-cadence-floor
+    tier: architectural
+    name: Memory maintenance timers share one cadence floor
+    assertion: >-
+      The editor consolidation timer and the curator distillation timer both
+      clamp their poll cadence to hkask_memory's MIN_MAINTENANCE_CADENCE_SECS
+      (60), so the two schedulers cannot drift.
+    status: test_pinned
+    scope: kask_bridge consolidation timer, hkask-mcp-curator distillation timer
+    owner: hkask-memory maintainer
+    enforced_at: kask/crates/hkask-memory/src/hkask_memory.rs
+    check:
+      path: kask/crates/hkask-memory/src/hkask_memory.rs
+      symbol: maintenance_cadence_floor_clamps_fast_cadences_only
+      command: cargo test -p hkask-memory maintenance_cadence_floor
+    note: Added 2026-12-04 from the magic-number audit (X-08) Wave 1.
+
+  - id: arch-public-ip-single-source
+    tier: architectural
+    name: Public-IP classification has one canonical implementation
+    assertion: >-
+      hkask_types::net_guard is the single SSRF address policy. The media
+      widget delegates to it; its former private copy (which missed 6to4 and
+      NAT64 and carried site-local) is deleted, and the canonical guard now
+      also rejects deprecated site-local fec0::/10.
+    status: test_pinned
+    scope: hkask-types net_guard, hkask-media-widget remote URL validation
+    owner: hkask-types maintainer
+    enforced_at: kask/crates/hkask-types/src/net_guard.rs
+    check:
+      path: kask/crates/hkask-types/src/net_guard.rs
+      symbol: ipv4_blocks_all_non_public_ranges
+      command: cargo test -p hkask-types net_guard && cargo test -p hkask-media-widget public_remote_urls_are_admitted_and_private_literals_are_rejected
+    note: Added 2026-12-04 from the magic-number audit (X-10) Wave 1.
+
+  - id: arch-wallet-busy-timeout-aligned
+    tier: architectural
+    name: Wallet SQLite busy timeout follows the shared WAL policy
+    assertion: >-
+      The wallet opens connections through hkask_storage::init_wal_pragmas
+      (busy_timeout = 5000 ms), matching the CDK pool's 5 s default; the
+      former local 10 s value was an unintended divergence.
+    status: test_pinned
+    scope: hkask-mcp-wallet SQLCipher connection setup
+    owner: hkask-mcp-wallet maintainer
+    enforced_at: kask/mcp-servers/hkask-mcp-wallet/src/storage.rs
+    check:
+      path: kask/mcp-servers/hkask-mcp-wallet/src/storage.rs
+      symbol: wallet_connection_uses_the_shared_busy_timeout
+      command: cargo test -p hkask-mcp-wallet wallet_connection_uses_the_shared_busy_timeout
+    note: Added 2026-12-04 from the magic-number audit (X-05) operator ruling.
+
+  - id: arch-embedding-route-single-source
+    tier: architectural
+    name: Embedding provider routing and query formatting share one model-family decision
+    assertion: >-
+      One EmbeddingProviderRoute table in hkask-inference drives both the
+      OpenRouter provider object (upstream pin / latency sort) and the
+      asymmetric query-instruction format. The former independent
+      starts_with("qwen/") and contains("qwen3-embedding") matches are
+      removed, and the route's upstream must be a registered
+      embedding-serving provider.
+    status: test_pinned
+    scope: hkask-inference embedding request construction and query formatting
+    owner: hkask-inference maintainer
+    enforced_at: kask/crates/hkask-inference/src/model_constants.rs
+    check:
+      path: kask/crates/hkask-inference/src/openai_compat.rs
+      symbol: embedding_routes_name_registered_embedding_providers
+      command: cargo test -p hkask-inference embedding_routes_name_registered_embedding_providers
+    note: Added 2026-12-04 from the magic-number audit (C-01/C-02) Wave 2.
+
+  - id: arch-auto-zap-cap-ceilings
+    tier: architectural
+    name: Auto-zap hard ceilings are shared by settings and panel
+    assertion: >-
+      The auto-zap per-zap and daily hard ceilings live in hkask-nostr-core;
+      the panel and KaskNostrSettings both clamp through
+      effective_auto_zap_caps, so a configured cap cannot exceed the safety
+      bound the panel enforces.
+    status: test_pinned
+    scope: kask_bridge Nostr settings, nostr_panel auto-zap tracker
+    owner: hkask-nostr-core maintainer
+    enforced_at: kask/crates/hkask-nostr-core/src/zaps.rs
+    check:
+      path: kask/crates/hkask-nostr-core/src/zaps.rs
+      symbol: auto_zap_caps_clamp_to_the_shared_hard_ceilings
+      command: cargo test -p hkask-nostr-core auto_zap_caps_clamp_to_the_shared_hard_ceilings && cargo test -p kask_bridge auto_zap_settings_clamp_to_the_shared_hard_ceilings
+    note: Added 2026-12-04 from the magic-number audit (X-04) Wave 2.
+
+  - id: arch-wallet-cap-defaults-shared
+    tier: architectural
+    name: Wallet cap defaults have one source across editor and MCP server
+    assertion: >-
+      DEFAULT_PER_TX_CAP_SATS, DEFAULT_DAILY_CAP_SATS and
+      DEFAULT_MAX_FEE_SATS live in hkask-wallet-core; kask_bridge settings
+      and the wallet MCP server's env defaults both use them, and the
+      defaults form a max-fee <= per-tx <= daily lattice.
+    status: test_pinned
+    scope: kask_bridge wallet settings, hkask-mcp-wallet config
+    owner: hkask-wallet-core maintainer
+    enforced_at: kask/crates/hkask-wallet-core/src/policy.rs
+    check:
+      path: kask/crates/hkask-wallet-core/src/policy.rs
+      symbol: default_caps_form_a_lattice
+      command: cargo test -p hkask-wallet-core default_caps_form_a_lattice && cargo test -p kask_bridge wallet_defaults_use_the_shared_cap_constants
+    note: Added 2026-12-04 from the magic-number audit (X-04) Wave 2.
+
+  - id: arch-stream-height-setting
+    tier: architectural
+    name: Platform stream height is a setting with a shared default
+    assertion: >-
+      kask.media.stream_max_height (default 720 from hkask-media) drives the
+      yt-dlp format selector in the media and Nostr panels; the selector is
+      built by one function and direct media files are unaffected.
+    status: test_pinned
+    scope: hkask-media-widget streaming, media_panel, nostr_panel
+    owner: hkask-media-widget maintainer
+    enforced_at: crates/hkask-media-widget/src/streaming.rs
+    check:
+      path: crates/hkask-media-widget/src/streaming.rs
+      symbol: format_selector_uses_the_configured_height
+      command: cargo test -p hkask-media-widget format_selector_uses_the_configured_height && cargo test -p kask_bridge media_stream_height_uses_the_shared_default_and_persists
+    note: Added 2026-12-04 from the magic-number audit (P-01) Wave 2.
+
+  - id: arch-magic-number-term-ruling
+    tier: architectural
+    name: Magic-number audit terms resolve as ruled
+    assertion: >-
+      magic_number and single_source_of_truth resolve on the derived rung
+      with cited authority; the generic audit heuristics hard coding,
+      cutoff, and fixed point stay coarse rather than being privately
+      canonicalized.
+    status: test_pinned
+    scope: hkask-bridge-ontology derived registry and term resolution
+    owner: hkask-bridge-ontology maintainer
+    enforced_at: kask/crates/hkask-bridge-ontology/src/derived.rs
+    check:
+      path: kask/crates/hkask-bridge-ontology/src/derived.rs
+      symbol: magic_number_audit_terms_resolve_as_ruled
+      command: cargo test -p hkask-bridge-ontology magic_number_audit_terms_resolve_as_ruled
+    note: Added 2026-12-04 from the magic-number audit (Wave 5).
+
+  - id: arch-heuristic-calibration-honesty
+    tier: architectural
+    name: Heuristic thresholds are named P-judgments, not calibrated facts
+    assertion: >-
+      The condenser, chunking, metacognition, and provider-scoring
+      thresholds are named constants with documented owners and
+      recalibration signals. No measured calibration is claimed; behavior
+      tests pin current values, not their correctness.
+    status: documented_process
+    scope: hkask-condenser, hkask-memory chunking, hkask-regulation metacognition, hkask-mcp-research provider scoring
+    owner: operator (calibration decisions)
+    enforced_at: kask/docs/reference/verification-ladder.md
+    note: >-
+      Enforced at the "Magic-number / hidden-fixed-point audit" section of
+      the verification ladder. Wave 4 review 2026-12-04 found no measured
+      quality corpus for these families and changed no values.
+      Recalibration requires the evidence named per family in the audit
+      reference; until then the constants are explicit P-judgments, not
+      fitted parameters.

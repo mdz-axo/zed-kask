@@ -15,7 +15,6 @@ Zed works without AI features or a subscription. No [authentication](../authenti
 | -------------------------------------------------------- | ---- | --------- | ------------- | --------- |
 | Zed-hosted AI models                                     | —    | ✓         | GPT Luna only | ✓         |
 | [AI via own API keys](../ai/use-api-access.md)           | ✓    | ✓         | ✓             | ✓         |
-| [External Agents](../ai/external-agents.md)              | ✓    | ✓         | ✓             | ✓         |
 | Edit Predictions                                         | —    | Unlimited | Unlimited     | Unlimited |
 | [Org-wide admin controls](../business/admin-controls.md) | —    | —         | —             | ✓         |
 | Roles & permissions                                      | —    | —         | —             | ✓         |
@@ -41,7 +40,7 @@ For a full feature overview, see [Zed Business](../business/overview.md). For bi
 
 The [Zed Student plan](https://zed.dev/education) includes unlimited [Edit Predictions](../ai/edit-prediction.md) and $10/month in [hosted AI credits](./zed-hosted-models.md) for GPT Luna only. The plan is free for one year for verified university students. New applications are currently paused.
 
-You can still use your [own API keys](../ai/use-api-access.md) or [External Agents](../ai/external-agents.md) to access other models. These do not use your Student-plan credits.
+You can still use your [own API keys](../ai/use-api-access.md) to access other models. These do not use your Student-plan credits.
 
 ## Usage {#usage}
 

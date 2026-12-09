@@ -12,9 +12,9 @@ use crate::{AgentTool, AvailableAgents, ThreadEnvironment, ToolCallEventStream, 
 /// List the agents and models available for use with the `create_thread` and
 /// `spawn_agent` tools.
 ///
-/// The result may include external agents. The `spawn_agent` tool creates a
-/// native Zed subagent, so its `model` must be an exact `models[].id` from the
-/// agent entry where `is_native` is `true`.
+/// The result contains the native Z-K agent and Curator. The `spawn_agent`
+/// tool creates a native Zed subagent, so its `model` must be an exact
+/// `models[].id` from the agent entry where `is_native` is `true`.
 ///
 /// Call this before either tool if you need to pick a specific agent or a
 /// non-default model (for example, to use a cheaper model for bulk work). If

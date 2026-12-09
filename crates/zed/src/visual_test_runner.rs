@@ -96,7 +96,7 @@ fn main() {
 use {
     acp_thread::{AgentConnection, StubAgentConnection},
     agent_client_protocol::v2::schema as acp_v2,
-    agent_servers::{AgentServer, AgentServerDelegate},
+    agent_servers::AgentServer,
     anyhow::{Context as _, Result},
     assets::Assets,
     editor::display_map::DisplayRow,
@@ -145,7 +145,8 @@ mod constants {
     pub const BASELINE_DIR: &str = "crates/zed/test_fixtures/visual_tests";
 
     /// Embedded test image (Zed app icon) for visual tests.
-    pub const EMBEDDED_TEST_IMAGE: &[u8] = include_bytes!("../resources/app-icon.png");
+    pub const EMBEDDED_TEST_IMAGE: &[u8] =
+        include_bytes!("../../../kask/assets/icons/app-icon.png");
 
     /// Threshold for image comparison (0.0 to 1.0)
     /// Images must match at least this percentage to pass
@@ -223,11 +224,6 @@ fn run_visual_tests(project_path: PathBuf, update_baseline: bool) -> Result<()> 
         );
         language_models::init(app_state.user_store.clone(), app_state.client.clone(), cx);
         git_ui::init(cx);
-        project::AgentRegistryStore::init_global(
-            cx,
-            app_state.fs.clone(),
-            app_state.client.http_client(),
-        );
         agent_ui::init(
             app_state.fs.clone(),
             prompt_builder,
@@ -1994,7 +1990,6 @@ impl AgentServer for StubAgentServer {
 
     fn connect(
         &self,
-        _delegate: AgentServerDelegate,
         _project: Entity<Project>,
         _cx: &mut App,
     ) -> gpui::Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -2073,6 +2068,8 @@ fn run_agent_thread_view_test(
         path: format!("{}/test-image.png", worktree_name),
         start_line: None,
         end_line: None,
+        start_byte: None,
+        end_byte: None,
     };
     let run_task = cx.update(|cx| {
         tool.clone()
@@ -2185,7 +2182,7 @@ fn run_agent_thread_view_test(
     // Inject the stub server and open the stub thread
     cx.update_window(workspace_window.into(), |_, window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.open_external_thread_with_server(stub_agent.clone(), window, cx);
+            panel.open_thread_with_server(stub_agent.clone(), window, cx);
         });
     })?;
 
@@ -2751,9 +2748,10 @@ fn run_multi_workspace_sidebar_visual_tests(
                             request_token_usage: Default::default(),
                             model: None,
                             profile: None,
+                            agent_id: agent::ZED_AGENT_ID.clone(),
+                            delegation_authority: None,
                             subagent_context: None,
                             speed: None,
-                            thinking_enabled: false,
                             thinking_effort: None,
                             thread_only: false,
                             profile_downgraded_for_restricted_workspace: false,
@@ -2761,6 +2759,8 @@ fn run_multi_workspace_sidebar_visual_tests(
                             draft_prompt: None,
                             sandboxed_terminal_temp_dir: None,
                             sandbox_grants: Default::default(),
+                            private_inference_marked: false,
+                            request_provenance: Default::default(),
                         },
                         path_list,
                         cx,

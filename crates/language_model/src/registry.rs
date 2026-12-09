@@ -130,6 +130,15 @@ impl LanguageModelRegistry {
         cx.global::<GlobalLanguageModelRegistry>().0.read(cx)
     }
 
+    // zed-kask: D8 — read the global registry when it has been wired;
+    // `None` otherwise. Callers that can fall back (e.g. to the thread's
+    // own model, like the PromptTooLarge rescue compaction) must not panic
+    // in harnesses that never set the global.
+    pub fn try_read_global(cx: &App) -> Option<&Self> {
+        cx.try_global::<GlobalLanguageModelRegistry>()
+            .map(|registry| registry.0.read(cx))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     /// Installs a registry whose only provider is a fake, with its model as
     /// the default, and returns the fake.
@@ -576,6 +585,22 @@ impl LanguageModelRegistry {
                 }
             }
             if retry && provider.is_authenticated(cx) {
+                if provider.provided_models(cx).is_empty() {
+                    let registry = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        if registry
+                            .read_with(cx, |registry, _| {
+                                registry
+                                    .providers
+                                    .get(&provider_id)
+                                    .is_some_and(|registered| Arc::ptr_eq(registered, &provider))
+                            })
+                            .unwrap_or(false)
+                        {
+                            provider.refresh_models(cx);
+                        }
+                    });
+                }
                 continue;
             }
             self.authentication_tasks.insert(
@@ -873,5 +898,119 @@ mod tests {
         });
 
         assert_eq!(registry.read(cx).visible_providers().len(), 1);
+    }
+
+    #[gpui::test]
+    async fn test_retry_authentication_refreshes_authenticated_provider_with_no_models(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            LanguageModelClient, LanguageModelCompletionError, LanguageModelCompletionStream,
+            LanguageModelProviderName, LanguageModelRequest, ProviderSettingsView,
+        };
+        use futures::future::BoxFuture;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct RefreshCountingProvider {
+            id: LanguageModelProviderId,
+            has_models: bool,
+            refreshes: Arc<AtomicUsize>,
+        }
+
+        impl LanguageModelClient for RefreshCountingProvider {
+            fn stream_completion(
+                &self,
+                _model: &LanguageModel,
+                _request: LanguageModelRequest,
+                _cx: &gpui::AsyncApp,
+            ) -> BoxFuture<
+                'static,
+                Result<LanguageModelCompletionStream, LanguageModelCompletionError>,
+            > {
+                unimplemented!("not exercised by retry_authentication test")
+            }
+        }
+
+        impl LanguageModelProviderState for RefreshCountingProvider {
+            type ObservableEntity = ();
+            fn observable_entity(&self) -> Option<Entity<Self::ObservableEntity>> {
+                None
+            }
+        }
+
+        impl LanguageModelProvider for RefreshCountingProvider {
+            fn id(&self) -> LanguageModelProviderId {
+                self.id.clone()
+            }
+
+            fn name(&self) -> LanguageModelProviderName {
+                LanguageModelProviderName::new("RefreshCounting")
+            }
+
+            fn default_model(&self, _cx: &App) -> Option<LanguageModel> {
+                None
+            }
+
+            fn default_fast_model(&self, _cx: &App) -> Option<LanguageModel> {
+                None
+            }
+
+            fn provided_models(&self, cx: &App) -> Vec<LanguageModel> {
+                if self.has_models {
+                    FakeLanguageModelProvider::default().provided_models(cx)
+                } else {
+                    Vec::new()
+                }
+            }
+
+            fn is_authenticated(&self, _cx: &App) -> bool {
+                true
+            }
+
+            fn authenticate(&self, _cx: &mut App) -> Task<Result<(), AuthenticateError>> {
+                Task::ready(Ok(()))
+            }
+
+            fn refresh_models(&self, _cx: &mut App) {
+                self.refreshes.fetch_add(1, Ordering::SeqCst);
+            }
+
+            fn settings_view(&self, _cx: &mut App) -> Option<ProviderSettingsView> {
+                None
+            }
+        }
+
+        let empty_refreshes = Arc::new(AtomicUsize::new(0));
+        let populated_refreshes = Arc::new(AtomicUsize::new(0));
+
+        let empty_provider = Arc::new(RefreshCountingProvider {
+            id: LanguageModelProviderId::new("empty-authed"),
+            has_models: false,
+            refreshes: empty_refreshes.clone(),
+        });
+        let populated_provider = Arc::new(RefreshCountingProvider {
+            id: LanguageModelProviderId::new("populated-authed"),
+            has_models: true,
+            refreshes: populated_refreshes.clone(),
+        });
+
+        let registry = cx.new(|_| LanguageModelRegistry::default());
+        registry.update(cx, |registry, cx| {
+            registry.register_provider(empty_provider, cx);
+            registry.register_provider(populated_provider, cx);
+            registry.retry_authentication(cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            empty_refreshes.load(Ordering::SeqCst),
+            1,
+            "retry_authentication must refresh authenticated providers that have no models"
+        );
+        assert_eq!(
+            populated_refreshes.load(Ordering::SeqCst),
+            0,
+            "retry_authentication must not re-fetch models for providers already populated"
+        );
     }
 }

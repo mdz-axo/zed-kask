@@ -1,4 +1,3 @@
-use super::deserialize_maybe_stringified;
 use action_log::ActionLog;
 use agent_client_protocol::v2::schema as acp;
 use anyhow::{Context as _, Result, anyhow};
@@ -188,11 +187,126 @@ fn read_global_skill_file(
     Ok(result_text.into())
 }
 
+fn read_spillover_slice(
+    input: &ReadFileToolInput,
+    event_stream: &ToolCallEventStream,
+) -> Result<LanguageModelToolResultContent, LanguageModelToolResultContent> {
+    let privacy = crate::kask_thread_state::provenance_to_spillover_privacy(
+        event_stream.calling_provenance(),
+    );
+    let byte_mode = input.start_byte.is_some() || input.end_byte.is_some();
+    let vault = event_stream.spillover_vault();
+    let slice = if byte_mode {
+        let start = usize::try_from(input.start_byte.unwrap_or(0)).unwrap_or(usize::MAX);
+        let end = input
+            .end_byte
+            .map(|value| usize::try_from(value).unwrap_or(usize::MAX));
+        vault
+            .read_slice_bytes(&input.path, start, end, privacy)
+            .map_err(tool_content_err)?
+    } else {
+        vault
+            .read_slice(&input.path, input.start_line, input.end_line, privacy)
+            .map_err(tool_content_err)?
+    };
+
+    let mut result_text = if byte_mode {
+        if slice.text.is_empty() {
+            format!(
+                "[Requested start_byte={} is past the end of the stored slice for `{}` (tool `{}`).]",
+                input.start_byte.unwrap_or(0),
+                slice.uri,
+                slice.tool_name
+            )
+        } else {
+            // Byte chunks may begin and end mid-line, so line numbering and
+            // the 2000-char display cap do not apply: this is the recovery
+            // path for a line longer than MAX_SLICE_BYTES.
+            slice.text.clone()
+        }
+    } else if slice.text.is_empty() {
+        format!(
+            "[Requested start_line={} exceeds total_lines={} for `{}` (tool `{}`).]",
+            slice.start_line, slice.total_lines, slice.uri, slice.tool_name
+        )
+    } else {
+        format_with_line_numbers(&slice.text, slice.start_line)
+    };
+
+    if byte_mode {
+        if slice.has_more_bytes {
+            let next_start = slice.end_byte;
+            let next_end = next_start.saturating_add(hkask_condenser::spillover::MAX_SLICE_BYTES);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Showing bytes {}-{} of the stored slice from `{}` (line {}, tool `{}`). Call `read_file` with `start_byte: {}` and `end_byte: {}` to inspect further.]",
+                slice.start_byte,
+                slice.end_byte,
+                slice.uri,
+                slice.start_line,
+                slice.tool_name,
+                next_start,
+                next_end,
+            ));
+        }
+    } else {
+        if slice.byte_capped {
+            let next_start = slice.end_byte;
+            let next_end = next_start.saturating_add(hkask_condenser::spillover::MAX_SLICE_BYTES);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Line {} exceeds the {}-byte slice cap. Call `read_file` with `start_byte: {}` and `end_byte: {}` to read the full line in byte chunks.]",
+                slice.start_line,
+                hkask_condenser::spillover::MAX_SLICE_BYTES,
+                next_start,
+                next_end,
+            ));
+        }
+        if slice.has_more_lines {
+            let next_start = slice.end_line.saturating_add(1);
+            let next_end = next_start
+                .saturating_add(hkask_condenser::spillover::DEFAULT_SLICE_LINES - 1)
+                .min(slice.total_lines as u32);
+            if !result_text.ends_with('\n') {
+                result_text.push('\n');
+            }
+            result_text.push_str(&format!(
+                "[Showing lines {}-{} of {} from `{}` ({} raw bytes, tool `{}`). Call `read_file` with `start_line: {}` and `end_line: {}` to inspect further.]",
+                slice.start_line,
+                slice.end_line,
+                slice.total_lines,
+                slice.uri,
+                slice.raw_bytes,
+                slice.tool_name,
+                next_start,
+                next_end,
+            ));
+        }
+    }
+
+    let markdown = MarkdownCodeBlock {
+        tag: &slice.uri,
+        text: &result_text,
+    }
+    .to_string();
+    event_stream.update_fields(|update| update.content(vec![markdown.into()]));
+
+    Ok(result_text.into())
+}
+
 use super::tool_permissions::{
     ResolvedProjectPath, authorize_symlink_access, canonicalize_worktree_roots,
-    resolve_project_path,
+    resolve_kask_artifacts_path, resolve_project_path,
 };
 use crate::{AgentTool, GlobalSkillFiles, ToolCallEventStream, ToolInput, outline};
+// zed-kask: D28 — shared maybe-string line-number deserialization.
+use hkask_types::maybe_string::{
+    deserialize_optional_u32_from_maybe_string, deserialize_optional_u64_from_maybe_string,
+};
 
 /// Reads the content of the given file in the project.
 ///
@@ -201,16 +315,19 @@ use crate::{AgentTool, GlobalSkillFiles, ToolCallEventStream, ToolInput, outline
 ///   This outline IS a successful response - use the line numbers to read specific sections with start_line/end_line.
 ///   Do NOT retry reading the same file without line numbers if you receive an outline.
 /// - Lines longer than 2000 characters are truncated with `... (line truncated to 2000 chars)`.
-///   Use `grep` or `terminal` to inspect the full content of very long lines.
+///   For `kask://spillover/...` handles, a line that also exceeds the byte-slice cap
+///   can be read in full with `start_byte`/`end_byte` (0-based, end-exclusive).
 /// - This tool supports reading image files. Supported formats: PNG, JPEG, WebP, GIF, BMP, TIFF.
 ///   Image files are returned as visual content that you can analyze directly.
+/// - A skill's `SKILL.md` cannot be read: it is a discovery-only catalog entry, and this tool
+///   refuses it. Invoke the `skill` tool instead. Other files inside a skill directory are readable.
 ///
-/// The only supported path outside the project is `~/.agents/skills` or a descendant, for global agent skills.
+/// Supported paths outside the project are the global skills directory and the Kask visible artifacts directory (`~/Documents/zk-data`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReadFileToolInput {
     /// The relative path of the file to read.
     ///
-    /// This path should never be absolute, and the first component of the path should always be a root directory in a project, unless it's a global agent skill under `~/.agents/skills`.
+    /// For files in the project, start with a root directory name (never an absolute path). Outside the project, paths under the global skills directory or the Kask artifacts directory (`~/Documents/zk-data`) are also supported.
     ///
     /// <example>
     /// If the project has the following root directories:
@@ -223,15 +340,35 @@ pub struct ReadFileToolInput {
     /// </example>
     ///
     /// <example>
-    /// To read a global agent skill file, you may provide a path under `~/.agents/skills`, such as `~/.agents/skills/my-skill/SKILL.md`.
+    /// To read a global agent skill file, use the global skills directory path shown in the system prompt.
     /// </example>
     pub path: String,
     /// Optional line number to start reading on (1-based index)
-    #[serde(default, deserialize_with = "deserialize_maybe_stringified")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u32_from_maybe_string"
+    )]
     pub start_line: Option<u32>,
     /// Optional line number to end reading on (1-based index, inclusive)
-    #[serde(default, deserialize_with = "deserialize_maybe_stringified")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u32_from_maybe_string"
+    )]
     pub end_line: Option<u32>,
+    /// Optional 0-based byte offset to start reading a `kask://spillover/...`
+    /// slice. Use this to continue a line that exceeded the byte-slice cap;
+    /// pair with `end_byte` (exclusive) or omit it to read to the cap.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u64_from_maybe_string"
+    )]
+    pub start_byte: Option<u64>,
+    /// Optional 0-based exclusive byte offset for a spillover slice.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_u64_from_maybe_string"
+    )]
+    pub end_byte: Option<u64>,
 }
 
 pub struct ReadFileTool {
@@ -269,26 +406,43 @@ impl AgentTool for ReadFileTool {
         input: Result<Self::Input, serde_json::Value>,
         cx: &mut App,
     ) -> SharedString {
-        if let Ok(input) = input
-            && let Some(project_path) = self.project.read(cx).find_project_path(&input.path, cx)
-            && let Some(path) = self
-                .project
-                .read(cx)
-                .short_full_path_for_project_path(&project_path, cx)
-        {
-            match (input.start_line, input.end_line) {
-                (Some(start), Some(end)) => {
-                    format!("Read file `{path}` (lines {}-{})", start, end,)
+        if let Ok(input) = input {
+            if hkask_condenser::spillover::is_spillover_uri(&input.path) {
+                let short_uri = if input.path.len() > 29 {
+                    format!("{}…", &input.path[..29])
+                } else {
+                    input.path.clone()
+                };
+                return match (input.start_line, input.end_line) {
+                    (Some(start), Some(end)) => {
+                        format!("Read spillover `{short_uri}` (lines {start}-{end})")
+                    }
+                    (Some(start), None) => {
+                        format!("Read spillover `{short_uri}` (from line {start})")
+                    }
+                    _ => format!("Read spillover `{short_uri}`"),
                 }
-                (Some(start), None) => {
-                    format!("Read file `{path}` (from line {})", start)
-                }
-                _ => format!("Read file `{path}`"),
+                .into();
             }
-            .into()
-        } else {
-            "Read file".into()
+            if let Some(project_path) = self.project.read(cx).find_project_path(&input.path, cx)
+                && let Some(path) = self
+                    .project
+                    .read(cx)
+                    .short_full_path_for_project_path(&project_path, cx)
+            {
+                return match (input.start_line, input.end_line) {
+                    (Some(start), Some(end)) => {
+                        format!("Read file `{path}` (lines {}-{})", start, end,)
+                    }
+                    (Some(start), None) => {
+                        format!("Read file `{path}` (from line {})", start)
+                    }
+                    _ => format!("Read file `{path}`"),
+                }
+                .into();
+            }
         }
+        "Read file".into()
     }
 
     fn run(
@@ -304,12 +458,25 @@ impl AgentTool for ReadFileTool {
                 .recv()
                 .await
                 .map_err(tool_content_err)?;
+            if crate::tool_input_validation::is_unsupported_binary_read_path(&input.path) {
+                return Err(tool_content_err(format!(
+                    "Cannot read binary/media file `{}` as text with `read_file`.",
+                    input.path
+                )));
+            }
+            if hkask_condenser::spillover::is_spillover_uri(&input.path) {
+                return read_spillover_slice(&input, &event_stream);
+            }
+            if input.start_byte.is_some() || input.end_byte.is_some() {
+                return Err(tool_content_err(
+                    "start_byte/end_byte are only supported for `kask://spillover/...` handles; use start_line/end_line for files",
+                ));
+            }
             let fs = project.read_with(cx, |project, _cx| project.fs().clone());
 
             // Fast path: if the model passes a path that resolves under the
-            // global skills directory, read it directly. Global skills live
-            // outside any worktree, so the standard project-path machinery
-            // would refuse them.
+            // global skills directory or the Kask visible artifacts directory
+            // (`~/Documents/zk-data`), read it directly.
             let global_skill_files = cx.update(|cx| GlobalSkillFiles::for_project(&project, cx));
             if let Some(skill_path) = global_skill_files
                 .resolve(Path::new(&input.path), cx)
@@ -321,6 +488,26 @@ impl AgentTool for ReadFileTool {
                     .map_err(tool_content_err)?;
                 return read_global_skill_file(
                     &skill_path,
+                    content,
+                    input.start_line,
+                    input.end_line,
+                    &input.path,
+                    &event_stream,
+                );
+            }
+            // zed-kask: D28 — Kask visible artifacts directory read path.
+            if let Some(kask_path) =
+                resolve_kask_artifacts_path(Path::new(&input.path), fs.as_ref()).await
+            {
+                if fs.is_dir(&kask_path).await {
+                    return Err(tool_content_err(format!(
+                        "{} is a directory, not a file. Use the list_directory tool to explore directory contents.",
+                        input.path
+                    )));
+                }
+                let content = fs.load(&kask_path).await.map_err(tool_content_err)?;
+                return read_global_skill_file(
+                    &kask_path,
                     content,
                     input.start_line,
                     input.end_line,
@@ -624,6 +811,8 @@ mod test {
                     path: "root/some_dir".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -651,6 +840,8 @@ mod test {
                     path: "root/nonexistent_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -682,6 +873,8 @@ mod test {
                     path: "root/small_file.txt".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -719,6 +912,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -748,6 +943,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -807,6 +1004,8 @@ mod test {
                     path: "root/large_file.rs".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone()
                     .run(ToolInput::resolved(input), event_stream, cx)
@@ -878,6 +1077,8 @@ mod test {
                 path: "root/small_file.rs".into(),
                 start_line: None,
                 end_line: None,
+                start_byte: None,
+                end_byte: None,
             };
             tool.clone()
                 .run(ToolInput::resolved(input), event_stream, cx)
@@ -938,6 +1139,8 @@ mod test {
                     path: "foo/test.txt".into(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -971,6 +1174,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(2),
                     end_line: Some(4),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1075,6 +1280,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(0),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1092,6 +1299,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(1),
                     end_line: Some(0),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1109,6 +1318,8 @@ mod test {
                     path: "root/multiline.txt".to_string(),
                     start_line: Some(3),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1205,6 +1416,8 @@ mod test {
                     path: "/outside_project/sensitive_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1225,6 +1438,8 @@ mod test {
                     path: "project_root/allowed_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1245,6 +1460,8 @@ mod test {
                     path: "project_root/.secretdir/config".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1264,6 +1481,8 @@ mod test {
                     path: "project_root/.mymetadata".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1284,6 +1503,8 @@ mod test {
                     path: "project_root/.mysecrets".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1303,6 +1524,8 @@ mod test {
                     path: "project_root/subdir/special.privatekey".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1322,6 +1545,8 @@ mod test {
                     path: "project_root/subdir/data.mysensitive".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1342,6 +1567,8 @@ mod test {
                     path: "project_root/subdir/normal_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1360,6 +1587,8 @@ mod test {
                     path: "project_root/../outside_project/sensitive_file.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1400,6 +1629,8 @@ mod test {
                     path: "root/secret.png".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1510,6 +1741,8 @@ mod test {
                     path: "worktree1/src/main.rs".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1532,6 +1765,8 @@ mod test {
                     path: "worktree1/src/secret.rs".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1554,6 +1789,8 @@ mod test {
                     path: "worktree1/tests/fixture.sql".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1576,6 +1813,8 @@ mod test {
                     path: "worktree2/lib/public.js".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1598,6 +1837,8 @@ mod test {
                     path: "worktree2/lib/private.js".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1620,6 +1861,8 @@ mod test {
                     path: "worktree2/docs/internal.md".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1643,6 +1886,8 @@ mod test {
                     path: "worktree1/src/config.toml".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.clone().run(
                     ToolInput::resolved(input),
@@ -1656,6 +1901,39 @@ mod test {
         assert!(
             error_text(result.unwrap_err()).contains("worktree `private_files` setting"),
             "Config.toml should be blocked by worktree1's private_files setting"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_read_binary_audio_file_rejected(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/root"), json!({ "track.mp3": "ID3\u{0003}binary" }))
+            .await;
+        let project = Project::test(fs, [path!("/root").as_ref()], cx).await;
+        let action_log = cx.new(|_| ActionLog::new(project.clone()));
+        let tool = Arc::new(ReadFileTool::new(project, action_log, true));
+
+        let result = cx
+            .update(|cx| {
+                tool.run(
+                    ToolInput::resolved(ReadFileToolInput {
+                        path: "root/track.mp3".to_string(),
+                        start_line: None,
+                        end_line: None,
+                        start_byte: None,
+                        end_byte: None,
+                    }),
+                    ToolCallEventStream::test().0,
+                    cx,
+                )
+            })
+            .await;
+        let err =
+            result.expect_err("read_file must reject binary/audio files before opening a buffer");
+        assert!(
+            error_text(err).contains("binary/media file"),
+            "error should explain why binary/media files cannot be read as text"
         );
     }
 
@@ -1697,6 +1975,8 @@ mod test {
                     path: "project/secret_link.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1763,6 +2043,8 @@ mod test {
                     path: "project/secret_link.txt".to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 }),
                 event_stream,
                 cx,
@@ -1827,6 +2109,8 @@ mod test {
                         path: "project/secret_link.txt".to_string(),
                         start_line: None,
                         end_line: None,
+                        start_byte: None,
+                        end_byte: None,
                     }),
                     event_stream,
                     cx,
@@ -1889,6 +2173,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1905,6 +2191,97 @@ mod test {
         assert_eq!(
             text.as_ref(),
             "     1\t# Spec\n     2\t\n     3\tReference body."
+        );
+    }
+
+    #[gpui::test]
+    async fn test_read_file_allows_global_skill_catalog_entry(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        // D1 revert: SKILL.md reads are now allowed. The `skill` tool reads
+        // the body from disk and injects it; `read_file` can also read it.
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/root"), json!({})).await;
+
+        let catalog_path = agent_skills::global_skills_dir()
+            .join("my-skill")
+            .join("SKILL.md");
+        fs.create_dir(catalog_path.parent().unwrap()).await.unwrap();
+        fs.insert_file(
+            &catalog_path,
+            b"---\nname: my-skill\n---\nSENTINEL_SKILL_BODY_TEXT".to_vec(),
+        )
+        .await;
+
+        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
+        let action_log = cx.new(|_| ActionLog::new(project.clone()));
+        let tool = Arc::new(ReadFileTool::new(project, action_log, true));
+
+        let result = cx
+            .update(|cx| {
+                let input = ReadFileToolInput {
+                    path: catalog_path.to_string_lossy().into_owned(),
+                    start_line: None,
+                    end_line: None,
+                    start_byte: None,
+                    end_byte: None,
+                };
+                tool.run(
+                    ToolInput::resolved(input),
+                    ToolCallEventStream::test().0,
+                    cx,
+                )
+            })
+            .await;
+
+        let content = result.expect("reading a SKILL.md must succeed (body injection restored)");
+        let text = format!("{content:?}");
+        assert!(
+            text.contains("SENTINEL_SKILL_BODY_TEXT"),
+            "read_file must return the SKILL.md body content: {text}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_read_file_allows_kask_artifacts_including_mcp_outputs(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/root"), json!({})).await;
+
+        let mcp_output = crate::kask_artifacts_dir()
+            .join("corpus-mcp")
+            .join("cache")
+            .join("summary.md");
+        fs.create_dir(mcp_output.parent().unwrap()).await.unwrap();
+        fs.insert_file(&mcp_output, b"ARTIFACTS_READ_OK\n".to_vec())
+            .await;
+
+        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
+        let action_log = cx.new(|_| ActionLog::new(project.clone()));
+        let tool = Arc::new(ReadFileTool::new(project, action_log, false));
+
+        let result = cx
+            .update(|cx| {
+                tool.run(
+                    ToolInput::resolved(ReadFileToolInput {
+                        path: mcp_output.to_string_lossy().into_owned(),
+                        start_line: None,
+                        end_line: None,
+                        start_byte: None,
+                        end_byte: None,
+                    }),
+                    ToolCallEventStream::test().0,
+                    cx,
+                )
+            })
+            .await
+            .expect("read_file must allow reading files under kask_artifacts_dir");
+
+        let text = format!("{result:?}");
+        assert!(
+            text.contains("ARTIFACTS_READ_OK"),
+            "expected artifact content, got: {text}"
         );
     }
 
@@ -1938,6 +2315,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(2),
                     end_line: Some(3),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -1985,6 +2364,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(0),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2030,6 +2411,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(1),
                     end_line: Some(0),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2075,6 +2458,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(3),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2120,6 +2505,8 @@ mod test {
                     path: skill_md_path.to_string_lossy().into_owned(),
                     start_line: Some(1),
                     end_line: Some(2),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2158,6 +2545,8 @@ mod test {
                     path: path!("/etc/secret").to_string(),
                     start_line: None,
                     end_line: None,
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(
                     ToolInput::resolved(input),
@@ -2254,6 +2643,8 @@ mod test {
                     path: "root/long.txt".to_string(),
                     start_line: Some(1),
                     end_line: Some(3),
+                    start_byte: None,
+                    end_byte: None,
                 };
                 tool.run(ToolInput::resolved(input), event_stream, cx)
             })
@@ -2268,5 +2659,68 @@ mod test {
         assert!(text.contains(LINE_TRUNCATION_MARKER));
         assert!(text.contains("     3\tline 3\n"));
         assert!(!text.contains(&"x".repeat(2500)));
+    }
+
+    #[test]
+    fn spillover_byte_cursor_reads_a_line_past_the_slice_cap() {
+        use hkask_condenser::spillover::{MAX_SLICE_BYTES, SpilloverPrivacy, SpilloverVault};
+
+        let vault = SpilloverVault::new();
+        let long_line = "x".repeat(MAX_SLICE_BYTES + 1000);
+        let receipt = vault.put("test", &long_line, SpilloverPrivacy::Private);
+        let actor = hkask_types::WebID::for_agent_name("byte-cursor-test");
+        let (stream, _rx) = ToolCallEventStream::test_for_actor_with_provenance(
+            actor,
+            hkask_types::InferenceProvenance::PrivateInference,
+        );
+        let stream = stream.with_spillover_vault(vault);
+
+        // The line-based read advertises the byte continuation.
+        let line_input = ReadFileToolInput {
+            path: receipt.uri.clone(),
+            start_line: Some(1),
+            end_line: Some(1),
+            start_byte: None,
+            end_byte: None,
+        };
+        let line_result = read_spillover_slice(&line_input, &stream).expect("line slice");
+        let line_text = match line_result {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(
+            line_text.contains("exceeds the") && line_text.contains("start_byte:"),
+            "line-mode read must advertise the byte cursor: {line_text}"
+        );
+
+        let first_input = ReadFileToolInput {
+            path: receipt.uri.clone(),
+            start_line: None,
+            end_line: None,
+            start_byte: Some(0),
+            end_byte: None,
+        };
+        let first = read_spillover_slice(&first_input, &stream).expect("first byte chunk");
+        let first_text = match first {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(first_text.contains(&"x".repeat(1000)));
+        assert!(first_text.contains("start_byte:"));
+
+        let second_input = ReadFileToolInput {
+            path: receipt.uri,
+            start_line: None,
+            end_line: None,
+            start_byte: Some(MAX_SLICE_BYTES as u64),
+            end_byte: None,
+        };
+        let second = read_spillover_slice(&second_input, &stream).expect("second byte chunk");
+        let second_text = match second {
+            LanguageModelToolResultContent::Text(text) => text.to_string(),
+            _ => panic!("expected text result"),
+        };
+        assert!(second_text.starts_with("xxx"));
+        assert!(!second_text.contains("start_byte:"));
     }
 }

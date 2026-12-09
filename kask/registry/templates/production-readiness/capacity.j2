@@ -1,0 +1,96 @@
+{# goal: Compute an honest capacity model of average QPS, peak QPS, and storage from explicit assumptions, and record a deploy and rollback plan with human-gated thresholds; this is an LLM-bearing prompt and the render itself is deterministic. #}
+[inference]
+contract:
+  input:
+    load: object
+    capacity_inputs: object
+    release_context: string
+  output:
+    capacity_model: object
+    release_plan: object
+---
+{# Phase 4 — CAPACITY/RELEASE (deterministic arithmetic, human-gated release) #}
+
+You are recording the capacity model and the release plan. The
+arithmetic is rendered deterministically below; do not recompute it in
+prose. If an input is unknown, the model stays null and the human gate
+must resolve it.
+
+## Load (from intake, including explicit unknowns)
+{{ load | tojson }}
+
+## Capacity inputs
+{{ capacity_inputs | tojson }}
+
+## Release context
+{{ release_context }}
+
+{% set dau = capacity_inputs.dau | default(none) %}
+{% set actions = capacity_inputs.actions | default(none) %}
+{% set peak_mult = capacity_inputs.peak_mult | default(none) %}
+{% set records_per_day = capacity_inputs.records_per_day | default(none) %}
+{% set record_bytes = capacity_inputs.record_bytes | default(none) %}
+{% set retention_days = capacity_inputs.retention_days | default(none) %}
+{% set capacity_ready = dau is not none and actions is not none and peak_mult is not none and records_per_day is not none and record_bytes is not none and retention_days is not none %}
+{% if capacity_ready %}
+{% set avg_qps = (dau * actions) / 86400 %}
+{% set peak_qps = avg_qps * peak_mult %}
+{% set storage_bytes = records_per_day * record_bytes * retention_days %}
+{% endif %}
+
+## Task
+
+1. **Capacity model.** Use the rendered arithmetic: average QPS =
+   `dau * actions / 86400`, peak QPS = `avg_qps * peak_mult`, storage
+   bytes = `records_per_day * record_bytes * retention_days`. Record the
+   inputs beside the results so PR-2 can recompute them. If
+   `capacity_ready` is false, the model is incomplete: name the missing
+   inputs in `unknowns` and stop for the human gate rather than
+   substituting plausible values.
+2. **Release plan.** Record concrete deploy steps, the verification each
+   step requires, rollback triggers (named thresholds), and rollback
+   steps. The operator approves thresholds and the rollback plan; the
+   agent proposes them.
+3. **Honesty.** A capacity estimate is only as good as its inputs. State
+   the load unknowns and the limits of the estimate; never present a
+   guess as a measurement.
+
+## Output
+
+Emit `capacity_model` and `release_plan`:
+
+```json
+{
+  "capacity_model": {
+    "inputs": {{ capacity_inputs | tojson }},
+{% if capacity_ready %}
+    "avg_qps": {{ avg_qps }},
+    "peak_qps": {{ peak_qps }},
+    "storage_bytes": {{ storage_bytes }},
+{% else %}
+    "avg_qps": null,
+    "peak_qps": null,
+    "storage_bytes": null,
+    "unknowns": ["capacity_inputs incomplete — human gate required"],
+{% endif %}
+    "formula": "avg = dau * actions / 86400; peak = avg * peak_mult; storage = records_per_day * record_bytes * retention_days"
+  },
+  "release_plan": {
+    "deploy_steps": ["<step>"],
+    "verification": ["<check after each step>"],
+    "rollback_triggers": ["<named threshold>"],
+    "rollback_steps": ["<step>"],
+    "human_gates": ["capacity assumptions", "alert/rollback thresholds", "rollback plan"]
+  }
+}
+```
+
+## Constraints
+
+- The arithmetic is deterministic. Map `capacity_model.avg_qps` to
+  `reported_avg`, `capacity_model.peak_qps` to `reported_peak`, and
+  `capacity_model.storage_bytes` to `reported_storage`; PR-2 recomputes
+  them from the raw inputs and requires an exact match.
+- Unknown inputs stay unknown. No silent defaults, no invented load.
+- Deploy and rollback plans are proposals until the operator approves
+  them.

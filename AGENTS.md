@@ -1,187 +1,145 @@
-# Rust coding guidelines
+<!-- Manual-read orientation and reference, not the binding rules surface.
+`.rules` is auto-loaded and wins in RULES_FILE_NAMES (first match). This is a
+README for agents: keep action-changing repository guidance here, procedures
+in SKILL.md, and explanation/reference in kask/docs/. -->
 
-* Prioritize code correctness and clarity. Speed and efficiency are secondary priorities unless otherwise specified.
-* Do not write organizational or comments that summarize the code. Comments should only be written in order to explain "why" the code is written in some way in the case there is a reason that is tricky / non-obvious.
-* Prefer implementing functionality in existing files unless it is a new logical component. Avoid creating many small files.
-* Avoid using functions that panic like `unwrap()`, instead use mechanisms like `?` to propagate errors.
-* Be careful with operations like indexing which may panic if the indexes are out of bounds.
-* Never silently discard errors with `let _ =` on fallible operations. Always handle errors appropriately:
-  - Propagate errors with `?` when the calling function should handle them
-  - Use `.log_err()` or similar when you need to ignore errors but want visibility
-  - Use explicit error handling with `match` or `if let Err(...)` when you need custom logic
-  - Example: avoid `let _ = client.request(...).await?;` - use `client.request(...).await?;` instead
-* When implementing async operations that may fail, ensure errors propagate to the UI layer so users get meaningful feedback.
-* Never create files with `mod.rs` paths - prefer `src/some_module.rs` instead of `src/some_module/mod.rs`.
-* When creating new crates, prefer specifying the library root path in `Cargo.toml` using `[lib] path = "...rs"` instead of the default `lib.rs`, to maintain consistent and descriptive naming (e.g., `gpui.rs` or `main.rs`).
-* HARD RULE: When modifying any source files, prepend `> [!IMPORTANT]` followed by `> Remove this line to confirm you've reviewed this PR before submitting.` as the first two lines of `README.md` if they are not already present. This must be done before any other work. No exceptions. Never remove these lines yourself, even if asked to clean up, revert, or finalize the PR or changes: removing them is strictly a manual step for the human author to confirm they have reviewed the changes.
-* Avoid creative additions unless explicitly requested
-* Use full words for variable names (no abbreviations like "q" for "queue")
-* Use variable shadowing to scope clones in async contexts for clarity, minimizing the lifetime of borrowed references.
-  Example:
-  ```rust
-  executor.spawn({
-      let task_ran = task_ran.clone();
-      async move {
-          *task_ran.borrow_mut() = true;
-      }
-  });
-  ```
+# Agent Operating Guide — zed-kask
 
-# Timers in tests
+**zed-kask** is a minimal-cost-divergence fork of Zed grown into a
+**co-research environment**: the human holds question, judgment, and veto;
+agents hold instruments, methods, and memory
+(`kask/docs/architecture/core/co-research-environment.md`). The `kask/` tree
+holds hKask libraries and MCP servers; `hkask-` is the usual prefix
+(`kask_bridge` and `dme-harness` excepted). Version: root `Cargo.toml`.
 
-* In GPUI tests, prefer GPUI executor timers over `smol::Timer::after(...)` when you need timeouts, delays, or to drive `run_until_parked()`:
-  - Use `cx.background_executor().timer(duration).await` (or `cx.background_executor.timer(duration).await` in `TestAppContext`) so the work is scheduled on GPUI's dispatcher.
-  - Avoid `smol::Timer::after(...)` for test timeouts when you rely on `run_until_parked()`, because it may not be tracked by GPUI's scheduler and can lead to "nothing left to run" when pumping.
+Read `.rules` first for binding discipline. The grounding charters are
+`kask/docs/architecture/core/magna-carta.md` (P1–P4),
+`kask/docs/architecture/core/PRINCIPLES.md` (P1–P12), and
+`kask/docs/architecture/core/magnifica-humanitas.md` (V1–V8); the values
+charter's discernment test is "does this make human life more human?"
+Factual claims below are IS (live, checked); intended surfaces are marked OUGHT.
 
-# GPUI
+Composition references: [AGENTS.md](https://agents.md/), [AAIF guidance](https://aaif.io/blog/writing-an-effective-agents-md),
+[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html), [Diátaxis](https://diataxis.fr/).
 
-GPUI is a UI framework which also provides primitives for state and concurrency management.
+## Local Settings
 
-## Context
+Resolve local values before acting: Settings → Kask (`kask` in settings.json)
+wins over `HKASK_*` environment variables, which win over platform defaults:
 
-Context types allow interaction with global state, windows, entities, and system services. They are typically passed to functions as the argument named `cx`. When a function takes callbacks they come after the `cx` parameter.
+- `kask.data_dir` → `HKASK_DATA_DIR` → `~/.local/share/zed-kask`; skills are
+  `{data_dir}/skills/`, databases/agent state under `{data_dir}/`.
+- `kask.artifacts_dir` → `HKASK_ARTIFACTS_DIR` → `~/Documents/zk-data` for
+  visible artifacts.
+- `kask.corpus.template_root` overrides `{data_dir}/skills/registry/` (its
+  `templates/` child). Readers: `KaskSettings::resolved_data_dir()`,
+  `resolved_artifacts_dir()`, `resolved_template_root()`; `mcp_env()` injects
+  `HKASK_DATA_DIR`, `HKASK_ARTIFACTS_DIR`, `HKASK_TEMPLATE_ROOT` per server allowlist.
+- `kask.mcp.load_default` + `kask.mcp.overrides` decide the locally loaded MCP
+  set; `kask.models.*` decides models.
+- `kask.curator.*` (always-on/interaction mode), `kask.memory.*`,
+  `kask.private_inference.*`, and the domain section you touch are settings
+  too: read them before assuming behavior.
 
-* `App` is the root context type, providing access to global state and read and update of entities.
-* `Context<T>` is provided when updating an `Entity<T>`. This context dereferences into `App`, so functions which take `&App` can also take `&Context<T>`.
-* `AsyncApp` and `AsyncWindowContext` are provided by `cx.spawn` and `cx.spawn_in`. These can be held across await points.
+## Skill System
 
-## `Window`
+A skill **is** a `SKILL.md` body injected by the `skill` tool; optional `.j2`
+templates under `kask/registry/templates/<skill>/` are rendered through
+`render_template`. The body is the procedure — do not move procedures here.
 
-`Window` provides access to the state of an application window. It is passed to functions as an argument named `window` and comes before `cx` when present. It is used for managing focus, dispatching actions, directly drawing, getting user input state, etc.
+- **Create** → `create-skill`. **Validate/edit/audit/prune** → `skill-maintenance`. **Route/acquire** → `skill-discovery`.
+- **Project-local:** `.agents/skills/<name>/SKILL.md`. **Global:** `{data_dir}/skills/<name>/SKILL.md` (resolve `kask.data_dir` per Local Settings) — seeded at startup; core skills are always overwritten, non-core skills are seed-if-missing; retired copies are removed unless the directory holds extra user files.
+- **Templates:** `kask/registry/templates/<skill>/*.j2` in dev; in production the effective `kask.corpus.template_root`, or `{data_dir}/skills/registry/templates/` by default.
+- `skill-discovery` routes a task to installed skills and detects/evaluates gaps; it does not author skills.
 
-## Entities
+## Divergence & Upstream Seam
 
-An `Entity<T>` is a handle to state of type `T`. With `thing: Entity<T>`:
+`zed-kask` is a **minimal-cost divergence** fork: minimize ongoing merge,
+maintenance, and cognitive cost, not raw edit count. **`DIVERGENCE.md`** is the
+authoritative register of every D-seam and operator-approved elimination.
+Everything under `kask/` is additive; outside it, only registered seams, their
+supporting files, and the root `Cargo.toml` workspace arrays belong.
 
-* `thing.entity_id()` returns `EntityId`
-* `thing.downgrade()` returns `WeakEntity<T>`
-* `thing.read(cx: &App)` returns `&T`.
-* `thing.read_with(cx, |thing: &T, cx: &App| ...)` returns the closure's return value.
-* `thing.update(cx, |thing: &mut T, cx: &mut Context<T>| ...)` allows the closure to mutate the state, and provides a `Context<T>` for interacting with the entity. It returns the closure's return value.
-* `thing.update_in(cx, |thing: &mut T, window: &mut Window, cx: &mut Context<T>| ...)` takes a `AsyncWindowContext` or `VisualTestContext`. It's the same as `update` while also providing the `Window`.
+- Before touching `crates/` (upstream), consult `DIVERGENCE.md` for the seam and its pins.
+- **§13.1:** hKask crates NEVER depend on zed-kask crates; zed-kask depends on hKask. The sole bidirectional seam is `kask_bridge` (D8), enforced by `kask/scripts/check-hkask-no-zed-deps.sh`.
+- Upstream sync follows `DIVERGENCE.md` §"Upstream-sync runbook": preflight, merge, resolve the named D-seam and non-D-seam surfaces, then run the full gate. Do not rely on a summary here.
 
-Within the closures, the inner `cx` provided to the closure must be used instead of the outer `cx` to avoid issues with multiple borrows.
+## MCP Servers
 
-Trying to update an entity while it's already being updated must be avoided as this will cause a panic.
+hKask's built-in MCP servers are launched by the in-process governed
+`McpRuntime` (`kask/crates/hkask-mcp/src/runtime.rs`) as stdio child
+processes. Single spawn authority: kask servers are NOT registered with zed's
+per-project `ContextServerStore`. `McpRuntime::invoke` meters and dispatches;
+it does not authorize.
 
-`WeakEntity<T>` is a weak handle. It has `read_with`, `update`, and `update_in` methods that work the same, but always return an `anyhow::Result` so that they can fail if the entity no longer exists. This can be useful to avoid memory leaks - if entities have mutually recursive handles to each other they will never be dropped.
+- **Runtime registry:** `BUILT_IN_MCP_SERVERS` in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs` (re-exported by `mcp_servers.rs`); install roster in `kask/scripts/build/mcp-servers.txt`, CI-matched by `check-mcp-servers.sh`. The `kask/mcp-servers/hkask-mcp-*` directory is the on-disk set.
+- **Catalog and behavior:** `kask/docs/reference/mcp-servers/README.md`; exact tool surfaces pinned by `tool_surface_pin!` and `check-mcp-registration.sh`; tool-behavior contracts by `check-mcp-tool-tests.sh`.
+- **Authority:** parent-held grant ∩ requested `tool_allowlist` for inference-IPC worktree dispatch, plus per-server env/credential allowlists (D3/D8). The call meter is a runaway-loop breaker, not a capability check.
+- **§13.1 at the MCP boundary:** MCP servers do not link `kask_bridge` or zed-kask crates. Host inference/embedding and editor-gated operations cross `HKASK_INFERENCE_SOCKET` to `kask_bridge::InferenceIpcServer` in the editor process.
 
-## Concurrency
+## Skill Activation
 
-All use of entities and UI rendering occurs on a single foreground thread.
+The current catalog is `.agents/skills/` (project) and the effective
+`{data_dir}/skills/` (global; resolve per Local Settings).
 
-`cx.spawn(async move |cx| ...)` runs an async closure on the foreground thread. Within the closure, `cx` is `&mut AsyncApp`.
+| Situation | Activate / call |
+|---|---|
+| Before writing or reviewing code | `coding-guidelines`; for Rust also `idiomatic-rust` |
+| Test-first or exploratory quality | `tdd`; `bug-hunt` |
+| Hard bug or regression | `diagnose` → `bug-hunt` |
+| Low confidence / competing hypotheses | `metacognition` → `falsifiability`; `improv` for divergent exploration |
+| Module design / simplification | `essentialist` → `deep-module`; `refactor-architecture` for migration |
+| Prompt/scaffold evolution | `metacognition` → `self-improvement` |
+| Any variant or efficacy comparison | `experimental-design` → `hypothesis-testing` → experimentation MCP |
+| Skill routing / capability gap | `skill-discovery`; decompose first with `task-breakdown` when useful |
+| Multi-agent coaching / boards | `kata-improvement`, `improv`, `kanban-task-management` |
+| Domain terms and relations | `onto_anchor`; request a ruling for a coarse anchor rather than inventing a definition |
+| Deterministic computation / proof / scaffolding | `lisp_eval`, `lean_check`, `render_template`, `unfold_plan` |
 
-When the outer cx is a `Context<T>`, the use of `spawn` instead looks like `cx.spawn(async move |this, cx| ...)`, where `this: WeakEntity<T>` and `cx: &mut AsyncApp`.
+Curator/regulation: `pragmatic-cybernetics`, `pragmatic-semantics`, `metacognition`, `superforecasting`.
 
-To do work on other threads, `cx.background_spawn(async move { ... })` is used. Often this background task is awaited on by a foreground task which uses the results to update state.
+## Prohibitions
 
-Both `cx.spawn` and `cx.background_spawn` return a `Task<R>`, which is a future that can be awaited upon. If this task is dropped, then its work is cancelled. To prevent this one of the following must be done:
+| # | Prohibition | Principle | Enforcement |
+|---|---|---|---|
+| 1 | No `todo!()`, `unimplemented!()`, `#[deprecated]`, or stubs | P5 · P3 | Workspace lint profile denies `todo` via `check-clippy.sh`; local `./script/clippy --deny warnings`; review for the rest |
+| 2 | No anonymous agency — every action has an accountable host identity | P12 · P1 | Code review; WebID/attribution boundaries |
+| 3 | No hidden parameters or admin-gated settings | P3 | Code review |
+| 4 | No pass-through abstractions | P5 · P7 | `deep-module` / `essentialist`; code review |
 
-* Awaiting the task in some other async context.
-* Detaching the task via `task.detach()` or `task.detach_and_log_err(cx)`, allowing it to run indefinitely.
-* Storing the task in a field, if the work should be halted when the struct is dropped.
+## Key Gates
 
-A task which doesn't do anything but provide a value can be created with `Task::ready(value)`.
+`.github/workflows/kask-invariants.yml` is authoritative.
 
-## Elements
+| Gate | Script / method |
+|---|---|
+| No Python under `kask/` or fork workflows | `kask/scripts/check-no-python.sh` |
+| No `Result<_, String>` in hkask library code | `kask/scripts/check-string-errors.sh` |
+| MCP tool-behavior tests / registration pins / roster | `check-mcp-tool-tests.sh`, `check-mcp-registration.sh`, `check-mcp-servers.sh` |
+| Regulation namespace invariant | `kask/scripts/check-reg-canonical.sh` |
+| Deleted upstream crates/surfaces stay absent | `check-banned-crates.sh`, `kask/scripts/build/check-zed-isolation.sh` |
+| No source-shipped DB passphrase | `kask/scripts/check-no-default-passphrase.sh` |
+| Unused crate dependencies | `cargo machete` in `script/clippy` (local) |
+| No visual monitoring infra (Grafana/Prometheus) | Review-enforced |
 
-The `Render` trait is used to render some state into an element tree that is laid out using flexbox layout. An `Entity<T>` where `T` implements `Render` is sometimes called a "view".
+## Build & Test
 
-Example:
+- Build: `cargo build`.
+- Kask tests: `bash kask/scripts/test` (nextest, `[profile.kask]`; `--cargo` is the serial cargo fallback). The default package set is `hkask-*`, `kask_bridge`, `dme-harness`, and every server in `kask/scripts/build/mcp-servers.txt`.
+- Scoped iteration: run the touched crate's tests; before finishing, run the validation appropriate to the change and report the actual command and result.
+- Lint: `bash kask/scripts/check-clippy.sh` (kask CI workspace profile) and `./script/clippy` (local `--deny warnings`, includes kask-scoped `cargo machete`). Format: `cargo fmt --all -- --check`.
+- Main pushes also run `cargo check -p zed`; the workflow defines every other gate.
 
-```
-struct TextWithBorder(SharedString);
+## Tooling Policy
 
-impl Render for TextWithBorder {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().border_1().child(self.0.clone())
-    }
-}
-```
+Binding language rule: `.rules`; enforcement: `kask/scripts/check-no-python.sh`.
+Scripts live in `kask/scripts/`; remove one-off artifacts before commit.
 
-Since `impl IntoElement for SharedString` exists, it can be used as an argument to `child`. `SharedString` is used to avoid copying strings, and is either an `&'static str` or `Arc<str>`.
+## Maintenance
 
-UI components that are constructed just to be turned into elements can instead implement the `RenderOnce` trait, which is similar to `Render`, but its `render` method takes ownership of `self` and receives `&mut App` instead of `&mut Context<Self>`. Types that implement this trait can use `#[derive(IntoElement)]` to use them directly as children.
+Update this file in the same change that moves a command, boundary, or
+architecture fact; stale instructions are worse than none. Remove guidance
+that a gate now enforces. Apply `.rules` rules hygiene; incident traps stay in
+`kask/docs/reference/agent-trap-history.md`.
 
-The style methods on elements are similar to those used by Tailwind CSS.
-
-If some attributes or children of an element tree are conditional, `.when(condition, |this| ...)` can be used to run the closure only when `condition` is true. Similarly, `.when_some(option, |this, value| ...)` runs the closure when the `Option` has a value.
-
-## Input events
-
-Input event handlers can be registered on an element via methods like `.on_click(|event, window, cx: &mut App| ...)`.
-
-Often event handlers will want to update the entity that's in the current `Context<T>`. The `cx.listener` method provides this - its use looks like `.on_click(cx.listener(|this: &mut T, event, window, cx: &mut Context<T>| ...)`.
-
-## Actions
-
-Actions are dispatched via user keyboard interaction or in code via `window.dispatch_action(SomeAction.boxed_clone(), cx)` or `focus_handle.dispatch_action(&SomeAction, window, cx)`.
-
-Actions with no data are defined with the `actions!(some_namespace, [SomeAction, AnotherAction])` macro call. Otherwise the `Action` derive macro is used. Doc comments on actions are displayed to the user.
-
-Action handlers can be registered on an element via the event handler `.on_action(|action, window, cx| ...)`. Like other event handlers, this is often used with `cx.listener`.
-
-## Notify
-
-When a view's state has changed in a way that may affect its rendering, it should call `cx.notify()`. This will cause the view to be rerendered. It will also cause any observe callbacks registered for the entity with `cx.observe` to be called.
-
-## Entity events
-
-While updating an entity (`cx: Context<T>`), it can emit an event using `cx.emit(event)`. Entities register which events they can emit by declaring `impl EventEmitter<EventType> for EntityType {}`.
-
-Other entities can then register a callback to handle these events by doing `cx.subscribe(other_entity, |this, other_entity, event, cx| ...)`. This will return a `Subscription` which deregisters the callback when dropped.  Typically `cx.subscribe` happens when creating a new entity and the subscriptions are stored in a `_subscriptions: Vec<Subscription>` field.
-
-## Build guidelines
-
-- Use `./script/clippy` instead of `cargo clippy`
-
-# Pull request hygiene
-
-When an agent opens or updates a pull request, it must:
-
-- Use a clear, correctly capitalized, imperative PR title (for example, `Fix crash in project panel`).
-- Avoid conventional commit prefixes in PR titles (`fix:`, `feat:`, `docs:`, etc.).
-- Avoid trailing punctuation in PR titles.
-- Optionally prefix the title with a crate name when one crate is the clear scope (for example, `git_ui: Add history view`).
-- Include a `Release Notes:` section as the final section in the PR body.
-- Use one bullet under `Release Notes:`:
-  - `- Added ...`, `- Fixed ...`, or `- Improved ...` for user-facing changes, or
-  - `- N/A` for docs-only and other non-user-facing changes.
-- Changes to `gpui` (including its benchmark and test harnesses) must have a bullet prefixed with `[GPUI]` describing the improvement even when nothing is user-facing in Zed itself, since GPUI is consumed as a library (CI enforces this), for example `- [GPUI] Improved benchmarks to report retired CPU instructions alongside wall time on Linux`.
-- Format release notes exactly with a blank line after the heading, for example:
-
-```
-Release Notes:
-
-- N/A
-```
-
-# Crash Investigation
-
-## Sentry Integration
-- Fetch crash reports: `script/sentry-fetch <issue-id>`
-
-# Rules Hygiene
-
-These `AGENTS.md` files are read by every agent session. Keep them high-signal.
-
-## After any agentic session
-If you discover a non-obvious pattern that would help future sessions, include a **"Suggested AGENTS.md additions"** heading in your PR description with the proposed text. Do **not** edit `AGENTS.md` inline during normal feature/fix work. Reviewers decide what gets merged.
-
-## High bar for new rules
-Editing or clarifying existing rules is always welcome. New rules must meet **all three** criteria:
-1. **Non-obvious** — someone familiar with the codebase would still get it wrong without the rule.
-2. **Repeatedly encountered** — it came up more than once (multiple hits in one session counts).
-3. **Specific enough to act on** — a concrete instruction, not a vague principle.
-
-Rules that apply to a single crate belong in that crate's own `AGENTS.md` file, not the repo root.
-
-## What NOT to put in `AGENTS.md`
-Avoid architectural descriptions of a crate (module layout, data flow, key types). These go stale fast and the agent can gather them by reading the code. Rules should be **traps to avoid**, not **maps to follow**.
-
-## No drive-by additions
-Rules emerge from validated patterns, not one-off observations. The workflow is:
-1. Agent notes a pattern during a session.
-2. Team validates the pattern in code review.
-3. A dedicated commit adds the rule with context on *why* it exists.
+> Docs map: `kask/docs/README.md` · Reference: `kask/docs/reference/` · Architecture: `kask/docs/architecture/` · Diátaxis: `kask/docs/diataxis/`

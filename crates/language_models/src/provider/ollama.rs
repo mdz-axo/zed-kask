@@ -50,7 +50,6 @@ pub struct OllamaSettings {
     pub api_url: String,
     pub auto_discover: bool,
     pub available_models: Vec<AvailableModel>,
-    pub context_window: Option<u64>,
     pub custom_headers: CustomHeaders,
 }
 
@@ -263,19 +262,11 @@ impl OllamaLanguageModelProvider {
 
         if settings.auto_discover {
             for model in self.state.read(cx).fetched_models.iter() {
-                let mut model = model.clone();
-                if let Some(context_window) = settings.context_window {
-                    model.max_tokens = context_window;
-                }
-                models.insert(model.name.clone(), model);
+                models.insert(model.name.clone(), model.clone());
             }
         }
 
-        merge_settings_into_models(
-            &mut models,
-            &settings.available_models,
-            settings.context_window,
-        );
+        merge_settings_into_models(&mut models, &settings.available_models);
 
         models
     }
@@ -557,12 +548,26 @@ impl LanguageModelClient for OllamaLanguageModelProvider {
                 request,
                 &extra_headers,
             )
-            .await?;
+            .await
+            .map_err(map_ollama_stream_error)?;
             let stream = map_to_language_model_completion_events(stream);
             Ok(stream)
         });
 
         future.map_ok(|f| f.boxed()).boxed()
+    }
+}
+
+fn map_ollama_stream_error(error: anyhow::Error) -> LanguageModelCompletionError {
+    if let Some(http_err) = error.downcast_ref::<ollama::HttpResponseError>() {
+        LanguageModelCompletionError::from_http_status(
+            PROVIDER_NAME,
+            http_err.status,
+            http_err.body.clone(),
+            None,
+        )
+    } else {
+        LanguageModelCompletionError::Other(error)
     }
 }
 
@@ -591,6 +596,7 @@ fn map_to_language_model_completion_events(
     struct State {
         stream: Pin<Box<dyn Stream<Item = anyhow::Result<ChatResponseDelta>> + Send>>,
         used_tools: bool,
+        reported_model: bool,
     }
 
     // We need to create a ToolUse and Stop event from a single
@@ -599,6 +605,7 @@ fn map_to_language_model_completion_events(
         State {
             stream,
             used_tools: false,
+            reported_model: false,
         },
         async move |mut state| {
             let response = state.stream.next().await?;
@@ -612,6 +619,12 @@ fn map_to_language_model_completion_events(
             };
 
             let mut events = Vec::new();
+            if !state.reported_model && !delta.model.trim().is_empty() {
+                state.reported_model = true;
+                events.push(Ok(LanguageModelCompletionEvent::ResponseModel(
+                    delta.model.clone(),
+                )));
+            }
 
             match delta.message {
                 ChatMessage::User { content, images: _ } => {
@@ -681,7 +694,6 @@ fn map_to_language_model_completion_events(
 struct ConfigurationView {
     api_key_editor: Entity<InputField>,
     api_url_editor: Entity<InputField>,
-    context_window_editor: Entity<InputField>,
     state: Entity<State>,
 }
 
@@ -695,14 +707,6 @@ impl ConfigurationView {
             input
         });
 
-        let context_window_editor = cx.new(|cx| {
-            let input = InputField::new(window, cx, "8192").label("Context Window");
-            if let Some(context_window) = OllamaLanguageModelProvider::settings(cx).context_window {
-                input.set_text(&context_window.to_string(), window, cx);
-            }
-            input
-        });
-
         cx.observe(&state, |_, _, cx| {
             cx.notify();
         })
@@ -711,7 +715,6 @@ impl ConfigurationView {
         Self {
             api_key_editor,
             api_url_editor,
-            context_window_editor,
             state,
         }
     }
@@ -799,56 +802,6 @@ impl ConfigurationView {
         cx.notify();
     }
 
-    fn save_context_window(&mut self, cx: &mut Context<Self>) {
-        let context_window_str = self
-            .context_window_editor
-            .read(cx)
-            .text(cx)
-            .trim()
-            .to_string();
-        let current_context_window = OllamaLanguageModelProvider::settings(cx).context_window;
-
-        if let Ok(context_window) = context_window_str.parse::<u64>() {
-            if Some(context_window) != current_context_window {
-                let fs = <dyn Fs>::global(cx);
-                update_settings_file(fs, cx, move |settings, _| {
-                    settings
-                        .language_models
-                        .get_or_insert_default()
-                        .ollama
-                        .get_or_insert_default()
-                        .context_window = Some(context_window);
-                });
-            }
-        } else if context_window_str.is_empty() && current_context_window.is_some() {
-            let fs = <dyn Fs>::global(cx);
-            update_settings_file(fs, cx, move |settings, _| {
-                settings
-                    .language_models
-                    .get_or_insert_default()
-                    .ollama
-                    .get_or_insert_default()
-                    .context_window = None;
-            });
-        }
-    }
-
-    fn reset_context_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.context_window_editor
-            .update(cx, |input, cx| input.set_text("", window, cx));
-        let fs = <dyn Fs>::global(cx);
-        update_settings_file(fs, cx, |settings, _cx| {
-            if let Some(settings) = settings
-                .language_models
-                .as_mut()
-                .and_then(|models| models.ollama.as_mut())
-            {
-                settings.context_window = None;
-            }
-        });
-        cx.notify();
-    }
-
     fn render_instructions(cx: &App) -> Div {
         v_flex()
             .gap_2()
@@ -904,11 +857,7 @@ impl ConfigurationView {
             self.api_key_editor.clone().into_any_element()
         } else {
             ConfiguredApiCard::new("ollama-reset-key", configured_card_label)
-                .disabled(env_var_set)
                 .on_click(cx.listener(|this, _, window, cx| this.reset_api_key(window, cx)))
-                .when(env_var_set, |this| {
-                    this.tooltip_label(format!("To reset your API key, unset the {API_KEY_ENV_VAR_NAME} environment variable."))
-                })
                 .into_any_element()
         };
 
@@ -924,55 +873,6 @@ impl ConfigurationView {
               .size(LabelSize::Small)
               .color(Color::Muted),
           )
-    }
-
-    fn render_context_window_editor(&self, cx: &Context<Self>) -> Div {
-        let settings = OllamaLanguageModelProvider::settings(cx);
-        let custom_context_window_set = settings.context_window.is_some();
-
-        if custom_context_window_set {
-            h_flex()
-                .p_1()
-                .justify_between()
-                .rounded_md()
-                .border_1()
-                .border_color(cx.theme().colors().border_variant)
-                .bg(cx.theme().colors().background.opacity(0.5))
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .child(Icon::new(IconName::Check).color(Color::Success))
-                        .child(Label::new(format!(
-                            "Context Window: {}",
-                            settings.context_window.unwrap()
-                        ))),
-                )
-                .child(
-                    Button::new("reset-context-window", "Reset")
-                        .style(ButtonStyle::Outlined)
-                        .label_size(LabelSize::Small)
-                        .start_icon(Icon::new(IconName::Undo).size(IconSize::Small))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.reset_context_window(window, cx)
-                            }),
-                        ),
-                )
-        } else {
-            v_flex()
-                .on_action(
-                    cx.listener(|this, _: &menu::Confirm, _window, cx| {
-                        this.save_context_window(cx)
-                    }),
-                )
-                .child(self.context_window_editor.clone())
-                .gap_1p5()
-                .child(
-                    Label::new("Default: Model specific")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-        }
     }
 
     fn render_api_url_editor(&self, cx: &Context<Self>) -> Div {
@@ -1023,7 +923,6 @@ impl Render for ConfigurationView {
             .child(Headline::new("Ollama").size(HeadlineSize::Small))
             .child(Self::render_instructions(cx))
             .child(self.render_api_url_editor(cx))
-            .child(self.render_context_window_editor(cx))
             .child(self.render_api_key_editor(cx))
             .child(Divider::horizontal())
             .child(
@@ -1123,13 +1022,10 @@ impl Render for ConfigurationView {
 fn merge_settings_into_models(
     models: &mut HashMap<String, ollama::Model>,
     available_models: &[AvailableModel],
-    context_window: Option<u64>,
 ) {
     for setting_model in available_models {
         if let Some(model) = models.get_mut(&setting_model.name) {
-            if context_window.is_none() {
-                model.max_tokens = setting_model.max_tokens;
-            }
+            model.max_tokens = setting_model.max_tokens;
             model.display_name = setting_model.display_name.clone();
             model.keep_alive = setting_model.keep_alive.clone();
             model.supports_tools = setting_model.supports_tools;
@@ -1141,7 +1037,7 @@ fn merge_settings_into_models(
                 ollama::Model {
                     name: setting_model.name.clone(),
                     display_name: setting_model.display_name.clone(),
-                    max_tokens: context_window.unwrap_or(setting_model.max_tokens),
+                    max_tokens: setting_model.max_tokens,
                     keep_alive: setting_model.keep_alive.clone(),
                     supports_tools: setting_model.supports_tools,
                     supports_vision: setting_model.supports_images,
@@ -1271,6 +1167,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ollama_http_status_errors_preserve_retry_classification() {
+        let bad_gateway = map_ollama_stream_error(
+            ollama::HttpResponseError {
+                status: http_client::StatusCode::BAD_GATEWAY,
+                body: "upstream cloud proxy timed out".to_string(),
+            }
+            .into(),
+        );
+        assert!(
+            bad_gateway.is_transient(),
+            "502 Bad Gateway from Ollama should be classified as transient/retryable"
+        );
+
+        let bad_request = map_ollama_stream_error(
+            ollama::HttpResponseError {
+                status: http_client::StatusCode::BAD_REQUEST,
+                body: "invalid model parameter".to_string(),
+            }
+            .into(),
+        );
+        assert!(
+            !bad_request.is_transient(),
+            "400 Bad Request from Ollama should remain non-transient"
+        );
+
+        let other = map_ollama_stream_error(anyhow!("unexpected parse failure"));
+        assert!(!other.is_transient());
+    }
+
+    #[gpui::test]
+    async fn ollama_stream_emits_wire_response_model_once() {
+        let deltas = vec![
+            Ok(ChatResponseDelta {
+                model: "qwen3:1.7b".to_string(),
+                created_at: "2026-11-17T00:00:00Z".to_string(),
+                message: ChatMessage::Assistant {
+                    content: "Hola".to_string(),
+                    tool_calls: None,
+                    images: None,
+                    thinking: None,
+                },
+                done_reason: None,
+                done: false,
+                prompt_eval_count: None,
+                eval_count: None,
+            }),
+            Ok(ChatResponseDelta {
+                model: "qwen3:1.7b".to_string(),
+                created_at: "2026-11-17T00:00:01Z".to_string(),
+                message: ChatMessage::Assistant {
+                    content: String::new(),
+                    tool_calls: None,
+                    images: None,
+                    thinking: None,
+                },
+                done_reason: Some("stop".to_string()),
+                done: true,
+                prompt_eval_count: Some(12),
+                eval_count: Some(4),
+            }),
+        ];
+        let mapped: Vec<_> = map_to_language_model_completion_events(stream::iter(deltas).boxed())
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .map(|r| r.expect("clean delta"))
+            .collect();
+        let reported: Vec<_> = mapped
+            .iter()
+            .filter_map(|ev| match ev {
+                LanguageModelCompletionEvent::ResponseModel(m) => Some(m.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reported, vec!["qwen3:1.7b"]);
+    }
+
+    #[test]
     fn test_merge_settings_preserves_display_names_for_similar_models() {
         // Regression test for https://github.com/zed-industries/zed/issues/43646
         // When multiple models share the same base name (e.g., qwen2.5-coder:1.5b and qwen2.5-coder:3b),
@@ -1327,7 +1301,7 @@ mod tests {
             },
         ];
 
-        merge_settings_into_models(&mut models, &available_models, None);
+        merge_settings_into_models(&mut models, &available_models);
 
         let model_1_5b = models
             .get("qwen2.5-coder:1.5b")

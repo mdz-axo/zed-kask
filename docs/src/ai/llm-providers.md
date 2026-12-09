@@ -5,13 +5,13 @@ description: Choose how Zed gets language models: Zed-hosted models, API access,
 
 # LLM Providers
 
-Use this page to choose which models power [the Zed Agent](./zed-agent.md) and
-other Zed-owned AI features, including [Inline Assistant](./inline-assistant.md),
-Git commit generation, thread summaries, and similar model-backed features.
+Use this page to choose which models power [the Zed Agent](./zed-agent.md), the
+Curator, and other Zed-owned AI features, including
+[Inline Assistant](./inline-assistant.md), Git commit generation, thread
+summaries, and similar model-backed features.
 
-Model access paths do not configure [External Agents](./external-agents.md) or
-[Terminal Threads](./terminal-threads.md). External Agents and Terminal Threads
-usually own their own model access, auth, and configuration.
+Model access paths do not configure [Terminal Threads](./terminal-threads.md).
+Terminal Threads usually own their own model access, auth, and configuration.
 
 ## Choose a Model Access Path {#choose-a-model-access-path}
 
@@ -24,7 +24,7 @@ usually own their own model access, auth, and configuration.
 | [Use a Local Model](./use-a-local-model.md)                       | You run models locally or self-hosted                                 | Use a Local Model                     |
 
 Use the setup pages for provider-specific details. See [Agents](./agents.md) for
-the difference between the Zed Agent, External Agents, and Terminal Threads.
+the difference between the Zed Agent, Curator, and Terminal Threads.
 
 ## Edit Prediction {#edit-prediction}
 

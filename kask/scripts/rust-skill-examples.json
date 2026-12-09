@@ -1,0 +1,47 @@
+{
+  "comment": "Rust examples taught by .agents/skills/idiomatic-rust and its templates. Each entry's anchor must remain present in its source file; check-rust-skill-examples.sh fails on drift and compiles every code block in a temporary crate. Add an entry when the skill teaches a new pattern; update the anchor when the prose moves.",
+  "examples": [
+    {
+      "id": "validated-newtype",
+      "source": ".agents/skills/idiomatic-rust/SKILL.md",
+      "anchor": "replacing `String` with validating newtypes",
+      "code": "pub struct UserId(String);\n\nimpl UserId {\n    pub fn new(raw: String) -> Result<Self, &'static str> {\n        if raw.trim().is_empty() {\n            return Err(\"user id is empty\");\n        }\n        Ok(Self(raw))\n    }\n\n    pub fn as_str(&self) -> &str {\n        &self.0\n    }\n}\n"
+    },
+    {
+      "id": "bool-to-enum",
+      "source": ".agents/skills/idiomatic-rust/SKILL.md",
+      "anchor": "`bool` with two-variant enums",
+      "code": "pub enum Verbosity {\n    Summary,\n    Full,\n}\n\npub fn report(verbosity: Verbosity) -> &'static str {\n    match verbosity {\n        Verbosity::Summary => \"summary\",\n        Verbosity::Full => \"full\",\n    }\n}\n"
+    },
+    {
+      "id": "typestate-connection",
+      "source": ".agents/skills/idiomatic-rust/SKILL.md",
+      "anchor": "typestate — state machines as type parameters",
+      "code": "pub struct Connection<State> {\n    state: State,\n}\n\npub struct Disconnected;\npub struct Connected;\n\nimpl Connection<Disconnected> {\n    pub fn connect(self) -> Connection<Connected> {\n        Connection { state: Connected }\n    }\n}\n\nimpl Connection<Connected> {\n    pub fn send(&self, _bytes: &[u8]) {}\n}\n"
+    },
+    {
+      "id": "sealed-trait",
+      "source": ".agents/skills/idiomatic-rust/SKILL.md",
+      "anchor": "sealed traits — a closed implementor set",
+      "code": "mod private {\n    pub trait Sealed {}\n}\n\npub trait Capability: private::Sealed {\n    fn name(&self) -> &'static str;\n}\n\npub struct Only;\n\nimpl private::Sealed for Only {}\n\nimpl Capability for Only {\n    fn name(&self) -> &'static str {\n        \"only\"\n    }\n}\n"
+    },
+    {
+      "id": "error-contract",
+      "source": "kask/registry/templates/idiomatic-rust/idiomatic-rust-design.j2",
+      "anchor": "Every fallible function returns `Result<T, E>`",
+      "code": "use std::fmt;\n\n#[derive(Debug)]\npub enum ParseError {\n    Empty,\n    Invalid(char),\n}\n\nimpl fmt::Display for ParseError {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        match self {\n            Self::Empty => write!(f, \"input is empty\"),\n            Self::Invalid(c) => write!(f, \"invalid character: {c}\"),\n        }\n    }\n}\n\nimpl std::error::Error for ParseError {}\n\npub fn parse_first(input: &str) -> Result<char, ParseError> {\n    let first = input.chars().next().ok_or(ParseError::Empty)?;\n    if first.is_ascii_alphanumeric() {\n        Ok(first)\n    } else {\n        Err(ParseError::Invalid(first))\n    }\n}\n"
+    },
+    {
+      "id": "borrow-ladder-mem-take",
+      "source": "kask/registry/templates/idiomatic-rust/idiomatic-rust-inquiry.j2",
+      "anchor": "`std::mem::take`",
+      "code": "pub enum State {\n    A { name: String, count: u32 },\n    B { name: String },\n}\n\npub fn a_to_b(state: &mut State) {\n    if let State::A { name, count: 0 } = state {\n        *state = State::B {\n            name: std::mem::take(name),\n        };\n    }\n}\n"
+    },
+    {
+      "id": "ord-hash-contract",
+      "source": "kask/registry/templates/idiomatic-rust/idiomatic-rust-challenge.j2",
+      "anchor": "A hand-written `Ord` with a derived or disagreeing `PartialEq`/`Hash`",
+      "code": "use std::cmp::Ordering;\nuse std::hash::{Hash, Hasher};\n\n#[derive(Debug, Eq)]\npub struct Version {\n    pub major: u64,\n    pub minor: u64,\n}\n\nimpl PartialEq for Version {\n    fn eq(&self, other: &Self) -> bool {\n        self.major == other.major && self.minor == other.minor\n    }\n}\n\nimpl Ord for Version {\n    fn cmp(&self, other: &Self) -> Ordering {\n        (self.major, self.minor).cmp(&(other.major, other.minor))\n    }\n}\n\nimpl PartialOrd for Version {\n    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {\n        Some(self.cmp(other))\n    }\n}\n\nimpl Hash for Version {\n    fn hash<H: Hasher>(&self, state: &mut H) {\n        self.major.hash(state);\n        self.minor.hash(state);\n    }\n}\n"
+    }
+  ]
+}

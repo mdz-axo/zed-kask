@@ -17,17 +17,16 @@ use agent_ui::threads_archive_view::{
     fuzzy_match_positions,
 };
 use agent_ui::{
-    AcpThreadImportOnboarding, Agent, AgentPanel, AgentPanelEvent, AgentThreadSource,
-    ArchiveSelectedThread, CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE, NewTerminalThread,
-    NewThread, RenameSelectedThread, TerminalId, ThreadId, ThreadImportModal,
-    ThreadTitleRegenerationResult, channels_with_threads, import_threads_from_other_channels,
+    Agent, AgentPanel, AgentPanelEvent, AgentThreadSource, ArchiveSelectedThread,
+    CrossChannelImportOnboarding, DEFAULT_THREAD_TITLE, NewTerminalThread, NewThread,
+    RenameSelectedThread, TerminalId, ThreadId, ThreadTitleRegenerationResult,
+    channels_with_threads, import_threads_from_other_channels,
 };
 use agent_ui::{MessageEditorEvent, StateChange, thread_worktree_archive};
 use chrono::{DateTime, Utc};
 use editor::Editor;
 use feature_flags::{
-    AcpBetaFeatureFlag, AgentThreadWorktreeLabel, AgentThreadWorktreeLabelFlag, FeatureFlag,
-    FeatureFlagAppExt as _,
+    AgentThreadWorktreeLabel, AgentThreadWorktreeLabelFlag, FeatureFlag, FeatureFlagAppExt as _,
 };
 use gpui::{
     Action as _, AnyElement, App, ClickEvent, Context, Decorations, DismissEvent, Entity, EntityId,
@@ -43,7 +42,7 @@ use menu::{
 use notifications::status_toast::StatusToast;
 use platform_title_bar::{SidebarWindowControls, TitleBarSettings, apply_title_bar_insets};
 use project::project_settings::ProjectSettings;
-use project::{AgentId, AgentRegistryStore, Event as ProjectEvent, WorktreeId};
+use project::{AgentId, Event as ProjectEvent, WorktreeId};
 use recent_projects::sidebar_recent_projects::SidebarRecentProjects;
 use remote::RemoteConnectionOptions;
 use ui::utils::platform_title_bar_height;
@@ -67,7 +66,6 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use util::ResultExt as _;
 use util::path_list::PathList;
 use util::paths::PathExt as _;
-use workspace::notifications::NotifyTaskExt as _;
 use workspace::{
     CloseWindow, FocusWorkspaceSidebar, MoveProjectDown, MoveProjectUp, MultiWorkspace,
     MultiWorkspaceEvent, NextProject, NextThread, Open, OpenMode, PreviousProject, PreviousThread,
@@ -213,7 +211,6 @@ struct ActiveThreadInfo {
     title: SharedString,
     status: AgentThreadStatus,
     icon: IconName,
-    icon_from_external_svg: Option<SharedString>,
     is_background: bool,
     is_title_generating: bool,
     diff_stats: DiffStats,
@@ -317,11 +314,8 @@ fn draft_display_label_for_thread_metadata(
         return Some((label, DraftKind::WithContent));
     }
 
-    let placeholder = agent_ui::draft_prompt_store::empty_draft_placeholder_label(
-        workspace,
-        &metadata.agent_id,
-        cx,
-    );
+    let placeholder =
+        agent_ui::draft_prompt_store::empty_draft_placeholder_label(&metadata.agent_id);
     Some((placeholder, DraftKind::Empty))
 }
 
@@ -347,7 +341,6 @@ enum DraftKind {
 struct ThreadEntry {
     metadata: ThreadMetadata,
     icon: IconName,
-    icon_from_external_svg: Option<SharedString>,
     status: AgentThreadStatus,
     workspace: ThreadEntryWorkspace,
     is_live: bool,
@@ -378,7 +371,6 @@ impl ThreadEntry {
         self.metadata.title = Some(info.title.clone());
         self.status = info.status;
         self.icon = info.icon;
-        self.icon_from_external_svg = info.icon_from_external_svg.clone();
         self.is_live = true;
         self.is_background = info.is_background;
         self.is_title_generating = info.is_title_generating;
@@ -970,11 +962,8 @@ pub struct Sidebar {
     _subscriptions: Vec<gpui::Subscription>,
     _draft_editor_observations: Vec<gpui::Subscription>,
     update_task: Option<Task<()>>,
-    /// For the thread import banners, if there is just one we show "Import
-    /// Threads" but if we are showing both the external agents and other
-    /// channels import banners then we change the text to disambiguate the
-    /// buttons. This field tracks whether we were using verbose labels so they
-    /// can stay stable after dismissing one of the banners.
+    /// Tracks whether the cross-channel import banner used verbose labels so
+    /// they stay stable after the banner is dismissed.
     import_banners_use_verbose_labels: Option<bool>,
     /// Display names of other release channels that have threads available to
     /// import.
@@ -1601,10 +1590,6 @@ impl Sidebar {
         let workspaces: Vec<_> = mw.workspaces().cloned().collect();
         let active_workspace = Some(mw.workspace().clone());
 
-        let agent_server_store = workspaces
-            .first()
-            .map(|ws| ws.read(cx).project().read(cx).agent_server_store().clone());
-
         let query = self.filter_editor.read(cx).text(cx);
 
         let previous = mem::take(&mut self.contents);
@@ -1627,18 +1612,11 @@ impl Sidebar {
             .iter()
             .any(|ws| !workspace_path_list(ws, cx).paths().is_empty());
 
-        let resolve_agent_icon = |agent_id: &AgentId| -> (IconName, Option<SharedString>) {
-            let agent = Agent::from(agent_id.clone());
-            let icon = match agent {
-                Agent::NativeAgent => IconName::ZedAgent,
-                Agent::Custom { .. } => IconName::Terminal,
-
+        let resolve_agent_icon = |agent_id: &AgentId| -> IconName {
+            match Agent::from_id(agent_id.clone()) {
+                Some(Agent::Curator) => IconName::ZedAssistant,
                 _ => IconName::ZedAgent,
-            };
-            let icon_from_external_svg = agent_server_store
-                .as_ref()
-                .and_then(|store| store.read(cx).agent_icon(&agent_id));
-            (icon, icon_from_external_svg)
+            }
         };
 
         let groups = mw.project_groups(cx);
@@ -1816,7 +1794,7 @@ impl Sidebar {
 
                 let make_thread_entry =
                     |row: ThreadMetadata, workspace: ThreadEntryWorkspace| -> Arc<ThreadEntry> {
-                        let (icon, icon_from_external_svg) = resolve_agent_icon(&row.agent_id);
+                        let icon = resolve_agent_icon(&row.agent_id);
                         let worktrees =
                             worktree_info_from_thread_paths(&row.worktree_paths, &branch_by_path);
                         // Start drafts as `WithContent`; the post-processing
@@ -1826,7 +1804,6 @@ impl Sidebar {
                         Arc::new(ThreadEntry {
                             metadata: row,
                             icon,
-                            icon_from_external_svg,
                             status: AgentThreadStatus::default(),
                             workspace,
                             is_live: false,
@@ -3770,38 +3747,6 @@ impl Sidebar {
             view.update(cx, |view, cx| view.sync_renamed_title(title, window, cx));
             return;
         }
-
-        let store = ThreadMetadataStore::global(cx);
-        let Some(metadata) = store.read(cx).entry(thread_id) else {
-            return;
-        };
-        let Some(session_id) = metadata.session_id.clone() else {
-            return;
-        };
-        let agent = Agent::from(metadata.agent_id.clone());
-        if agent.is_native() || !cx.has_flag::<AcpBetaFeatureFlag>() {
-            return;
-        }
-        let workspace =
-            find_workspace_for_thread(multi_workspace.read(cx), metadata, cx).or_else(|| {
-                self.find_open_workspace_for_thread(metadata, cx)
-                    .map(|(_, workspace)| workspace)
-            });
-        let Some(workspace) = workspace else { return };
-        let Some(panel) = workspace.read(cx).panel::<AgentPanel>(cx) else {
-            return;
-        };
-        let connections = panel.read(cx).connection_store().clone();
-        let server = agent.server(<dyn fs::Fs>::global(cx), ThreadStore::global(cx));
-        let entry = connections.update(cx, |connections, cx| {
-            connections.request_connection(agent, server, cx)
-        });
-        let connection = entry.read(cx).wait_for_connection();
-        store
-            .update(cx, |store, cx| {
-                store.sync_session_title(thread_id, session_id, title, connection, cx)
-            })
-            .detach_and_notify_err(workspace.downgrade(), window, cx);
     }
 
     fn apply_terminal_rename(
@@ -3978,9 +3923,17 @@ impl Sidebar {
                            focus: bool,
                            window: &mut Window,
                            cx: &mut App| {
+            let Some(agent) = Agent::from_id(metadata.agent_id.clone()) else {
+                log::warn!(
+                    "refusing to open thread {:?} with unknown agent id {}",
+                    metadata.thread_id,
+                    metadata.agent_id
+                );
+                return;
+            };
             agent_panel.update(cx, |panel, cx| {
                 panel.load_agent_thread(
-                    Agent::from(metadata.agent_id.clone()),
+                    agent,
                     metadata.thread_id,
                     Some(metadata.folder_paths().clone()),
                     metadata.title.clone(),
@@ -6188,7 +6141,6 @@ impl Sidebar {
                     Some(ThreadSwitcherEntry::Thread(ThreadSwitcherThreadEntry {
                         title: thread.metadata.display_title(),
                         icon: thread.icon,
-                        icon_from_external_svg: thread.icon_from_external_svg.clone(),
                         status: thread.status,
                         metadata: thread.metadata.clone(),
                         workspace,
@@ -6579,10 +6531,10 @@ impl Sidebar {
             cx.flag_value::<AgentThreadWorktreeLabelFlag>(),
         );
 
-        let (icon, icon_svg) = if is_draft {
-            (IconName::Circle, None)
+        let icon = if is_draft {
+            IconName::Circle
         } else {
-            (thread.icon, thread.icon_from_external_svg.clone())
+            thread.icon
         };
 
         let title_generating = thread.is_title_generating
@@ -6597,9 +6549,6 @@ impl Sidebar {
                 this.icon_color(Color::Custom(cx.theme().colors().icon_muted.opacity(0.2)))
             })
             .status(thread.status)
-            .when_some(icon_svg, |this, svg| {
-                this.custom_icon_from_external_svg(svg)
-            })
             .worktrees(worktrees)
             .timestamp(timestamp)
             .highlight_positions(thread.highlight_positions.to_vec())
@@ -7858,93 +7807,6 @@ impl Sidebar {
             .map(|w| w.read(cx).workspace().clone())
     }
 
-    fn show_thread_import_modal(
-        &mut self,
-        source: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        telemetry::event!(
-            "Agent Threads Import Clicked",
-            source = source,
-            side = match self.side(cx) {
-                SidebarSide::Left => "left",
-                SidebarSide::Right => "right",
-            }
-        );
-
-        let Some(active_workspace) = self.active_workspace(cx) else {
-            return;
-        };
-
-        let Some(agent_registry_store) = AgentRegistryStore::try_global(cx) else {
-            return;
-        };
-
-        let agent_server_store = active_workspace
-            .read(cx)
-            .project()
-            .read(cx)
-            .agent_server_store()
-            .clone();
-
-        let workspace_handle = active_workspace.downgrade();
-        let multi_workspace = self.multi_workspace.clone();
-
-        active_workspace.update(cx, |workspace, cx| {
-            workspace.toggle_modal(window, cx, |window, cx| {
-                ThreadImportModal::new(
-                    agent_server_store,
-                    agent_registry_store,
-                    workspace_handle.clone(),
-                    multi_workspace.clone(),
-                    window,
-                    cx,
-                )
-            });
-        });
-    }
-
-    fn should_render_acp_import_onboarding(&self, cx: &App) -> bool {
-        let has_external_agents = self
-            .active_workspace(cx)
-            .map(|ws| {
-                ws.read(cx)
-                    .project()
-                    .read(cx)
-                    .agent_server_store()
-                    .read(cx)
-                    .has_external_agents()
-            })
-            .unwrap_or(false);
-
-        has_external_agents && !AcpThreadImportOnboarding::dismissed(cx)
-    }
-
-    fn render_acp_import_onboarding(
-        &mut self,
-        verbose_labels: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let on_import = cx.listener(|this, _, window, cx| {
-            this.show_archive(window, cx);
-            this.show_thread_import_modal("external_agent_onboarding", window, cx);
-        });
-        render_import_onboarding_banner(
-            "acp",
-            "Looking for threads from external agents?",
-            "Import threads from agents like Claude Agent, Codex, and more, whether started in Zed or another client.",
-            if verbose_labels {
-                "Import Threads from External Agents"
-            } else {
-                "Import Threads"
-            },
-            |_, _window, cx| AcpThreadImportOnboarding::dismiss(cx),
-            on_import,
-            cx,
-        )
-    }
-
     fn should_render_cross_channel_import_onboarding(&self, cx: &App) -> bool {
         !CrossChannelImportOnboarding::dismissed(cx)
             && !self.cross_channel_import_channels.is_empty()
@@ -8025,28 +7887,12 @@ impl Sidebar {
         else {
             return;
         };
-        let Some(agent_panel) = active_workspace.read(cx).panel::<AgentPanel>(cx) else {
+        if active_workspace.read(cx).panel::<AgentPanel>(cx).is_none() {
             return;
-        };
+        }
 
-        let agent_server_store = active_workspace
-            .read(cx)
-            .project()
-            .read(cx)
-            .agent_server_store()
-            .downgrade();
-
-        let agent_connection_store = agent_panel.read(cx).connection_store().downgrade();
-
-        let archive_view = cx.new(|cx| {
-            ThreadsArchiveView::new(
-                active_workspace.downgrade(),
-                agent_connection_store.clone(),
-                agent_server_store.clone(),
-                window,
-                cx,
-            )
-        });
+        let archive_view =
+            cx.new(|cx| ThreadsArchiveView::new(active_workspace.downgrade(), window, cx));
 
         let subscription = cx.subscribe_in(
             &archive_view,
@@ -8060,9 +7906,6 @@ impl Sidebar {
                 }
                 ThreadsArchiveViewEvent::CancelRestore { thread_id } => {
                     this.restoring_tasks.remove(thread_id);
-                }
-                ThreadsArchiveViewEvent::Import => {
-                    this.show_thread_import_modal("thread_history", window, cx);
                 }
                 ThreadsArchiveViewEvent::NewThread => {
                     this.show_thread_list(window, cx);
@@ -8250,21 +8093,6 @@ impl WorkspaceSidebar for Sidebar {
         self.cycle_thread_impl(forward, window, cx);
     }
 
-    fn import_threads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // An open switcher may be previewing another workspace, and its
-        // focus-loss handler would switch back once the modal takes focus,
-        // hiding the modal. Dismiss it first so it restores the original
-        // workspace and focus, then open the modal there.
-        if let Some(thread_switcher) = self.thread_switcher.clone() {
-            thread_switcher.update(cx, |thread_switcher, cx| thread_switcher.dismiss(cx));
-            cx.defer_in(window, |this, window, cx| {
-                this.show_thread_import_modal("action", window, cx);
-            });
-            return;
-        }
-        self.show_thread_import_modal("action", window, cx);
-    }
-
     fn serialized_state(&self, _cx: &App) -> Option<String> {
         let serialized = SerializedSidebar {
             width: self.width_set_by_user.then(|| f32::from(self.width)),
@@ -8436,17 +8264,13 @@ impl Render for Sidebar {
                 SidebarView::Archive(archive_view) => this.child(archive_view.clone()),
             })
             .map(|this| {
-                let show_acp = self.should_render_acp_import_onboarding(cx);
                 let show_cross_channel = self.should_render_cross_channel_import_onboarding(cx);
 
                 let verbose = *self
                     .import_banners_use_verbose_labels
-                    .get_or_insert(show_acp && show_cross_channel);
+                    .get_or_insert(show_cross_channel);
 
-                this.when(show_acp, |this| {
-                    this.child(self.render_acp_import_onboarding(verbose, cx))
-                })
-                .when(show_cross_channel, |this| {
+                this.when(show_cross_channel, |this| {
                     this.child(self.render_cross_channel_import_onboarding(verbose, cx))
                 })
             })
@@ -8475,7 +8299,6 @@ fn all_thread_infos_for_workspace(
             let thread = thread_view_ref.thread.read(cx);
 
             let icon = thread_view_ref.agent_icon;
-            let icon_from_external_svg = thread_view_ref.agent_icon_from_external_svg.clone();
             let title = thread
                 .title()
                 .unwrap_or_else(|| DEFAULT_THREAD_TITLE.into());
@@ -8504,7 +8327,6 @@ fn all_thread_infos_for_workspace(
                 title,
                 status,
                 icon,
-                icon_from_external_svg,
                 is_background,
                 is_title_generating,
                 diff_stats,

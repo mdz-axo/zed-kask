@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/offer.schema.json",
+  "title": "WoN Offer of Work content (kind 39102)",
+  "type": "object",
+  "required": ["v", "summary", "expires_at"],
+  "properties": {
+    "v": {"const": 1},
+    "summary": {"type": "string", "minLength": 1},
+    "expires_at": {"type": "integer", "minimum": 0}
+  }
+}

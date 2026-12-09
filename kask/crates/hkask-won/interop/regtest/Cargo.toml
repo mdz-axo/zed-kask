@@ -1,0 +1,34 @@
+[package]
+name = "won-regtest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local Bitcoin regtest harness for WoN settlement: funding, satisfied/rejected/timeout rows, timelock maturity, reorgs, double-spend attempts, and fee/RBF behavior. Requires a local bitcoind; no mainnet."
+
+[lib]
+name = "won_regtest"
+path = "src/lib.rs"
+
+[[bin]]
+name = "won-regtest"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+bitcoin = "=0.32.102"
+hex.workspace = true
+hkask-ipc-wire.workspace = true
+hkask-mcp-wallet = { path = "../../../../mcp-servers/hkask-mcp-wallet" }
+hkask-won.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "process"] }
+zeroize.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

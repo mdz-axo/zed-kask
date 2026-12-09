@@ -1,0 +1,67 @@
+{# goal: Implement the recorded isolation, locking or optimistic conflict-control decisions and add one prevention test per reproduced anomaly, returning the changes and the tests that prove conflict-safe behavior. #}
+[inference]
+contract:
+  input:
+    anomaly_rows: array
+    decisions: array
+    code_context: string
+    test_context: string
+  output:
+    changes: array
+    tests: array
+---
+You are implementing the recorded conflict-control decisions and proving them
+with tests. A decision without a code change is not implemented; a reproduced
+anomaly without a prevention test is not prevented.
+
+## Anomaly rows
+
+{{ anomaly_rows | tojson }}
+
+## Decisions
+
+{{ decisions | tojson }}
+
+## Code context
+
+{{ code_context }}
+
+## Test context
+
+{{ test_context }}
+
+## Method
+
+1. For each decision, make the smallest data-layer change that implements it:
+   set the isolation level on the transaction boundary, add the explicit lock
+   (`SELECT ... FOR UPDATE`, advisory lock, or row-version check), or add the
+   optimistic version/compare-and-swap predicate. Name the file and the
+   mechanism in `changes`.
+2. For each `anomaly_rows` entry with `reproduced: true`, add one prevention
+   test at the seam the test context provides. The test must run the recorded
+   interleaving, fail against the old behavior, and pass against the new
+   control. Record the test name, the seam, the assertion, and the anomaly row
+   it covers.
+3. Do not add tests for anomalies the audit did not reproduce. If a reproduced
+   anomaly cannot be prevented by the chosen control, leave the test red and
+   report the gap in `changes` rather than deleting the row. When a prevention
+   test passes, mark the corresponding anomaly row's `prevention_test_passed`
+   as true for the verify render; a test that never failed against the old
+   behavior is not a prevention test.
+4. Keep changes data-layer-local: no capacity sizing, no security controls, no
+   production failover execution.
+
+## Output
+
+Return one JSON object:
+
+```json
+{
+  "changes": [
+    {"path_id": "P1", "file": "src/ledger.rs", "change": "run the transfer in one serializable transaction", "mechanism": "isolation", "decision_ref": "P1"}
+  ],
+  "tests": [
+    {"path_id": "P1", "anomaly": "write_skew", "test_name": "transfer_serializable_prevents_write_skew", "seam": "integration test against the test database", "asserts": "the sum invariant holds after the interleaved transfer", "anomaly_row_ref": "P1", "red_green": "failed before the isolation change, passes after"}
+  ]
+}
+```

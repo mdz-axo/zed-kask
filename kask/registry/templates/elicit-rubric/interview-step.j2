@@ -1,0 +1,126 @@
+{# goal: Render the current elicitation step's questions, required output fields, and stop conditions so SKILL.md stays a process surface and field-heavy prompt structure lives in the template. #}
+[inference]
+contract:
+  input:
+    step: string
+    domain_profile: object
+    criteria: array
+    decision_rule: object
+    unknowns: array
+    descriptors: array|null
+  output:
+    step_prompt: string
+---
+# Elicitation step: {{ step }}
+
+{% if step == "analytic_descriptors" %}
+## Questions
+
+- Which confirmed case and profile leaf supplies each A+ and B check?
+- Can A+ pass while B fails, and B pass while A+ fails?
+- If A+ passes and B fails, is that genuinely preferable to the reverse?
+- Which two binary quality criteria carry the checks and their authority?
+
+## Required output
+
+- Descriptors in this batch: {{ descriptors | default([]) | length }} (1–7).
+- Per descriptor: `id`, `context`, `criterion_a_plus`, `criterion_b`,
+  `a_plus_criterion_id`, `b_criterion_id`, `independence_note`,
+  `independence_confirmed_by`, `priority_note`, `priority_confirmed_by`, and
+  optional wording-review fields.
+- Linked criteria remain ordinary binary quality criteria with complete
+  provenance, authority, evidence, and rationale guidance.
+- Qualitative display only: both met = Excellent; A+ only = Achieved;
+  B only = In progress; neither = Not achieved. No number, total, or pass.
+
+## Stop conditions
+
+- More than seven descriptors: split into a later pass or leave the excess
+  as explicit unknowns.
+- Independence or priority is unresolved: mark contested/human-only; do not
+  link the pair as validated.
+- A hard condition appears: move it to the hard-condition step with its own
+  non-compensatory authority.
+- No automatic score, approval, board, or AI judge follows from this view.
+{% elif step == "standard_setting" %}
+## Questions
+
+- What must pass before scoring, and which failures are non-compensatory?
+- Are the scored qualities genuinely compensatory?
+- How was the threshold chosen? What borderline performance and consequences
+  were examined?
+- Who may assess, and who may accept or bind?
+
+## Required output
+
+- `decision_rule.standard_setting` with `method`, `rationale`,
+  `borderline_examples`, `panel`, `training`, `iterations`, `impact_data`,
+  `decision_consistency`, `residual_value_judgments`, and
+  `revalidation_triggers`.
+- Optional `acceptance_authority` when the rubric supports delegated or
+  contractual acceptance.
+- `RUBRIC-DOMAIN-1`, `RUBRIC-DRAFT-1`, and `RUBRIC-COMPOSE-1` receipts.
+
+## Stop conditions
+
+- A non-null threshold without its standard-setting record is an open gap.
+- Conditional, sequential, or disjunctive standards route to a native
+  extension or disclosed human-only limitation.
+- Assessment authority is not acceptance authority.
+{% elif step == "provenance" %}
+## Questions
+
+- Who may judge each criterion, and what evidence must a finding cite?
+- Which case, quote, and contrast produced the criterion?
+- What explanation and next step would make a pass or fail useful?
+
+## Required output
+
+- Per criterion: `source_refs`, `confirmed_by`, `elicitation_method`,
+  `case_id`, `expert_quote`, `contrast_type`, `scale_rationale`,
+  `anchor_clarity`, and expert-supplied `rationale_guidance` as `{pass, fail}`.
+- Per finding: `criterion_id`, `verdict`, `authority`, `assessor`,
+  `evidence_count`, `subject_digest`, `pack_version`, and `rating` where
+  required.
+
+## Stop conditions
+
+- No model-inferred criterion enters the draft.
+- Missing authority or evidence stays unknown.
+- Missing rationale guidance remains an open gap; it must not introduce a
+  retroactive standard.
+{% elif step == "validation" %}
+## Questions
+
+- Which known-answer artifacts cover every hard condition and borderline case?
+- Who is the independent domain validator?
+- What agreement, validity claims, and bias checks are required?
+- What judge protocol was used?
+
+## Required output
+
+- `CalibrationRecord` with `judge_kind`; for `pinned_ai_judge`, the
+  `judge_protocol` and `evaluation_report`.
+- `ValidationRecord` with `validity_claims`, independent known-answer
+  validation, adjudication, and `human_decision`.
+- `rationale_revision_test` on failed known-answer artifacts.
+
+## Stop conditions
+
+- Five samples are a smoke test, not high-stakes AI validation.
+- Missing protocol, validity claims, or revision test leaves the judge
+  advisory and activation blocked.
+- Activation review stops after two independent reviews and one adjudication
+  round.
+{% else %}
+## Current state
+
+- Domain: {{ domain_profile.domain_id | default("") }}
+- Criteria: {{ criteria | length }}
+- Unknowns: {{ unknowns | length }}
+
+Use the step instructions in `SKILL.md`; this template does not invent
+criteria, anchors, weights, or evidence rules.
+{% endif %}
+
+Output: `step_prompt`.

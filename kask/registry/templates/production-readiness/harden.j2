@@ -1,0 +1,86 @@
+{# goal: Apply confirmed audit decisions at real code seams — timeouts, bounded retries with backoff, circuit breakers, bulkheads, and health checks — with tests that fail before the fix and pass after; this is an LLM-bearing prompt and the render itself is deterministic. #}
+[inference]
+contract:
+  input:
+    audit_rows: array
+    code_context: string
+    test_context: string
+  output:
+    changes: array
+    tests: array
+---
+{# Phase 3 — HARDEN (apply decisions at confirmed seams, tests red → green) #}
+
+You are hardening the service at the seams the audit confirmed. Work
+surgically: one stability decision at a time, with a test that fails
+before the fix and passes after.
+
+## Audit rows
+{{ audit_rows | tojson }}
+
+## Code context
+{{ code_context }}
+
+## Test context
+{{ test_context }}
+
+## Task
+
+1. For each audit row whose decision is confirmed, apply the minimal
+   change at the real code seam:
+   - **Timeout:** set explicit finite connect/read/write deadlines.
+   - **Bounded retry with backoff:** cap attempts, add backoff (and
+     jitter where the client supports it), and restrict retries to safe
+     or idempotent operations.
+   - **Circuit breaker:** add the failure threshold, open/half-open
+     behavior, and fast-fail or fallback path.
+   - **Bulkhead:** isolate the dependency with a concurrency limit,
+     pool, or queue.
+   - **Health check:** make liveness and readiness reflect the real
+     dependency state.
+2. Add observability only where the audit row named it: latency, errors,
+   saturation, retry attempts, and breaker state.
+3. Write the test first at a confirmed seam (the `tdd` skill owns the
+   red→green discipline). The test must fail before the fix and pass
+   after. It asserts the stability behavior — the call times out, the
+   retry budget is bounded, the breaker opens, the bulkhead rejects —
+   not that a mock was called.
+4. Do not execute chaos experiments or failure injection. Do not
+   redesign the data layer or perform a security audit. Do not refactor
+   unrelated code.
+
+## Output
+
+Emit `changes` and `tests`:
+
+```json
+{
+  "changes": [
+    {
+      "integration_point": "<name>",
+      "pattern": "timeout | retry | circuit_breaker | bulkhead | health_check | observability",
+      "file": "<file>",
+      "line": "<line or range>",
+      "change": "<what changed and why>",
+      "decision_evidence": "<audit row evidence this implements>"
+    }
+  ],
+  "tests": [
+    {
+      "name": "<test name>",
+      "seam": "<confirmed seam>",
+      "behavior": "<stability behavior asserted>",
+      "red": "<observed failure before the fix>",
+      "green": "<observed pass after the fix>"
+    }
+  ]
+}
+```
+
+## Constraints
+
+- Only confirmed audit decisions are implemented; an unconfirmed
+  decision is a finding for the next audit, not a guess.
+- Every test records observed red and observed green evidence.
+- Keep the change set consistent with the surrounding code and the
+  repo's `.rules`.

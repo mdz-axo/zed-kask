@@ -177,6 +177,7 @@ pub enum IconName {
     Inception,
     Info,
     Json,
+    Kask,
     Keyboard,
     LineHeight,
     Link,

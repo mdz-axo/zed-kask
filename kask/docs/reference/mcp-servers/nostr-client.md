@@ -1,0 +1,119 @@
+---
+title: "Nostr Client MCP Server Reference"
+audience: [developers, architects, agents]
+last_updated: 2026-12-05
+version: "0.1.1"
+status: "Active"
+domain: "Composition"
+mds_categories: [domain, composition, trust, lifecycle]
+---
+
+# Nostr Client MCP Server Reference
+
+**Crate:** `kask/mcp-servers/hkask-mcp-nostr-client`
+**Tools:** 27 — `nostr_account`, `nostr_decode`, `nostr_fetch_events`, `nostr_thread`, `nostr_profile`, `nostr_author_relays`, `nostr_notifications`, `nostr_publish_article`, `nostr_publish_deletion`, `nostr_publish_follows`, `nostr_publish_git_announcement`, `nostr_publish_git_issue`, `nostr_publish_git_state`, `nostr_publish_git_status`, `nostr_publish_highlight`, `nostr_publish_kanban`, `nostr_publish_list`, `nostr_publish_note`, `nostr_publish_nutzap`, `nostr_publish_profile`, `nostr_publish_reaction`, `nostr_publish_reply`, `nostr_publish_repost`, `nostr_publish_won`, `nostr_prepare_zap`, `nostr_blossom_archive`, `nostr_blossom_mirror` (pinned by `tool_surface_is_exactly_27_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:54-59@tool_surface_tests` and wire-matched to `hkask_ipc_wire::nostr_wire::CLIENT_TOOL_NAMES`).
+**Auto-start:** Yes by default with the built-in fleet (`id: "nostr-client"`, `binary: "hkask-mcp-nostr-client"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:376-407@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
+
+The Nostr client server is the agent's public-network Nostr instrument (D106): seven read-only inspection and query tools over the local relay (`hkask-mcp-nostr-relay`) and up to 8 operator-configured `wss://` seed relays (plus explicit opt-in NIP-65 outbox routing, `kind: 10007` NIP-50 search relay routing, per-call scoped relay browsing, and opt-in NIP-05 verification), alongside editor-signed step-execution tools whose cryptographic signatures are produced exclusively inside the editor process over the inference IPC channel.[^nip-01][^blossom-bud02]
+
+## Key-isolation & signing boundary
+
+The child process receives **zero credentials** (`credentials: &[]`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:394@BUILT_IN_MCP_SERVERS`), links `hkask-nostr-core` (public verification and NIP-19 decoding) and **never** links `hkask-nostr-signer` (`kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs:7-15`). Because a Nostr secret key (`nsec`) cannot be rotated without abandoning the public identity, the key stays encrypted (NIP-49 `ncryptsec`) in the editor's keychain slots (`kask://credentials/nostr_ncryptsec` and `kask://credentials/nostr_password`, `kask/crates/kask_bridge/src/credentials.rs:131-160`).[^nip-49]
+
+When a publishing or signing tool requires a signature, the server sends a signing request over `HKASK_INFERENCE_SOCKET` (`kask/crates/kask_bridge/src/nostr_signing.rs`) through the shared `NostrClientServer::publish_signed_event` pipeline (`kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:802@NostrClientServer::publish_signed_event`), which fails closed if zero relays are connected before touching the editor signer. The editor enforces the delegated-tool grant (`host/sign_nostr_note` or `host/sign_nostr_zap`), checks `kask.nostr.autopublish` (default `false`), and **always** prompts in a native approval window for deletions (`kind: 5`), follow lists (`kind: 3`), articles (`kind: 30023`), profiles (`kind: 0`), replaceable lists (`kinds: 10000/10002/10003/10050/10019`), and zaps/nutzaps (`kinds: 9734/9321`) (`kask/crates/kask_bridge/src/settings.rs:379-383@KaskNostrSettings`).
+
+## Configuration & relay perimeter
+
+Startup reads four environment variables once via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-client/src/config.rs:12-46`), emitted for every settings state by `emit_nostr_client_env` so parent shell variables cannot shadow operator settings:
+
+| Env var | Source setting | Role |
+|---------|----------------|------|
+| `HKASK_DATA_DIR` | `kask.data_dir` | Resolves `mcp/nostr-relay/listener.json` (`ws://127.0.0.1:<port>`) and `mcp/nostr-blossom/listener.json` (`http://127.0.0.1:<port>`) |
+| `HKASK_NOSTR_CLIENT_NPUB` | `kask.nostr.npub` | Public identity (`npub1...`); secret keys (`nsec`/`ncryptsec`) are refused without echoing the value (`kask/mcp-servers/hkask-mcp-nostr-client/src/config.rs:51-67`) |
+| `HKASK_NOSTR_CLIENT_SEED_RELAYS` | `kask.nostr.seed_relays` | Comma-joined public `wss://` relays (up to 8 contacted; literal loopback, private, link-local, unspecified, broadcast, or credentialed URLs are refused) |
+| `HKASK_NOSTR_CLIENT_BLOSSOM_SERVERS` | `kask.nostr.blossom_servers` | Comma-joined public `https://` Blossom servers (up to 4 targets; probes `BUD-13` `OPTIONS /<sha256>` for `PUT /<sha256>` with transparent fallback to `BUD-02` `PUT /upload`) |
+| `HKASK_NOSTR_CLIENT_GIT_PUBLIC_RELAYS` | `kask.nostr.git.public_relays` | Comma-joined public `wss://` NIP-34 Git relays used for Public `nostr_publish_git_*` calls (falls back to `seed_relays` when empty) |
+| `HKASK_NOSTR_BLOSSOM_PUBLIC_URL` | `kask.nostr.blossom.public_base_url` | Optional public `https://` URL fronting the local Blossom sidecar |
+
+Blossom upload authorization uses the editor's shared admission bound:
+`MAX_BLOSSOM_UPLOAD_AUTH_TTL_SECS = 600` (`kask/crates/hkask-ipc-wire/src/nostr_wire.rs:96-105`).
+The client requests a 5-second `created_at` backdate plus a 595-second
+expiration offset, so the full `expiration - created_at` window is exactly
+600 seconds and cannot be refused by the signer for exceeding its own cap
+(`kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:3-10`,
+`:211-221`).
+
+Private NIP-34 relay overrides must have a canonical relay identity. The
+private gate rejects `relay_url_key == None` rather than treating an
+uncanonicalizable address as non-matching: RFC 8215 local-use NAT64
+(`64:ff9b:1::/48`) and Teredo (`2001::/32`) are refused, while 6to4 and other
+embedded-IPv4 forms canonicalize to their endpoint
+(`kask/crates/hkask-types/src/net_guard.rs:198-232`,
+`kask/crates/hkask-git-nostr/src/nip34.rs:302-320`). Public NIP-34 relay and
+clone/web gates use `is_public_fqdn`, so single-label internal names are not
+public (`kask/crates/hkask-types/src/net_guard.rs:277-291`).
+
+By default, relays named inside untrusted events (NIP-65 `kind: 10002` relay lists or NIP-19 relay hints) are surfaced as data and **never contacted**. On `nostr_fetch_events`, callers have three explicit routing extensions — each SSRF-validated against the public `wss://` policy and labeled distinctly in `relays[]` and `relay_scope`:
+- **Opt-in NIP-65 outbox (`use_outbox: true`):** resolves up to 8 public `wss://` write relays from the newest `kind: 10002` per queried author, reuses the open local/seed session without re-handshaking seed relays, labels added relays `role: "outbox"`, and lists them in `outbox_relays_contacted`.
+- **Operator NIP-51 search relays (`search`):** when a NIP-50 `search` query is supplied and `kask.nostr.npub` is configured, reads the operator's own newest `kind: 10007` search-relay list (up to 8 public `wss://` relays), labels them `role: "search"`, and lists them in `search_relays_contacted`.
+- **Per-call scoped relays (`relays`):** 1–8 explicit public `wss://` relay URLs queried exclusively (`role: "scoped"`), without contacting local or seed relays, relaxing the author/id/reference/search filter requirement so niche relays can be browsed directly (mutually exclusive with `use_outbox: true`).
+
+Direct-message kinds (`4`, `13`, `14`, `1059`) are refused on every read path. Every event's ID and Schnorr signature are verified before return, and relay provenance is merged per event ID.
+
+## Tool catalog (27 tools)
+
+All tool handlers live on `NostrClientServer` in `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs`:
+
+| Tool | Handler | PKO / DC-BIBO | Contract |
+|------|---------|---------------|----------|
+| `nostr_account` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1051@NostrClientServer::nostr_account` | `pko:ProcedureExecution` / `bibo:Report` | Reports configured `npub` state (`configured`, `not_configured`, `invalid`), local relay announcement status, and 5 s WebSocket probe results across the local relay and up to 8 seed relays. |
+| `nostr_decode` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1106@NostrClientServer::nostr_decode` | `pko:ProcedureExecution` / `bibo:Report` | Pure local NIP-19 / 64-hex decoder (`npub`, `nprofile`, `note`, `nevent`, `naddr`, optional `nostr:` prefix). Refuses `nsec` and `ncryptsec` without repeating input.[^nip-19] |
+| `nostr_fetch_events` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1124@NostrClientServer::nostr_fetch_events` | `pko:ProcedureExecution` / `dcterms:Dataset` | Fetches verified events newest-first across local + seed relays (15 s timeout/relay; requires >= 1 author, event ID, `#e` `references`, `#a` `address_references` (`<kind>:<64-hex>:<d-tag>`), NIP-50 `search` query, or explicit scoped `relays`; optional opt-in `use_outbox: true` NIP-65 routing with `role: "outbox"`; `search` consults operator's `kind: 10007` search relays with `role: "search"`; explicit `relays` queries only those 1–8 relays with `role: "scoped"`; `limit` default 20, max 100; refuses DM kinds; fails visibly if zero relays answer). |
+| `nostr_thread` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1352@NostrClientServer::nostr_thread` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reconstructs a `kind: 1` (NIP-10) or `kind: 1111` (NIP-22, including addressable roots) conversation in reading order (max 200 events), surfacing missing referenced event IDs explicitly.[^nip-10][^nip-22] |
+| `nostr_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1494@NostrClientServer::nostr_profile` | `pko:ProcedureExecution` / `bibo:Report` | Reads newest `kind: 0` metadata for 1–20 authors (`about` up to 2,000 chars); NIP-05 addresses are reported as unverified claims by default, or verified via SSRF-checked HTTPS `/.well-known/nostr.json` when `verify_nip05: true`. |
+| `nostr_author_relays` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1591@NostrClientServer::nostr_author_relays` | `pko:ProcedureExecution` / `bibo:Report` | Reads an author's NIP-65 (`kind: 10002`) read/write relay list without contacting listed relays.[^nip-65] |
+| `nostr_notifications` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:1661@NostrClientServer::nostr_notifications` | `pko:ProcedureExecution` / `dcterms:Dataset` | Reads replies, mentions, reposts, reactions, and comments tagging the configured `npub` (`limit` default 20, max 100; fails when no identity is configured). |
+| `nostr_publish_note` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:106@NostrClientServer::nostr_publish_note` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a `kind: 1` note (max 4,000 chars) with caller-supplied `created_at`, optional `media_paths` (<= 4 local files, <= 100 MiB each, uploaded via `BUD-06` `HEAD /upload` preflight + `BUD-13` `PUT /<sha256>` when advertised by `OPTIONS /<sha256>` or `BUD-02` `PUT /upload` fallback, with `NIP-92` `imeta` tags and the 600-second shared BUD-11 authorization window), and optional NIP-10 quote target (`quote_event_id` + `quote_pubkey`, emitting `q` + `p` tags), signed by the editor over IPC, broadcast to local + usable seed relays, and verified by ID read-back.[^nip-92] |
+| `nostr_publish_article` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1185@NostrClientServer::nostr_publish_article` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-23 `kind: 30023` long-form Markdown article (`slug`, `title`, body up to 64,000 chars, optional `summary` and up to 16 `hashtags`); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
+| `nostr_publish_profile` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1226@NostrClientServer::nostr_publish_profile` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-01 `kind: 0` profile metadata event (`name`, `display_name`, `about`, `picture`, `banner`, `website`, `nip05`, `lud16`, `lud06`); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
+| `nostr_publish_highlight` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1273@NostrClientServer::nostr_publish_highlight` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-84 `kind: 9802` highlight event (`quoted_text`, optional `source_event_id`, `source_address` `a`-tag coordinate for addressable `kind: 30023` articles, `source_author` with `author` role marker, `source_url`, and `comment`); signed inside the editor over IPC after operator approval (or `autopublish`). |
+| `nostr_publish_kanban` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1324@NostrClientServer::nostr_publish_kanban` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a Kanbanstr NIP-100 event (`kind: 30301` Board or `kind: 30302` Card); board publications always require native editor confirmation, and Algedonic review boards are permanently refused. |
+| `nostr_publish_won` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a WoN (Work on Nostr) event (`39101` Condition, `39102` Offer, `4601` Commit, `39103` Submission, `4602` Rubric Result, or `4603` Escalation). The JSON domain record and caller-supplied references are validated by `hkask-won`, which derives the protocol tags; the editor re-validates and signs after native operator approval (never bypassed by `autopublish`), then the event is read back by id. |
+| `nostr_publish_git_announcement` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1527@NostrClientServer::nostr_publish_git_announcement` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-34 `kind: 30617` Git repository announcement (D112/D113). Defaults to `visibility = "private"` (local loopback relay only — never broadcast to public seed relays); Public announcements route to `kask.nostr.git.public_relays` (falling back to `seed_relays`), enforce public `https://` clone/web URLs via `hkask-git-nostr`, and **always** require native editor confirmation via `SignNostrGitNip34`. |
+| `nostr_publish_git_issue` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1621@NostrClientServer::nostr_publish_git_issue` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-34 `kind: 1621` Git issue referencing a `30617:<pubkey-hex>:<repo-id>` coordinate. Defaults to `visibility = "private"` (local loopback relay only); Public issues route to `kask.nostr.git.public_relays` (falling back to `seed_relays`) and require native editor confirmation via `SignNostrGitNip34`. |
+| `nostr_publish_git_state` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1576@NostrClientServer::nostr_publish_git_state` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-34 `kind: 30618` Git repository ref-state event (branch/tag commit tips and `HEAD`, D112/D113). Defaults to `visibility = "private"` (local loopback relay only); Public updates route to `kask.nostr.git.public_relays` (falling back to `seed_relays`); signed inside the editor over IPC via `SignNostrGitNip34`. |
+| `nostr_publish_git_status` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1688@NostrClientServer::nostr_publish_git_status` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-34 status event (`kind: 1630` open, `1631` applied, `1632` closed, `1633` draft) targeting a patch, PR, or issue event (`e` tag + optional `a` tag). Defaults to `visibility = "private"`; signed inside the editor over IPC via `SignNostrGitNip34`. |
+| `nostr_publish_list` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1754@NostrClientServer::nostr_publish_list` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a replaceable Nostr list: `kind: 10000` (NIP-51 Mute list), `kind: 10002` (NIP-65 Relay list), `kind: 10003` (NIP-51 Bookmark list), `kind: 10050` (NIP-17 DM inbox relay list), or `kind: 10019` (NIP-61 Nutzap info), preserving optional `preserved_tags` and encrypted `preserved_content` on NIP-51 lists; **always** requires native operator confirmation. |
+| `nostr_publish_deletion` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1064@NostrClientServer::nostr_publish_deletion` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-09 `kind: 5` event deletion request targeting 1–20 of the operator's own event IDs (optional `k` tag and reason); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
+| `nostr_publish_follows` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1150@NostrClientServer::nostr_publish_follows` | `pko:StepExecution` / `dcterms:Dataset` | Publishes an updated NIP-02 `kind: 3` follow list (up to 2,000 pubkeys); signed inside the editor over IPC and **always** requires native operator confirmation (never bypassed by `autopublish`). |
+| `nostr_publish_repost` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:1113@NostrClientServer::nostr_publish_repost` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-18 repost (`kind: 6` for `kind: 1` notes, `kind: 16` generic repost with `k` tag otherwise); signed inside the editor over IPC after operator approval (or `autopublish`). |
+| `nostr_publish_reaction` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:956@NostrClientServer::nostr_publish_reaction` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-25 `kind: 7` reaction (default `"+"`) targeting an event and author; signed inside the editor over IPC after operator approval (or `autopublish`).[^nip-25] |
+| `nostr_publish_reply` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:997@NostrClientServer::nostr_publish_reply` | `pko:StepExecution` / `dcterms:Dataset` | Publishes a NIP-10 `kind: 1` reply (marked `root`/`reply` `e` tags) or NIP-22 `kind: 1111` comment (for non-`kind: 1` roots such as `kind: 30023` articles); signed inside the editor over IPC after operator approval (or `autopublish`).[^nip-10][^nip-22] |
+| `nostr_prepare_zap` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:752@NostrClientServer::nostr_prepare_zap` | `pko:StepExecution` / `dcterms:Dataset` | Prepares a NIP-57 Lightning zap: resolves recipient `lud16` under SSRF checks, obtains an editor-signed `kind: 9734` zap request (`host/sign_nostr_zap`, never `autopublish`), fetches and verifies the BOLT11 `description_hash` and `amount_msat`, and returns the verified invoice for `wallet_pay_invoice`.[^nip-57] |
+| `nostr_publish_nutzap` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:867@NostrClientServer::nostr_publish_nutzap` | `pko:StepExecution` / `dcterms:Dataset` | Publishes an editor-signed NIP-61 `kind: 9321` nutzap (`host/sign_nostr_zap`, never `autopublish`) carrying P2PK-locked Cashu proofs created by `wallet_send_ecash`.[^nip-61] |
+| `nostr_blossom_archive` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:354@NostrClientServer::nostr_blossom_archive` | `pko:StepExecution` / `dcterms:Dataset` | Reads verified events, fetches referenced public `https://` NIP-92 `imeta` blobs (<= 100 MiB, SSRF public-host check, no redirects), verifies SHA-256 against the `imeta` `x` tag, and uploads verified blobs to the local Blossom sidecar using editor-signed `kind: 24242` auth. |
+| `nostr_blossom_mirror` | `kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:551@NostrClientServer::nostr_blossom_mirror` | `pko:StepExecution` / `dcterms:Dataset` | Mirrors blobs from the local Blossom sidecar out to configured public `kask.nostr.blossom_servers` via `BUD-06` preflight + `BUD-13` `PUT /<sha256>` (falling back to `BUD-02` `PUT /upload`) using editor-signed `kind: 24242` auth. |
+
+Dual-axis P5.4 ontology annotation is wired through `hkask_mcp_server::dual_axis_annotate!` in `kask/mcp-servers/hkask-mcp-nostr-client/src/ontology.rs:18-64`.
+
+## Cross-links
+
+- [MCP Server Registry](README.md) — fleet catalog and `tool_surface_pin!` summary
+- [Nostr Relay MCP Server Reference](nostr-relay.md) — loopback event archive (`hkask-mcp-nostr-relay`)
+- [Nostr Blossom MCP Server Reference](nostr-blossom.md) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
+- [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr` settings, NIP-49 keychain slots, and `host/sign_nostr_note` delegation
+- [Curator Nostr Client Design](../../research/curator-nostr-client-design-2026-11-11.md) — threat model and D106 design record
+
+## Footnotes
+
+[^nip-01]: Nostr Implementation Possibilities. *NIP-01: Basic protocol flow description*. https://github.com/nostr-protocol/nips/blob/master/01.md
+[^nip-10]: Nostr Implementation Possibilities. *NIP-10: Text Notes and Threads (`kind: 1` `e`/`p` tags)*. https://github.com/nostr-protocol/nips/blob/master/10.md
+[^nip-19]: Nostr Implementation Possibilities. *NIP-19: bech32-encoded entities*. https://github.com/nostr-protocol/nips/blob/master/19.md
+[^nip-22]: Nostr Implementation Possibilities. *NIP-22: Comment (`kind: 1111`)*. https://nostr-nips.com/nip-22
+[^nip-25]: Nostr Implementation Possibilities. *NIP-25: Reactions (`kind: 7`)*. https://nostr-nips.com/nip-25
+[^nip-49]: Nostr Implementation Possibilities. *NIP-49: Private Key Encryption (`ncryptsec`)*. https://nostr-nips.com/nip-49
+[^nip-57]: Nostr Implementation Possibilities. *NIP-57: Lightning Zaps (`kind: 9734`)*. https://nostr-nips.com/nip-57
+[^nip-61]: Nostr Implementation Possibilities. *NIP-61: Nutzaps (`kind: 9321`)*. https://nostr-nips.com/nip-61
+[^nip-65]: Nostr Implementation Possibilities. *NIP-65: Relay List Metadata (`kind: 10002`)*. https://github.com/nostr-protocol/nips/blob/master/65.md
+[^nip-92]: Nostr Implementation Possibilities. *NIP-92: Media Attachments (`imeta`)*. https://github.com/nostr-protocol/nips/blob/master/92.md
+[^blossom-bud02]: Hzrd149. *Blossom Specifications — BUD-02 (Blob upload), BUD-06 (Upload preflight), BUD-11 (`kind: 24242` authorization), & BUD-13 (Path-based upload)*. https://github.com/hzrd149/blossom

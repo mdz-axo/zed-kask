@@ -166,18 +166,11 @@ pub fn display_label_for_draft(
     truncate_draft_label(&raw)
 }
 
-pub fn empty_draft_placeholder_label(
-    workspace: Option<&Entity<Workspace>>,
-    agent_id: &AgentId,
-    cx: &App,
-) -> SharedString {
+pub fn empty_draft_placeholder_label(agent_id: &AgentId) -> SharedString {
     let agent_name = if agent_id.as_ref() == ZED_AGENT_ID.as_ref() {
         SharedString::from(ZED_AGENT_ID.to_string())
     } else {
-        workspace
-            .map(|ws| ws.read(cx).project().read(cx).agent_server_store().clone())
-            .and_then(|store| store.read(cx).agent_display_name(agent_id))
-            .unwrap_or_else(|| SharedString::from(agent_id.to_string()))
+        SharedString::from(agent_id.to_string())
     };
 
     format!("New {} Thread", agent_name).into()

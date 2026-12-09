@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/condition.schema.json",
+  "title": "WoN Condition of Work content (kind 39101)",
+  "type": "object",
+  "required": ["v", "relay_set", "delivery", "methodologies", "rubrics", "commission"],
+  "properties": {
+    "v": {"const": 1},
+    "relay_set": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "delivery": {"$ref": "#/$defs/delivery"},
+    "methodologies": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/methodology"}
+    },
+    "rubrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/rubric"}
+    },
+    "commission": {"$ref": "#/$defs/commission"}
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "compressedPubkey": {"type": "string", "pattern": "^0[23][0-9a-f]{64}$"},
+    "delivery": {
+      "type": "object",
+      "required": ["profile", "repository", "visibility"],
+      "properties": {
+        "profile": {"const": "git-nostr-v1"},
+        "repository": {"type": "string", "pattern": "^30617:[0-9a-f]{64}:[^:]+$"},
+        "base": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "path": {"type": "string", "minLength": 1},
+        "visibility": {"enum": ["public", "private"]}
+      }
+    },
+    "methodology": {
+      "type": "object",
+      "required": ["id", "description", "checkability", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "checkability": {"enum": ["machine", "attestable"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "rubric": {
+      "type": "object",
+      "required": ["id", "criterion", "test_method", "threshold", "authority", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "criterion": {"type": "string", "minLength": 1},
+        "test_method": {"type": "string", "minLength": 1},
+        "threshold": {"type": "string", "minLength": 1},
+        "authority": {"enum": ["deterministic", "pinned_ai", "named_human"]},
+        "evidence": {"type": "string", "minLength": 1}
+      }
+    },
+    "commission": {
+      "type": "object",
+      "required": [
+        "amount",
+        "unit",
+        "fee",
+        "payout_address",
+        "change_address",
+        "schedule",
+        "expiry",
+        "evaluation_deadline",
+        "refund_timelock",
+        "settlement"
+      ],
+      "properties": {
+        "amount": {"type": "integer", "minimum": 0},
+        "unit": {"const": "sat"},
+        "fee": {
+          "type": "object",
+          "required": ["amount", "payee", "payout_address"],
+          "properties": {
+            "amount": {"type": "integer", "minimum": 0},
+            "payee": {"$ref": "#/$defs/hex64"},
+            "payout_address": {"type": "string", "minLength": 1}
+          }
+        },
+        "payout_address": {"type": "string", "minLength": 1},
+        "change_address": {"type": "string", "minLength": 1},
+        "schedule": {"const": "single"},
+        "expiry": {"type": "integer", "minimum": 0},
+        "evaluation_deadline": {"type": "integer", "minimum": 0},
+        "refund_timelock": {"type": "integer", "minimum": 500000000},
+        "settlement": {
+          "type": "object",
+          "required": [
+            "profile",
+            "network",
+            "escrow_keys",
+            "escrow_total",
+            "network_fee_cap",
+            "evaluator",
+            "human_arbiter",
+            "trust"
+          ],
+          "properties": {
+            "profile": {"const": "2-of-3-presigned-v1"},
+            "network": {"enum": ["bitcoin-mainnet", "bitcoin-testnet", "bitcoin-regtest"]},
+            "escrow_keys": {
+              "type": "object",
+              "required": ["offeror", "submitter", "evaluator"],
+              "properties": {
+                "offeror": {"$ref": "#/$defs/compressedPubkey"},
+                "submitter": {"$ref": "#/$defs/compressedPubkey"},
+                "evaluator": {"$ref": "#/$defs/compressedPubkey"}
+              }
+            },
+            "escrow_total": {"type": "integer", "minimum": 0},
+            "network_fee_cap": {"type": "integer", "minimum": 0},
+            "evaluator": {"$ref": "#/$defs/hex64"},
+            "human_arbiter": {"$ref": "#/$defs/hex64"},
+            "trust": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }
+  }
+}

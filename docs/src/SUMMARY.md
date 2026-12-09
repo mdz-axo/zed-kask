@@ -29,12 +29,6 @@
 - [Git](./git.md)
 - [Modelines](./modelines.md)
 
-# Collaboration
-
-- [Overview](./collaboration/overview.md)
-  - [Channels](./collaboration/channels.md)
-  - [Contacts and Private Calls](./collaboration/contacts-and-private-calls.md)
-
 # Remote Development
 
 - [Overview](./remote-development.md)
@@ -48,7 +42,6 @@
 - [AI by Company](./ai/by-company.md)
 - [Agents](./ai/agents.md)
   - [Zed Agent](./ai/zed-agent.md)
-  - [External Agents](./ai/external-agents.md)
   - [Terminal Threads](./ai/terminal-threads.md)
 - [Agent Panel](./ai/agent-panel.md)
   - [Agent Settings](./ai/agent-settings.md)

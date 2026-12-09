@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source_id": "zk-ref-open",
+  "display_name": "zk-reference-open corpus (fine)",
+  "run_id": "30fcbf2c98116e4a27e5a5cc0a35305ddefd9806e1171b5af67e2ec444da3cfc",
+  "expected_dimensions": 1024,
+  "expected_passage_count": 310627,
+  "database_sha256": "1ec160c406bd617be8a2984f179566197dafb3267c637279710d6e07544ea27b",
+  "bundle_key": "zkref-open-public-bundle-key-2026-10",
+  "assets": [
+    {
+      "name": "zk-ref-open.db.part-000",
+      "sha256": "1ec160c406bd617be8a2984f179566197dafb3267c637279710d6e07544ea27b"
+    },
+    {
+      "name": "run-identity.json",
+      "sha256": "e15a432f8ca5bb68d40f1925e531ebf0a175e3b6806aee2c3f84f2d8a2d56938"
+    },
+    {
+      "name": "representations-manifest.json",
+      "sha256": "c36988631e96966be77a3f5ce470d93da7a70c6033ab138f831f79245e369f50"
+    }
+  ]
+}

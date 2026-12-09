@@ -1,4 +1,4 @@
-use crate::{AgentServer, AgentServerDelegate};
+use crate::AgentServer;
 use acp_thread::{
     AcpThread, AcpThreadEvent, AgentThreadEntry, ForegroundActivity, SubmissionResponse,
     ToolCallStatus,
@@ -11,8 +11,6 @@ use gpui::AppContext;
 use gpui::{Entity, Task, TestAppContext};
 use indoc::indoc;
 use project::{FakeFs, Project};
-#[cfg(test)]
-use settings::Settings;
 use std::{path::Path, sync::Arc, time::Duration};
 use util::path;
 use util::path_list::PathList;
@@ -443,12 +441,6 @@ pub async fn init_test(cx: &mut TestAppContext) -> Arc<FakeFs> {
         let user_store = cx.new(|cx| client::UserStore::new(client.clone(), cx));
         language_model::init(cx);
         RefreshLlmTokenListener::register(client.clone(), user_store, cx);
-
-        #[cfg(test)]
-        project::agent_server_store::AllAgentServersSettings::override_global(
-            project::agent_server_store::AllAgentServersSettings(collections::HashMap::default()),
-            cx,
-        );
     });
 
     cx.executor().allow_parking();
@@ -462,11 +454,8 @@ pub async fn new_test_thread(
     current_dir: impl AsRef<Path>,
     cx: &mut TestAppContext,
 ) -> Entity<AcpThread> {
-    let store = project.read_with(cx, |project, _| project.agent_server_store().clone());
-    let delegate = AgentServerDelegate::new(store, None, None);
-
     let connection = cx
-        .update(|cx| server.connect(delegate, project.clone(), cx))
+        .update(|cx| server.connect(project.clone(), cx))
         .await
         .unwrap();
 

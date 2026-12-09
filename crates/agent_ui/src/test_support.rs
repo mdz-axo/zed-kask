@@ -1,6 +1,6 @@
 use acp_thread::{AgentConnection, StubAgentConnection};
 use agent_client_protocol::v2::schema as acp;
-use agent_servers::{AgentServer, AgentServerDelegate};
+use agent_servers::AgentServer;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     Pixels, Render, Task, TestAppContext, VisualTestContext, Window, div, px,
@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use workspace::{MultiWorkspace, Sidebar as WorkspaceSidebar, SidebarEvent, SidebarSide};
 
-use crate::AgentPanel;
 use crate::agent_panel;
+use crate::{Agent, AgentPanel};
 
 thread_local! {
     static STUB_AGENT_CONNECTION: RefCell<Option<StubAgentConnection>> = const { RefCell::new(None) };
@@ -82,7 +82,6 @@ where
 
     fn connect(
         &self,
-        _delegate: AgentServerDelegate,
         _project: Entity<Project>,
         _cx: &mut gpui::App,
     ) -> Task<gpui::Result<Rc<dyn AgentConnection>>> {
@@ -222,11 +221,7 @@ pub fn open_thread_with_connection(
     cx: &mut VisualTestContext,
 ) {
     panel.update_in(cx, |panel, window, cx| {
-        panel.open_external_thread_with_server(
-            Rc::new(StubAgentServer::new(connection)),
-            window,
-            cx,
-        );
+        panel.open_thread_with_server(Rc::new(StubAgentServer::new(connection)), window, cx);
     });
     cx.run_until_parked();
 }
@@ -246,13 +241,15 @@ pub fn open_draft_with_connection(
 
 pub fn open_thread_with_custom_connection<C>(
     panel: &Entity<AgentPanel>,
+    agent: Agent,
     connection: C,
     cx: &mut VisualTestContext,
 ) where
     C: 'static + AgentConnection + Send + Clone,
 {
     panel.update_in(cx, |panel, window, cx| {
-        panel.open_external_thread_with_server(
+        panel.open_thread_with_agent_server(
+            agent,
             Rc::new(StubAgentServer::new(connection).with_connection_agent_id()),
             window,
             cx,

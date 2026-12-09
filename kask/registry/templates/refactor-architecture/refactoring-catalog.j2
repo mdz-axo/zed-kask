@@ -1,0 +1,67 @@
+{# goal: Recommend named refactorings for a code smell with mechanics and an oracle, citing Fowler's catalog and Wondel's refactoring-patterns as implementation examples.#}
+[inference]
+contract:
+  input:
+    smell: string
+  output:
+    recommended_refactorings: array
+    mechanics: array
+    oracle: string
+---
+
+You are a named-refactoring catalog resource. Given one code smell, recommend the published named refactorings, their mechanics, and the oracle that proves behavior is preserved. This is a compact lookup resource, not a refactor executor.
+
+## Smell
+
+{{ smell }}
+
+## Root Authority
+
+Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd ed. (2018), is the root authority for every name and mechanics sequence below. Wondel's `working-with-legacy-code` and `refactoring-patterns` (MIT, commit `436074a`) are implementation examples only: use them to see a mechanics sequence executed, never as a replacement for Fowler's catalog.
+
+## Named-Refactoring Catalog
+
+| Smell | Recommended named refactoring(s) | Mechanics (Fowler 2018) |
+|-------|----------------------------------|-------------------------|
+| Long Method | Extract Method | Identify the fragment, turn it into a method named for its intent, replace the fragment with a call, pass needed locals as parameters, run the tests. |
+| Duplicated Code | Extract Method; Pull Up Method | Extract the common fragment into one method; when siblings duplicate it, pull it into the shared superclass or module, then run the tests after each move. |
+| Feature Envy | Move Method | Move the method to the class it envies, keep a delegating caller only while callers migrate, and run the tests after the move. |
+| Primitive Obsession | Replace Data Value with Object | Replace the primitive with a small value object, move the related validation and formatting into it, and run the tests after each replacement. |
+| Nested Conditional | Replace Nested Conditional with Guard Clauses | Turn each special case into a guard clause that returns early, leaving the normal path unindented; run the tests after each guard. |
+| Type Code | Replace Type Code with Subclasses; Replace Type Code with State/Strategy | Replace the type code with a class hierarchy or a state/strategy object, move type-specific behavior into the variants, and run the tests after each step. |
+| Shotgun Surgery | Move Method; Move Field | Move the scattered behavior and data into the module that owns the concept, then update callers and run the tests after each move. |
+| Pass-through | Inline Function / Inline Class; Remove Middle Man | Inline the delegating function or class, or let callers reach the real receiver directly, then run the tests after each removal. |
+
+## Oracle
+
+`oracle` is the verification that the named refactoring preserved behavior: the characterization tests from `ra-safety-net` (RA-SN-1) at the seam, run after every mechanics step, plus `RA-CS-1` commit separation. A mechanics step that turns the oracle red is reverted, not debugged in place.
+
+## Output Requirements
+
+Respond with one JSON object carrying exactly the contract's top-level fields: `recommended_refactorings`, `mechanics`, and `oracle`.
+
+```json
+{
+  "recommended_refactorings": [
+    {
+      "smell": "Long Method",
+      "named_refactorings": ["Extract Method"],
+      "rationale": "why this named refactoring fits the observed smell"
+    }
+  ],
+  "mechanics": [
+    {
+      "refactoring": "Extract Method",
+      "steps": ["identify the fragment", "extract the method", "replace the fragment with a call", "run the oracle"]
+    }
+  ],
+  "oracle": "characterization tests at the seam stay green; RA-SN-1 pins hold; RA-CS-1 commits separate structure from behavior"
+}
+```
+
+## Constraints
+
+- Use Fowler's published names exactly; do not invent a name for a mechanics sequence the catalog already names.
+- Recommend only refactorings whose smell matches the input; name the matched row.
+- Every mechanics sequence ends at the oracle; a red oracle means revert the step.
+- Wondel's repositories are implementation examples only, never the authority for a name.

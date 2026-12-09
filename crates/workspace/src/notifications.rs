@@ -239,7 +239,6 @@ pub(crate) fn request_resource_approval(
                     let project = project.read(cx);
                     project.lsp_store().entity_id() == source
                         || project.environment().entity_id() == source
-                        || project.agent_server_store().entity_id() == source
                         || project.dap_store().entity_id() == source
                         || project
                             .lsp_store()

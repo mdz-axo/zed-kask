@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zed-kask.local/schemas/won/commit.schema.json",
+  "title": "WoN Commit content (kind 4601)",
+  "type": "object",
+  "required": [
+    "v",
+    "condition_hash",
+    "countersignatures",
+    "funding",
+    "roles",
+    "presigned_tx_set"
+  ],
+  "properties": {
+    "v": {"const": 1},
+    "condition_hash": {"$ref": "#/$defs/hex64"},
+    "countersignatures": {
+      "type": "object",
+      "required": ["submitter", "evaluator"],
+      "properties": {
+        "submitter": {"$ref": "#/$defs/hex128"},
+        "evaluator": {"$ref": "#/$defs/hex128"}
+      }
+    },
+    "funding": {
+      "type": "object",
+      "required": ["profile", "ref", "output"],
+      "properties": {
+        "profile": {"const": "2-of-3-presigned-v1"},
+        "ref": {"$ref": "#/$defs/hex64"},
+        "output": {"type": "integer", "minimum": 0}
+      }
+    },
+    "roles": {
+      "type": "object",
+      "required": ["submitter", "evaluator", "human_arbiter"],
+      "properties": {
+        "submitter": {"$ref": "#/$defs/hex64"},
+        "evaluator": {"$ref": "#/$defs/hex64"},
+        "human_arbiter": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "pinned_events": {
+      "type": "object",
+      "required": ["condition", "offer"],
+      "properties": {
+        "condition": {"type": "string", "minLength": 1},
+        "offer": {"type": "string", "minLength": 1}
+      }
+    },
+    "archival_bundle": {"$ref": "#/$defs/externalRef"},
+    "presigned_tx_set": {
+      "oneOf": [
+        {"$ref": "#/$defs/inlineTxSet"},
+        {"$ref": "#/$defs/externalRef"}
+      ]
+    }
+  },
+  "oneOf": [
+    {"required": ["pinned_events"]},
+    {"required": ["archival_bundle"]}
+  ],
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hex128": {"type": "string", "pattern": "^[0-9a-f]{128}$"},
+    "externalRef": {
+      "type": "object",
+      "required": ["uri", "sha256"],
+      "properties": {
+        "uri": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "inlineTxSet": {
+      "type": "object",
+      "required": ["encoding", "ciphertexts"],
+      "properties": {
+        "encoding": {"const": "nip44"},
+        "ciphertexts": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["recipient", "role", "ciphertext"],
+            "properties": {
+              "recipient": {"$ref": "#/$defs/hex64"},
+              "role": {"enum": ["submitter", "evaluator", "human_arbiter"]},
+              "ciphertext": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    }
+  }
+}

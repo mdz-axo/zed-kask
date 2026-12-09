@@ -20,7 +20,7 @@ For voice, tone, and writing style, see the [brand-writer/](./brand-writer/) dir
 - **New keybindings or commands** — Use `{#action ...}` and `{#kb ...}` syntax
 - **All actions** — Completeness matters; document every action, not just non-obvious ones
 - **New AI capabilities** — Agent tools, providers, workflows
-- **New providers or integrations** — LLM providers, MCP servers, external agents
+- **New providers or integrations** — LLM providers, MCP servers, terminal CLIs
 - **New tools** — Agent tools, MCP tools, built-in tools
 - **New UI panels or views** — Any new panel, sidebar, or view users interact with
 - **Public extension APIs** — For extension developers
