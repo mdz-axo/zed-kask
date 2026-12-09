@@ -52,6 +52,30 @@ pub(crate) const DEFAULT_MEMORY_LIFE_DAYS: f64 = 90.0;
 /// Minimum confidence value used in log-odds computation to avoid ln(0).
 const LOG_ODDS_EPSILON: f64 = 1e-6;
 
+/// How a caller-supplied confidence changes a stored one.
+///
+/// `Combine` is Bayesian log-odds pooling (independent evidence); `Replace`
+/// is an explicit reset used by contradiction resolution. The two tools that
+/// write confidence name their mode so the semantics cannot be confused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfidenceUpdate {
+    Combine,
+    Replace,
+}
+
+/// Apply a confidence update under an explicit mode.
+#[must_use]
+pub fn apply_confidence_update(
+    existing: Confidence,
+    input: Confidence,
+    mode: ConfidenceUpdate,
+) -> Confidence {
+    match mode {
+        ConfidenceUpdate::Combine => combine_confidences(existing, input),
+        ConfidenceUpdate::Replace => input,
+    }
+}
+
 /// Combine two independent confidence estimates using log-odds (Bayesian) pooling.
 ///
 /// Given two independent probability estimates `c₁` and `c₂` for the same
@@ -99,4 +123,19 @@ pub fn combine_confidences(c1: Confidence, c2: Confidence) -> Confidence {
     let combined = 1.0 / (1.0 + (-combined_log_odds).exp());
 
     Confidence::new(combined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confidence_update_modes_are_distinct() {
+        let existing = Confidence::new(0.8);
+        let input = Confidence::new(0.8);
+        let combined = apply_confidence_update(existing, input, ConfidenceUpdate::Combine);
+        let replaced = apply_confidence_update(existing, input, ConfidenceUpdate::Replace);
+        assert!(combined.value() > 0.8, "independent evidence pools upward");
+        assert_eq!(replaced, input, "replace is an explicit reset");
+    }
 }

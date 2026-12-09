@@ -1733,6 +1733,25 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-10-14 (Cohort 8 skill-corpus audit); Wenger, Communities of Practice (1998); Nonaka & Takeuchi (1995)",
     },
     DerivedConcept {
+        term: "forgetting_curve",
+        aliases: &["forgetting curves", "retention curve"],
+        identity: "R(t) = exp(-t/S): retrieval strength t days after the last recall, with S the memory-life constant",
+        definition: "Wozniak & Gorzelanczyk's (1995) two-component model of long-term memory, equation (3): retention decays exponentially with elapsed days since the most recent recall. In zed-kask, `Confidence::memory_decay` applies it at recall time and `touch_recall` resets the clock; the default S is 90 days (`hkask_memory::DEFAULT_MEMORY_LIFE_DAYS`).",
+        constituents: &["forgetting", "learning"],
+        authority: "operator ruling 2026-12-09 (feedback/closure consolidation pass); Wozniak & Gorzelanczyk (1995), as cited in hkask-memory/src/bayesian.rs",
+    },
+    DerivedConcept {
+        term: "memory_consolidation",
+        aliases: &[
+            "memory consolidation pass",
+            "confidence-floor consolidation",
+        ],
+        identity: "the zed-kask maintenance operation that deletes auto-prunable h_mems at or below a confidence floor and distills finished threads into lessons, while protecting knowledge-layer rows from automatic deletion",
+        definition: "A local maintenance operation, not the neuroscience process of the same name: the editor's `MemoryConsolidator` sweeps low-confidence rows only for auto-prunable episodic prefixes (`curator:thread:`, `skill_use_issue:`), and the curator's distillation pass extracts lessons with an atomic watermark. Knowledge-layer rows are protected because a model caller can lower their confidence; intentional removal goes through operator-approved contradiction resolution.",
+        constituents: &["forgetting", "learning"],
+        authority: "operator ruling 2026-12-09 (feedback/closure consolidation pass)",
+    },
+    DerivedConcept {
         term: "homeostasis",
         aliases: &["homeostatic regulation", "ultrastability"],
         identity: "the capacity of a self-regulating system to maintain its essential variables within acceptable bounds despite external disturbances",

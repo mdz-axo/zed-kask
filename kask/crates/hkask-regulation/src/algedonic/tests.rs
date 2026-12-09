@@ -152,6 +152,24 @@ fn push_alert_treats_severity_change_as_transition() {
     );
 }
 
+#[test]
+fn severity_vocabularies_convert_without_loss() {
+    for (alert, escalation) in [
+        (AlertSeverity::Info, hkask_types::EscalationSeverity::Info),
+        (
+            AlertSeverity::Warning,
+            hkask_types::EscalationSeverity::Warning,
+        ),
+        (
+            AlertSeverity::Critical,
+            hkask_types::EscalationSeverity::Critical,
+        ),
+    ] {
+        assert_eq!(hkask_types::EscalationSeverity::from(alert), escalation);
+        assert_eq!(AlertSeverity::from(escalation), alert);
+    }
+}
+
 /// At the cap the oldest entry is evicted; a condition whose alert was
 /// evicted re-alerts as a fresh occurrence — recurrence after recovery
 /// (or eviction) emits again.

@@ -732,7 +732,7 @@ impl super::CyberneticsLoop {
             domain: action.parameters.reason.clone(),
             deficit,
             threshold,
-            severity: AlertSeverity::Critical,
+            severity: action.severity,
             escalated: true,
             timestamp: chrono::Utc::now(),
             message,
@@ -908,18 +908,21 @@ impl super::CyberneticsLoop {
             // -- VarietyDeficit AboveSetPoint -------------------------------
             RegulationReason::VarietyDeficitExceeded => {
                 let at = proposed.action_type;
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    at,
-                    RegulatoryActionParams::with_data(
-                        "variety_deficit_exceeded",
-                        RegulationData::VarietyDeficitExceeded {
-                            deficit: dev.signal.value,
-                            threshold: dev.signal.set_point,
-                        },
-                    ),
-                    dev.signal.metric,
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        at,
+                        RegulatoryActionParams::with_data(
+                            "variety_deficit_exceeded",
+                            RegulationData::VarietyDeficitExceeded {
+                                deficit: dev.signal.value,
+                                threshold: dev.signal.set_point,
+                            },
+                        ),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
 
             // -- ToolReliability BelowSetPoint ------------------------------
@@ -935,31 +938,35 @@ impl super::CyberneticsLoop {
                     );
                 }
                 let at = proposed.action_type;
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    at,
-                    RegulatoryActionParams::with_data(
-                        "tool_reliability_degraded",
-                        RegulationData::ToolReliabilityDegraded {
-                            reliability: dev.signal.value,
-                            threshold: dev.signal.set_point,
-                        },
-                    ),
-                    dev.signal.metric,
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        at,
+                        RegulatoryActionParams::with_data(
+                            "tool_reliability_degraded",
+                            RegulationData::ToolReliabilityDegraded {
+                                reliability: dev.signal.value,
+                                threshold: dev.signal.set_point,
+                            },
+                        ),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
             // -- Observational metrics → Notify (no substitution ladder) --
             RegulationReason::LowConfidenceCountObserved
             | RegulationReason::ConsolidationCandidatesObserved
             | RegulationReason::PendingEscalationsObserved
-            | RegulationReason::InferenceHealthForecastAdvisory => {
-                Some(RegulatoryAction::with_metric(
+            | RegulationReason::InferenceHealthForecastAdvisory => Some(
+                RegulatoryAction::with_metric(
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::reason(proposed.reason.as_str()),
                     dev.signal.metric,
-                ))
-            }
+                )
+                .with_severity(proposed.severity()),
+            ),
             // -- Meta-regulatory and domain-specific Escalate dispositions.
             //    These carry NoData when no quantitative variant exists.
             RegulationReason::AlgedonicEventsExceeded
@@ -968,29 +975,35 @@ impl super::CyberneticsLoop {
             | RegulationReason::MemoryLifeLow
             | RegulationReason::MemoryStoreGrowth
             | RegulationReason::CircuitBreakerOpen
-            | RegulationReason::ModelUnavailable => Some(RegulatoryAction::with_metric(
-                proposed.target,
-                proposed.action_type,
-                RegulatoryActionParams::reason(proposed.reason.as_str()),
-                dev.signal.metric,
-            )),
+            | RegulationReason::ModelUnavailable => Some(
+                RegulatoryAction::with_metric(
+                    proposed.target,
+                    proposed.action_type,
+                    RegulatoryActionParams::reason(proposed.reason.as_str()),
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry the observed storm count into escalation evidence.
-            RegulationReason::OcrSilentFailuresExceeded => Some(RegulatoryAction::with_metric(
-                proposed.target,
-                proposed.action_type,
-                RegulatoryActionParams::with_data(
-                    proposed.reason.as_str(),
-                    RegulationData::OcrSilentFailuresExceeded {
-                        count: dev.signal.value,
-                        threshold: dev.signal.set_point,
-                    },
-                ),
-                dev.signal.metric,
-            )),
+            RegulationReason::OcrSilentFailuresExceeded => Some(
+                RegulatoryAction::with_metric(
+                    proposed.target,
+                    proposed.action_type,
+                    RegulatoryActionParams::with_data(
+                        proposed.reason.as_str(),
+                        RegulationData::OcrSilentFailuresExceeded {
+                            count: dev.signal.value,
+                            threshold: dev.signal.set_point,
+                        },
+                    ),
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry the stuck-experiment count into escalation evidence; the
             // delivery path enriches the board card's context with the ids.
-            RegulationReason::ExperimentationStuckExperimentsExceeded => {
-                Some(RegulatoryAction::with_metric(
+            RegulationReason::ExperimentationStuckExperimentsExceeded => Some(
+                RegulatoryAction::with_metric(
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::with_data(
@@ -1001,8 +1014,9 @@ impl super::CyberneticsLoop {
                         },
                     ),
                     dev.signal.metric,
-                ))
-            }
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry typed fleet-health data so extract_deficit_threshold can
             // populate the advisory context with real counts instead of (0, 0).
             RegulationReason::ContextServerFleetDegraded => {
@@ -1021,12 +1035,15 @@ impl super::CyberneticsLoop {
                     // pre-fix behavior.
                     RegulationData::NoData
                 };
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    proposed.action_type,
-                    RegulatoryActionParams::with_data(proposed.reason.as_str(), data),
-                    dev.signal.metric,
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        proposed.action_type,
+                        RegulatoryActionParams::with_data(proposed.reason.as_str(), data),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
         }
     }

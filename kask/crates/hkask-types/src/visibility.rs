@@ -430,7 +430,7 @@ impl Confidence {
     ///
     /// Where:
     /// - `t` is days since most recent recall
-    /// - `S` is memory life in days (configurable, default 180 = 6×30 days)
+    /// - `S` is memory life in days (configurable, default 90)
     ///
     /// At `t = S`: `R = exp(-1) ≈ 0.368`. At the halflife `H = S·ln(2)`:
     /// `R(H) = exp(-ln(2)) = 0.5`.

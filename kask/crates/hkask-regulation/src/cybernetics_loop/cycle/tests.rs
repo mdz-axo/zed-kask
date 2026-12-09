@@ -1008,8 +1008,16 @@ fn from_cycle_fidelity_requires_typed_metric() {
         action_type: ActionType::Escalate,
         parameters: RegulatoryActionParams::reason("some_unrelated_low_thing"),
         metric: None,
+        severity: crate::algedonic::AlertSeverity::Critical,
     };
-    let metrics = LoopMetrics::from_cycle(0, &[deviation], &[action], TriggerOrigin::Scheduled);
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &[deviation],
+        &[action],
+        &crate::loops::core::DeliveryTally::default(),
+        0,
+        TriggerOrigin::Scheduled,
+    );
     assert_eq!(
         metrics.fidelity_score, 0.0,
         "an action without a typed metric must not match via reason-string fallback"

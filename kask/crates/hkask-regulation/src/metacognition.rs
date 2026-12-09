@@ -500,11 +500,15 @@ impl MetacognitionLoop {
     /// It uses the `reg.skill.<id>.outcome` spans emitted by
     /// the inference port (Step 0 of the revised plan).
     async fn sense_feedback_drift(&self, ledger: &RegulationLedger) -> Vec<EscalationAlert> {
-        let skill_ids = ledger.skill_ids_with_feedback("outcome").await;
+        let skill_ids = ledger
+            .skill_ids_with_feedback(crate::runtime::SkillPhase::Outcome)
+            .await;
         let mut alerts = Vec::new();
 
         for skill_id in skill_ids {
-            let spans = ledger.query_skill_feedback(&skill_id, "outcome").await;
+            let spans = ledger
+                .query_skill_feedback(&skill_id, crate::runtime::SkillPhase::Outcome)
+                .await;
             if spans.len() < self.config.feedback_drift_min_samples {
                 continue;
             }
@@ -559,10 +563,12 @@ impl MetacognitionLoop {
         // 100% cascade success but declining operator acceptance (outputs are
         // technically successful but increasingly useless). This catches that
         // case — the outcome channel alone cannot (adversarial review finding 3).
-        let op_skill_ids = ledger.skill_ids_with_feedback("operator_feedback").await;
+        let op_skill_ids = ledger
+            .skill_ids_with_feedback(crate::runtime::SkillPhase::OperatorFeedback)
+            .await;
         for skill_id in &op_skill_ids {
             let spans = ledger
-                .query_skill_feedback(skill_id, "operator_feedback")
+                .query_skill_feedback(skill_id, crate::runtime::SkillPhase::OperatorFeedback)
                 .await;
             let observations = operator_acceptance_observations(&spans);
             let window = self.config.feedback_drift_window;
@@ -610,9 +616,11 @@ impl MetacognitionLoop {
         // pass rate paired with persistently low operator acceptance indicates
         // rubric/label invalidity rather than transient decline.
         for skill_id in &op_skill_ids {
-            let outcome_spans = ledger.query_skill_feedback(skill_id, "outcome").await;
+            let outcome_spans = ledger
+                .query_skill_feedback(skill_id, crate::runtime::SkillPhase::Outcome)
+                .await;
             let op_spans = ledger
-                .query_skill_feedback(skill_id, "operator_feedback")
+                .query_skill_feedback(skill_id, crate::runtime::SkillPhase::OperatorFeedback)
                 .await;
             let op_obs = operator_acceptance_observations(&op_spans);
             let min_out = self.config.label_validity_min_outcome_samples;

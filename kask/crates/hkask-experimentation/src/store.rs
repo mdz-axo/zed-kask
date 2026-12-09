@@ -26,13 +26,13 @@ use crate::reliability::{
     classify_selection_fossil,
 };
 use crate::types::{
-    DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentSummary,
+    DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus, ExperimentSummary,
     ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessRecord,
-    Prediction, RUBRIC_AUTHORITY_NAMED_HUMAN, RUBRIC_KIND_DISQUALIFIER, Rubric,
-    SCIENTIFIC_OUTCOME_CORROBORATED, SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED,
-    SCIENTIFIC_OUTCOMES, STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom,
-    SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES,
-    VERDICT_REJECTED, VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
+    Prediction, RUBRIC_KIND_DISQUALIFIER, Rubric, SCIENTIFIC_OUTCOME_CORROBORATED,
+    SCIENTIFIC_OUTCOME_EQUIVALENCE, SCIENTIFIC_OUTCOME_REJECTED, SCIENTIFIC_OUTCOMES,
+    STATUS_PROPOSED, STATUS_RESOLVED, STATUS_RUNNING, ScientificHeadroom, SealRecord,
+    SelectionRecord, VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VERDICT_REJECTED,
+    VERDICT_SELECTED, VariantRecord, validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -140,6 +140,12 @@ fn strip_max_runs_from_budget(budget: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+fn experiment_status(row: &DbRow, index: usize) -> Result<ExperimentStatus, ExperimentationError> {
+    row.get_str(index)?
+        .parse()
+        .map_err(ExperimentationError::Serialization)
+}
+
 fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationError> {
     Ok(ExperimentRecord {
         id: row.get_str(0)?.to_string(),
@@ -157,7 +163,7 @@ fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationE
         linked_goal_id: optional_text(row, 12),
         rubrics: row.get_json(13)?,
         design_spec: optional_json(row, 14)?,
-        status: row.get_str(9)?.to_string(),
+        status: experiment_status(row, 9)?,
         created_at: row.get_str(10)?.to_string(),
     })
 }
@@ -851,7 +857,7 @@ impl ExperimentationStore {
             return Err(ExperimentationError::Empty("declared_assumptions entry"));
         }
         let experiment = self.experiment_by_id(experiment_id)?;
-        if experiment.status == STATUS_RESOLVED {
+        if experiment.status == ExperimentStatus::Resolved {
             return Err(ExperimentationError::ExperimentResolved(
                 experiment_id.to_string(),
             ));
@@ -966,7 +972,7 @@ impl ExperimentationStore {
         scientific_headroom: Option<&ScientificHeadroom>,
     ) -> Result<SealRecord, ExperimentationError> {
         let experiment = self.experiment_by_id(experiment_id)?;
-        if experiment.status == STATUS_RESOLVED {
+        if experiment.status == ExperimentStatus::Resolved {
             return Err(ExperimentationError::ExperimentResolved(
                 experiment_id.to_string(),
             ));
@@ -1157,7 +1163,7 @@ impl ExperimentationStore {
         scores: &serde_json::Value,
     ) -> Result<FinalEvaluationRecord, ExperimentationError> {
         let experiment = self.experiment_by_id(experiment_id)?;
-        if experiment.status == STATUS_RESOLVED {
+        if experiment.status == ExperimentStatus::Resolved {
             return Err(ExperimentationError::ExperimentResolved(
                 experiment_id.to_string(),
             ));
@@ -1235,7 +1241,7 @@ impl ExperimentationStore {
         rubric_outcomes: &[DisqualifierOutcome],
     ) -> Result<(SelectionRecord, ExperimentRecord), ExperimentationError> {
         let experiment = self.experiment_by_id(experiment_id)?;
-        if experiment.status == STATUS_RESOLVED {
+        if experiment.status == ExperimentStatus::Resolved {
             return Err(ExperimentationError::ExperimentResolved(
                 experiment_id.to_string(),
             ));
@@ -1330,6 +1336,12 @@ impl ExperimentationStore {
                 scientific_outcome,
                 Some(SCIENTIFIC_OUTCOME_CORROBORATED | SCIENTIFIC_OUTCOME_EQUIVALENCE)
             );
+        // Q4: the algedonic review is the single selection surface. An
+        // affirmative resolution must name its review record; the registry
+        // records the review, it does not replace it.
+        if is_affirmative && algedonic_reference.is_none_or(|s| s.trim().is_empty()) {
+            return Err(ExperimentationError::AffirmativeSelectionMissingReview);
+        }
         if is_affirmative && !declared_disqualifiers.is_empty() {
             let missing: Vec<String> = declared_disqualifiers
                 .iter()
@@ -1359,22 +1371,6 @@ impl ExperimentationStore {
             if !missing_evidence.is_empty() {
                 return Err(ExperimentationError::DisqualifierEvidenceMissing(
                     missing_evidence,
-                ));
-            }
-            let named_human_disqualifiers: Vec<String> = experiment
-                .rubrics
-                .iter()
-                .filter(|r| {
-                    r.kind == RUBRIC_KIND_DISQUALIFIER
-                        && r.authority.as_deref() == Some(RUBRIC_AUTHORITY_NAMED_HUMAN)
-                })
-                .map(|r| r.id.clone())
-                .collect();
-            if !named_human_disqualifiers.is_empty()
-                && algedonic_reference.is_none_or(|s| s.trim().is_empty())
-            {
-                return Err(ExperimentationError::NamedHumanDisqualifierMissingReview(
-                    named_human_disqualifiers,
                 ));
             }
         }
@@ -1547,7 +1543,7 @@ impl ExperimentationStore {
                     id: row.get_str(0)?.to_string(),
                     hypothesis: row.get_str(1)?.to_string(),
                     layer: row.get_str(2)?.to_string(),
-                    status: row.get_str(3)?.to_string(),
+                    status: experiment_status(row, 3)?,
                     created_at: row.get_str(4)?.to_string(),
                     max_runs: required_int(row, 5)?,
                     prediction: row.get_json(6)?,
@@ -1648,7 +1644,7 @@ impl ExperimentationStore {
             .map(|row| {
                 Ok(ExperimentHealth {
                     id: row.get_str(0)?.to_string(),
-                    status: row.get_str(1)?.to_string(),
+                    status: experiment_status(row, 1)?,
                     created_at: row.get_str(2)?.to_string(),
                     max_runs: required_int(row, 3)?,
                     recorded_runs: required_int(row, 4)?,
@@ -1765,7 +1761,7 @@ mod tests {
     fn lifecycle_propose_register_fitness_select() {
         let store = store();
         let experiment = propose(&store, "skill", None);
-        assert_eq!(experiment.status, STATUS_PROPOSED);
+        assert_eq!(experiment.status, ExperimentStatus::Proposed);
 
         let baseline = variant_role(
             &store,
@@ -1782,7 +1778,7 @@ mod tests {
                 .experiment_by_id(&experiment.id)
                 .expect("reload")
                 .status,
-            STATUS_RUNNING
+            ExperimentStatus::Running
         );
 
         let challenger = variant(
@@ -1840,7 +1836,7 @@ mod tests {
             selection.selected_variant_id.as_deref(),
             Some(challenger.id.as_str())
         );
-        assert_eq!(updated.status, STATUS_RESOLVED);
+        assert_eq!(updated.status, ExperimentStatus::Resolved);
 
         // Resolved experiments refuse further work.
         let error = store
@@ -2042,7 +2038,7 @@ mod tests {
             )
             .expect("rejected selection");
         assert_eq!(record.verdict, VERDICT_REJECTED);
-        assert_eq!(updated.status, STATUS_RESOLVED);
+        assert_eq!(updated.status, ExperimentStatus::Resolved);
     }
 
     #[test]
@@ -2351,7 +2347,7 @@ mod tests {
             )
             .expect("selection");
         let snapshot = store.health_snapshot().expect("snapshot");
-        assert_eq!(snapshot.experiments[0].status, STATUS_RESOLVED);
+        assert_eq!(snapshot.experiments[0].status, ExperimentStatus::Resolved);
         assert!(snapshot.stuck_running(7).is_empty(), "resolved: not stuck");
     }
 
@@ -2360,27 +2356,34 @@ mod tests {
         use crate::types::{ExperimentHealth, ExperimentationHealthSnapshot};
         let old = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
         let fresh = chrono::Utc::now().to_rfc3339();
-        let row = |id: &str, status: &str, created_at: &str, recorded_runs: u64| ExperimentHealth {
-            id: id.to_string(),
-            status: status.to_string(),
-            created_at: created_at.to_string(),
-            max_runs: 18,
-            recorded_runs,
+        let row = |id: &str, status: ExperimentStatus, created_at: &str, recorded_runs: u64| {
+            ExperimentHealth {
+                id: id.to_string(),
+                status,
+                created_at: created_at.to_string(),
+                max_runs: 18,
+                recorded_runs,
+            }
         };
         let snapshot = ExperimentationHealthSnapshot {
             experiments: vec![
                 // Running, created 30 days ago: stuck on age (D-3: 7 days).
-                row("exp_stale", STATUS_RUNNING, &old, 3),
+                row("exp_stale", ExperimentStatus::Running, &old, 3),
                 // Running, fresh, whole budget recorded: stuck on spend.
-                row("exp_spent", STATUS_RUNNING, &fresh, 18),
+                row("exp_spent", ExperimentStatus::Running, &fresh, 18),
                 // Running, fresh, under budget: healthy.
-                row("exp_healthy", STATUS_RUNNING, &fresh, 3),
+                row("exp_healthy", ExperimentStatus::Running, &fresh, 3),
                 // Proposed and old: the queue is not the running set.
-                row("exp_queued", STATUS_PROPOSED, &old, 0),
+                row("exp_queued", ExperimentStatus::Proposed, &old, 0),
                 // Resolved, old, budget spent: never stuck.
-                row("exp_done", STATUS_RESOLVED, &old, 18),
+                row("exp_done", ExperimentStatus::Resolved, &old, 18),
                 // Running with an unreadable timestamp: reads as stuck.
-                row("exp_bad_stamp", STATUS_RUNNING, "not a timestamp", 0),
+                row(
+                    "exp_bad_stamp",
+                    ExperimentStatus::Running,
+                    "not a timestamp",
+                    0,
+                ),
             ],
         };
         assert_eq!(
@@ -2447,7 +2450,7 @@ mod tests {
                 .experiment_by_id(&experiment.id)
                 .expect("reload")
                 .status,
-            STATUS_RUNNING
+            ExperimentStatus::Running
         );
     }
 
@@ -2652,7 +2655,7 @@ mod tests {
                         VERDICT_SELECTED,
                         Some(&variant_id),
                         &[],
-                        None,
+                        Some("algedonic test"),
                         None,
                         &[],
                     )
@@ -2680,7 +2683,7 @@ mod tests {
                 .experiment_by_id(&experiment.id)
                 .expect("reload")
                 .status,
-            STATUS_RESOLVED
+            ExperimentStatus::Resolved
         );
     }
 
@@ -3446,14 +3449,14 @@ mod tests {
                     outcome,
                     None,
                     &reasons,
-                    None,
+                    Some("algedonic test"),
                     Some(outcome),
                     &[],
                 )
                 .expect("selection");
             assert_eq!(selection.scientific_outcome.as_deref(), Some(*outcome));
             assert_eq!(selection.verdict, *outcome);
-            assert_eq!(resolved.status, STATUS_RESOLVED);
+            assert_eq!(resolved.status, ExperimentStatus::Resolved);
         }
     }
 
@@ -3516,14 +3519,14 @@ mod tests {
                 VERDICT_SELECTED,
                 Some(&baseline.id),
                 &[],
-                None,
+                Some("algedonic test"),
                 None,
                 &[],
             )
             .expect("legacy selection");
         assert_eq!(selection.verdict, VERDICT_SELECTED);
         assert!(selection.scientific_outcome.is_none());
-        assert_eq!(updated.status, STATUS_RESOLVED);
+        assert_eq!(updated.status, ExperimentStatus::Resolved);
     }
 
     /// EX-17 item 3 pin: `max_runs` is stored in its dedicated column only,
@@ -3578,7 +3581,7 @@ mod tests {
         assert_eq!(summary.id, created.id);
         assert_eq!(summary.hypothesis, created.hypothesis);
         assert_eq!(summary.layer, "skill");
-        assert_eq!(summary.status, STATUS_PROPOSED);
+        assert_eq!(summary.status, ExperimentStatus::Proposed);
         assert_eq!(summary.max_runs, 18);
         assert_eq!(summary.prediction.confidence, 0.7);
         let json = serde_json::to_value(summary).expect("serialize summary");
@@ -3829,7 +3832,7 @@ mod tests {
         let loaded_exp = reopened
             .experiment_by_id(&experiment_id)
             .expect("experiment survives reopen");
-        assert_eq!(loaded_exp.status, STATUS_RESOLVED);
+        assert_eq!(loaded_exp.status, ExperimentStatus::Resolved);
         assert_eq!(loaded_exp.max_runs, 18);
 
         let variants = reopened

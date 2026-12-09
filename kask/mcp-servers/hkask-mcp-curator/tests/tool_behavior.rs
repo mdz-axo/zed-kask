@@ -1230,7 +1230,7 @@ async fn floor_crossing_writes_warn_in_the_response() {
     // memory_update: pooling a stored 0.5 with an input of 0.2 gives 0.2 —
     // at or below the floor.
     let h_mem = hkask_storage::HMem::new(
-        "zz-probe:floor",
+        "curator:thread:floor-probe",
         "fact",
         serde_json::Value::String("v".to_string()),
         WebID::new(),
@@ -1295,6 +1295,34 @@ async fn floor_crossing_writes_warn_in_the_response() {
     assert!(
         resolve.get("deferred_delete").is_none(),
         "above the floor the response carries no deferred delete: {resolve}"
+    );
+
+    // A knowledge-layer entity at the same confidence is not a deferred
+    // delete: the automatic sweep honors the prune valve's boundary.
+    let protected = hkask_storage::HMem::new(
+        "curator-process:floor-probe",
+        "lesson",
+        serde_json::Value::String("durable lesson".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.5));
+    let protected_id = protected.id.to_string();
+    memory.store(protected).expect("seed protected");
+    let protected_update = invoke_tool!(
+        server,
+        memory_update,
+        wire(serde_json::json!({ "h_mem_id": protected_id, "new_confidence": 0.0 }))
+    );
+    assert_eq!(protected_update["updated"], true, "{protected_update}");
+    assert_eq!(
+        protected_update["deferred_delete"], false,
+        "a knowledge-layer row is not auto-deleted: {protected_update}"
+    );
+    assert!(
+        protected_update["deferred_delete_note"]
+            .as_str()
+            .is_some_and(|note| note.contains("knowledge-layer")),
+        "the note names the protection: {protected_update}"
     );
 }
 
@@ -3000,7 +3028,7 @@ async fn curator_memory_prune_defaults_to_turn_storage_scope() {
             prefixes: None,
         }
     );
-    assert_eq!(scoped["all_layers"].as_bool(), Some(false));
+    assert_eq!(scoped["scope"].as_str(), Some("prefixes"));
     assert_eq!(scoped["deleted_count"].as_u64(), Some(1));
     assert_eq!(
         memory
@@ -3650,6 +3678,57 @@ fn regulation_record(
     );
     record.timestamp = timestamp;
     record
+}
+
+#[tokio::test]
+async fn reg_query_pages_past_private_rows_to_fill_the_admitted_limit() {
+    let (server, archive) = make_server_with_regulation_archive();
+    let base = chrono::Utc::now() - chrono::Duration::minutes(10);
+    // More private rows than the former `limit + 4096` over-fetch, all
+    // older than the public records: a single fixed page would end inside
+    // the private rows and report `limit_reached=false` with no public
+    // records. The pager must keep doubling until the admitted limit fills.
+    for index in 0..4200u32 {
+        let mut record = regulation_record(
+            "reg.curation",
+            "private_noise",
+            base + chrono::Duration::milliseconds(i64::from(index)),
+            "private",
+        );
+        record.visibility = hkask_types::InferenceProvenance::PrivateInference
+            .as_str()
+            .to_string();
+        archive.persist(&record).expect("seed private record");
+    }
+    for index in 0..10u32 {
+        let record = regulation_record(
+            "reg.curation",
+            "public_signal",
+            base + chrono::Duration::seconds(10) + chrono::Duration::milliseconds(i64::from(index)),
+            "public",
+        );
+        archive.persist(&record).expect("seed public record");
+    }
+
+    let response = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(10),
+        }
+    );
+    assert_eq!(response["count"].as_u64(), Some(10), "{response}");
+    assert_eq!(response["limit_reached"], false, "{response}");
+    assert!(
+        response["events"]
+            .as_array()
+            .expect("events array")
+            .iter()
+            .all(|event| event["path"] == "reg.curation.public_signal"),
+        "only admitted public records are returned: {response}"
+    );
 }
 
 #[tokio::test]
@@ -5207,7 +5286,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     let (server, memory) = make_server_with_embeddings();
     let seed = |attribute: &str| {
         let h_mem = hkask_storage::HMem::new(
-            "zz-probe:floor",
+            "curator:thread:floor-probe",
             attribute,
             serde_json::Value::String(format!("value for {attribute}")),
             WebID::new(),
@@ -5217,6 +5296,17 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
         memory.store(h_mem).expect("seed");
         id
     };
+    // A knowledge-layer row at the same confidence is protected from the
+    // automatic sweep even when a model caller lowers it to the floor.
+    let protected = hkask_storage::HMem::new(
+        "curator-process:floor-probe",
+        "lesson",
+        serde_json::Value::String("durable lesson".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.0));
+    let protected_id = protected.id;
+    memory.store(protected).expect("seed protected");
 
     // Pooling a stored 0.5 with x gives x.
     let pooled_low = invoke_tool!(
@@ -5270,6 +5360,10 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     assert!(
         memory.get_by_id(&above_id).expect("read").is_some(),
         "a memory pooled to 0.31 survives the pass"
+    );
+    assert!(
+        memory.get_by_id(&protected_id).expect("read").is_some(),
+        "a knowledge-layer row is not deleted by the automatic sweep"
     );
 }
 

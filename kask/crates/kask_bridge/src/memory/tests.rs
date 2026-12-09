@@ -128,7 +128,7 @@ fn write_context<'a>(
 /// survive ingestion untouched and die only on a consolidation pass.
 fn below_floor_probe(webid: WebID) -> hkask_storage::HMem {
     hkask_storage::HMem::new(
-        "probe:low",
+        "curator:thread:probe-low",
         "fact",
         serde_json::Value::String("low-confidence probe".to_string()),
         webid,
@@ -1483,7 +1483,7 @@ async fn ingest_turn_does_not_fire_consolidation() {
 
     assert_eq!(
         store
-            .h_mems_by_entity_prefix("probe:low")
+            .h_mems_by_entity_prefix("curator:thread:probe-low")
             .expect("query")
             .len(),
         1,
@@ -1537,7 +1537,7 @@ async fn consolidation_timer_respects_cadences_longer_than_one_hour() {
     store
         .store(
             hkask_storage::HMem::new(
-                "probe:long-cadence",
+                "curator:thread:probe-long-cadence",
                 "fact",
                 serde_json::json!("low confidence"),
                 port.curator_webid,
@@ -2740,7 +2740,7 @@ async fn consolidation_pass_prunes_low_confidence_and_keeps_the_rest() {
     let webid = port.curator_webid;
 
     let below_floor = hkask_storage::HMem::new(
-        "probe:low",
+        "curator:thread:probe-low",
         "fact",
         serde_json::Value::String("low-confidence probe".to_string()),
         webid,
@@ -2749,7 +2749,7 @@ async fn consolidation_pass_prunes_low_confidence_and_keeps_the_rest() {
     store.store(below_floor).expect("seed below-floor h_mem");
 
     let above_floor = hkask_storage::HMem::new(
-        "probe:high",
+        "curator:thread:probe-high",
         "fact",
         serde_json::Value::String("high-confidence probe".to_string()),
         webid,
@@ -2767,14 +2767,14 @@ async fn consolidation_pass_prunes_low_confidence_and_keeps_the_rest() {
 
     assert!(
         store
-            .h_mems_by_entity_prefix("probe:low")
+            .h_mems_by_entity_prefix("curator:thread:probe-low")
             .expect("query")
             .is_empty(),
         "the below-floor h_mem is pruned by the pass"
     );
     assert_eq!(
         store
-            .h_mems_by_entity_prefix("probe:high")
+            .h_mems_by_entity_prefix("curator:thread:probe-high")
             .expect("query")
             .len(),
         1,
@@ -2798,7 +2798,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     // Seed BOTH sides of the split with below- and above-floor rows.
     let public_store = port.curator_store.get().expect("public store");
     let public_low = hkask_storage::HMem::new(
-        "probe:public-low",
+        "curator:thread:probe-public-low",
         "turn",
         serde_json::Value::String("public below floor".to_string()),
         webid,
@@ -2806,7 +2806,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     .with_confidence(hkask_types::Confidence::new(0.1));
     public_store.store(public_low).expect("seed public low");
     let public_high = hkask_storage::HMem::new(
-        "probe:public-high",
+        "curator:thread:probe-public-high",
         "turn",
         serde_json::Value::String("public above floor".to_string()),
         webid,
@@ -2816,7 +2816,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
 
     let private_store = in_memory_curator_store();
     let private_low = hkask_storage::HMem::new(
-        "probe:private-low",
+        "curator:thread:probe-private-low",
         "turn",
         serde_json::Value::String("private below floor".to_string()),
         webid,
@@ -2824,7 +2824,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     .with_confidence(hkask_types::Confidence::new(0.1));
     private_store.store(private_low).expect("seed private low");
     let private_high = hkask_storage::HMem::new(
-        "probe:private-high",
+        "curator:thread:probe-private-high",
         "turn",
         serde_json::Value::String("private above floor".to_string()),
         webid,
@@ -2852,14 +2852,14 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     fire_curator_consolidation_pass(&twin, webid, 0.3, "private_twin_test");
     assert!(
         private_store
-            .h_mems_by_entity_prefix("probe:private-low")
+            .h_mems_by_entity_prefix("curator:thread:probe-private-low")
             .expect("query private low")
             .is_empty(),
         "the private below-floor row dies on the twin's pass"
     );
     assert_eq!(
         private_store
-            .h_mems_by_entity_prefix("probe:private-high")
+            .h_mems_by_entity_prefix("curator:thread:probe-private-high")
             .expect("query private high")
             .len(),
         1,
@@ -2867,7 +2867,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     );
     assert_eq!(
         public_store
-            .h_mems_by_entity_prefix("probe:public-low")
+            .h_mems_by_entity_prefix("curator:thread:probe-public-low")
             .expect("query public low")
             .len(),
         1,
@@ -2878,7 +2878,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     // private below-floor row SURVIVES it (the public pass never crosses
     // the split).
     let fresh_private_low = hkask_storage::HMem::new(
-        "probe:private-low-2",
+        "curator:thread:probe-private-low-2",
         "turn",
         serde_json::Value::String("fresh private below floor".to_string()),
         webid,
@@ -2896,14 +2896,14 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
     fire_curator_consolidation_pass(&public_pass, webid, 0.3, "public_pass_test");
     assert!(
         public_store
-            .h_mems_by_entity_prefix("probe:public-low")
+            .h_mems_by_entity_prefix("curator:thread:probe-public-low")
             .expect("query public low")
             .is_empty(),
         "the public below-floor row dies on the public pass"
     );
     assert_eq!(
         private_store
-            .h_mems_by_entity_prefix("probe:private-low-2")
+            .h_mems_by_entity_prefix("curator:thread:probe-private-low-2")
             .expect("query fresh private low")
             .len(),
         1,

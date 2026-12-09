@@ -10,6 +10,8 @@ fn from_cycle_healthy_reports_trivially_correct_metrics() {
         0,
         &[], // no deviations — healthy
         &[], // no actions
+        &DeliveryTally::default(),
+        0,
         TriggerOrigin::Scheduled,
     );
     assert_eq!(
@@ -42,15 +44,56 @@ fn from_cycle_response_coverage_is_dispositions_over_deviations() {
         RegulatoryActionParams::reason("tool_reliability_degraded"),
         SignalMetric::ToolReliability,
     );
-    let metrics = LoopMetrics::from_cycle(0, &deviations, &[action], TriggerOrigin::Scheduled);
+    let delivery = DeliveryTally {
+        typed: 1,
+        retained: 1,
+        lost: 0,
+    };
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &deviations,
+        &[action],
+        &delivery,
+        0,
+        TriggerOrigin::Scheduled,
+    );
     assert_eq!(
         metrics.response_coverage, 0.5,
-        "1 disposition / 2 deviations = 0.5"
+        "1 retained disposition / 2 deviations = 0.5"
     );
     assert_eq!(
         metrics.fidelity_score, 0.5,
         "1 matched / 2 deviations = 0.5"
     );
+}
+
+/// A computed-but-lost disposition is not coverage: the telemetry and the
+/// LoopView must agree that delivery failed.
+#[test]
+fn from_cycle_lost_delivery_is_not_coverage() {
+    let signal = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
+    let deviation = Deviation::from_signal(&signal).unwrap();
+    let action = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("tool_reliability_degraded"),
+        SignalMetric::ToolReliability,
+    );
+    let delivery = DeliveryTally {
+        typed: 1,
+        retained: 0,
+        lost: 1,
+    };
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &[deviation],
+        &[action],
+        &delivery,
+        0,
+        TriggerOrigin::Scheduled,
+    );
+    assert_eq!(metrics.response_coverage, 0.0);
+    assert_eq!(metrics.delivery_failures, 1);
 }
 
 /// The action's wire shape carries the typed metric under `metric`; the
@@ -96,10 +139,24 @@ fn triggered_origin_prompted_is_distinct_from_manual() {
 /// `Manual` cycles.
 #[test]
 fn prompted_triggers_tracked_separately_from_manual() {
-    let metrics_prompted = LoopMetrics::from_cycle(0, &[], &[], TriggerOrigin::Prompted);
+    let metrics_prompted = LoopMetrics::from_cycle(
+        0,
+        &[],
+        &[],
+        &DeliveryTally::default(),
+        0,
+        TriggerOrigin::Prompted,
+    );
     assert_eq!(metrics_prompted.trigger, TriggerOrigin::Prompted);
 
-    let metrics_manual = LoopMetrics::from_cycle(0, &[], &[], TriggerOrigin::Manual);
+    let metrics_manual = LoopMetrics::from_cycle(
+        0,
+        &[],
+        &[],
+        &DeliveryTally::default(),
+        0,
+        TriggerOrigin::Manual,
+    );
     assert_eq!(metrics_manual.trigger, TriggerOrigin::Manual);
     assert_ne!(
         metrics_prompted.trigger, metrics_manual.trigger,

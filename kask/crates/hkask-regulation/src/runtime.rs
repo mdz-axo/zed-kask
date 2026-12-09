@@ -55,6 +55,46 @@ pub enum FeedbackProvenance {
     ModelReported,
 }
 
+/// The closed phase vocabulary for `reg.skill.<id>.<phase>` spans.
+///
+/// The archive path is built from this enum, so a typo cannot create a
+/// silently-unread phase. `tool_failure` is the mechanical always-on
+/// capture; `outcome` and `operator_feedback` feed drift sensing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillPhase {
+    Outcome,
+    OperatorFeedback,
+    ToolFailure,
+}
+
+impl SkillPhase {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Outcome => "outcome",
+            Self::OperatorFeedback => "operator_feedback",
+            Self::ToolFailure => "tool_failure",
+        }
+    }
+
+    #[must_use]
+    pub fn from_str_name(name: &str) -> Option<Self> {
+        match name {
+            "outcome" => Some(Self::Outcome),
+            "operator_feedback" => Some(Self::OperatorFeedback),
+            "tool_failure" => Some(Self::ToolFailure),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for SkillPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A stored skill feedback span with its field payload.
 ///
 /// `StoredSkillSpan` is the bounded in-process working view used by drift
@@ -126,8 +166,8 @@ impl OperatorFeedbackObservation {
 pub struct StoredSkillSpan {
     /// Skill ID extracted from the invocation (e.g., "code-review").
     pub skill_id: String,
-    /// Phase: `outcome` or `operator_feedback`.
-    pub phase: String,
+    /// The closed phase vocabulary.
+    pub phase: SkillPhase,
     /// Structured field payload (e.g., {"success": true, "error": "..."}).
     pub payload: serde_json::Value,
 }
@@ -150,8 +190,8 @@ impl Default for SkillSpanStore {
 }
 
 impl SkillSpanStore {
-    fn key(skill_id: &str, phase: &str) -> String {
-        format!("{skill_id}:{phase}")
+    fn key(skill_id: &str, phase: SkillPhase) -> String {
+        format!("{skill_id}:{}", phase.as_str())
     }
 
     pub(crate) fn with_capacity(max_history: usize) -> Self {
@@ -162,7 +202,7 @@ impl SkillSpanStore {
     }
 
     pub(crate) fn record(&mut self, span: StoredSkillSpan) {
-        let key = Self::key(&span.skill_id, &span.phase);
+        let key = Self::key(&span.skill_id, span.phase);
         let deque = self.spans.entry(key).or_default();
         if deque.len() >= self.max_history {
             deque.pop_front();
@@ -170,7 +210,7 @@ impl SkillSpanStore {
         deque.push_back(span);
     }
 
-    pub(crate) fn query(&self, skill_id: &str, phase: &str) -> Vec<StoredSkillSpan> {
+    pub(crate) fn query(&self, skill_id: &str, phase: SkillPhase) -> Vec<StoredSkillSpan> {
         let key = Self::key(skill_id, phase);
         self.spans
             .get(&key)
@@ -181,12 +221,12 @@ impl SkillSpanStore {
     /// Return the set of skill IDs that have at least one span for the given
     /// phase. Used by the metacognition loop to enumerate skills for drift
     /// detection without scanning all possible skill names.
-    pub(crate) fn skill_ids_with_phase(&self, phase: &str) -> Vec<String> {
+    pub(crate) fn skill_ids_with_phase(&self, phase: SkillPhase) -> Vec<String> {
         self.spans
             .keys()
             .filter_map(|key| {
                 key.split_once(':')
-                    .filter(|(_, p)| *p == phase)
+                    .filter(|(_, p)| *p == phase.as_str())
                     .map(|(id, _)| id.to_string())
             })
             .collect()
@@ -665,10 +705,9 @@ impl RegulationLedger {
     ///
     /// The cycle's Accept/Stage/Block impact-decision counts were fed here by
     /// the retired rollout-impact pathway (removed 2026-10-31 with the
-    /// swarm-era event store); `RegulationHealth`'s accepted/staged/blocked
-    /// counters are structurally zero since, and `acceptance_rate()` stays
-    /// `None` — which the metacognition status surface reports as "impact
-    /// unverified", now structurally rather than incidentally.
+    /// swarm-era event store). `RegulationHealth` now carries only the
+    /// latest cycle's deviation/disposition/delivery demand; impact
+    /// efficacy is unverified by construction, not by a missing sample.
     ///
     /// expect: "The system provides homeostatic self-regulation through variety tracking, algedonic alerting, and regulation record observation"
     /// pre:  called once per completed cycle with that cycle's deviation
@@ -867,12 +906,17 @@ impl RegulationLedger {
     /// RegulationArchive before this method is called and rehydrated here
     /// after restart.
     ///
-    /// pre:  skill_id is non-empty; phase is "outcome" or "operator_feedback"
+    /// pre:  skill_id is non-empty; phase is a SkillPhase variant
     /// post: span stored in SkillSpanStore, bounded to the configured max_skill_span_history per key
-    pub async fn record_skill_span(&self, skill_id: &str, phase: &str, payload: serde_json::Value) {
+    pub async fn record_skill_span(
+        &self,
+        skill_id: &str,
+        phase: SkillPhase,
+        payload: serde_json::Value,
+    ) {
         let span = StoredSkillSpan {
             skill_id: skill_id.to_string(),
-            phase: phase.to_string(),
+            phase,
             payload,
         };
         let mut state = self.state.write().await;
@@ -884,12 +928,12 @@ impl RegulationLedger {
     /// Returns the stored spans (most recent last) for `reg.skill.<skill_id>.<phase>`.
     /// Returns an empty Vec if no spans have been recorded.
     ///
-    /// pre:  skill_id is non-empty; phase is "outcome" or "operator_feedback"
+    /// pre:  skill_id is non-empty; phase is a SkillPhase variant
     /// post: returns Vec<StoredSkillSpan> (may be empty)
     pub(crate) async fn query_skill_feedback(
         &self,
         skill_id: &str,
-        phase: &str,
+        phase: SkillPhase,
     ) -> Vec<StoredSkillSpan> {
         let state = self.state.read().await;
         state.skill_spans.query(skill_id, phase)
@@ -898,7 +942,7 @@ impl RegulationLedger {
     /// Return skill IDs that have at least one recorded span for the given
     /// phase. Used by the metacognition loop to enumerate skills for drift
     /// detection.
-    pub async fn skill_ids_with_feedback(&self, phase: &str) -> Vec<String> {
+    pub async fn skill_ids_with_feedback(&self, phase: SkillPhase) -> Vec<String> {
         let state = self.state.read().await;
         state.skill_spans.skill_ids_with_phase(phase)
     }

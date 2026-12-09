@@ -2,6 +2,7 @@
 
 use super::core::LoopId;
 use super::signals::SignalMetric;
+use crate::algedonic::AlertSeverity;
 
 /// Typed regulation data — replaces the previous `serde_json::Value` pass-through.
 ///
@@ -129,6 +130,10 @@ pub struct RegulatoryAction {
     /// signal by parsing their reason string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metric: Option<SignalMetric>,
+    /// Severity carried by the policy disposition. Event-only escalations
+    /// default to Critical; policy rules set their own severity.
+    #[serde(default)]
+    pub severity: AlertSeverity,
 }
 
 impl RegulatoryAction {
@@ -143,7 +148,15 @@ impl RegulatoryAction {
             action_type,
             parameters,
             metric: None,
+            severity: AlertSeverity::Critical,
         }
+    }
+
+    /// Set the disposition's severity.
+    #[must_use]
+    pub fn with_severity(mut self, severity: AlertSeverity) -> Self {
+        self.severity = severity;
+        self
     }
 
     /// Create an action tied to the sensor metric that produced it.
@@ -158,6 +171,7 @@ impl RegulatoryAction {
             action_type,
             parameters,
             metric: Some(metric),
+            severity: AlertSeverity::Critical,
         }
     }
 }

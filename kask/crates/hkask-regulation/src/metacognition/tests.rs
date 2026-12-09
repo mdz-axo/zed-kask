@@ -55,7 +55,7 @@ async fn seed_label_validity(ledger: &Arc<TokioRwLock<RegulationLedger>>) {
         ledger
             .record_skill_span(
                 "demo-skill",
-                "outcome",
+                crate::runtime::SkillPhase::Outcome,
                 serde_json::json!({ "success": true }),
             )
             .await;
@@ -64,7 +64,7 @@ async fn seed_label_validity(ledger: &Arc<TokioRwLock<RegulationLedger>>) {
         ledger
             .record_skill_span(
                 "demo-skill",
-                "operator_feedback",
+                crate::runtime::SkillPhase::OperatorFeedback,
                 serde_json::json!({ "accepted": false, "note": "missed intent" }),
             )
             .await;
@@ -238,17 +238,17 @@ fn operator_acceptance_reads_the_writer_contract() {
     let spans = [
         StoredSkillSpan {
             skill_id: "tdd".to_string(),
-            phase: "operator_feedback".to_string(),
+            phase: crate::runtime::SkillPhase::OperatorFeedback,
             payload: OperatorFeedbackObservation::new(true, None).into_payload(),
         },
         StoredSkillSpan {
             skill_id: "tdd".to_string(),
-            phase: "operator_feedback".to_string(),
+            phase: crate::runtime::SkillPhase::OperatorFeedback,
             payload: OperatorFeedbackObservation::new(false, None).into_payload(),
         },
         StoredSkillSpan {
             skill_id: "tdd".to_string(),
-            phase: "operator_feedback".to_string(),
+            phase: crate::runtime::SkillPhase::OperatorFeedback,
             payload: serde_json::json!({"note": "missing disposition"}),
         },
     ];
@@ -272,7 +272,7 @@ async fn malformed_feedback_does_not_create_a_false_drift_window() {
                 _ => serde_json::json!({"note": "missing accepted field"}),
             };
             ledger
-                .record_skill_span("tdd", "operator_feedback", payload)
+                .record_skill_span("tdd", crate::runtime::SkillPhase::OperatorFeedback, payload)
                 .await;
         }
     }
@@ -339,14 +339,14 @@ async fn label_validity_divergence_alerts_when_outcome_high_and_operator_low() {
             ledger
                 .record_skill_span(
                     "demo-skill",
-                    "outcome",
+                    crate::runtime::SkillPhase::Outcome,
                     serde_json::json!({ "success": true }),
                 )
                 .await;
             ledger
                 .record_skill_span(
                     "demo-skill",
-                    "operator_feedback",
+                    crate::runtime::SkillPhase::OperatorFeedback,
                     serde_json::json!({ "accepted": false, "note": "rubric missed intent" }),
                 )
                 .await;
@@ -377,7 +377,7 @@ async fn label_validity_divergence_fires_under_default_config_at_gemba_cadence()
             ledger
                 .record_skill_span(
                     "gemba-skill",
-                    "outcome",
+                    crate::runtime::SkillPhase::Outcome,
                     serde_json::json!({ "success": true }),
                 )
                 .await;
@@ -387,7 +387,7 @@ async fn label_validity_divergence_fires_under_default_config_at_gemba_cadence()
             ledger
                 .record_skill_span(
                     "gemba-skill",
-                    "operator_feedback",
+                    crate::runtime::SkillPhase::OperatorFeedback,
                     serde_json::json!({ "accepted": false, "note": "missed intent" }),
                 )
                 .await;
@@ -410,7 +410,7 @@ async fn label_validity_divergence_fires_under_default_config_at_gemba_cadence()
         .await
         .record_skill_span(
             "gemba-skill",
-            "operator_feedback",
+            crate::runtime::SkillPhase::OperatorFeedback,
             serde_json::json!({ "accepted": true, "note": "worked once" }),
         )
         .await;
@@ -464,7 +464,7 @@ async fn feedback_drift_reaches_board_with_condition_and_context() {
             ledger
                 .record_skill_span(
                     "demo-skill",
-                    "outcome",
+                    crate::runtime::SkillPhase::Outcome,
                     serde_json::json!({ "success": index < 5 }),
                 )
                 .await;
@@ -527,7 +527,7 @@ async fn label_validity_reaches_board_with_distinct_condition() {
             ledger
                 .record_skill_span(
                     "demo-skill",
-                    "outcome",
+                    crate::runtime::SkillPhase::Outcome,
                     serde_json::json!({ "success": true }),
                 )
                 .await;
@@ -536,7 +536,7 @@ async fn label_validity_reaches_board_with_distinct_condition() {
             ledger
                 .record_skill_span(
                     "demo-skill",
-                    "operator_feedback",
+                    crate::runtime::SkillPhase::OperatorFeedback,
                     serde_json::json!({ "accepted": false, "note": "missed intent" }),
                 )
                 .await;
@@ -611,7 +611,7 @@ async fn changed_skill_alert_output_delivers_immediately() {
         .await
         .record_skill_span(
             "demo-skill",
-            "operator_feedback",
+            crate::runtime::SkillPhase::OperatorFeedback,
             serde_json::json!({ "accepted": true, "note": "one accepted" }),
         )
         .await;

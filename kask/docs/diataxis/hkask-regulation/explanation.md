@@ -124,10 +124,11 @@ that wrote that store was already gone. Removed with it:
 `StagnationDetector` plateau machinery, `classify_decision` /
 `insufficient_block_sample` / `block_severity`, `ImpactReport` and the
 `rollout_progress_score` telemetry field. `RegulationLedger::record_cycle`
-still bumps `total_cycles` once per tick; `RegulationHealth`'s
-accepted/staged/blocked counters are structurally zero since, so
-`acceptance_rate()` is `None` and the metacognition status reads "impact
-unverified" — now structurally, not incidentally.
+still bumps `total_cycles` once per tick. `RegulationHealth` now carries
+only the latest cycle's deviation/disposition/delivery demand; impact
+efficacy is unverified by construction, and the dead
+`regulation_acceptance_rate` status field is removed rather than reported
+as an unavailable number.
 
 ## Why escalation is board-backed
 

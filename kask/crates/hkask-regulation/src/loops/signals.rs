@@ -47,7 +47,8 @@ signal_metric! {
     // budget constant backed deprecated count-based enforcement.
     /// Memory life S in days (Memory Loop 2).
     /// Wozniak-Gorzelanczyk (1995) forgetting curve: R(t) = exp(-t/S).
-    /// Default 180 days. Configurable via HKASK_MEMORY_LIFE_DAYS.
+    /// Default 90 days (`hkask_memory::DEFAULT_MEMORY_LIFE_DAYS`).
+    /// Configurable via HKASK_MEMORY_LIFE_DAYS.
     MemoryLife => "memory_life",
     /// h_mem count (Memory Loop 2)
     TripleCount => "triple_count",

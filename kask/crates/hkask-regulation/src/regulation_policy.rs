@@ -82,6 +82,34 @@ pub(crate) struct ProposedAction {
     pub reason: RegulationReason,
 }
 
+impl ProposedAction {
+    /// Severity for the disposition. Escalations that threaten viability or
+    /// correctness are Critical; degradations are Warning; observational
+    /// Notify reasons are Info. This replaces the former hardcoded Critical
+    /// on every policy escalation.
+    pub(crate) fn severity(&self) -> crate::algedonic::AlertSeverity {
+        use crate::algedonic::AlertSeverity;
+        match self.reason {
+            RegulationReason::VarietyDeficitExceeded
+            | RegulationReason::CircuitBreakerOpen
+            | RegulationReason::ModelUnavailable
+            | RegulationReason::MetacognitionCriticalAlerts => AlertSeverity::Critical,
+            RegulationReason::ToolReliabilityDegraded
+            | RegulationReason::MemoryStoreGrowth
+            | RegulationReason::AlgedonicEventsExceeded
+            | RegulationReason::AlgedonicLogApproachingCap
+            | RegulationReason::MemoryLifeLow
+            | RegulationReason::ContextServerFleetDegraded
+            | RegulationReason::OcrSilentFailuresExceeded
+            | RegulationReason::ExperimentationStuckExperimentsExceeded => AlertSeverity::Warning,
+            RegulationReason::LowConfidenceCountObserved
+            | RegulationReason::ConsolidationCandidatesObserved
+            | RegulationReason::PendingEscalationsObserved
+            | RegulationReason::InferenceHealthForecastAdvisory => AlertSeverity::Info,
+        }
+    }
+}
+
 /// A single regulation rule: when `metric` deviates in `direction`,
 /// produce `proposed` actions with the given severity classification.
 pub(crate) struct RegulationRule {

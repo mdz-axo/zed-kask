@@ -954,7 +954,7 @@ fn main() {
                         ledger
                             .read()
                             .await
-                            .record_skill_span(&skill_id, "outcome", payload)
+                            .record_skill_span(&skill_id, hkask_regulation::SkillPhase::Outcome, payload)
                             .await;
                     });
                 },
@@ -1091,6 +1091,44 @@ fn main() {
                             "kanban_task_move".to_string(),
                             "kanban_task_verify".to_string(),
                         ],
+                    );
+                    // Therapy's operator-approved modification path.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "therapy_act",
+                        vec![
+                            "memory_insert".to_string(),
+                            "memory_update".to_string(),
+                            "memory_resolve_contradiction".to_string(),
+                            "curator_memory_prune".to_string(),
+                            "curator_memory_dedup".to_string(),
+                        ],
+                    );
+                    // Goal closure and correction are native human
+                    // ActionChoice tools, never worker MCP routes.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "goal_closure",
+                        vec![
+                            "kanban_goal_close".to_string(),
+                            "kanban_goal_correct_outcome".to_string(),
+                        ],
+                    );
+                    // Skill-maintenance proposals are decided on their
+                    // review card; the verdict is recorded there.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "skill_maintenance_verdict",
+                        vec![
+                            "kanban_task_comment".to_string(),
+                            "kanban_task_verify".to_string(),
+                        ],
+                    );
+                    // The operator's direct age-prune valve.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Manual,
+                        "memory_prune",
+                        vec!["curator_memory_prune".to_string()],
                     );
                     actions
                 }),
@@ -3441,7 +3479,11 @@ async fn upgrade_regulation_archive(
             feedback_runtime.spawn(async move {
                 let ledger = ledger.read().await;
                 ledger
-                    .record_skill_span(&skill_id, "operator_feedback", payload)
+                    .record_skill_span(
+                        &skill_id,
+                        hkask_regulation::SkillPhase::OperatorFeedback,
+                        payload,
+                    )
                     .await;
             });
             Ok(())

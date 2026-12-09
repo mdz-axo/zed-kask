@@ -780,8 +780,14 @@ impl CyberneticsLoop {
 
         let elapsed_ms = start.elapsed().as_millis() as u64;
 
-        let quality =
-            LoopMetrics::from_cycle(elapsed_ms, &deviations, &actions, TriggerOrigin::Scheduled);
+        let quality = LoopMetrics::from_cycle(
+            elapsed_ms,
+            &deviations,
+            &actions,
+            &delivery,
+            undispositioned,
+            TriggerOrigin::Scheduled,
+        );
 
         // Coalesce only semantically identical persistent deviation/advisory
         // cycles. Changed values and clearing always emit. Exact repeats
@@ -800,6 +806,8 @@ impl CyberneticsLoop {
                 "trigger": format!("{:?}", quality.trigger),
                 "deviations": deviations.len(),
                 "advisories_computed": actions.len(),
+                "undispositioned": quality.undispositioned,
+                "delivery_failures": quality.delivery_failures,
                 // Name the deviating metric(s), not just count them — a
                 // count-only row left the operator unable to see WHICH
                 // signal deviated (observed live through 2026-11-02: the

@@ -26,7 +26,7 @@ The capability to evolve is already sharded across zed-kask's layers and stays s
 | Phenotype | A running session/agent/server expressing a genotype configuration. Fitness is measured on phenotypes; selection edits genotypes. |
 | Variation (sharded) | Mutation (GEPA prompt evolution; skill edits; `evolve_mcp_tool_schema` directives), recombination (adapter merging under merge contracts; skill bundling; roster composition), continuous calibration (thresholds — the scalar ES analog). |
 | Fitness (grounded only) | Deterministic evaluators, verifier gates, Brier scores on resolved outcomes, calibration readings, algedonic verdicts. Never LLM-only (the anti-gaming rule). Recorded runs only — never simulated (the GEPA house rule). |
-| Selection (central, human-chaired) | Automated pre-selection only within declared noise bands (GEPA's 10% cost band is the precedent); final selection at the algedonic review (§5, Q4) or a recorded grant. Nothing auto-adopts. |
+| Selection (central, human-chaired) | Automated pre-selection only within declared noise bands (GEPA's 10% cost band is the precedent); final selection at the algedonic review (§5, Q4) or a recorded grant. Nothing auto-adopts. The registry enforces the review join: every affirmative resolution requires a non-empty `algedonic_reference`. |
 | Retention & lineage | Git is the germline (proposal → delegated implementation → verification). The experiment registry is the fossil record, including rejected variants with reasons. Curator memory holds acquired traits, feeding variation through therapy's reification (the Baldwin channel). |
 
 Two zed-kask-specific syntheses:

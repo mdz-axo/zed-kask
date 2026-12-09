@@ -124,10 +124,13 @@ such a setting is added only with the procedure that consumes it.
    the `verdict` field is refused. Supplying both or neither is a typed
    refusal. A named `selected_variant_id` must be a variant of the
    experiment under every resolution. Both outcome classes persist as
-   fossils; the first selection resolves the experiment. On affirmative
-   resolutions (`selected`, `corroborated`,
-   `evidence_of_practical_equivalence`), every declared `kind: disqualifier`
-   rubric must appear in `rubric_outcomes` with `triggered: false` and a
+   fossils; the first selection resolves the experiment. Every affirmative
+   resolution (`selected`, `corroborated`,
+   `evidence_of_practical_equivalence`) requires a non-empty
+   `algedonic_reference` naming the human review record — the registry
+   records the review, it does not replace it. On affirmative resolutions,
+   every declared `kind: disqualifier` rubric must appear in
+   `rubric_outcomes` with `triggered: false` and a
    non-empty `evidence_ref` (omission, missing `evidence_ref`, or `triggered:
    true` is refused as `failed_precondition`); if any declared disqualifier
    carries `authority: "named_human"`, a non-empty `algedonic_reference` naming

@@ -55,6 +55,7 @@ pub use regulation_policy::alert_condition;
 pub use runtime::NoopEventSink;
 pub use runtime::{
     FeedbackProvenance, OBSERVATION_WINDOW_SECS, OperatorFeedbackObservation, RegulationLedger,
+    SkillPhase,
 };
 pub use sensor_provider::ContextServerHealthSource;
 pub use sensor_provider::MemoryHealthSource;

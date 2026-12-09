@@ -99,9 +99,6 @@ pub struct ForecastBasisStatus {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CuratorStatusOutput {
     pub status: String,
-    /// Observed share of regulation outcomes accepted by the loop; not a
-    /// causal effectiveness measure. Unavailable when the source has no sample.
-    pub regulation_acceptance_rate: Option<f64>,
     /// Alerts the metacognition loop raised in its most recent cycle only.
     pub escalation_count: Option<usize>,
     /// Cards on the Algedonic review board not yet Done. `None` when the
@@ -176,13 +173,6 @@ pub struct DeclaredDoor {
     pub tools: Vec<String>,
 }
 
-fn read_regulation_acceptance_rate(snapshot: &serde_json::Value) -> Option<f64> {
-    snapshot
-        .get("regulation_acceptance_rate")
-        .and_then(|value| value.as_f64())
-        .filter(|rate| (0.0..=1.0).contains(rate))
-}
-
 fn read_loop_cycles(snapshot: &serde_json::Value) -> Option<u64> {
     snapshot
         .get("total_cycles")
@@ -245,26 +235,6 @@ fn status_line(
 #[cfg(test)]
 mod status_snapshot_tests {
     use super::*;
-
-    #[test]
-    fn status_reads_the_providers_acceptance_rate_without_inventing_effectiveness() {
-        assert_eq!(
-            read_regulation_acceptance_rate(
-                &serde_json::json!({"regulation_acceptance_rate": 0.75})
-            ),
-            Some(0.75)
-        );
-        assert_eq!(
-            read_regulation_acceptance_rate(&serde_json::json!({"regulation_effectiveness": 0.75})),
-            None
-        );
-        assert_eq!(
-            read_regulation_acceptance_rate(
-                &serde_json::json!({"regulation_acceptance_rate": 1.5})
-            ),
-            None
-        );
-    }
 
     #[test]
     fn status_line_never_calls_a_broken_or_unobserved_loop_healthy() {
@@ -362,7 +332,6 @@ mod status_snapshot_tests {
         );
         let output = CuratorStatusOutput {
             status: status_line(Some(true), Some(false), Some("homeostatic"), Some(false)),
-            regulation_acceptance_rate: None,
             escalation_count: Some(0),
             pending_escalations: Some(6),
             critical_alerts: Some(0),
@@ -393,41 +362,9 @@ mod status_snapshot_tests {
         }
     }
 
-    #[test]
-    fn status_serializes_only_the_measured_rate_name() {
-        let output = CuratorStatusOutput {
-            status: status_line(None, None, None, None),
-            regulation_acceptance_rate: Some(0.75),
-            regulation_enabled: None,
-            escalation_count: None,
-            pending_escalations: None,
-            critical_alerts: None,
-            variety_deficit: None,
-            editor_store_degraded: None,
-            alert_log_count: None,
-            alert_log_cap: None,
-            alert_log_approaching_cap: None,
-            loop_reading: None,
-            loop_cycles: None,
-            native_first_rate: None,
-            native_first_samples: None,
-            inference_forecast: None,
-            declared_doors: Vec::new(),
-        };
-        let value = serde_json::to_value(output).expect("status output serializes");
-        assert_eq!(value["regulation_acceptance_rate"], serde_json::json!(0.75));
-        assert!(value.get("regulation_effectiveness").is_none());
-        assert!(value.get("editor_store_degraded").is_some());
-        assert!(
-            value.get("memory_degraded").is_none(),
-            "the ambiguous unscoped field name is retired"
-        );
-    }
-
     fn rendered(escalation_count: Option<usize>, pending: Option<usize>) -> String {
         let output = CuratorStatusOutput {
             status: status_line(None, None, None, None),
-            regulation_acceptance_rate: None,
             regulation_enabled: None,
             escalation_count,
             pending_escalations: pending,
@@ -481,7 +418,6 @@ mod status_snapshot_tests {
         );
         let output = CuratorStatusOutput {
             status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
-            regulation_acceptance_rate: None,
             escalation_count: None,
             pending_escalations: None,
             critical_alerts: None,
@@ -530,7 +466,6 @@ mod status_snapshot_tests {
     fn status_output_carries_advisory_forecast() {
         let output = CuratorStatusOutput {
             status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
-            regulation_acceptance_rate: None,
             escalation_count: None,
             pending_escalations: None,
             critical_alerts: None,
@@ -599,7 +534,6 @@ impl AgentTool for CuratorStatusTool {
         cx.background_executor().spawn(async move {
             let input = input.recv().await.map_err(|_| CuratorStatusOutput {
                 status: "error: invalid input".to_string(),
-                regulation_acceptance_rate: None,
                 escalation_count: None,
                 pending_escalations: None,
                 critical_alerts: None,
@@ -625,7 +559,6 @@ impl AgentTool for CuratorStatusTool {
             let Some(provider) = provider else {
                 return Ok(CuratorStatusOutput {
                     status: "provider not wired".to_string(),
-                    regulation_acceptance_rate: None,
                     escalation_count: None,
                     pending_escalations: None,
                     critical_alerts: None,
@@ -646,7 +579,6 @@ impl AgentTool for CuratorStatusTool {
             let Some(snapshot) = provider.health_snapshot_json().await else {
                 return Ok(CuratorStatusOutput {
                     status: "snapshot unavailable".to_string(),
-                    regulation_acceptance_rate: None,
                     escalation_count: None,
                     pending_escalations: None,
                     critical_alerts: None,
@@ -664,7 +596,6 @@ impl AgentTool for CuratorStatusTool {
                     declared_doors: Vec::new(),
                 });
             };
-            let acceptance_rate = read_regulation_acceptance_rate(&snapshot);
             let loop_cycles = read_loop_cycles(&snapshot);
             let native_first_rate = read_native_first_rate(&snapshot);
             let native_first_samples = snapshot
@@ -744,7 +675,6 @@ impl AgentTool for CuratorStatusTool {
             );
             Ok(CuratorStatusOutput {
                 status,
-                regulation_acceptance_rate: acceptance_rate,
                 escalation_count,
                 pending_escalations,
                 critical_alerts: critical,
@@ -774,7 +704,6 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
         let text = format!(
             "Curator Status: {}\n\
              Regulation Enabled: {}\n\
-             Regulation Acceptance Rate: {}\n\
              New Alerts (latest cycle): {}\n\
              Algedonic Review Cards Not Done: {}\n\
              Critical Alerts: {}\n\
@@ -792,10 +721,6 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                 Some(false) => "no (kask.curator.always_on=false)".to_string(),
                 None => "not available".to_string(),
             },
-            output
-                .regulation_acceptance_rate
-                .map(|v| format!("{:.1}%", v * 100.0))
-                .unwrap_or_else(|| "not available".to_string()),
             output
                 .escalation_count
                 .map(|c| c.to_string())
@@ -1310,11 +1235,20 @@ impl AgentTool for CuratorDirectiveTool {
             };
 
             match sink.send_directive(input.directive) {
-                Ok(true) => Ok(CuratorDirectiveOutput {
-                    accepted: true,
-                    message: format!("directive '{directive_type}' accepted by the regulation loop"),
-                    directive_type,
-                }),
+                Ok(true) => {
+                    let durability = if directive_type == "escalate_domain" {
+                        "delivered to the review board"
+                    } else {
+                        "applied to live state; not replayed after restart"
+                    };
+                    Ok(CuratorDirectiveOutput {
+                        accepted: true,
+                        message: format!(
+                            "directive '{directive_type}' accepted by the regulation loop ({durability})"
+                        ),
+                        directive_type,
+                    })
+                }
                 Ok(false) => Ok(CuratorDirectiveOutput {
                     accepted: false,
                     message: format!(

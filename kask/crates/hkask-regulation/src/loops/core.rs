@@ -66,7 +66,7 @@ impl std::fmt::Display for LoopId {
 
 /// What triggered this regulation cycle.
 ///
-/// Adapted from Fermi's `TriggerReason` pattern — recording provenance
+/// Adapted from the trigger-reason pattern — recording provenance
 /// enables Regulation to correlate trigger type with regulatory effectiveness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,7 +80,7 @@ pub enum TriggerOrigin {
     /// Triggered by an external event (regulation record, goal transition, etc.).
     EventDriven,
     /// Model-initiated but human-gated — a skill's PDCA loop reached a stage
-    /// that needs a person AND a model that obliges (Fermi `Prompted`).
+    /// that needs a person AND a model that obliges (prompted).
     /// Distinct from `Manual` (operator-initiated): `Prompted` is
     /// model-initiated, the human gates rather than drives. Example:
     /// `algedonic-review` step 4 (ACT — Execute operator decisions) — the
@@ -100,14 +100,20 @@ pub enum TriggerOrigin {
 pub struct LoopMetrics {
     /// Milliseconds between sense start and act completion (loop latency).
     pub delay_ms: u64,
-    /// Fraction of deviations that produced a typed disposition, bounded to
-    /// 0.0–1.0. Both `Notify` and `Escalate` are handled responses.
+    /// Fraction of deviations whose typed disposition was retained by a
+    /// durable feedback surface, bounded to 0.0–1.0. Both `Notify` and
+    /// `Escalate` are handled responses; a computed-but-lost disposition
+    /// does not count as coverage.
     pub response_coverage: f64,
     /// How well actions match deviations (0.0–1.0).
     /// 1.0 = every deviation had a corresponding action (or no deviations
     /// detected — trivially matched). 0.0 = deviations detected but none matched.
     /// Computed as: matched_deviations / total_deviations.
     pub fidelity_score: f64,
+    /// Deviations that received no typed disposition this cycle.
+    pub undispositioned: u64,
+    /// Typed dispositions no durable feedback surface retained this cycle.
+    pub delivery_failures: u64,
     /// What triggered this tick.
     pub trigger: TriggerOrigin,
 }
@@ -118,7 +124,8 @@ impl Default for LoopMetrics {
             delay_ms: 0,
             response_coverage: 1.0,
             fidelity_score: 1.0,
-
+            undispositioned: 0,
+            delivery_failures: 0,
             trigger: TriggerOrigin::Scheduled,
         }
     }
@@ -141,16 +148,19 @@ impl LoopMetrics {
         elapsed_ms: u64,
         deviations: &[Deviation],
         actions: &[RegulatoryAction],
+        delivery: &DeliveryTally,
+        undispositioned: u64,
         trigger: TriggerOrigin,
     ) -> Self {
         // Response coverage. When no deviations exist, the loop is
         // trivially responsive (it responded to all zero deviations) — 1.0,
         // not 0.0. Reporting 0.0 when healthy makes "broken" and "healthy"
-        // indistinguishable to the operator.
+        // indistinguishable to the operator. Coverage counts retained
+        // dispositions, so a computed-but-lost action is not coverage.
         let response_coverage = if deviations.is_empty() {
             1.0
         } else {
-            (actions.len() as f64 / deviations.len() as f64).min(1.0)
+            (delivery.retained as f64 / deviations.len() as f64).min(1.0)
         };
 
         // Fidelity: count how many deviations had a matching action by typed
@@ -173,22 +183,23 @@ impl LoopMetrics {
             delay_ms: elapsed_ms,
             response_coverage,
             fidelity_score,
-
+            undispositioned,
+            delivery_failures: delivery.lost,
             trigger,
         }
     }
 }
 
-// ── Trust/absence assembly layer (Fermi LoopView) ──────────────────────────
+// ── Trust/absence assembly layer (loop-view assembly) ──────────────────────────
 
-/// Four-way absence distinction for sense inputs (Fermi `panel_absence` module).
+/// Four-way absence distinction for sense inputs (loop-view absence module).
 ///
 /// The `.rules` `unwrap_or(0)` trap exists because this distinction is missing:
 /// a DB outage returning 0 is read as "no deviation." This enum makes the
 /// distinction a type — `Empty` is a real zero, `Fault` is an error, `Unknown`
 /// is a None, and `Idle` means the sensor hasn't ticked yet.
 ///
-/// Fermi's defining discipline: empty is never blank. `idle` / `fault` /
+/// The defining discipline: empty is never blank. `idle` / `fault` /
 /// `unknown` are distinct; unobserved counters are neither healthy nor broken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -207,7 +218,7 @@ pub enum SenseReading {
     Unknown,
 }
 
-/// Does the loop's output chain produce? (Fermi `loop_model` module)
+/// Does the loop's output chain produce? (loop-view production module)
 ///
 /// Answers: is the loop emitting actions in response to deviations? A loop
 /// that is wired but never ticks is `NotProducing`; a loop that ticks but
@@ -228,7 +239,7 @@ pub enum LoopModel {
     NotProducing,
 }
 
-/// Does the output carry the signal? (Fermi `outcome_trust` module)
+/// Does the output carry the signal? (loop-view outcome-trust module)
 ///
 /// Answers: when the loop produces actions, do those actions actually move
 /// the metric? This was the impact-verification layer (the rollout-impact
@@ -249,7 +260,7 @@ pub enum OutcomeTrust {
     Unverified,
 }
 
-/// Has the writer ever run? (Fermi `liveness_trust` module)
+/// Has the writer ever run? (loop-view liveness module)
 ///
 /// Answers: has the loop's tick ever fired? `NeverRun` means the loop is wired
 /// but has never ticked (the dominant failure mode — a loop that reports
@@ -270,7 +281,7 @@ pub enum LivenessTrust {
 
 /// The composite reading from the trust/absence assembly layer.
 ///
-/// This is the Fermi `LoopView.reading` — the four modules compose into a
+/// This is the loop-view reading — the four modules compose into a
 /// single verdict that distinguishes wiring-closed from turning from working.
 /// The defining discipline: **wiring-closed ≠ turning ≠ working**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -317,7 +328,7 @@ impl std::fmt::Display for Reading {
     }
 }
 
-/// Trust/absence assembly layer (Fermi `LoopView`).
+/// Trust/absence assembly layer (loop-view assembly).
 ///
 /// Composes four modules into a `Reading`:
 /// - `loop_model` — does the chain produce?
@@ -334,13 +345,13 @@ impl std::fmt::Display for Reading {
 /// signal?).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LoopView {
-    /// Does the chain produce? (Fermi `loop_model`)
+    /// Does the chain produce? (loop-view production)
     pub loop_model: LoopModel,
-    /// Is empty idle/faulty/unknowable? (Fermi `panel_absence`)
+    /// Is empty idle/faulty/unknowable? (loop-view absence)
     pub panel_absence: SenseReading,
-    /// Does output carry the signal? (Fermi `outcome_trust`)
+    /// Does output carry the signal? (loop-view outcome trust)
     pub outcome_trust: OutcomeTrust,
-    /// Has the writer ever run? (Fermi `liveness_trust`)
+    /// Has the writer ever run? (loop-view liveness)
     pub liveness_trust: LivenessTrust,
     /// The composite reading — wiring-closed, turning, homeostatic, broken,
     /// or unobserved.
@@ -475,10 +486,10 @@ impl LoopView {
     }
 }
 
-// ── Declared door registry (Fermi STAGE_ACTIONS) ───────────────────────────
+// ── Declared door registry (stage-action registry) ───────────────────────────
 
 /// Registry of declared human doors for `Manual` and `Prompted` regulation
-/// stages (Fermi `STAGE_ACTIONS`). Maps `(trigger, stage_name)` to the MCP
+/// stages (stage-action registry). Maps `(trigger, stage_name)` to the MCP
 /// tool names that serve as the human door for that stage.
 ///
 /// The registry is the declared surface — the skill is the model-coordinated

@@ -4,8 +4,9 @@ use super::*;
 /// (security remediation R3). Episodic only: shared turn storage and the
 /// skill-use incident log. A model caller must never reach the knowledge
 /// layer through this tool — full-store pruning is refused, and any prefix
-/// outside this allowlist is rejected.
-const PRUNABLE_PREFIX_ALLOWLIST: &[&str] = &[thread_turns::SHARED_TURN_PREFIX, "skill_use_issue:"];
+/// outside this allowlist is rejected. The automatic consolidation sweep
+/// honors the same boundary (`hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES`).
+const PRUNABLE_PREFIX_ALLOWLIST: &[&str] = hkask_memory::AUTO_PRUNABLE_ENTITY_PREFIXES;
 
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl CuratorServer {
@@ -320,7 +321,7 @@ impl CuratorServer {
     /// The new confidence is combined with the existing confidence using
     /// log-odds (Bayesian) pooling — not replacement.
     #[tool(
-        description = "Combine a new confidence (0.0 to 1.0) into a memory's stored confidence by log-odds pooling, optionally replacing its value; the row is replaced and the response carries the replacement h_mem_id. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
+        description = "Combine a new confidence (0.0 to 1.0) into a memory's stored confidence by log-odds pooling, optionally replacing its value; the row is replaced and the response carries the replacement h_mem_id. This is ConfidenceUpdate::Combine; memory_resolve_contradiction's update_confidence uses ConfidenceUpdate::Replace instead. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
     )]
     pub async fn memory_update(
         &self,
@@ -337,9 +338,10 @@ impl CuratorServer {
             )?;
 
             // Bayesian-combine the new confidence with the existing one.
-            let combined = hkask_memory::combine_confidences(
+            let combined = hkask_memory::apply_confidence_update(
                 existing_h_mem.confidence,
                 new_confidence_raw,
+                hkask_memory::ConfidenceUpdate::Combine,
             );
 
             // Use the new value if provided, otherwise keep the existing.
@@ -376,11 +378,14 @@ impl CuratorServer {
 
             RegulationSpan::Curation.emit("memory_updated");
 
-            // CU-31 (b): a write that leaves the row at or below the
+            // CU-31 (b): a write that leaves an auto-prunable row at or below the
             // consolidation floor is a deferred delete — the response says
-            // so, never silently.
+            // so, never silently. Knowledge-layer rows are protected from
+            // the automatic sweep, so the same confidence is not a deferred
+            // delete for them.
             let combined_confidence = combined.value();
             let floor = consolidation_floor();
+            let auto_prunable = hkask_memory::is_auto_prunable_entity(&existing_h_mem.entity);
             let mut response = json!({
                 "updated": true,
                 "h_mem_id": written_id.to_string(),
@@ -391,13 +396,22 @@ impl CuratorServer {
                 "reason": req.reason,
                 "guidance": "Confidence updated via Bayesian combination. Use curator_memory_recall to verify."
             });
-            if combined_confidence <= floor {
+            if combined_confidence <= floor && auto_prunable {
                 response["deferred_delete"] = json!(true);
                 response["deferred_delete_note"] = json!(format!(
                     "the combined confidence {:.2} is at or below the editor's consolidation floor \
                      ({floor}) — the next consolidation pass deletes this row; \
                      memory_resolve_contradiction's 'forget' is the honest strategy for intentional removal",
                     combined_confidence
+                ));
+            } else if combined_confidence <= floor {
+                response["deferred_delete"] = json!(false);
+                response["deferred_delete_note"] = json!(format!(
+                    "the combined confidence {:.2} is at or below the editor's consolidation floor \
+                     ({floor}), but '{}' is a knowledge-layer entity and the automatic sweep does \
+                     not delete it; use memory_resolve_contradiction's 'forget' with operator \
+                     approval for intentional removal",
+                    combined_confidence, existing_h_mem.entity
                 ));
             }
             Ok(response)
@@ -508,7 +522,7 @@ impl CuratorServer {
     /// in the memory store by forgetting or de-conflicting contradictory
     /// h_mems.
     #[tool(
-        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' sets its confidence to new_confidence and returns the replacement id. Requires a non-blank reason citing the contradiction; the reason and the ids are persisted with the deletion as a reg.curation record in the Regulation archive — never in the memory store."
+        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns the replacement id. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction; the reason and the ids are persisted with the deletion as a reg.curation record in the Regulation archive — never in the memory store."
     )]
     pub async fn memory_resolve_contradiction(
         &self,
@@ -576,6 +590,11 @@ impl CuratorServer {
                     })?;
                     let confidence = checked_confidence("new_confidence", new_confidence)?;
                     let target_memory = self.db.write_memory_for_provenance(effective_provenance)?;
+                    let updated_confidence = hkask_memory::apply_confidence_update(
+                        target_h_mem.confidence,
+                        confidence,
+                        hkask_memory::ConfidenceUpdate::Replace,
+                    );
                     let written_id = if effective_provenance == target_h_mem.inference_provenance
                         && Arc::ptr_eq(&source_memory, &target_memory)
                     {
@@ -583,7 +602,7 @@ impl CuratorServer {
                             .prepare_semantic_revision(
                                 &target_id,
                                 target_h_mem.value,
-                                confidence,
+                                updated_confidence,
                             )
                             .map_err(|e| {
                                 map_memory_store_error(
@@ -600,15 +619,18 @@ impl CuratorServer {
                             &target_id,
                             &target_h_mem,
                             target_h_mem.value.clone(),
-                            confidence,
+                            updated_confidence,
                             effective_provenance,
                         )
                         .await?
                     };
                     RegulationSpan::Curation.emit("contradiction_confidence_lowered");
-                    // CU-31 (b): at or below the floor the row is a deferred
-                    // delete — the response says so.
+                    // CU-31 (b): at or below the floor an auto-prunable row is a
+                    // deferred delete — the response says so. Knowledge-layer
+                    // rows are protected from the automatic sweep.
                     let floor = consolidation_floor();
+                    let auto_prunable =
+                        hkask_memory::is_auto_prunable_entity(&target_h_mem.entity);
                     let mut response = json!({
                         "resolved": true,
                         "strategy": "update_confidence",
@@ -617,13 +639,22 @@ impl CuratorServer {
                         "contradicting_h_mem_ids": req.h_mem_ids,
                         "reason": req.reason
                     });
-                    if confidence.value() <= floor {
+                    if confidence.value() <= floor && auto_prunable {
                         response["deferred_delete"] = json!(true);
                         response["deferred_delete_note"] = json!(format!(
                             "the new confidence {:.2} is at or below the editor's consolidation floor \
                              ({floor}) — the next consolidation pass deletes this row; \
                              'forget' is the honest strategy for intentional removal",
                             confidence.value()
+                        ));
+                    } else if confidence.value() <= floor {
+                        response["deferred_delete"] = json!(false);
+                        response["deferred_delete_note"] = json!(format!(
+                            "the new confidence {:.2} is at or below the editor's consolidation floor \
+                             ({floor}), but '{}' is a knowledge-layer entity and the automatic sweep \
+                             does not delete it; 'forget' with operator approval is the intentional \
+                             removal path",
+                            confidence.value(), target_h_mem.entity
                         ));
                     }
                     Ok(response)
@@ -751,7 +782,7 @@ impl CuratorServer {
                 &self.webid,
                 "memory_pruned",
                 json!({
-                    "all_layers": all_layers,
+                    "scope": "prefixes",
                     "prefixes": req.prefixes,
                     "max_age_days": req.max_age_days,
                     "candidates": outcome.candidates,
@@ -764,7 +795,7 @@ impl CuratorServer {
 
             let mut out = json!({
                 "pruned": true,
-                "all_layers": all_layers,
+                "scope": "prefixes",
                 "prefixes": req.prefixes,
                 "max_age_days": req.max_age_days,
                 "spare_recalled_within_days": req.spare_recalled_within_days,

@@ -416,11 +416,14 @@ pub enum SpanKind {
     VarietyAlgedonicAlert,
 
     // ── Regulation spans (reg.outcome.*) — v0.31.0 Fermi impact-gate ──
-    /// Impact verification completed: `reg.outcome.impact_verified`
+    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
+    /// `reg.outcome.impact_verified`. No production emitter.
     ImpactVerified,
-    /// Action blocked due to severe counterproductivity: `reg.outcome.action_blocked`
+    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
+    /// `reg.outcome.action_blocked`. No production emitter.
     ActionBlocked,
-    /// Regulatory plateau detected — escalation triggered: `reg.outcome.plateau_detected`
+    /// Decode-only remnant of the retired rollout-impact pathway (2026-10-31):
+    /// `reg.outcome.plateau_detected`. No production emitter.
     RegulatoryPlateauDetected,
     /// Loop-quality telemetry recorded: `reg.outcome.loop_quality`
     LoopMetricsTelemetry,

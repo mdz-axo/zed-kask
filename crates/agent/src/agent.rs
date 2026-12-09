@@ -14171,7 +14171,6 @@ mod internal_tests {
             fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>> {
                 if self.armed.load(std::sync::atomic::Ordering::SeqCst) {
                     Task::ready(Some(json!({
-                        "regulation_acceptance_rate": 0.75,
                         "escalation_count": 1,
                         "critical_alerts": 0,
                     })))

@@ -49,7 +49,7 @@ pub const STATUS_RESOLVED: &str = "resolved";
 /// Closed status vocabulary for population queries — parse-don't-validate
 /// at the tool boundary: the tool schema renders the closed set and invalid
 /// values reject at deserialization instead of reaching the handler.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ExperimentStatus {
     Proposed,
@@ -59,12 +59,31 @@ pub enum ExperimentStatus {
 
 impl ExperimentStatus {
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Proposed => STATUS_PROPOSED,
             Self::Running => STATUS_RUNNING,
             Self::Resolved => STATUS_RESOLVED,
         }
+    }
+}
+
+impl std::str::FromStr for ExperimentStatus {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            STATUS_PROPOSED => Ok(Self::Proposed),
+            STATUS_RUNNING => Ok(Self::Running),
+            STATUS_RESOLVED => Ok(Self::Resolved),
+            other => Err(format!("unknown experiment status {other:?}")),
+        }
+    }
+}
+
+impl std::fmt::Display for ExperimentStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -543,7 +562,7 @@ pub struct ExperimentRecord {
     /// present it joins the seal fingerprint, so post-seal design drift is
     /// refused rather than silently reused.
     pub design_spec: Option<serde_json::Value>,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
 }
 
@@ -560,7 +579,7 @@ pub struct ExperimentSummary {
     pub id: String,
     pub hypothesis: String,
     pub layer: String,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
     pub max_runs: u64,
     pub prediction: Prediction,
@@ -708,7 +727,7 @@ pub struct FinalEvaluationRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct ExperimentHealth {
     pub id: String,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
     pub max_runs: u64,
     /// Runs recorded so far: fitness records plus final evaluations, the
@@ -732,7 +751,7 @@ impl ExperimentationHealthSnapshot {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(stale_days as i64);
         self.experiments
             .iter()
-            .filter(|experiment| experiment.status == STATUS_RUNNING)
+            .filter(|experiment| experiment.status == ExperimentStatus::Running)
             .filter(|experiment| {
                 let stale = chrono::DateTime::parse_from_rfc3339(&experiment.created_at)
                     .map(|stamp| stamp.with_timezone(&chrono::Utc) < cutoff)
@@ -842,9 +861,9 @@ pub enum ExperimentationError {
     )]
     DisqualifierEvidenceMissing(Vec<String>),
     #[error(
-        "affirmative selection blocked: named_human disqualifier rubric(s) {0:?} require a non-empty algedonic_reference naming the human review record"
+        "affirmative resolution requires a non-empty algedonic_reference naming the human review record — the registry records the review, it does not replace it"
     )]
-    NamedHumanDisqualifierMissingReview(Vec<String>),
+    AffirmativeSelectionMissingReview,
     #[error("duplicate rubric id {0:?} — rubric ids must be unique and stable")]
     DuplicateRubricId(String),
     #[error(

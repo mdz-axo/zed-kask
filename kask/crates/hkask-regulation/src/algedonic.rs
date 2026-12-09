@@ -30,14 +30,35 @@ pub(crate) const DEFAULT_EXPECTED_VARIETY: u64 = 3;
 pub(crate) const ALERT_CAP_APPROACHING_FRACTION: f64 = 0.8;
 
 /// Alert severity levels — simple binary threshold classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AlertSeverity {
     /// Informational - deficit detected but below threshold
     Info,
     /// Warning - deficit approaching threshold
     Warning,
     /// Critical - deficit exceeds threshold, escalation required
+    #[default]
     Critical,
+}
+
+impl From<AlertSeverity> for hkask_types::EscalationSeverity {
+    fn from(severity: AlertSeverity) -> Self {
+        match severity {
+            AlertSeverity::Info => Self::Info,
+            AlertSeverity::Warning => Self::Warning,
+            AlertSeverity::Critical => Self::Critical,
+        }
+    }
+}
+
+impl From<hkask_types::EscalationSeverity> for AlertSeverity {
+    fn from(severity: hkask_types::EscalationSeverity) -> Self {
+        match severity {
+            hkask_types::EscalationSeverity::Info => Self::Info,
+            hkask_types::EscalationSeverity::Warning => Self::Warning,
+            hkask_types::EscalationSeverity::Critical => Self::Critical,
+        }
+    }
 }
 
 /// Algedonic alert

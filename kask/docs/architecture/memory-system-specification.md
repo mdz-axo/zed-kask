@@ -1122,11 +1122,13 @@ floor — live in the curator server, pinned by
   passage, or derive `recall_text` from entity, attribute, and the supplied JSON
   value. Embedding generation must succeed before publication; `SemanticWrite::publish`
   commits the h_mem and its vector in one transaction. Failure stores neither.
-- **`memory_update`** — Bayesian-combines confidence (log-odds pooling),
-  rather than assigning the incoming confidence directly. A combined
-  confidence at or below `confidence_floor` (§ consolidation) means the next
-  consolidation pass deletes the row; the same holds for
-  `memory_resolve_contradiction`'s `update_confidence`. The shared
+- **`memory_update`** — Bayesian-combines confidence (log-odds pooling,
+  `ConfidenceUpdate::Combine`), rather than assigning the incoming confidence
+  directly. `memory_resolve_contradiction`'s `update_confidence` uses
+  `ConfidenceUpdate::Replace` instead. For an auto-prunable episodic entity,
+  a resulting confidence at or below `confidence_floor` (§ consolidation)
+  means the next consolidation pass deletes the row; knowledge-layer
+  entities are protected from the automatic sweep. The shared
   `MemoryStore::prepare_semantic_revision` derives missing `recall_text` from the
   revised value and re-embeds the canonical passage. Publication atomically
   deletes the old row and inserts its replacement plus vector; the tool returns
@@ -1296,8 +1298,11 @@ sovereignty:
   The user is never trapped by accumulated memory.
 
 - **Two things are deleted without a request, and both are bounded.**
-  Consolidation deletes h_mems at or below the confidence floor
-  (`kask/crates/hkask-memory/src/consolidation_service.rs`) across both `curator.db` and `curator-private.db`.
+  Consolidation deletes auto-prunable episodic h_mems (`curator:thread:`,
+  `skill_use_issue:`) at or below the confidence floor
+  (`kask/crates/hkask-memory/src/consolidation_service.rs`) across both
+  `curator.db` and `curator-private.db`; knowledge-layer rows are counted as
+  `protected_count` and left for operator-approved resolution.
   The distillation-gated forgetting pass (§6) deletes conversation turns in `curator.db` —
   never lessons — once their thread's distillation watermark is older than
   `forgetting_days` (default 7; 0 disables it), and `fire_private_forgetting_pass` (`kask/crates/kask_bridge/src/memory.rs:360-373`) prunes aged `curator:thread:` rows in `curator-private.db`. The distillation pass itself

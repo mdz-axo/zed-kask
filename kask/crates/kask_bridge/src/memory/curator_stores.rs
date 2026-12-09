@@ -75,7 +75,12 @@ pub fn persist_operator_feedback(
     skill_id: &str,
     payload: serde_json::Value,
 ) -> Result<(), InfrastructureError> {
-    persist_skill_span(archive, skill_id, "operator_feedback", payload)
+    persist_skill_span(
+        archive,
+        skill_id,
+        hkask_regulation::SkillPhase::OperatorFeedback,
+        payload,
+    )
 }
 
 /// Persist one skill activation outcome (`reg.skill.<id>.outcome`).
@@ -84,7 +89,12 @@ pub fn persist_skill_outcome(
     skill_id: &str,
     payload: serde_json::Value,
 ) -> Result<(), InfrastructureError> {
-    persist_skill_span(archive, skill_id, "outcome", payload)
+    persist_skill_span(
+        archive,
+        skill_id,
+        hkask_regulation::SkillPhase::Outcome,
+        payload,
+    )
 }
 
 /// Persist one tool failure that occurred while a skill was active
@@ -94,18 +104,24 @@ pub fn persist_skill_tool_failure(
     skill_id: &str,
     payload: serde_json::Value,
 ) -> Result<(), InfrastructureError> {
-    persist_skill_span(archive, skill_id, "tool_failure", payload)
+    persist_skill_span(
+        archive,
+        skill_id,
+        hkask_regulation::SkillPhase::ToolFailure,
+        payload,
+    )
 }
 
 fn persist_skill_span(
     archive: &hkask_storage::RegulationArchive,
     skill_id: &str,
-    phase: &str,
+    phase: hkask_regulation::SkillPhase,
     payload: serde_json::Value,
 ) -> Result<(), InfrastructureError> {
     if skill_id.trim().is_empty() {
         return Err(InfrastructureError::Serialization(format!(
-            "skill {phase} skill_id must not be empty"
+            "skill {} skill_id must not be empty",
+            phase.as_str()
         )));
     }
     let namespace = SpanNamespace::new("reg.skill").ok_or_else(|| {
@@ -113,7 +129,7 @@ fn persist_skill_span(
     })?;
     let event = RegulationRecord::new(
         WebID::from_persona(b"curator"),
-        Span::new(namespace, &format!("{skill_id}.{phase}")),
+        Span::new(namespace, &format!("{skill_id}.{}", phase.as_str())),
         CyclePhase::Sense,
         payload,
         0,
@@ -162,7 +178,11 @@ pub async fn hydrate_operator_feedback(
             continue;
         }
         ledger
-            .record_skill_span(&skill_id, "operator_feedback", payload)
+            .record_skill_span(
+                &skill_id,
+                hkask_regulation::SkillPhase::OperatorFeedback,
+                payload,
+            )
             .await;
         restored += 1;
     }

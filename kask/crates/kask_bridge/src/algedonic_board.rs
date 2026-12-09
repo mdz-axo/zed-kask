@@ -156,11 +156,35 @@ impl BoardAlertEscalationSink {
             let Some(condition) = marker_value(description, CONDITION_MARKER) else {
                 continue; // Skill proposals and manually added cards are not alert conditions.
             };
-            let recovery_signal = marker_value(description, CONTEXT_MARKER)
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .and_then(|context| context.get("recovery_signal").cloned())
-                .and_then(|signal| serde_json::from_value::<Signal>(signal).ok())
-                .filter(Signal::is_recovery_trigger);
+            let recovery_signal = match marker_value(description, CONTEXT_MARKER) {
+                None => None,
+                Some(raw) => match serde_json::from_str::<Value>(raw) {
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "reg.alert",
+                            task_id,
+                            %error,
+                            "Malformed algedonic-context JSON; card is manual-review-only"
+                        );
+                        None
+                    }
+                    Ok(context) => match context.get("recovery_signal").cloned() {
+                        None => None,
+                        Some(signal) => match serde_json::from_value::<Signal>(signal) {
+                            Ok(signal) => Some(signal).filter(Signal::is_recovery_trigger),
+                            Err(error) => {
+                                tracing::warn!(
+                                    target: "reg.alert",
+                                    task_id,
+                                    %error,
+                                    "Malformed recovery_signal in algedonic-context; card is manual-review-only"
+                                );
+                                None
+                            }
+                        },
+                    },
+                },
+            };
             let latest_comment = task.get("activity")
                 .filter(|activity| !activity.is_null() && activity["kind"] == "comment")
                 .and_then(|activity| {

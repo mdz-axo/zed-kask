@@ -1738,39 +1738,58 @@ impl CuratorServer {
                     .and_then(chrono::Duration::try_seconds),
             )?;
             let store = self.db.regulation_store()?;
-            let sql_limit = limit.saturating_add(4096).min(i64::MAX as u64);
-            let mut records = store
-                .query_records(since, req.namespace.as_deref(), sql_limit)
-                .map_err(|e| map_infra_error(&e, "Regulation query failed"))?;
-            if hkask_mcp_server::current_call_provenance()
+            // Page until the admitted limit is filled or the window is
+            // exhausted. A fixed over-fetch (the former `limit + 4096`)
+            // silently truncated admitted records when more than 4096
+            // private rows sorted ahead of them: the page ended with
+            // `limit_reached=false` and the public records were never read.
+            let private_store = if hkask_mcp_server::current_call_provenance()
                 == hkask_types::InferenceProvenance::PrivateInference
             {
-                if let Some(private_stores) = self.db.private_get() {
-                    if let Some(private_reg) = &private_stores.regulation_store {
-                        if !Arc::ptr_eq(private_reg, &store) {
-                            let private_records = private_reg
-                                .query_records(since, req.namespace.as_deref(), sql_limit)
-                                .map_err(|e| map_infra_error(&e, "Regulation query failed"))?;
-                            records.extend(private_records);
-                            records.sort_by_key(|record| record.timestamp);
-                        }
+                self.db
+                    .private_get()
+                    .and_then(|stores| stores.regulation_store)
+                    .filter(|private_reg| !Arc::ptr_eq(private_reg, &store))
+            } else {
+                None
+            };
+            let mut page = limit.max(256).min(i64::MAX as u64);
+            let (admitted_records, excluded_private, limit_reached) = loop {
+                let public_records = store
+                    .query_records(since, req.namespace.as_deref(), page)
+                    .map_err(|e| map_infra_error(&e, "Regulation query failed"))?;
+                let public_len = public_records.len() as u64;
+                let mut records = public_records;
+                let mut private_len = 0u64;
+                if let Some(private_reg) = &private_store {
+                    let private_records = private_reg
+                        .query_records(since, req.namespace.as_deref(), page)
+                        .map_err(|e| map_infra_error(&e, "Regulation query failed"))?;
+                    private_len = private_records.len() as u64;
+                    records.extend(private_records);
+                    records.sort_by_key(|record| record.timestamp);
+                }
+                let mut excluded_private = 0usize;
+                let mut admitted_records = Vec::new();
+                let mut limit_reached = false;
+                for record in records {
+                    if !record_admitted(&record) {
+                        excluded_private += 1;
+                        continue;
+                    }
+                    if (admitted_records.len() as u64) < limit {
+                        admitted_records.push(record);
+                    } else {
+                        limit_reached = true;
                     }
                 }
-            }
-            let mut excluded_private = 0usize;
-            let mut admitted_records = Vec::new();
-            let mut limit_reached = false;
-            for record in records {
-                if !record_admitted(&record) {
-                    excluded_private += 1;
-                    continue;
+                if (admitted_records.len() as u64) == limit
+                    || (public_len < page && private_len < page)
+                {
+                    break (admitted_records, excluded_private, limit_reached);
                 }
-                if (admitted_records.len() as u64) < limit {
-                    admitted_records.push(record);
-                } else {
-                    limit_reached = true;
-                }
-            }
+                page = page.saturating_mul(2).min(i64::MAX as u64);
+            };
             let events: Vec<serde_json::Value> = admitted_records
                 .into_iter()
                 .map(|event| {

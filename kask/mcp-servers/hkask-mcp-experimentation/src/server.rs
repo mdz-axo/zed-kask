@@ -95,7 +95,7 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         | ExperimentationError::DisqualifierOutcomeMissing(_)
         | ExperimentationError::DisqualifierTriggered(_)
         | ExperimentationError::DisqualifierEvidenceMissing(_)
-        | ExperimentationError::NamedHumanDisqualifierMissingReview(_) => {
+        | ExperimentationError::AffirmativeSelectionMissingReview => {
             McpToolError::new(McpErrorKind::FailedPrecondition, error.to_string())
         }
         ExperimentationError::Database(_) | ExperimentationError::Serialization(_) => {
@@ -301,9 +301,9 @@ pub struct SelectionRecordRequest {
     #[serde(default)]
     pub reject_reasons: Vec<String>,
     /// The review record that decided the selection. Required (non-empty) on
-    /// affirmative resolutions (`selected`, `corroborated`,
-    /// `evidence_of_practical_equivalence`) whenever the experiment declares a
-    /// `kind: disqualifier` rubric with `authority: "named_human"`.
+    /// every affirmative resolution (`selected`, `corroborated`,
+    /// `evidence_of_practical_equivalence`); optional for rejections and
+    /// void/inconclusive outcomes.
     pub algedonic_reference: Option<String>,
     /// The outcome of a scientific design. Supply exactly one of this and
     /// `verdict`.
@@ -550,7 +550,7 @@ impl ExperimentationServer {
     }
 
     #[tool(
-        description = "Resolve an experiment with exactly one of verdict (selected or rejected) or scientific_outcome. The first selection resolves the experiment permanently; a second is refused. A scientific outcome is stored in scientific_outcome, never as a verdict value. The server stores the resolution and computes no score from it."
+        description = "Resolve an experiment with exactly one of verdict (selected or rejected) or scientific_outcome. The first selection resolves the experiment permanently; a second is refused. A scientific outcome is stored in scientific_outcome, never as a verdict value. Affirmative resolutions (selected, corroborated, evidence_of_practical_equivalence) require a non-empty algedonic_reference naming the human review record — the registry records the review, it does not replace it. The server stores the resolution and computes no score from it."
     )]
     pub async fn selection_record(
         &self,
@@ -599,7 +599,7 @@ impl ExperimentationServer {
                     .store
                     .experiment_by_id(&experiment_id)
                     .map_err(map_experimentation_error)?;
-                if existing.status == "resolved" {
+                if existing.status == ExperimentStatus::Resolved {
                     return Err(map_experimentation_error(
                         ExperimentationError::ExperimentResolved(experiment_id.clone()),
                     ));

@@ -1296,7 +1296,7 @@ async fn scientific_outcome_resolves_through_the_tool_seam() {
             verdict: None,
             selected_variant_id: None,
             reject_reasons: Vec::new(),
-            algedonic_reference: None,
+            algedonic_reference: Some("algedonic test".to_string()),
             scientific_outcome: Some("evidence_of_practical_equivalence".to_string()),
             rubric_outcomes: Vec::new(),
         }
@@ -1326,7 +1326,7 @@ async fn scientific_outcome_resolves_through_the_tool_seam() {
             verdict: Some("selected".to_string()),
             selected_variant_id: None,
             reject_reasons: Vec::new(),
-            algedonic_reference: None,
+            algedonic_reference: Some("algedonic test".to_string()),
             scientific_outcome: Some("inconclusive".to_string()),
             rubric_outcomes: Vec::new(),
         }))
@@ -1402,8 +1402,19 @@ async fn wire_fitness(
 
 async fn wire_select(
     server: &ExperimentationServer,
-    arguments: serde_json::Value,
+    mut arguments: serde_json::Value,
 ) -> Result<serde_json::Value, hkask_mcp_server::server::McpToolError> {
+    // Q4: affirmative resolutions name their review record. Inject the
+    // default review ref unless the test supplies one; the dedicated
+    // missing-review test uses the typed request directly.
+    let affirmative = arguments.get("verdict").and_then(|v| v.as_str()) == Some("selected")
+        || matches!(
+            arguments.get("scientific_outcome").and_then(|v| v.as_str()),
+            Some("corroborated" | "evidence_of_practical_equivalence")
+        );
+    if affirmative && arguments.get("algedonic_reference").is_none() {
+        arguments["algedonic_reference"] = serde_json::json!("algedonic test");
+    }
     let out = server
         .selection_record(Parameters(from_wire(arguments)))
         .await?;
@@ -2305,7 +2316,7 @@ async fn sealed_disqualifier_blocks_omission_and_trigger_and_rejects_ai_judge_au
             scientific_outcome: None,
             selected_variant_id: Some(challenger_id.clone()),
             reject_reasons: Vec::new(),
-            algedonic_reference: None,
+            algedonic_reference: Some("algedonic test".to_string()),
             rubric_outcomes: Vec::new(),
         }))
         .await
@@ -2320,7 +2331,7 @@ async fn sealed_disqualifier_blocks_omission_and_trigger_and_rejects_ai_judge_au
             scientific_outcome: None,
             selected_variant_id: Some(challenger_id.clone()),
             reject_reasons: Vec::new(),
-            algedonic_reference: None,
+            algedonic_reference: Some("algedonic test".to_string()),
             rubric_outcomes: vec![DisqualifierOutcome {
                 rubric_id: "no_goodhart_shortcut".to_string(),
                 triggered: true,

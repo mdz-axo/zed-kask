@@ -138,7 +138,7 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 "timestamp": s.timestamp.to_rfc3339(),
                 "variety_deficit": s.variety_deficit,
                 "critical_alerts": s.critical_alerts,
-                "regulation_acceptance_rate": serde_json::Value::Null,
+
                 "escalation_count": s.escalation_count,
                 "metacognition_delivery_failures": s.metacognition_delivery_failures,
                 // Advisory inference-health forecast (null when the sensor is
