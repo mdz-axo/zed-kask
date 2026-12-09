@@ -566,4 +566,81 @@ mod tests {
         assert!(sink.try_persist_alert("degraded", 0.5, "{}").await.is_err());
         assert!(sink.reconcile_conditions(&[]).await.is_err());
     }
+
+    fn condition_task(status: &str, condition: &str) -> Value {
+        let context = json!({ "kind": "skill_feedback_drift", "skill_id": "demo-skill" });
+        let description = format!(
+            "Skill 'demo-skill' feedback drift — outcome success rate declined\n\n\
+             Confidence: 0.5\n\n\
+             {CONDITION_MARKER}{condition}\n\
+             {CONTEXT_MARKER}{context}"
+        );
+        json!({ "task_id": "t", "status": status, "description": description })
+    }
+
+    /// expect: "Repeated skill feedback reuses one condition card and re-degradation returns it to work"
+    #[tokio::test]
+    async fn repeated_skill_condition_reuses_card_and_redegrades_to_in_progress() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let output = "skill_feedback_drift:demo-skill — Skill 'demo-skill' outcome success rate declined from 100% to 0% (prior window → current window); review the skill's feedback trend and rubric";
+        let context = json!({ "kind": "skill_feedback_drift", "skill_id": "demo-skill" });
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            json!({}),
+            json!({ "tasks": [condition_task("review", condition)] }),
+            json!({}),
+            json!({}),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        let created = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            created.expect("create"),
+            AlertDeliveryOutcome::Confirmed(Some("t".into()))
+        );
+
+        let repeated = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            repeated.expect("repeat"),
+            AlertDeliveryOutcome::Confirmed(None),
+            "the existing condition card receives the repeat, not a new card"
+        );
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+                "kanban_task_comment",
+            ],
+            "a repeated condition must not create a second card"
+        );
+
+        let redegraded = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            redegraded.expect("re-degrade"),
+            AlertDeliveryOutcome::Confirmed(None)
+        );
+        let calls = recorder.calls.lock().expect("calls");
+        let names: Vec<_> = calls.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            &names[names.len() - 2..],
+            ["kanban_task_comment", "kanban_task_move"],
+            "re-degradation comments and moves the unverified card"
+        );
+        assert_eq!(
+            calls.last().expect("move").1["target_status"],
+            json!("in_progress")
+        );
+    }
 }

@@ -2158,16 +2158,16 @@ fn main() {
                     // port is swapped in and curator turns route through it.
                     // Status reads the board even when curator memory could not
                     // open; memory health remains attached when available.
+                    // One board sink serves status reads, CyberneticsLoop
+                    // alerts, and MetacognitionLoop skill-feedback alerts.
+                    let board = std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
+                        panel_tool_invoker.clone(),
+                    ));
                     let mut status_provider = kask_bridge::BridgeMetacognitionProvider::new(
                         metacognition_loop_for_deferred.clone(),
                     )
                     .with_regulation_enabled(kask_settings.curator.always_on)
-                    .with_board(
-                        std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
-                            panel_tool_invoker.clone(),
-                        )),
-                        cx.background_executor().clone(),
-                    );
+                    .with_board(board.clone(), cx.background_executor().clone());
                     if let Some(memory) = memory_for_status.clone() {
                         status_provider = status_provider.with_memory_port(memory);
                     }
@@ -2178,18 +2178,18 @@ fn main() {
                     // review" kanban board through the same governed channel
                     // the panels use, handed in here rather than read from a
                     // global.
-                    let board_sink: std::sync::Arc<dyn hkask_regulation::AlertEscalationSink> =
-                        std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
-                            panel_tool_invoker.clone(),
-                        ));
+                    let board_sink: std::sync::Arc<dyn hkask_regulation::AlertEscalationSink> = board;
+                    let board_sink_for_cybernetics = board_sink.clone();
                     let cybernetics_loop_for_board = cybernetics_loop_for_panel_deferred.clone();
                     gpui_tokio::Tokio::spawn(cx, async move {
                         cybernetics_loop_for_board
                             .write()
                             .await
-                            .set_alert_escalation_sink(Some(board_sink));
+                            .set_alert_escalation_sink(Some(board_sink_for_cybernetics));
                     })
                     .detach();
+                    metacognition_loop_for_deferred
+                        .set_alert_escalation_sink(Some(board_sink));
                     log::info!("hKask algedonic alerts wired to the Algedonic review kanban board");
                     hkask_tool_invoker::set_tool_invoker(Some(panel_tool_invoker));
                     log::info!(

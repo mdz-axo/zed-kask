@@ -32,6 +32,7 @@ use std::time::Duration;
 use hkask_types::curator::EscalationSeverity;
 use hkask_types::regulation::{LedgerHealth, RegulationHealth};
 use parking_lot::RwLock;
+use serde_json::{Value, json};
 use tokio::sync::RwLock as TokioRwLock;
 use tokio::sync::mpsc;
 
@@ -138,6 +139,10 @@ pub(crate) struct EscalationAlert {
     pub value: f64,
     pub threshold: f64,
     pub message: String,
+    /// Structured evidence for the review card. Threshold alerts that
+    /// already carry their own context leave this null; skill-feedback
+    /// alerts carry the rates/sample counts the reviewer needs.
+    pub context: Value,
 }
 
 /// What triggered an escalation.
@@ -145,9 +150,15 @@ pub(crate) struct EscalationAlert {
 pub(crate) enum EscalationTrigger {
     VarietyDeficit,
     CriticalAlerts,
-    /// Operator feedback acceptance rate for a skill is declining over
-    /// the rolling window — the skill's outputs may be drifting.
+    /// A skill's outcome success rate or operator acceptance rate is
+    /// declining over the rolling window — the skill's outputs may be
+    /// drifting.
     FeedbackDrift {
+        skill_id: String,
+    },
+    /// Internal outcome success is high while operator acceptance is low:
+    /// the rubric/label may not mean what it claims.
+    LabelValidity {
         skill_id: String,
     },
 }
@@ -217,6 +228,11 @@ pub struct MetacognitionLoop {
     /// notification (e.g. a toast). Best-effort: errors are logged and
     /// swallowed.
     alert_sink: Option<Arc<dyn AlertSink>>,
+    /// Optional durable escalation sink for skill-feedback alerts. The
+    /// composition root wires the same board sink the CyberneticsLoop uses;
+    /// only skill-drift/label-validity conditions go here so variety and
+    /// critical alerts are not delivered twice.
+    alert_escalation_sink: RwLock<Option<Arc<dyn crate::AlertEscalationSink>>>,
     /// Declared human doors for `Manual`/`Prompted` regulation stages
     /// (Fermi `STAGE_ACTIONS`). Populated by the composition root at startup.
     /// Surfaced via `curator_status` so the operator can see declared doors.
@@ -244,6 +260,7 @@ impl MetacognitionLoop {
             last_snapshot: RwLock::new(None),
             alert_rx: None,
             alert_sink: None,
+            alert_escalation_sink: RwLock::new(None),
             stage_actions: crate::loops::StageActions::new(),
             inference_forecast: Arc::new(parking_lot::RwLock::new(None)),
             sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
@@ -301,6 +318,13 @@ impl MetacognitionLoop {
     pub fn with_alert_sink(mut self, sink: Arc<dyn AlertSink>) -> Self {
         self.alert_sink = Some(sink);
         self
+    }
+
+    /// Set the durable escalation sink after construction. The composition
+    /// root wires it from the deferred task that owns the governed board
+    /// channel; the loop may already be ticking, so this takes `&self`.
+    pub fn set_alert_escalation_sink(&self, sink: Option<Arc<dyn crate::AlertEscalationSink>>) {
+        *self.alert_escalation_sink.write() = sink;
     }
 
     /// Wire the declared human doors for `Manual`/`Prompted` regulation
@@ -483,6 +507,17 @@ impl MetacognitionLoop {
                         prior_rate * 100.0,
                         current_rate * 100.0
                     ),
+                    context: json!({
+                        "kind": "skill_feedback_drift",
+                        "skill_id": skill_id,
+                        "channel": "outcome",
+                        "prior_rate": prior_rate,
+                        "current_rate": current_rate,
+                        "threshold": prior_rate * self.config.feedback_drift_decline_ratio,
+                        "window": window,
+                        "prior_samples": prior_spans.len(),
+                        "current_samples": current_spans.len(),
+                    }),
                 });
             }
         }
@@ -522,6 +557,17 @@ impl MetacognitionLoop {
                         prior_rate * 100.0,
                         current_rate * 100.0
                     ),
+                    context: json!({
+                        "kind": "skill_feedback_drift",
+                        "skill_id": skill_id,
+                        "channel": "operator_acceptance",
+                        "prior_rate": prior_rate,
+                        "current_rate": current_rate,
+                        "threshold": prior_rate * self.config.feedback_drift_decline_ratio,
+                        "window": window,
+                        "prior_samples": window,
+                        "current_samples": window,
+                    }),
                 });
             }
         }
@@ -553,11 +599,11 @@ impl MetacognitionLoop {
                 && op_rate <= LABEL_VALIDITY_OPERATOR_RATE_CEILING
             {
                 let already_alerted = alerts.iter().any(|a| {
-                    matches!(&a.trigger, EscalationTrigger::FeedbackDrift { skill_id: id } if id == skill_id)
+                    matches!(&a.trigger, EscalationTrigger::LabelValidity { skill_id: id } if id == skill_id)
                 });
                 if !already_alerted {
                     alerts.push(EscalationAlert {
-                        trigger: EscalationTrigger::FeedbackDrift {
+                        trigger: EscalationTrigger::LabelValidity {
                             skill_id: skill_id.clone(),
                         },
                         severity: EscalationSeverity::Warning,
@@ -565,10 +611,20 @@ impl MetacognitionLoop {
                         threshold: LABEL_VALIDITY_OPERATOR_RATE_CEILING,
                         message: format!(
                             "Skill '{skill_id}' label-validity divergence: internal outcome rate \
-                             {:.0}% vs operator acceptance {:.0}% — audit rubric/label validity",
+                             {:.0}% vs operator acceptance {:.0}%",
                             out_rate * 100.0,
                             op_rate * 100.0
                         ),
+                        context: json!({
+                            "kind": "skill_label_validity",
+                            "skill_id": skill_id,
+                            "outcome_rate": out_rate,
+                            "operator_acceptance_rate": op_rate,
+                            "outcome_samples": outcome_spans.len(),
+                            "operator_samples": op_obs.len(),
+                            "outcome_window": self.config.feedback_drift_window.max(min_out),
+                            "operator_window": self.config.feedback_drift_window.max(min_op),
+                        }),
                     });
                 }
             }
@@ -597,6 +653,7 @@ impl MetacognitionLoop {
                     "Variety deficit {} exceeds threshold {}",
                     snapshot.variety_deficit, self.config.variety_deficit_threshold
                 ),
+                context: Value::Null,
             });
         }
 
@@ -611,6 +668,7 @@ impl MetacognitionLoop {
                     "Critical alert count {} exceeds threshold {}",
                     snapshot.critical_alerts, self.config.critical_alert_threshold
                 ),
+                context: Value::Null,
             });
         }
 
@@ -632,6 +690,10 @@ impl MetacognitionLoop {
             alerts = alerts.len(),
             "Curator metacognition tick"
         );
+
+        // Snapshot the board sink once per tick; never hold the lock across the
+        // async delivery call.
+        let escalation_sink = self.alert_escalation_sink.read().clone();
 
         // Log each alert produced by the metacognition loop's own threshold checks.
         for alert in alerts {
@@ -674,6 +736,48 @@ impl MetacognitionLoop {
                     message: alert.message.clone(),
                     critical: true,
                 });
+            }
+
+            // Skill feedback belongs in the review backlog: it is a
+            // human-verification condition, not a transient toast. The
+            // condition key is stable per skill/kind so repeated ticks
+            // converge on one card; the context carries the rates and
+            // sample counts, and no recovery signal (manual review only).
+            let board_condition = match &alert.trigger {
+                EscalationTrigger::FeedbackDrift { skill_id } => Some((
+                    format!("skill_feedback_drift:{skill_id}"),
+                    "review the skill's feedback trend and rubric",
+                )),
+                EscalationTrigger::LabelValidity { skill_id } => Some((
+                    format!("skill_label_validity:{skill_id}"),
+                    "audit rubric/label validity against operator feedback",
+                )),
+                _ => None,
+            };
+            if let (Some((condition, next_action)), Some(sink)) =
+                (board_condition, escalation_sink.as_ref())
+            {
+                let mut context = alert.context.clone();
+                if !context.is_object() {
+                    context = json!({});
+                }
+                if let Some(object) = context.as_object_mut() {
+                    object.insert("condition".to_string(), json!(condition.clone()));
+                    object.insert("next_action".to_string(), json!(next_action));
+                }
+                let output = format!("{condition} — {}; {next_action}", alert.message);
+                let confidence = if critical { 1.0 } else { 0.5 };
+                if let Err(error) = sink
+                    .try_persist_alert(&output, confidence, &context.to_string())
+                    .await
+                {
+                    tracing::warn!(
+                        target: "reg.curator.metacognition",
+                        condition = %condition,
+                        %error,
+                        "Failed to deliver skill feedback alert to the review board"
+                    );
+                }
             }
         }
 

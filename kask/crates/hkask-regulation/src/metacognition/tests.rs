@@ -1,5 +1,42 @@
 use super::*;
 
+/// Records board deliveries so the skill-feedback routing contract can be
+/// asserted without a real kanban server.
+struct RecordingEscalationSink {
+    calls: std::sync::Mutex<Vec<(String, f64, String)>>,
+}
+
+impl RecordingEscalationSink {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> Vec<(String, f64, String)> {
+        self.calls.lock().expect("calls").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::AlertEscalationSink for RecordingEscalationSink {
+    async fn try_persist_alert(
+        &self,
+        output: &str,
+        confidence: f64,
+        error_context: &str,
+    ) -> Result<crate::AlertDeliveryOutcome, crate::AlertPersistError> {
+        self.calls.lock().expect("calls").push((
+            output.to_string(),
+            confidence,
+            error_context.to_string(),
+        ));
+        Ok(crate::AlertDeliveryOutcome::Confirmed(Some(
+            "card-1".to_string(),
+        )))
+    }
+}
+
 /// expect: "Cycle activity without causal verification stays OutcomeTrust::Unverified" [P9]
 #[test]
 fn loop_cycles_stay_outcome_unverified() {
@@ -333,5 +370,120 @@ async fn snapshot_carries_advisory_forecast() {
             .expect("snapshot")
             .inference_forecast,
         Some(forecast)
+    );
+}
+
+/// expect: "A skill feedback drift reaches the review board with its condition, rates, and next action"
+#[tokio::test]
+async fn feedback_drift_reaches_board_with_condition_and_context() {
+    let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
+    {
+        let ledger = ledger.read().await;
+        for index in 0..10 {
+            ledger
+                .record_skill_span(
+                    "demo-skill",
+                    "outcome",
+                    serde_json::json!({ "success": index < 5 }),
+                )
+                .await;
+        }
+    }
+    let sink = RecordingEscalationSink::new();
+    let loop_ = MetacognitionLoop::with_config(
+        ledger,
+        MetacognitionConfig {
+            feedback_drift_min_samples: 5,
+            feedback_drift_window: 5,
+            ..MetacognitionConfig::default()
+        },
+    );
+    loop_.set_alert_escalation_sink(Some(sink.clone()));
+    loop_.tick().await;
+
+    let calls = sink.calls();
+    assert_eq!(calls.len(), 1, "one drift condition: {calls:?}");
+    let (output, confidence, context) = &calls[0];
+    assert!(
+        output.starts_with("skill_feedback_drift:demo-skill — "),
+        "the condition key is the output prefix: {output}"
+    );
+    assert!(
+        output.contains("review the skill's feedback trend and rubric"),
+        "the card names the next action: {output}"
+    );
+    assert_eq!(*confidence, 0.5);
+    let context: serde_json::Value = serde_json::from_str(context).expect("context JSON");
+    assert_eq!(context["kind"], "skill_feedback_drift");
+    assert_eq!(context["channel"], "outcome");
+    assert_eq!(context["prior_rate"], 1.0);
+    assert_eq!(context["current_rate"], 0.0);
+    assert_eq!(context["prior_samples"], 5);
+    assert_eq!(context["current_samples"], 5);
+    assert_eq!(context["condition"], "skill_feedback_drift:demo-skill");
+    assert!(
+        context.get("recovery_signal").is_none(),
+        "skill feedback is manual-review-only: no self-recovery signal"
+    );
+
+    // The same persistent drift reuses the same condition and output, so the
+    // board converges on one logical card rather than a new card per tick.
+    loop_.tick().await;
+    let calls = sink.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, calls[1].0);
+}
+
+/// expect: "A label-validity divergence reaches the review board under its own condition"
+#[tokio::test]
+async fn label_validity_reaches_board_with_distinct_condition() {
+    let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
+    {
+        let ledger = ledger.read().await;
+        for _ in 0..5 {
+            ledger
+                .record_skill_span(
+                    "demo-skill",
+                    "outcome",
+                    serde_json::json!({ "success": true }),
+                )
+                .await;
+        }
+        for _ in 0..3 {
+            ledger
+                .record_skill_span(
+                    "demo-skill",
+                    "operator_feedback",
+                    serde_json::json!({ "accepted": false, "note": "missed intent" }),
+                )
+                .await;
+        }
+    }
+    let sink = RecordingEscalationSink::new();
+    let loop_ = MetacognitionLoop::with_config(ledger, MetacognitionConfig::default());
+    loop_.set_alert_escalation_sink(Some(sink.clone()));
+    loop_.tick().await;
+
+    let calls = sink.calls();
+    assert_eq!(calls.len(), 1, "one label-validity condition: {calls:?}");
+    let (output, _, context) = &calls[0];
+    assert!(
+        output.starts_with("skill_label_validity:demo-skill — "),
+        "the condition key is the output prefix: {output}"
+    );
+    assert!(
+        output.contains("audit rubric/label validity"),
+        "the card names the next action: {output}"
+    );
+    let context: serde_json::Value = serde_json::from_str(context).expect("context JSON");
+    assert_eq!(context["kind"], "skill_label_validity");
+    assert_eq!(context["outcome_rate"], 1.0);
+    assert_eq!(context["operator_acceptance_rate"], 0.0);
+    assert_eq!(context["outcome_samples"], 5);
+    assert_eq!(context["operator_samples"], 3);
+    assert_eq!(context["condition"], "skill_label_validity:demo-skill");
+    assert!(
+        context.get("recovery_signal").is_none(),
+        "label validity is manual-review-only: no self-recovery signal"
     );
 }
