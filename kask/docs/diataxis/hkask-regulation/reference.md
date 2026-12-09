@@ -226,9 +226,9 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:45-80` |
 | `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-138@signal_metric` |
 | `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:142-256@Signal` |
-| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:143-378@RegulationPolicy::default` |
+| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:212-265@CyberneticsLoop::with_set_points` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:213-266@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
@@ -277,7 +277,7 @@ Add a `RegulationReason` variant and its wire string
 (`kask/crates/hkask-regulation/src/regulation_policy.rs:18-63@RegulationReason`). Add one
 `RegulationRule` to `RegulationPolicy::default()` with the metric, deviation
 direction, target, reason, and an `ActionType`
-(`kask/crates/hkask-regulation/src/regulation_policy.rs:143-378@RegulationPolicy::default`).
+(`kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default`).
 
 Choose only:
 
