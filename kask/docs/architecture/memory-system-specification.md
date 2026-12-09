@@ -482,12 +482,12 @@ When a thread turn completes, the turn loop calls
 
 The host drainer publishes goal recall independently of turn completion.
 `kanban_goal_list` reads canonical history, not instructions to store whole-list
-copies. Publication failures remain retryable; indexing never prunes the goal.
-Each scheduling pass uses one full goal-store scan returning
-`HashMap<WebID, Vec<Goal>>`, with per-owner canonical validation before bounded
-work. `goal_list(owner)` returns `Vec<Goal>` after caller-owner filtering before
-decoding. Invalid current records and query failures remain visible errors;
-there is no rejection map or cache.
+copies. Publication failures remain retryable under bounded host-local backoff;
+indexing never prunes the goal. Each scheduling pass uses one full goal-store
+scan returning `HashMap<WebID, Vec<Goal>>`, with per-owner canonical validation
+before bounded work. `goal_list(owner)` returns `Vec<Goal>` after caller-owner
+filtering before decoding. Invalid current records and query failures remain
+visible errors; there is no rejection map or cache.
 See [GOAL_INTERFACE.md](../../mcp-servers/hkask-mcp-kata-kanban/GOAL_INTERFACE.md).
 Curator-turn detection is `agent_id.as_deref() == Some("Curator")`
 (`kask/crates/kask_bridge/src/memory/ingest.rs:217@write_turn`) — used for logging only; the write path routes by `InferenceProvenance` to `curator.db` (public) or `curator-private.db` (private). The curator store is behind the self-healing `CuratorStore`

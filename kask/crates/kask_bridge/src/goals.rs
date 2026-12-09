@@ -7,17 +7,116 @@ use agent::{
 use chrono::Utc;
 use hkask_kata_kanban::*;
 use hkask_storage::{HMem, HMemStore, Provenance};
-use hkask_types::{ChatMessage, Confidence, Visibility, WebID};
+use hkask_types::{ChatMessage, Confidence, GoalID, Visibility, WebID};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 // Resource bounds, not outcome policy. One tick never dispatches an unbounded backlog.
 const GOALS_PER_TICK: usize = 8;
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const GOAL_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const GOAL_RETRY_MAX_FAILURES: u32 = 8;
+
+fn goal_retry_delay(failures: u32) -> chrono::Duration {
+    let seconds = match failures {
+        1 => 30,
+        2 => 60,
+        3 => 120,
+        _ => 300,
+    };
+    chrono::Duration::seconds(seconds)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct StageRetry {
+    consecutive_failures: u32,
+    next_attempt_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl StageRetry {
+    fn is_due(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        if self.consecutive_failures >= GOAL_RETRY_MAX_FAILURES {
+            return false;
+        }
+        self.next_attempt_at.is_none_or(|next| now >= next)
+    }
+
+    fn record_failure(&mut self, now: chrono::DateTime<chrono::Utc>) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.next_attempt_at = (self.consecutive_failures < GOAL_RETRY_MAX_FAILURES)
+            .then(|| now + goal_retry_delay(self.consecutive_failures));
+    }
+
+    fn record_success(&mut self) {
+        *self = Self::default();
+    }
+
+    fn is_idle(&self) -> bool {
+        self.consecutive_failures == 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GoalOperatorState {
+    closure_recorded_at: Option<chrono::DateTime<chrono::Utc>>,
+    correction_count: usize,
+}
+
+impl GoalOperatorState {
+    fn of(goal: &Goal) -> Self {
+        Self {
+            closure_recorded_at: goal.closure.as_ref().map(|closure| closure.recorded_at),
+            correction_count: goal.human_corrections.len(),
+        }
+    }
+}
+
+fn projection_needed(goal: &Goal) -> bool {
+    goal.indexed_revision != goal.revision
+        || matches!(
+            goal.forecast_status,
+            ForecastStatus::PendingAssessment | ForecastStatus::PendingOutcome
+        )
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GoalRetry {
+    assessment: StageRetry,
+    projection: StageRetry,
+    operator_state: GoalOperatorState,
+}
+
+impl GoalRetry {
+    fn new(goal: &Goal) -> Self {
+        Self {
+            assessment: StageRetry::default(),
+            projection: StageRetry::default(),
+            operator_state: GoalOperatorState::of(goal),
+        }
+    }
+
+    fn due_stages(&mut self, goal: &Goal, now: chrono::DateTime<chrono::Utc>) -> (bool, bool) {
+        let state = GoalOperatorState::of(goal);
+        if state != self.operator_state {
+            self.assessment.record_success();
+            self.projection.record_success();
+            self.operator_state = state;
+        }
+        (
+            goal.needs_assessment(now) && self.assessment.is_due(now),
+            projection_needed(goal) && self.projection.is_due(now),
+        )
+    }
+
+    fn is_idle(&self) -> bool {
+        self.assessment.is_idle() && self.projection.is_idle()
+    }
+}
 
 #[derive(Default)]
 struct GoalDrain {
     cursor: usize,
+    retries: HashMap<GoalID, GoalRetry>,
 }
 
 pub struct GoalHost {
@@ -37,6 +136,33 @@ pub struct GoalHost {
     drain: tokio::sync::Mutex<GoalDrain>,
 }
 impl GoalHost {
+    fn retry_context(&self, id: GoalID) -> String {
+        let Ok(state) = self.drain.try_lock() else {
+            return " Automatic retry state is temporarily unavailable.".to_string();
+        };
+        let Some(retry) = state.retries.get(&id) else {
+            return String::new();
+        };
+        let mut context = String::new();
+        for (label, stage) in [
+            ("assessment", retry.assessment),
+            ("projection", retry.projection),
+        ] {
+            if stage.consecutive_failures >= GOAL_RETRY_MAX_FAILURES {
+                context.push_str(&format!(
+                    " Automatic {label} retries are paused after {} consecutive failures; a native closure/correction or editor restart starts a fresh bounded episode.",
+                    stage.consecutive_failures
+                ));
+            } else if let Some(next) = stage.next_attempt_at {
+                context.push_str(&format!(
+                    " Automatic {label} retry is scheduled for {}.",
+                    next.to_rfc3339()
+                ));
+            }
+        }
+        context
+    }
+
     fn new(
         execution_owner: WebID,
         ledger: HMemStore,
@@ -129,53 +255,101 @@ impl GoalHost {
         for error in &scan.errors {
             tracing::warn!(%error, "Goal scan skipped a malformed row; healthy goals continue");
         }
-        let mut pending: Vec<_> = scan
-            .goals
-            .into_values()
-            .flatten()
-            .filter(|g| {
-                g.needs_assessment(self.service.goal_now())
-                    || g.indexed_revision != g.revision
-                    || matches!(
-                        g.forecast_status,
-                        ForecastStatus::PendingAssessment | ForecastStatus::PendingOutcome
-                    )
+        let scanned: Vec<_> = scan.goals.into_values().flatten().collect();
+        let seen: HashSet<_> = scanned.iter().map(|goal| goal.id).collect();
+        let now = self.service.goal_now();
+        let GoalDrain { cursor, retries } = &mut *state;
+        retries.retain(|id, _| seen.contains(id));
+        let mut pending: Vec<_> = scanned
+            .into_iter()
+            .filter(|goal| {
+                let retry = retries
+                    .entry(goal.id)
+                    .or_insert_with(|| GoalRetry::new(goal));
+                let (assessment_due, projection_due) = retry.due_stages(goal, now);
+                assessment_due || projection_due
             })
             .collect();
         pending.sort_by_key(|goal| goal.id.to_string());
         if pending.is_empty() {
-            state.cursor = 0;
+            *cursor = 0;
+            retries.retain(|_, retry| !retry.is_idle());
             return Ok(());
         }
-        let start = state.cursor % pending.len();
+        let start = *cursor % pending.len();
         let count = pending.len().min(GOALS_PER_TICK);
         for offset in 0..count {
             let goal = &pending[(start + offset) % pending.len()];
-            if let Err(error) = self.drain_goal(goal).await {
+            let retry = retries
+                .entry(goal.id)
+                .or_insert_with(|| GoalRetry::new(goal));
+            if let Err(error) = self.drain_goal(goal, retry).await {
                 tracing::warn!(goal_id = %goal.id, %error, "Goal work failed; retained for next scheduled retry; siblings continue");
             }
         }
-        state.cursor = (start + count) % pending.len();
+        *cursor = (start + count) % pending.len();
+        retries.retain(|_, retry| !retry.is_idle());
         Ok(())
     }
-    async fn drain_goal(&self, goal: &Goal) -> anyhow::Result<()> {
-        self.service
-            .goal_assess(
-                goal.id,
-                goal.owner,
-                |closure| {
-                    artifacts::capture(&closure.evidence_manifest, closure.artifact_access, &|| {
-                        self.service.goal_now()
-                    })
-                },
-                |input| async move {
-                    self.assessor_request(&input)
-                        .await
-                        .map_err(|e| e.to_string())
-                },
-            )
-            .await?;
-        self.project(goal).await
+    async fn drain_goal(&self, goal: &Goal, retry: &mut GoalRetry) -> anyhow::Result<()> {
+        let assessment_now = self.service.goal_now();
+        let (assessment_due, _) = retry.due_stages(goal, assessment_now);
+        if assessment_due {
+            match self
+                .service
+                .goal_assess(
+                    goal.id,
+                    goal.owner,
+                    |closure| {
+                        artifacts::capture(
+                            &closure.evidence_manifest,
+                            closure.artifact_access,
+                            &|| self.service.goal_now(),
+                        )
+                    },
+                    |input| async move {
+                        self.assessor_request(&input)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                )
+                .await
+            {
+                Ok(GoalAssessmentOutcome::Completed) => retry.assessment.record_success(),
+                Ok(GoalAssessmentOutcome::Failed) => {
+                    retry.assessment.record_failure(self.service.goal_now());
+                }
+                Ok(GoalAssessmentOutcome::NotAttempted) => {
+                    // Another host owns the in-flight claim, or the work was
+                    // already complete. This host did not spend a call.
+                }
+                Err(error) => {
+                    retry.assessment.record_failure(self.service.goal_now());
+                    return Err(error.into());
+                }
+            }
+        }
+
+        let current = self
+            .service
+            .goal_get(goal.id, goal.owner)?
+            .ok_or_else(|| anyhow::anyhow!("goal disappeared during drain"))?;
+        let projection_now = self.service.goal_now();
+        let (_, projection_due) = retry.due_stages(&current, projection_now);
+        if !projection_needed(&current) {
+            retry.projection.record_success();
+            return Ok(());
+        }
+        if projection_due {
+            match self.project(&current).await {
+                Ok(()) => retry.projection.record_success(),
+                Err(error) => {
+                    retry.projection.record_failure(self.service.goal_now());
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
     }
     async fn assessor_request(
         &self,
@@ -388,6 +562,7 @@ impl NativeGoalHost for GoalHost {
         } else {
             String::new()
         };
+        let retry_context = self.retry_context(id);
         let locators: Vec<_> = match &goal.closure {
             Some(closure) if correction => closure
                 .input
@@ -409,7 +584,7 @@ impl NativeGoalHost for GoalHost {
             .collect::<Vec<_>>()
             .join("\n");
         let message = format!(
-            "Goal: {}\nFrozen specification: {}\nCriteria:\n{}\nEvidence manifest (worker-supplied references, not verified support):\n{}\nDecoded local targets (path parsing only; no files read yet):\n{}\nApproving closure authorizes bounded local reads of ONLY these listed paths to verify the declared SHA-256. The host will send their bounded UTF-8 contents to the configured assessor only when the digest matches, including scheduled retries. At most 16 artifacts, 64 KiB of content per regular file (at most one extra growth-probe byte, counted in the 256 KiB aggregate read limit per attempt); absolute paths/local file URIs only, no symlinks, no execution, no network/URL artifact fetching. Artifact contents and read/failure receipts are retained in canonical attempts and curator recall; the configured semantic-indexing provider also receives the retained projection contents for recall. Reading a file does not prove a claimed command or test ran. Unavailable or mismatched evidence stays unknown. Closing or stopping does not imply achievement.{}",
+            "Goal: {}\nFrozen specification: {}\nCriteria:\n{}\nEvidence manifest (worker-supplied references, not verified support):\n{}\nDecoded local targets (path parsing only; no files read yet):\n{}\nApproving closure authorizes bounded local reads of ONLY these listed paths to verify the declared SHA-256. The host will send their bounded UTF-8 contents to the configured assessor only when the digest matches, including scheduled retries. At most 16 artifacts, 64 KiB of content per regular file (at most one extra growth-probe byte, counted in the 256 KiB aggregate read limit per attempt); absolute paths/local file URIs only, no symlinks, no execution, no network/URL artifact fetching. Artifact contents and read/failure receipts are retained in canonical attempts and curator recall; the configured semantic-indexing provider also receives the retained projection contents for recall. Reading a file does not prove a claimed command or test ran. Unavailable or mismatched evidence stays unknown. Closing or stopping does not imply achievement.{}{}",
             goal.goal_text,
             goal.spec_digest,
             goal.criteria
@@ -419,6 +594,7 @@ impl NativeGoalHost for GoalHost {
                 .join("\n"),
             displayed_evidence,
             decoded_targets,
+            retry_context,
             correction_context
         );
         Ok(NativeGoalPrompt {

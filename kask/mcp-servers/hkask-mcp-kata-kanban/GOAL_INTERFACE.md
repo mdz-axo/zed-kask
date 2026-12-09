@@ -100,7 +100,11 @@ canonical state normally rather than relying on the scan snapshot.
 The service owns two complete background work operations:
 
 - `goal_assess(id, owner, capture, assess)` owns claim acquisition, expiry,
-  input persistence, result validation, conditional finalization, and scoring.
+  input persistence, result validation, conditional finalization, and scoring,
+  and returns `Completed` or `Failed` only when this call claimed and finalized
+  an attempt. `NotAttempted` means the work was already complete or another
+  process holds the live claim, so the caller must not charge it as its own
+  success or failure.
   The callbacks only capture evidence and request independent inference.
   A private token and expiry coordinate separate processes. An active claim
   skips capture/inference; an expired attempt becomes a retained failure.
@@ -181,10 +185,18 @@ the exact current row/vector or atomically repairs that single record for the
 active producer. Canonical goals are never deleted by successful indexing.
 
 The scheduled host remains gated by `curator.always_on`; disabling it warns and
-retains work. Missing inference/indexing capabilities are visible and retryable.
-Tests cross public MCP create, distinct native-session attribution, actual native
-tools and the drainer with file-backed stores. Foreign ownership is denied before
-prompting and again at submission, even with forged native-looking declaration
-source. Native inputs reject identity/source fields; only an offered explicit
-selection records a decision. These are not deployed-editor end-to-end claims;
-changed native assembly still requires rebuild, restart and actual human interaction.
+retains work. Missing inference/indexing capabilities are visible and retryable
+under a host-local bounded backoff: assessment and projection fail independently
+at 30s, 60s, 120s, then a 300s cap, and eight consecutive failures pause that
+stage. Success resets its stage; a native closure or correction resets both; a
+restart clears the host-local state and permits a fresh bounded episode. The
+pause and retry counters are scheduling state, not canonical goal state, so the
+canonical row shape and schema version are unchanged. The native goal prompt
+reports a scheduled or paused retry when one exists; the retry map stays private
+to the host that owns the scheduling decision. Tests cross public MCP create,
+distinct native-session attribution, actual native tools and the drainer with
+file-backed stores. Foreign ownership is denied before prompting and again
+at submission, even with forged native-looking declaration source. Native inputs
+reject identity/source fields; only an offered explicit selection records a
+decision. These are not deployed-editor end-to-end claims; changed native assembly
+still requires rebuild, restart and actual human interaction.

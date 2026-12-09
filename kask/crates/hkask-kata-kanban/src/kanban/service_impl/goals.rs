@@ -613,6 +613,11 @@ impl KanbanService {
     /// Own the complete assessment transaction sequence. Callers supply only
     /// evidence capture and independent inference, never lease/completion messages.
     ///
+    /// Returns `Completed` or `Failed` only when this call claimed and finalized
+    /// an assessment attempt. A no-op (work already complete or another host
+    /// holds the claim) returns `NotAttempted`, so callers must not treat it as
+    /// their own success/failure.
+    ///
     /// The capture/assess closure results carry String errors by the D8 seam
     /// contract: both closures are implemented in kask_bridge, where String
     /// errors are accepted (check-string-errors gate scope note), and the
@@ -624,7 +629,7 @@ impl KanbanService {
         owner: WebID,
         capture: C,
         assess: A,
-    ) -> Result<(), KanbanError>
+    ) -> Result<GoalAssessmentOutcome, KanbanError>
     where
         C: FnOnce(&NativeGoalClosure) -> Result<Vec<GoalArtifactSnapshot>, String>, // string-error-ok
         A: FnOnce(GoalAssessmentInput) -> F,
@@ -634,7 +639,7 @@ impl KanbanService {
             .goal_get(id, owner)?
             .ok_or_else(|| Self::goal_not_found(id))?;
         if !current.needs_assessment(self.goal_now()) {
-            return Ok(());
+            return Ok(GoalAssessmentOutcome::NotAttempted);
         }
         let closure = &current
             .closure
@@ -689,7 +694,7 @@ impl KanbanService {
             Ok(true)
         })?;
         if !claimed {
-            return Ok(());
+            return Ok(GoalAssessmentOutcome::NotAttempted);
         }
         let input = goal
             .assessments
@@ -705,6 +710,7 @@ impl KanbanService {
             }),
             Ok(_) => assess(input).await,
         };
+        let mut outcome = GoalAssessmentOutcome::NotAttempted;
         self.transition_goal(id, owner, true, |goal| {
             if !goal
                 .assessment_claim
@@ -717,6 +723,11 @@ impl KanbanService {
                 validate_assessment(goal, &reply).map_err(|e| e.to_string())?;
                 Ok(reply)
             });
+            outcome = if result.is_ok() {
+                GoalAssessmentOutcome::Completed
+            } else {
+                GoalAssessmentOutcome::Failed
+            };
             goal.assessments
                 .last_mut()
                 .ok_or_else(|| invalid("assessment absent"))?
@@ -725,7 +736,7 @@ impl KanbanService {
             resolve_forecast(goal, self.goal_now())?;
             Ok(true)
         })?;
-        Ok(())
+        Ok(outcome)
     }
 
     /// Prepare outside the canonical lock; publish and acknowledge only while

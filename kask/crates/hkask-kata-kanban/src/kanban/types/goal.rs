@@ -184,6 +184,19 @@ pub(crate) struct AssessmentClaim {
     pub token: String,
     pub expires_at: DateTime<Utc>,
 }
+/// The caller-visible result of one `goal_assess` invocation. The canonical
+/// attempt record remains the durable source of truth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalAssessmentOutcome {
+    /// No attempt was claimed: the work was already complete or another host
+    /// owns the live claim.
+    NotAttempted,
+    /// This call claimed and finalized an attempt whose result was accepted.
+    Completed,
+    /// This call claimed and finalized an attempt whose result was a failure.
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssessmentAttempt {
     pub input: GoalAssessmentInput,

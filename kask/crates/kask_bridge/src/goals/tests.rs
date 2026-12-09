@@ -13,6 +13,8 @@ mod drain;
 #[derive(Default)]
 struct Provider {
     fail: AtomicBool,
+    fail_assessment: AtomicBool,
+    fail_embedding: AtomicBool,
     block_assessor: AtomicBool,
     resume_assessor: Arc<tokio::sync::Notify>,
     bad_findings: AtomicBool,
@@ -20,6 +22,17 @@ struct Provider {
     forged_evidence: AtomicBool,
     embedding_calls: AtomicUsize,
     requests: std::sync::Mutex<Vec<Vec<ChatMessage>>>,
+    failure_clock: std::sync::Mutex<Option<(Arc<std::sync::Mutex<chrono::DateTime<Utc>>>, i64)>>,
+}
+
+impl Provider {
+    fn advance_failure_clock(
+        failure_clock: &Option<(Arc<std::sync::Mutex<chrono::DateTime<Utc>>>, i64)>,
+    ) {
+        if let Some((clock, seconds)) = failure_clock {
+            *clock.lock().expect("clock") += chrono::Duration::seconds(*seconds);
+        }
+    }
 }
 impl InferencePort for Provider {
     fn generate(
@@ -47,17 +60,19 @@ impl InferencePort for Provider {
             .expect("request capture")
             .push(messages.to_vec());
         let messages = messages.to_vec();
-        let fail = self.fail.load(Ordering::SeqCst);
+        let fail = self.fail.load(Ordering::SeqCst) || self.fail_assessment.load(Ordering::SeqCst);
         let blocked = self.block_assessor.load(Ordering::SeqCst);
         let resume = self.resume_assessor.clone();
         let malformed = self.bad_findings.load(Ordering::SeqCst);
         let artifact_findings = self.artifact_findings.load(Ordering::SeqCst);
         let forged_evidence = self.forged_evidence.load(Ordering::SeqCst);
+        let failure_clock = self.failure_clock.lock().expect("failure clock").clone();
         Box::pin(async move {
             if blocked {
                 resume.notified().await;
             }
             if fail {
+                Self::advance_failure_clock(&failure_clock);
                 return Err(InferenceError::Generation(
                     "injected assessor outage".into(),
                 ));
@@ -116,9 +131,11 @@ impl InferencePort for Provider {
         self.embedding_calls.fetch_add(1, Ordering::SeqCst);
         let model = model.to_string();
         let count = texts.len();
-        let fail = self.fail.load(Ordering::SeqCst);
+        let fail = self.fail.load(Ordering::SeqCst) || self.fail_embedding.load(Ordering::SeqCst);
+        let failure_clock = self.failure_clock.lock().expect("failure clock").clone();
         Box::pin(async move {
             if fail {
+                Self::advance_failure_clock(&failure_clock);
                 return Err(EmbeddingGenerationError::Connection(
                     "injected semantic outage".into(),
                 ));
