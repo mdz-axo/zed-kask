@@ -97,6 +97,42 @@ mod tests {
         }
     }
 
+    /// expect: "Partial sense coverage is named by metric in the status snapshot"
+    #[gpui::test]
+    async fn snapshot_carries_per_metric_sensor_coverage(_cx: &mut gpui::TestAppContext) {
+        let ledger = Arc::new(tokio::sync::RwLock::new(
+            hkask_regulation::RegulationLedger::default(),
+        ));
+        // Use the cybernetics loop's own handle so this test need not name
+        // parking_lot directly just to construct the shared lock.
+        let cybernetics = hkask_regulation::CyberneticsLoop::new(Arc::clone(&ledger));
+        let coverage_handle = cybernetics.sensor_coverage_handle();
+        *coverage_handle.write() = hkask_regulation::SensorCoverage {
+            measured: vec![hkask_regulation::SignalMetric::VarietyDeficit],
+            no_data: vec![hkask_regulation::SignalMetric::ToolReliability],
+            unavailable: Vec::new(),
+        };
+        let loop_ =
+            Arc::new(MetacognitionLoop::new(ledger).with_sensor_coverage_source(coverage_handle));
+        loop_.tick().await;
+        let provider = BridgeMetacognitionProvider::new(loop_);
+
+        let snapshot = provider
+            .health_snapshot_json()
+            .await
+            .expect("a ticked loop has a snapshot");
+
+        assert_eq!(
+            snapshot["sensor_coverage"]["measured"],
+            json!(["variety_deficit"])
+        );
+        assert_eq!(
+            snapshot["sensor_coverage"]["no_data"],
+            json!(["tool_reliability"])
+        );
+        assert_eq!(snapshot["sensor_coverage"]["unavailable"], json!([]));
+    }
+
     /// expect: "A disabled Curator still reports its mode and its board backlog"
     #[gpui::test]
     async fn no_snapshot_still_reports_mode_and_board_backlog(cx: &mut gpui::TestAppContext) {
@@ -169,6 +205,31 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
                 "panel_absence": format!("{:?}", s.loop_view.panel_absence).to_lowercase(),
                 "outcome_trust": format!("{:?}", s.loop_view.outcome_trust).to_lowercase(),
                 "liveness_trust": format!("{:?}", s.loop_view.liveness_trust).to_lowercase(),
+                // Per-metric sense coverage. `measured` includes healthy
+                // zeros; `no_data` is a quiet window; `unavailable` is a
+                // configured source that could not be read. Keeping the
+                // identities lets status say "partly observed" without
+                // letting quiet channels mask a measured defect.
+                "sensor_coverage": {
+                    "measured": s
+                        .sensor_coverage
+                        .measured
+                        .iter()
+                        .map(|metric| metric.as_str())
+                        .collect::<Vec<_>>(),
+                    "no_data": s
+                        .sensor_coverage
+                        .no_data
+                        .iter()
+                        .map(|metric| metric.as_str())
+                        .collect::<Vec<_>>(),
+                    "unavailable": s
+                        .sensor_coverage
+                        .unavailable
+                        .iter()
+                        .map(|metric| metric.as_str())
+                        .collect::<Vec<_>>(),
+                },
             });
             // Merge the editor-process memory-health section. The
             // `editor_store` scope distinguishes it from the Curator MCP

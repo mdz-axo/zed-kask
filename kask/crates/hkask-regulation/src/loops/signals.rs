@@ -1,6 +1,7 @@
 //! Signal types — metrics, afferent signals, deviations, and deviation direction.
 //!
-//! These types have no Regulation-internal dependencies — only LoopId, serde, and chrono.
+//! These types depend only on the loop-view `LoopId`/`SenseReading` vocabulary,
+//! serde, and chrono.
 
 use super::core::LoopId;
 
@@ -124,6 +125,40 @@ signal_metric! {
 impl std::fmt::Display for SignalMetric {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+/// Per-metric sense coverage for one sensor-bus pass.
+///
+/// The three lists are mutually exclusive because `SensorBus` registers one
+/// provider per metric. Keeping the metric identities prevents a quiet
+/// channel from being confused with a broken one and lets the status surface
+/// name exactly what was measured.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SensorCoverage {
+    /// Providers that returned a real measurement, including a healthy zero.
+    pub measured: Vec<SignalMetric>,
+    /// Providers that legitimately had nothing to report in this window.
+    pub no_data: Vec<SignalMetric>,
+    /// Configured providers whose source could not be read.
+    pub unavailable: Vec<SignalMetric>,
+}
+
+impl SensorCoverage {
+    /// Collapse coverage to the aggregate sense-input reading. `Fault` is
+    /// conservative: any unreadable configured source wins. `Partial` keeps
+    /// mixed measurement/no-data coverage distinct from both a fully measured
+    /// set and a wholly quiet one.
+    pub fn reading(&self) -> super::core::SenseReading {
+        if !self.unavailable.is_empty() {
+            super::core::SenseReading::Fault
+        } else if self.measured.is_empty() {
+            super::core::SenseReading::Idle
+        } else if self.no_data.is_empty() {
+            super::core::SenseReading::Empty
+        } else {
+            super::core::SenseReading::Partial
+        }
     }
 }
 

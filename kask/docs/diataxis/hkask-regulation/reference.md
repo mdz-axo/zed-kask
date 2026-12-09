@@ -232,7 +232,7 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 | `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:51-59` |
 | `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:72-114` |
 | `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-127@signal_metric` |
-| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:132-288@Signal` |
+| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:167-283@Signal` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
 | Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:214-267@CyberneticsLoop::with_set_points` |

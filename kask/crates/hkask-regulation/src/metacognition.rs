@@ -128,6 +128,10 @@ pub struct HealthSnapshot {
     /// loop_model, panel_absence, and outcome_trust into a single `Reading`
     /// that distinguishes wiring-closed from turning from working.
     pub loop_view: crate::loops::LoopView,
+    /// Per-metric sense coverage behind `loop_view`. Kept alongside the
+    /// composite reading so partial observation is named, not promoted to
+    /// full health or collapsed into total non-observation.
+    pub sensor_coverage: crate::loops::SensorCoverage,
     /// Latest advisory inference-health forecast, when the sensor is enabled.
     /// Advisory only; never an actuator.
     pub inference_forecast: Option<crate::InferenceHealthForecast>,
@@ -248,8 +252,8 @@ pub struct MetacognitionLoop {
     stage_actions: crate::loops::StageActions,
     /// Shared readback slot written by the advisory forecast sensor.
     inference_forecast: Arc<parking_lot::RwLock<Option<crate::InferenceHealthForecast>>>,
-    /// Latest aggregate sense-input reading from CyberneticsLoop.
-    sensor_reading: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
+    /// Latest per-metric sense coverage from CyberneticsLoop.
+    sensor_coverage: Arc<parking_lot::RwLock<crate::loops::SensorCoverage>>,
 }
 
 impl MetacognitionLoop {
@@ -272,7 +276,9 @@ impl MetacognitionLoop {
             alert_escalation_sink: RwLock::new(None),
             stage_actions: crate::loops::StageActions::new(),
             inference_forecast: Arc::new(parking_lot::RwLock::new(None)),
-            sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
+            sensor_coverage: Arc::new(parking_lot::RwLock::new(
+                crate::loops::SensorCoverage::default(),
+            )),
         }
     }
 
@@ -286,14 +292,15 @@ impl MetacognitionLoop {
         self
     }
 
-    /// Share CyberneticsLoop's aggregate sense-input reading so LoopView can
-    /// distinguish a real zero from a missing or broken sensor.
+    /// Share CyberneticsLoop's per-metric sense coverage so LoopView can
+    /// distinguish a real zero from quiet or broken sources without letting
+    /// one quiet metric mask another metric's defect.
     #[must_use = "builder methods must be chained or assigned"]
-    pub fn with_sensor_reading_source(
+    pub fn with_sensor_coverage_source(
         mut self,
-        source: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
+        source: Arc<parking_lot::RwLock<crate::loops::SensorCoverage>>,
     ) -> Self {
-        self.sensor_reading = source;
+        self.sensor_coverage = source;
         self
     }
 
@@ -383,7 +390,8 @@ impl MetacognitionLoop {
     ///   delivery failures from this loop's own act phase count as unmet
     ///   demand too: computed-but-undelivered feedback is a live defect.
     /// - `panel_absence`: `Idle` before the first cycle, otherwise the sensor
-    ///   bus reading (`Empty` for a measured zero, `Idle` for no data,
+    ///   bus reading (`Empty` for full measurement, `Partial` for mixed
+    ///   measurement/no-data coverage, `Idle` when every source is quiet,
     ///   `Fault` for a configured source that could not be read, `Unknown`
     ///   when the reading itself is unavailable).
     /// - `outcome_trust`: `Unverified`; acceptance cannot establish causal efficacy.
@@ -432,8 +440,8 @@ impl MetacognitionLoop {
         };
 
         // Panel absence: preserve the distinction the sensor bus reports.
-        // Before the first cycle the loop has not ticked; after it, a Fault
-        // or Idle reading must not be flattened into a real zero.
+        // Before the first cycle the loop has not ticked; after it, Fault,
+        // Partial, or Idle must not be flattened into a real zero.
         let panel_absence = if total_cycles == 0 {
             SenseReading::Idle
         } else {
@@ -456,7 +464,8 @@ impl MetacognitionLoop {
         let native_first_rate = ledger.native_first_rate().await;
         drop(ledger); // release the read lock before acting
 
-        let sensor_reading = *self.sensor_reading.read();
+        let sensor_coverage = self.sensor_coverage.read().clone();
+        let sensor_reading = sensor_coverage.reading();
         let mut snapshot = HealthSnapshot {
             timestamp: chrono::Utc::now(),
             inference_forecast: self.inference_forecast.read().clone(),
@@ -465,6 +474,7 @@ impl MetacognitionLoop {
             loop_view: Self::compute_loop_view(&regulation_health, sensor_reading, 0),
             ledger_health,
             regulation_health,
+            sensor_coverage,
             // Filled in after `compare` produces the alerts below.
             escalation_count: 0,
             metacognition_delivery_failures: 0,

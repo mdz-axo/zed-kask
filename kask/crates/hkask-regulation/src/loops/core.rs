@@ -191,24 +191,32 @@ impl LoopMetrics {
 
 // ── Trust/absence assembly layer (loop-view assembly) ──────────────────────────
 
-/// Four-way absence distinction for sense inputs (loop-view absence module).
+/// Five-way absence/coverage distinction for sense inputs (loop-view absence
+/// module).
 ///
 /// The `.rules` `unwrap_or(0)` trap exists because this distinction is missing:
 /// a DB outage returning 0 is read as "no deviation." This enum makes the
 /// distinction a type — `Empty` is a real zero, `Fault` is an error, `Unknown`
-/// is a None, and `Idle` means the sensor hasn't ticked yet.
+/// is a None, `Idle` means the sensor hasn't ticked yet, and `Partial` means
+/// some metrics were measured while others legitimately had no data.
 ///
 /// The defining discipline: empty is never blank. `idle` / `fault` /
-/// `unknown` are distinct; unobserved counters are neither healthy nor broken.
+/// `unknown` / `partial` are distinct; unobserved counters are neither healthy
+/// nor broken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SenseReading {
     /// No data — counter at 0, but the sensor ticked and returned 0. This is
     /// a real measurement, not an absence.
     Empty,
-    /// Wired but not yet ticked — the sensor has never run. Distinct from
-    /// `Empty` (which is a real zero) and `Fault` (which is an error).
+    /// Wired but not yet ticked, or every registered source had no data.
+    /// Distinct from `Empty` (which is a real zero), `Partial` (which has
+    /// some measurements), and `Fault` (which is an error).
     Idle,
+    /// Some metrics produced a real measurement while others legitimately had
+    /// no data. Partial coverage is not a fault and must not mask a real
+    /// regulation defect reported by a measured metric.
+    Partial,
     /// Tick fired but returned an error — the sensor is broken. Distinct
     /// from `Unknown` (which is a None, not an error).
     Fault,
@@ -382,27 +390,27 @@ impl LoopView {
     /// Priority order (first match wins):
     /// 1. `NeverRun` -> `WiringClosed` — the loop is wired but has never
     ///    ticked. This is the dominant failure mode.
-    /// 2. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
-    ///    but can't sense.
-    /// 3. `Unknown` -> `Unobserved` — we can't read the sensor.
-    /// 4. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
-    ///    observed, and claiming homeostasis would fabricate an observation.
+    /// 2. `Fault` -> `Broken` — a configured sensor source is unreadable.
+    /// 3. `Stalled` -> `Broken` — deviations exist with no typed
+    ///    disposition (sensed, then dropped with no action) or a typed
+    ///    disposition was not retained (computed, then lost). Missing or
+    ///    quiet coverage must never mask this live defect.
+    /// 4. `Unknown` -> `Unobserved` — we can't read the sensor.
     /// 5. `NotProducing` -> `WiringClosed` — the chain is wired but not
     ///    turning (no ticks firing).
     /// 6. `Untrusted` -> `Broken` — the loop is turning but actions are
     ///    making things worse.
-    /// 7. `Stalled` -> `Broken` — deviations exist with no typed
-    ///    disposition (sensed, then dropped with no action) or a typed
-    ///    disposition was not retained (computed, then lost): both are live
-    ///    defects rather than "not enough data".
+    /// 7. `Idle` -> `Unobserved` — no registered source produced a
+    ///    measurement; claiming homeostasis would fabricate an observation.
     /// 8. `Stale` -> `WiringClosed` — the writer stopped; a stale loop
     ///    cannot claim a current Homeostatic/Turning observation. Stronger
     ///    fault/stalled evidence above keeps precedence over staleness.
     /// 9. `Trusted` + `Producing` -> `Turning` — the loop is turning and
     ///    working with verified impact.
     /// 10. `Producing` -> `Homeostatic` — the loop met its latest cycle's
-    ///     demand with impact unverified, stated as a caveat rather than
-    ///     collapsing the state into "not enough data".
+    ///     demand with impact unverified. `Partial` coverage reaches this
+    ///     branch: measured signals determine demand; the coverage caveat is
+    ///     rendered separately rather than promoted to full observability.
     /// 11. Default -> `Unobserved` — genuinely not enough data to tell.
     pub fn compute_reading(
         loop_model: LoopModel,
@@ -424,14 +432,16 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 3: If we can't read the sensor, we can't tell the state.
-        if panel_absence == SenseReading::Unknown {
-            return Reading::Unobserved;
+        // Priority 3: Unmet demand is a live defect independent of coverage. It
+        // used to sit below Idle, so one quiet sensor could hide another
+        // sensor's undispositioned deviation or lost delivery. A measured
+        // signal must remain actionable even when a sibling has no data.
+        if loop_model == LoopModel::Stalled {
+            return Reading::Broken;
         }
 
-        // Priority 4: An unticked sensor observes nothing — homeostasis
-        // would be a fabricated observation.
-        if panel_absence == SenseReading::Idle {
+        // Priority 4: If we can't read the sensor, we can't tell the state.
+        if panel_absence == SenseReading::Unknown {
             return Reading::Unobserved;
         }
 
@@ -447,16 +457,11 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 7: Demand unmet — a deviation with no typed disposition
-        // (the unacknowledged-alarm class) or a typed disposition whose
-        // delivery was not retained (the computed-but-lost class). This used
-        // to fall to the default `Unobserved` ("not enough data"), reading a
-        // live defect as an absence (observed live through 2026-11-02: the
-        // chronic `deviations: 1, advisories_computed: 0` signature read
-        // `unobserved` for weeks while a below-threshold native-first rate
-        // was silently dropped by the policy).
-        if loop_model == LoopModel::Stalled {
-            return Reading::Broken;
+        // Priority 7: No registered source produced a measurement. This is
+        // a quiet observation window, not an unreadable sensor; the status
+        // surface renders that distinction from the coverage list.
+        if panel_absence == SenseReading::Idle {
+            return Reading::Unobserved;
         }
 
         // Priority 8: If the writer stopped, a current Homeostatic/Turning
@@ -473,6 +478,8 @@ impl LoopView {
 
         // Priority 10: The chain met its cycle's demand with impact
         // unverified — healthy homeostasis, the ordinary quiet session.
+        // `Partial` coverage reaches this branch: demand is assessed on the
+        // measured signals, while the status surface names the quiet ones.
         // `Unverified` is the only production outcome reading since the
         // rollout-impact pathway retired (2026-10-31); before this branch
         // every such session read `Unobserved` indefinitely.

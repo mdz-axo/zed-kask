@@ -1114,7 +1114,7 @@ async fn memory_observations_report_all_metrics_and_recovery() {
         "only configuration remains observable without a store"
     );
     assert_eq!(
-        *regulation.sensor_reading_handle().read(),
+        regulation.sensor_coverage_handle().read().reading(),
         crate::loops::SenseReading::Fault,
         "an unavailable configured store must not read as healthy"
     );

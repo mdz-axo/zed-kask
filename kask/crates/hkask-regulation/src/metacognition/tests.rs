@@ -1,5 +1,12 @@
 use super::*;
 
+fn fully_measured_coverage() -> crate::loops::SensorCoverage {
+    crate::loops::SensorCoverage {
+        measured: vec![crate::loops::SignalMetric::ToolReliability],
+        ..Default::default()
+    }
+}
+
 /// Records board deliveries so the skill-feedback routing contract can be
 /// asserted without a real kanban server.
 struct RecordingEscalationSink {
@@ -230,6 +237,31 @@ fn loop_view_treats_no_data_and_unknown_as_unobserved() {
         let view = MetacognitionLoop::compute_loop_view(&health, reading, 0);
         assert_eq!(view.reading, crate::loops::Reading::Unobserved);
     }
+}
+
+/// Mixed coverage must preserve both sides of the feedback contract: a
+/// measured homeostatic cycle remains an observation, and a measured defect
+/// remains Broken even when a sibling sensor is quiet.
+#[test]
+fn loop_view_partial_coverage_keeps_demand_visible() {
+    let met = RegulationHealth {
+        total_cycles: 10,
+        last_cycle_completed_at: Some(chrono::Utc::now()),
+        ..Default::default()
+    };
+    let view = MetacognitionLoop::compute_loop_view(&met, crate::loops::SenseReading::Partial, 0);
+    assert_eq!(view.reading, crate::loops::Reading::Homeostatic);
+
+    let defect = RegulationHealth {
+        total_cycles: 10,
+        last_cycle_completed_at: Some(chrono::Utc::now()),
+        last_cycle_undispositioned: 1,
+        ..Default::default()
+    };
+    let view =
+        MetacognitionLoop::compute_loop_view(&defect, crate::loops::SenseReading::Partial, 0);
+    assert_eq!(view.loop_model, crate::loops::LoopModel::Stalled);
+    assert_eq!(view.reading, crate::loops::Reading::Broken);
 }
 
 /// expect: "Operator acceptance uses the emitted boolean payload and excludes malformed observations."
@@ -577,9 +609,9 @@ async fn failed_skill_feedback_delivery_reads_broken() {
     let ledger = Arc::new(TokioRwLock::new(RegulationLedger::default()));
     seed_label_validity(&ledger).await;
     let loop_ = MetacognitionLoop::with_config(ledger, MetacognitionConfig::default())
-        .with_sensor_reading_source(Arc::new(parking_lot::RwLock::new(
-            crate::loops::SenseReading::Empty,
-        )));
+        .with_sensor_coverage_source(Arc::new(
+            parking_lot::RwLock::new(fully_measured_coverage()),
+        ));
     loop_.set_alert_escalation_sink(Some(FailingEscalationSink::new()));
     loop_.tick().await;
 
@@ -599,9 +631,9 @@ async fn changed_skill_alert_output_delivers_immediately() {
     seed_label_validity(&ledger).await;
     let sink = RecordingEscalationSink::new();
     let loop_ = MetacognitionLoop::with_config(Arc::clone(&ledger), MetacognitionConfig::default())
-        .with_sensor_reading_source(Arc::new(parking_lot::RwLock::new(
-            crate::loops::SenseReading::Empty,
-        )));
+        .with_sensor_coverage_source(Arc::new(
+            parking_lot::RwLock::new(fully_measured_coverage()),
+        ));
     loop_.set_alert_escalation_sink(Some(sink.clone()));
     loop_.tick().await;
     assert_eq!(sink.calls().len(), 1);
@@ -630,9 +662,9 @@ async fn failed_skill_feedback_delivery_is_retried() {
     seed_label_validity(&ledger).await;
     let sink = FailingEscalationSink::new();
     let loop_ = MetacognitionLoop::with_config(ledger, MetacognitionConfig::default())
-        .with_sensor_reading_source(Arc::new(parking_lot::RwLock::new(
-            crate::loops::SenseReading::Empty,
-        )));
+        .with_sensor_coverage_source(Arc::new(
+            parking_lot::RwLock::new(fully_measured_coverage()),
+        ));
     loop_.set_alert_escalation_sink(Some(sink.clone()));
     loop_.tick().await;
     assert_eq!(sink.calls(), 1);
@@ -649,9 +681,9 @@ async fn confirmed_skill_feedback_delivery_reads_homeostatic() {
     seed_label_validity(&ledger).await;
     let sink = RecordingEscalationSink::new();
     let loop_ = MetacognitionLoop::with_config(ledger, MetacognitionConfig::default())
-        .with_sensor_reading_source(Arc::new(parking_lot::RwLock::new(
-            crate::loops::SenseReading::Empty,
-        )));
+        .with_sensor_coverage_source(Arc::new(
+            parking_lot::RwLock::new(fully_measured_coverage()),
+        ));
     loop_.set_alert_escalation_sink(Some(sink));
     loop_.tick().await;
 

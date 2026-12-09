@@ -166,17 +166,64 @@ fn prompted_triggers_tracked_separately_from_manual() {
 
 // ── LoopView tests (F2 + F5) ───────────────────────────────────────────
 
-/// Pin F5: `SenseReading` has four distinct variants. Empty is never
-/// blank — idle, fault, and unknown are distinct states, not a single
-/// "no data" bucket.
+/// Pin F5: `SenseReading` has five distinct variants. Empty is never
+/// blank — idle, partial, fault, and unknown are distinct states, not a
+/// single "no data" bucket.
 #[test]
-fn sense_reading_distinguishes_four_states() {
-    assert_ne!(SenseReading::Empty, SenseReading::Idle);
-    assert_ne!(SenseReading::Empty, SenseReading::Fault);
-    assert_ne!(SenseReading::Empty, SenseReading::Unknown);
-    assert_ne!(SenseReading::Idle, SenseReading::Fault);
-    assert_ne!(SenseReading::Idle, SenseReading::Unknown);
-    assert_ne!(SenseReading::Fault, SenseReading::Unknown);
+fn sense_reading_distinguishes_five_states() {
+    let states = [
+        SenseReading::Empty,
+        SenseReading::Idle,
+        SenseReading::Partial,
+        SenseReading::Fault,
+        SenseReading::Unknown,
+    ];
+    for (index, state) in states.iter().enumerate() {
+        for other in &states[index + 1..] {
+            assert_ne!(state, other);
+        }
+    }
+}
+
+/// Quiet coverage must not mask a live defect, while a measured homeostatic
+/// cycle remains a real observation with partial coverage.
+#[test]
+fn loop_view_partial_coverage_preserves_demand_and_defects() {
+    let defect = LoopView::new(
+        LoopModel::Stalled,
+        SenseReading::Partial,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        defect.reading,
+        Reading::Broken,
+        "a measured, undispositioned deviation remains Broken despite a quiet sibling"
+    );
+
+    let all_quiet_defect = LoopView::new(
+        LoopModel::Stalled,
+        SenseReading::Idle,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        all_quiet_defect.reading,
+        Reading::Broken,
+        "coverage never erases an already-recorded unmet demand"
+    );
+
+    let met = LoopView::new(
+        LoopModel::Producing,
+        SenseReading::Partial,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        met.reading,
+        Reading::Homeostatic,
+        "measured signals can establish demand met; coverage is reported separately"
+    );
 }
 
 /// Pin F2: `LoopView` composes four modules into a `Reading`. The

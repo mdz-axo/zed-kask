@@ -179,9 +179,10 @@ pub struct CyberneticsLoop {
     delivery_tally: Mutex<DeliveryTally>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
-    /// Latest aggregate sense-input reading, shared with metacognition so
-    /// LoopView can distinguish a real zero from a missing or broken sensor.
-    sensor_reading: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
+    /// Latest per-metric sense coverage, shared with metacognition so LoopView
+    /// can distinguish a real zero from quiet or broken sources without
+    /// letting one quiet metric mask another metric's defect.
+    sensor_coverage: Arc<parking_lot::RwLock<crate::loops::SensorCoverage>>,
     observations: parking_lot::Mutex<HashMap<crate::loops::SignalMetric, crate::loops::Signal>>,
     /// Optional context-server health source retained so advisory construction
     /// can carry the current fleet counts as quantitative trigger evidence.
@@ -271,7 +272,9 @@ impl CyberneticsLoop {
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
             delivery_tally: Mutex::new(DeliveryTally::default()),
             sensor_registry,
-            sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
+            sensor_coverage: Arc::new(parking_lot::RwLock::new(
+                crate::loops::SensorCoverage::default(),
+            )),
             observations: parking_lot::Mutex::new(HashMap::new()),
             context_server_health_source: None,
         }
@@ -422,9 +425,9 @@ impl CyberneticsLoop {
         Arc::clone(&self.inference_forecast_latest)
     }
 
-    /// Latest aggregate sense-input reading for LoopView.
-    pub fn sensor_reading_handle(&self) -> Arc<parking_lot::RwLock<crate::loops::SenseReading>> {
-        Arc::clone(&self.sensor_reading)
+    /// Latest per-metric sense coverage for LoopView and the status surface.
+    pub fn sensor_coverage_handle(&self) -> Arc<parking_lot::RwLock<crate::loops::SensorCoverage>> {
+        Arc::clone(&self.sensor_coverage)
     }
 
     /// Wire a context-server health source so the cybernetics loop can sense

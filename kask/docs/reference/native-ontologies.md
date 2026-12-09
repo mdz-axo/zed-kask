@@ -161,6 +161,19 @@ resolve through the ladder (never a fabricated anchor), and an `authority`
 discipline; resolution is exact under the same normalization
 (`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3306@resolve_derived`).
 
+The reference-model corpus was refreshed on 2026-12-09 to sealed run
+`b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
+(310,743 passages). Its additions include the two-component memory model
+(`corpus:zk-ref-open::fine:utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0`,
+CC BY 4.0), which grounds `forgetting_curve`, and two operator-owned
+commentary records for the analytic-rubric and rubric-anatomy models
+(`corpus:zk-ref-open::fine:utf8-6e65696c2d6261747461676c69612d646576696e63656e7a692d323032322d72756272696361732d616e616c6974696361732e6d64:0`
+and
+`corpus:zk-ref-open::fine:utf8-6d6573736965722d323032322d727562726963732e6d64:0`).
+The experimentation reference model was re-embedded from the current
+`kask/docs/research/experimentation-reference-model.md`. Release upload is
+deferred; the exported bundle and local asset hashes are verified.
+
 Grouped by the domains they serve: finance (the DuPont family, valuation,
 expectations investing), forecasting and calibration (Brier, calibration,
 superforecasting, EQM), software engineering (test harness, property-based

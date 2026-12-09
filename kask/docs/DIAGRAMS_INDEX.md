@@ -124,10 +124,13 @@ The governing requirements are in [`architecture/DOCUMENTATION_STANDARDS.md`](./
 
 ## Reference-model key
 
-Entity refs are resolvable in the sealed `zk-ref-open` corpus (`fine` index); the
-`corpus:zk-ref-open::fine:` prefix is elided below. Citations marked `commentary`
-are operator-authorized own-words definitional records that stand in for their
-named origin works; the origin works themselves are cited where resolvable.
+Entity refs are resolvable in the sealed `zk-ref-open` corpus (`fine` index);
+the `corpus:zk-ref-open::fine:` prefix is elided below. The current sealed run
+is `b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
+(310,743 passages, exported 2026-12-09; release upload deferred). Citations
+marked `commentary` are operator-authorized own-words definitional records that
+stand in for their named origin works; the origin works themselves are cited
+where resolvable.
 
 | Key | Published reference model and exact citation | `zk-ref-open` entity ref | Treatment |
 | --- | --- | --- | --- |
@@ -152,6 +155,9 @@ named origin works; the origin works themselves are cited where resolvable.
 | DEEP_MODULES | Ousterhout, J. (2018). *A Philosophy of Software Design*. Yaknyam Press; building on Parnas, D. L. (1972). On the criteria to be used in decomposing systems into modules. *Communications of the ACM, 15*(12), 1053–1058. | `utf8-6f7573746572686f75742d706f73642d646565702d6d6f64756c65732e6d64:0` | commentary |
 | DATA_SYSTEMS | Kleppmann, M. (2017). *Designing Data-Intensive Applications*. O'Reilly (https://dataintensive.net/); Berenson et al. (1995), *A Critique of ANSI SQL Isolation Levels*; Adya, A. (1999), *Weak Consistency*. | `utf8-646174612d73797374656d732d636f72726563746e6573732d7265666572656e63652d6d6f64656c732e6d64:0` | commentary |
 | TEMPORAL | Allen, J. F. (1983). Maintaining knowledge about temporal intervals. *Communications of the ACM, 26*(11), 832–843. https://doi.org/10.1145/182.358434; Snodgrass, R. T., *Developing Time-Oriented Database Applications in SQL*. | `utf8-74656d706f72616c2d626974656d706f72616c2d616e642d74626f782d7265666572656e63652d6d6f64656c732e6d64:0` | commentary |
+| WOZNIAK_MEMORY | Woźniak, P. A., Gorzelańczyk, E. J., & Murakowski, J. A. (1995). Two components of long-term memory. *Acta Neurobiologiae Experimentalis, 55*(4). https://doi.org/10.55782/ane-1995-1090 | `utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0` | CC BY 4.0; registered 2026-12-09 |
+| NEIL_ANALYTIC_RUBRIC | Neil, Battaglia & De Vincenzi Zemborain (2022). *Marco metodológico para el diseño de rúbricas analíticas*, EDUTEC 80. https://doi.org/10.21556/edutec.2022.80.2425 | `utf8-6e65696c2d6261747461676c69612d646576696e63656e7a692d323032322d72756272696361732d616e616c6974696361732e6d64:0` | commentary; origin requires attribution/no alteration; no diagram segment |
+| MESSIER_RUBRICS | Messier (2022). *Rubrics*. UIC CATE. | `utf8-6d6573736965722d323032322d727562726963732e6d64:0` | commentary; origin CC BY-NC 4.0; no diagram segment |
 
 ## Source-to-model map
 
@@ -192,7 +198,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MDS-001 | editor process vs 11 MCP children | `crates/zed/src/main.rs:571-572` | MCP_SPEC, VSM_REVIEW | derived-from |
 | DIAG-MEDIA-PANEL-001 | panel/viewer/request-lifecycle structure | `crates/media_panel/src/media_panel.rs:97-118` | code-only — no published reference model cited | — |
 | DIAG-MEDIA-PANEL-002 | request epoch state machine | `crates/media_panel/src/media_viewer/gallery.rs:16-120` | code-only — no published reference model cited | — |
-| DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS | constrained-by |
+| DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |
 | DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081` | PKO | constrained-by |
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |

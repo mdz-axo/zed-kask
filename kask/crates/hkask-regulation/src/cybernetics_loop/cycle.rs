@@ -392,10 +392,11 @@ impl super::CyberneticsLoop {
         // by registered Sensor implementations.
 
         // Append signals from pluggable sensor providers and retain the
-        // aggregate sense-input reading for LoopView. A required source that
-        // cannot be read makes the reading Fault; it is not dropped as zero.
+        // per-metric coverage for LoopView and status. A required source
+        // that cannot be read makes the aggregate reading Fault; it is not
+        // dropped as zero. Quiet and measured channels keep their identities.
         let report = self.sensor_registry.sense_all(LoopId::Cybernetics).await;
-        *self.sensor_reading.write() = report.reading;
+        *self.sensor_coverage.write() = report.coverage;
         signals.extend(report.signals);
         signals.extend(self.sense_inference_resilience().await);
 
