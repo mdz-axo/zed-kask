@@ -1,7 +1,7 @@
 ---
 title: "MDS — Minimal Domain Specification"
 audience: [architects, developers, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "0.45.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -516,7 +516,7 @@ graph TD
 ```
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MDS-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: crates/zed/src/main.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443; kask/crates/hkask-inference/src/hkask_inference.rs; kask/crates/hkask-keystore/Cargo.toml; crates/kanban_panel/src/kanban_panel.rs; crates/media_panel/src/media_panel.rs; crates/nostr_panel/src/nostr_panel.rs; crates/scenarios_panel/src/scenarios_panel.rs
 status: VERIFIED
 -->

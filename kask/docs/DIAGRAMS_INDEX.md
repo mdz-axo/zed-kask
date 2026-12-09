@@ -1,8 +1,8 @@
 ---
 title: "hKask Diagram Index — Mermaid Verification Registry"
 audience: [architects, developers, agents]
-last_updated: 2026-12-08
-version: "2.14.1"
+last_updated: 2026-12-09
+version: "2.15.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [curation, composition]
@@ -10,9 +10,9 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-08 the corpus contains **77 implementation Mermaid fences, 77 active alignment records, and 77 registry table rows**, plus **1 conceptual fence** in an operator-retained `status: "Proposed"` plan that is excluded under §4.2 until implementation begins (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 62 inline records. The 2026-12-04 doc-update pass re-verified 48 records against current structure (ontology counts, tool/skill/crate inventories, and re-anchored citations); the remaining records retain their prior verification dates or were re-verified in the 2026-12-07 storage/registry pass.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-09 the corpus contains **75 implementation Mermaid fences, 75 active alignment records, and 75 registry table rows**, plus **1 conceptual fence** in an operator-retained `status: "Proposed"` plan that is excluded under §4.2 until implementation begins (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 60 inline records. The 2026-12-09 release-prep pass re-verified all 75 surviving records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), refreshing code citations and re-anchoring drifted symbols.
 
-Retired diagram records are retained in git history rather than as table rows (including `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
+Retired diagram records are retained in git history rather than as table rows (including `DIAG-WALLET-001` and `DIAG-WALLET-002` retired 2026-12-09 with the archived Cashu/Lightning wallet design proposal — the live wallet surface is `reference/mcp-servers/wallet.md` + D110 — `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
 ## Consolidated files
 
@@ -105,10 +105,9 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-VIZ-GRAPH` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-VIZ-KANBAN` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 | `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
-| `DIAG-WALLET-001` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-12-01 | VERIFIED |
-| `DIAG-WALLET-002` | [`research/wallet-cashu-lightning-design.md`](./research/wallet-cashu-lightning-design.md) | 2026-12-01 | VERIFIED |
 
-Metadata-date distribution: 20 records verified 2026-12-01, 44 records verified 2026-12-04, 6 records verified 2026-12-07 (`DIAG-BRIDGE-006`, `DIAG-BRIDGE-007`, `DIAG-MEM-ARCH`, `DIAG-PL-MEMORY-INGEST`, `DIAG-PL-MEMORY-RECALL`, `DIAG-STOR-005`), 2 records verified 2026-11-06 (`DIAG-MEDIA-PANEL-001`, `DIAG-MEDIA-PANEL-002`), 2 records verified 2026-09-28 (`DIAG-TYPES-002`, `DIAG-TYPES-005`), 1 record verified 2026-11-28 (`DIAG-PLAN-NIP100-001`), and 1 record verified 2026-11-30 (`DIAG-ARCH-LEARNING-LOOP-001`), and 1 record verified 2026-12-08 (`DIAG-PLAN-RELIABILITY-001`) (total: 77). All 77 active records carry `status: VERIFIED`.
+
+Metadata-date distribution: all 75 records verified 2026-12-09 (total: 75). All 75 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 
@@ -122,3 +121,119 @@ The former standalone memory diagrams remain inline in [`architecture/memory-sys
 - Operator-retained `status: "Proposed"` documents under `plans/` may contain explicitly conceptual future-state Mermaid without implementation alignment until implementation begins. The parity gate excludes such a fence only when the document states `This is a plan only` and `Implementation is not yet authorized` before its first Mermaid block; the block's conceptual content remains a review judgment.
 
 The governing requirements are in [`architecture/DOCUMENTATION_STANDARDS.md`](./architecture/DOCUMENTATION_STANDARDS.md) §4.
+
+## Reference-model key
+
+Entity refs are resolvable in the sealed `zk-ref-open` corpus (`fine` index); the
+`corpus:zk-ref-open::fine:` prefix is elided below. Citations marked `commentary`
+are operator-authorized own-words definitional records that stand in for their
+named origin works; the origin works themselves are cited where resolvable.
+
+| Key | Published reference model and exact citation | `zk-ref-open` entity ref | Treatment |
+| --- | --- | --- | --- |
+| DIATAXIS | Procida, D. (n.d.). *Diátaxis — a systematic approach to technical documentation*. https://diataxis.fr/ | `utf8-64696174617869732d6672616d65776f726b2e6d64:0` | commentary |
+| ASHBY | Ashby, W. R. (1956). *An Introduction to Cybernetics*. Chapman & Hall. | `utf8-61736862792d313935362d69612d7363616e2e706466:0` | registered scan |
+| VSM_REVIEW | Aguilar Fernández, M., Patiño Ortiz, J., García Jarquín, B., Fortanell Estrada, P., & Álvarez Cedillo, J. A. (2021). The Viable Systems Model: A Literature Review. | `utf8-626565722d313937322d636172726965722d696a6c7273742d76736d2d7265766965772d323032312e706466:0` | review of Beer's VSM |
+| GOOD_REG | Conant, R. C., & Ashby, W. R. (1970). Every good regulator of a system must be a model of that system. *International Journal of Systems Science, 1*(2), 89–97. https://doi.org/10.1080/00207727008920220 | `utf8-636f6e616e742d61736862792d313937302d636172726965722d61727869762d323530382e30363332362e706466:0` | registered carrier is Virgo et al.'s embodied-agent restatement (arXiv:2508.06326) |
+| PKO | *Procedural Knowledge Ontology (PKO)*. https://w3id.org/pko | `utf8-706b6f2d706b6f2e74746c:0` | registered vocabulary |
+| DATACUBE | W3C (2014). *RDF Data Cube Vocabulary*. https://www.w3.org/TR/vocab-data-cube/ | `utf8-7264662d646174612d637562652d637562652e74746c:0` | registered vocabulary |
+| MCP_SPEC | Model Context Protocol contributors (2025). *Model Context Protocol — Tools*. https://modelcontextprotocol.io/ | `utf8-6d63702d737065632e68746d6c:0` | registered specification snapshot |
+| MERMAID | Mermaid contributors. *Mermaid diagram syntax*. https://mermaid.js.org/ | `utf8-6d65726d6169642e68746d6c:0` | registered documentation snapshot |
+| KANBAN_GUIDE | *Open Guide to Kanban*, Edition 2025.7 (adaptation of The Kanban Guide, May 2025, CC BY-SA 4.0). https://kanbanguides.org/ | `utf8-6b616e62616e2d6f70656e2d67756964652d323032352e706466:0` | registered guide |
+| TOYOTA_KATA | Rother, M. (2010). *Toyota Kata: Managing People for Improvement, Adaptiveness and Superior Results*. McGraw-Hill. | `utf8-746f796f74612d6b6174612e68746d6c:0` | registered carrier page |
+| NIP100 | Kanbanstr contributors. *NIP-100: Kanban Boards* (`draft`, `optional`). https://github.com/vivganes/kanbanstr/blob/main/NIP-100.md | `utf8-6b616e62616e7374722d6e69702d3130302e6d64:0` | registered draft |
+| GOAL_MODELS | zed-kask reference record: `kask/docs/research/goal-reference-models.md`; underlying published anchor: Locke, E. A., & Latham, G. P. (2002). Building a practically useful theory of goal setting and task motivation. *American Psychologist, 57*(9), 705–717. https://doi.org/10.1037/0003-066x.57.9.705 | `utf8-676f616c2d7265666572656e63652d6d6f64656c732e6d64:0` | operator record + resolved DOI |
+| SCENARIO_PLANNING | *Scenario planning* (carrier article for Chermack's method). https://en.wikipedia.org/wiki/Scenario_planning | `utf8-636865726d61636b2d323031312d636172726965722d77696b6970656469612e68746d6c:0` | carrier article |
+| SUPERFORECASTING | *The Good Judgment Project* (carrier article) https://en.wikipedia.org/wiki/The_Good_Judgment_Project; Tetlock, P. E., & Gardner, D. (2015). *Superforecasting*. Crown. | `utf8-7465746c6f636b2d676172646e65722d323031352d636172726965722d77696b6970656469612e68746d6c:0` | carrier article |
+| BRIER | Brier, G. W. (1950). Verification of forecasts expressed in terms of probability. *Monthly Weather Review, 78*(1), 1–3. https://doi.org/10.1175/1520-0493(1950)078<0001:vofeit>2.0.co;2 | `utf8-62726965722d313935302e706466:0` | registered scan |
+| SQLCIPHER | Zetetic LLC. *SQLCipher*. https://github.com/sqlcipher/sqlcipher | `utf8-73716c6369706865722d636172726965722d7265706f2d726561646d652e6d64:0` | registered repository readme |
+| SQLITE_VEC | Garcia, A. *sqlite-vec*. https://github.com/asg017/sqlite-vec | `utf8-73716c6974652d7665632e747874:0` | registered documentation |
+| RUSQLITE | *rusqlite 0.40.2 documentation*. https://docs.rs/rusqlite/0.40.2/rusqlite/ | `utf8-727573716c6974652d646f63732e68746d6c:0` | registered documentation snapshot |
+| DEEP_MODULES | Ousterhout, J. (2018). *A Philosophy of Software Design*. Yaknyam Press; building on Parnas, D. L. (1972). On the criteria to be used in decomposing systems into modules. *Communications of the ACM, 15*(12), 1053–1058. | `utf8-6f7573746572686f75742d706f73642d646565702d6d6f64756c65732e6d64:0` | commentary |
+| DATA_SYSTEMS | Kleppmann, M. (2017). *Designing Data-Intensive Applications*. O'Reilly (https://dataintensive.net/); Berenson et al. (1995), *A Critique of ANSI SQL Isolation Levels*; Adya, A. (1999), *Weak Consistency*. | `utf8-646174612d73797374656d732d636f72726563746e6573732d7265666572656e63652d6d6f64656c732e6d64:0` | commentary |
+| TEMPORAL | Allen, J. F. (1983). Maintaining knowledge about temporal intervals. *Communications of the ACM, 26*(11), 832–843. https://doi.org/10.1145/182.358434; Snodgrass, R. T., *Developing Time-Oriented Database Applications in SQL*. | `utf8-74656d706f72616c2d626974656d706f72616c2d616e642d74626f782d7265666572656e63652d6d6f64656c732e6d64:0` | commentary |
+
+## Source-to-model map
+
+One row per diagram. `code-only` means no published reference model is cited
+for that segment (never fabricated); `gap: operator ruling required` marks a
+segment that needs a model the corpus does not register. Relationship
+vocabulary: `implements`, `constrained-by`, `derived-from`.
+
+| Diagram | Segment | Code (`file:line`) | Reference model(s) | Relationship |
+| --- | --- | --- | --- | --- |
+| DIAG-ARCH-COMPACTION-001 | budget → pre-shrink → segment/merge pipeline | `crates/agent/src/thread.rs:3765@Thread::compact` | DEEP_MODULES | constrained-by |
+| DIAG-ARCH-EUREKA-001 | orient → route → fund → execute → resolve cycle | `kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35` | GOAL_MODELS, SCENARIO_PLANNING | derived-from |
+| DIAG-ARCH-LEARNING-LOOP-001 | observe → review → propose → verify feedback | `crates/agent/src/tools/skill_tool.rs:194` | GOOD_REG, TOYOTA_KATA | derived-from |
+| DIAG-ARCH-SKILL-MCP-LISP-001 | skill body ↔ MCP tools ↔ Lisp instruments | `crates/agent/src/tools/skill_tool.rs:194` | PKO, MCP_SPEC | constrained-by |
+| DIAG-ARTIFACT-001 | data-root vs artifact-root layout | `kask/crates/hkask-types/src/agent_paths.rs:63-75` | code-only — no published reference model cited | — |
+| DIAG-BRIDGE-002 | 11-entry server registry | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21` | MCP_SPEC, DEEP_MODULES | constrained-by |
+| DIAG-BRIDGE-003 | Kask settings composition | `kask/crates/kask_bridge/src/settings.rs:37-99` | code-only — no published reference model cited | — |
+| DIAG-BRIDGE-004 | BuiltinMcpServer allowlists | `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21` | MCP_SPEC | constrained-by |
+| DIAG-BRIDGE-006 | deferred composition and fallback identity | `crates/zed/src/main.rs:1436-1451` | code-only — no published reference model cited | — |
+| DIAG-BRIDGE-007 | shared store/hook installation | `crates/zed/src/main.rs:1684-1800` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
+| DIAG-CAP-001 | tool-port types and runaway cap | `kask/crates/hkask-mcp/src/tool_port.rs:26-84` | GOOD_REG | constrained-by |
+| DIAG-CAP-002 | metering/dispatch flow | `kask/crates/hkask-mcp/src/runtime.rs:1864-1975` | GOOD_REG, MCP_SPEC | constrained-by |
+| DIAG-COND-002 | condenser types/profile routing | `kask/crates/hkask-condenser/src/types.rs:27-82` | DEEP_MODULES | constrained-by |
+| DIAG-COND-003 | engine/algorithm trait and vault | `kask/crates/hkask-condenser/src/engine.rs:22` | DEEP_MODULES | constrained-by |
+| DIAG-COND-004 | compression + spillover bridge | `kask/crates/kask_bridge/src/condenser_bridge.rs:42-125` | code-only — no published reference model cited | — |
+| DIAG-ERD-CREDENTIAL-RESOLUTION-001 | credential requirement → context resolution | `kask/crates/hkask-mcp-server/src/server/credentials.rs:1-80` | code-only — no published reference model cited | — |
+| DIAG-FUNCTIONAL-001 | functional/technical decision loop | `crates/agent/src/templates/system_prompt.hbs:68,301-365` | code-only — no published reference model cited | — |
+| DIAG-IC-017 | kanban server/service/store/goal model | `kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs:2138` | KANBAN_GUIDE, GOAL_MODELS | constrained-by |
+| DIAG-INF-004 | child → IPC → registry inference | `kask/crates/hkask-inference/src/hkask_inference.rs:219-291` | MCP_SPEC | constrained-by |
+| DIAG-INF-005 | capability routing and media provider selection | `kask/crates/hkask-inference/src/hkask_inference.rs:179-417` | GOOD_REG | constrained-by |
+| DIAG-INF-PROVIDER | provider/config descriptors | `kask/crates/hkask-inference/src/config.rs:38-158` | code-only — no published reference model cited | — |
+| DIAG-INF-REF | inference client/port surface | `kask/crates/hkask-inference/src/config.rs:38-158` | MCP_SPEC | constrained-by |
+| DIAG-INF-WIRE | newline-delimited inference request/response | `kask/crates/hkask-inference/src/hkask_inference.rs:101-110` | MCP_SPEC | constrained-by |
+| DIAG-MCPSRV-001 | server scaffold → typed tool → run | `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:38-50` | MCP_SPEC | constrained-by |
+| DIAG-MCPSRV-010 | server context and credential requirements | `kask/crates/hkask-mcp-server/src/server/context.rs:1-80` | MCP_SPEC | constrained-by |
+| DIAG-MCPSRV-020 | crate-root execution and result envelope | `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:367-467` | MCP_SPEC | constrained-by |
+| DIAG-MCPSRV-030 | stdio bootstrap and credential resolution | `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57` | MCP_SPEC | constrained-by |
+| DIAG-MDS-001 | editor process vs 11 MCP children | `crates/zed/src/main.rs:571-572` | MCP_SPEC, VSM_REVIEW | derived-from |
+| DIAG-MEDIA-PANEL-001 | panel/viewer/request-lifecycle structure | `crates/media_panel/src/media_panel.rs:97-118` | code-only — no published reference model cited | — |
+| DIAG-MEDIA-PANEL-002 | request epoch state machine | `crates/media_panel/src/media_viewer/gallery.rs:16-120` | code-only — no published reference model cited | — |
+| DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS | constrained-by |
+| DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081` | PKO | constrained-by |
+| DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
+| DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
+| DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |
+| DIAG-PLAN-NIP100-001 | NIP-100 export/publish topology | `kask/crates/hkask-kanban-nostr/Cargo.toml:1-40` | NIP100, KANBAN_GUIDE | constrained-by |
+| DIAG-PLAN-RELIABILITY-001 | duplication/reliability landscape | `kask/crates/kask_bridge/src/memory.rs:1512-1577` | GOOD_REG, SUPERFORECASTING | derived-from |
+| DIAG-PL-MEMORY-ERD | hmems/embeddings/links schema | `kask/crates/hkask-storage/src/core/sql/schema.sql:1-29` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
+| DIAG-PL-MEMORY-INGEST | turn ingestion phases | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER, SQLITE_VEC | constrained-by |
+| DIAG-PL-MEMORY-RECALL | semantic + keyword recall fusion | `kask/crates/kask_bridge/src/context_injector.rs:275-560` | SQLITE_VEC | constrained-by |
+| DIAG-PROMPT-001 | base/Curator/Steer prompt surfaces | `crates/agent/src/templates.rs:42-100` | code-only — no published reference model cited | — |
+| DIAG-REG-002 | signal declaration and sensor registration | `kask/crates/hkask-regulation/src/sensor_provider.rs:63-107` | ASHBY, GOOD_REG | constrained-by |
+| DIAG-REG-003 | cybernetics loop composition | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:737,540,596` | ASHBY, GOOD_REG | constrained-by |
+| DIAG-REG-004 | typed dispositions and escalation data | `kask/crates/hkask-regulation/src/loops/actions.rs:14-129` | VSM_REVIEW, GOOD_REG | derived-from |
+| DIAG-REG-005 | sense → compare → compute → act | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:387-677` | ASHBY, VSM_REVIEW | derived-from |
+| DIAG-REG-006 | board/live/archive delivery and cadence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:693-900` | ASHBY, GOOD_REG | constrained-by |
+| DIAG-REG-007 | inference resilience observation and gaps | `kask/crates/hkask-regulation/src/inference_resilience.rs:49-79` | GOOD_REG | constrained-by |
+| DIAG-RF-003 | forecast math primitives | `kask/crates/hkask-forecast/src/hkask_forecast.rs:69-192` | SUPERFORECASTING, BRIER | constrained-by |
+| DIAG-RF-005 | scenario tool pipeline | `kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs:1-80` | SCENARIO_PLANNING, SUPERFORECASTING, BRIER | derived-from |
+| DIAG-RF-006 | media server registration/dispatch | `kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635` | SQLCIPHER | constrained-by |
+| DIAG-RF-007 | gallery scan/asset lifecycle | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180` | DATA_SYSTEMS | constrained-by |
+| DIAG-RF-008 | asset presence/analysis state machine | `kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:788-903` | DATA_SYSTEMS | constrained-by |
+| DIAG-SEQ-MCP-TOOL-CALL-001 | enabled tools → runtime → envelope | `crates/agent/src/thread.rs:6555@Thread::run_tool` | MCP_SPEC, GOOD_REG | constrained-by |
+| DIAG-SKILL-COMPOSITION-001 | skill dependency composition | `crates/agent_skills/build.rs:61-125` | PKO, DIATAXIS | derived-from |
+| DIAG-STATE-GOAL-LIFECYCLE | create → closure → assessment → recall | `kask/crates/hkask-kata-kanban/src/kanban/types/goal.rs:26` | GOAL_MODELS | constrained-by |
+| DIAG-STATE-KANBAN-MOVE | optimistic move/controller states | `crates/hkask-kanban-widget/src/move_controller.rs:124-260` | KANBAN_GUIDE | constrained-by |
+| DIAG-STATE-TASK-STATUS | Backlog→Ready→InProgress→Review→Done | `kask/crates/hkask-types/src/kanban_status.rs:24` | KANBAN_GUIDE | constrained-by |
+| DIAG-STD-001 | documentation lifecycle states | `kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182` | DIATAXIS | constrained-by |
+| DIAG-STOR-002 | driver-store macro and typed CRUD | `kask/crates/hkask-storage/src/core/store_macros.rs:44-86` | DATA_SYSTEMS, RUSQLITE | constrained-by |
+| DIAG-STOR-003 | open/registry/lease/pool flow | `kask/crates/hkask-storage/src/core/connection.rs:361-411` | SQLCIPHER, DATA_SYSTEMS | constrained-by |
+| DIAG-STOR-005 | passphrase/pool verification sequence | `kask/crates/hkask-storage/src/core/connection.rs:701-726` | SQLCIPHER | constrained-by |
+| DIAG-STOR-007 | inventory preview/confirm maintenance | `kask/crates/hkask-storage/src/maintenance_inventory.rs:57-101` | DATA_SYSTEMS | constrained-by |
+| DIAG-STOR-008 | core schema | `kask/crates/hkask-storage/src/core/sql/schema.sql:1-28` | DATA_SYSTEMS | constrained-by |
+| DIAG-TYPES-002 | agent path composition | `kask/crates/hkask-types/src/agent_paths.rs:12-26` | code-only — no published reference model cited | — |
+| DIAG-TYPES-003 | port traits and re-exports | `kask/crates/hkask-types/src/ports.rs:7-23` | PKO | constrained-by |
+| DIAG-TYPES-004 | crate module inventory | `kask/crates/hkask-types/src/hkask_types.rs:7-53` | code-only — no published reference model cited | — |
+| DIAG-TYPES-005 | artifact-root resolution | `kask/crates/hkask-types/src/agent_paths.rs:42-46` | code-only — no published reference model cited | — |
+| DIAG-TYPES-006 | inference/memory/regulation ports | `kask/crates/hkask-types/src/ports/inference_port.rs:115-183` | PKO, MCP_SPEC | constrained-by |
+| DIAG-TYPES-008 | OCR health snapshot → regulation | `kask/crates/hkask-types/src/ocr_health.rs:1-71` | GOOD_REG | constrained-by |
+| DIAG-TYPES-009 | span/record/category event flow | `kask/crates/hkask-types/src/event.rs:15-28` | TEMPORAL | derived-from |
+| DIAG-TYPES-010 | inference IPC wire shapes | `kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47` | MCP_SPEC | constrained-by |
+| DIAG-VIZ-CORE | viz-core block renderers | `crates/hkask-viz-core/src/hkask_viz_core.rs:355` | MERMAID | constrained-by |
+| DIAG-VIZ-GRAPH | graph widget structure | `crates/hkask-graph-widget/src/block.rs:1-80` | SCENARIO_PLANNING, MERMAID | constrained-by |
+| DIAG-VIZ-KANBAN | kanban widget structure | `crates/hkask-kanban-widget/src/block.rs:22-154` | KANBAN_GUIDE, MERMAID | constrained-by |
+| DIAG-VIZ-SCENARIOS | scenarios widget structure | `crates/hkask-scenarios-widget/src/block.rs:28-110` | SCENARIO_PLANNING, SUPERFORECASTING | constrained-by |

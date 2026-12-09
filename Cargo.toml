@@ -326,7 +326,7 @@ default-members = ["crates/zed"]
 publish = false
 edition = "2024"
 # hKask crates and the zed-kask application inherit these; upstream libraries set their own.
-version = "0.42.0"
+version = "0.42.1"
 license = "MIT"
 
 [workspace.dependencies]

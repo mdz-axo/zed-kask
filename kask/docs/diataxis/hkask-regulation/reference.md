@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "2.5.1"
 status: "Active"
 domain: "Regulation"
@@ -44,7 +44,7 @@ The crate root re-exports its supported cross-crate surface at
 |---|---|
 | Alerts | `AlertDeliveryOutcome`, `AlertEscalationSink`, `AlertPersistError`, `RuntimeAlert` |
 | Loop | `CyberneticsLoop` |
-| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `StageActions`, `TriggerOrigin` |
+| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `SensorCoverage`, `SignalMetric`, `StageActions`, `TriggerOrigin` |
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
 | Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferenceObservationGap`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
 | Metacognition | `AlertEvent`, `AlertSink`, `HealthSnapshot`, `MetacognitionLoop` |
@@ -68,12 +68,16 @@ classDiagram
         +regulation_health()
     }
     class SensorBus {
-        +register(metric, sensor)
-        +sense_all() SensorReport
+        +register(metric, provider)
+        +sense_all(source) SensorReport
+    }
+    class SensorReport {
+        +signals: Vec~Signal~
+        +coverage: SensorCoverage
     }
     class CallCapManager {
-        +charge_metered()
-        +take_exhausted()
+        +charge_metered(agent) CallMeterOutcome
+        +take_exhausted() Vec
     }
     class InferenceResilienceSource {
         <<trait>>
@@ -85,11 +89,12 @@ classDiagram
     }
     class AlertEscalationSink {
         <<trait>>
-        +persist_alert()
-        +has_pending_alert()
+        +reconcile_conditions(observations)
+        +try_persist_alert(output, confidence, error_context) AlertDeliveryOutcome
     }
     CyberneticsLoop --> RegulationLedger
     CyberneticsLoop --> SensorBus
+    SensorBus --> SensorReport
     CyberneticsLoop --> CallCapManager
     CyberneticsLoop --> InferenceResilienceSource
     CyberneticsLoop --> AlertEscalationSink
@@ -98,8 +103,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-12-07
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:120-320,524-749; kask/crates/hkask-regulation/src/runtime.rs:509-617; kask/crates/hkask-regulation/src/sensor_provider.rs:45-80; kask/crates/hkask-regulation/src/energy.rs:131-230; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:171-510; kask/crates/hkask-regulation/src/algedonic.rs:97-119
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:737,540,596; kask/crates/hkask-regulation/src/runtime.rs:665-725; kask/crates/hkask-regulation/src/sensor_provider.rs:63-107; kask/crates/hkask-regulation/src/energy.rs:209-293; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:367-458; kask/crates/hkask-regulation/src/algedonic.rs:89-121
 status: VERIFIED
 -->
 
@@ -126,6 +131,8 @@ classDiagram
         ToolReliabilityDegraded
         ContextServerFleetHealth
         OcrSilentFailuresExceeded
+        ExperimentationStuckExperimentsExceeded
+        NativeFirstRateExceeded (decode-only)
         NoData
     }
     RegulatoryAction --> ActionType
@@ -144,7 +151,7 @@ incompatible by design, not silently reinterpreted.
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-004
 verified_date: 2026-12-09
-verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:1-172
+verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:14-129,181-186
 status: VERIFIED
 -->
 
@@ -222,22 +229,27 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 
 | Extension point | Current location |
 |---|---|
-| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:27-35` |
-| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:45-80` |
-| `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-138@signal_metric` |
-| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:142-256@Signal` |
+| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:51-59` |
+| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:72-114` |
+| `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-127@signal_metric` |
+| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:132-288@Signal` |
 | `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:213-266@CyberneticsLoop::with_set_points` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:214-267@CyberneticsLoop::with_set_points` |
 | Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
-measurement (including a healthy zero), `NoData` is a legitimate idle state,
-and `Unavailable` means a configured source could not be read. `SensorBus` folds
-these into one `SenseReading`: any unavailable source gives `Fault`, otherwise
-any no-data source gives `Idle`, otherwise a fully measured set gives `Empty`.
-`Fault` makes `LoopView` read `Broken`; `Idle` and `Unknown` read `Unobserved`.
-A measured zero is therefore never the default for a missing or broken source.
+measurement (including a healthy zero), `NoData` is a legitimate quiet state,
+and `Unavailable` means a configured source could not be read. `SensorBus`
+retains those outcomes per `SignalMetric` in `SensorCoverage` and derives one
+`SenseReading`: any unavailable source gives `Fault`; otherwise no measured
+sources gives `Idle`; mixed measured/no-data coverage gives `Partial`; a fully
+measured set gives `Empty`. `Fault` makes `LoopView` read `Broken`, and an
+already-recorded `Stalled` demand outranks `Idle`/`Partial` so a quiet sibling
+cannot hide a live defect. `curator_status` renders the per-metric coverage
+alongside `Loop Reading`; homeostatic demand on partial coverage reads
+"partly observed", not full health. A measured zero is therefore never the
+default for a missing or broken source.
 
 The procedure:
 
@@ -262,7 +274,7 @@ status: VERIFIED
 #### 1. Add the metric identity
 
 Add one `Variant => "snake_case_name"` entry to the `signal_metric!` declaration
-table (`kask/crates/hkask-regulation/src/loops/signals.rs:10-39@signal_metric`).
+table (`kask/crates/hkask-regulation/src/loops/signals.rs:11-39@signal_metric`).
 The same entry generates the enum variant, its serde name, `as_str()`, and the
 test-only `SignalMetric::ALL` iteration order — do not add a second name or
 parser list. Name-based metric parsing is not a production extension point:

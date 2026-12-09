@@ -1,7 +1,7 @@
 ---
 title: "zed-kask Documentation"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "2.15.2"
 status: "Active"
 domain: "Cross-cutting"
@@ -18,16 +18,16 @@ mds_categories: [domain, composition, trust, lifecycle, curation]
 
 **Per-crate docs:** [`diataxis/INDEX.md`](diataxis/INDEX.md) lists 16 retained artifacts across 8 cross-cutting sets. Eight tutorials were folded on 2026-09-16; on 2026-09-28 the eight per-crate how-to documents were folded into their set references (each reference gained a Procedures section) and the hkask-tool-port explanation was folded into its reference (that set was later deleted with its crate on 2026-11-07, commit `9b6b648a20`); `diataxis/hkask-mcp-server/tutorial.md` is the one retained tutorial.
 
-**Corpus size (measured 2026-12-07):** 78 Markdown documents plus one live YAML inventory, 79 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
-`research/refactor-audit-2026-12-02.md` and the patterns routing benchmark into
+**Corpus size (measured 2026-12-09):** 73 Markdown documents plus one live YAML inventory, 74 files total under `find kask/docs -type f | wc -l` — the recorded count for the §3 condensation discipline, checked voluntarily with `kask/scripts/check-docs-count-gate.sh` (advisory agent tool; unwired from push/CI enforcement by operator mandate 2026-10-31 — nothing blocks a push or fails CI on this number). Cap and target: **fewer than 80 files**, working target 70. The 2026-12-01 doc-update pass deleted the completed tree-sitter adoption proposal, relocated `prompt-enhance-regression.md` beside its skill, folded the two private-inference plans into `plans/private-inference-requirements-and-read-side.md`, and relocated `fish-papers/` (the operator's own papers, previously gitignored in-tree) to `~/Documents/zk-data/fish-papers/`. The 2026-12-03 condensation folded the four-component refactor record into
+the refactor-architecture audit and the patterns routing benchmark into
 `research/pattern-dynamics-skill-design-2026-12-01.md`; both standalone files
-were removed. The compact Curator behavioral verification plan was added
+were removed (the audit itself was archived in git history on 2026-12-09). The compact Curator behavioral verification plan was added
 2026-12-03 (`plans/compact-curator-behavioral-verification-plan-2026-12-03.md`,
 operator-retained; behavioral target met 2026-12-03), bringing the tree to 79.
 The 2026-12-04 pass removed the implemented elicit-rubric proposal/addendum
 records and the stale unapproved egress-taint draft, and folded the
-refactor-architecture follow-up into `research/refactor-audit-2026-12-02.md`;
-the tree remained 79. The 2026-12-04 doc-update pass then removed the
+refactor-architecture follow-up into the refactor-architecture audit; the tree
+remained 79. The 2026-12-04 doc-update pass then removed the
 implemented `elicit-rubric` skill specification (successor:
 `.agents/skills/elicit-rubric/` and `kask/registry/templates/elicit-rubric/`),
 re-anchored the rotted `file:line@symbol` citations to zero `@sym` mismatches
@@ -35,7 +35,8 @@ and zero anchor errors, and reconciled the skill (66), template (245 across 61
 namespaces), MCP tool (240) and kask-crate (27) counts; the tree is 78. The
 2026-12-05 pass recomposed the WoN/rubric core documents and the crate-local
 WoN and rubric specifications without changing the file count. Cap and target
-were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the upstream rebase to 7abc5cfe and the history condensation: it retired the D55/D73/D84 rows from the D-seam audit ledger, reconciled the ledger gate (85 active + 10 removal records = 95 rows; 33 retired numbers), added the DIAG-PLAN-RELIABILITY-001 alignment record and registry row (77 implementation fences = 77 records = 77 index rows), and recorded the D84 retention-5 decision in the core/MCP plan; the tree remains 79.
+were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the upstream rebase to 7abc5cfe and the history condensation: it retired the D55/D73/D84 rows from the D-seam audit ledger, reconciled the ledger gate (85 active + 10 removal records = 95 rows; 33 retired numbers), added the DIAG-PLAN-RELIABILITY-001 alignment record and registry row (77 implementation fences = 77 records = 77 index rows), and recorded the D84 retention-5 decision in the core/MCP plan; the tree remains 79. The 2026-12-09 release-prep pass re-verified all 75 surviving records and retired DIAG-WALLET-001/002 with the archived wallet design.
+The 2026-12-09 release-prep pass removed six implemented or point-in-time research artifacts: the Nostr client and relay design proposals (successors: `reference/mcp-servers/nostr-client.md` + D106 and `reference/mcp-servers/nostr-relay.md` + D105), the Cashu/Lightning wallet design (successor: `reference/mcp-servers/wallet.md` + D110), the `logic` routing benchmark (successor: `.agents/skills/logic/`), the refactor-architecture audit (successor: git history and the remediated code), and the fork-exclusion review (successor: `DIVERGENCE.md` D118–D124 + `kask/scripts/check-banned-crates.sh`). A concurrent session restored `research/dunning-kruger-lens.md` and added the Proposed `plans/experimentation-mcp-capability-refactor-2026-12-09.md`; both are preserved as user-owned work, bringing the tree to 74.
 `principle-constraints.yaml` is a live governance inventory consumed by `kask/scripts/check-principle-constraints.sh`, not a deletion candidate.
 
 ## Repair and improvement plans
@@ -45,6 +46,7 @@ were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the ups
 | [`hKask core and MCP repair plan`](plans/hkask-core-mcp-repair-improvement-plan.md) | Active, operator-authorized repair plan; no backward-compatibility requirements. §9 separates verified gallery/packaging slices from unfinished authority, cancellation, containment, attribution and recovery work; P6 separates skill evaluation (algedonic review with operator and Curator) from skill execution; P8 records the experimentation program's execution records — the reference model is promoted to [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) (2026-10-05) with the locked operator decisions. |
 | [`Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan`](plans/nostr-kanban-improvement-plan-2026-11-28.md) | Active — Phase 1 implemented (`hkask-kanban-nostr` codec/leak gate, editor-gated signing, NIP-100 export/import on `kata-kanban` and publish on `nostr-client`); Phase 2 (bidirectional multi-author sync and tracker cards) deferred. |
 | [`Private inference — D-2 requirements and the FR-4 read-side (M5)`](plans/private-inference-requirements-and-read-side.md) | The FR-3/FR-4 contract (FR-1/FR-2/FR-5 superseded 2026-11-11 — private inference is served by local Ollama/llama.cpp through the built-in providers) and the M5 read-side execution record (landed 2026-11-05). Code cites FR-3/FR-4 by label; `DIVERGENCE.md` rows D9 and D100 carry the live record. |
+| [`Experimentation MCP Capability Recomposition`](plans/experimentation-mcp-capability-refactor-2026-12-09.md) | Proposed, uncommitted concurrent-session plan: five researcher-facing capabilities over the existing 8-tool surface, one read model and review projections; no production code changed by the document. |
 
 ## Architecture
 
@@ -86,13 +88,13 @@ were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the ups
 | [`reference/mcp-servers/research.md`](reference/mcp-servers/research.md) | Research server — web retrieval, evidence scoring, run ledger, and paper identity (11 tools). |
 | [`reference/mcp-servers/scenarios.md`](reference/mcp-servers/scenarios.md) | Scenarios server — Schwartz/Tetlock pipeline, equity forecast loop, EQM scoring, and MCDA weighting (29 tools). |
 | [`reference/mcp-servers/wallet.md`](reference/mcp-servers/wallet.md) | Wallet server — Cashu e-cash + Lightning NWC with mandatory native GPUI spend approval, including WoN settlement verification and approval (11 tools). |
-| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 66 skills, 61 template namespaces, and 245 `.j2` resources. |
+| [`reference/skills/README.md`](reference/skills/README.md) | Registry of 67 skills, 62 template namespaces, and 250 `.j2` resources. |
 | [`loop-register.md`](loop-register.md) | Loop audit register — 25 system loops with audit verdicts, three-layer (A/B/C) classifications, INV1–INV6 alignment verdicts, and the change-log ledger. |
 | [`reference/kask-settings.md`](reference/kask-settings.md) | Kask settings and environment reference. |
 | [`reference/lisp-eval-dialect.md`](reference/lisp-eval-dialect.md) | Sandboxed `lisp_eval` dialect and `form`/`env` contract. |
 | [`reference/ontology-bridge.md`](reference/ontology-bridge.md) | Published-vocabulary bridge, exact term resolver, and `onto_anchor` ladder. |
 | [`reference/verification-ladder.md#magic-number--hidden-fixed-point-audit`](reference/verification-ladder.md#magic-number--hidden-fixed-point-audit) | Magic-number / hidden-fixed-point audit method (folded into the verification ladder 2026-12-07), the 2026-12-04 term ruling, and the calibration register. |
-| [`reference/native-ontologies.md`](reference/native-ontologies.md) | Native-ontologies inventory — 89 pinned files in `sources/SOURCES.lock`, the 310-ruling derived registry, and the ladder tiers in functional terms; companion to `ontology-bridge.md`. |
+| [`reference/native-ontologies.md`](reference/native-ontologies.md) | Native-ontologies inventory — 89 pinned files in `sources/SOURCES.lock`, the 319-ruling derived registry, and the ladder tiers in functional terms; companion to `ontology-bridge.md`. |
 | [`reference/upstream-rebase-process.md`](reference/upstream-rebase-process.md) | Upstream rebase process and removal principles for the numbered D-seams. |
 | [`reference/agent-trap-history.md`](reference/agent-trap-history.md) | Archived `.rules` technical/protocol trap reference (consulted on demand, not context-injected). |
 
@@ -100,7 +102,7 @@ were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the ups
 
 | Document | Description |
 | --- | --- |
-| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 77 current `DIAGRAM_ALIGNMENT` records representing 77 unique IDs; 15 records are in the four consolidated diagram files and 62 are inline. |
+| [`DIAGRAMS_INDEX.md`](DIAGRAMS_INDEX.md) | Registry of 75 current `DIAGRAM_ALIGNMENT` records representing 75 unique IDs; 15 records are in the four consolidated diagram files and 60 are inline. |
 | [`diagrams/architecture.md`](diagrams/architecture.md) | Cross-cutting architecture diagrams. |
 | [`diagrams/kanban.md`](diagrams/kanban.md) | Kata-kanban state machines: task status, move controller, and the goal lifecycle (create → progress → human closure → assessment → current recall). |
 | [`diagrams/ui-widgets.md`](diagrams/ui-widgets.md) | Native UI-widget structures. |
@@ -114,25 +116,19 @@ were lowered by operator ruling 2026-12-01. The 2026-12-08 pass followed the ups
 | [`research/experimentation-reference-model.md`](research/experimentation-reference-model.md) | The experimentation program's reference model: the vary-locally/select-centrally/retain-durably pattern, generalized experiment protocol, locked operator rulings (Q0–Q7), and `DIAG-ARCH-EUREKA-001`. |
 | [`research/goal-reference-models.md`](research/goal-reference-models.md) | The goal system's canonical anchor-model record (six anchor models, schema-evolution contract, boundary pins). |
 | [`research/kanban-board-reference-models.md`](research/kanban-board-reference-models.md) | Kanban board reference models (Wekan, Planka, Kan, Kanboard — R1–R8 invariants and gap table). |
-| [`research/curator-nostr-client-design-2026-11-11.md`](research/curator-nostr-client-design-2026-11-11.md) | Curator Nostr client design authority and key-isolation threat model (D106). |
-| [`research/curator-nostr-relay-design-2026-11-11.md`](research/curator-nostr-relay-design-2026-11-11.md) | Curator Nostr loopback relay design authority and admission perimeter (D105). |
-| [`research/fork-exclusion-review-2026-11-30.md`](research/fork-exclusion-review-2026-11-30.md) | Fork-principles review and Zed-side exclusion proposals — the D118–D124 decision register for the 2026-11-30 minimal-cost-divergence ruling; §4 rejections recorded to prevent repeat proposals. |
-| [`research/logic-skill-benchmark.md`](research/logic-skill-benchmark.md) | `logic` skill routing and gate benchmark (n=16, locked key, two same-family routers); routing mechanics and gate behavior, not end-to-end quality. |
+| [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | Dunning lens — metacognitive expertise asymmetry as one failure operator; LOG-1-labeled abductive synthesis, a lens for hypothesis generation, not settled fact. |
 | [`research/pattern-dynamics-skill-design-2026-12-01.md`](research/pattern-dynamics-skill-design-2026-12-01.md) | `patterns` skill design and 2026-12-01 operator rulings: eight-pattern v1 set, envelope-only PD-1..PD-4 gates, measurement tiers, derived-rung ontology promotions. |
 | [`research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03`](research/pattern-dynamics-skill-design-2026-12-01.md#routing-benchmark-folded-2026-12-03) | `patterns` skill routing benchmark (folded into the design doc 2026-12-03): n=12, 12/12 blind agreement incl. the SOC/tuned-criticality tripwire; gate receipts via `check-skill-lisp-forms.sh`. |
-| [`research/refactor-audit-2026-12-02.md#appendix-refactor-architecture-follow-up-2026-12-03`](research/refactor-audit-2026-12-02.md#appendix-refactor-architecture-follow-up-2026-12-03) | Refactor-architecture follow-up (folded into the audit): C1–C4 executed (commit `da42344`), per-crate anchor inventory, validation evidence, and the C5/C6 + tool-surface next-steps queue. |
-| [`research/dunning-kruger-lens.md`](research/dunning-kruger-lens.md) | Dunning lens — metacognitive expertise asymmetry as one failure operator; LOG-1-labeled abductive synthesis, a lens for hypothesis generation, not settled fact. |
 | [`research/temporal-bitemporal-and-tbox-reference-models.md`](research/temporal-bitemporal-and-tbox-reference-models.md) | Temporal, bitemporal and TBox-consistency reference models backing `hkask-bridge-ontology` TBox audit and `hkask-memory` temporal-conflict detection; operator-owned own-words stand-ins for publisher-rights works in `zk-ref-open`. |
-| [`research/wallet-cashu-lightning-design.md`](research/wallet-cashu-lightning-design.md) | Cashu e-cash + Lightning NWC wallet design authority, key custody, and mandatory GPUI spend-approval threat model (D110). |
 
 ## Verification gate
 
 - [x] Seven-field YAML frontmatter (`title`, `audience`, `last_updated`, `version`, `status`, `domain`, `mds_categories`) with normalized canonical `status` (`Active`, `Draft`, or `Proposed`) is present on every Markdown document (`check-docs-frontmatter.sh` green across all 77 Markdown files, 2026-12-05).
 - [x] Current-state Mermaid alignment satisfies `DOCUMENTATION_STANDARDS.md` §4 (`76 fences = 76 records = 76 index rows`, zero `TOMBSTONED` table rows, zero inline HTML); 48 records re-verified or re-dated 2026-12-04 (ontology counts, tool/skill/crate inventories, and re-anchored citations corrected), the remaining 28 retain their prior verification dates.
 - [x] Internal links target retained documents — zero broken relative links across all Markdown files (re-swept 2026-12-05 after the WoN/rubric recomposition).
-- [x] Diagram metadata has unique-ID/location registry parity (76 records, registry dates re-synced to the 2026-12-04 re-verification).
-- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-05 for the recomposed WoN/rubric artifacts; the prior full-corpus sweep recorded `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
-- [x] Document count is 79 in the tracked tree (measured 2026-12-07: 78 Markdown + 1 live `principle-constraints.yaml`; the keyring-respawn runbook added one reference doc), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
+- [x] Diagram metadata has unique-ID/location registry parity (75 records, registry dates re-synced to the 2026-12-09 re-verification).
+- [x] Citations use full repository-relative paths with `@symbol` anchors where resolvable (re-checked 2026-12-09 for the release-prep recomposition and the 48-hour alert/regulation surface shifts; the full-corpus sweep records `0 rotted`, `0 @sym mismatches`, `0 anchor errors`).
+- [x] Document count is 74 in the tracked tree (measured 2026-12-09: 73 Markdown + 1 live `principle-constraints.yaml`), under the fewer-than-80 cap lowered 2026-12-01 (working target 70).
 
 ## See also
 

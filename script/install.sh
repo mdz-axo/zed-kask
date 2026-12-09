@@ -7,25 +7,25 @@
 #     SHA-256 checksum, and install the prebuilt binaries.
 #
 # This wrapper is the supported curl|bash entry point. It always pins a
-# version (HKASK_VERSION, default 0.42.0); it never silently installs a
+# version (HKASK_VERSION, default 0.42.1); it never silently installs a
 # floating main branch. The lower-level kask/scripts/build/install.sh must be
 # run from a checkout (or through this wrapper) because it sources sibling
 # files.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --source
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --source
 #   bash script/install.sh --fast --skip-deps
 #
 # Environment:
-#   HKASK_VERSION       Release tag to install (default: 0.42.0)
+#   HKASK_VERSION       Release tag to install (default: 0.42.1)
 #   HKASK_REPO_URL      Git URL (default: https://github.com/mdz-axo/zed-kask.git)
 #   HKASK_RAW_URL_BASE  Raw script base (default: the zed-kask GitHub repo)
 #   HKASK_ALLOW_FALLBACK  Source mode only: fall back to main if tag is missing
 #
 set -euo pipefail
 
-HKASK_VERSION="${HKASK_VERSION:-0.42.0}"
+HKASK_VERSION="${HKASK_VERSION:-0.42.1}"
 HKASK_REPO_URL="${HKASK_REPO_URL:-https://github.com/mdz-axo/zed-kask.git}"
 HKASK_RAW_URL_BASE="${HKASK_RAW_URL_BASE:-https://raw.githubusercontent.com/mdz-axo/zed-kask}"
 HKASK_ALLOW_FALLBACK="${HKASK_ALLOW_FALLBACK:-false}"

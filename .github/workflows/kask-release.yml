@@ -1,6 +1,6 @@
 # Build and publish the zed-kask Linux binary release.
 #
-# Trigger: push a version tag (v0.42.0). The tag must match the workspace
+# Trigger: push a version tag (v0.42.1). The tag must match the workspace
 # Cargo.toml version. The first job builds the production archive and
 # uploads it to the GitHub release; the second job installs it through the
 # public curl command in a fresh runner with a temporary HOME.

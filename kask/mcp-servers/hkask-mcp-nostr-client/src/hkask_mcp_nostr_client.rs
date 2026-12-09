@@ -27,7 +27,8 @@
 //! - [`server`] — 27 tools: the read surface plus the ruled publish path
 //!   that asks the editor to sign over the inference IPC wire.
 //!
-//! Design: `kask/docs/research/curator-nostr-client-design-2026-11-11.md`.
+//! Reference: `kask/docs/reference/mcp-servers/nostr-client.md` + `DIVERGENCE.md` D106
+//! (the 2026-11-11 design proposal is archived in git history).
 
 pub mod blossom;
 pub mod config;

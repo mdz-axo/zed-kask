@@ -17,7 +17,8 @@
 //! Known limit: the listener does not identify callers. Any local process
 //! can read the archive, so it holds public events only. The server states
 //! this in `nostr_relay_status` and in its NIP-11 document. Design and plan:
-//! `kask/docs/research/curator-nostr-relay-design-2026-11-11.md`.
+//! `kask/docs/reference/mcp-servers/nostr-relay.md` + `DIVERGENCE.md` D105
+//! (the 2026-11-11 design proposal is archived in git history).
 
 pub mod accept;
 pub mod admission;

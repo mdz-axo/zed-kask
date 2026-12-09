@@ -1,7 +1,7 @@
 ---
 title: "kask_bridge — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "1.5.1"
 status: "Active"
 domain: "Integration"
@@ -69,7 +69,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-006
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: crates/zed/src/main.rs:1436-1451 (deferred wiring, fallback identity); crates/zed/src/main.rs:1505-1519 (passphrase provisioning), 3275-3536 (archive upgrade + recovery retry); crates/zed/src/main.rs:1708-1745 (shared CuratorStoreHandle + RealMemoryPort install + context injector); crates/zed/src/main.rs:2465-2500 (MCP launch via McpRuntime); kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69 (shared store set)
 status: VERIFIED
 -->
@@ -132,7 +132,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-007
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: crates/zed/src/main.rs:1684-1800 (RealMemoryPort install); crates/zed/src/main.rs:1777-1800 (context injector install); crates/zed/src/main.rs:1338-1355 (restart observer + sync_kask_mcp_runtime_servers); kask/crates/kask_bridge/src/memory.rs:86-119
 status: VERIFIED
 -->

@@ -1,8 +1,8 @@
 ---
 title: "Experimentation Reference Model — vary locally, select centrally, retain durably"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-04
-version: "1.0.2"
+last_updated: 2026-12-09
+version: "1.0.3"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, trust, lifecycle]
@@ -64,11 +64,11 @@ Generalizes GEPA (prompts-only v1) to the artifact classes. **The skill genotype
 
 Protocol steps, every experiment:
 
-1. **Declare** — hypothesis, genotype config, eval set, fitness function, noise band, pre-registered prediction with confidence, energy budget → `experiment_propose` (records the experiment prediction; an optional linked verification goal is created separately, never auto-closed at verdict).
+1. **Declare** — hypothesis, genotype config, eval set, fitness function, noise band, pre-registered prediction with confidence, energy budget → `experiment_propose` (records the experiment prediction; an optional linked verification goal is created separately, never auto-closed at verdict). A revised inquiry may name `continues_experiment_id`: the parent must exist and keeps its own state; continuation is distinct from `experiment_key` replay and stays outside the seal fingerprint.
 2. **Vary** — mutation/crossover per the layer's operator; each variant registered with its parent (lineage) and role (P4, 2026-10-15: baseline | challenger | ablation — exactly one baseline per experiment; an ablation names the variant whose component it ablates).
-3. **Test** — fitness from recorded runs only; feedback and selection sets disjoint wherever the operator is a model. **Headroom pre-check first (§5, Q6)** — enforced mechanically since 2026-10-15 by `experiment_seal` (P2): the seal freezes the eval contract (eval_set, rubrics, fitness_fn, noise_band) under a SHA-256 fingerprint and attests the baseline's measured pass rate; the baseline variant runs alone before any challenger spend (pre-seal, only the baseline records fitness) — a baseline at 1.0 (100% of the test set) is a typed no-headroom refusal that voids the experiment at design time as `rejected` with a no-headroom reason, and the eval set is redesigned (harder discriminators, never weaker evaluators) and re-declared; the pre-check is budgeted auto-run (§5, Q7). Before selection, `final_evaluation_record` (P3) re-scores the leading variant on a run-ref-disjoint selection set — selection-grade evidence for the review.
-4. **Select** — deterministic pre-selection within noise bands; final selection at the algedonic review (§5, Q4). Deterministic-fitness experiments auto-run within the declared budget (§5, Q1); human-judged-fitness experiments route through the operator before running.
-5. **Retain** — selected variants land in git through the proposal → delegation → verification path (proposes, never commits); rejected variants persist as fossils with reasons; lineage recorded.
+3. **Test** — fitness from recorded runs only; feedback and selection sets disjoint wherever the operator is a model. **Headroom pre-check first (§5, Q6)** — enforced mechanically since 2026-10-15 by `experiment_seal` (P2): the seal freezes the eval contract (eval_set, rubrics, fitness_fn, noise_band) under a SHA-256 fingerprint and attests the baseline's measured pass rate; the baseline variant runs alone before any challenger spend (pre-seal, only the baseline records fitness) — a baseline at 1.0 (100% of the test set) is a typed no-headroom refusal that voids the experiment at design time as `rejected` with a no-headroom reason, and the eval set is redesigned (harder discriminators, never weaker evaluators) and re-declared; the pre-check is budgeted auto-run (§5, Q7). Before selection, `final_evaluation_record` (P3) re-scores the leading variant on a run-ref-disjoint selection set — selection-grade evidence for the review. The registry derives `baseline` for pre-seal baseline fitness, `admission` for post-seal default fitness, `confirmation` for post-seal `kind="confirmation"` (seal required), and `held_out` for final evaluations; `runs` stay caller-asserted report refs and `declared_assumptions` stay unverified statements, in separate evidence fields.
+4. **Select** — deterministic pre-selection within noise bands; final selection at the algedonic review (§5, Q4). Deterministic-fitness experiments auto-run within the declared budget (§5, Q1); human-judged-fitness experiments route through the operator before running. The store enforces affirmative seal/recorded-run preconditions (not only the MCP adapter), while non-affirmative/void outcomes remain open on unsealed experiments.
+5. **Retain** — selected variants land in git through the proposal → delegation → verification path (proposes, never commits); rejected variants persist as fossils with reasons; lineage recorded. `lineage_read.review` is the deterministic read-only review snapshot: contract/fingerprint/headroom, max/recorded/remaining runs, variant role and stage counts, caller-asserted evidence separated from declared assumptions, and the typed human-reviewed resolution — no winner ranking or adoption recommendation. Variant reads return the parent experiment's review.
 
 ## 4. Guardrails, meta-metrics, research anchors
 
@@ -101,6 +101,7 @@ The registry is already an expectation-carriage machine in CNS terms (the CNS re
 | --- | --- | --- | --- |
 | Agenda signal reads (`curator_semantic_search`, `curator_algedonic_log`, `curator_status`, `population_query`) | B, sensing A and C (L2, L16) | afferent into B | wired (Phase 3) |
 | `experiment_propose` / `variant_register` / `fitness_record` / `selection_record` from sessions | B (L1 tool dispatch → L4 server) | efferent (in-thread actuation) | wired (Phases 1–3) |
+| `lineage_read.review` + shared read model | B (L1 read → L4 server) | afferent readback; no actuation or auto-selection | wired (2026-12-09 capability recomposition) |
 | Headroom pre-check (§5, Q6) | B | INV2/INV3 gate | wired (first live operation in the E3 cycle) |
 | Algedonic review card → operator verdict → `selection_record` | C (L16) | efferent (authority down) | wired (Q4) |
 | Registry prediction loss on eligible binary experiments; linked goals track verification separately, with no automatic probability adjustment | C (L9 + L10) | source-backed registry outcome up; human-reviewed practice changes only | registry readback; no automatic correction |
@@ -116,7 +117,7 @@ The wiring records — the six steps' landed state, the follow-up fixes (selecti
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-EUREKA-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/mcp-servers/hkask-mcp-experimentation/src/hkask_mcp_experimentation.rs:35; kask/crates/hkask-experimentation/src/store.rs
 status: VERIFIED
 -->
@@ -142,5 +143,6 @@ flowchart TD
 ## Where the execution records live
 
 - [`plans/hkask-core-mcp-repair-improvement-plan.md`](../plans/hkask-core-mcp-repair-improvement-plan.md) §P8 — the server build (P8.4), the phased program (P8.5), the Phase-2 outcome record (P8.8), and the wiring/cycle records (P8.9).
+- [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](../plans/experimentation-mcp-capability-refactor-2026-12-09.md) — the capability recomposition (shared read model, continuation, measurement stages, review snapshot); it cross-references, and does not rewrite, the predecessor [`predictive-curator-experimentation-refactor-plan-2026-12-07.md`](../plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md).
 - [`reference/mcp-servers/experimentation.md`](../reference/mcp-servers/experimentation.md) — the built server's tool surface (eight tools over one SQLCipher registry).
 - `DIVERGENCE.md` D86 (the server) and D87 (the experimentation health source).

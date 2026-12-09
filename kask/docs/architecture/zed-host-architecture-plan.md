@@ -1,7 +1,7 @@
 ---
 title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "0.48.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -336,7 +336,7 @@ zed-kask/
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 27 crates (25 hkask-* + dme-harness + kask_bridge)
     ├── mcp-servers/   # the 11 on-disk servers (240 tools; curator may be unloaded via override)
-    ├── registry/      # 61 prompt-template directories (245 .j2 templates) under registry/templates/
+    ├── registry/      # 62 prompt-template directories (250 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```

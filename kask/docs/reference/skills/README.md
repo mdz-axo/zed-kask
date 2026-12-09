@@ -1,8 +1,8 @@
 ---
 title: "Skill Registry — Reference"
 audience: [developers, skill-authors, agents]
-last_updated: 2026-12-06
-version: "0.47.1"
+last_updated: 2026-12-09
+version: "0.48.0"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, composition]
@@ -44,8 +44,8 @@ mds_categories: [domain, composition]
 > **Layout:** A skill is a directory under `.agents/skills/<name>/` (repo root, not under `kask/`)
 > containing a `SKILL.md` file with YAML frontmatter (`name`, `description`, required `audience` in
 > `{user, platform, curator}`, optional `core: true`, optional `dependencies: [...]`, and optional
-> `disable-model-invocation: true`) plus a markdown body of process instructions. **66 skills** are
-> authored here and available in every zed-kask install. **245 Jinja2 templates across 61
+> `disable-model-invocation: true`) plus a markdown body of process instructions. **67 skills** are
+> authored here and available in every zed-kask install. **250 Jinja2 templates across 62
 > template namespaces** remain under `kask/registry/templates/` for use by `render_template`; these
 > are companion resources, not the source of truth for skill execution.
 
@@ -63,16 +63,16 @@ carrier of the loop itself.
 
 ---
 
-## Registry counts (re-verified 2026-12-04)
+## Registry counts (re-verified 2026-12-09)
 
 | Surface | Count | Notes |
 |---------|-------|-------|
-| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **66** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
+| `SKILL.md` directories (`.agents/skills/*/`, repo root) | **67** | filesystem count: `find .agents/skills -mindepth 2 -maxdepth 2 -name SKILL.md`. |
 | Core skills (`core: true` → `CORE_SKILL_NAMES`) | **9** | Derived at build time in `crates/agent_skills/build.rs`: `algedonic-review`, `falsifiability`, `metacognition`, `pragmatic-cybernetics`, `pragmatic-semantics`, `skill-discovery`, `skill-maintenance`, `superforecasting`, `therapy`. Runtime-locked (re-seeded on startup, unshadowable, pre-authorized, non-editable in UI) and closed under `dependencies:` (Rule 3). |
-| Audience breakdown (`audience:`) | **40 `user` · 19 `platform` · 7 `curator`** | Enforced on all 66 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
-| Declared composition edges (`dependencies:`) | **20 / 66 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
-| Template namespaces (`kask/registry/templates/*/`) | **61** (**245** `.j2` templates) | Companion Jinja2 resources for `render_template` (59 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
-| Executable Lisp gate receipts (`lisp-receipts`) | **63 / 66 skills** (**182** fenced blocks; checker parses **307** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 312 files scanned). The 3 skills without a fenced Lisp gate are `elicit-rubric` (deterministic gates in companion `gates.md`/`gate-docs.md`), `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
+| Audience breakdown (`audience:`) | **41 `user` · 19 `platform` · 7 `curator`** | Enforced on all 67 shipped skills by `crates/agent_skills/build.rs`; rendered as ordered sections in Settings > Skills (`crates/settings_ui/src/pages/skills_setup.rs@group_skills_by_audience`). |
+| Declared composition edges (`dependencies:`) | **21 / 67 skills** | Validated for target existence, uniqueness, no self-dependencies, and core delegation closure in `crates/agent_skills/build.rs`; checked fail-fast at invocation time by `SkillTool::run`. |
+| Template namespaces (`kask/registry/templates/*/`) | **62** (**250** `.j2` templates) | Companion Jinja2 resources for `render_template` (60 skill namespaces + `docproc` + `experimentation`); counts come directly from the current tree. |
+| Executable Lisp gate receipts (`lisp-receipts`) | **65 / 67 skills** (**229** fenced blocks; checker parses **313** candidates) | Verified on disk by `kask/scripts/check-skill-lisp-forms.sh` (`0` defects; 318 files scanned). The 2 skills without a fenced Lisp gate are `grill-me` (4 authored `jq -ce` filters tested by `cargo test -p agent --lib grill_`) and `program-manager` (pure operating discipline). |
 
 **The SKILL.md is the source of truth.** A skill is its `SKILL.md`. Template crates are
 read-only resources the skill body may reference via `render_template`.
@@ -90,7 +90,7 @@ discovery and Settings > Skills grouping without gating availability.
 
 ---
 
-## Skills (66)
+## Skills (67)
 
 ### Capabilities you invoke (40)
 
@@ -114,6 +114,7 @@ The bench instruments — what a zed-kask user (the principal investigator) invo
 | `transcript-reel` | Source-linked research recordings: transcribe, correct, annotate, search lexically with citations, select highlights, render excerpts/reels, and export |
 | `writing-style` | Compose or rewrite prose from curated style corpora and validate the result against measured style centroids |
 | `co-composition` | Author-directed co-composition for narrative fiction and expository prose: GOLEM v1.1 post-draft state extraction preserving human-authored codex lines, advisory epistemic-leak and continuity instruments (`CC-1`), blocking privacy/preservation/accepted-edit gates (`CC-2`/`CC-4`/`CC-5`), decoupled craft review, and optional delegation to `writing-style` |
+| `composition-partner` | Author-directed composition partner for planning, drafting, revision, review, and graph maintenance; the author sets scope and accepts or rejects edits while the agent may write prose, propose options, run revision passes, and maintain the graph at whatever scope the author delegates |
 | `story-craft` | Author-directed fiction co-composition and editorial critique anchored in GOLEM v1.1, Flower & Hayes, Genette, Phelan, Reza et al., and VeriForge mixed-initiative domain discovery, with advisory prose-budget instruments, citation-grounding gates, and author-declared convergence |
 | `diataxis-diagram` | Generate Mermaid diagrams from code using Diataxis methodology |
 

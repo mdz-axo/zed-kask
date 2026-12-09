@@ -1,7 +1,7 @@
 ---
 title: "kask_bridge — Reference"
 audience: [developers, architects, agents working at the zed↔hKask seam]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "1.7.1"
 status: "Active"
 domain: "Integration"
@@ -87,7 +87,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-003
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/settings.rs:37-99; kask/crates/kask_bridge/src/settings.rs:1237-1245
 status: VERIFIED
 -->
@@ -226,7 +226,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-BRIDGE-002
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443; kask/crates/kask_bridge/src/mcp_servers/env.rs:259-562
 status: VERIFIED
 -->

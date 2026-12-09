@@ -1,7 +1,7 @@
 ---
 title: "Nostr Kanban (NIP-100) Phase 1 & Phase 2 Improvement Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "0.2.1"
 status: "Active"
 domain: "Nostr / Kata-Kanban integration"
@@ -171,7 +171,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PLAN-NIP100-001
-verified_date: 2026-11-28
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-kanban-nostr/Cargo.toml; kask/mcp-servers/hkask-mcp-kata-kanban/src/hkask_mcp_kata_kanban.rs; kask/mcp-servers/hkask-mcp-nostr-client/src/hkask_mcp_nostr_client.rs
 status: VERIFIED
 -->

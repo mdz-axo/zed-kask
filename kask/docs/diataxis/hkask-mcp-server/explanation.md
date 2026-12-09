@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Explanation: Why the Framework Is Narrow"
 audience: [developers who want the design rationale, not just the API]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "3.0.0"
 status: "Active"
 domain: "MCP"
@@ -41,7 +41,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-030
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:44-57; kask/crates/hkask-mcp-server/src/server/transport.rs (run_stdio_server); kask/crates/hkask-mcp-server/src/server/context.rs (ServerContext)
 status: VERIFIED
 -->

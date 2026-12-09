@@ -1,7 +1,7 @@
 ---
 title: "hkask-storage — Explanation: Boundaries and Maintenance"
 audience: [architects, developers]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "2.3.0"
 status: "Active"
 domain: "Persistence"
@@ -76,7 +76,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-005
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/core/connection.rs:361-411,554-569,701-726,882-935,937-1059; kask/crates/hkask-storage/src/maintenance_inventory.rs:41-48,103-152 — registry-aware pool acquisition added 2026-12-07: canonical-path + access key, cache-hit passphrase probe, one process-lifetime pool
 status: VERIFIED
 -->

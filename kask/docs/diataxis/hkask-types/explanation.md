@@ -1,7 +1,7 @@
 ---
 title: "hkask-types — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "2.2.1"
 status: "Active"
 domain: "Foundation"
@@ -74,7 +74,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-008
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/ocr_health.rs:1-71; kask/crates/hkask-regulation/src/sensor_provider.rs:358-385@OcrHealthSensor
 status: VERIFIED
 -->
@@ -116,7 +116,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-009
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/event.rs:15-28,60-65,258-330,359-546
 status: VERIFIED
 -->

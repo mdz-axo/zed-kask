@@ -1,7 +1,7 @@
 ---
 title: "patterns skill — design proposal (2026-12-01)"
 audience: [developers, operators]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "1.1.1"
 status: "Active"
 build_status: "Accepted 2026-12-01 — built"
@@ -163,7 +163,7 @@ cited, not quoted at length.
 ## 10. Verification & acceptance
 
 1. `bash kask/scripts/check-skill-lisp-forms.sh` covers the new gate forms.
-2. Benchmark doc with pre-registered answer key, like `logic-skill-benchmark.md`.
+2. Benchmark doc with pre-registered answer key, like the `logic` skill's routing benchmark (archived in git history 2026-12-09).
 3. `logic` skill text updated only to retarget the refusal message (one line + benchmark note).
 4. `curator_report_skill_use_issue` on any gate failure in live use, per standing practice.
 

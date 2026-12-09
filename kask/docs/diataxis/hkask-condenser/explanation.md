@@ -1,7 +1,7 @@
 ---
 title: "hkask-condenser — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-12-09
 version: "1.5.0"
 status: "Active"
 domain: "Condensation"
@@ -44,7 +44,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-004
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/condenser_bridge.rs:42-125; kask/crates/hkask-condenser/src/spillover.rs:610-650; crates/agent/src/thread.rs:8875-8947; crates/zed/src/main.rs:2329-2340
 status: VERIFIED
 -->

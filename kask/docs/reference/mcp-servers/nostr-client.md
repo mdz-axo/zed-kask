@@ -1,7 +1,7 @@
 ---
 title: "Nostr Client MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "0.1.1"
 status: "Active"
 domain: "Composition"
@@ -102,7 +102,7 @@ Dual-axis P5.4 ontology annotation is wired through `hkask_mcp_server::dual_axis
 - [Nostr Relay MCP Server Reference](nostr-relay.md) — loopback event archive (`hkask-mcp-nostr-relay`)
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — local Blossom media sidecar (`hkask-mcp-nostr-blossom`)
 - [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr` settings, NIP-49 keychain slots, and `host/sign_nostr_note` delegation
-- [Curator Nostr Client Design](../../research/curator-nostr-client-design-2026-11-11.md) — threat model and D106 design record
+- `DIVERGENCE.md` D106 — the live seam record (the 2026-11-11 design proposal and key-isolation threat model are archived in git history)
 
 ## Footnotes
 

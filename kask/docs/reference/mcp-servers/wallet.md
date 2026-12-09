@@ -1,7 +1,7 @@
 ---
 title: "Wallet MCP Server (`hkask-mcp-wallet`) — Reference"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "0.42.0"
 status: "Active"
 domain: "Wallet / Payments"
@@ -12,7 +12,7 @@ mds_categories: [domain, composition, trust, security]
 
 **Diataxis type:** Reference
 **Divergence seam:** `D110`
-**Design authority:** `kask/docs/research/wallet-cashu-lightning-design.md`
+**Design authority:** `DIVERGENCE.md` D110 and this reference (the 2026-11-19 Cashu/Lightning design proposal and threat model are archived in git history)
 
 `hkask-mcp-wallet` is a Tier-0 financial MCP server providing Cashu e-cash (CDK `=0.18.3`, NUT-04/05/07/08/09/11/12/13/19) and Lightning (NIP-47 NWC executed editor-side behind `LightningRail`).
 

@@ -1,7 +1,7 @@
 ---
 title: "Nostr Relay MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "0.1.3"
 status: "Active"
 domain: "Composition"
@@ -11,7 +11,7 @@ mds_categories: [domain, composition, trust, lifecycle]
 # Nostr Relay MCP Server Reference
 
 **Crate:** `kask/mcp-servers/hkask-mcp-nostr-relay`
-**Tools:** 4 — `nostr_relay_status`, `nostr_relay_query`, `nostr_relay_sync`, `nostr_relay_log` (pinned by `tool_surface_is_exactly_4_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-relay/src/hkask_mcp_nostr_relay.rs:37-46@tool_surface_tests` and wire-matched to `hkask_types::nostr_wire::RELAY_TOOL_NAMES`).
+**Tools:** 4 — `nostr_relay_status`, `nostr_relay_query`, `nostr_relay_sync`, `nostr_relay_log` (pinned by `tool_surface_is_exactly_4_registered_tools` at `kask/mcp-servers/hkask-mcp-nostr-relay/src/hkask_mcp_nostr_relay.rs:38-47@tool_surface_tests` and wire-matched to `hkask_types::nostr_wire::RELAY_TOOL_NAMES`).
 **Auto-start:** Yes by default with the built-in fleet (`id: "nostr-relay"`, `binary: "hkask-mcp-nostr-relay"`, `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:355-375@BUILT_IN_MCP_SERVERS`). Disabled by default on privacy-marked threads via `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (`crates/settings_content/src/settings_content.rs:2230-2236`).
 
 The Nostr relay server (D105) runs an in-process loopback WebSocket relay (`127.0.0.1:<port>`) backed by an unencrypted LMDB event archive under `{data_dir}/mcp/nostr-relay/events`, admitting only verified public events authored by public keys on the operator's allowlist.[^nip-01][^nip-11] It holds no Nostr key, receives no credentials (`credentials: &[]`), and never signs or pushes events out to public relays.
@@ -58,7 +58,7 @@ Dual-axis P5.4 ontology annotation is wired in `kask/mcp-servers/hkask-mcp-nostr
 - [Nostr Client MCP Server Reference](nostr-client.md) — reads from and publishes to this local relay
 - [Nostr Blossom MCP Server Reference](nostr-blossom.md) — companion loopback Blossom media sidecar
 - [Kask Settings Reference](../kask-settings.md#nostr-kasknostrsettings) — `kask.nostr.relay` settings
-- [Curator Nostr Relay Design](../../research/curator-nostr-relay-design-2026-11-11.md) — D105 design record
+- `DIVERGENCE.md` D105 — the live seam record (the 2026-11-11 design proposal and admission-perimeter rulings are archived in git history)
 
 ## Footnotes
 

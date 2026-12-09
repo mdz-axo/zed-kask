@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-10-22
+last_updated: 2026-12-09
 version: "2.3.0"
 status: "Active"
 domain: "Regulation"
@@ -155,25 +155,30 @@ emitted per occurrence — emission is deduped, loss never is
 ```mermaid
 sequenceDiagram
     participant CL as CyberneticsLoop
+    participant Ledger as PendingAlertLedger
     participant Board as Review board
     participant CI as Curation live channel
     participant RA as Regulation archive
-    CL->>Board: deliver alert to board
-    alt repeat on open card
-        Board-->>CL: Confirmed — suppress duplicates
-    else new condition card
-        Board-->>CL: Confirmed with card id
+    CL->>Ledger: begin cycle - occurrence, count, board_due
+    CL->>Board: deliver when due (retry 5 cycles pending / repeat 5 confirmed)
+    alt new condition card
+        Board-->>CL: Confirmed(Some card id)
+    else repeat on open card
+        Board-->>CL: Confirmed(None) - suppress duplicate live/archive
+    else unconfirmed
+        Board-->>CL: Attempted or error - stay pending for cadence retry
     end
-    CL->>CI: send live alert
-    alt live channel unavailable
-        CL->>RA: persist fallback record
+    CL->>CI: send live alert once per condition transition
+    alt live unavailable or board not confirmed
+        CL->>RA: persist fallback once per condition
     end
+    CL->>CL: record DeliveryTally; log LOST per occurrence if no channel accepted
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-006
-verified_date: 2026-12-07
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-824 (route_action_as_alert: board delivery L681-700, live channel L744-768, archive fallback L773-808, honest LOST L819-822); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:1-398 (PendingAlertLedger); kask/crates/hkask-regulation/src/algedonic.rs:77-119 (AlertDeliveryOutcome, AlertEscalationSink)
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:693-900 (route_action_as_alert: board delivery 752-773, live channel 825-853, archive fallback 856-891, honest LOST 893-898); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:22-33,97-105 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:63-121 (AlertDeliveryOutcome, AlertEscalationSink)
 status: VERIFIED
 -->
 
