@@ -46,7 +46,7 @@ The crate root re-exports its supported cross-crate surface at
 | Loop | `CyberneticsLoop` |
 | Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `StageActions`, `TriggerOrigin` |
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
-| Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
+| Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferenceObservationGap`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
 | Metacognition | `AlertEvent`, `AlertSink`, `HealthSnapshot`, `MetacognitionLoop` |
 | Runtime | `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger` |
 | Sensor seams | `ContextServerHealthSource`, `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
@@ -158,15 +158,16 @@ The bridge owns enforcement; Regulation consumes observations.
 | Circuit states | `Closed`, `Open`, `HalfOpen` | `kask/crates/hkask-regulation/src/inference_resilience.rs:10-16` |
 | Intervention receipts | opened, half-opened, closed, reopened with shared monotonic IDs | `kask/crates/hkask-regulation/src/inference_resilience.rs:18-32` |
 | Permanent failures | authorization, configuration, model, provider | `kask/crates/hkask-regulation/src/inference_resilience.rs:34-48` |
-| Snapshot | observation time, in-flight count, maximum concurrency, timeout count, circuit state | `kask/crates/hkask-regulation/src/inference_resilience.rs:50-57` |
-| Observation | snapshot, both receipt streams, and `next_cursor` | `kask/crates/hkask-regulation/src/inference_resilience.rs:59-66` |
-| Source | `observe_since(cursor)` returns coherent later receipts | `kask/crates/hkask-regulation/src/inference_resilience.rs:68-80` |
-| Reconciliation | merge, sort, reject sequence gaps, acknowledge only handled events | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:189-206,291` |
+| Snapshot | observation time, in-flight count, maximum concurrency, timeout count, circuit state | `kask/crates/hkask-regulation/src/inference_resilience.rs` |
+| Observation | snapshot, both receipt streams, optional lost-id `gap`, and `next_cursor` | `kask/crates/hkask-regulation/src/inference_resilience.rs` |
+| Pending-event bound | 256 events in one queue; overflow records the inclusive lost-id interval | `kask/crates/kask_bridge/src/inference_resilience.rs` |
+| Source | `observe_since(cursor)` returns coherent later receipts and any unacknowledged overflow | `kask/crates/hkask-regulation/src/inference_resilience.rs` |
+| Reconciliation | merge, sort, escalate marked overflow before advancing, reject unmarked sequence gaps, acknowledge only handled events | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs` |
 
 Initial open and half-open receipts persist as circuit transitions. A close persists
-`reg.inference.observed_recovery` with unverified causal attribution. A reopen or
-permanent failure escalates to Curation
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:213-285`).
+`reg.inference.observed_recovery` with unverified causal attribution. A reopen,
+permanent failure, or observation gap escalates to Curation
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs`).
 
 ## Call-cap contract
 

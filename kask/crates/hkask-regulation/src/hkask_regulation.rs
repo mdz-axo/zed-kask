@@ -39,8 +39,9 @@ pub use forecast::{
 };
 pub use inference_resilience::{
     InferenceCircuitState, InferenceInterventionKind, InferenceInterventionReceipt,
-    InferenceObservation, InferenceObservationError, InferencePermanentFailureKind,
-    InferencePermanentFailureReceipt, InferenceResilienceSource, InferenceSnapshot,
+    InferenceObservation, InferenceObservationError, InferenceObservationGap,
+    InferencePermanentFailureKind, InferencePermanentFailureReceipt, InferenceResilienceSource,
+    InferenceSnapshot,
 };
 pub use metacognition::{AlertEvent, AlertSink, HealthSnapshot, MetacognitionLoop};
 

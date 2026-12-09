@@ -174,6 +174,7 @@ impl super::CyberneticsLoop {
         enum ResilienceEvent {
             Intervention(crate::InferenceInterventionReceipt),
             PermanentFailure(crate::InferencePermanentFailureReceipt),
+            Gap(crate::InferenceObservationGap),
         }
 
         impl ResilienceEvent {
@@ -181,6 +182,7 @@ impl super::CyberneticsLoop {
                 match self {
                     Self::Intervention(receipt) => receipt.id,
                     Self::PermanentFailure(receipt) => receipt.id,
+                    Self::Gap(gap) => gap.first_lost_id,
                 }
             }
         }
@@ -215,12 +217,52 @@ impl super::CyberneticsLoop {
                     .map(ResilienceEvent::PermanentFailure),
             )
             .collect();
+        if let Some(gap) = observation.gap {
+            events.push(ResilienceEvent::Gap(gap));
+        }
         events.sort_unstable_by_key(ResilienceEvent::id);
 
         let mut acknowledged_cursor = cursor;
         let mut recovery_failed = false;
         for event in events {
             let event_id = event.id();
+            if let ResilienceEvent::Gap(gap) = &event {
+                let first_lost_id = gap.first_lost_id.max(acknowledged_cursor.saturating_add(1));
+                if first_lost_id > gap.last_lost_id {
+                    continue;
+                }
+                if first_lost_id != acknowledged_cursor.saturating_add(1) {
+                    tracing::warn!(
+                        target: "reg.inference",
+                        expected_id = acknowledged_cursor.saturating_add(1),
+                        observed_id = first_lost_id,
+                        source_next_cursor = observation.next_cursor,
+                        "inference observation gap does not follow the cursor — cursor not advanced"
+                    );
+                    break;
+                }
+                let action = RegulatoryAction::with_metric(
+                    LoopId::Curation,
+                    ActionType::Escalate,
+                    RegulatoryActionParams::reason(format!(
+                        "inference_observation_gap: event ids {first_lost_id}..={} dropped before observation",
+                        gap.last_lost_id
+                    )),
+                    "inference_observation_gap".to_string(),
+                );
+                if !self.route_action_as_alert(&action).await {
+                    break;
+                }
+                // The gap has its own escalation. Do not synthesize a
+                // circuit-breaker deviation from incomplete evidence: the
+                // snapshot may legitimately be Closed, and R4/R5 own the
+                // observation-health semantics.
+                acknowledged_cursor = gap.last_lost_id;
+                continue;
+            }
+            if event_id <= acknowledged_cursor {
+                continue;
+            }
             let reopened = matches!(
                 &event,
                 ResilienceEvent::Intervention(receipt)
@@ -311,6 +353,7 @@ impl super::CyberneticsLoop {
                     );
                     self.route_action_as_alert(&action).await
                 }
+                ResilienceEvent::Gap(_) => false,
             };
 
             if !handled {

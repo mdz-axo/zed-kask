@@ -64,9 +64,10 @@ where work can actually be admitted or rejected. The bridge controller owns the
 closed/open/half-open state machine, concurrency admission, completion receipts,
 and cancellation cleanup
 (`kask/crates/kask_bridge/src/inference_resilience.rs:11-58,60-205,207-275`).
-`hkask-regulation` exposes a Zed-free observation contract—snapshot, ordered
-intervention receipts, permanent-failure receipts, and a cursor—through
-`InferenceResilienceSource`
+The bridge retains at most 256 unobserved events and reports any overflow as an
+explicit lost-id interval. `hkask-regulation` exposes a Zed-free observation
+contract—snapshot, ordered intervention receipts, permanent-failure receipts,
+the optional lost-id interval, and a cursor—through `InferenceResilienceSource`
 (`kask/crates/hkask-regulation/src/inference_resilience.rs:8-80`). This is the
 circuit-breaker pattern placed at the boundary that can stop work.[^nygard]
 
@@ -85,24 +86,27 @@ flowchart TD
     F --> O
     E --> O
     O --> G[Central CyberneticsLoop]
+    O -->|overflow| L[Lost-id interval]
+    L --> G
     G -->|open or half-open| T[Persist transition]
     G -->|closed| V[Persist observed recovery]
-    G -->|reopened or permanent failure| H[Escalate to Curation]
+    G -->|gap, reopened, or permanent failure| H[Escalate to Curation]
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-007
-verified_date: 2026-12-01
-verified_against: kask/crates/kask_bridge/src/inference_resilience.rs:11-58,60-205,207-275; kask/crates/hkask-regulation/src/inference_resilience.rs:8-80; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:144-303 (sense_inference_resilience)
+verified_date: 2026-12-09
+verified_against: kask/crates/kask_bridge/src/inference_resilience.rs; kask/crates/kask_bridge/src/inference_chat.rs; kask/crates/hkask-regulation/src/inference_resilience.rs; kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs (sense_inference_resilience)
 status: VERIFIED
 -->
 
 The central consumer merges both receipt streams, sorts by the shared event ID,
-refuses to acknowledge gaps, and advances its cursor only after the event is
-retained or escalated
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:189-206,291`).
-Initial open and half-open transitions remain observations. A close records
-observed recovery. A reopen or a typed permanent failure escalates to Curation.
+and advances its cursor only after the event is retained or escalated. An
+explicit overflow interval is escalated before the cursor advances past it; an
+unmarked sequence hole still stops the cursor rather than skipping evidence
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs`). Initial open and
+half-open transitions remain observations. A close records observed recovery. A
+reopen, a typed permanent failure, or an observation gap escalates to Curation.
 This folds inference resilience into Regulation without inventing an unhandled
 central action.
 

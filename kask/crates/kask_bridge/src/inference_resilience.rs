@@ -4,8 +4,13 @@
 //! supplies wall-clock instants and owns synchronization, while tests can advance
 //! time deterministically without sleeping.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+/// Maximum number of unobserved inference events retained in memory. Overflow
+/// is reported as an explicit lost-id interval; it is never silently skipped.
+const MAX_PENDING_INFERENCE_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InferenceResilienceConfig {
@@ -45,7 +50,23 @@ pub(crate) struct InferenceCircuitObservation {
     pub state: CircuitState,
     pub receipts: Vec<InferenceInterventionReceipt>,
     pub permanent_failures: Vec<hkask_regulation::InferencePermanentFailureReceipt>,
+    pub gap: Option<hkask_regulation::InferenceObservationGap>,
     pub next_cursor: u64,
+}
+
+#[derive(Debug, Clone)]
+enum PendingInferenceEvent {
+    Intervention(InferenceInterventionReceipt),
+    PermanentFailure(hkask_regulation::InferencePermanentFailureReceipt),
+}
+
+impl PendingInferenceEvent {
+    fn id(&self) -> u64 {
+        match self {
+            Self::Intervention(receipt) => receipt.id,
+            Self::PermanentFailure(receipt) => receipt.id,
+        }
+    }
 }
 
 pub(crate) struct InferenceCircuit {
@@ -53,8 +74,8 @@ pub(crate) struct InferenceCircuit {
     state: CircuitState,
     consecutive_transient_failures: u32,
     next_event_id: u64,
-    receipts: Vec<InferenceInterventionReceipt>,
-    permanent_failures: Vec<hkask_regulation::InferencePermanentFailureReceipt>,
+    events: VecDeque<PendingInferenceEvent>,
+    dropped_event_range: Option<(u64, u64)>,
 }
 
 /// A non-destructive read of circuit state. Unlike `observe_since`, this
@@ -77,8 +98,8 @@ impl InferenceCircuit {
             state: CircuitState::Closed,
             consecutive_transient_failures: 0,
             next_event_id: 1,
-            receipts: Vec::new(),
-            permanent_failures: Vec::new(),
+            events: VecDeque::new(),
+            dropped_event_range: None,
         }
     }
 
@@ -165,21 +186,53 @@ impl InferenceCircuit {
     /// Both histories share `next_event_id`, so reading them under different lock
     /// acquisitions can advance past an event inserted between those reads.
     pub(crate) fn observe_since(&mut self, cursor: u64) -> InferenceCircuitObservation {
-        self.receipts.retain(|receipt| receipt.id > cursor);
-        self.permanent_failures
-            .retain(|receipt| receipt.id > cursor);
-        let receipts = self.receipts.clone();
-        let permanent_failures = self.permanent_failures.clone();
-        let next_cursor = receipts
-            .iter()
-            .map(|receipt| receipt.id)
-            .chain(permanent_failures.iter().map(|receipt| receipt.id))
-            .max()
-            .unwrap_or(cursor);
+        while self
+            .events
+            .front()
+            .is_some_and(|event| event.id() <= cursor)
+        {
+            self.events.pop_front();
+        }
+
+        let gap = if cursor == u64::MAX {
+            None
+        } else {
+            self.dropped_event_range.and_then(|(first, last)| {
+                let first_lost_id = first.max(cursor + 1);
+                (first_lost_id <= last).then_some(hkask_regulation::InferenceObservationGap {
+                    first_lost_id,
+                    last_lost_id: last,
+                })
+            })
+        };
+        if self
+            .dropped_event_range
+            .is_some_and(|(_, last)| last <= cursor)
+        {
+            self.dropped_event_range = None;
+        }
+
+        let mut receipts = Vec::new();
+        let mut permanent_failures = Vec::new();
+        let mut next_cursor = cursor;
+        for event in &self.events {
+            next_cursor = next_cursor.max(event.id());
+            match event {
+                PendingInferenceEvent::Intervention(receipt) => receipts.push(receipt.clone()),
+                PendingInferenceEvent::PermanentFailure(receipt) => {
+                    permanent_failures.push(receipt.clone());
+                }
+            }
+        }
+        if let Some(gap) = gap {
+            next_cursor = next_cursor.max(gap.last_lost_id);
+        }
+
         InferenceCircuitObservation {
             state: self.state,
             receipts,
             permanent_failures,
+            gap,
             next_cursor,
         }
     }
@@ -191,23 +244,40 @@ impl InferenceCircuit {
     ) {
         let id = self.next_event_id;
         self.next_event_id = self.next_event_id.saturating_add(1);
-        self.permanent_failures
-            .push(hkask_regulation::InferencePermanentFailureReceipt {
+        self.push_event(PendingInferenceEvent::PermanentFailure(
+            hkask_regulation::InferencePermanentFailureReceipt {
                 id,
                 kind,
                 detail,
                 occurred_at: chrono::Utc::now(),
-            });
+            },
+        ));
     }
 
     fn push_receipt(&mut self, transition: CircuitTransition) {
         let id = self.next_event_id;
         self.next_event_id = self.next_event_id.saturating_add(1);
-        self.receipts.push(InferenceInterventionReceipt {
-            id,
-            transition,
-            occurred_at: chrono::Utc::now(),
-        });
+        self.push_event(PendingInferenceEvent::Intervention(
+            InferenceInterventionReceipt {
+                id,
+                transition,
+                occurred_at: chrono::Utc::now(),
+            },
+        ));
+    }
+
+    fn push_event(&mut self, event: PendingInferenceEvent) {
+        while self.events.len() >= MAX_PENDING_INFERENCE_EVENTS {
+            let Some(dropped) = self.events.pop_front() else {
+                break;
+            };
+            let dropped_id = dropped.id();
+            self.dropped_event_range = Some(match self.dropped_event_range {
+                Some((first, last)) => (first, last.max(dropped_id)),
+                None => (dropped_id, dropped_id),
+            });
+        }
+        self.events.push_back(event);
     }
 }
 
@@ -335,7 +405,7 @@ mod tests {
             open_duration: Duration::from_secs(30),
         });
         circuit.record_transient_failure_at(Instant::now());
-        assert_eq!(circuit.receipts.len(), 1, "fixture: one receipt");
+        assert_eq!(circuit.events.len(), 1, "fixture: one receipt");
 
         let _ = circuit.snapshot();
         let observation = circuit.observe_since(0);

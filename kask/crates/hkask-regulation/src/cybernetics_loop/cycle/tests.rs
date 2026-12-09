@@ -1117,6 +1117,7 @@ impl crate::InferenceResilienceSource for HealthyResilienceSource {
             },
             interventions: Vec::new(),
             permanent_failures: Vec::new(),
+            gap: None,
             next_cursor: cursor,
         })
     }
@@ -1218,6 +1219,14 @@ fn observe_since_filtered(
     observation
         .permanent_failures
         .retain(|receipt| receipt.id > cursor);
+    if let Some(gap) = observation.gap {
+        let first_lost_id = gap.first_lost_id.max(cursor.saturating_add(1));
+        observation.gap =
+            (first_lost_id <= gap.last_lost_id).then_some(crate::InferenceObservationGap {
+                first_lost_id,
+                last_lost_id: gap.last_lost_id,
+            });
+    }
     observation.next_cursor = observation
         .interventions
         .iter()
@@ -1228,6 +1237,7 @@ fn observe_since_filtered(
                 .iter()
                 .map(|receipt| receipt.id),
         )
+        .chain(observation.gap.map(|gap| gap.last_lost_id))
         .max()
         .unwrap_or(cursor);
     observation
@@ -1255,6 +1265,7 @@ fn circuit_intervention_observation(
             occurred_at: now,
         }],
         permanent_failures: Vec::new(),
+        gap: None,
         next_cursor: 1,
     }
 }
@@ -1617,6 +1628,7 @@ async fn open_circuit_snapshot_holds_recovery_signal_without_new_receipts() {
         },
         interventions: Vec::new(),
         permanent_failures: Vec::new(),
+        gap: None,
         next_cursor: 1,
     };
     let signals = regulation.sense().await;
@@ -1647,6 +1659,7 @@ async fn open_circuit_snapshot_holds_recovery_signal_without_new_receipts() {
         },
         interventions: Vec::new(),
         permanent_failures: Vec::new(),
+        gap: None,
         next_cursor: 1,
     };
     let signals = regulation.sense().await;
@@ -1730,6 +1743,7 @@ async fn permanent_inference_failure_routes_native_escalation() {
                 detail: "provider rejected credential".to_string(),
                 occurred_at: now,
             }],
+            gap: None,
             next_cursor: 1,
         },
     });
@@ -1747,6 +1761,227 @@ async fn permanent_inference_failure_routes_native_escalation() {
         Some(
             "inference_permanent_failure:Authorization — provider rejected credential — regulatory escalation"
         )
+    );
+}
+
+/// expect: "A bounded inference observation gap escalates once and advances the cursor"
+/// [P9] Motivating: Homeostatic Self-Regulation
+/// pre: the source lost event ids 1..=11 and retained permanent failure id 12
+/// post: the gap and retained failure are routed, the cursor advances to 12,
+/// and the next sense pass does not replay the same gap
+#[tokio::test]
+async fn inference_observation_gap_escalates_and_advances_cursor() {
+    let now = chrono::Utc::now();
+    let source = Arc::new(CursorRecordingResilienceSource {
+        observation: crate::InferenceObservation {
+            snapshot: crate::InferenceSnapshot {
+                observed_at: now,
+                in_flight: 0,
+                max_concurrency: 2,
+                recent_timeout_count: 0,
+                circuit_state: crate::InferenceCircuitState::Closed,
+            },
+            interventions: Vec::new(),
+            permanent_failures: vec![crate::InferencePermanentFailureReceipt {
+                id: 12,
+                kind: crate::InferencePermanentFailureKind::Authorization,
+                detail: "provider rejected credential".to_string(),
+                occurred_at: now,
+            }],
+            gap: Some(crate::InferenceObservationGap {
+                first_lost_id: 1,
+                last_lost_id: 11,
+            }),
+            next_cursor: 12,
+        },
+        cursors: Mutex::new(Vec::new()),
+    });
+    let escalation = Arc::new(ConfirmingEscalationSink::new());
+    let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+    regulation.set_inference_resilience_source(source.clone());
+    regulation.set_alert_escalation_sink(Some(
+        Arc::clone(&escalation) as Arc<dyn crate::AlertEscalationSink>
+    ));
+
+    let signals = regulation.sense().await;
+    let circuit_signal = signals
+        .iter()
+        .find(|signal| signal.metric == SignalMetric::CircuitBreakerState)
+        .expect("circuit-breaker signal");
+    assert_eq!(
+        circuit_signal.value, 0.0,
+        "an observation gap is not evidence that a closed circuit opened"
+    );
+
+    let persisted = escalation
+        .persisted
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    assert_eq!(
+        persisted
+            .iter()
+            .filter(|message| message.contains("inference_observation_gap"))
+            .count(),
+        1
+    );
+    assert!(
+        persisted.iter().any(|message| message.contains("1..=11")),
+        "the escalation names the lost interval: {persisted:?}"
+    );
+    assert!(
+        !persisted
+            .iter()
+            .any(|message| message.contains("circuit_breaker_open")),
+        "a closed circuit must not synthesize a circuit-open alert: {persisted:?}"
+    );
+    assert_eq!(
+        source
+            .cursors
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_slice(),
+        &[0]
+    );
+
+    regulation.sense().await;
+
+    assert_eq!(
+        source
+            .cursors
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_slice(),
+        &[0, 12],
+        "the retained failure follows the acknowledged gap"
+    );
+    assert_eq!(
+        escalation
+            .persisted
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|message| message.contains("inference_observation_gap"))
+            .count(),
+        1,
+        "the same gap must not be replayed after acknowledgement"
+    );
+}
+
+/// expect: "An unretained inference observation gap does not advance the cursor"
+/// [P9] Motivating: Homeostatic Self-Regulation
+/// pre: no delivery channel retains the gap escalation
+/// post: both sense passes retry from the same cursor instead of skipping the loss
+#[tokio::test]
+async fn unretained_inference_gap_does_not_advance_cursor() {
+    let now = chrono::Utc::now();
+    let source = Arc::new(CursorRecordingResilienceSource {
+        observation: crate::InferenceObservation {
+            snapshot: crate::InferenceSnapshot {
+                observed_at: now,
+                in_flight: 0,
+                max_concurrency: 2,
+                recent_timeout_count: 0,
+                circuit_state: crate::InferenceCircuitState::Closed,
+            },
+            interventions: Vec::new(),
+            permanent_failures: Vec::new(),
+            gap: Some(crate::InferenceObservationGap {
+                first_lost_id: 1,
+                last_lost_id: 11,
+            }),
+            next_cursor: 11,
+        },
+        cursors: Mutex::new(Vec::new()),
+    });
+    let escalation = Arc::new(RecordingEscalationSink::new());
+    let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+    regulation.set_inference_resilience_source(source.clone());
+    regulation.set_alert_escalation_sink(Some(
+        Arc::clone(&escalation) as Arc<dyn crate::AlertEscalationSink>
+    ));
+
+    regulation.sense().await;
+    regulation.sense().await;
+
+    assert_eq!(
+        source
+            .cursors
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_slice(),
+        &[0, 0],
+        "the same gap is retried until delivery is retained"
+    );
+}
+
+/// expect: "An unmarked inference receipt sequence hole still stops the cursor"
+/// [P9] Motivating: Homeostatic Self-Regulation
+/// pre: the source returns permanent-failure ids 1 and 3 with no gap marker
+/// post: id 1 is handled, the cursor stops at 1, and id 3 is not escalated
+#[tokio::test]
+async fn unmarked_inference_sequence_hole_does_not_advance_cursor() {
+    let now = chrono::Utc::now();
+    let source = Arc::new(CursorRecordingResilienceSource {
+        observation: crate::InferenceObservation {
+            snapshot: crate::InferenceSnapshot {
+                observed_at: now,
+                in_flight: 0,
+                max_concurrency: 2,
+                recent_timeout_count: 0,
+                circuit_state: crate::InferenceCircuitState::Closed,
+            },
+            interventions: Vec::new(),
+            permanent_failures: vec![
+                crate::InferencePermanentFailureReceipt {
+                    id: 1,
+                    kind: crate::InferencePermanentFailureKind::Authorization,
+                    detail: "first failure".to_string(),
+                    occurred_at: now,
+                },
+                crate::InferencePermanentFailureReceipt {
+                    id: 3,
+                    kind: crate::InferencePermanentFailureKind::Authorization,
+                    detail: "third failure".to_string(),
+                    occurred_at: now,
+                },
+            ],
+            gap: None,
+            next_cursor: 3,
+        },
+        cursors: Mutex::new(Vec::new()),
+    });
+    let escalation = Arc::new(ConfirmingEscalationSink::new());
+    let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
+    regulation.set_inference_resilience_source(source.clone());
+    regulation.set_alert_escalation_sink(Some(
+        Arc::clone(&escalation) as Arc<dyn crate::AlertEscalationSink>
+    ));
+
+    regulation.sense().await;
+
+    assert_eq!(
+        regulation
+            .inference_intervention_cursor
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    let persisted = escalation
+        .persisted
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    assert!(
+        persisted
+            .iter()
+            .any(|message| message.contains("first failure")),
+        "the contiguous event is handled: {persisted:?}"
+    );
+    assert!(
+        !persisted
+            .iter()
+            .any(|message| message.contains("third failure")),
+        "the non-contiguous event must not be skipped: {persisted:?}"
     );
 }
 

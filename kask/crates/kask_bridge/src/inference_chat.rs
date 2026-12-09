@@ -1366,6 +1366,7 @@ impl hkask_regulation::InferenceResilienceSource for LanguageModelInferencePort 
             })
             .collect();
         let permanent_failures = circuit.permanent_failures;
+        let gap = circuit.gap;
         let next_cursor = circuit.next_cursor;
 
         Ok(InferenceObservation {
@@ -1377,6 +1378,7 @@ impl hkask_regulation::InferenceResilienceSource for LanguageModelInferencePort 
             },
             interventions,
             permanent_failures,
+            gap,
             next_cursor,
         })
     }
@@ -1767,6 +1769,103 @@ mod tests {
         assert!(observation.permanent_failures.iter().all(|receipt| {
             receipt.kind == hkask_regulation::InferencePermanentFailureKind::Authorization
         }));
+    }
+
+    /// expect: "An unobserved inference receipt backlog is bounded and names the lost interval"
+    /// [P9] Motivating: Homeostatic Self-Regulation
+    /// pre: 260 permanent failures and one circuit transition occur while the cursor stays at zero
+    /// post: 256 events remain observable, gap names 1..=5, and the next cursor acknowledges the rest
+    #[gpui::test]
+    async fn inference_observation_overflow_is_bounded_and_names_lost_ids(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (port, _fake, _model, _task) =
+            test_port(cx, Duration::from_secs(300), 1, test_resilience_config());
+
+        for index in 0..260u64 {
+            let permit = port
+                .resilience
+                .admit()
+                .expect("closed circuit admits observation setup");
+            permit.complete(
+                false,
+                false,
+                Some((
+                    hkask_regulation::InferencePermanentFailureKind::Provider,
+                    format!("failure {index}"),
+                )),
+            );
+        }
+        for _ in 0..test_resilience_config().transient_failure_threshold {
+            let permit = port
+                .resilience
+                .admit()
+                .expect("closed circuit admits transition setup");
+            permit.complete(false, true, None);
+        }
+
+        let observation = hkask_regulation::InferenceResilienceSource::observe_since(&port, 0)
+            .await
+            .expect("in-process resilience observation");
+
+        assert_eq!(
+            observation.gap,
+            Some(hkask_regulation::InferenceObservationGap {
+                first_lost_id: 1,
+                last_lost_id: 5,
+            })
+        );
+        assert_eq!(observation.permanent_failures.len(), 255);
+        assert_eq!(
+            observation
+                .permanent_failures
+                .first()
+                .map(|receipt| receipt.id),
+            Some(6)
+        );
+        assert_eq!(
+            observation
+                .permanent_failures
+                .last()
+                .map(|receipt| receipt.id),
+            Some(260)
+        );
+        assert_eq!(observation.interventions.len(), 1);
+        assert_eq!(
+            observation.interventions.first().map(|receipt| receipt.id),
+            Some(261)
+        );
+        assert_eq!(observation.next_cursor, 261);
+
+        let partial = hkask_regulation::InferenceResilienceSource::observe_since(&port, 3)
+            .await
+            .expect("partial-cursor observation");
+        assert_eq!(
+            partial.gap,
+            Some(hkask_regulation::InferenceObservationGap {
+                first_lost_id: 4,
+                last_lost_id: 5,
+            }),
+            "only the unacknowledged part of the interval is reported"
+        );
+
+        let retried = hkask_regulation::InferenceResilienceSource::observe_since(&port, 0)
+            .await
+            .expect("retry from the same cursor");
+        assert_eq!(
+            retried.gap, observation.gap,
+            "an unacknowledged overflow remains reportable"
+        );
+        assert_eq!(retried.permanent_failures.len(), 255);
+        assert_eq!(retried.interventions.len(), 1);
+
+        let acknowledged = hkask_regulation::InferenceResilienceSource::observe_since(&port, 261)
+            .await
+            .expect("acknowledged observation");
+        assert_eq!(acknowledged.gap, None);
+        assert!(acknowledged.permanent_failures.is_empty());
+        assert!(acknowledged.interventions.is_empty());
+        assert_eq!(acknowledged.next_cursor, 261);
     }
 
     #[test]
