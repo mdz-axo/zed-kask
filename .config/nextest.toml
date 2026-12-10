@@ -43,6 +43,14 @@ priority = 99
 filter = 'test(test_rainbow_bracket_highlights) or test(test_wrapped_invisibles_drawing) or test(test_basic_following) or test(test_random_diagnostics_blocks)'
 slow-timeout = { period = "300s", terminate-after = 1 }
 
+# zed-kask: upstream session-restore test, `#[gpui::test(iterations = 30)]`.
+# Measured 2026-12-10: ~24.5s idle, 50.6s under 24-way CPU load, and
+# TIMEOUT at the 60s default under 2x oversubscription — pre-existing load
+# sensitivity (the test predates the dependency cleanup), not a regression.
+[[profile.default.overrides]]
+filter = 'package(zed) and test(test_draft_made_in_a_window_that_is_still_restoring_is_kept_without_another_save)'
+slow-timeout = { period = "300s", terminate-after = 1 }
+
 [[profile.default.overrides]]
 filter = 'package(extension_host) and test(test_extension_store_with_test_extension)'
 slow-timeout = { period = "300s", terminate-after = 1 }
