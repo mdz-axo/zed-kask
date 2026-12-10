@@ -8,6 +8,7 @@ use hkask_memory::{
     AdmittedSourceSet, CuratorOpenConfig, CuratorOpenFailure, CuratorStoreSet,
     FederatedSourceCache, SelfHealingStore, default_federated_manifest_path,
     open_curator_store_set, parse_memory_life_days_value, resolve_curator_db_path,
+    resolve_curator_private_db_path,
 };
 
 /// The curator's sovereign stores (`RegulationArchive` + `MemoryStore`), shared
@@ -25,16 +26,17 @@ pub struct CuratorDb {
     federated_sources: FederatedSourceCache,
 }
 
-fn sibling_private_db_path(db_path: &str) -> Option<String> {
-    if db_path == ":memory:" || db_path.trim().is_empty() {
+/// Resolve the private store path for the child.
+///
+/// Option A (operator-ratified): `HKASK_CURATOR_PRIVATE_DB` when set, else
+/// the default `agents/curator/curator-private.db`, independent of the
+/// public `HKASK_CURATOR_DB` override. The `:memory:`/blank public path
+/// keeps the historical no-private-store behavior.
+fn private_store_path(public_db_path: &str) -> Option<String> {
+    if public_db_path == ":memory:" || public_db_path.trim().is_empty() {
         return None;
     }
-    std::path::Path::new(db_path).parent().map(|parent| {
-        parent
-            .join("curator-private.db")
-            .to_string_lossy()
-            .into_owned()
-    })
+    Some(resolve_curator_private_db_path())
 }
 
 fn build_self_healing_stores(
@@ -110,7 +112,7 @@ impl CuratorDb {
         };
         let memory_life_days = memory_life_days_from_env();
         let registry = hkask_storage::DatabaseRegistry::new();
-        let private_stores = sibling_private_db_path(&db_path).map(|priv_path| {
+        let private_stores = private_store_path(&db_path).map(|priv_path| {
             build_self_healing_stores(
                 priv_path,
                 passphrase.clone(),
@@ -387,5 +389,75 @@ mod tests {
             30.0,
             "the configured decay constant must reach the store that actually decays"
         );
+    }
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct EnvRestore(Vec<(&'static str, Option<String>)>);
+
+    impl EnvRestore {
+        fn capture(keys: &[&'static str]) -> Self {
+            Self(
+                keys.iter()
+                    .map(|key| (*key, std::env::var(key).ok()))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (key, value) in &self.0 {
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(key, value),
+                        None => std::env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn private_store_path_defaults_independent_of_public_override() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = EnvRestore::capture(&["HKASK_CURATOR_DB", "HKASK_CURATOR_PRIVATE_DB"]);
+        unsafe {
+            std::env::set_var("HKASK_CURATOR_DB", "/tmp/x/curator.db");
+            std::env::remove_var("HKASK_CURATOR_PRIVATE_DB");
+        }
+        let private = private_store_path("/tmp/x/curator.db").expect("private path");
+        assert!(
+            private.ends_with("agents/curator/curator-private.db"),
+            "{private}"
+        );
+        assert!(!private.starts_with("/tmp/x/"), "{private}");
+    }
+
+    #[test]
+    fn private_store_path_honors_private_override() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = EnvRestore::capture(&["HKASK_CURATOR_DB", "HKASK_CURATOR_PRIVATE_DB"]);
+        unsafe {
+            std::env::remove_var("HKASK_CURATOR_DB");
+            std::env::set_var("HKASK_CURATOR_PRIVATE_DB", "/tmp/y/private.db");
+        }
+        assert_eq!(
+            private_store_path("/tmp/x/curator.db").as_deref(),
+            Some("/tmp/y/private.db")
+        );
+    }
+
+    #[test]
+    fn private_store_path_is_none_for_memory_public() {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(private_store_path(":memory:"), None);
+        assert_eq!(private_store_path(""), None);
     }
 }

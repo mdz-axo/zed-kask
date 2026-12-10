@@ -1144,16 +1144,26 @@ async fn build_mcp_server_env_forwards_allowlisted_operator_overrides() {
     .install();
     unsafe {
         std::env::set_var("HKASK_CURATOR_DB", "/tmp/test-curator-override.db");
+        std::env::set_var(
+            "HKASK_CURATOR_PRIVATE_DB",
+            "/tmp/test-curator-private-override.db",
+        );
     }
     let cx = gpui::TestAppContext::single().to_async();
     let curator_env = build_mcp_server_env("curator", &settings, &provider, None, None, &cx).await;
     unsafe {
         std::env::remove_var("HKASK_CURATOR_DB");
+        std::env::remove_var("HKASK_CURATOR_PRIVATE_DB");
     }
     assert_eq!(
         curator_env.get("HKASK_CURATOR_DB"),
         Some("/tmp/test-curator-override.db"),
         "HKASK_CURATOR_DB set by main.rs must survive build_mcp_server_env for curator"
+    );
+    assert_eq!(
+        curator_env.get("HKASK_CURATOR_PRIVATE_DB"),
+        Some("/tmp/test-curator-private-override.db"),
+        "the private curator DB override must reach the child under governed launch"
     );
 }
 

@@ -95,6 +95,11 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // provisioning, so the curator MCP server reads from the same
             // `agents/curator/curator.db` the agent writes curator copies to.
             "HKASK_CURATOR_DB",
+            // Private curator DB path override. The child resolves the same
+            // `HKASK_CURATOR_PRIVATE_DB` override as the editor; without this
+            // allowlist entry the governed child would silently open the
+            // default private path while the editor honors the override.
+            "HKASK_CURATOR_PRIVATE_DB",
             // The mapped `HKASK_WEBID` — `mcp_env()` injects this from
             // `HKASK_CURATOR_WEBID` (consumed in the parent process). Must be
             // in the allowlist so the per-server filter passes it through to
