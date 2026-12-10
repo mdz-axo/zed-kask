@@ -3,8 +3,8 @@
 //! view, and the claim-next pull — driven through the real `Parameters<T>`
 //! seam per the testing standard
 //! (`kask/docs/reference/mcp-servers/README.md` §Testing standard). The
-//! service pins in `service_impl/tests.rs` cover the guards; these prove
-//! the wire the panel and agents actually see.
+//! service tests in `kask/crates/hkask-kata-kanban/src/kanban/service_impl/tests.rs`
+//! cover the guards; these tests check the wire the panel and agents see.
 
 #![cfg(test)]
 
@@ -13,10 +13,12 @@ use hkask_mcp_kata_kanban::types::*;
 use hkask_mcp_server::server::McpToolError;
 use rmcp::handler::server::wrapper::Parameters;
 
-use hkask_mcp_kata_kanban::test_support::{
-    create_board_with_columns, create_task, make_server, move_task,
-};
+use hkask_mcp_kata_kanban::test_support::make_server;
 use hkask_mcp_test_support::parse_envelope as parse;
+
+#[path = "common/tool_fixtures.rs"]
+mod tool_fixtures;
+use tool_fixtures::{create_board_with_columns, create_task, move_task};
 
 async fn create_board(server: &KanbanServer, name: &str, two_column: bool) -> String {
     let columns = two_column.then(|| {

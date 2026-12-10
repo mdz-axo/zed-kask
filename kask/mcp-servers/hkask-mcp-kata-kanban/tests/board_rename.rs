@@ -1,7 +1,7 @@
 //! Board rename through the real tool surface.
 //!
-//! The service-level tests in `src/kanban/service_impl/tests.rs` pin the
-//! trim/reject/round-trip semantics; these tests pin the *tool wiring* —
+//! The tests in `kask/crates/hkask-kata-kanban/src/kanban/service_impl/tests.rs`
+//! pin trim/reject/round-trip semantics; these tests pin the *tool wiring* —
 //! ownership enforcement and the response shape — because a perfectly
 //! correct `board_rename` behind a tool that forgets the ownership check
 //! would pass every service test and still let any caller rename any board

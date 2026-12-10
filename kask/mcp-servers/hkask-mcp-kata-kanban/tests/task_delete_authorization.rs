@@ -2,8 +2,8 @@
 //!
 //! Mirrors tests/board_rename.rs: the service-level tests pin the
 //! stranger-refusal semantics (the `delete` arm of the parametrized
-//! task-mutation test in `src/kanban/service_impl/tests.rs`); these tests pin
-//! the *tool wiring* — `kanban_task_delete` must thread the caller and
+//! task-mutation test in `kask/crates/hkask-kata-kanban/src/kanban/service_impl/tests.rs`).
+//! These tests pin the *tool wiring* — `kanban_task_delete` must thread the caller and
 //! authorize before destroying, because a correct service check behind a
 //! tool that forgets the caller would pass every service test and let any
 //! caller delete any task over a shared database (P12; found by the
