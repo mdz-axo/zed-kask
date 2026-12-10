@@ -20,9 +20,9 @@ the operator's intent, or identifies the exact missing context without guessing.
 Reconcile local keeps and scratch cleanup separately. A blocked scan is not a
 completed map or evidence for a reply.
 
-This is a `pko:Procedure` (PKO 2.0). Mapping adapts Braun & Clarke (2006):
-familiarize → code → theme → report. TSV references are local provenance
-pointers, not a claim of SEPIO conformance. Scan, reconciliation and pointer
+This is a `pko:Procedure` (PKO 2.0). Mapping adapts `thematic_analysis`
+(Braun & Clarke 2006): familiarize → code → theme → report. TSV references
+are local provenance pointers, not a claim of SEPIO conformance. Scan, reconciliation and pointer
 resolution are deterministic (D); interpretation and routing are proposals (P).
 Matching bytes do not prove that a claim follows from them.
 

@@ -3316,6 +3316,14 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         constituents: &["software testing", "test oracle", "software"],
         authority: "operator ruling 2026-12-06; McKeeman, Digital Technical Journal 10(1):100-107 (1998)",
     },
+    DerivedConcept {
+        term: "thematic_analysis",
+        aliases: &["familiarization", "familiarize"],
+        identity: "the phased method for identifying, analyzing and reporting themes in qualitative data — familiarization, coding, theme search, theme review, theme definition and naming, report",
+        definition: "Braun & Clarke (2006): a recursive, six-phase method — familiarizing yourself with the data; generating initial codes; searching for themes; reviewing themes; defining and naming themes; producing the report — where a theme captures a patterned meaning across the dataset rather than a topic label, and the phases are revisited rather than run once. In zed-kask it is the reference model for whatsapp-listen's thematic map: the skill adapts the phases under its own evidence bounds (TSV-pointer provenance, D/P split), so a run that omits reviewing candidate themes against the dataset is a named adaptation gap, not silent conformance.",
+        constituents: &["familiarization", "coding", "theme", "report"],
+        authority: "operator ruling 2026-12-10 (whatsapp-listen anchor ruling, card 340197d4); Braun & Clarke, 'Using thematic analysis in psychology', Qualitative Research in Psychology 3(2), 2006",
+    },
 ];
 /// Normalization matches the onto_anchor tool's: lowercase Unicode
 /// alphanumerics only, separators and case folded away.
@@ -5630,6 +5638,40 @@ mod tests {
             assert_eq!(
                 resolved.tier, "core",
                 "{term} has no published anchor and stays coarse by the 2026-12-06 ruling: {resolved:?}"
+            );
+        }
+    }
+
+    /// expect: [P5] The 2026-12-10 operator ruling (whatsapp-listen anchor
+    /// ruling, card 340197d4) resolves `thematic analysis` and its phase
+    /// aliases to the derived entry with its published authority — never
+    /// the coarse 5W1H core anchor.
+    #[test]
+    fn thematic_analysis_ruling_resolves_with_published_authority() {
+        let concept = resolve_derived("thematic analysis").expect("thematic analysis is defined");
+        assert_eq!(concept.term, "thematic_analysis");
+        assert!(!concept.identity.is_empty());
+        assert!(!concept.authority.is_empty());
+        assert!(
+            concept.authority.contains("Braun & Clarke"),
+            "the authority cites the published method source: {}",
+            concept.authority
+        );
+
+        for alias in ["familiarization", "familiarize"] {
+            let resolved = resolve_derived(alias)
+                .unwrap_or_else(|| panic!("{alias} must resolve to the thematic-analysis entry"));
+            assert_eq!(
+                resolved.term, "thematic_analysis",
+                "{alias} must resolve to the same entry as the method term"
+            );
+        }
+
+        for term in ["thematic analysis", "familiarization"] {
+            let resolved = crate::term_resolution::resolve_term(term);
+            assert_eq!(
+                resolved.tier, "derived",
+                "{term} must resolve on the derived rung: {resolved:?}"
             );
         }
     }

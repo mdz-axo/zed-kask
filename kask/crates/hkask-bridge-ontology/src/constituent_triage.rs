@@ -34,7 +34,8 @@ pub struct TriageEntry {
     pub triage: Triage,
 }
 
-/// The complete 2026-12-04 triage of the 309 unique coarse constituents.
+/// The complete 2026-12-04 triage of the 309 unique coarse constituents,
+/// plus post-triage additions.
 pub const CONSTITUENT_TRIAGE: &[TriageEntry] = &[
     TriageEntry {
         phrase: "ablated component",
@@ -1547,6 +1548,12 @@ pub const CONSTITUENT_TRIAGE: &[TriageEntry] = &[
         ),
     },
     TriageEntry {
+        phrase: "theme",
+        triage: Triage::Descriptive(
+            "A phase constituent of thematic_analysis; the common word stays coarse deliberately — the method and its phase vocabulary are carried by the derived entry, not by the bare word.",
+        ),
+    },
+    TriageEntry {
         phrase: "threshold",
         triage: Triage::Descriptive(
             "Generic cutoff with distinct local senses in algedonic_signal and regression_discontinuity_design.",
@@ -1857,6 +1864,6 @@ mod tests {
                 }
             }
         }
-        assert_eq!(CONSTITUENT_TRIAGE.len(), 309);
+        assert_eq!(CONSTITUENT_TRIAGE.len(), 310);
     }
 }
