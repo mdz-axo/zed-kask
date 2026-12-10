@@ -11,8 +11,8 @@ use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Utc};
 use hkask_regulation::{
-    BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary, InferenceCircuitState,
-    InferenceSnapshot,
+    BaselineClimatology, BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary,
+    DEFAULT_HORIZON_SECS, InferenceCircuitState, InferenceSnapshot,
 };
 use hkask_storage::database::driver::DatabaseDriver;
 use hkask_storage::database::sqlite::SqliteDriver;
@@ -188,6 +188,15 @@ pub enum BaselineSummaryRead {
     Unavailable(String),
 }
 
+/// The on-demand climatology read. Kept separate from the cheap summary so
+/// routine session-state snapshots do not scan the full baseline table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BaselineClimatologyRead {
+    Pending,
+    Ready(BaselineClimatology),
+    Unavailable(String),
+}
+
 #[derive(Clone, Default)]
 enum BaselineSummaryState {
     #[default]
@@ -228,22 +237,53 @@ impl BaselineSummarySlot {
     }
 
     #[must_use]
-    pub fn read(&self) -> BaselineSummaryRead {
+    pub fn summary(&self) -> BaselineSummaryRead {
+        match self.with_source(|store| BaselineSnapshotSink::summary(store)) {
+            Ok(Some(summary)) => BaselineSummaryRead::Ready(summary),
+            Ok(None) => BaselineSummaryRead::Pending,
+            Err(error) => BaselineSummaryRead::Unavailable(error),
+        }
+    }
+
+    #[must_use]
+    pub fn climatology(&self) -> BaselineClimatologyRead {
+        match self.with_source(|store| store.climatology(DEFAULT_HORIZON_SECS)) {
+            Ok(Some(climatology)) => BaselineClimatologyRead::Ready(climatology),
+            Ok(None) => BaselineClimatologyRead::Pending,
+            Err(error) => BaselineClimatologyRead::Unavailable(error),
+        }
+    }
+
+    fn with_source<T>(
+        &self,
+        read: impl FnOnce(&BaselineSnapshotStore) -> Result<T, BaselineSnapshotError>,
+    ) -> Result<Option<T>, String> {
         let state = self
             .state
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match state {
-            BaselineSummaryState::Pending => BaselineSummaryRead::Pending,
-            BaselineSummaryState::Unavailable(error) => BaselineSummaryRead::Unavailable(error),
-            BaselineSummaryState::Ready(source) => {
-                match BaselineSnapshotSink::summary(source.as_ref()) {
-                    Ok(summary) => BaselineSummaryRead::Ready(summary),
-                    Err(error) => BaselineSummaryRead::Unavailable(error.to_string()),
-                }
-            }
+            BaselineSummaryState::Pending => Ok(None),
+            BaselineSummaryState::Unavailable(error) => Err(error),
+            BaselineSummaryState::Ready(store) => read(store.as_ref())
+                .map(Some)
+                .map_err(|error| error.to_string()),
         }
+    }
+}
+
+impl BaselineSnapshotStore {
+    /// Compute the provisional baseline climatology over the stored window.
+    pub fn climatology(
+        &self,
+        horizon_secs: u64,
+    ) -> Result<BaselineClimatology, BaselineSnapshotError> {
+        let snapshots = BaselineSnapshotSink::snapshots(self)?;
+        Ok(hkask_regulation::baseline_climatology(
+            &snapshots,
+            horizon_secs,
+        ))
     }
 }
 
@@ -404,25 +444,27 @@ mod tests {
     #[test]
     fn summary_slot_distinguishes_pending_empty_populated_and_unavailable() {
         let slot = BaselineSummarySlot::new();
-        assert_eq!(slot.read(), BaselineSummaryRead::Pending);
+        assert_eq!(slot.summary(), BaselineSummaryRead::Pending);
+        assert_eq!(slot.climatology(), BaselineClimatologyRead::Pending);
 
         let store = Arc::new(BaselineSnapshotStore::with_driver(
             SqliteDriver::in_memory_driver(),
             100,
         ));
         slot.set_store(store.clone());
-        assert_eq!(
-            slot.read(),
-            BaselineSummaryRead::Ready(BaselineWindowSummary {
-                snapshot_count: 0,
-                first_observed_at: None,
-                last_observed_at: None,
-            })
-        );
+        let BaselineSummaryRead::Ready(empty) = slot.summary() else {
+            panic!("a readable store must produce a summary");
+        };
+        assert_eq!(empty.snapshot_count, 0);
+        let BaselineClimatologyRead::Ready(empty_climatology) = slot.climatology() else {
+            panic!("a readable store must produce climatology");
+        };
+        assert_eq!(empty_climatology.scored_windows, 0);
+        assert_eq!(empty_climatology.timeout.event_rate, None);
 
         store.append(&snapshot(1, 0, 1)).expect("first");
         store.append(&snapshot(2, 1, 10)).expect("second");
-        let BaselineSummaryRead::Ready(summary) = slot.read() else {
+        let BaselineSummaryRead::Ready(summary) = slot.summary() else {
             panic!("a readable store must produce a summary");
         };
         assert_eq!(summary.snapshot_count, 2);
@@ -434,11 +476,27 @@ mod tests {
             summary.last_observed_at,
             Some(snapshot(2, 1, 10).observed_at)
         );
+        let BaselineClimatologyRead::Ready(climatology) = slot.climatology() else {
+            panic!("a readable store must produce climatology");
+        };
+        assert_eq!(climatology.timeout_transition_count, 1);
+        assert_eq!(climatology.saturation_snapshot_count, 1);
+        assert_eq!(climatology.largest_observation_gap_secs, Some(1));
+        assert_eq!(climatology.scored_windows, 1);
+        assert_eq!(climatology.missing_windows, 1);
+        assert_eq!(climatology.timeout.event_rate, Some(1.0));
+        assert_eq!(climatology.timeout.brier_reference, Some(0.0));
 
         slot.set_error("baseline snapshot recorder unavailable");
         assert_eq!(
-            slot.read(),
+            slot.summary(),
             BaselineSummaryRead::Unavailable("baseline snapshot recorder unavailable".to_string())
+        );
+        assert_eq!(
+            slot.climatology(),
+            BaselineClimatologyRead::Unavailable(
+                "baseline snapshot recorder unavailable".to_string()
+            )
         );
     }
 

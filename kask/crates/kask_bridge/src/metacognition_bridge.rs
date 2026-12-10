@@ -11,7 +11,7 @@ use gpui::Task;
 use hkask_regulation::MetacognitionLoop;
 use serde_json::json;
 
-use crate::baseline_snapshot::{BaselineSummaryRead, BaselineSummarySlot};
+use crate::baseline_snapshot::{BaselineClimatologyRead, BaselineSummaryRead, BaselineSummarySlot};
 
 /// Adapter that implements `agent::MetacognitionProvider` over a
 /// `MetacognitionLoop`.
@@ -84,7 +84,7 @@ impl BridgeMetacognitionProvider {
 
     fn baseline_window_json(&self) -> Option<serde_json::Value> {
         let slot = self.baseline_summary.as_ref()?;
-        Some(match slot.read() {
+        Some(match slot.summary() {
             BaselineSummaryRead::Pending => json!({ "state": "pending" }),
             BaselineSummaryRead::Ready(summary) => json!({
                 "state": if summary.snapshot_count == 0 {
@@ -97,6 +97,40 @@ impl BridgeMetacognitionProvider {
                 "last_observed_at": summary.last_observed_at.map(|at| at.to_rfc3339()),
             }),
             BaselineSummaryRead::Unavailable(error) => json!({
+                "state": "unavailable",
+                "error": error,
+            }),
+        })
+    }
+
+    fn baseline_analysis_json(&self) -> Option<serde_json::Value> {
+        let slot = self.baseline_summary.as_ref()?;
+        Some(match slot.climatology() {
+            BaselineClimatologyRead::Pending => json!({ "state": "pending" }),
+            BaselineClimatologyRead::Ready(climatology) => json!({
+                "coverage": {
+                    "timeout_transition_count": climatology.timeout_transition_count,
+                    "saturation_snapshot_count": climatology.saturation_snapshot_count,
+                    "largest_observation_gap_secs": climatology.largest_observation_gap_secs,
+                    "scored_windows": climatology.scored_windows,
+                    "missing_windows": climatology.missing_windows,
+                },
+                "climatology": {
+                    "horizon_secs": climatology.horizon_secs,
+                    "provisional": true,
+                    "timeout": {
+                        "event_count": climatology.timeout.event_count,
+                        "event_rate": climatology.timeout.event_rate,
+                        "brier_reference": climatology.timeout.brier_reference,
+                    },
+                    "saturation": {
+                        "event_count": climatology.saturation.event_count,
+                        "event_rate": climatology.saturation.event_rate,
+                        "brier_reference": climatology.saturation.brier_reference,
+                    },
+                },
+            }),
+            BaselineClimatologyRead::Unavailable(error) => json!({
                 "state": "unavailable",
                 "error": error,
             }),
@@ -255,6 +289,10 @@ mod tests {
         let snapshot = provider.health_snapshot_json().await.expect("snapshot");
         assert_eq!(snapshot["baseline_window"]["state"], json!("collecting"));
         assert_eq!(snapshot["baseline_window"]["snapshot_count"], json!(2));
+        assert!(
+            snapshot["baseline_window"].get("coverage").is_none(),
+            "session snapshots must not run the climatology scan"
+        );
         assert_eq!(
             snapshot["baseline_window"]["first_observed_at"],
             json!("1970-01-01T00:00:01+00:00")
@@ -263,12 +301,39 @@ mod tests {
             snapshot["baseline_window"]["last_observed_at"],
             json!("1970-01-01T00:00:02+00:00")
         );
+        let analysis = provider
+            .baseline_climatology_json()
+            .await
+            .expect("baseline analysis");
+        assert_eq!(analysis["coverage"]["timeout_transition_count"], json!(1));
+        assert_eq!(analysis["coverage"]["saturation_snapshot_count"], json!(1));
+        assert_eq!(
+            analysis["coverage"]["largest_observation_gap_secs"],
+            json!(1)
+        );
+        assert_eq!(analysis["coverage"]["scored_windows"], json!(1));
+        assert_eq!(analysis["coverage"]["missing_windows"], json!(1));
+        assert_eq!(analysis["climatology"]["horizon_secs"], json!(60));
+        assert_eq!(analysis["climatology"]["timeout"]["event_rate"], json!(1.0));
+        assert_eq!(
+            analysis["climatology"]["timeout"]["brier_reference"],
+            json!(0.0)
+        );
 
         slot.set_error("baseline snapshot recorder unavailable");
         let snapshot = provider.health_snapshot_json().await.expect("snapshot");
         assert_eq!(snapshot["baseline_window"]["state"], json!("unavailable"));
         assert_eq!(
             snapshot["baseline_window"]["error"],
+            json!("baseline snapshot recorder unavailable")
+        );
+        let analysis = provider
+            .baseline_climatology_json()
+            .await
+            .expect("analysis error state");
+        assert_eq!(analysis["state"], json!("unavailable"));
+        assert_eq!(
+            analysis["error"],
             json!("baseline snapshot recorder unavailable")
         );
     }
@@ -394,5 +459,9 @@ impl agent::MetacognitionProvider for BridgeMetacognitionProvider {
             }
             Some(snapshot)
         })
+    }
+
+    fn baseline_climatology_json(&self) -> Task<Option<serde_json::Value>> {
+        Task::ready(self.baseline_analysis_json())
     }
 }

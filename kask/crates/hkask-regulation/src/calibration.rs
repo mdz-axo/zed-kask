@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::forecast::{saturation_event, timeout_event};
 use crate::inference_resilience::InferenceSnapshot;
 
 /// Which forecast/outcome pair a calibration report scores.
@@ -376,6 +377,133 @@ pub struct BaselineWindowSummary {
     pub last_observed_at: Option<DateTime<Utc>>,
 }
 
+/// One event's baseline rate and the in-sample constant-rate Brier reference
+/// `p(1-p)`. This is a reference candidate for the seal gate, not a shadow
+/// score and not a calibration claim.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventClimatology {
+    pub event_count: u64,
+    pub event_rate: Option<f64>,
+    pub brier_reference: Option<f64>,
+}
+
+/// Provisional baseline climatology over per-snapshot forward horizon windows.
+///
+/// Windows overlap and follow the draft E4 outcome definition: `S0` is the
+/// last snapshot at or before the issue time, `S1..Sn` lie in
+/// `(t, t + horizon]`, timeout checks adjacent pairs from `S0` through `Sn`,
+/// saturation checks `S1..Sn`, and a window with no future snapshot is
+/// missing (never a non-event). The Brier reference is the in-sample
+/// constant-rate score, not a score on shadow outcomes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineClimatology {
+    pub horizon_secs: u64,
+    pub timeout_transition_count: u64,
+    pub saturation_snapshot_count: u64,
+    pub largest_observation_gap_secs: Option<u64>,
+    pub scored_windows: u64,
+    pub missing_windows: u64,
+    pub timeout: EventClimatology,
+    pub saturation: EventClimatology,
+}
+
+/// Compute the baseline event rates and in-sample Brier references for the
+/// two draft E4 outcomes. `snapshots` must be in observed-time order, as
+/// returned by `BaselineSnapshotSink::snapshots`.
+#[must_use]
+pub fn baseline_climatology(
+    snapshots: &[InferenceSnapshot],
+    horizon_secs: u64,
+) -> BaselineClimatology {
+    let mut timeout_transition_count = 0u64;
+    let mut saturation_snapshot_count = 0u64;
+    let mut largest_observation_gap_secs = None;
+
+    for snapshot in snapshots {
+        if saturation_event(snapshot) {
+            saturation_snapshot_count += 1;
+        }
+    }
+    for pair in snapshots.windows(2) {
+        if timeout_event(&pair[0], &pair[1]) {
+            timeout_transition_count += 1;
+        }
+        let gap = pair[1]
+            .observed_at
+            .signed_duration_since(pair[0].observed_at)
+            .num_seconds();
+        if let Ok(gap) = u64::try_from(gap) {
+            largest_observation_gap_secs =
+                Some(largest_observation_gap_secs.map_or(gap, |current: u64| current.max(gap)));
+        }
+    }
+
+    let horizon = chrono::Duration::from_std(std::time::Duration::from_secs(horizon_secs))
+        .unwrap_or_else(|_| chrono::Duration::zero());
+    let mut scored_windows = 0u64;
+    let mut missing_windows = 0u64;
+    let mut timeout_events = 0u64;
+    let mut saturation_events = 0u64;
+
+    for (index, s0) in snapshots.iter().enumerate() {
+        let Some(end) = s0.observed_at.checked_add_signed(horizon) else {
+            missing_windows += 1;
+            continue;
+        };
+        let mut previous = s0;
+        let mut has_future = false;
+        let mut timeout_occurred = false;
+        let mut saturation_occurred = false;
+        for current in &snapshots[index + 1..] {
+            if current.observed_at > end {
+                break;
+            }
+            has_future = true;
+            if timeout_event(previous, current) {
+                timeout_occurred = true;
+            }
+            if saturation_event(current) {
+                saturation_occurred = true;
+            }
+            previous = current;
+        }
+        if has_future {
+            scored_windows += 1;
+            timeout_events += u64::from(timeout_occurred);
+            saturation_events += u64::from(saturation_occurred);
+        } else {
+            missing_windows += 1;
+        }
+    }
+
+    BaselineClimatology {
+        horizon_secs,
+        timeout_transition_count,
+        saturation_snapshot_count,
+        largest_observation_gap_secs,
+        scored_windows,
+        missing_windows,
+        timeout: event_climatology(timeout_events, scored_windows),
+        saturation: event_climatology(saturation_events, scored_windows),
+    }
+}
+
+fn event_climatology(event_count: u64, scored_windows: u64) -> EventClimatology {
+    if scored_windows == 0 {
+        return EventClimatology {
+            event_count,
+            event_rate: None,
+            brier_reference: None,
+        };
+    }
+    let rate = event_count as f64 / scored_windows as f64;
+    EventClimatology {
+        event_count,
+        event_rate: Some(rate),
+        brier_reference: Some(rate * (1.0 - rate)),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("baseline snapshot store: {0}")]
 pub struct BaselineSnapshotError(pub String);
@@ -452,6 +580,69 @@ mod tests {
 
     fn at(secs: i64) -> DateTime<Utc> {
         DateTime::<Utc>::from_timestamp(secs, 0).expect("timestamp")
+    }
+
+    fn baseline_snapshot(secs: i64, timeouts: u64, in_flight: usize) -> InferenceSnapshot {
+        InferenceSnapshot {
+            observed_at: at(secs),
+            in_flight,
+            max_concurrency: 10,
+            recent_timeout_count: timeouts,
+            circuit_state: crate::inference_resilience::InferenceCircuitState::Closed,
+        }
+    }
+
+    #[test]
+    fn baseline_climatology_counts_horizon_events_and_missing_windows() {
+        let snapshots = vec![
+            baseline_snapshot(0, 0, 0),
+            baseline_snapshot(10, 1, 10),
+            baseline_snapshot(20, 1, 0),
+            baseline_snapshot(30, 2, 10),
+        ];
+        let climatology = baseline_climatology(&snapshots, 10);
+
+        assert_eq!(climatology.timeout_transition_count, 2);
+        assert_eq!(climatology.saturation_snapshot_count, 2);
+        assert_eq!(climatology.largest_observation_gap_secs, Some(10));
+        assert_eq!(climatology.scored_windows, 3);
+        assert_eq!(climatology.missing_windows, 1);
+        assert_eq!(climatology.timeout.event_count, 2);
+        assert_eq!(climatology.saturation.event_count, 2);
+        assert_eq!(climatology.timeout.event_rate, Some(2.0 / 3.0));
+        assert_eq!(climatology.saturation.event_rate, Some(2.0 / 3.0));
+        let expected_brier = 2.0 / 9.0;
+        assert!(
+            (climatology.timeout.brier_reference.expect("reference") - expected_brier).abs()
+                < f64::EPSILON
+        );
+        assert!(
+            (climatology.saturation.brier_reference.expect("reference") - expected_brier).abs()
+                < f64::EPSILON
+        );
+    }
+
+    #[test]
+    fn zero_event_baseline_has_zero_brier_reference_not_no_data() {
+        let snapshots = vec![
+            baseline_snapshot(0, 0, 0),
+            baseline_snapshot(10, 0, 0),
+            baseline_snapshot(20, 0, 0),
+        ];
+        let climatology = baseline_climatology(&snapshots, 10);
+
+        assert_eq!(climatology.scored_windows, 2);
+        assert_eq!(climatology.missing_windows, 1);
+        assert_eq!(climatology.timeout.event_count, 0);
+        assert_eq!(climatology.timeout.event_rate, Some(0.0));
+        assert_eq!(climatology.timeout.brier_reference, Some(0.0));
+        assert_eq!(climatology.saturation.event_rate, Some(0.0));
+        assert_eq!(climatology.saturation.brier_reference, Some(0.0));
+
+        let empty = baseline_climatology(&[], 60);
+        assert_eq!(empty.scored_windows, 0);
+        assert_eq!(empty.timeout.event_rate, None);
+        assert_eq!(empty.timeout.brier_reference, None);
     }
 
     #[test]

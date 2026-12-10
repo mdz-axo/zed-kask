@@ -45,6 +45,13 @@ fn current_interaction_mode(cx: &App) -> settings::CuratorInteractionMode {
 pub trait MetacognitionProvider: Send + Sync {
     /// Get the last health snapshot as a JSON value.
     fn health_snapshot_json(&self) -> Task<Option<serde_json::Value>>;
+
+    /// On-demand E4 baseline coverage/climatology. Kept off
+    /// `health_snapshot_json` so routine session-state reads do not scan the
+    /// baseline table. Default: no analysis available.
+    fn baseline_climatology_json(&self) -> Task<Option<serde_json::Value>> {
+        Task::ready(None)
+    }
 }
 
 /// Global hook for the metacognition provider.
@@ -96,11 +103,39 @@ pub struct ForecastBasisStatus {
     pub calibrated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaselineCoverageStatus {
+    pub timeout_transition_count: u64,
+    pub saturation_snapshot_count: u64,
+    #[serde(default)]
+    pub largest_observation_gap_secs: Option<u64>,
+    pub scored_windows: u64,
+    pub missing_windows: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineEventClimatologyStatus {
+    pub event_count: u64,
+    #[serde(default)]
+    pub event_rate: Option<f64>,
+    #[serde(default)]
+    pub brier_reference: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BaselineClimatologyStatus {
+    pub horizon_secs: u64,
+    #[serde(default)]
+    pub provisional: bool,
+    pub timeout: BaselineEventClimatologyStatus,
+    pub saturation: BaselineEventClimatologyStatus,
+}
+
 /// E4 baseline observation window readback. `state` is one of `pending`
 /// (recorder not opened yet), `empty`, `collecting`, or `unavailable`
 /// (configured but unreadable). The window is evidence for a later
 /// calibration gate; it never enables the forecast sensor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BaselineWindowStatus {
     pub state: String,
     #[serde(default)]
@@ -137,6 +172,48 @@ impl BaselineWindowStatus {
             ),
             other => format!("{other} (unrecognized state)"),
         }
+    }
+}
+
+impl BaselineCoverageStatus {
+    fn render(&self) -> String {
+        let gap = self
+            .largest_observation_gap_secs
+            .map(|seconds| format!("{seconds}s"))
+            .unwrap_or_else(|| "n/a".to_string());
+        format!(
+            "{} timeout transitions, {} saturation snapshots, largest gap {gap}, {} scored / {} missing horizon windows",
+            self.timeout_transition_count,
+            self.saturation_snapshot_count,
+            self.scored_windows,
+            self.missing_windows,
+        )
+    }
+}
+
+fn render_climatology_event(name: &str, event: &BaselineEventClimatologyStatus) -> String {
+    match (event.event_rate, event.brier_reference) {
+        (Some(rate), Some(brier)) => format!(
+            "{name} p={rate:.4} (Brier ref {brier:.4}, {} events)",
+            event.event_count
+        ),
+        _ => format!("{name}: no scored windows"),
+    }
+}
+
+impl BaselineClimatologyStatus {
+    fn render(&self) -> String {
+        let label = if self.provisional {
+            "provisional in-sample"
+        } else {
+            "sealed"
+        };
+        format!(
+            "{}s {label}: {}; {}",
+            self.horizon_secs,
+            render_climatology_event("timeout", &self.timeout),
+            render_climatology_event("saturation", &self.saturation),
+        )
     }
 }
 
@@ -265,6 +342,17 @@ pub struct CuratorStatusOutput {
     /// `collecting` when readable; `unavailable` when configured but broken.
     #[serde(default)]
     pub baseline_window: Option<BaselineWindowStatus>,
+    /// On-demand E4 baseline coverage. `None` when analysis was not requested
+    /// or the provider has no baseline slot. The full scan is deliberately
+    /// separate from routine session-state snapshots.
+    #[serde(default)]
+    pub baseline_coverage: Option<BaselineCoverageStatus>,
+    /// On-demand provisional E4 baseline climatology (in-sample reference).
+    #[serde(default)]
+    pub baseline_climatology: Option<BaselineClimatologyStatus>,
+    /// Error from the on-demand baseline analysis, when it could not be read.
+    #[serde(default)]
+    pub baseline_analysis_error: Option<String>,
     /// Per-metric sense coverage behind `loop_reading`. `None` when the
     /// metacognition provider isn't wired or the snapshot predates coverage.
     #[serde(default)]
@@ -309,6 +397,36 @@ fn read_baseline_window(snapshot: &serde_json::Value) -> Option<BaselineWindowSt
             error: Some(format!("invalid baseline_window payload: {error}")),
         }),
     )
+}
+
+fn read_baseline_analysis(
+    value: Option<&serde_json::Value>,
+) -> (
+    Option<BaselineCoverageStatus>,
+    Option<BaselineClimatologyStatus>,
+    Option<String>,
+) {
+    let Some(value) = value else {
+        return (None, None, None);
+    };
+    if let Some(error) = value.get("error").and_then(|error| error.as_str()) {
+        return (None, None, Some(error.to_string()));
+    }
+    if value.get("state").and_then(|state| state.as_str()) == Some("pending") {
+        return (None, None, None);
+    }
+    let coverage = value
+        .get("coverage")
+        .and_then(|coverage| serde_json::from_value(coverage.clone()).ok());
+    let climatology = value
+        .get("climatology")
+        .and_then(|climatology| serde_json::from_value(climatology.clone()).ok());
+    let error = if coverage.is_none() || climatology.is_none() {
+        Some("malformed baseline analysis payload".to_string())
+    } else {
+        None
+    };
+    (coverage, climatology, error)
 }
 
 fn status_line(
@@ -595,6 +713,9 @@ mod status_snapshot_tests {
             native_first_samples: None,
             inference_forecast: None,
             baseline_window: None,
+            baseline_coverage: None,
+            baseline_climatology: None,
+            baseline_analysis_error: None,
             sensor_coverage: Some(coverage),
             declared_doors: Vec::new(),
         };
@@ -630,6 +751,9 @@ mod status_snapshot_tests {
             native_first_samples: None,
             inference_forecast: None,
             baseline_window: None,
+            baseline_coverage: None,
+            baseline_climatology: None,
+            baseline_analysis_error: None,
             sensor_coverage: None,
             declared_doors: Vec::new(),
         };
@@ -691,6 +815,9 @@ mod status_snapshot_tests {
             native_first_samples: Some(26),
             inference_forecast: None,
             baseline_window: None,
+            baseline_coverage: None,
+            baseline_climatology: None,
+            baseline_analysis_error: None,
             sensor_coverage: None,
             declared_doors: Vec::new(),
         };
@@ -757,6 +884,9 @@ mod status_snapshot_tests {
                 },
             }),
             baseline_window: None,
+            baseline_coverage: None,
+            baseline_climatology: None,
+            baseline_analysis_error: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -807,6 +937,58 @@ mod status_snapshot_tests {
             "2 snapshots, 2026-12-08T18:00:00+00:00 → 2026-12-10T18:00:00+00:00"
         );
 
+        let analysis = serde_json::json!({
+            "coverage": {
+                "timeout_transition_count": 2,
+                "saturation_snapshot_count": 1,
+                "largest_observation_gap_secs": 10,
+                "scored_windows": 3,
+                "missing_windows": 1
+            },
+            "climatology": {
+                "horizon_secs": 60,
+                "provisional": true,
+                "timeout": {
+                    "event_count": 2,
+                    "event_rate": 0.6666666666666666,
+                    "brier_reference": 0.2222222222222222
+                },
+                "saturation": {
+                    "event_count": 2,
+                    "event_rate": 0.6666666666666666,
+                    "brier_reference": 0.2222222222222222
+                }
+            }
+        });
+        let (coverage, climatology, error) = read_baseline_analysis(Some(&analysis));
+        assert_eq!(error, None);
+        assert_eq!(
+            coverage
+                .as_ref()
+                .map(BaselineCoverageStatus::render)
+                .as_deref(),
+            Some(
+                "2 timeout transitions, 1 saturation snapshots, largest gap 10s, 3 scored / 1 missing horizon windows"
+            )
+        );
+        assert_eq!(
+            climatology
+                .as_ref()
+                .map(BaselineClimatologyStatus::render)
+                .as_deref(),
+            Some(
+                "60s provisional in-sample: timeout p=0.6667 (Brier ref 0.2222, 2 events); saturation p=0.6667 (Brier ref 0.2222, 2 events)"
+            )
+        );
+
+        let (_, _, error) = read_baseline_analysis(Some(&serde_json::json!({
+            "coverage": {}
+        })));
+        assert_eq!(
+            error.as_deref(),
+            Some("malformed baseline analysis payload")
+        );
+
         let unavailable = read_baseline_window(&serde_json::json!({
             "baseline_window": {
                 "state": "unavailable",
@@ -835,6 +1017,14 @@ mod status_snapshot_tests {
         let text = rendered(None, None);
         assert!(
             text.contains("E4 Baseline Window: not available"),
+            "got: {text}"
+        );
+        assert!(
+            text.contains("E4 Baseline Coverage: not available"),
+            "got: {text}"
+        );
+        assert!(
+            text.contains("E4 Baseline Climatology: not available"),
             "got: {text}"
         );
     }
@@ -883,6 +1073,9 @@ impl AgentTool for CuratorStatusTool {
                 native_first_samples: None,
                 inference_forecast: None,
                 baseline_window: None,
+                baseline_coverage: None,
+                baseline_climatology: None,
+                baseline_analysis_error: None,
                 sensor_coverage: None,
                 declared_doors: Vec::new(),
             })?;
@@ -910,10 +1103,16 @@ impl AgentTool for CuratorStatusTool {
                     native_first_samples: None,
                     inference_forecast: None,
                     baseline_window: None,
+                    baseline_coverage: None,
+                    baseline_climatology: None,
+                    baseline_analysis_error: None,
                     sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
             };
+            let analysis = provider.baseline_climatology_json().await;
+            let (baseline_coverage, baseline_climatology, baseline_analysis_error) =
+                read_baseline_analysis(analysis.as_ref());
             let Some(snapshot) = provider.health_snapshot_json().await else {
                 return Ok(CuratorStatusOutput {
                     status: "snapshot unavailable".to_string(),
@@ -932,6 +1131,9 @@ impl AgentTool for CuratorStatusTool {
                     native_first_samples: None,
                     inference_forecast: None,
                     baseline_window: None,
+                    baseline_coverage,
+                    baseline_climatology,
+                    baseline_analysis_error,
                     sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
@@ -1038,6 +1240,9 @@ impl AgentTool for CuratorStatusTool {
                 declared_doors,
                 inference_forecast,
                 baseline_window,
+                baseline_coverage,
+                baseline_climatology,
+                baseline_analysis_error,
                 sensor_coverage,
             })
         })
@@ -1061,6 +1266,8 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Native First Rate: {}\n\
              Declared Doors: {}\n\
              E4 Baseline Window: {}\n\
+             E4 Baseline Coverage: {}\n\
+             E4 Baseline Climatology: {}\n\
              Inference Forecast: {}",
             output.status,
             match output.regulation_enabled {
@@ -1139,6 +1346,19 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                 .as_ref()
                 .map(BaselineWindowStatus::render)
                 .unwrap_or_else(|| "not available".to_string()),
+            match (&output.baseline_analysis_error, &output.baseline_coverage) {
+                (Some(error), _) => format!("unavailable — {error}"),
+                (None, Some(coverage)) => coverage.render(),
+                (None, None) => "not available".to_string(),
+            },
+            match (
+                &output.baseline_analysis_error,
+                &output.baseline_climatology,
+            ) {
+                (Some(error), _) => format!("unavailable — {error}"),
+                (None, Some(climatology)) => climatology.render(),
+                (None, None) => "not available".to_string(),
+            },
             match &output.inference_forecast {
                 Some(forecast) => format!(
                     "timeout {:.0}%, saturation {:.0}%, confidence {:.0}% ({})",

@@ -1,25 +1,14 @@
-// wa-read — offline reader for the WhatsApp Desktop (web wrapper) Chromium
-// profile IndexedDB, session instrument of the whatsapp-listen skill. Build
-// with `cargo build --release -p wa-read`; a run copies the binary to its
-// /tmp run dir. Read-only: never writes to the profile or the repo.
-//
-// Verified against the live store 2026-12-10 (Axolotl Partners thread,
-// 6539 messages, May-18..Dec-10). Message bodies encrypted at rest
-// (wawc_db_enc, AES-CBC) surface as [encrypted] unless a raw derived key is
-// supplied with --key (runtime-key path); metadata, attachments and
-// pre-encryption-era plaintext bodies always extract.
-//
-// Modes:
-//   selftest                       RFC/FIPS crypto vectors (must pass first)
-//   chats    <idb_dir>             chat list: jid, name, msg count, last ts
-//   thread   <idb_dir> <chat_id> [--key <hex>]
-//                                  transcript lines + stderr reconciliation
-//   keys     <idb_dir>             key-material inventory (CryptoKey rows)
-use std::env;
-use std::fs;
-use std::path::Path;
+//! Read-only historical/best-effort extraction from an offline LevelDB copy.
+mod storage;
 
-// ---------------- crypto (verified: FIPS-197, RFC 4231, RFC 5869) ----------
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::OnceLock;
+
+use storage::{length, take, varint};
+
 fn sha256(data: &[u8]) -> [u8; 32] {
     fn tables() -> ([u32; 8], [u32; 64]) {
         let mut primes = Vec::with_capacity(64);
@@ -28,7 +17,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
             let mut isp = true;
             let mut d = 2u64;
             while d * d <= p {
-                if p % d == 0 {
+                if p.is_multiple_of(d) {
                     isp = false;
                     break;
                 }
@@ -51,7 +40,8 @@ fn sha256(data: &[u8]) -> [u8; 32] {
         }
         (h, k)
     }
-    let (h0, k) = tables();
+    static TABLES: OnceLock<([u32; 8], [u32; 64])> = OnceLock::new();
+    let &(h0, k) = TABLES.get_or_init(tables);
     let mut h = h0;
     let bitlen = (data.len() as u64).wrapping_mul(8);
     let mut msg = data.to_vec();
@@ -115,663 +105,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut k = [0u8; 64];
-    if key.len() > 64 {
-        let d = sha256(key);
-        k[..32].copy_from_slice(&d);
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..64 {
-        ipad[i] ^= k[i];
-        opad[i] ^= k[i];
-    }
-    let mut inner = ipad.to_vec();
-    inner.extend_from_slice(data);
-    let ih = sha256(&inner);
-    let mut outer = opad.to_vec();
-    outer.extend_from_slice(&ih);
-    sha256(&outer)
-}
-
-fn hkdf_sha256(ikm: &[u8], salt: &[u8], info: &[u8], out_len: usize) -> Vec<u8> {
-    let prk = hmac_sha256(salt, ikm);
-    let mut okm: Vec<u8> = Vec::with_capacity(out_len + 32);
-    let mut t: Vec<u8> = Vec::new();
-    let mut counter: u8 = 1;
-    while okm.len() < out_len {
-        let mut input = t.clone();
-        input.extend_from_slice(info);
-        input.push(counter);
-        t = hmac_sha256(&prk, &input).to_vec();
-        okm.extend_from_slice(&t);
-        counter += 1;
-    }
-    okm.truncate(out_len);
-    okm
-}
-
-fn gmul(mut a: u8, mut b: u8) -> u8 {
-    let mut p = 0u8;
-    for _ in 0..8 {
-        if b & 1 != 0 {
-            p ^= a;
-        }
-        let hi = a & 0x80;
-        a = a << 1;
-        if hi != 0 {
-            a ^= 0x1b;
-        }
-        b = b >> 1;
-    }
-    p
-}
-
-fn build_sbox() -> ([u8; 256], [u8; 256]) {
-    let mut inv = [0u8; 256];
-    for x in 1..=255 {
-        for y in 1..=255 {
-            if gmul(x as u8, y as u8) == 1 {
-                inv[x as usize] = y as u8;
-                break;
-            }
-        }
-    }
-    let mut sbox = [0u8; 256];
-    for x in 0..256 {
-        let y = inv[x];
-        sbox[x] =
-            y ^ y.rotate_left(1) ^ y.rotate_left(2) ^ y.rotate_left(3) ^ y.rotate_left(4) ^ 0x63;
-    }
-    let mut inv_sbox = [0u8; 256];
-    for x in 0..256 {
-        inv_sbox[sbox[x] as usize] = x as u8;
-    }
-    (sbox, inv_sbox)
-}
-
-pub struct Aes {
-    rk: Vec<[u8; 16]>,
-    rounds: usize,
-    isbox: [u8; 256],
-}
-
-impl Aes {
-    pub fn new(key: &[u8]) -> Aes {
-        let (sbox, isbox) = build_sbox();
-        let nk = key.len() / 4;
-        let rounds = nk + 6;
-        let total_words = 4 * (rounds + 1);
-        let mut w: Vec<[u8; 4]> = Vec::with_capacity(total_words);
-        for i in 0..nk {
-            w.push([key[4 * i], key[4 * i + 1], key[4 * i + 2], key[4 * i + 3]]);
-        }
-        let mut rcon: u8 = 1;
-        for i in nk..total_words {
-            let mut t = w[i - 1];
-            if i % nk == 0 {
-                t = [t[1], t[2], t[3], t[0]];
-                for j in 0..4 {
-                    t[j] = sbox[t[j] as usize];
-                }
-                t[0] ^= rcon;
-                rcon = gmul(rcon, 2);
-            } else if nk > 6 && i % nk == 4 {
-                for j in 0..4 {
-                    t[j] = sbox[t[j] as usize];
-                }
-            }
-            let prev = w[i - nk];
-            w.push([
-                prev[0] ^ t[0],
-                prev[1] ^ t[1],
-                prev[2] ^ t[2],
-                prev[3] ^ t[3],
-            ]);
-        }
-        let mut rk = Vec::with_capacity(rounds + 1);
-        for r in 0..=rounds {
-            let mut k = [0u8; 16];
-            for c in 0..4 {
-                for i in 0..4 {
-                    k[4 * c + i] = w[4 * r + c][i];
-                }
-            }
-            rk.push(k);
-        }
-        Aes { rk, rounds, isbox }
-    }
-
-    pub fn decrypt_block(&self, block: &[u8]) -> [u8; 16] {
-        let mut s = [0u8; 16];
-        s.copy_from_slice(&block[..16]);
-        for i in 0..16 {
-            s[i] ^= self.rk[self.rounds][i];
-        }
-        for r in (1..self.rounds).rev() {
-            let mut u = [0u8; 16];
-            for row in 0..4 {
-                for col in 0..4 {
-                    u[4 * col + row] = s[4 * ((col + 4 - row) % 4) + row];
-                }
-            }
-            s = u;
-            for i in 0..16 {
-                s[i] = self.isbox[s[i] as usize];
-            }
-            for i in 0..16 {
-                s[i] ^= self.rk[r][i];
-            }
-            for col in 0..4 {
-                let a0 = s[4 * col];
-                let a1 = s[4 * col + 1];
-                let a2 = s[4 * col + 2];
-                let a3 = s[4 * col + 3];
-                s[4 * col] = gmul(a0, 14) ^ gmul(a1, 11) ^ gmul(a2, 13) ^ gmul(a3, 9);
-                s[4 * col + 1] = gmul(a0, 9) ^ gmul(a1, 14) ^ gmul(a2, 11) ^ gmul(a3, 13);
-                s[4 * col + 2] = gmul(a0, 13) ^ gmul(a1, 9) ^ gmul(a2, 14) ^ gmul(a3, 11);
-                s[4 * col + 3] = gmul(a0, 11) ^ gmul(a1, 13) ^ gmul(a2, 9) ^ gmul(a3, 14);
-            }
-        }
-        let mut u = [0u8; 16];
-        for row in 0..4 {
-            for col in 0..4 {
-                u[4 * col + row] = s[4 * ((col + 4 - row) % 4) + row];
-            }
-        }
-        s = u;
-        for i in 0..16 {
-            s[i] = self.isbox[s[i] as usize];
-        }
-        for i in 0..16 {
-            s[i] ^= self.rk[0][i];
-        }
-        s
-    }
-}
-
-fn cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
-    let aes = Aes::new(key);
-    let mut out = Vec::with_capacity(data.len());
-    let mut prev = [0u8; 16];
-    prev.copy_from_slice(&iv[..16]);
-    for chunk in data.chunks(16) {
-        if chunk.len() < 16 {
-            break;
-        }
-        let mut block = [0u8; 16];
-        block.copy_from_slice(chunk);
-        let dec = aes.decrypt_block(&block);
-        for i in 0..16 {
-            out.push(dec[i] ^ prev[i]);
-        }
-        prev = block;
-    }
-    out
-}
-
-fn pkcs7_ok(b: &[u8]) -> bool {
-    if b.is_empty() || b.len() % 16 != 0 {
-        return false;
-    }
-    let n = b[b.len() - 1] as usize;
-    if n == 0 || n > 16 || n > b.len() {
-        return false;
-    }
-    for i in 0..n {
-        if b[b.len() - 1 - i] != n as u8 {
-            return false;
-        }
-    }
-    true
-}
-
-// ---------------- leveldb (verified against the live store) ---------------
-fn rd_varint(b: &[u8], p: &mut usize) -> u64 {
-    let mut shift = 0u32;
-    let mut result: u64 = 0;
-    while *p < b.len() {
-        let byte = b[*p];
-        *p += 1;
-        result |= ((byte & 0x7f) as u64) << shift;
-        if byte & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
-        if shift > 63 {
-            break;
-        }
-    }
-    result
-}
-
-fn block_entries(data: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut out = vec![];
-    if data.len() < 8 {
-        return out;
-    }
-    let n = u32::from_le_bytes([
-        data[data.len() - 4],
-        data[data.len() - 3],
-        data[data.len() - 2],
-        data[data.len() - 1],
-    ]) as usize;
-    if n == 0 || n > 1_000_000 {
-        return out;
-    }
-    if data.len() < 4 + n * 4 {
-        return out;
-    }
-    let entries_end = data.len() - 4 - n * 4;
-    let mut pos = 0usize;
-    let mut last_key: Vec<u8> = vec![];
-    while pos < entries_end {
-        let shared = rd_varint(data, &mut pos) as usize;
-        let non_shared = rd_varint(data, &mut pos) as usize;
-        let vlen = rd_varint(data, &mut pos) as usize;
-        if shared > last_key.len() {
-            break;
-        }
-        if pos + non_shared + vlen > entries_end {
-            break;
-        }
-        let mut key = last_key[..shared].to_vec();
-        key.extend_from_slice(&data[pos..pos + non_shared]);
-        pos += non_shared;
-        let value = data[pos..pos + vlen].to_vec();
-        pos += vlen;
-        out.push((key.clone(), value));
-        last_key = key;
-    }
-    out
-}
-
-mod snappy_impl {
-    use super::rd_varint;
-    pub fn decompress(input: &[u8]) -> Option<Vec<u8>> {
-        let mut p = 0usize;
-        let n = rd_varint(input, &mut p) as usize;
-        if n > 512 * 1024 * 1024 {
-            return None;
-        }
-        let mut out: Vec<u8> = Vec::with_capacity(n);
-        while p < input.len() {
-            let tag = input[p];
-            p += 1;
-            match tag & 0x03 {
-                0 => {
-                    let lcount = (tag >> 2) as usize;
-                    let mut litlen = lcount + 1;
-                    if lcount >= 60 {
-                        let extra = lcount - 59;
-                        if p + extra > input.len() {
-                            return None;
-                        }
-                        let mut len = 0usize;
-                        for i in 0..extra {
-                            len |= (input[p + i] as usize) << (8 * i);
-                        }
-                        p += extra;
-                        litlen = len + 1;
-                    }
-                    if p + litlen > input.len() {
-                        return None;
-                    }
-                    out.extend_from_slice(&input[p..p + litlen]);
-                    p += litlen;
-                }
-                1 => {
-                    let len = ((tag >> 2) & 0x07) as usize + 4;
-                    if p >= input.len() {
-                        return None;
-                    }
-                    let off = (((tag >> 5) as usize) << 8) | (input[p] as usize);
-                    p += 1;
-                    if off == 0 || off > out.len() {
-                        return None;
-                    }
-                    let start = out.len() - off;
-                    for i in 0..len {
-                        out.push(out[start + i]);
-                    }
-                }
-                2 | 3 => {
-                    let len = (tag >> 2) as usize + 1;
-                    let nbytes = match tag & 0x03 {
-                        2 => 2,
-                        _ => 4,
-                    };
-                    if p + nbytes > input.len() {
-                        return None;
-                    }
-                    let mut off = 0usize;
-                    for i in 0..nbytes {
-                        off |= (input[p + i] as usize) << (8 * i);
-                    }
-                    p += nbytes;
-                    if off == 0 || off > out.len() {
-                        return None;
-                    }
-                    let start = out.len() - off;
-                    for i in 0..len {
-                        out.push(out[start + i]);
-                    }
-                }
-                _ => return None,
-            }
-        }
-        Some(out)
-    }
-}
-
-fn sstable_entries(file: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    use std::convert::TryInto;
-    let mut out = vec![];
-    if file.len() < 48 {
-        return out;
-    }
-    // Guarded by the len check above: the tail slice is exactly 8 bytes;
-    // a short slice (impossible here) fails the magic check via the 0 fallback.
-    let magic = file[file.len() - 8..]
-        .try_into()
-        .map(u64::from_le_bytes)
-        .unwrap_or(0);
-    if magic != 0xdb4775248b80fb57 {
-        return out;
-    }
-    let mut p = file.len() - 48;
-    let _mo = rd_varint(file, &mut p) as usize;
-    let _ms = rd_varint(file, &mut p) as usize;
-    let io = rd_varint(file, &mut p) as usize;
-    let is = rd_varint(file, &mut p) as usize;
-    if io + is >= file.len() {
-        return out;
-    }
-    let idx_typ = file[io + is];
-    let idx_raw = &file[io..io + is];
-    let index: Vec<u8> = if idx_typ == 0 {
-        idx_raw.to_vec()
-    } else {
-        match snappy_impl::decompress(idx_raw) {
-            Some(v) => v,
-            None => return out,
-        }
-    };
-    for (_k, handle) in block_entries(&index) {
-        let mut hp = 0;
-        let off = rd_varint(&handle, &mut hp) as usize;
-        let size = rd_varint(&handle, &mut hp) as usize;
-        if off + size >= file.len() {
-            continue;
-        }
-        let typ = file[off + size];
-        let raw = &file[off..off + size];
-        let data: Vec<u8> = if typ == 0 {
-            raw.to_vec()
-        } else {
-            match snappy_impl::decompress(raw) {
-                Some(v) => v,
-                None => continue,
-            }
-        };
-        out.extend(block_entries(&data));
-    }
-    out
-}
-
-fn batch_entries(batch: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut out = vec![];
-    if batch.len() < 12 {
-        return out;
-    }
-    let count = u32::from_le_bytes([batch[8], batch[9], batch[10], batch[11]]) as usize;
-    let mut p = 12usize;
-    for _ in 0..count {
-        if p >= batch.len() {
-            break;
-        }
-        let _t = batch[p];
-        p += 1;
-        let klen = rd_varint(batch, &mut p) as usize;
-        if p + klen > batch.len() {
-            break;
-        }
-        let key = batch[p..p + klen].to_vec();
-        p += klen;
-        let vlen = rd_varint(batch, &mut p) as usize;
-        if p + vlen > batch.len() {
-            break;
-        }
-        let value = batch[p..p + vlen].to_vec();
-        p += vlen;
-        out.push((key, value));
-    }
-    out
-}
-
-fn wal_entries(file: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut out = vec![];
-    let mut pos = 0usize;
-    let mut pending: Vec<u8> = vec![];
-    let mut open = false;
-    while pos + 7 <= file.len() {
-        let len = u16::from_le_bytes([file[pos + 4], file[pos + 5]]) as usize;
-        let typ = file[pos + 6];
-        if pos + 7 + len > file.len() {
-            break;
-        }
-        let payload = &file[pos + 7..pos + 7 + len];
-        match typ {
-            1 | 2 => {
-                pending.clear();
-                pending.extend_from_slice(payload);
-                open = true;
-            }
-            3 => {
-                if open {
-                    pending.extend_from_slice(payload);
-                }
-            }
-            4 => {
-                if open {
-                    pending.extend_from_slice(payload);
-                    out.extend(batch_entries(&pending));
-                    open = false;
-                }
-            }
-            _ => {
-                open = false;
-            }
-        }
-        pos += 7 + len;
-    }
-    if open {
-        out.extend(batch_entries(&pending));
-    }
-    out
-}
-
-// ---------------- Chromium V8/SSV scan helpers (verified) ------------------
-fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || hay.len() < needle.len() {
-        return None;
-    }
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-fn read_string_at(v: &[u8], pos: usize) -> Option<(String, usize)> {
-    let mut p = pos;
-    while p < v.len() && v[p] == 0x00 {
-        p += 1;
-    }
-    if p >= v.len() {
-        return None;
-    }
-    match v[p] {
-        0x22 => {
-            p += 1;
-            let len = rd_varint(v, &mut p) as usize;
-            if p + len > v.len() {
-                return None;
-            }
-            Some((
-                String::from_utf8_lossy(&v[p..p + len]).into_owned(),
-                p + len,
-            ))
-        }
-        0x63 => {
-            p += 1;
-            let blen = rd_varint(v, &mut p) as usize;
-            if p + blen > v.len() || blen % 2 != 0 {
-                return None;
-            }
-            let mut s = String::new();
-            let mut q = p;
-            while q + 2 <= p + blen {
-                let cp = u16::from_le_bytes([v[q], v[q + 1]]) as u32;
-                if let Some(c) = char::from_u32(cp) {
-                    s.push(c);
-                }
-                q += 2;
-            }
-            Some((s, p + blen))
-        }
-        _ => None,
-    }
-}
-
-fn field_string(v: &[u8], field: &str) -> Option<String> {
-    let fb = field.as_bytes();
-    if fb.len() > 127 {
-        return None;
-    }
-    let mut needle = vec![0x22u8, fb.len() as u8];
-    needle.extend_from_slice(fb);
-    let m = find_sub(v, &needle)?;
-    let (val, _) = read_string_at(v, m + needle.len())?;
-    Some(val)
-}
-
-fn field_string16(v: &[u8], field: &str) -> Option<String> {
-    let fb = field.as_bytes();
-    if fb.len() > 63 {
-        return None;
-    }
-    let mut needle = vec![0x63u8, (fb.len() * 2) as u8];
-    for b in fb {
-        needle.push(*b);
-        needle.push(0);
-    }
-    let m = find_sub(v, &needle)?;
-    let (val, _) = read_string_at(v, m + needle.len())?;
-    Some(val)
-}
-
-fn field_string_flex(v: &[u8], field: &str) -> Option<String> {
-    field_string(v, field).or_else(|| field_string16(v, field))
-}
-
-fn array_buffer_after(v: &[u8], field: &str) -> Option<Vec<u8>> {
-    let fb = field.as_bytes();
-    let mut needle = vec![0x22u8, fb.len() as u8];
-    needle.extend_from_slice(fb);
-    let m = find_sub(v, &needle)?;
-    let mut p = m + needle.len();
-    while p < v.len() && v[p] == 0x00 {
-        p += 1;
-    }
-    if p >= v.len() || v[p] != 0x42 {
-        return None;
-    }
-    p += 1;
-    let len = rd_varint(v, &mut p) as usize;
-    if p + len > v.len() {
-        return None;
-    }
-    Some(v[p..p + len].to_vec())
-}
-
-fn pb_strings(pb: &[u8]) -> Vec<String> {
-    let mut out = vec![];
-    fn walk(b: &[u8], out: &mut Vec<String>, depth: usize) {
-        if depth > 6 {
-            return;
-        }
-        let mut p = 0usize;
-        while p < b.len() {
-            let mut q = p;
-            let tag = rd_varint(b, &mut q);
-            let wire = (tag & 7) as u8;
-            let field = tag >> 3;
-            if field == 0 || field > 1000 {
-                return;
-            }
-            p = q;
-            match wire {
-                0 => {
-                    let _ = rd_varint(b, &mut p);
-                }
-                1 => {
-                    if p + 8 > b.len() {
-                        return;
-                    }
-                    p += 8;
-                }
-                2 => {
-                    let len = rd_varint(b, &mut p) as usize;
-                    if p + len > b.len() {
-                        return;
-                    }
-                    let inner = &b[p..p + len];
-                    p += len;
-                    if let Ok(s) = String::from_utf8(inner.to_vec()) {
-                        if !s.is_empty()
-                            && s.chars().filter(|c| !c.is_control()).count() as f64
-                                / s.chars().count() as f64
-                                > 0.95
-                        {
-                            out.push(s.clone());
-                        }
-                        if s.len() >= 8 {
-                            walk(inner, out, depth + 1);
-                        }
-                    } else {
-                        walk(inner, out, depth + 1);
-                    }
-                }
-                5 => {
-                    if p + 4 > b.len() {
-                        return;
-                    }
-                    p += 4;
-                }
-                _ => return,
-            }
-        }
-    }
-    walk(pb, &mut out, 0);
-    out
-}
-
-fn extract_text(pb: &[u8]) -> String {
-    let mut cands = pb_strings(pb);
-    cands.retain(|s| {
-        !s.contains('@')
-            && !s.contains("http")
-            && !s.bytes().all(|b| b.is_ascii_hexdigit())
-            && !s.bytes().all(|b| b.is_ascii_digit())
-            && !s.contains(".enc?ccb")
-    });
-    cands
-        .iter()
-        .max_by_key(|s| s.len())
-        .cloned()
-        .unwrap_or_default()
-}
-
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
@@ -800,504 +133,420 @@ fn fmt_ts(t: f64) -> String {
     )
 }
 
-fn parse_db_dir(dir: &str) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
-    let mut out = vec![];
-    if let Ok(rd) = fs::read_dir(dir) {
-        let mut paths: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-        paths.sort();
-        for path in paths {
-            if path
-                .extension()
-                .map(|e| e == "ldb" || e == "log")
-                .unwrap_or(false)
-            {
-                if let Ok(data) = fs::read(&path) {
-                    let name = Path::new(&path)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let entries = if name.ends_with(".ldb") {
-                        sstable_entries(&data)
-                    } else {
-                        wal_entries(&data)
-                    };
-                    out.push((name, entries));
+const MESSAGE: &[u8] = b"\"\x10msgRowOpaqueData";
+const WIRE: &str = "wa-read/v1";
+
+fn after<'a>(bytes: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
+    let pos = bytes.windows(marker.len()).position(|w| w == marker)?;
+    Some(&bytes[pos + marker.len()..])
+}
+
+fn tagged(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let pos = bytes.iter().position(|&b| b != 0)?;
+    let (&tag, rest) = bytes[pos..].split_first()?;
+    Some((tag, rest))
+}
+
+fn string(bytes: &[u8]) -> Option<String> {
+    let (tag, mut rest) = tagged(bytes)?;
+    let len = length(&mut rest)?;
+    if len > 16 * 1024 {
+        return None;
+    }
+    let raw = take(&mut rest, len)?;
+    match tag {
+        b'"' => Some(raw.iter().copied().map(char::from).collect()),
+        b'S' => Some(std::str::from_utf8(raw).ok()?.to_owned()),
+        b'c' if len.is_multiple_of(2) => {
+            let words = raw
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+            char::decode_utf16(words)
+                .collect::<Result<String, _>>()
+                .ok()
+        }
+        _ => None,
+    }
+}
+
+fn field(bytes: &[u8], name: &str) -> Option<String> {
+    let mut marker = vec![b'"', name.len() as u8];
+    marker.extend_from_slice(name.as_bytes());
+    after(bytes, &marker).and_then(string).or_else(|| {
+        marker.clear();
+        marker.extend_from_slice(&[b'c', (name.len() * 2) as u8]);
+        marker.extend(name.bytes().flat_map(|b| [b, 0]));
+        string(after(bytes, &marker)?)
+    })
+}
+
+// This is the pre-existing body heuristic, not a schema-aware Protobuf decode.
+// Retain only the best borrowed candidate instead of copying every string.
+fn body_text<'a>(mut bytes: &'a [u8], depth: usize, best: &mut &'a str) -> Option<()> {
+    while !bytes.is_empty() {
+        let tag = varint(&mut bytes)?;
+        if !(1..=1000).contains(&(tag >> 3)) {
+            return None;
+        }
+        match tag & 7 {
+            0 => {
+                varint(&mut bytes)?;
+            }
+            1 => {
+                take(&mut bytes, 8)?;
+            }
+            2 => {
+                let len = length(&mut bytes)?;
+                let piece = take(&mut bytes, len)?;
+                if let Ok(s) = std::str::from_utf8(piece)
+                    && !s.is_empty()
+                    && s.len() >= best.len()
+                    && !s.trim().is_empty()
+                    && !s.contains('@')
+                    && !s.contains("http")
+                    && !s.bytes().all(|b| b.is_ascii_hexdigit())
+                    && !s.contains(".enc?ccb")
+                {
+                    let (printable, total) = s.chars().fold((0, 0), |(p, t), ch| {
+                        (p + usize::from(!ch.is_control()), t + 1)
+                    });
+                    if printable * 100 > total * 95 {
+                        *best = s;
+                    }
+                }
+                if depth < 6 && piece.len() >= 8 {
+                    // A length-delimited field can be ordinary text or opaque bytes.
+                    let mut nested = *best;
+                    if body_text(piece, depth + 1, &mut nested).is_some() {
+                        *best = nested;
+                    }
                 }
             }
+            5 => {
+                take(&mut bytes, 4)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+enum Body {
+    MetadataOnly,
+    Encrypted,
+    Readable(String),
+}
+
+impl Body {
+    fn state(&self) -> &'static str {
+        match self {
+            Self::Readable(_) => "readable",
+            Self::Encrypted => "encrypted",
+            Self::MetadataOnly => "metadata_only",
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Readable(_) => 2,
+            Self::Encrypted => 1,
+            Self::MetadataOnly => 0,
+        }
+    }
+}
+
+struct Message {
+    timestamp: Option<f64>,
+    from_me: bool,
+    sender: String,
+    kind: String,
+    filename: String,
+    body: Body,
+}
+
+fn timestamp(bytes: &[u8]) -> Option<f64> {
+    let raw = after(bytes, b"\"\x01tN")?.first_chunk::<8>()?;
+    let t = f64::from_le_bytes(*raw);
+    (-62_135_596_800.0..253_402_300_800.0)
+        .contains(&t)
+        .then_some(t)
+}
+
+fn buffer_field(bytes: &[u8], marker: &[u8]) -> bool {
+    let Some((b'B', mut rest)) = after(bytes, marker).and_then(tagged) else {
+        return false;
+    };
+    length(&mut rest).is_some_and(|len| len > 0 && len <= rest.len())
+}
+
+fn message(bytes: &[u8], id: &str, envelope: &[u8]) -> (Message, bool) {
+    let (body, issue) = match tagged(envelope) {
+        Some((b'B', mut rest)) => {
+            let mut text = "";
+            match length(&mut rest)
+                .and_then(|len| take(&mut rest, len))
+                .and_then(|pb| body_text(pb, 0, &mut text))
+            {
+                Some(()) if !text.is_empty() => (Body::Readable(text.to_owned()), false),
+                Some(()) => (Body::MetadataOnly, false),
+                None => (Body::MetadataOnly, true),
+            }
+        }
+        Some((b'o', object))
+            if buffer_field(object, b"\"\x05_data") && buffer_field(object, b"\"\x02iv") =>
+        {
+            (Body::Encrypted, false)
+        }
+        _ => (Body::MetadataOnly, true),
+    };
+    let sender = after(bytes, b"\"\x06author")
+        .and_then(|tail| after(tail, b"_serialized"))
+        .and_then(string)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            id.rsplit('_')
+                .find(|p| p.contains('@'))
+                .unwrap_or("")
+                .to_owned()
+        });
+    (
+        Message {
+            timestamp: timestamp(bytes),
+            from_me: id.starts_with("true_"),
+            sender,
+            kind: field(bytes, "type").unwrap_or_default(),
+            filename: field(bytes, "filename").unwrap_or_default(),
+            body,
+        },
+        issue,
+    )
+}
+
+fn chat_id(id: &str) -> Option<&str> {
+    let mut fields = id.splitn(4, '_');
+    match fields.next()? {
+        "true" | "false" => (),
+        _ => return None,
+    }
+    let chat = fields.next()?;
+    let message = fields.next()?;
+    (!chat.is_empty() && !message.is_empty()).then_some(chat)
+}
+
+#[derive(Default)]
+struct Extraction {
+    names: BTreeMap<String, String>,
+    messages: HashMap<String, Message>,
+    message_records: usize,
+    message_issues: usize,
+}
+
+impl Extraction {
+    fn visit(&mut self, value: &[u8], filter: Option<&str>) {
+        if let Some(envelope) = after(value, MESSAGE) {
+            let Some(id) = field(value, "id") else {
+                self.message_issues += 1;
+                return;
+            };
+            let Some(chat) = chat_id(&id) else {
+                self.message_issues += 1;
+                return;
+            };
+            if filter.is_some_and(|only| only != chat) {
+                return;
+            }
+            self.message_records += 1;
+            let (mut row, issue) = message(value, &id, envelope);
+            self.message_issues += usize::from(issue);
+            self.messages
+                .entry(id)
+                .and_modify(|existing| {
+                    if row.body.rank() > existing.body.rank() {
+                        std::mem::swap(existing, &mut row);
+                    }
+                })
+                .or_insert(row);
+        } else if filter.is_none()
+            && let Some(id) = field(value, "id").filter(|s| s.contains('@'))
+            && let Some(name) = field(value, "name")
+                .or_else(|| field(value, "subject"))
+                .filter(|s| !s.is_empty())
+        {
+            self.names.entry(id).or_insert(name);
+        }
+    }
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn evidence_id(id: &str) -> String {
+    let mut data = b"wa-read/message/v1\0".to_vec();
+    data.extend_from_slice(id.as_bytes());
+    format!("wa-msg-v1:{}", hex_sha256(&data))
+}
+
+fn cell(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.extend(c.escape_unicode()),
+            c => out.push(c),
         }
     }
     out
 }
 
-// ---------------- modes ----------------------------------------------------
-fn mode_selftest() {
-    fn tohex(b: &[u8]) -> String {
-        b.iter().map(|c| format!("{:02x}", c)).collect()
-    }
-    fn hex(s: &str) -> Vec<u8> {
-        (0..s.len())
-            .step_by(2)
-            .filter_map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
-            .collect()
-    }
-    assert_eq!(
-        tohex(&sha256(b"abc")),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        "sha256"
-    );
-    let mac = hmac_sha256(&vec![0x0bu8; 20], b"Hi There");
-    assert_eq!(
-        tohex(&mac),
-        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
-        "hmac short"
-    );
-    let mac6 = hmac_sha256(
-        &vec![0xaau8; 131],
-        b"Test Using Larger Than Block-Size Key - Hash Key First",
-    );
-    assert_eq!(
-        tohex(&mac6),
-        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
-        "hmac long key"
-    );
-    let okm = hkdf_sha256(
-        &vec![0x0bu8; 22],
-        &hex("000102030405060708090a0b0c"),
-        &hex("f0f1f2f3f4f5f6f7f8f9"),
-        42,
-    );
-    assert_eq!(
-        tohex(&okm),
-        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-        "hkdf"
-    );
-    let pt = cbc_decrypt(
-        &hex("000102030405060708090a0b0c0d0e0f"),
-        &[0u8; 16],
-        &hex("69c4e0d86a7b0430d8cdb78070b4c55a"),
-    );
-    assert_eq!(
-        tohex(&pt[..16]),
-        "00112233445566778899aabbccddeeff",
-        "aes128"
-    );
-    let pt2 = cbc_decrypt(
-        &hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
-        &[0u8; 16],
-        &hex("8ea2b7ca516745bfeafc49904b496089"),
-    );
-    assert_eq!(
-        tohex(&pt2[..16]),
-        "00112233445566778899aabbccddeeff",
-        "aes256"
-    );
-    println!("ALL CRYPTO TESTS PASSED");
+fn time_cell(t: Option<f64>) -> String {
+    t.map(fmt_ts).unwrap_or_default()
 }
 
-fn id_field(v: &[u8]) -> Option<String> {
-    let needle = [0x22u8, 0x02, b'i', b'd'];
-    let off = find_sub(v, &needle)?;
-    let (s, _) = read_string_at(v, off + 4)?;
-    Some(s)
-}
-
-struct MsgRec {
-    t: f64,
-    from_me: bool,
-    sender: String,
-    typ: String,
-    filename: String,
-    id: String,
-    plain: Option<Vec<u8>>,
-    enc: Option<(Vec<u8>, Vec<u8>)>,
-}
-
-fn scan_messages(
-    db: &[(String, Vec<(Vec<u8>, Vec<u8>)>)],
-    chat_filter: Option<&str>,
-) -> (Vec<MsgRec>, usize, usize) {
-    let mut msgs: Vec<MsgRec> = vec![];
-    let mut n_records = 0usize;
-    let mut n_enc = 0usize;
-    for (_name, entries) in db {
-        for (_key, value) in entries {
-            let mut mod_chk = vec![0x22u8, 0x10];
-            mod_chk.extend_from_slice(b"msgRowOpaqueData");
-            // Captured once here (the marker cannot change between the check
-            // and the former second scan): one scan, no unwrap.
-            let mod_off = match find_sub(&value, &mod_chk) {
-                Some(off) => off,
-                None => continue,
+fn write_rows(
+    extracted: &Extraction,
+    thread: bool,
+    out: &mut impl io::Write,
+    emitted: &mut usize,
+) -> io::Result<()> {
+    if thread {
+        let mut messages: Vec<_> = extracted.messages.iter().collect();
+        messages.sort_unstable_by(|(a_id, a), (b_id, b)| {
+            match (a.timestamp, b.timestamp) {
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                (a, b) => a.is_some().cmp(&b.is_some()),
+            }
+            .then(a_id.cmp(b_id))
+        });
+        for (id, row) in messages {
+            let text = match &row.body {
+                Body::Readable(text) => text,
+                Body::Encrypted => "[encrypted]",
+                Body::MetadataOnly => "",
             };
-            let id_str = match id_field(&value) {
-                Some(s) => s,
-                None => continue,
-            };
-            if let Some(f) = chat_filter {
-                // F5 fix: match the chat component exactly — `contains` pulls the
-                // peer's group messages into 1:1 threads (id layouts:
-                // `false_<chat>_<msgid>` and `false_<chat>_<msgid>_<sender>`).
-                let parts: Vec<&str> = id_str.split('_').collect();
-                if parts.len() < 2 || parts[1] != f {
-                    continue;
-                }
-            }
-            n_records += 1;
-            let mut t = 0f64;
-            if let Some(off) = find_sub(&value, b"\"\x01t\x4e") {
-                if off + 12 <= value.len() {
-                    let mut b = [0u8; 8];
-                    b.copy_from_slice(&value[off + 4..off + 12]);
-                    t = f64::from_le_bytes(b);
-                }
-            }
-            let from_me = id_str.starts_with("true_");
-            let mut sender = String::new();
-            if let Some(aoff) = find_sub(&value, b"\"\x06author") {
-                if let Some(soff) = find_sub(&value[aoff..], b"_serialized") {
-                    let abs = aoff + soff + b"_serialized".len();
-                    if let Some((s, _)) = read_string_at(&value, abs) {
-                        sender = s;
-                    }
-                }
-            }
-            if sender.is_empty() {
-                // F6 fix: the last '@'-bearing component is a JID; a bare hex
-                // component is a msgid (old-format 1:1 ids end in the msgid).
-                let parts: Vec<&str> = id_str.split('_').collect();
-                for p in parts.iter().rev() {
-                    if p.contains('@') {
-                        sender = (*p).to_string();
-                        break;
-                    }
-                }
-            }
-            let typ = field_string(&value, "type").unwrap_or_default();
-            let filename = field_string(&value, "filename").unwrap_or_default();
-            let (_f, after) = match read_string_at(&value, mod_off) {
-                Some(x) => x,
-                None => continue,
-            };
-            let mut p = after;
-            while p < value.len() && value[p] == 0x00 {
-                p += 1;
-            }
-            if p >= value.len() {
-                continue;
-            }
-            if value[p] == 0x42 {
-                p += 1;
-                let len = rd_varint(&value, &mut p) as usize;
-                if p + len <= value.len() {
-                    msgs.push(MsgRec {
-                        t,
-                        from_me,
-                        sender,
-                        typ,
-                        filename,
-                        id: id_str,
-                        plain: Some(value[p..p + len].to_vec()),
-                        enc: None,
-                    });
-                }
-            } else if value[p] == 0x6f {
-                let data = array_buffer_after(&value, "_data");
-                let iv = array_buffer_after(&value, "iv");
-                if let (Some(d), Some(ivv)) = (data, iv) {
-                    n_enc += 1;
-                    msgs.push(MsgRec {
-                        t,
-                        from_me,
-                        sender,
-                        typ,
-                        filename,
-                        id: id_str,
-                        plain: None,
-                        enc: Some((d, ivv)),
-                    });
+            writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                evidence_id(id),
+                time_cell(row.timestamp),
+                if row.from_me { "outgoing" } else { "incoming" },
+                cell(&row.sender),
+                row.body.state(),
+                cell(&row.kind),
+                cell(&row.filename),
+                cell(text)
+            )?;
+            *emitted += 1;
+        }
+    } else {
+        let mut chats: BTreeMap<&str, (usize, usize, Option<f64>)> = extracted
+            .names
+            .keys()
+            .map(|id| (id.as_str(), (0, 0, None)))
+            .collect();
+        for (id, row) in &extracted.messages {
+            if let Some(chat) = chat_id(id) {
+                let (count, readable, last) = chats.entry(chat).or_default();
+                *count += 1;
+                *readable += usize::from(matches!(row.body, Body::Readable(_)));
+                if let Some(t) = row.timestamp {
+                    *last = Some(last.map_or(t, |old| old.max(t)));
                 }
             }
         }
+        let mut chats: Vec<_> = chats.into_iter().collect();
+        chats.sort_by_key(|&(_, (count, _, _))| std::cmp::Reverse(count));
+        for (id, (count, readable, last)) in chats {
+            let name = extracted.names.get(id).map_or("", String::as_str);
+            writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}",
+                cell(id),
+                cell(name),
+                count,
+                time_cell(last),
+                readable
+            )?;
+            *emitted += 1;
+        }
     }
-    (msgs, n_records, n_enc)
+    out.flush()
 }
 
-fn mode_chats(db_dir: &str) {
-    let db = parse_db_dir(db_dir);
-    let mut chat_names: Vec<(String, String)> = vec![];
-    let mut tally: Vec<(String, usize, f64)> = vec![];
-    let mut n_records = 0usize;
-    let mut n_chat_records = 0usize;
-    for (_name, entries) in &db {
-        for (_key, value) in entries {
-            let mut mod_chk = vec![0x22u8, 0x10];
-            mod_chk.extend_from_slice(b"msgRowOpaqueData");
-            let is_message = find_sub(value, &mod_chk).is_some();
-            if is_message {
-                if let Some(id_str) = id_field(value) {
-                    n_records += 1;
-                    let parts: Vec<&str> = id_str.split('_').collect();
-                    if parts.len() >= 2 {
-                        let mut t = 0f64;
-                        if let Some(off) = find_sub(value, b"\"\x01t\x4e") {
-                            if off + 12 <= value.len() {
-                                let mut b = [0u8; 8];
-                                b.copy_from_slice(&value[off + 4..off + 12]);
-                                t = f64::from_le_bytes(b);
-                            }
-                        }
-                        let chat = parts[1].to_string();
-                        let mut found = false;
-                        for e in tally.iter_mut() {
-                            if e.0 == chat {
-                                e.1 += 1;
-                                if t > e.2 {
-                                    e.2 = t;
-                                }
-                                found = true;
-                                break;
-                            }
-                        }
-                        if !found {
-                            tally.push((chat, 1, t));
-                        }
-                    }
-                }
-                continue;
-            }
-            let id_str = match id_field(value) {
-                Some(s) => s,
-                None => continue,
-            };
-            if !id_str.contains('@') {
-                continue;
-            }
-            let name = field_string_flex(value, "name")
-                .or_else(|| field_string_flex(value, "subject"))
-                .unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
-            n_chat_records += 1;
-            if !chat_names.iter().any(|(i, _)| i == &id_str) {
-                chat_names.push((id_str, name));
-            }
-        }
-    }
-    let mut rows: Vec<(String, String, usize, f64)> = vec![];
-    for (jid, name) in &chat_names {
-        let (count, last) = tally
-            .iter()
-            .find(|(c, _, _)| c == jid)
-            .map(|(_, n, t)| (*n, *t))
-            .unwrap_or((0, 0.0));
-        rows.push((jid.clone(), name.clone(), count, last));
-    }
-    for (chat, n, t) in &tally {
-        if !rows.iter().any(|(j, _, _, _)| j == chat) {
-            rows.push((chat.clone(), String::new(), *n, *t));
-        }
-    }
-    rows.sort_by(|a, b| b.2.cmp(&a.2));
-    for (jid, name, count, last) in &rows {
-        println!("{}\t{}\t{}\t{}", jid, name, count, fmt_ts(*last));
-    }
-    eprintln!(
-        "chats: {} (named: {}), message records: {}, chat records: {}",
-        rows.len(),
-        chat_names.len(),
-        n_records,
-        n_chat_records
+fn run(dir: &Path, chat: Option<&str>) -> ExitCode {
+    let mut extracted = Extraction::default();
+    let scan = storage::scan(dir, |value| extracted.visit(value, chat));
+    let mut emitted = 0;
+    let output = write_rows(
+        &extracted,
+        chat.is_some(),
+        &mut io::stdout().lock(),
+        &mut emitted,
     );
-}
-
-fn mode_thread(db_dir: &str, chat_id: &str, key_hex: Option<&str>) {
-    let db = parse_db_dir(db_dir);
-    let (msgs, n_records, n_enc_seen) = scan_messages(&db, Some(chat_id));
-    let mut seen: Vec<String> = vec![];
-    let mut out: Vec<(f64, bool, String, String)> = vec![];
-    let mut n_enc = 0usize;
-    let mut n_plain = 0usize;
-    let mut n_dec = 0usize;
-    let mut n_keyfail = 0usize;
-    let key = key_hex.map(|h| {
-        (0..h.len())
-            .step_by(2)
-            .filter(|i| i + 2 <= h.len())
-            .map(|i| u8::from_str_radix(&h[i + i..i + 2], 16).unwrap_or(0))
-            .collect::<Vec<u8>>()
-    });
-    // only 16-byte (AES-128) or 32-byte (AES-256) keys are usable;
-    // a malformed key warns and is ignored rather than panicking in Aes::new
-    let key_valid = match &key {
-        Some(k) if k.len() == 16 || k.len() == 32 => key.clone(),
-        Some(k) => {
-            eprintln!(
-                "key length {} is not 16 or 32 bytes; ignoring --key",
-                k.len()
-            );
-            None
-        }
-        None => None,
+    let output_issues = usize::from(output.is_err());
+    if let Err(error) = output {
+        eprintln!("wa-read issue: stdout: {error}");
+    }
+    let issues = scan.issues + extracted.message_issues + output_issues;
+    let (status, code) = if scan.files_scanned == 0 && scan.records_scanned == 0 {
+        ("unreadable", 1)
+    } else if issues > 0 {
+        ("partial", 3)
+    } else if emitted == 0 {
+        ("empty", 0)
+    } else {
+        ("success", 0)
     };
-    for m in &msgs {
-        if seen.contains(&m.id) {
-            continue;
-        }
-        seen.push(m.id.clone());
-        let mut body = String::new();
-        let mut tag = String::new();
-        if let Some(pb) = &m.plain {
-            n_plain += 1;
-            body = extract_text(pb);
-        } else if let Some((d, iv)) = &m.enc {
-            n_enc += 1;
-            if let Some(k) = &key_valid {
-                let mut dec = cbc_decrypt(k, iv, d);
-                if pkcs7_ok(&dec) {
-                    n_dec += 1;
-                    let np = dec[dec.len() - 1] as usize;
-                    dec.truncate(dec.len() - np);
-                    body = extract_text(&dec);
-                } else {
-                    n_keyfail += 1;
-                }
-            }
-            if body.is_empty() {
-                tag = "[encrypted]".to_string();
-            }
-        }
-        let mut text = body;
-        if !m.filename.is_empty() {
-            text = format!("[file: {}] {}", m.filename, text);
-        }
-        if !tag.is_empty() {
-            if text.is_empty() {
-                text = tag;
+    let encrypted = extracted
+        .messages
+        .values()
+        .filter(|m| matches!(m.body, Body::Encrypted))
+        .count();
+    let readable = extracted
+        .messages
+        .values()
+        .filter(|m| matches!(m.body, Body::Readable(_)))
+        .count();
+    let unique = extracted.messages.len();
+    let records = extracted.message_records;
+    eprintln!(
+        "{WIRE}\tmode={}\tcoverage=historical_best_effort\tstatus={status}\tfiles_seen={}\tfiles_scanned={}\trecords_scanned={}\tscan_issues={}\tmessage_records={records}\tmessage_issues={}\tunique_messages={unique}\tduplicate_records={}\treadable_messages={readable}\tencrypted_messages={encrypted}\tmetadata_only_messages={}\temitted_rows={emitted}\toutput_issues={output_issues}",
+        if chat.is_some() { "thread" } else { "chats" },
+        scan.files_seen,
+        scan.files_scanned,
+        scan.records_scanned,
+        scan.issues,
+        extracted.message_issues,
+        records - unique,
+        unique - encrypted - readable
+    );
+    ExitCode::from(code)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).take(4).collect();
+    match args.as_slice() {
+        [mode] if mode == "selftest" => {
+            if hex_sha256(b"abc")
+                == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            {
+                println!("SHA-256 SELFTEST PASSED");
+                ExitCode::SUCCESS
             } else {
-                text = format!("{} {}", tag, text);
+                eprintln!("SHA-256 SELFTEST FAILED");
+                ExitCode::FAILURE
             }
         }
-        if text.is_empty() {
-            text = format!("<{}>", m.typ);
-        }
-        out.push((m.t, m.from_me, m.sender.clone(), text));
-    }
-    // NaN timestamps (corrupt records) order as equal — stable sort keeps
-    // their relative order instead of panicking.
-    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (t, from_me, sender, text) in &out {
-        let who = if *from_me {
-            format!("me({})", sender)
-        } else {
-            sender.clone()
-        };
-        println!("{} | {} | {}", fmt_ts(*t), who, text.replace('\n', " / "));
-    }
-    let tally = out.len();
-    let failures = if tally == out.len() { 0 } else { 1 };
-    eprintln!(
-        "records={} unique={} plaintext_bodies={} decrypted={} encrypted_bodies={} key_mismatches={} enc_records_seen={}",
-        n_records, tally, n_plain, n_dec, n_enc, n_keyfail, n_enc_seen
-    );
-    eprintln!(
-        "reconciliation: emitted={} failures={}",
-        out.len(),
-        failures
-    );
-}
-
-fn mode_keys(db_dir: &str) {
-    let db = parse_db_dir(db_dir);
-    let mut hits = 0usize;
-    for (name, entries) in &db {
-        for (_key, value) in entries {
-            if find_sub(value, b"key\x5c\x4b").is_none() {
-                continue;
-            }
-            hits += 1;
-            println!("== {} == value({}):", name, value.len());
-            let mut i = 0usize;
-            while i < value.len() {
-                let end = (i + 16).min(value.len());
-                let hexs: Vec<String> =
-                    value[i..end].iter().map(|c| format!("{:02x}", c)).collect();
-                let pr: String = value[i..end]
-                    .iter()
-                    .map(|&c| {
-                        if c >= 0x20 && c < 0x7f {
-                            c as char
-                        } else {
-                            '.'
-                        }
-                    })
-                    .collect();
-                println!("  {:04x}  {:47}  {}", i, hexs.join(" "), pr);
-                i = end;
-            }
-        }
-    }
-    eprintln!("cryptokey rows: {}", hits);
-    eprintln!(
-        "salt: localStorage WAWebEncKeySalt under <profile>/Local Storage/leveldb — see SKILL.md runtime-key appendix"
-    );
-}
-
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!(
-            "usage: wa-read selftest | chats <idb_dir> | thread <idb_dir> <chat_id> [--key <hex>] | keys <idb_dir>"
-        );
-        std::process::exit(2);
-    }
-    let mode = args[1].clone();
-    match mode.as_str() {
-        "selftest" => mode_selftest(),
-        "chats" => {
-            if args.len() < 3 {
-                eprintln!("chats needs <idb_dir>");
-                std::process::exit(2);
-            }
-            mode_chats(&args[2]);
-        }
-        "thread" => {
-            if args.len() < 4 {
-                eprintln!("thread needs <idb_dir> <chat_id> [--key <hex>]");
-                std::process::exit(2);
-            }
-            let mut key_hex: Option<String> = None;
-            let mut i = 4;
-            while i < args.len() {
-                if args[i] == "--key" && i + 1 < args.len() {
-                    key_hex = Some(args[i + 1].clone());
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            mode_thread(&args[2], &args[3], key_hex.as_ref().map(|s| s.as_str()));
-        }
-        "keys" => {
-            if args.len() < 3 {
-                eprintln!("keys needs <idb_dir>");
-                std::process::exit(2);
-            }
-            mode_keys(&args[2]);
+        [mode, dir] if mode == "chats" => run(Path::new(dir), None),
+        [mode, dir, chat] if mode == "thread" && chat.to_str().is_some_and(|s| !s.is_empty()) => {
+            run(Path::new(dir), chat.to_str())
         }
         _ => {
-            eprintln!("unknown mode: {}", mode);
-            std::process::exit(2);
+            eprintln!("usage: wa-read selftest | chats <idb_dir> | thread <idb_dir> <chat_id>");
+            ExitCode::from(2)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    // The selftest mode is the runtime gate; the same vectors run under
-    // `cargo test -p wa-read` so the workspace owns them too.
-    #[test]
-    fn crypto_vectors() {
-        super::mode_selftest();
     }
 }

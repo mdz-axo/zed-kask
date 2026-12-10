@@ -27,15 +27,16 @@ pub(crate) mod sensor_provider;
 pub(crate) mod runtime;
 pub use algedonic::{AlertDeliveryOutcome, AlertEscalationSink, AlertPersistError, RuntimeAlert};
 pub use calibration::{
-    BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary, CalibrationCriterion,
-    CalibrationReport, ForecastKind, ReliabilityBin, ShadowForecast, ShadowOutcome,
-    ShadowRecordError, ShadowRecorder, brier_score, calibration_report, reliability_bins,
+    BaselineClimatology, BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary,
+    CalibrationCriterion, CalibrationReport, EventClimatology, ForecastKind, ReliabilityBin,
+    ShadowForecast, ShadowOutcome, ShadowRecordError, ShadowRecorder, baseline_climatology,
+    brier_score, calibration_report, reliability_bins,
 };
 pub use cybernetics_loop::CyberneticsLoop;
 pub use energy::{CallMeterOutcome, DEFAULT_RUNAWAY_CALL_CEILING};
 pub use forecast::{
-    EwmaForecaster, ForecastBasis, InferenceHealthForecast, InferenceSnapshotSource,
-    saturation_event, timeout_event,
+    DEFAULT_HORIZON_SECS, EwmaForecaster, ForecastBasis, InferenceHealthForecast,
+    InferenceSnapshotSource, saturation_event, timeout_event,
 };
 pub use inference_resilience::{
     InferenceCircuitState, InferenceInterventionKind, InferenceInterventionReceipt,

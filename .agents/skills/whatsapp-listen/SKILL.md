@@ -1,371 +1,351 @@
 ---
 name: whatsapp-listen
-description: "Listen to a local WhatsApp Desktop (web wrapper) chat offline: discover the Chromium profile, extract a thread from its IndexedDB with the wa-read crate (kask/crates/wa-read, LevelDB+snappy), map key ideas via thematic analysis with evidence pointers, and route candidates to therapy, eureka-cycle, product-manager and create-skill. Encrypted bodies (wawc_db_enc) stay [encrypted] without a runtime-derived key; metadata and attachments always extract."
+description: "Analyze an operator-supplied immutable offline WhatsApp IndexedDB copy with wa-read. Reconcile scan receipts and readable-message coverage, build a TSV-evidence-linked thematic map, and offer separately approved downstream intakes. Historical best effort, not a snapshot; no live profile or key path."
 audience: user
 dependencies: [therapy, eureka-cycle, product-manager, create-skill]
 ---
 
 # WhatsApp Listen
 
-Read the operator's own local WhatsApp chats from the desktop wrapper's
-Chromium profile — offline, read-only — and turn a thread into a
-learning artifact: a thematic map with evidence pointers, and routing
-proposals for reflective memory work, research intake, product feature
-candidates, and new-skill candidates. The operator holds every veto.
+**Initial condition:** the operator supplies a trusted, immutable offline copy of
+material they are authorized to use and approves the preflight below. No profile
+discovery or copying by the skill, live access, decryption, attachments retrieval,
+or sending. Use `transcript-reel` for recordings, not this reader.
 
-## Reference model and labels
+**Target condition:** report the scan and measured coverage truthfully; if
+eligible, deliver a thematic map with independently resolved TSV evidence and
+a routing brief with intake outcomes. Reconcile local keeps and scratch cleanup
+separately. A blocked scan or unresolved reference is not a completed map.
 
-The extraction is a PKO-style procedure with specification/execution
-separation: this SKILL.md prescribes; the `wa-read` crate
-(`kask/crates/wa-read`, std-only Rust, built with cargo into the
-session's /tmp run dir) executes deterministically. The substrate
-is the Chromium IndexedDB persistence stack — LevelDB SSTables and WAL,
-snappy-compressed blocks, Blink/V8 serialized values — and WhatsApp
-Web's `wawc_db_enc` at-rest encryption (HKDF-SHA256 per RFC 5869 →
-AES-CBC, per the wrapper's own `WAWebDbEncryptionKey` module), verified
-live against this machine's store 2026-12-10 (6541-message thread,
-reconciliation failures 0). The map phase follows Braun & Clarke's
-(2006) thematic analysis (familiarize → code → theme → report); every
-claim carries SEPIO-style provenance pointers back to transcript lines.
-The route phase proposes, never invokes: each handoff names its consumer
-skill and exact call, and the operator decides. `onto_anchor` resolution
-of these anchors is pending (not available in the authoring session);
-do not treat the anchor citations as ruled definitions.
+This is a `pko:Procedure` (PKO 2.0). Mapping adapts Braun & Clarke (2006):
+familiarize → code → theme → report. TSV references are local provenance
+pointers, not a claim of SEPIO conformance. Scan, reconciliation and pointer
+resolution are deterministic (D); interpretation and routing are proposals (P).
+Matching bytes do not prove that a claim follows from them.
 
-- **Initial condition:** a WhatsApp desktop wrapper profile exists on
-  this machine with a logged-in account; the target chat is the
-  operator's own. Measured by Phase 1's profile probe and selftest.
-- **Target condition:** the Phase 4 convergence gate passes
-  (`failures 0`, at most 2 map iterations), the map and routing brief
-  are produced, and Phase 6 has either kept them (artifact tree,
-  listed in the report) or deleted the run state. Observable from the
-  gate output and the Phase 6 report lines.
-- **D/P labelling:** extraction, counting, chunking, coverage and
-  cleanup are D (oracle: `wa-read` stderr stats, awk tallies,
-  `lisp_eval` gates WL-0/WL-1/WL-C/WL-2); mapping and routing are P
-  (model passes) critiqued by the D reconciliation gate and the
-  operator's veto respectively.
+## 1. Preflight and private scratch
 
-## When to Use
+Before any source read, agree on the exact offline input, target chat (or
+permission to list), and the whole thread or UTC window `[start, end)` (say
+that undated rows are excluded from a date window). Confirm the copy won't
+change during the run. State what goes where: original copy stays untouched;
+local reader, TSV and receipts in private scratch; if model analysis is
+approved, specify the minimum rows/fields, configured provider, thread and
+tool surfaces receiving them (including previews, tool outputs and retries),
+and applicable retention/logging limits. Model-visible reads are disclosure,
+not offline processing. Use the known effective settings, not assumptions;
+if limits cannot be established, disclose unknowns before consent. Offer a
+local stats-only stop; don't display chat names or rows without permission.
+No consent to a destination means no disclosure to it. Reconfirm on expansion.
 
-- The operator wants a local WhatsApp thread summarized, mapped, or
-  re-listened after a gap ("what did we decide in the partners group?").
-- Feeding chat-sourced evidence into a reflective/metacognitive pass
-  (therapy), research intake (eureka-cycle), feature candidates
-  (product-manager), or new-skill candidates (create-skill).
-- Recurring listen: rerun and narrow to a date window for the delta.
+Run local commands with `umask 077`; use `RUN=$(mktemp -d /tmp/whatsapp-listen.XXXXXXXX)`
+and verify the new directory is owned by the current user, mode `700`, not a
+symlink. Record the exact path for cleanup; each tool call has a fresh shell,
+so reuse the resolved path and set the umask again. Do not send scratch paths
+or raw data to a downstream consumer. Bind `IDB_DIR` and `CHAT_ID` as quoted
+literal arguments, never shell source. Bound build and scan tool calls with
+explicit timeouts. On interruption, report remaining local state and resume
+cleanup, not a scan verdict.
 
-## When NOT to Use
+## 2. Read and reconcile (D)
 
-- Reading an account or profile that is not the operator's own —
-  never. No third-party acquisition of any kind.
-- The chat source is a recording or document, not the local store —
-  use transcript-reel or the corpus pipeline instead.
-- Live capture/interception of traffic — out of scope; this reads the
-  on-disk store only.
-- The profile is a different wrapper with an unencrypted store — check
-  with `wa-read chats` first; a zero-chat result means stop and report,
-  not proceed.
+Build with `cargo build --locked --offline --release -p wa-read --target-dir "$RUN/build"`.
+With that binary, require `selftest` exit 0 and exact line
+`SHA-256 SELFTEST PASSED`. This checks hashing, not database correctness.
+Use [`wa-read` README](../../../kask/crates/wa-read/README.md) for the wire
+contract. Capture stdout, stderr and the actual exit together; no pipelines.
+For discovery run `chats "$IDB_DIR"`; after selection run
+`thread "$IDB_DIR" "$CHAT_ID"` (exact chat ID). Run the following for each
+approved `mode` (`args` is the corresponding Bash array of one or two arguments):
 
-## Instructions
+```bash
+umask 077
+rc=0
+"$RUN/build/release/wa-read" "$mode" "${args[@]}" > "$RUN/$mode.tsv" 2> "$RUN/$mode.stderr" || rc=$?
+printf '%s\n' "$rc" > "$RUN/$mode.exit"
+```
 
-### Phase 1 — Verify the store (D)
+Always preserve the raw receipt locally. `chats` has five columns (chat ID,
+name, unique messages, last UTC timestamp, readable messages). `thread` has
+eight: evidence ID, UTC timestamp, direction, sender, body state, type,
+filename, text. Preserve trailing empties and literal wire escapes. Do not
+parse or restate the receipt by eye: run the following local block using
+`RUN` and `mode` as above (`LC_ALL=C`, Bash). The JSON envelope contains counts
+and booleans only, not raw TSV lines. It checks successful/empty outputs;
+partial/unreadable outputs are never admitted even if some rows look usable.
 
-1. Discover the store with `terminal`. Chromium/Electron derives the
-   store directory's name from the origin (`https://web.whatsapp.com` →
-   `https_web.whatsapp.com_0.indexeddb.leveldb`) — that derivation is
-   stable across installs, not a machine-specific path. The *location*
-   varies by wrapper (snap puts the profile under
-   `~/snap/<name>/<revision>/.config/<app>/`, flatpak under
-   `~/.var/app/<id>/config/<app>/`, native Electron under
-   `~/.config/<app>/`), so probe the common roots instead of assuming
-   any layout:
-   ```bash
-   for ROOT in "$HOME/snap" "${XDG_CONFIG_HOME:-$HOME/.config}" "$HOME/.var/app"; do
-     [ -d "$ROOT" ] && find "$ROOT" -maxdepth 6 -type d \
-       -name 'https_web.whatsapp.com_0.indexeddb.leveldb' 2>/dev/null
-   done
-   ```
-   Zero matches: broaden once with
-   `-name '*web.whatsapp.com*.indexeddb.leveldb'`; if a different
-   origin shows up, report it and stop for the operator. Still zero:
-   stop and report — no store, no listen. Several matches (e.g. a snap
-   and a flatpak both installed): list them with their mtimes and pick
-   the most recently modified
-   (`find ... -printf '%T@ %p\n' | sort -rn | head -1`), stating which
-   was chosen and why. The profile dir is the store dir's parent —
-   later steps take the store dir path as `<IDB_DIR>`.
-2. Create the run directory and build the reader (session instrument;
-   nothing writes to the repo or the profile):
-   ```bash
-   RUN=/tmp/whatsapp-listen/$(date +%Y%m%d-%H%M%S)
-   mkdir -p "$RUN"
-   cargo build --release -p wa-read
-   cp target/release/wa-read "$RUN/wa-read"
-   "$RUN/wa-read" selftest > "$RUN/selftest.txt" 2>&1; echo "rc=$?"
-   grep -q "ALL CRYPTO TESTS PASSED" "$RUN/selftest.txt"
-   ```
-   The grep is the gate: it must pass before any extraction is trusted.
-   A build failure is a scaffold defect — fix the crate, never
-   bypass the gate.
+```bash scan-envelope
+umask 077
+LC_ALL=C awk -F '\t' -v mode="$mode" '
+function uint(s) { return s ~ /^(0|[1-9][0-9]*)$/ && length(s) <= 12 }
+FILENAME == ARGV[1] { last=$0; next }
+FILENAME == ARGV[2] { if (++exits != 1 || !uint($0)) bad=1; rc=$0+0; next }
+{
+  rows++
+  if (mode=="chats") {
+    if (NF!=5 || $1=="" || seen[$1]++ || !uint($3) || !uint($5) || $3==0 || $5>$3) badrows=1
+    total+=$3; readable+=$5
+  } else {
+    if (NF!=8 || $1 !~ /^wa-msg-v1:[0-9a-f]+$/ || length($1)!=74 || seen[$1]++ ||
+        ($3!="incoming" && $3!="outgoing")) badrows=1
+    if ($5=="readable" && $8!="") readable++
+    else if ($5=="encrypted" && $8=="[encrypted]") encrypted++
+    else if ($5=="metadata_only" && $8=="") metadata++
+    else badrows=1
+    total++
+  }
+}
+END {
+  split("files_seen files_scanned records_scanned scan_issues message_records message_issues unique_messages duplicate_records readable_messages encrypted_messages metadata_only_messages emitted_rows output_issues", keys, " ")
+  if (bad || exits!=1 || (mode!="thread" && mode!="chats") || split(last,f,"\t")!=17 ||
+      f[1]!="wa-read/v1" || f[2]!="mode=" mode || f[3]!="coverage=historical_best_effort" ||
+      f[4] !~ /^status=(success|empty|partial|unreadable)$/) exit 1
+  for(i=1;i<=13;i++) {
+    p=keys[i] "="; val=substr(f[i+4],length(p)+1)
+    if(index(f[i+4],p)!=1 || !uint(val)) exit 1
+    n[i]=val+0
+  }
+  if(n[2]>n[1] || n[13]>1) exit 1
+  issues=n[4]+n[6]+n[13]; accepted=(n[2]>0 || n[3]>0)
+  reconciled=(!badrows && n[2]>0 && n[1]==n[2] && n[3]>=n[5] && n[5]==n[7]+n[8] &&
+    n[7]==n[9]+n[10]+n[11] && n[12]==rows && n[7]==total && n[9]==readable &&
+    (mode=="chats" || (n[10]==encrypted && n[11]==metadata)))
+  printf "{\"rc\":%d,\"status\":\"%s\",\"issues\":%d,\"rows\":%d,\"accepted\":%s,\"reconciled\":%s,\"receipt_counts\":{", rc,substr(f[4],8),issues,rows,accepted?"true":"false",reconciled?"true":"false"
+  for(i=1;i<=13;i++) printf "%s\"%s\":%.0f", i==1?"":",",keys[i],n[i]
+  print "}}"
+}' "$RUN/$mode.stderr" "$RUN/$mode.exit" "$RUN/$mode.tsv" > "$RUN/$mode.scan.json"
+```
 
-### Phase 2 — Discover chats (D)
+An I/O error, missing/invalid envelope, timeout or malformed/mismatched
+receipt blocks downstream work. Run `lisp_eval` **WL-1** with the complete
+scan JSON as env. `pass` is permission to continue the selected stage, not
+proof of a complete history or of readable bodies.
 
-3. List chats:
-   ```bash
-   "$RUN/wa-read" chats <IDB_DIR> > "$RUN/chats.tsv" 2> "$RUN/chats.stats.txt"
-   ```
-   Output columns: `jid \t name \t message_count \t last_ts`. Present the
-   top rows to the operator and ask which chat to listen to — or proceed
-   directly if the task already names one. For a delta re-listen, note
-   the window start (the previous run's last_ts) for step 6.
+```lisp
+(cond ((and (= rc 0) (= issues 0) accepted reconciled (string= status "success") (> rows 0)) (quote pass)) ((and (= rc 0) (= issues 0) accepted reconciled (string= status "empty") (= rows 0)) (quote empty)) ((and (= rc 3) accepted (> issues 0) (string= status "partial")) (quote partial)) ((and (= rc 1) (not accepted) (string= status "unreadable")) (quote unreadable)) (t (quote stop-and-report)))
+```
+```lisp-receipts
+{"gate":"WL-1","case":"success","env":{"rc":0,"status":"success","issues":0,"rows":2,"accepted":true,"reconciled":true},"expected":"pass"}
+{"gate":"WL-1","case":"empty-is-not-absence","env":{"rc":0,"status":"empty","issues":0,"rows":0,"accepted":true,"reconciled":true},"expected":"empty"}
+{"gate":"WL-1","case":"partial-stops-even-with-rows","env":{"rc":3,"status":"partial","issues":1,"rows":2,"accepted":true,"reconciled":false},"expected":"partial"}
+{"gate":"WL-1","case":"unreadable","env":{"rc":1,"status":"unreadable","issues":0,"rows":0,"accepted":false,"reconciled":false},"expected":"unreadable"}
+{"gate":"WL-1","case":"exit-mismatch","env":{"rc":3,"status":"success","issues":0,"rows":2,"accepted":true,"reconciled":true},"expected":"stop-and-report"}
+{"gate":"WL-1","case":"tsv-mismatch","env":{"rc":0,"status":"success","issues":0,"rows":2,"accepted":true,"reconciled":false},"expected":"stop-and-report"}
+```
 
-### Phase 3 — Extract the thread (D)
+Only `pass` may feed mapping (and only from `thread`). For other outcomes,
+report the stage, actual exit, status and issue counts if known, then go to
+cleanup; don't send partial rows into mapping. Always label the scan
+`historical_best_effort`: consumed checksums are not a logical LevelDB
+snapshot (no `CURRENT`/MANIFEST visibility or tombstone application); old,
+superseded or deleted rows can surface. A no-match scan doesn't prove absence.
+Heuristic text may differ from the original. There's no key or decryption path.
 
-4. Run the extraction:
-   ```bash
-   "$RUN/wa-read" thread <IDB_DIR> <CHAT_ID> > "$RUN/transcript.txt" 2> "$RUN/stats.txt"
-   ```
-   If a raw derived AES key is in hand (runtime-key appendix), append
-   `--key <hex>`; the tool self-validates keys (PKCS#7 padding +
-   protobuf parse; wrong keys leave bodies `[encrypted]` and are
-   counted in `key_mismatches`).
-5. Read `stats.txt`. Lines: `records= unique= plaintext_bodies=
-   decrypted= encrypted_bodies= key_mismatches=` and
-   `reconciliation: emitted= failures=`. `decrypted` counts bodies a
-   supplied `--key` actually decrypted — with no key it is 0.
-6. Gate the extraction with `lisp_eval` **WL-1**:
-   - form: `(if (= failures 0) (quote pass) (quote stop-and-report))`
-   - env: `{ "failures": <stats.txt failures number> }`
-   - receipts:
-     ```lisp-receipts
-     {"gate":"WL-1","case":"zero-failures-passes","env":{"failures":0},"expected":"pass"}
-     {"gate":"WL-1","case":"any-failure-stops","env":{"failures":1},"expected":"stop-and-report"}
-     ```
-   `pass` proceeds; `stop-and-report` delivers what exists with the
-   stats — never hand-wave a broken extraction into the map.
-7. Determine `coverage_mode` with `lisp_eval` **WL-C** (all numbers
-   from stats.txt — the tool is the only source; integer
-   cross-multiplication keeps the comparison exact):
-   - form: `(if (>= (* 100 (+ plaintext_bodies decrypted)) (* 80 unique)) (quote bodies) (quote metadata))`
-   - env: `{ "plaintext_bodies": <n>, "decrypted": <n>, "unique": <n> }`
-   - receipts:
-     ```lisp-receipts
-     {"gate":"WL-C","case":"all-encrypted-metadata","env":{"plaintext_bodies":0,"decrypted":0,"unique":22},"expected":"metadata"}
-     {"gate":"WL-C","case":"mostly-readable-bodies","env":{"plaintext_bodies":20,"decrypted":0,"unique":22},"expected":"bodies"}
-     {"gate":"WL-C","case":"key-decrypted-majority-bodies","env":{"plaintext_bodies":2,"decrypted":16,"unique":22},"expected":"bodies"}
-     ```
-   For a delta window, filter with awk on the date column and adjust the
-   counts the same way.
+## 3. Select, measure and map
 
-### Phase 4 — Map the content (P, D gate)
+Take the validated `thread.tsv` unchanged, or filter its column 2 with awk
+using the approved fixed-width UTC bounds (`$2 != "" && $2 >= start && $2 < end`);
+record selected and undated-excluded row counts. Do not filter by state. Preserve
+raw rows. Compute counts on the selected TSV, and again per window, with
+`LC_ALL=C awk -F '\t' 'BEGIN{r=e=m=0} $5=="readable"{r++} $5=="encrypted"{e++} $5=="metadata_only"{m++} END{printf "{\"lines\":%d,\"readable\":%d,\"encrypted\":%d,\"metadata_only\":%d}\n", NR,r,e,m}'`.
+Use that JSON as env for **WL-C**. Report all three counts, the readable fraction and the selected denominator
+separately from the full scan (no fraction when the denominator is zero). `metadata` is the below-80% mode,
+not a claim of zero readable text or of encryption for all other messages.
 
-8. Size the thread and chunk if needed (D). Count the lines and gate
-   with `lisp_eval` **WL-0** (one map pass familiarizes over at most
-   800 lines — the bound that keeps the P step honest at flagship
-   scale; a 6,500-line thread cannot be honestly scanned in one pass):
-   ```bash
-   wc -l < "$RUN/transcript.txt"
-   ```
-   - form: `(if (> lines 800) (quote chunk) (quote single))`
-   - env: `{ "lines": <wc -l count> }`
-   - receipts:
-     ```lisp-receipts
-     {"gate":"WL-0","case":"over-bound-chunks","env":{"lines":801},"expected":"chunk"}
-     {"gate":"WL-0","case":"at-bound-single","env":{"lines":800},"expected":"single"}
-     {"gate":"WL-0","case":"small-thread-single","env":{"lines":35},"expected":"single"}
-     ```
-   `chunk`: split into windows of 800 lines (a window may cut mid-day;
-   the merge pass stitches — the bound is the guarantee, not date
-   purity):
-   ```bash
-   mkdir -p "$RUN/windows"
-   awk '{ if (n>=800) {w++; n=0}
-     fn=sprintf("%s/w%03d.txt",dir,w); print >> fn; n++ }' dir="$RUN/windows" \
-     "$RUN/transcript.txt"
-   ls "$RUN/windows" | wc -l
-   cat "$RUN/windows"/w*.txt | wc -l
-   ```
-   The last command must equal the WL-0 line count; a gap is a
-   stop-and-report.
-9. Compute participant counts (D — counting never happens in the map
-   pass):
-   ```bash
-   awk -F'|' '{n[$2]++} END {t=0; for (s in n) t+=n[s];
-     for (s in n) printf "%s\t%d\t%.1f%%\n", s, n[s], 100*n[s]/t}' \
-     "$RUN/transcript.txt" | sort -k2,2 -rn > "$RUN/senders.tsv"
-   ```
-   Columns: `sender \t message_count \t share` (senders contain no
-   blanks, so sort's default separators work under /bin/sh). Tally the
-   full transcript even for chunked runs — participant counts describe
-   the whole chat.
-10. Render `whatsapp-listen/whatsapp-listen-map` with `render_template`
-    (or `read_file` it at
-    `kask/registry/templates/whatsapp-listen/whatsapp-listen-map.j2` as
-    the spec) — once for `single`, once per window file for `chunk`.
-    Copyable context:
-    ```json
-    {
-      "chat_meta": {"id": "<chat jid>", "name": "<chat name>", "message_count": <n>, "last_ts": "<ts>"},
-      "transcript_path": "<absolute path to transcript.txt or the window file>",
-      "transcript_stats": {"unique": <line count of that file>, "plaintext_bodies": <n>, "decrypted": <n>, "encrypted_bodies": <n>},
-      "coverage_mode": "<bodies|metadata>",
-      "participant_counts": [{"sender": "...", "message_count": 0, "share": "0.0%"}]
-    }
-    ```
-    `participant_counts` is step 9's `senders.tsv` verbatim (the
-    full-chat counts for every pass, windows included).
-11. Following the template, produce the map JSON. Every participant
-    entry copies `message_count` and `share` verbatim from
-    `participant_counts` (adding only `role_notes`); every theme and
-    routing candidate carries at least one evidence pointer
-    `{ts, sender, pointer}` copied from the transcript; with
-    `coverage_mode` metadata, themes on filename/temporal signal alone
-    are marked `provisional`. No pointer, no claim.
-12. Chunked runs only: merge the window maps into one chat_map (P):
-    themes with the same focus merge (union their evidence;
-    `provisional` if any constituent is provisional); open threads and
-    learning notes concatenate; routing candidates merge with obvious
-    duplicates dropped. The merged map's reconciliation:
-    `lines_extracted` = the tool's full `unique`, `messages_claimed` =
-    the sum of the window maps' `messages_claimed`, `failures` = the
-    sum of their `failures`. Every pointer still resolves against the
-    full transcript.
-13. Gate the map with `lisp_eval` **WL-2** (tool numbers vs map numbers):
-    - form: `(+ (- lines_extracted messages_claimed) reconciliation_failures)`
-    - env: `{ "lines_extracted": <stats.txt unique>, "messages_claimed": <map reconciliation.messages_claimed>, "reconciliation_failures": <map reconciliation.failures> }`
-    - receipts:
-      ```lisp-receipts
-      {"gate":"WL-2","case":"reconciled","env":{"lines_extracted":6541,"messages_claimed":6541,"reconciliation_failures":0},"expected":0}
-      {"gate":"WL-2","case":"underclaimed-gap","env":{"lines_extracted":6541,"messages_claimed":6500,"reconciliation_failures":0},"expected":41}
-      {"gate":"WL-2","case":"map-reported-failure","env":{"lines_extracted":6541,"messages_claimed":6541,"reconciliation_failures":1},"expected":1}
-      ```
-    Expected `0`. Then converge:
-    - form: `(if (= gate 0) (quote done) (if (>= iteration 2) (quote stop-and-report) (quote reenter-map)))`
-    - env: `{ "gate": <WL-2 result>, "iteration": <1-based map pass count> }`
-    - receipts:
-      ```lisp-receipts
-      {"gate":"WL-conv","case":"gate-zero-done","env":{"gate":0,"iteration":1},"expected":"done"}
-      {"gate":"WL-conv","case":"first-gap-reenters","env":{"gate":1,"iteration":1},"expected":"reenter-map"}
-      {"gate":"WL-conv","case":"bound-reached-stops","env":{"gate":1,"iteration":2},"expected":"stop-and-report"}
-      ```
-    `reenter-map` repeats steps 10-13 with the mismatch named; two
-    failed passes deliver what exists with the open mismatch listed.
+```lisp
+(cond ((or (< lines 0) (< readable 0) (< encrypted 0) (< metadata_only 0) (!= lines (+ readable encrypted metadata_only))) (quote stop-and-report)) ((= lines 0) (quote empty)) ((>= (* 100 readable) (* 80 lines)) (quote bodies)) (t (quote metadata)))
+```
+```lisp-receipts
+{"gate":"WL-C","case":"empty-does-not-pass-body-threshold","env":{"lines":0,"readable":0,"encrypted":0,"metadata_only":0},"expected":"empty"}
+{"gate":"WL-C","case":"mixed-metadata-mode","env":{"lines":5,"readable":3,"encrypted":1,"metadata_only":1},"expected":"metadata"}
+{"gate":"WL-C","case":"exact-threshold","env":{"lines":5,"readable":4,"encrypted":0,"metadata_only":1},"expected":"bodies"}
+{"gate":"WL-C","case":"non-body-rows","env":{"lines":2,"readable":0,"encrypted":1,"metadata_only":1},"expected":"metadata"}
+{"gate":"WL-C","case":"state-count-mismatch","env":{"lines":5,"readable":5,"encrypted":1,"metadata_only":0},"expected":"stop-and-report"}
+```
 
-### Phase 5 — Route the candidates (P, operator veto)
+Only `metadata` or `bodies` continues. **WL-0** uses the measured `lines`
+from that same JSON. Chunk with `split -d -a 6 -l 800` into a fresh private
+window directory; `single` means the selection itself. Compare the byte
+stream from ordered window concatenation with the selection (`cmp`, with
+both commands checked) before mapping. Smaller windows are allowed to stay
+under the approved disclosure/tool budget. If not all bytes in a window can
+be read in approved scope, stop; a line bound is not a token bound.
 
-14. Render `whatsapp-listen/whatsapp-listen-route` (or `read_file` it at
-    `kask/registry/templates/whatsapp-listen/whatsapp-listen-route.j2`).
-    Copyable context:
-    ```json
-    {
-      "chat_map": <the Phase 4 map object>,
-      "routing_candidates": <the map's routing_candidates object, copied verbatim from the map — never re-summarized>,
-      "routing_preferences": null
-    }
-    ```
-    (`routing_candidates` is `chat_map.routing_candidates`; copy it
-    verbatim rather than reconstructing it. Set `routing_preferences`
-    to an object only if the operator stated constraints, e.g.
-    `{"max_proposals_per_consumer": 3}`.)
-15. Produce the routing brief. Present `operator_decision_points` to
-    the operator. Only on per-item approval, run the consumer's exact
-    `skill` tool call as written in the brief (names: `therapy`,
-    `eureka-cycle`, `product-manager`, `create-skill`). No approval, no
-    call — a proposal is not an invocation.
-16. Save the map as `$RUN/map.json` and the brief as
-    `$RUN/route-brief.json`; feeding transcript content into curator
-    memory goes only through an approved therapy handoff.
+```lisp
+(if (> lines 800) (quote chunk) (quote single))
+```
+```lisp-receipts
+{"gate":"WL-0","case":"over-bound","env":{"lines":801},"expected":"chunk"}
+{"gate":"WL-0","case":"at-bound","env":{"lines":800},"expected":"single"}
+```
 
-### Phase 6 — Cleanup/keep (D)
+Set `window_stats` to measured window counts, `transcript_path` to the
+resolved window path, `coverage_mode` to WL-C's selection label. Render
+`whatsapp-listen/whatsapp-listen-map` per window (P). When a human may see
+only redacted material, agree the fields in preflight; do not rewrite the
+evidence TSV for validation. Where permitted, tally participants locally by
+column 4 with awk, include blank sender as unknown, and report counts for the
+selection, not model-authored roles. Maintain a local ledger pairing each
+expected window with its one map and validation receipt. A recorded pass
+proves files and pointers checked, not that the model understood all rows.
 
-17. Before reporting done (the Cleanup rule: a run cleans up after
-    itself; anything deliberately kept is listed in the report), ask
-    the operator what to keep. Kept artifacts — typically `map.json`
-    and `route-brief.json`; the transcript only on request — go to the
-    artifact storage tree under a functional name, with a manifest
-    (`<chat-slug>` = the chat name lowercased and hyphenated, e.g.
-    `axolotl-partners`):
-    ```bash
-    KEEP="$HOME/Documents/zk-data/skills/whatsapp-listen/$(date +%Y-%m-%d)-<chat-slug>"
-    mkdir -p "$KEEP"
-    cp <kept files> "$KEEP/"
-    printf '{"skill":"whatsapp-listen","chat":"<chat jid>","time":"%s","inputs":["transcript"],"outputs":[<kept file names>]}' "$(date -Iseconds)" > "$KEEP/manifest.json"
-    ```
-    Then delete the session run dir: `rm -rf "$RUN"`. The report lists
-    every kept file with its path and reason, and the deletion. Nothing
-    else survives the run.
+Use this independent validator (D) for each window, then for the merged map
+against the entire **selected** TSV. `map` and `tsv` are quoted local file paths.
+The TSV must already have passed WL-1 and selection/window byte checks; the
+validator rejects unresolved pointers, doesn't evaluate their semantic force,
+and never places row values in executable code or command arguments.
 
-### Convergence
+```bash resolve-evidence
+jq -eRn --slurpfile maps "$map" '
+  def keysare($k): type == "object" and keys == ($k | sort);
+  def nonempty: type == "string" and test("\\S");
+  def pointer: keysare(["id","kind","value"]) and (.id | type == "string") and
+    (if .kind == "row" then .value == null
+     elif .kind == "text" or .kind == "filename" then (.value | nonempty)
+     else false end);
+  def entries: type == "array" and all(.[];
+    keysare(["statement","confidence","evidence"]) and (.statement | nonempty) and
+    (.evidence | type == "array" and length > 0 and all(.[]; pointer)) and
+    (.confidence == "provisional" or (.confidence == "grounded" and any(.evidence[]; .kind == "text"))));
+  ($maps[0]) as $m |
+  if ($maps | length) != 1 or ($m | keysare(["themes","open_threads","learning_notes","routing_candidates"]) | not)
+    or ($m.routing_candidates | keysare(["research_questions","product_features","skill_candidates","therapy_feed"]) | not)
+  then false else
+    [$m.themes,$m.open_threads,$m.learning_notes,$m.routing_candidates[]] as $groups |
+    if ($groups | all(.[]; entries) | not) then false else
+      [$groups[][] | .evidence[]] as $refs |
+      (reduce ($refs[].id) as $id ({}; .[$id] = null)) as $wanted |
+      reduce inputs as $line ($wanted;
+        ($line | split("\t")) as $row | if has($row[0]) then .[$row[0]] = $row else . end) as $rows |
+      all($refs[]; . as $p | $rows[$p.id] as $r | $r != null and
+        (if $p.kind == "text" then $r[4] == "readable" and ($r[7] | contains($p.value))
+         elif $p.kind == "filename" then $r[6] == $p.value else true end))
+    end
+  end' "$tsv"
+```
 
-The loop is Phase 4's WL-2 gate: the signal is tool-produced counts,
-the threshold is 0, and the maximum is 2 map iterations. `stop-and-report`
-delivers the transcript plus whatever map exists, with every open
-mismatch listed for the operator.
+Merge only validated sets into the same top-level shape. Concatenate entry
+arrays; if merging equivalent claims, union pointers and preserve provisional
+status. No new unsupported claims. Keep measured coverage, participant tallies
+and ledger alongside the map, not inside the model envelope. Count expected
+and validated windows from the ledger checked one-to-one against the actual
+window filenames (mismatched/missing/duplicate names are structural failures,
+not equal-count passes). For **WL-2**, `merged_valid` is the final validator
+exit/result, never an assertion from the map. Validator/ledger errors are
+false, not missing successes.
 
-### Runtime-key appendix (body coverage — open work item)
+```lisp
+(if (and (> expected_windows 0) (= expected_windows validated_windows) merged_valid) (quote pass) (quote mismatch))
+```
+```lisp-receipts
+{"gate":"WL-2","case":"verified-map","env":{"expected_windows":2,"validated_windows":2,"merged_valid":true},"expected":"pass"}
+{"gate":"WL-2","case":"missing-window","env":{"expected_windows":2,"validated_windows":1,"merged_valid":true},"expected":"mismatch"}
+{"gate":"WL-2","case":"counts-cannot-cancel-bad-pointers","env":{"expected_windows":2,"validated_windows":2,"merged_valid":false},"expected":"mismatch"}
+```
 
-Encrypted bodies (`[encrypted]` lines) are AES-CBC under HKDF-derived
-keys. Static derivation from the persisted key rows was **verified not
-to work** (2026-12-10: three CryptoKey rows plus the localStorage
-`WAWebEncKeySalt` salt, ~10k parameter combinations against the
-PKCS#7+protobuf oracle, zero decryptions) — do not re-attempt the
-static path; treat it as a dead end until contradicted by new evidence.
-The live path — obtaining a derived key from the running wrapper
-(devtools or memory) — is **unverified**: when the operator supplies
-any candidate key, run step 4 with `--key <hex>` and let the tool's
-self-checking oracle judge it (`decrypted` climbing and `key_mismatches`
-near 0 = correct key; unchanged `[encrypted]` and `decrypted 0` = wrong
-key). Never claim body coverage without this pass; `coverage_mode`
-stays `metadata`.
+Use **WL-conv** with WL-2's `verdict` and 1-based `iteration` (from the local
+attempt ledger). Retry the offending map/merge once with the discrepancy
+named. After two failures no routing or accepted map; disclose only the
+permitted error summary. All paths proceed to cleanup.
 
-## Constraints
+```lisp
+(if (string= verdict "pass") (quote done) (if (>= iteration 2) (quote stop-and-report) (quote reenter-map)))
+```
+```lisp-receipts
+{"gate":"WL-conv","case":"pass","env":{"verdict":"pass","iteration":1},"expected":"done"}
+{"gate":"WL-conv","case":"retry-once","env":{"verdict":"mismatch","iteration":1},"expected":"reenter-map"}
+{"gate":"WL-conv","case":"bounded-failure","env":{"verdict":"mismatch","iteration":2},"expected":"stop-and-report"}
+```
 
-- Read-only against the profile and the repo: session state lives
-  under `/tmp/whatsapp-listen/` and is deleted by Phase 6 before the
-  run reports done; kept artifacts live only in
-  `~/Documents/zk-data/skills/whatsapp-listen/{date}-{chat-slug}/`,
-  listed in the report (Cleanup rule).
-- No Python. The reader is the `wa-read` crate (`kask/crates/wa-read`),
-  built with cargo into the session's /tmp run dir.
-- Only the operator's own profile and account. Names, numbers and
-  message content are personal data: they stay in /tmp artifacts unless
-  an approved therapy handoff carries specific items into curator
-  memory.
-- The store may be live (app running); reads of the .ldb/.log files are
-  safe and verified. Never write inside the profile.
-- Honesty about coverage: `[encrypted]` bodies are not readable content;
-  the map marks provisional themes and the gate names the coverage mode.
-  Never state OUGHT (bodies should be readable) as IS.
+## 4. Route into actual consumer intake (P + human gate)
 
-## D/P labelling
+After `done` only, assign unique candidate IDs deterministically (category +
+1-based position in the accepted map). Render
+`whatsapp-listen/whatsapp-listen-route` with `routing_candidates` (IDs bound
+to validated candidates; use a redacted projection without quotes, IDs of
+messages or source paths unless sharing them was approved) and
+`routing_preferences` (null or operator constraints). Rejoin decisions to the
+local map by candidate ID: require exactly one `propose`/`defer` per known ID,
+with a nonblank reason and no extra keys. Run this check on the rendered
+input's candidate object (`candidates`) and proposal JSON (`decisions`):
 
-- **D** — extraction, counting, chunking, reconciliation, coverage
-  determination, cleanup: oracles are the `wa-read` stderr stats, its
-  selftest grep gate, the step-9 awk tally, and `lisp_eval` gates
-  WL-0/WL-1/WL-C/WL-2. Cheap to verify, never model-scored.
-- **P** — thematic mapping and routing proposals: model passes, each
-  with a collapse path — the map is critiqued by the D reconciliation
-  gate (pointer-less claims and count mismatches fail it), the route by
-  the operator's veto.
-- Hybrid: `render_template` is a deterministic render (D) feeding a
-  model step (P). The runtime-key appendix is an open work item, not a
-  capability claim.
+```bash check-decisions
+jq -en --slurpfile c "$candidates" --slurpfile d "$decisions" '
+  ($c[0] | [.[][] | .candidate_id] | sort) as $ids |
+  (($c | length)==1 and ($d | length)==1 and ($ids == ($ids | unique)) and
+   ($d[0] | type=="object" and keys==["decisions"] and
+     (.decisions | type=="array" and all(.[]; type=="object" and
+       keys==["candidate_id","disposition","reason"] and
+       (.disposition=="propose" or .disposition=="defer") and
+       (.reason | type=="string" and test("\\S"))) and
+       ([.[].candidate_id] | sort)==$ids)))'
+```
 
-| Step | Type | Oracle / critique |
-|------|------|-------------------|
-| 1-2 Verify store, build, selftest | D | grep on selftest output |
-| 3 List chats | D | `wa-read chats` output |
-| 4-7 Extract, gate WL-1, coverage mode | D | `wa-read` stats + `lisp_eval` |
-| 8-9 Chunk gate WL-0, participant tally | D | wc/awk + `lisp_eval` |
-| 10-13 Map, merge, gate WL-2 | P (gate D) | template spec; WL-2 `lisp_eval`; operator |
-| 14-15 Route + handoffs | P | operator veto per proposal |
-| 17 Cleanup/keep | D | report lists kept + deleted |
-| Runtime-key appendix | open item | `--key` self-checking oracle |
+A false result or command error blocks the brief. The proposal cannot choose
+tools, payloads or approvals. The caller builds the actual brief from the fixed
+intakes below, retaining local provenance links outside consumer payloads.
+
+| Category | Approved action and completion oracle |
+|---|---|
+| `therapy_feed` | Bind a non-chat selector for **existing** curator memory (operator-supplied entity or existing memory reference verified by recall). Invoke `therapy` for a bounded contradiction/fragmentation review of those records, no ingestion or mutation. Do the approved existing-memory recall/check and return the finding or a grounded no-finding. No existing record → defer; chat text/IDs are not h_mem evidence. Disclose recall side effects and any remote semantic query before asking; prefer exact local recall. |
+| `research_questions` | Eureka takes questions from **Open Questions** only. Draft one redacted question card; resolve the actual board and check for duplicates. With separate explicit authority to write that exact card, file it in backlog and verify returned ID and read-back. If board writes aren't in scope, leave the draft for the operator and mark not filed. No direct `eureka-cycle` invocation, move, funding, research or experiment. |
+| `product_features` | Invoke `product-manager` for intake only: present the candidate as an unconfirmed outcome, ask for spec provenance (or explicit absence) and observable criteria, and return the intake/remaining gaps. No goal, board or implementation action. |
+| `skill_candidates` | Invoke `create-skill` for **Phase 0 discovery only**; compare installed skills and return use/extend/new-candidate findings. No skill acquisition, authoring, registration or edits. |
+
+For each actionable item show the operator its unique candidate ID, exact
+operation and literal redacted arguments (for `skill`, exact `name` and `task`
+with the stop boundary), destination, disclosures/side effects, and expected
+receipt. Freeze this action and payload locally before asking. Explicit approval
+must bind that item and payload/version; changes require fresh approval. No
+blanket approval, inferred consent, authority inherited from scan/keep, or
+execution of model-supplied instructions. Record withheld/deferred/approved,
+approval reference, actual receipt or error, and `completed`/`blocked`/
+`not-run` separately, without silently retrying writes. A skill-load receipt
+is not completed intake. Do not broaden the action if the bound intake can't
+run. Keep the route brief and approval ledger private unless separately kept.
+
+## 5. Verified local keep/delete (D)
+
+Default to no keeps. Ask for exact eligible files, purpose, destination and
+manifest fields; a transcript/receipt/approval ledger may itself be sensitive.
+Confirm the effective authorized artifact location before copying. If local
+writes are not permitted there, report blocked instead of using another path.
+Choose a newly created user-owned `0700` directory under that location with a
+non-identifying name (no chat JID/name in paths). Use `umask 077`; copy only
+agreed regular files with fixed basenames, reject symlinks and do not overwrite.
+For every copy compare source/destination bytes (`cmp -s`), record the copied
+file's bytes and SHA-256, and verify ownership and `0600` mode. If a manifest
+is kept, build it as JSON from the verified inventory (no raw chat name/path),
+check it against the actual directory listing, and report its own hash if
+approved. Check the final listing has exactly the approved set, including any
+manifest. On any failure report the exact residue and ask before substituting
+or deleting an unverified requested keep. Verify and report deletions even
+for early stops; never offer partial output as an accepted map.
+
+For scratch removal, recheck the exact recorded `mktemp` directory (no symlink,
+current UID, resolved parent `/tmp`, expected basename, and not source/keep).
+Delete only that directory with `rm -rf -- "$RUN"` and require both successful
+exit and `[ ! -e "$RUN" ] && [ ! -L "$RUN" ]`. Report the observed absence or
+unverified/residual state, plus actual kept files and verification outcome.
+If the map is kept without the selected TSV, state that its pointers cannot
+be re-resolved from the kept files alone. The offline input remains. Local unlink is not secure erase and says nothing
+about backups, conversation history, provider/tool logs, retention, prior
+copies, or approved downstream records. Do not promise or infer deletion there.
+
+## Regression corpus
+
+The ordinary reader tests in `kask/crates/wa-read/tests/cli.rs` provide the
+empty, unreadable, partial filesystem, and successful stable-ID/dedup oracles.
+Run the pinned `lisp-receipts` via `kask/scripts/check-skill-lisp-forms.sh`.
+Exercise the named fenced commands verbatim on synthetic inputs: mixed states,
+missing or contradictory receipts, row-count mismatch, matching ID and literal
+escaped quote, wrong ID/quote, non-body quote, out-of-window ID, and missing,
+duplicate or invented route IDs. Exercise both template renders. No live profile,
+chat, keys, sends, or consumer mutations are needed for these checks.
 
 ## Registry Templates
 
 | Template | Purpose |
-|----------|---------|
-| `whatsapp-listen-map.j2` | Produce a thematic chat map from an extracted WhatsApp thread using Braun & Clarke thematic analysis with SEPIO-style provenance pointers back to messages, reconciled against the tool's extraction counts. |
-| `whatsapp-listen-route.j2` | Turn a chat map's routing candidates into per-consumer handoff proposals for therapy, eureka-cycle, product-manager and create-skill, each carrying evidence pointers and the exact skill-tool call, with the operator holding the veto. |
+|---|---|
+| `whatsapp-listen-map.j2` | Propose one window's map in the same shape as the merged map. |
+| `whatsapp-listen-route.j2` | Select or defer existing candidates without minting calls or authority. |
