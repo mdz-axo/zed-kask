@@ -267,7 +267,7 @@ impl ResearchJob {
                     snapshots.push(snapshot);
                 }
                 (
-                    ffmpeg()?.concat_clips(&input_paths).await,
+                    ffmpeg()?.concat(&input_paths).await,
                     LocalMediaFormat::Mp4,
                     serde_json::json!({"sources": request.video_urls}),
                 )
@@ -1164,9 +1164,27 @@ mod tests {
         crate::test_support::media_fixture(&video, &[]).await?;
         let tone = root.path().join("zz.wav");
         crate::test_support::media_fixture(&tone, &[]).await?;
+        let another_clock = root.path().join("another-clock.mp4");
+        let remux = tokio::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&video)
+            .args(["-c", "copy", "-video_track_timescale", "90001"])
+            .arg(&another_clock)
+            .output()
+            .await?;
+        assert!(
+            remux.status.success(),
+            "{}",
+            String::from_utf8_lossy(&remux.stderr)
+        );
         let server = server(stt())?;
         let runner = FfmpegRunner::detect();
         for (op, params, names) in [
+            (
+                "video_concat",
+                serde_json::json!({"video_urls": [video, another_clock]}),
+                "video time base",
+            ),
             (
                 "video_concat",
                 serde_json::json!({"video_urls": [tone, tone]}),
@@ -1279,12 +1297,20 @@ mod tests {
             let input = if op == "video_concat" { &video } else { &input };
             let operation = ResearchJob::parse(op, &params.to_string())?;
             operation.validate().await?;
+            // The checked video join probes its output; a fake MP4 cannot pass.
+            let video_runner =
+                FfmpegRunner::with_binary("ffmpeg".into(), root.path().join("scratch"));
+            let runner = if op == "video_concat" {
+                &video_runner
+            } else {
+                &runner
+            };
             let ResearchOutput::Media {
                 mut publication,
                 args,
                 kind,
             } = operation
-                .run(&server.vision_port, Some(&runner), &server.gallery_store)
+                .run(&server.vision_port, Some(runner), &server.gallery_store)
                 .await?
             else {
                 panic!("source editing must stage a media publication");

@@ -95,6 +95,10 @@ pub struct VideoProbeInfo {
     pub duration_secs: f32,
     #[serde(skip)]
     video_duration_secs: Option<f64>,
+    #[serde(skip)]
+    video_time_base: Option<String>,
+    #[serde(skip)]
+    audio_time_base: Option<String>,
     pub width: u32,
     pub height: u32,
     pub codec: String,
@@ -791,7 +795,15 @@ impl FfmpegRunner {
             .and_then(|b| b.as_str())
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
+        let time_base = |stream: Option<&serde_json::Value>| {
+            let value = stream?.get("time_base")?.as_str()?;
+            let (numerator, denominator) = value.split_once('/')?;
+            (numerator.parse::<u32>().ok()? > 0 && denominator.parse::<u32>().ok()? > 0)
+                .then(|| value.to_owned())
+        };
         Ok(VideoProbeInfo {
+            video_time_base: time_base(video_stream),
+            audio_time_base: time_base(audio_stream),
             duration_secs: duration as f32,
             video_duration_secs: video_stream
                 .and_then(|stream| stream.get("duration"))
@@ -999,55 +1011,50 @@ impl FfmpegRunner {
                     }
                 }
                 let output = match segment_paths.as_slice() {
-                    [only] => only.clone(),
+                    [only] => Ok(only.clone()),
                     _ => {
                         let sources = segment_paths
                             .iter()
                             .map(|path| path.to_string_lossy().into_owned())
                             .collect::<Vec<_>>();
-                        let concatenated = match self.concat(&sources).await {
-                            Ok(concatenated) => {
-                                for path in &segment_paths {
-                                    discard_clip_intermediate(path);
-                                }
-                                concatenated
-                            }
-                            Err(error) => {
-                                for path in &segment_paths {
-                                    discard_clip_intermediate(path);
-                                }
-                                return Err(error);
-                            }
-                        };
+                        let concatenated = self.concat(&sources).await;
+                        for path in &segment_paths {
+                            discard_clip_intermediate(path);
+                        }
                         concatenated
                     }
                 };
-                let output = RollbackOwnedOutput::new(output);
+                let output = output.map(RollbackOwnedOutput::new);
                 let source = probe.as_ref().map_err(|error| {
                     crate::MediaError::FfmpegFailed(format!(
                         "Clip plan has no source probe: {error}"
                     ))
                 })?;
-                if let Err(error) = self
-                    .check_video_clip_duration(output.path(), end - start, source.fps)
-                    .await
-                {
-                    tracing::warn!(target: "hkask.mcp.media.ffmpeg", %error, "Segmented clip failed duration check; retrying without stream copy");
-                    drop(output);
-                    let retry = self
-                        .clip_seek_reencode(
-                            input,
-                            start,
-                            end,
-                            clip_seek_reencode_video_args(&source.codec),
-                        )
-                        .await?;
-                    let retry = RollbackOwnedOutput::new(retry);
-                    self.check_video_clip_duration(retry.path(), end - start, source.fps)
-                        .await?;
-                    return Ok(retry.commit());
-                }
-                let output = output.commit();
+                let checked = match output {
+                    Ok(output) => self
+                        .check_video_clip_duration(output.path(), end - start, source.fps)
+                        .await
+                        .map(|()| output),
+                    Err(error) => Err(error),
+                };
+                let output = match checked {
+                    Ok(output) => output.commit(),
+                    Err(error) => {
+                        tracing::warn!(target: "hkask.mcp.media.ffmpeg", %error, "Segmented clip failed join or duration check; retrying without stream copy");
+                        let retry = self
+                            .clip_seek_reencode(
+                                input,
+                                start,
+                                end,
+                                clip_seek_reencode_video_args(&source.codec),
+                            )
+                            .await?;
+                        let retry = RollbackOwnedOutput::new(retry);
+                        self.check_video_clip_duration(retry.path(), end - start, source.fps)
+                            .await?;
+                        return Ok(retry.commit());
+                    }
+                };
                 let reencoded_segments = plan
                     .iter()
                     .filter(|segment| segment.mode == ClipSegmentMode::Reencode)
@@ -1167,9 +1174,7 @@ impl FfmpegRunner {
         } else {
             vec![start, end]
         };
-        let parts = self
-            .segment_split_mp4(input, &boundaries, Some(CLIP_VIDEO_TRACK_TIMESCALE))
-            .await?;
+        let parts = self.segment_split(input, &boundaries).await?;
         let wanted_index = usize::from(!from_zero);
         if parts.len() != boundaries.len() + 1 {
             for part in &parts {
@@ -1594,17 +1599,9 @@ impl FfmpegRunner {
         Ok(output)
     }
 
-    /// Join clips a caller supplies. The join is a stream copy under the
-    /// first clip's header, so it is sound only for clips that agree: each
-    /// must hold video, in one codec, and all or none must hold audio, in
-    /// one codec. Measured 2026-11-13 on clips that differ: two audio files
-    /// were published as a video with no picture, and a silent clip
-    /// followed by one with sound lost the sound — each reported as
-    /// concatenated. Frame size is not checked: two sizes joined into a
-    /// file ffmpeg decodes at both sizes. Segments this crate cuts from one
-    /// source go straight to [`FfmpegRunner::concat`].
-    pub async fn concat_clips(&self, video_paths: &[String]) -> Result<PathBuf, crate::MediaError> {
+    async fn probe_concat_inputs(&self, video_paths: &[String]) -> Result<f64, crate::MediaError> {
         let mut first: Option<VideoProbeInfo> = None;
+        let mut expected_duration = 0.0;
         for path in video_paths {
             let probe = self.probe(path).await?;
             let differs = |reason: String| crate::MediaError::ClipsDiffer {
@@ -1614,6 +1611,12 @@ impl FfmpegRunner {
             if !probe.has_video_stream {
                 return Err(differs("it holds no video stream".to_string()));
             }
+            if probe.video_time_base.is_none()
+                || (probe.has_audio_stream && probe.audio_time_base.is_none())
+            {
+                return Err(differs("a track has no valid time base".into()));
+            }
+            expected_duration += f64::from(probe.duration_secs);
             let Some(first) = &first else {
                 first = Some(probe);
                 continue;
@@ -1645,12 +1648,24 @@ impl FfmpegRunner {
                     probe.audio_codec, first.audio_codec
                 )));
             }
+            for (track, current, reference) in [
+                ("video", &probe.video_time_base, &first.video_time_base),
+                ("audio", &probe.audio_time_base, &first.audio_time_base),
+            ] {
+                if current != reference {
+                    return Err(differs(format!(
+                        "its {track} time base is {}, the first clip's is {}",
+                        current.as_deref().unwrap_or("absent"),
+                        reference.as_deref().unwrap_or("absent")
+                    )));
+                }
+            }
         }
-        self.concat(video_paths).await
+        Ok(expected_duration)
     }
 
-    /// Concatenate multiple video clips into one.
-    /// Uses the concat demuxer for fast, lossless joining.
+    /// Join compatible clips by stream copy. Every caller, including internal
+    /// renders, must agree on codecs, audio presence and track time bases.
     pub async fn concat(&self, video_paths: &[String]) -> Result<PathBuf, crate::MediaError> {
         if !self.available {
             return Err(crate::MediaError::FfmpegUnavailable);
@@ -1670,6 +1685,7 @@ impl FfmpegRunner {
                 ));
             }
         }
+        let expected_duration = self.probe_concat_inputs(video_paths).await?;
         self.ensure_temp_dir()?;
 
         let output = RollbackOwnedOutput::new(self.output_path("mp4"));
@@ -1683,7 +1699,17 @@ impl FfmpegRunner {
             .join("\n");
         self.concat_via_list(&list_path, &list_content, &output, "concat")
             .await?;
-
+        let measured = self.probe(&output.path().to_string_lossy()).await?;
+        // Allow frame/packet rounding without hiding substantial timeline drift.
+        let tolerance = (video_paths.len() as f64 * 0.05).min(0.5);
+        if !measured.has_video_stream
+            || (f64::from(measured.duration_secs) - expected_duration).abs() > tolerance
+        {
+            return Err(crate::MediaError::FfmpegFailed(format!(
+                "Expected a {expected_duration:.3}s video join; output has video={} and duration {:.3}s",
+                measured.has_video_stream, measured.duration_secs,
+            )));
+        }
         let output = output.commit();
         tracing::info!(target: "hkask.mcp.media.ffmpeg", clip_count = video_paths.len(), output = %output.display(), "Videos concatenated");
         Ok(output)
@@ -1781,7 +1807,10 @@ impl FfmpegRunner {
         for arg in video_encoder_args {
             command.arg(arg);
         }
-        command.arg(output.path());
+        command
+            .arg("-video_track_timescale")
+            .arg(CLIP_VIDEO_TRACK_TIMESCALE)
+            .arg(output.path());
         Self::run_to_completion(command, "redact filtered clip").await?;
 
         let output = output.commit();
@@ -1816,15 +1845,6 @@ impl FfmpegRunner {
         input: &str,
         boundaries: &[f64],
     ) -> Result<Vec<PathBuf>, crate::MediaError> {
-        self.segment_split_mp4(input, boundaries, None).await
-    }
-
-    async fn segment_split_mp4(
-        &self,
-        input: &str,
-        boundaries: &[f64],
-        video_track_timescale: Option<&str>,
-    ) -> Result<Vec<PathBuf>, crate::MediaError> {
         if !self.available {
             return Err(crate::MediaError::FfmpegUnavailable);
         }
@@ -1850,12 +1870,11 @@ impl FfmpegRunner {
             .arg("-f")
             .arg("segment")
             .arg("-reset_timestamps")
-            .arg("1");
-        if let Some(timescale) = video_track_timescale {
-            command
-                .arg("-segment_format_options")
-                .arg(format!("video_track_timescale={timescale}"));
-        }
+            .arg("1")
+            .arg("-segment_format_options")
+            .arg(format!(
+                "video_track_timescale={CLIP_VIDEO_TRACK_TIMESCALE}"
+            ));
         if !boundaries.is_empty() {
             let times = boundaries
                 .iter()
@@ -2276,6 +2295,8 @@ mod tests {
         VideoProbeInfo {
             duration_secs: 10.0,
             video_duration_secs: Some(10.0),
+            video_time_base: Some("1/90000".into()),
+            audio_time_base: Some("1/48000".into()),
             width: 64,
             height: 48,
             codec: codec.to_string(),
@@ -2931,9 +2952,13 @@ mod tests {
                 .await
                 .expect_err("caption must surface injected failure"),
         )?;
+        // A valid input reaches the injected mux failure rather than the probe gate.
+        let source = root.path().join("concat-input.mp4");
+        crate::test_support::media_fixture(&source, &[]).await?;
+        let source = source.to_string_lossy().into_owned();
         assert_rolled_back(
             runner
-                .concat(&["first.mp4".to_string(), "second.mp4".to_string()])
+                .concat(&[source.clone(), source])
                 .await
                 .expect_err("concat must surface injected failure"),
         )?;

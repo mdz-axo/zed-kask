@@ -4544,6 +4544,75 @@ async fn backwards_word_timings_are_refused_wherever_a_time_range_is_cut() {
     }
 }
 
+#[tokio::test]
+async fn video_reel_joins_cuts_in_edl_order_with_a_continuous_timeline()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::test_support::wire;
+    let env = video_server_env().await?;
+    let root = crate::test_support::contained_tempdir()?;
+    let source = root.path().join("reel-clock.mp4");
+    lavfi_fixture(
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=96x64:r=30:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=3",
+            "-vf",
+            "drawbox=color=white:t=fill:enable='gte(t,2)'",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-video_track_timescale",
+            "90001",
+        ],
+    )
+    .await?;
+    let transcript = store_three_words_over(&env.server, &source.to_string_lossy()).await;
+    let stored = store_layer_object(
+        &env.server,
+        &transcript,
+        edl_layer(serde_json::json!([
+            {"range": {"start_word": 2, "end_word": 2}, "op": "keep"},
+            {"range": {"start_word": 0, "end_word": 0}, "op": "keep"},
+        ])),
+    )
+    .await
+    .map_err(|error| error.message)?;
+    let result = hkask_mcp_test_support::parse_envelope(&env.server.educt_render_edl(wire(
+        serde_json::json!({"transcript_id": transcript, "layer_id": stored["stored"]["id"]})
+    )?).await?);
+    assert_eq!(
+        result["clip_plan"],
+        serde_json::json!([[2.5, 3.0], [0.0, 0.5]])
+    );
+    let output = result["output"].as_str().ok_or("reel output")?;
+    let probe = FfmpegRunner::detect().probe(output).await?;
+    assert!((probe.duration_secs - 1.0).abs() < 0.08, "{probe:?}");
+    let white = redaction_frame_bytes(output, 0.2, None).await?;
+    let black = redaction_frame_bytes(output, 0.7, None).await?;
+    assert!(!white.is_empty() && white.iter().all(|&value| value > 200));
+    assert!(!black.is_empty() && black.iter().all(|&value| value < 30));
+    let decode = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-v", "warning", "-xerror", "-i", output, "-map", "0:v:0", "-map", "0:a:0", "-f",
+            "null", "-",
+        ])
+        .output()
+        .await?;
+    assert!(
+        decode.status.success() && decode.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+    Ok(())
+}
+
 /// expect: the OTIO timeline holds the clips educt_render_edl cuts from
 /// the same EDL.
 /// [P1] Measured on the installed server (round e2): keep 1..8 with cut
@@ -6816,6 +6885,8 @@ async fn create_h264_bframe_video(
             "libx264",
             "-g",
             "10",
+            "-video_track_timescale",
+            "90001",
             "-c:a",
             "aac",
             path.to_str().ok_or("redaction fixture path is not UTF-8")?,
@@ -8079,7 +8150,26 @@ async fn clips_that_differ_are_not_joined() -> Result<(), Box<dyn std::error::Er
     .await?;
     let tone = root.path().join("tone.wav");
     crate::test_support::media_fixture(&tone, &[]).await?;
+    let clock_a = root.path().join("clock-a.mp4");
+    let clock_b = root.path().join("clock-b.mp4");
+    for (path, timescale) in [(&clock_a, "15360"), (&clock_b, "90000")] {
+        lavfi_fixture(
+            path,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=96x64:rate=30:duration=1",
+                "-c:v",
+                "libx264",
+                "-video_track_timescale",
+                timescale,
+            ],
+        )
+        .await?;
+    }
     for (clips, names) in [
+        (serde_json::json!([clock_a, clock_b]), "video time base"),
         (serde_json::json!([tone, tone]), "holds no video stream"),
         (
             serde_json::json!([silent, sound]),

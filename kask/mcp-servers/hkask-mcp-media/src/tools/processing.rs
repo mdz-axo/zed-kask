@@ -886,7 +886,7 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Join 2 to 64 video clips end to end, in order, using local ffmpeg and publish the result as an MP4. The clips are joined without re-encoding, so they must agree: each holds a video stream in the same codec, and either all or none hold audio, in the same codec. Clips that differ are refused naming the clip and the difference."
+        description = "Join 2 to 64 video clips end to end, in order, using local ffmpeg and publish the result as an MP4. The clips are joined without re-encoding, so they must agree: each holds a video stream in the same codec, and either all or none hold audio, in the same codec. Corresponding track time bases must match. Incompatible clips are refused by name and the joined duration is checked before publication."
     )]
     pub async fn video_concat(
         &self,
@@ -914,7 +914,7 @@ impl MediaServer {
             };
             let output = self
                 .ffmpeg
-                .concat_clips(&input_paths)
+                .concat(&input_paths)
                 .await
                 .map_err(map_media_error)?;
             let effective_params = LocalVideoEffectiveParams::Concat(params);
