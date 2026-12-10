@@ -752,4 +752,36 @@ mod tests {
             "missing mode must recover a thread passage"
         );
     }
+
+    /// The maintenance scan must cross the storage layer's 100,000-row page
+    /// cap. A single `h_mems_by_prefix_since` call would silently stop at the
+    /// cap and leave older rows unscanned.
+    #[test]
+    fn scan_hmems_by_prefix_uncapped_reads_past_the_page_cap() {
+        let driver = SqliteDriver::in_memory_driver();
+        let store = hkask_memory::MemoryStore::new(
+            HMemStore::from_driver(Arc::clone(&driver)),
+            EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
+                .expect("embedding store"),
+        );
+        let webid = WebID::from_persona(b"curator");
+        let mut template = HMem::new("bulk:scan", "fact", serde_json::json!("unique-0"), webid);
+        template.observed_at = chrono::DateTime::parse_from_rfc3339("2000-01-03T00:00:00+00:00")
+            .expect("timestamp")
+            .with_timezone(&chrono::Utc);
+        let template_id = template.id.as_uuid();
+        store.store(template).expect("template row");
+
+        driver
+            .execute_batch(&format!(
+                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
+                 INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
+                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
+                 FROM cnt, hmems WHERE hmems.id = '{template_id}'"
+            ))
+            .expect("bulk insert");
+
+        let rows = scan_hmems_by_prefix_uncapped(&store, "").expect("uncapped scan");
+        assert_eq!(rows.len(), 100_001, "the scan must cross the 100k page cap");
+    }
 }
