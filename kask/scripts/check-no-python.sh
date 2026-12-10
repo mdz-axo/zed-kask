@@ -4,7 +4,7 @@
 # is dynamically typed and interpreted — no static guarantees, an
 # interpreter dependency inside CI gates, mediocre LLM codegen quality —
 # so repo scripting is bash, and what bash cannot do (parsing) belongs in
-# a Rust test or bin on workspace deps (toml, serde_yaml_neo), never an
+# a Rust test or bin on workspace deps (toml, serde_yaml_ng), never an
 # embedded interpreter.
 #
 # Detectors are INVOCATION SHAPES, never the bare word "python": the word

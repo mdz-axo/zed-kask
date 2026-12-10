@@ -38,7 +38,6 @@ futures.workspace = true
 fuzzy.workspace = true
 gpui.workspace = true
 heck.workspace = true
-http_client.workspace = true
 http_proxy.workspace = true
 itertools.workspace = true
 kask_bridge.workspace = true
@@ -48,8 +47,6 @@ hkask-keystore.workspace = true
 hkask-nostr-core.workspace = true
 hkask-nostr-signer.workspace = true
 hkask-wallet-core.workspace = true
-# The sign grant's name and the client server's id, written by the Key block.
-hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 zeroize.workspace = true
 language.workspace = true

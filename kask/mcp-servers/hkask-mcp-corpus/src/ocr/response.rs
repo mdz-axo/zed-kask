@@ -73,7 +73,7 @@ pub(crate) fn parse_page_response(raw: &str) -> Result<PageResponse, OcrError> {
         body.strip_prefix('\n')
             .ok_or_else(|| invalid("page-header delimiter must occupy its own line"))?
     };
-    let metadata: PageMetadata = serde_yaml_neo::from_str(header)
+    let metadata: PageMetadata = serde_yaml_ng::from_str(header)
         .map_err(|e| invalid(format!("invalid page metadata: {e}")))?;
     if ![0, 90, 180, 270].contains(&metadata.rotation_correction) {
         return Err(invalid("rotation_correction must be 0, 90, 180 or 270"));

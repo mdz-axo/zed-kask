@@ -956,7 +956,6 @@ hkask-mcp-server = { path = "kask/crates/hkask-mcp-server" }
 hkask-mcp-test-support = { path = "kask/crates/hkask-mcp-test-support" }
 
 minijinja = { version = "2", features = ["loader", "serde", "json", "internal_safe_search"] }
-serde_yaml_neo = "0.11"
 rmcp = "3"
 tokio-util = { version = "0.7", features = ["rt"] }
 hkask-regulation = { path = "kask/crates/hkask-regulation" }

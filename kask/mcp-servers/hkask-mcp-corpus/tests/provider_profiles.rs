@@ -106,7 +106,7 @@ fn every_provider_profile_parses_with_the_document_contract() {
             .into_owned();
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let profile: ProviderProfile = serde_yaml_neo::from_str(&text).unwrap_or_else(|error| {
+        let profile: ProviderProfile = serde_yaml_ng::from_str(&text).unwrap_or_else(|error| {
             panic!(
                 "{} is not valid YAML carrying the profile contract: {error}",
                 path.display()

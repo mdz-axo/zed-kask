@@ -169,8 +169,7 @@ struct Validated {
 
 fn validate(root: &Path, text: &str) -> Result<Validated> {
     let root = root.canonicalize()?;
-    let registry: Registry =
-        serde_yaml_neo::from_str(text).context("invalid primitive registry")?;
+    let registry: Registry = serde_yaml_ng::from_str(text).context("invalid primitive registry")?;
     ensure!(
         registry.schema == "primitives/1",
         "expected schema \"primitives/1\", got {:?}",
@@ -309,7 +308,7 @@ fn is_runnable(status: &Status) -> bool {
 fn validate_composition(root: &Path, text: &str) -> Result<Validated> {
     let root = root.canonicalize()?;
     let registry: Composition =
-        serde_yaml_neo::from_str(text).context("invalid composition registry")?;
+        serde_yaml_ng::from_str(text).context("invalid composition registry")?;
     ensure!(
         registry.schema == "composition/1",
         "expected schema \"composition/1\", got {:?}",
@@ -425,7 +424,7 @@ struct SchemaProbe {
 }
 
 fn parse_registry(root: &Path, text: &str) -> Result<Validated> {
-    let probe: SchemaProbe = serde_yaml_neo::from_str(text).context("registry missing schema")?;
+    let probe: SchemaProbe = serde_yaml_ng::from_str(text).context("registry missing schema")?;
     match probe.schema.as_str() {
         "primitives/1" => validate(root, text),
         "composition/1" => validate_composition(root, text),

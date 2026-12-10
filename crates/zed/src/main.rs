@@ -2706,6 +2706,9 @@ fn main() {
             false,
             cx,
         );
+        // zed-kask: D18 — agent_ui owns the rendering seam, not the viz
+        // implementation; register the composed renderer at startup.
+        agent_ui::set_media_block_renderer_factory(hkask_viz_core::block_renderer);
         // Wire the worktree spawner when an AgentPanel is created. The
         // spawner is process-global (Mutex-based, re-settable) so the IPC
         // server's GPUI-side task can read it when a `CreateWorktreeThread`

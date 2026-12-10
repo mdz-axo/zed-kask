@@ -355,7 +355,7 @@ impl MediaServer {
         let sidecar_text = std::fs::read_to_string(&sidecar)
             .map_err(|e| MediaError::Io(format!("{}: failed to read sidecar: {}", fname, e)))?;
 
-        let parsed: FaceSidecar = serde_yaml_neo::from_str(&sidecar_text).map_err(|e| {
+        let parsed: FaceSidecar = serde_yaml_ng::from_str(&sidecar_text).map_err(|e| {
             MediaError::SidecarInvalid(format!(
                 "{}: invalid sidecar YAML: {}",
                 sidecar.display(),

@@ -22,7 +22,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml_neo.workspace = true
+serde_yaml_ng.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

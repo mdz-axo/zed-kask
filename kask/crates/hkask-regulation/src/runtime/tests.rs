@@ -104,7 +104,7 @@ async fn observations_expire_without_another_write() {
 /// expect: "My configured outcome thresholds control alerts from startup" [P9]
 #[tokio::test]
 async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result<()> {
-    let configuration: crate::set_points::SetPointsConfig = serde_yaml_neo::from_str(
+    let configuration: crate::set_points::SetPointsConfig = serde_yaml_ng::from_str(
         "outcome_warning_threshold: 0.95\noutcome_critical_threshold: 0.90\n",
     )?;
     let points = crate::set_points::SetPoints::from_config(&configuration);

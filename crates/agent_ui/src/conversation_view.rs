@@ -3987,15 +3987,19 @@ fn render_agent_markdown(
     let workspace = workspace.clone();
     let worktree_roots = code_span_resolver.worktree_roots(cx);
     let resolver = code_span_resolver.clone();
-    MarkdownElement::new(markdown, style)
-        .code_block_renderer(markdown::CodeBlockRenderer::Default {
+    let mut element = MarkdownElement::new(markdown, style).code_block_renderer(
+        markdown::CodeBlockRenderer::Default {
             copy_button_visibility: markdown::CopyButtonVisibility::VisibleOnHover,
             wrap_button_visibility: markdown::WrapButtonVisibility::VisibleOnHover,
             border: false,
-        })
-        // zed-kask: D18 — render ```media and ```graph fenced blocks via the
-        // hkask-viz-core block-renderer registry (composes media + graph widgets).
-        .media_block_renderer(hkask_viz_core::block_renderer())
+        },
+    );
+    // zed-kask: D18 — the application registers the viz renderer factory;
+    // without it, viz fences fall through to the default code renderer.
+    if let Some(renderer) = crate::media_block_renderer() {
+        element = element.media_block_renderer(renderer);
+    }
+    element
         .image_resolver(move |dest_url, _cx| resolve_agent_image(dest_url, &worktree_roots))
         .on_url_click(move |text, window, cx| {
             thread_view::open_link(text, &workspace, window, cx);

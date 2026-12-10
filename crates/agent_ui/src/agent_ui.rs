@@ -36,7 +36,7 @@ mod ui;
 mod unicode_confusables;
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ::ui::IconName;
 use agent_client_protocol::v2::schema as acp_v2;
@@ -91,6 +91,23 @@ pub use thread_import::{
 };
 pub use zed_actions::agent::CycleFavoriteModels;
 pub use zed_actions::{CreateWorktree, NewWorktreeBranchTarget, SwitchWorktree};
+
+static MEDIA_BLOCK_RENDERER_FACTORY: OnceLock<fn() -> markdown::MediaBlockRendererFn> =
+    OnceLock::new();
+
+/// Register the application's D18 media block renderer factory.
+///
+/// `agent_ui` owns the rendering seam but not the viz implementation; the
+/// application registers it at startup. Duplicate registration is ignored.
+pub fn set_media_block_renderer_factory(factory: fn() -> markdown::MediaBlockRendererFn) {
+    if MEDIA_BLOCK_RENDERER_FACTORY.set(factory).is_err() {
+        log::warn!("media block renderer factory already registered; ignoring duplicate");
+    }
+}
+
+pub(crate) fn media_block_renderer() -> Option<markdown::MediaBlockRendererFn> {
+    MEDIA_BLOCK_RENDERER_FACTORY.get().map(|factory| factory())
+}
 
 pub(crate) fn resolve_agent_image(
     dest_url: &str,

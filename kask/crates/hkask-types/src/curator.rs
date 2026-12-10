@@ -151,7 +151,7 @@ fn default_drift_threshold() -> f64 {
 ///
 /// Lives in `hkask-types`, not `hkask-regulation`
 /// (curation regulates cybernetics — its config belongs in the foundation layer).
-/// YAML loading remains in `hkask-regulation` (requires `serde_yaml_neo`).
+/// YAML loading remains in `hkask-regulation` (requires `serde_yaml_ng`).
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct CurationThresholdConfig {
     #[serde(default = "default_coherence_threshold")]
