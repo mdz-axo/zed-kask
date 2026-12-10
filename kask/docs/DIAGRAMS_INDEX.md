@@ -10,7 +10,7 @@ mds_categories: [curation, composition]
 
 # hKask Diagram Index — Mermaid Verification Registry
 
-This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-09 the corpus contains **75 implementation Mermaid fences, 75 active alignment records, and 75 registry table rows**, plus **1 conceptual fence** in an operator-retained `status: "Proposed"` plan that is excluded under §4.2 until implementation begins (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 60 inline records. The 2026-12-09 release-prep pass re-verified all 75 surviving records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), refreshing code citations and re-anchoring drifted symbols.
+This registry is generated from the surviving `DIAGRAM_ALIGNMENT` metadata under `kask/docs/`. As of 2026-12-09 the corpus contains **76 implementation Mermaid fences, 76 active alignment records, and 76 registry table rows** (`check-diagram-registry-parity.sh` 1:1:1 implementation parity): 15 records in the four consolidated diagram files and 61 inline records. The 2026-12-09 release-prep pass re-verified the 75 pre-existing records against current structure (regulation/alert/sensor surfaces, the D129 native-only agent surface, skill/template/MCP counts, and the derived-ontology registry), and registered the experimentation read-model diagram now that its plan is implemented.
 
 Retired diagram records are retained in git history rather than as table rows (including `DIAG-WALLET-001` and `DIAG-WALLET-002` retired 2026-12-09 with the archived Cashu/Lightning wallet design proposal — the live wallet surface is `reference/mcp-servers/wallet.md` + D110 — `DIAG-RF-PM` and `DIAG-RF-PM-PIPELINE-001` retired with `hkask-mcp-prediction-markets` on 2026-11-28, the 8 former tombstoned IDs purged from the active table on 2026-11-18 — `DIAG-ARCH-SPEAKER-IDENT-001`, `DIAG-CAP-004` through `006`, `DIAG-RES-CHUNK-001` through `002`, and `DIAG-RES-CNS-001` through `002` — plus earlier retired diagrams removed with `hkask-event-store`, companies, portfolio, spreadsheet, and swarm surfaces). `architecture/DOCUMENTATION_STANDARDS.md` §3's own lifecycle diagram retains its record `DIAG-STD-001`.
 
@@ -65,6 +65,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-MEM-WHO` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-04 | VERIFIED |
 | `DIAG-ONT-001` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
 | `DIAG-ONT-002` | [`diagrams/architecture.md`](./diagrams/architecture.md) | 2026-12-04 | VERIFIED |
+| `DIAG-PLAN-EXPERIMENTATION-READMODEL-001` | [`plans/experimentation-mcp-capability-refactor-2026-12-09.md`](./plans/experimentation-mcp-capability-refactor-2026-12-09.md) | 2026-12-09 | VERIFIED |
 | `DIAG-PLAN-NIP100-001` | [`plans/nostr-kanban-improvement-plan-2026-11-28.md`](./plans/nostr-kanban-improvement-plan-2026-11-28.md) | 2026-11-28 | VERIFIED |
 | `DIAG-PLAN-RELIABILITY-001` | [`plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md`](./plans/predictive-curator-experimentation-refactor-plan-2026-12-07.md) | 2026-12-08 | VERIFIED |
 | `DIAG-PL-MEMORY-ERD` | [`architecture/memory-system-specification.md`](./architecture/memory-system-specification.md) | 2026-12-04 | VERIFIED |
@@ -107,7 +108,7 @@ Every row below is an actual `(id, location)` metadata pair. Dates and statuses 
 | `DIAG-VIZ-SCENARIOS` | [`diagrams/ui-widgets.md`](./diagrams/ui-widgets.md) | 2026-12-04 | VERIFIED |
 
 
-Metadata-date distribution: all 75 records verified 2026-12-09 (total: 75). All 75 active records carry `status: VERIFIED`.
+Metadata-date distribution: 75 records verified 2026-12-09 plus `DIAG-PLAN-EXPERIMENTATION-READMODEL-001` verified 2026-12-09 after its implementation landed (total: 76). All 76 active records carry `status: VERIFIED`.
 
 ## Preserved memory diagrams
 
@@ -203,6 +204,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
 | DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |
+| DIAG-PLAN-EXPERIMENTATION-READMODEL-001 | store/read model/review and selection invariants | `kask/crates/hkask-experimentation/src/read_model.rs:79` | DEEP_MODULES, DATA_SYSTEMS | constrained-by |
 | DIAG-PLAN-NIP100-001 | NIP-100 export/publish topology | `kask/crates/hkask-kanban-nostr/Cargo.toml:1-40` | NIP100, KANBAN_GUIDE | constrained-by |
 | DIAG-PLAN-RELIABILITY-001 | duplication/reliability landscape | `kask/crates/kask_bridge/src/memory.rs:1512-1577` | GOOD_REG, SUPERFORECASTING | derived-from |
 | DIAG-PL-MEMORY-ERD | hmems/embeddings/links schema | `kask/crates/hkask-storage/src/core/sql/schema.sql:1-29` | SQLCIPHER, DATA_SYSTEMS | constrained-by |

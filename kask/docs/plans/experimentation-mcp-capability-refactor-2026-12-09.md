@@ -232,6 +232,13 @@ erDiagram
     EXPERIMENTATION_STORE ||--|| SELECTION_INVARIANTS : "enforces"
 ```
 
+<!-- DIAGRAM_ALIGNMENT
+id: DIAG-PLAN-EXPERIMENTATION-READMODEL-001
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-experimentation/src/read_model.rs:79; kask/crates/hkask-experimentation/src/review.rs:90; kask/crates/hkask-experimentation/src/reliability.rs:122; kask/crates/hkask-experimentation/src/store.rs:1361; kask/mcp-servers/hkask-mcp-experimentation/src/server.rs:577,647
+status: VERIFIED
+-->
+
 **Dependency direction:** MCP → store/read model → storage; read-model types
 and review projections depend on domain records, never on the MCP server. No
 cycle is introduced: the store loads the read model, the review module projects
