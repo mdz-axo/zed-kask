@@ -1539,6 +1539,11 @@ fn main() {
                 // `match provision_result` below.
                 let mut embedding_port_for_ipc: Option<kask_bridge::LanguageModelEmbeddingPort> = None;
                 let mut memory_for_status: Option<std::sync::Arc<kask_bridge::RealMemoryPort>> = None;
+                // E4 baseline summary handoff. The recorder opens the store
+                // once and fills this slot; the status provider reads the same
+                // store's summary on demand without a second database open.
+                let baseline_summary =
+                    std::sync::Arc::new(kask_bridge::BaselineSummarySlot::new());
                 // One registry per process: every opener of the curator DB
                 // (memory store, regulation archive, retry) shares one pool.
                 let database_registry = kask_bridge::DatabaseRegistry::new();
@@ -1609,13 +1614,14 @@ fn main() {
                         // The forecast sensor stays default-off; this passive
                         // tap records the disjoint pre-shadow history the
                         // shadow-calibration seal packet's climatology Brier
-                        // reference is computed from. A failed open is logged
-                        // and leaves the loop running without a baseline sink.
+                        // reference is computed from. A failed open is logged and surfaced
+                        // in curator_status; the loop runs without a baseline sink.
                         {
                             let baseline_registry = database_registry.clone();
                             let baseline_passphrase = passphrase.clone();
                             let loop_for_baseline =
                                 cybernetics_loop_for_panel_deferred.clone();
+                            let baseline_summary_for_task = baseline_summary.clone();
                             cx.spawn(async move |cx|
                                 {
                                     let opened = cx
@@ -1628,20 +1634,21 @@ fn main() {
                                         .await;
                                     match opened {
                                         Ok(store) => {
+                                            let store = std::sync::Arc::new(store);
                                             let mut loop_guard =
                                                 loop_for_baseline.write().await;
-                                            loop_guard.set_baseline_snapshot_sink(
-                                                std::sync::Arc::new(store),
-                                            );
+                                            loop_guard.set_baseline_snapshot_sink(store.clone());
+                                            baseline_summary_for_task.set_store(store.clone());
                                             log::info!(
                                                 "E4 baseline snapshot recorder wired"
                                             );
                                         }
                                         Err(error) => {
-                                            log::error!(
-                                                "E4 baseline snapshot recorder unavailable: \
-                                                 {error}"
+                                            let message = format!(
+                                                "E4 baseline snapshot recorder unavailable: {error}"
                                             );
+                                            baseline_summary_for_task.set_error(message.clone());
+                                            log::error!("{message}");
                                         }
                                     }
                                 })
@@ -2197,7 +2204,8 @@ fn main() {
                         metacognition_loop_for_deferred.clone(),
                     )
                     .with_regulation_enabled(kask_settings.curator.always_on)
-                    .with_board(board.clone(), cx.background_executor().clone());
+                    .with_board(board.clone(), cx.background_executor().clone())
+                    .with_baseline_summary_source(baseline_summary.clone());
                     if let Some(memory) = memory_for_status.clone() {
                         status_provider = status_provider.with_memory_port(memory);
                     }

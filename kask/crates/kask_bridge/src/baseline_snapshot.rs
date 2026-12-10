@@ -7,7 +7,7 @@
 //! or set `ForecastBasis::calibrated`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Utc};
 use hkask_regulation::{
@@ -178,6 +178,75 @@ impl BaselineSnapshotStore {
     }
 }
 
+/// The status readback's source states: `pending`, a readable window
+/// (rendered `empty` or `collecting`), or configured-but-unavailable with
+/// its cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaselineSummaryRead {
+    Pending,
+    Ready(BaselineWindowSummary),
+    Unavailable(String),
+}
+
+#[derive(Clone, Default)]
+enum BaselineSummaryState {
+    #[default]
+    Pending,
+    Ready(Arc<BaselineSnapshotStore>),
+    Unavailable(String),
+}
+
+/// Shared handoff from the editor's baseline-store opener to the Curator
+/// status provider. The store is opened once; each read calls its summary on
+/// that same instance, so the reported window stays current without a second
+/// database open.
+#[derive(Default)]
+pub struct BaselineSummarySlot {
+    state: RwLock<BaselineSummaryState>,
+}
+
+impl BaselineSummarySlot {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_store(&self, store: Arc<BaselineSnapshotStore>) {
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *state = BaselineSummaryState::Ready(store);
+    }
+
+    pub fn set_error(&self, error: impl Into<String>) {
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *state = BaselineSummaryState::Unavailable(error.into());
+    }
+
+    #[must_use]
+    pub fn read(&self) -> BaselineSummaryRead {
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match state {
+            BaselineSummaryState::Pending => BaselineSummaryRead::Pending,
+            BaselineSummaryState::Unavailable(error) => BaselineSummaryRead::Unavailable(error),
+            BaselineSummaryState::Ready(source) => {
+                match BaselineSnapshotSink::summary(source.as_ref()) {
+                    Ok(summary) => BaselineSummaryRead::Ready(summary),
+                    Err(error) => BaselineSummaryRead::Unavailable(error.to_string()),
+                }
+            }
+        }
+    }
+}
+
 impl BaselineSnapshotSink for BaselineSnapshotStore {
     fn append(&self, snapshot: &InferenceSnapshot) -> Result<(), BaselineSnapshotError> {
         self.driver
@@ -330,6 +399,47 @@ mod tests {
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].observed_at, snapshot(2, 0, 1).observed_at);
         assert_eq!(stored[1].observed_at, snapshot(3, 0, 1).observed_at);
+    }
+
+    #[test]
+    fn summary_slot_distinguishes_pending_empty_populated_and_unavailable() {
+        let slot = BaselineSummarySlot::new();
+        assert_eq!(slot.read(), BaselineSummaryRead::Pending);
+
+        let store = Arc::new(BaselineSnapshotStore::with_driver(
+            SqliteDriver::in_memory_driver(),
+            100,
+        ));
+        slot.set_store(store.clone());
+        assert_eq!(
+            slot.read(),
+            BaselineSummaryRead::Ready(BaselineWindowSummary {
+                snapshot_count: 0,
+                first_observed_at: None,
+                last_observed_at: None,
+            })
+        );
+
+        store.append(&snapshot(1, 0, 1)).expect("first");
+        store.append(&snapshot(2, 1, 10)).expect("second");
+        let BaselineSummaryRead::Ready(summary) = slot.read() else {
+            panic!("a readable store must produce a summary");
+        };
+        assert_eq!(summary.snapshot_count, 2);
+        assert_eq!(
+            summary.first_observed_at,
+            Some(snapshot(1, 0, 1).observed_at)
+        );
+        assert_eq!(
+            summary.last_observed_at,
+            Some(snapshot(2, 1, 10).observed_at)
+        );
+
+        slot.set_error("baseline snapshot recorder unavailable");
+        assert_eq!(
+            slot.read(),
+            BaselineSummaryRead::Unavailable("baseline snapshot recorder unavailable".to_string())
+        );
     }
 
     #[test]

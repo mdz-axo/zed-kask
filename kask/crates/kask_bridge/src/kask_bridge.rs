@@ -29,7 +29,8 @@ mod condenser_bridge;
 mod context_injector;
 pub use affordance::{AffordanceInjector, PortAffordanceEmbedding};
 pub use baseline_snapshot::{
-    BASELINE_SNAPSHOT_DB_ENV, BaselineSnapshotStore, baseline_snapshot_db_path,
+    BASELINE_SNAPSHOT_DB_ENV, BaselineSnapshotStore, BaselineSummaryRead, BaselineSummarySlot,
+    baseline_snapshot_db_path,
 };
 pub mod credential_recovery;
 mod credentials;

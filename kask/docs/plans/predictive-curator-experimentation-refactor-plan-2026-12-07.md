@@ -1,8 +1,8 @@
 ---
 title: "Predictive Curator & Experimentation Enhancements — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-09
-version: "0.3.2"
+last_updated: 2026-12-10
+version: "0.3.3"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -19,6 +19,8 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Revision 0.3.0 (2026-12-07).** Implementation is complete and the plan moves from `Implementing` to `Active`. Added: the Safety Net Map with the pre-declared E1 latency threshold and measured p50/p95/allocations (§4.3); the E2 registry census and threshold-ratification input (§11.1); the registered E2 prospective study stopped at the seal gate (§11.2); the E4 calibration module and the explicit shadow-study blocker (§11.3); the eval-set declaration-schema design (task `52a39301`, now in Review); and deferred-work tasks for the learned ranker (`a544869e-6c33-4144-ac9a-8b1f29b16a1b`) and the E4 advisory trial (`2c2469cc-050a-437f-bfe5-1c21d3f31a4c`). DIVERGENCE.md assessment: no new D-seam is required — the ranking, reliability, and forecast surfaces extend existing seams D8/D9/D63/D65/D79/D87 and are kask-internal policy/readback additions, not new upstream divergences. The concurrent DIVERGENCE.md edit in the working tree was left untouched; the owning streams should fold the new surfaces into those rows when next editing them.
 
 **Successor cross-reference (2026-12-09).** [`experimentation-mcp-capability-refactor-2026-12-09.md`](experimentation-mcp-capability-refactor-2026-12-09.md) is the capability-recomposition successor for the registry read model, typed continuation, measurement stages, and review snapshot. This plan remains the historical record of E1–E4 and is not rewritten by that successor.
+
+**Revision 0.3.3 (2026-12-10).** Added the read-only E4 baseline-window readback through `curator_status.baseline_window`; the recorder still opens one store, the forecast sensor stays default-off, and no calibration or efficacy evaluation was run.
 
 ---
 
@@ -789,7 +791,7 @@ per-sense-cycle tap in `CyberneticsLoop` wired at boot. It records
 snapshots only: the forecast sensor stays default-off, `calibrated` stays
 false, and no forecast is scored. The store's summary (count and
 first/last `observed_at`) is the seal packet's explicit baseline-window
-evidence. **Operator decision 2026-12-09:** let the baseline accrue before
+evidence. **Readback landed 2026-12-10:** `curator_status.baseline_window` exposes that summary through a shared `BaselineSummarySlot` over the same store, with explicit `pending`, `empty`, `collecting`, and `unavailable` states; no second database is opened and the sensor remains off. Pinned by `summary_slot_distinguishes_pending_empty_populated_and_unavailable`, `snapshot_carries_baseline_window_states`, and `status_renders_baseline_window_states`. **Operator decision 2026-12-09:** let the baseline accrue before
 sealing; the initial ~10-minute zero-event window is not a representative
 climatology reference. (2) seal the outcome definitions (what counts as a timeout or
 saturation event within `horizon_secs`) and the calibration criterion

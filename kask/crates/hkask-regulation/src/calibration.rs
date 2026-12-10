@@ -359,8 +359,9 @@ pub trait BaselineSnapshotSink: Send + Sync {
     /// surface failure; the caller (the cybernetics loop) logs and continues.
     fn append(&self, snapshot: &InferenceSnapshot) -> Result<(), BaselineSnapshotError>;
 
-    /// Count and observed-time bounds of the stored window. The seal packet
-    /// records these so the baseline window is explicit, never implied.
+    /// Count and observed-time bounds of the stored window. Curator status
+    /// and the seal packet read these so the baseline window is explicit,
+    /// never implied.
     fn summary(&self) -> Result<BaselineWindowSummary, BaselineSnapshotError>;
 
     /// Every stored snapshot in observed-time order.

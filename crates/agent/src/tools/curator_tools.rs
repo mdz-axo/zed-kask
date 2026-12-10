@@ -96,6 +96,50 @@ pub struct ForecastBasisStatus {
     pub calibrated: bool,
 }
 
+/// E4 baseline observation window readback. `state` is one of `pending`
+/// (recorder not opened yet), `empty`, `collecting`, or `unavailable`
+/// (configured but unreadable). The window is evidence for a later
+/// calibration gate; it never enables the forecast sensor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaselineWindowStatus {
+    pub state: String,
+    #[serde(default)]
+    pub snapshot_count: Option<u64>,
+    #[serde(default)]
+    pub first_observed_at: Option<String>,
+    #[serde(default)]
+    pub last_observed_at: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl BaselineWindowStatus {
+    fn render(&self) -> String {
+        match self.state.as_str() {
+            "pending" => "not available (recorder initializing)".to_string(),
+            "empty" => "empty (recorder configured, 0 snapshots)".to_string(),
+            "collecting" => match (
+                self.snapshot_count,
+                self.first_observed_at.as_deref(),
+                self.last_observed_at.as_deref(),
+            ) {
+                (Some(count), Some(first), Some(last)) => {
+                    format!("{count} snapshots, {first} → {last}")
+                }
+                (Some(count), _, _) => {
+                    format!("{count} snapshots, observed-time bounds unavailable")
+                }
+                (None, _, _) => "collecting (count unavailable)".to_string(),
+            },
+            "unavailable" => format!(
+                "unavailable — {}",
+                self.error.as_deref().unwrap_or("unknown error")
+            ),
+            other => format!("{other} (unrecognized state)"),
+        }
+    }
+}
+
 /// Per-metric sensor coverage from the metacognition snapshot. `measured`
 /// includes healthy zeros; `no_data` is a legitimate quiet channel;
 /// `unavailable` is a configured source that could not be read.
@@ -216,6 +260,11 @@ pub struct CuratorStatusOutput {
     /// or has not produced a forecast; never an actuator.
     #[serde(default)]
     pub inference_forecast: Option<InferenceForecastStatus>,
+    /// E4 baseline observation window. `None` when the status provider has no
+    /// baseline slot; `pending` while the editor opens the store; `empty` or
+    /// `collecting` when readable; `unavailable` when configured but broken.
+    #[serde(default)]
+    pub baseline_window: Option<BaselineWindowStatus>,
     /// Per-metric sense coverage behind `loop_reading`. `None` when the
     /// metacognition provider isn't wired or the snapshot predates coverage.
     #[serde(default)]
@@ -247,6 +296,19 @@ fn read_sensor_coverage(snapshot: &serde_json::Value) -> Option<SensorCoverageSt
     snapshot
         .get("sensor_coverage")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
+fn read_baseline_window(snapshot: &serde_json::Value) -> Option<BaselineWindowStatus> {
+    let value = snapshot.get("baseline_window")?;
+    Some(
+        serde_json::from_value(value.clone()).unwrap_or_else(|error| BaselineWindowStatus {
+            state: "unavailable".to_string(),
+            snapshot_count: None,
+            first_observed_at: None,
+            last_observed_at: None,
+            error: Some(format!("invalid baseline_window payload: {error}")),
+        }),
+    )
 }
 
 fn status_line(
@@ -532,6 +594,7 @@ mod status_snapshot_tests {
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
+            baseline_window: None,
             sensor_coverage: Some(coverage),
             declared_doors: Vec::new(),
         };
@@ -566,6 +629,7 @@ mod status_snapshot_tests {
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
+            baseline_window: None,
             sensor_coverage: None,
             declared_doors: Vec::new(),
         };
@@ -626,6 +690,7 @@ mod status_snapshot_tests {
             native_first_rate: Some(0.62),
             native_first_samples: Some(26),
             inference_forecast: None,
+            baseline_window: None,
             sensor_coverage: None,
             declared_doors: Vec::new(),
         };
@@ -691,6 +756,7 @@ mod status_snapshot_tests {
                     calibrated: false,
                 },
             }),
+            baseline_window: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -705,6 +771,72 @@ mod status_snapshot_tests {
             }
             other => panic!("expected text, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn status_renders_baseline_window_states() {
+        let pending = BaselineWindowStatus {
+            state: "pending".to_string(),
+            snapshot_count: None,
+            first_observed_at: None,
+            last_observed_at: None,
+            error: None,
+        };
+        assert_eq!(pending.render(), "not available (recorder initializing)");
+
+        let empty = BaselineWindowStatus {
+            state: "empty".to_string(),
+            snapshot_count: Some(0),
+            first_observed_at: None,
+            last_observed_at: None,
+            error: None,
+        };
+        assert_eq!(empty.render(), "empty (recorder configured, 0 snapshots)");
+
+        let collecting = read_baseline_window(&serde_json::json!({
+            "baseline_window": {
+                "state": "collecting",
+                "snapshot_count": 2,
+                "first_observed_at": "2026-12-08T18:00:00+00:00",
+                "last_observed_at": "2026-12-10T18:00:00+00:00"
+            }
+        }))
+        .expect("baseline window parses");
+        assert_eq!(
+            collecting.render(),
+            "2 snapshots, 2026-12-08T18:00:00+00:00 → 2026-12-10T18:00:00+00:00"
+        );
+
+        let unavailable = read_baseline_window(&serde_json::json!({
+            "baseline_window": {
+                "state": "unavailable",
+                "error": "baseline snapshot recorder unavailable"
+            }
+        }))
+        .expect("unavailable state parses");
+        assert_eq!(
+            unavailable.render(),
+            "unavailable — baseline snapshot recorder unavailable"
+        );
+
+        let malformed = read_baseline_window(&serde_json::json!({
+            "baseline_window": { "snapshot_count": "not a number" }
+        }))
+        .expect("malformed payload still produces a status");
+        assert_eq!(malformed.state, "unavailable");
+        assert!(
+            malformed
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("invalid baseline_window payload")),
+            "malformed payload must not read as healthy: {malformed:?}"
+        );
+
+        let text = rendered(None, None);
+        assert!(
+            text.contains("E4 Baseline Window: not available"),
+            "got: {text}"
+        );
     }
 }
 
@@ -750,6 +882,7 @@ impl AgentTool for CuratorStatusTool {
                 native_first_rate: None,
                 native_first_samples: None,
                 inference_forecast: None,
+                baseline_window: None,
                 sensor_coverage: None,
                 declared_doors: Vec::new(),
             })?;
@@ -776,6 +909,7 @@ impl AgentTool for CuratorStatusTool {
                     native_first_rate: None,
                     native_first_samples: None,
                     inference_forecast: None,
+                    baseline_window: None,
                     sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
@@ -797,6 +931,7 @@ impl AgentTool for CuratorStatusTool {
                     native_first_rate: None,
                     native_first_samples: None,
                     inference_forecast: None,
+                    baseline_window: None,
                     sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
@@ -809,6 +944,7 @@ impl AgentTool for CuratorStatusTool {
             let inference_forecast = snapshot
                 .get("inference_forecast")
                 .and_then(|value| serde_json::from_value(value.clone()).ok());
+            let baseline_window = read_baseline_window(&snapshot);
             let critical = snapshot
                 .get("critical_alerts")
                 .and_then(|v| v.as_u64())
@@ -901,6 +1037,7 @@ impl AgentTool for CuratorStatusTool {
                 native_first_samples,
                 declared_doors,
                 inference_forecast,
+                baseline_window,
                 sensor_coverage,
             })
         })
@@ -923,6 +1060,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Loop Cycles: {}\n\
              Native First Rate: {}\n\
              Declared Doors: {}\n\
+             E4 Baseline Window: {}\n\
              Inference Forecast: {}",
             output.status,
             match output.regulation_enabled {
@@ -996,6 +1134,11 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                     .collect::<Vec<_>>()
                     .join("; ")
             },
+            output
+                .baseline_window
+                .as_ref()
+                .map(BaselineWindowStatus::render)
+                .unwrap_or_else(|| "not available".to_string()),
             match &output.inference_forecast {
                 Some(forecast) => format!(
                     "timeout {:.0}%, saturation {:.0}%, confidence {:.0}% ({})",
