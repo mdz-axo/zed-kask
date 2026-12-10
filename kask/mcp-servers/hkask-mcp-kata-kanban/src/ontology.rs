@@ -74,7 +74,9 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         | "kanban_task_update" => Some(CHANGE_OF_STATUS),
         // Reading tasks/comments observes stored records — compiled
         // readings over prior executions.
-        "kanban_task_list" | "kanban_task_comments_since" => Some(STEP),
+        "kanban_task_list" | "kanban_task_comments_since" | "kanban_board_gate_summary" => {
+            Some(STEP)
+        }
         // Task verification records the Review-column evidence — the
         // verification of a step's completion.
         "kanban_task_verify" => Some(STEP_VERIFICATION),
@@ -105,6 +107,7 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         // Reads: board/task/goal lists, comments — compiled readings
         // over stored records.
         "kanban_board_list"
+        | "kanban_board_gate_summary"
         | "kanban_goal_list"
         | "kanban_goal_get"
         | "kanban_task_list"

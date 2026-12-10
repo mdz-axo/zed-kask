@@ -105,6 +105,69 @@ pub struct ColumnInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct BoardListRequest {}
 
+/// Request for `kanban_board_gate_summary` — no fields. The summary is a
+/// read over every board the caller owns.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BoardGateSummaryRequest {}
+
+/// Per-status task counts for one board — the ALG-3 gate's input, computed
+/// server-side so no caller has to collate task rows.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StatusCounts {
+    pub backlog: usize,
+    pub ready: usize,
+    pub in_progress: usize,
+    pub review: usize,
+    pub done: usize,
+}
+
+impl StatusCounts {
+    pub(crate) fn record(&mut self, status: crate::TaskStatus) {
+        match status {
+            crate::TaskStatus::Backlog => self.backlog += 1,
+            crate::TaskStatus::Ready => self.ready += 1,
+            crate::TaskStatus::InProgress => self.in_progress += 1,
+            crate::TaskStatus::Review => self.review += 1,
+            crate::TaskStatus::Done => self.done += 1,
+        }
+    }
+}
+
+/// One open (non-Done) task in the gate summary — the ALG-2 gate's input.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GateOpenTask {
+    pub task_id: String,
+    pub status: String,
+    /// True when the task carries at least one comment — the activity
+    /// signal ALG-2 reads as "an observation is recorded".
+    pub has_activity: bool,
+}
+
+/// One board's gate summary: status counts for ALG-3, open-task activity
+/// for ALG-2.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct BoardGateSummary {
+    pub board_id: String,
+    pub name: String,
+    pub status_counts: StatusCounts,
+    /// Non-Done tasks with their activity presence (ALG-2).
+    pub open_tasks: Vec<GateOpenTask>,
+    /// Indexed task rows that could not be read — a board with any is
+    /// treated as unread by the gates (fail closed), matching the old
+    /// `tasks: null` contract.
+    pub undecodable_tasks: usize,
+}
+
+/// Response for `kanban_board_gate_summary`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GateSummaryResponse {
+    pub boards: Vec<BoardGateSummary>,
+    /// Board rows that could not be decoded — the gates treat these as
+    /// unread boards, never as absent ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undecodable_boards: Vec<UndecodableBoardInfo>,
+}
+
 /// One of the caller's board rows that could not be decoded — surfaced
 /// degradation, never a silent skip (the task listing's rule, applied to
 /// boards).

@@ -2,7 +2,7 @@
 #![warn(clippy::let_underscore_future)]
 //! hkask-mcp-kata-kanban — Kata-Kanban workflow coordination MCP server.
 //!
-//! Provides 28 MCP tools for kanban board, task, and goal management.
+//! Provides 29 MCP tools for kanban board, task, and goal management.
 //! All tools carry the caller's WebID for P12 compliance.
 //!
 //! The KanbanServer struct and tool methods are exported from the library
@@ -459,6 +459,69 @@ impl KanbanServer {
                         .collect(),
                 }
             })
+        })
+        .await
+    }
+
+    /// Gate summary for the algedonic review's ALG-2/ALG-3 gates.
+    ///
+    /// The gates are pure functions of board state, but their env contract
+    /// used to make the caller collate every task row of every board into
+    /// one tool argument — deterministic ETL routed through a probabilistic
+    /// caller, which stalls and miscounts. This read computes the exact
+    /// inputs the gates need (per-board status counts and open-task
+    /// activity presence) where the data lives, so the caller passes a
+    /// small summary through instead of transcribing the board.
+    #[tool(
+        description = "Gate summary for the algedonic review's ALG-2/ALG-3 gates: per board, task counts by status and the open (non-Done) tasks with an activity-presence flag, computed server-side so no caller has to collate task rows. Read-only; undecodable boards/tasks are surfaced, never dropped."
+    )]
+    pub async fn kanban_board_gate_summary(
+        &self,
+        Parameters(BoardGateSummaryRequest {}): Parameters<BoardGateSummaryRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "kanban_board_gate_summary", async {
+            let report = self
+                .service
+                .board_list(&self.webid)
+                .map_err(map_kanban_error)?;
+            let mut boards = Vec::with_capacity(report.boards.len());
+            for board in &report.boards {
+                let tasks = self
+                    .service
+                    .task_list(board.id, None)
+                    .map_err(map_kanban_error)?;
+                let mut status_counts = StatusCounts::default();
+                let mut open_tasks = Vec::new();
+                for task in &tasks.tasks {
+                    status_counts.record(task.status);
+                    if task.status != crate::TaskStatus::Done {
+                        open_tasks.push(GateOpenTask {
+                            task_id: task.id.to_string(),
+                            status: task.status.to_string(),
+                            has_activity: !task.comments.is_empty(),
+                        });
+                    }
+                }
+                boards.push(BoardGateSummary {
+                    board_id: board.id.to_string(),
+                    name: board.name.clone(),
+                    status_counts,
+                    open_tasks,
+                    undecodable_tasks: tasks.undecodable.len(),
+                });
+            }
+            let response = GateSummaryResponse {
+                boards,
+                undecodable_boards: report
+                    .undecodable
+                    .into_iter()
+                    .map(|fault| UndecodableBoardInfo {
+                        board_id: fault.board_id,
+                        reason: fault.reason,
+                    })
+                    .collect(),
+            };
+            serde_json::to_value(response).map_err(|e| McpToolError::internal(e.to_string()))
         })
         .await
     }
@@ -2130,7 +2193,7 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     .await
 }
 
-// Pins the registered tool surface end-to-end: the exact count (28) plus
+// Pins the registered tool surface end-to-end: the exact count (29) plus
 // the generated TOOL_NAMES const against the live rmcp surface — a tool
 // added/removed/renamed without regenerating (or a `name =` override the
 // build script can't see) fails here instead of degrading to "tool not
@@ -2138,8 +2201,8 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
 hkask_mcp_server::tool_surface_pin!(
     KanbanServer::tool_router(),
     "tool_router",
-    28,
-    tool_surface_is_exactly_28_registered_tools,
+    29,
+    tool_surface_is_exactly_29_registered_tools,
 );
 
 /// P12.1 pin: `hkask_kata_kanban::wire::TOOL_NAMES` (the constant panels
