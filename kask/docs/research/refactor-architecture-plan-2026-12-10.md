@@ -2,6 +2,8 @@
 
 **Status:** read-only, source-grounded ranked backlog; no implementation, no runtime baseline, no migration authority. Starting HEAD: `122cf8adc6ed8a1dd5771205a7f53753235de5d2`. Evidence is from the live worktree, not a claim that the cited bytes all belong to that commit.
 
+**Superseded (operator ruling, 2026-12-10):** retained as the concurrent Plan A record, not as a planning authority. The canonical plan and closeout are in `refactor-architecture-plan-2026-12-10-b.md`; the dispositions for this plan's R1–R4 and P1 are recorded in its §10.4.
+
 ## 1. Executive summary and ranked priorities
 
 Start with **R1: replace Nostr's duplicate request-generation counter**, if the operator selects it. It removes one copy of the latest-completion rule without changing user actions, request identities, or load-state semantics. The next clean slice, **R2: remove the DME byte-hashing forwarder**, is less impactful but mechanically simple. Do not wrap the existing shared implementations in new services.

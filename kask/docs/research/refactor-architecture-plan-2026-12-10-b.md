@@ -2,6 +2,8 @@
 
 **Status:** read-only plan. No source, test, or config edit; no commit; no working-tree-wide mutation. This is the only repository file this session writes; baseline command logs went to `/tmp`.
 
+**Canonical status (operator ruling, 2026-12-10):** this file is the canonical plan and closeout record for the 2026-12-10 refactoring work. `refactor-architecture-plan-2026-12-10.md` is superseded as a planning authority and retained only as the concurrent Plan A record; its remaining dispositions are folded into §10.4. The path note below is historical.
+
 **Path note.** The requested path `kask/docs/research/refactor-architecture-plan-2026-12-10.md` is occupied by an untracked concurrent plan (preserved, not read as authority and not overwritten). This plan is delivered at `kask/docs/research/refactor-architecture-plan-2026-12-10-b.md`. The operator may merge or rename it.
 
 **Concurrent-work boundary.** The concurrent plan's R1/R2/R3 have landed: `c48624bdb4` (Nostr RequestGeneration), `ac82b2000d` (DME byte-hash forwarder), and `3d49a4b035` (curator condensation cosine characterization). They are complete and outside this plan's write set. A separate concurrent feature is actively editing `kask/mcp-servers/hkask-mcp-scenarios/{src/hkask_mcp_scenarios.rs,src/requests.rs,tests/tool_behavior.rs}`, `crates/scenarios_panel/src/scenarios_panel.rs`, and `kask/docs/reference/mcp-servers/scenarios.md` (reviewed-marginal declaration). Those files are **out of this plan's write set**; M6 is deferred until they land. Earlier in this session `kask/crates/hkask-memory/src/federated_recall.rs`, `kask/crates/hkask-memory/tests/federated_source.rs`, and `kask/mcp-servers/hkask-mcp-corpus/src/tools/calibration.rs` were also modified; they are clean at the time of writing but must be re-checked before execution. No finding here depends on those bytes.
@@ -570,6 +572,55 @@ Full `bash kask/scripts/test`, `bash kask/scripts/check-clippy.sh`,
 experiment/efficacy comparison. No claim is made for them. The allowlist
 fix was validated at the `kask_bridge` seam only; child-process launch under
 the governed env was not exercised.
+
+This section records the execution session's limits. §10.4 records the later
+independent closeout run that closed the full-test, full-clippy, panel-clippy,
+and format gaps.
+
+### 10.4 Independent closeout validation and Plan A dispositions
+
+**Authority.** The operator accepted the review's recommendations on
+2026-12-10: this plan is canonical; the independent full-validation results
+below belong in its closeout; and the dispositions below govern the remaining
+Plan A items. No source, test, or config edit was made by the review itself.
+
+**Validation run in the review session.** HEAD at the end of the run was
+`e9f0191471`; the only commit that landed during the run was a docs-only
+citation re-anchor, so the tested code is the current code. The working tree
+was clean at check time.
+
+| Check | Result |
+|---|---|
+| `bash kask/scripts/test` | 4,210 run: 4,210 passed (1 leaky), 5 skipped; nextest run `43dd8119-723a-42d8-bf1c-4821e5449060` |
+| `bash kask/scripts/check-clippy.sh` | OK: workspace lint profile held over 11 MCP servers, `hkask-*`, `kask_bridge`, `dme-harness`, and `wa-read` |
+| `./script/clippy -p media_panel -p scenarios_panel -p nostr_panel -p kanban_panel` | OK; `cargo machete` found no unused dependencies and `check-unused-deps.sh` passed over 49 kask crates |
+| `cargo fmt --all -- --check` | rc 0 |
+| `curator_ping` (after the operator rebuilt/restarted) | `status: ok`; Regulation store open, memory open and readable |
+| `curator_status` (same runtime) | Regulation enabled; 0 new alerts; 0 critical alerts; loop `homeostatic`; editor memory store `ok`; 12 review cards not Done. Overall `partial`: `tool_reliability` and `context_server_health` have no data. Store readiness does not prove that every rebuilt M1–M6 path has executed. |
+
+Benchmarks, mutation checks, live MCP probes of the refactored paths, and any
+experiment/efficacy comparison remain **not run**. The governed child-process
+launch path was not separately exercised.
+
+**Phase 6 closeout:** complete for the canonical test, clippy, and format gates.
+The removal ledger is reconciled in §7.1; no net-line saving is claimed. No
+M1–M6 implementation work remains.
+
+**Plan A dispositions (`refactor-architecture-plan-2026-12-10.md`):**
+
+| Plan A item | Disposition |
+|---|---|
+| R1 — Nostr `RequestGeneration` | Accepted complete in `c48624bdb4`; no further work. |
+| R2 — DME byte-hash forwarder | Accepted complete in `ac82b2000d`; no further work. |
+| R3 — Curator condensation cosine | **Held.** `3d49a4b035` is characterization only; the local f32 implementation remains at `kask/mcp-servers/hkask-mcp-curator/src/condensation.rs:380`. Any f64 consolidation is a separate behavior change requiring an operator ruling on threshold and non-finite semantics. |
+| R4 — Kanban fixture projection | **Accepted as landed** in `59497e25ed`; Hold B is released by the operator's acceptance. No further work. |
+| P1 — media/scenarios performance backlog | **Unstarted.** `839c9d83dd` touched the scenarios benchmark and `hkask-graph-widget` but is not a P1 measurement result and supports no efficacy claim. Before optimization, select one workload and run `experimental-design` + `hypothesis-testing` through the experimentation MCP with a sealed comparison. |
+
+Post-closeout work in wa-read/WhatsApp, thematic-analysis ontology, scenarios
+benchmarking, and citation maintenance is outside this plan's write set and is
+not admitted as additional refactoring scope by this closeout. Further
+implementation requires a new operator-selected slice; R3 and P1 remain gated
+as stated above.
 
 ---
 
