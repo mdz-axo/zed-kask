@@ -9,7 +9,12 @@
 #   1. The pin naming the merge's second parent PASSES.
 #   2. A stale pin (an older commit) FAILS — the RED proof.
 #   3. The pin naming the merge's first parent FAILS.
-#   4. A missing pin file FAILS.
+#   4. A merge that predates the pin does not dictate it (the linear-history
+#      regression: after a rebase-based sync a full clone still carries
+#      upstream's ancient merges).
+#   5. A synthetic pull_request trial merge does not dictate the pin.
+#   6. A pin that is not an ancestor of HEAD FAILS.
+#   7. A missing pin file FAILS.
 #
 # Runs in CI via the kask/scripts/check-*-selftest.sh glob.
 # Exit codes: 0 = all cases behaved as expected, 1 = the gate is vacuous
@@ -71,9 +76,42 @@ printf '%s\n' "$FIRST" > "$WORK/scripts/duplication-scan-base.txt"
 bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
 expect $? 1 "a pin naming the first parent fails"
 
-# Case 4: a missing pin file — fails.
+# Case 4: a merge that predates the pin does not dictate it. The pin is a
+# post-merge commit, so the merge is in its ancestry; the pre-fix gate
+# demanded the merge's second parent and failed here (the 2026-12-09
+# linear-history regression).
+git -C "$WORK" checkout -q main
+printf 'post-merge\n' > "$WORK/post.txt"
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm post-merge
+POST="$(git -C "$WORK" rev-parse HEAD)"
+printf '%s\n' "$POST" > "$WORK/scripts/duplication-scan-base.txt"
+bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
+expect $? 0 "a merge that predates the pin does not dictate it"
+
+# Case 5: a GitHub pull_request checkout is a synthetic trial merge
+# ("Merge <head> into <base>", full SHAs). It is a CI artifact, not an
+# upstream sync, so it must not dictate the pin.
+git -C "$WORK" checkout -qb pr-branch "$POST"
+printf 'pr\n' > "$WORK/pr.txt"
+git -C "$WORK" add -A
+git -C "$WORK" commit -qm pr
+PR_HEAD="$(git -C "$WORK" rev-parse HEAD)"
+git -C "$WORK" checkout -q main
+git -C "$WORK" merge --no-ff -q -m "Merge $PR_HEAD into $POST" pr-branch
+printf '%s\n' "$POST" > "$WORK/scripts/duplication-scan-base.txt"
+bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
+expect $? 0 "a synthetic pull_request trial merge does not dictate the pin"
+
+# Case 6: a pin that is not an ancestor of HEAD — fails.
+UNRELATED="$(git -C "$WORK" commit-tree -m unrelated "$(git -C "$WORK" mktree </dev/null)")"
+printf '%s\n' "$UNRELATED" > "$WORK/scripts/duplication-scan-base.txt"
+bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
+expect $? 1 "a pin that is not an ancestor of HEAD fails"
+
+# Case 7: a missing pin file — fails.
 rm "$WORK/scripts/duplication-scan-base.txt"
 bash "$WORK/scripts/check-duplication-pin.sh" >/dev/null 2>&1
 expect $? 1 "a missing pin file fails"
 
-selftest_finish "duplication scan-base pin gate is alive (current passes; stale/first-parent/missing fail)"
+selftest_finish "duplication scan-base pin gate is alive (current/post-merge/PR-trial pass; stale/first-parent/non-ancestor/missing fail)"

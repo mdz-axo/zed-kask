@@ -366,7 +366,7 @@ fn make_server_with_regulation_archive() -> (CuratorServer, Arc<RegulationArchiv
     // Memory degrades independently — curator recall is entity/EAV based, so
     // the embedding-free constructor matches the production degradation path
     // when an EmbeddingStore is unavailable.
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let regulation_store =
         Arc::new(RegulationArchive::from_driver(driver.clone()).expect("regulation archive init"));
     // CU-25: production parity — the memory store's ledger sink is the
@@ -406,7 +406,7 @@ fn make_server_with_embedding_port(
 ) -> (CuratorServer, Arc<hkask_memory::MemoryStore>) {
     ensure_embedding_model_env();
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store =
         EmbeddingStore::from_driver(driver.clone(), test_dim()).expect("embedding store init");
     let regulation_store =
@@ -444,7 +444,7 @@ fn encrypted_file_server(
     let pool = database.sqlite_pool().expect("file pool");
     let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
         Arc::new(SqliteDriver::new_labeled(pool, path));
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store =
         EmbeddingStore::from_driver(driver.clone(), test_dim()).expect("embedding store");
     let regulation_store =
@@ -1230,7 +1230,7 @@ async fn floor_crossing_writes_warn_in_the_response() {
     // memory_update: pooling a stored 0.5 with an input of 0.2 gives 0.2 —
     // at or below the floor.
     let h_mem = hkask_storage::HMem::new(
-        "zz-probe:floor",
+        "curator:thread:floor-probe",
         "fact",
         serde_json::Value::String("v".to_string()),
         WebID::new(),
@@ -1295,6 +1295,34 @@ async fn floor_crossing_writes_warn_in_the_response() {
     assert!(
         resolve.get("deferred_delete").is_none(),
         "above the floor the response carries no deferred delete: {resolve}"
+    );
+
+    // A knowledge-layer entity at the same confidence is not a deferred
+    // delete: the automatic sweep honors the prune valve's boundary.
+    let protected = hkask_storage::HMem::new(
+        "curator-process:floor-probe",
+        "lesson",
+        serde_json::Value::String("durable lesson".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.5));
+    let protected_id = protected.id.to_string();
+    memory.store(protected).expect("seed protected");
+    let protected_update = invoke_tool!(
+        server,
+        memory_update,
+        wire(serde_json::json!({ "h_mem_id": protected_id, "new_confidence": 0.0 }))
+    );
+    assert_eq!(protected_update["updated"], true, "{protected_update}");
+    assert_eq!(
+        protected_update["deferred_delete"], false,
+        "a knowledge-layer row is not auto-deleted: {protected_update}"
+    );
+    assert!(
+        protected_update["deferred_delete_note"]
+            .as_str()
+            .is_some_and(|note| note.contains("knowledge-layer")),
+        "the note names the protection: {protected_update}"
     );
 }
 
@@ -2185,7 +2213,7 @@ async fn memory_insert_temporal_bounds_survive_file_reopen_and_enforce_overlap_r
         let pool = SqliteDriver::file_pool_with_schema(path).expect("file pool");
         let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
             Arc::new(SqliteDriver::new_labeled(pool, path));
-        let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store");
+        let h_mem_store = HMemStore::from_driver(driver.clone());
         let embedding_store =
             EmbeddingStore::from_driver(driver, test_dim()).expect("embedding store");
         let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
@@ -2440,7 +2468,7 @@ async fn insert_path_embedding_failure_fails_the_insert_and_lands_nothing() {
     // The degraded shape: a live memory store with NO embedding store and a
     // failing inference port.
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone()).expect("hmem store init");
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let memory = Arc::new(
         hkask_memory::MemoryStore::try_new_without_embeddings(h_mem_store)
             .expect("memory store init"),
@@ -3000,7 +3028,7 @@ async fn curator_memory_prune_defaults_to_turn_storage_scope() {
             prefixes: None,
         }
     );
-    assert_eq!(scoped["all_layers"].as_bool(), Some(false));
+    assert_eq!(scoped["scope"].as_str(), Some("prefixes"));
     assert_eq!(scoped["deleted_count"].as_u64(), Some(1));
     assert_eq!(
         memory
@@ -3653,6 +3681,57 @@ fn regulation_record(
 }
 
 #[tokio::test]
+async fn reg_query_pages_past_private_rows_to_fill_the_admitted_limit() {
+    let (server, archive) = make_server_with_regulation_archive();
+    let base = chrono::Utc::now() - chrono::Duration::minutes(10);
+    // More private rows than the former `limit + 4096` over-fetch, all
+    // older than the public records: a single fixed page would end inside
+    // the private rows and report `limit_reached=false` with no public
+    // records. The pager must keep doubling until the admitted limit fills.
+    for index in 0..4200u32 {
+        let mut record = regulation_record(
+            "reg.curation",
+            "private_noise",
+            base + chrono::Duration::milliseconds(i64::from(index)),
+            "private",
+        );
+        record.visibility = hkask_types::InferenceProvenance::PrivateInference
+            .as_str()
+            .to_string();
+        archive.persist(&record).expect("seed private record");
+    }
+    for index in 0..10u32 {
+        let record = regulation_record(
+            "reg.curation",
+            "public_signal",
+            base + chrono::Duration::seconds(10) + chrono::Duration::milliseconds(i64::from(index)),
+            "public",
+        );
+        archive.persist(&record).expect("seed public record");
+    }
+
+    let response = invoke_tool!(
+        server,
+        reg_query,
+        RegQueryRequest {
+            namespace: Some("reg.curation".to_string()),
+            window_seconds: Some(3600),
+            limit: Some(10),
+        }
+    );
+    assert_eq!(response["count"].as_u64(), Some(10), "{response}");
+    assert_eq!(response["limit_reached"], false, "{response}");
+    assert!(
+        response["events"]
+            .as_array()
+            .expect("events array")
+            .iter()
+            .all(|event| event["path"] == "reg.curation.public_signal"),
+        "only admitted public records are returned: {response}"
+    );
+}
+
+#[tokio::test]
 async fn reg_query_filters_namespace_in_sql_before_limit() {
     let (server, archive) = make_server_with_regulation_archive();
     let base = chrono::Utc::now() - chrono::Duration::minutes(10);
@@ -3902,7 +3981,7 @@ fn federated_search_server(
     text: &str,
 ) -> Result<CuratorServer, Box<dyn std::error::Error>> {
     let driver = SqliteDriver::in_memory_driver();
-    let h_mem_store = HMemStore::from_driver(driver.clone())?;
+    let h_mem_store = HMemStore::from_driver(driver.clone());
     let embedding_store = EmbeddingStore::from_driver(driver.clone(), test_dim())?;
     let memory = Arc::new(hkask_memory::MemoryStore::new(h_mem_store, embedding_store));
     let local = hkask_storage::HMem::new(entity, "lesson", serde_json::json!(text), WebID::new());
@@ -5207,7 +5286,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     let (server, memory) = make_server_with_embeddings();
     let seed = |attribute: &str| {
         let h_mem = hkask_storage::HMem::new(
-            "zz-probe:floor",
+            "curator:thread:floor-probe",
             attribute,
             serde_json::Value::String(format!("value for {attribute}")),
             WebID::new(),
@@ -5217,6 +5296,17 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
         memory.store(h_mem).expect("seed");
         id
     };
+    // A knowledge-layer row at the same confidence is protected from the
+    // automatic sweep even when a model caller lowers it to the floor.
+    let protected = hkask_storage::HMem::new(
+        "curator-process:floor-probe",
+        "lesson",
+        serde_json::Value::String("durable lesson".to_string()),
+        WebID::new(),
+    )
+    .with_confidence(hkask_types::Confidence::new(0.0));
+    let protected_id = protected.id;
+    memory.store(protected).expect("seed protected");
 
     // Pooling a stored 0.5 with x gives x.
     let pooled_low = invoke_tool!(
@@ -5256,8 +5346,7 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     }
 
     let outcome = hkask_memory::MemoryConsolidator::new(Arc::clone(&memory))
-        .consolidate(&WebID::new(), FLOOR)
-        .expect("consolidation pass");
+        .consolidate(&WebID::new(), FLOOR);
     assert_eq!(outcome.deleted_count, 2, "{outcome:?}");
     assert!(
         memory.get_by_id(&low_id).expect("read").is_none(),
@@ -5270,6 +5359,10 @@ async fn a_confidence_at_or_below_the_consolidation_floor_is_deleted_by_the_next
     assert!(
         memory.get_by_id(&above_id).expect("read").is_some(),
         "a memory pooled to 0.31 survives the pass"
+    );
+    assert!(
+        memory.get_by_id(&protected_id).expect("read").is_some(),
+        "a knowledge-layer row is not deleted by the automatic sweep"
     );
 }
 
@@ -5471,7 +5564,7 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
 
     let pub_driver = SqliteDriver::in_memory_driver();
     let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&pub_driver)).expect("pub hmem"),
+        HMemStore::from_driver(Arc::clone(&pub_driver)),
         EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
     ));
     let pub_reg =
@@ -5479,7 +5572,7 @@ async fn split_stores_route_private_thread_inserts_to_curator_private_db() {
 
     let priv_driver = SqliteDriver::in_memory_driver();
     let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&priv_driver)).expect("priv hmem"),
+        HMemStore::from_driver(Arc::clone(&priv_driver)),
         EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
     ));
     let priv_reg =
@@ -5582,7 +5675,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
 
     let pub_driver = SqliteDriver::in_memory_driver();
     let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&pub_driver)).expect("pub hmem"),
+        HMemStore::from_driver(Arc::clone(&pub_driver)),
         EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
     ));
     let pub_reg =
@@ -5590,7 +5683,7 @@ async fn split_store_private_resolution_consumes_the_public_incident() {
 
     let priv_driver = SqliteDriver::in_memory_driver();
     let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&priv_driver)).expect("priv hmem"),
+        HMemStore::from_driver(Arc::clone(&priv_driver)),
         EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
     ));
     let priv_reg =
@@ -5772,7 +5865,7 @@ async fn public_prune_dedup_and_reg_query_enforce_provenance_isolation() {
     ensure_embedding_model_env();
     let driver = SqliteDriver::in_memory_driver();
     let memory = Arc::new(hkask_memory::MemoryStore::new(
-        HMemStore::from_driver(Arc::clone(&driver)).expect("hmem"),
+        HMemStore::from_driver(Arc::clone(&driver)),
         EmbeddingStore::from_driver(Arc::clone(&driver), test_dim()).expect("embed"),
     ));
     let reg = Arc::new(RegulationArchive::from_driver(Arc::clone(&driver)).expect("reg"));

@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Reference: API Surface"
 audience: [developers building or extending hKask MCP servers]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "3.0.0"
 status: "Active"
 domain: "MCP"
@@ -52,7 +52,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-020
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:1-28,367-467; kask/crates/hkask-mcp-server/src/server.rs:22-50; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-149; kask/crates/hkask-mcp-server/src/server/error.rs (McpToolError, IntoCallToolResult impl)
 status: VERIFIED
 -->
@@ -274,7 +274,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-010
-verified_date: 2026-12-05
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-mcp-server/src/server/context.rs (CredentialRequirement, ServerContext); kask/crates/hkask-mcp-server/src/server/tool_execution.rs:1-96; kask/crates/hkask-mcp-server/src/server/validation.rs:90-235,418-550,582-616; kask/crates/hkask-mcp-server/src/security.rs:334-397
 status: VERIFIED
 -->

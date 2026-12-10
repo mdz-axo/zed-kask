@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "2.5.1"
 status: "Active"
 domain: "Regulation"
@@ -44,14 +44,14 @@ The crate root re-exports its supported cross-crate surface at
 |---|---|
 | Alerts | `AlertDeliveryOutcome`, `AlertEscalationSink`, `AlertPersistError`, `RuntimeAlert` |
 | Loop | `CyberneticsLoop` |
-| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `StageActions`, `TriggerOrigin` |
+| Loop views | `LivenessTrust`, `LoopModel`, `LoopView`, `OutcomeTrust`, `Reading`, `SenseReading`, `SensorCoverage`, `SignalMetric`, `StageActions`, `TriggerOrigin` |
 | Call caps | `CallMeterOutcome`, `DEFAULT_RUNAWAY_CALL_CEILING` |
 | Inference resilience | `InferenceCircuitState`, `InferenceInterventionKind`, `InferenceInterventionReceipt`, `InferenceObservation`, `InferenceObservationError`, `InferenceObservationGap`, `InferencePermanentFailureKind`, `InferencePermanentFailureReceipt`, `InferenceResilienceSource`, `InferenceSnapshot` |
 | Metacognition | `AlertEvent`, `AlertSink`, `HealthSnapshot`, `MetacognitionLoop` |
 | Runtime | `NoopEventSink`, `OBSERVATION_WINDOW_SECS`, `OperatorFeedbackObservation`, `RegulationLedger` |
 | Sensor seams | `ContextServerHealthSource`, `MemoryHealthSource`, `OcrHealthError`, `OcrHealthSource` |
 | Set-points and alert identity | `SetPoints`, `load_set_points`, `DEFAULT_VARIETY_MAX_DEFICIT`, `alert_condition` |
-| Signals | `Signal`, `CurationInput` (re-exports at `kask/crates/hkask-regulation/src/hkask_regulation.rs:40-41`) |
+| Signals | `Signal` (re-export at `kask/crates/hkask-regulation/src/hkask_regulation.rs:49`) |
 
 ## Responsibility map
 
@@ -68,12 +68,16 @@ classDiagram
         +regulation_health()
     }
     class SensorBus {
-        +register(metric, sensor)
-        +sense_all() SensorReport
+        +register(metric, provider)
+        +sense_all(source) SensorReport
+    }
+    class SensorReport {
+        +signals: Vec~Signal~
+        +coverage: SensorCoverage
     }
     class CallCapManager {
-        +charge_metered()
-        +take_exhausted()
+        +charge_metered(agent) CallMeterOutcome
+        +take_exhausted() Vec
     }
     class InferenceResilienceSource {
         <<trait>>
@@ -85,11 +89,12 @@ classDiagram
     }
     class AlertEscalationSink {
         <<trait>>
-        +persist_alert()
-        +has_pending_alert()
+        +reconcile_conditions(observations)
+        +try_persist_alert(output, confidence, error_context) AlertDeliveryOutcome
     }
     CyberneticsLoop --> RegulationLedger
     CyberneticsLoop --> SensorBus
+    SensorBus --> SensorReport
     CyberneticsLoop --> CallCapManager
     CyberneticsLoop --> InferenceResilienceSource
     CyberneticsLoop --> AlertEscalationSink
@@ -98,8 +103,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-003
-verified_date: 2026-12-07
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:120-320,524-749; kask/crates/hkask-regulation/src/runtime.rs:509-617; kask/crates/hkask-regulation/src/sensor_provider.rs:45-80; kask/crates/hkask-regulation/src/energy.rs:131-230; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:171-510; kask/crates/hkask-regulation/src/algedonic.rs:97-119
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop.rs:737,540,596; kask/crates/hkask-regulation/src/runtime.rs:665-725; kask/crates/hkask-regulation/src/sensor_provider.rs:63-107; kask/crates/hkask-regulation/src/energy.rs:209-293; kask/crates/hkask-regulation/src/inference_resilience.rs:68-80; kask/crates/hkask-regulation/src/metacognition.rs:367-458; kask/crates/hkask-regulation/src/algedonic.rs:89-121
 status: VERIFIED
 -->
 
@@ -118,7 +123,7 @@ classDiagram
         +target: LoopId
         +action_type: ActionType
         +parameters: RegulatoryActionParams
-        +metric_name: Option~String~
+        +metric: Option~SignalMetric~
     }
     class RegulationData {
         <<enumeration>>
@@ -126,24 +131,35 @@ classDiagram
         ToolReliabilityDegraded
         ContextServerFleetHealth
         OcrSilentFailuresExceeded
+        ExperimentationStuckExperimentsExceeded
+        NativeFirstRateExceeded (decode-only)
         NoData
     }
     RegulatoryAction --> ActionType
     RegulatoryAction --> RegulationData
 ```
 
+`RegulatoryAction::with_metric` carries the typed sensor metric that produced
+the action. Event-only escalations use `RegulatoryAction::new` and carry
+`metric: None`; recovery never parses a metric identity out of the
+human-readable reason string. Fidelity compares the typed metric directly.
+Under the no-backward-compatibility ruling, the serialized field is `metric`;
+the retired string field `metric_name` has no compatibility alias or decode
+path. Persisted action payloads from the retired shape are therefore forward-
+incompatible by design, not silently reinterpreted.
+
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-004
-verified_date: 2026-12-04
-verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:12-43,77-148
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/loops/actions.rs:14-129,181-186
 status: VERIFIED
 -->
 
 | Disposition | Implemented behavior | Evidence |
 |---|---|---|
-| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-635` |
-| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:636-643` |
-| `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:614-824` |
+| `Notify` | Logs an informational observation and returns without incident routing | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:703-710@CyberneticsLoop::route_action_as_alert_inner` |
+| `Escalate` | Requires target `LoopId::Curation`; otherwise rejects the disposition | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:710-717@CyberneticsLoop::route_action_as_alert_inner` |
+| `Escalate` to Curation | Live channel emits once per condition transition; recurrences carry `occurrence_count`, retry the board at a bounded cadence while unconfirmed, and retain to the archive once per condition. A `Confirmed(None)` repeat comment suppresses live/archive replay; any board confirmation clears pending; `CRITICAL: Algedonic alert LOST` stays per-occurrence | `kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:720-897@CyberneticsLoop::route_action_as_alert_inner` |
 
 No other central disposition or generic automatic-control extension point is
 implemented.
@@ -167,6 +183,27 @@ Initial open and half-open receipts persist as circuit transitions. A close pers
 `reg.inference.observed_recovery` with unverified causal attribution. A reopen,
 permanent failure, or observation gap escalates to Curation
 (`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs`).
+
+## Reference-model traceability
+
+These rows map a published authority to the local invariant it informs and the
+check that can falsify that invariant. They are **model-anchored local
+checks, not formal conformance proofs**: the final column names what the
+check does not establish.
+
+| Authority | Local invariant | Executable evidence | Not established |
+|---|---|---|---|
+| Wiener (1948); Ashby (1956) — cybernetic feedback loop | A sensor metric has one typed identity; comparison yields a deviation; an action tied to that metric is re-sensed on a later observation before recovery can be claimed | `loops/signals/tests.rs::from_signal_returns_none_at_set_point_equality`; `loops/core/tests.rs::loop_view_composes_four_modules_into_reading`; `loops/core/tests.rs::loop_view_stale_does_not_mask_live_defects`; `cybernetics_loop/cycle/tests.rs::memory_observations_report_all_metrics_and_recovery` | Stability, gain, damping, or causal action efficacy |
+| Ashby (1956), Ch. 11 — requisite variety; Beer (1972) — algedonic channel | Each sensed deviation receives a typed disposition; computed-but-undelivered dispositions are failures; unresolved conditions reach a durable review surface and cannot self-verify Done | `sensor_provider/tests.rs::variety_sensor_emits_live_deficit_for_active_rut`; `cybernetics_loop/cycle/tests.rs::delivery_tally_separates_retained_from_lost`; `kask_bridge/src/algedonic_board.rs::repeated_skill_condition_reuses_card_and_redegrades_to_in_progress` | That the response repertoire covers every real disturbance |
+| Conant & Ashby (1970) — the regulator embodies a model of the system | `RegulationHealth` carries the latest demand, disposition, delivery, and liveness state; `LoopView` refuses to turn missing or stale state into health | `metacognition/tests.rs::loop_view_reads_the_live_cycle_demand`; `metacognition/tests.rs::loop_view_treats_delivery_failure_as_broken` | That the internal model is adequate for every operational disturbance |
+| Nygard, *Release It!* — circuit breaker | Closed/open/half-open transitions and observation gaps are explicit; only handled events advance the observation cursor | `cybernetics_loop/cycle/tests.rs::open_circuit_snapshot_holds_recovery_signal_without_new_receipts`; `cybernetics_loop/cycle/tests.rs::failed_inference_escalation_does_not_advance_cursor` | Provider reliability, deployed failover, or recovery under production load |
+| Shewhart/Deming/LEI PDCA; Rother (2010) — independent Check | Worker judgment, independent assessment, and authenticated human closure are separate records; the executor's own verdict is not the Check | `kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs::declaration_and_worker_progress_preserve_exact_criterion_obligations`; `kask/mcp-servers/hkask-mcp-kata-kanban/tests/goal_lifecycle.rs::failed_assessment_retries_and_only_fetched_ids_can_support` | That a reviewed change improved outcomes; efficacy needs its own evidence |
+
+The test paths above are relative to `kask/crates/hkask-regulation/src/`
+unless they name another crate. Ontology anchors are resolved terms, not
+implementation evidence. `feedback polarity`, `memory consolidation`, and
+the agent-turn loop remain coarse or unanchored and are not claimed as
+published-model conformance.
 
 ## Call-cap contract
 
@@ -192,28 +229,33 @@ extractor separation associated here with Fermi's measurement practice.[^fermi]
 
 | Extension point | Current location |
 |---|---|
-| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:27-35` |
-| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:45-80` |
-| `SignalMetric` | `kask/crates/hkask-regulation/src/loops/signals.rs:14-112` |
-| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:159-282` |
-| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:115-350@RegulationPolicy::default` |
+| `Sensor` trait | `kask/crates/hkask-regulation/src/sensor_provider.rs:51-59` |
+| `SensorBus` registry | `kask/crates/hkask-regulation/src/sensor_provider.rs:72-114` |
+| `SignalMetric` declaration table | `kask/crates/hkask-regulation/src/loops/signals.rs:11-127@signal_metric` |
+| `Signal` and `Deviation` | `kask/crates/hkask-regulation/src/loops/signals.rs:167-283@Signal` |
+| `RegulationPolicy` | `kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default` |
 | `SetPoints` | `kask/crates/hkask-regulation/src/set_points.rs:135-401@SetPoints` |
-| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:238-291@CyberneticsLoop::with_set_points` |
-| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:143-160` |
+| Sensor wiring | `kask/crates/hkask-regulation/src/cybernetics_loop.rs:214-267@CyberneticsLoop::with_set_points` |
+| Central dispositions | `kask/crates/hkask-regulation/src/loops/actions.rs:122-137@RegulatoryAction` |
 
 `Sensor::observe` returns a typed `SensorOutcome`: `Signal` is a real
-measurement (including a healthy zero), `NoData` is a legitimate idle state,
-and `Unavailable` means a configured source could not be read. `SensorBus` folds
-these into one `SenseReading`: any unavailable source gives `Fault`, otherwise
-any no-data source gives `Idle`, otherwise a fully measured set gives `Empty`.
-`Fault` makes `LoopView` read `Broken`; `Idle` and `Unknown` read `Unobserved`.
-A measured zero is therefore never the default for a missing or broken source.
+measurement (including a healthy zero), `NoData` is a legitimate quiet state,
+and `Unavailable` means a configured source could not be read. `SensorBus`
+retains those outcomes per `SignalMetric` in `SensorCoverage` and derives one
+`SenseReading`: any unavailable source gives `Fault`; otherwise no measured
+sources gives `Idle`; mixed measured/no-data coverage gives `Partial`; a fully
+measured set gives `Empty`. `Fault` makes `LoopView` read `Broken`, and an
+already-recorded `Stalled` demand outranks `Idle`/`Partial` so a quiet sibling
+cannot hide a live defect. `curator_status` renders the per-metric coverage
+alongside `Loop Reading`; homeostatic demand on partial coverage reads
+"partly observed", not full health. A measured zero is therefore never the
+default for a missing or broken source.
 
 The procedure:
 
 ```mermaid
 flowchart TD
-    A[Add SignalMetric variant and string mapping] --> B[Add RegulationReason and policy rule]
+    A[Add SignalMetric declaration-table entry] --> B[Add RegulationReason and policy rule]
     B --> C[Add set-point configuration and validation]
     C --> D[Implement Sensor observe]
     D --> E[Register sensor by metric]
@@ -224,17 +266,22 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-002
-verified_date: 2026-12-05
-verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:27-80; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:14-112,189-288; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:143-160; kask/crates/hkask-regulation/src/set_points.rs:130-401
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/sensor_provider.rs:22-112; kask/crates/hkask-regulation/src/cybernetics_loop.rs:196-250; kask/crates/hkask-regulation/src/loops/signals.rs:11-256; kask/crates/hkask-regulation/src/regulation_policy.rs:117-350; kask/crates/hkask-regulation/src/loops/actions.rs:121-172; kask/crates/hkask-regulation/src/set_points.rs:130-401
 status: VERIFIED
 -->
 
 #### 1. Add the metric identity
 
-Add a variant to `SignalMetric` and its stable snake-case mapping in `as_str()`
-(`kask/crates/hkask-regulation/src/loops/signals.rs:14-112`). If the metric can
-arrive by name, update `from_str_name()` in the same file. The stable identity is
-used by observations and policy matching (report-only metrics such as `NativeFirstRate` carry a `SetPoints` display threshold without a central `RegulationPolicy` rule, per operator commit `d5b02f4691`).
+Add one `Variant => "snake_case_name"` entry to the `signal_metric!` declaration
+table (`kask/crates/hkask-regulation/src/loops/signals.rs:11-39@signal_metric`).
+The same entry generates the enum variant, its serde name, `as_str()`, and the
+test-only `SignalMetric::ALL` iteration order — do not add a second name or
+parser list. Name-based metric parsing is not a production extension point:
+actions carry `Option<SignalMetric>` directly. The stable identity is used by
+observations and policy matching (report-only metrics such as `NativeFirstRate`
+carry a `SetPoints` display threshold without a central `RegulationPolicy` rule,
+per operator commit `d5b02f4691`).
 
 #### 2. Add the reason and policy rule
 
@@ -242,7 +289,7 @@ Add a `RegulationReason` variant and its wire string
 (`kask/crates/hkask-regulation/src/regulation_policy.rs:18-63@RegulationReason`). Add one
 `RegulationRule` to `RegulationPolicy::default()` with the metric, deviation
 direction, target, reason, and an `ActionType`
-(`kask/crates/hkask-regulation/src/regulation_policy.rs:115-350@RegulationPolicy::default`).
+(`kask/crates/hkask-regulation/src/regulation_policy.rs:145-380@RegulationPolicy::default`).
 
 Choose only:
 
@@ -252,7 +299,7 @@ Choose only:
 Do not add an action label without an implemented handler. Automatic control
 belongs in a target-local controller with a typed observation or receipt seam back
 to Regulation. The implemented central action enum is exactly
-`Escalate | Notify` (`kask/crates/hkask-regulation/src/loops/actions.rs:143-148`).
+`Escalate | Notify` (`kask/crates/hkask-regulation/src/loops/actions.rs:181-186@ActionType`).
 
 #### 3. Add the set-point
 

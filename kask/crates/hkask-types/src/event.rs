@@ -416,12 +416,6 @@ pub enum SpanKind {
     VarietyAlgedonicAlert,
 
     // ── Regulation spans (reg.outcome.*) — v0.31.0 Fermi impact-gate ──
-    /// Impact verification completed: `reg.outcome.impact_verified`
-    ImpactVerified,
-    /// Action blocked due to severe counterproductivity: `reg.outcome.action_blocked`
-    ActionBlocked,
-    /// Regulatory plateau detected — escalation triggered: `reg.outcome.plateau_detected`
-    RegulatoryPlateauDetected,
     /// Loop-quality telemetry recorded: `reg.outcome.loop_quality`
     LoopMetricsTelemetry,
 
@@ -441,9 +435,6 @@ impl SpanKind {
             SpanKind::ToolCompleted => ("reg.tool", "completed"),
             SpanKind::CurationDirectiveAcknowledged => ("reg.curation", "directive_acknowledged"),
             SpanKind::VarietyAlgedonicAlert => ("reg.variety", "algedonic_alert"),
-            SpanKind::ImpactVerified => ("reg.outcome", "impact_verified"),
-            SpanKind::ActionBlocked => ("reg.outcome", "action_blocked"),
-            SpanKind::RegulatoryPlateauDetected => ("reg.outcome", "plateau_detected"),
             SpanKind::LoopMetricsTelemetry => ("reg.outcome", "loop_quality"),
 
             SpanKind::ToolOutcomeBreakdown => ("reg.outcome", "tool_domains"),
@@ -556,9 +547,6 @@ mod tests {
             SpanKind::ToolCompleted,
             SpanKind::CurationDirectiveAcknowledged,
             SpanKind::VarietyAlgedonicAlert,
-            SpanKind::ImpactVerified,
-            SpanKind::ActionBlocked,
-            SpanKind::RegulatoryPlateauDetected,
             SpanKind::LoopMetricsTelemetry,
             SpanKind::ToolOutcomeBreakdown,
             SpanKind::InferenceCircuitTransition,

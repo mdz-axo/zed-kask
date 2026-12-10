@@ -82,6 +82,36 @@ pub(crate) struct ProposedAction {
     pub reason: RegulationReason,
 }
 
+impl ProposedAction {
+    /// Severity for the disposition. Escalations that threaten viability or
+    /// correctness are Critical; degradations are Warning; observational
+    /// Notify reasons are Info. This replaces the former hardcoded Critical
+    /// on every policy escalation.
+    pub(crate) fn severity(&self) -> hkask_types::EscalationSeverity {
+        use hkask_types::EscalationSeverity;
+        match self.reason {
+            RegulationReason::VarietyDeficitExceeded
+            | RegulationReason::CircuitBreakerOpen
+            | RegulationReason::ModelUnavailable
+            | RegulationReason::MetacognitionCriticalAlerts => EscalationSeverity::Critical,
+            RegulationReason::ToolReliabilityDegraded
+            | RegulationReason::MemoryStoreGrowth
+            | RegulationReason::AlgedonicEventsExceeded
+            | RegulationReason::AlgedonicLogApproachingCap
+            | RegulationReason::MemoryLifeLow
+            | RegulationReason::ContextServerFleetDegraded
+            | RegulationReason::OcrSilentFailuresExceeded
+            | RegulationReason::ExperimentationStuckExperimentsExceeded => {
+                EscalationSeverity::Warning
+            }
+            RegulationReason::LowConfidenceCountObserved
+            | RegulationReason::ConsolidationCandidatesObserved
+            | RegulationReason::PendingEscalationsObserved
+            | RegulationReason::InferenceHealthForecastAdvisory => EscalationSeverity::Info,
+        }
+    }
+}
+
 /// A single regulation rule: when `metric` deviates in `direction`,
 /// produce `proposed` actions with the given severity classification.
 pub(crate) struct RegulationRule {

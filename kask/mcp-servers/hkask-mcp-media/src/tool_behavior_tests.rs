@@ -650,7 +650,7 @@ struct TwoGalleryArms {
 }
 
 #[cfg(unix)]
-async fn two_gallery_arms() -> Result<TwoGalleryArms, Box<dyn std::error::Error>> {
+fn two_gallery_arms() -> Result<TwoGalleryArms, Box<dyn std::error::Error>> {
     let artifacts = crate::test_support::contained_tempdir()?;
     let _env = ArtifactsEnvGuard::set(artifacts.path());
     let gallery_a_root = crate::test_support::contained_tempdir()?;
@@ -1765,7 +1765,7 @@ async fn audio_capture_files_under_the_generated_gallery() -> Result<(), Box<dyn
     // (_env, _artifacts, gallery_a_root) must stay bound for the test
     // body — a `..` rest or early drop deletes the artifacts dir (and
     // the fake ffmpeg) before the operation spawns.
-    let arms = two_gallery_arms().await?;
+    let arms = two_gallery_arms()?;
     let _gate = crate::tools::audio::install_audio_admission_gate(
         crate::tools::audio::AudioAdmissionGate {
             entered: arms.entered.clone(),
@@ -2604,7 +2604,7 @@ async fn local_video_output_files_under_the_generated_gallery()
     let _env_lock = crate::ARTIFACTS_ENV_LOCK.lock().await;
     // Field access — the keep-alive fixture fields stay bound in `arms`
     // (a `..` rest drops the artifacts dir before the operation spawns).
-    let arms = two_gallery_arms().await?;
+    let arms = two_gallery_arms()?;
     let _gate = crate::tools::processing::install_local_video_validation_gate(
         crate::tools::processing::LocalVideoValidationGate {
             entered: arms.entered.clone(),

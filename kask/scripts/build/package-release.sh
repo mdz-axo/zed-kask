@@ -8,8 +8,8 @@
 # uploads and the binary installer downloads.
 #
 # Usage:
-#   bash kask/scripts/build/package-release.sh --version 0.42.0
-#   bash kask/scripts/build/package-release.sh --version 0.42.0 --skip-build \
+#   bash kask/scripts/build/package-release.sh --version 0.42.1
+#   bash kask/scripts/build/package-release.sh --version 0.42.1 --skip-build \
 #     --output-dir /tmp/hkask-dist
 #
 # Options:

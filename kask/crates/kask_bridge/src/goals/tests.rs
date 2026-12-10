@@ -172,7 +172,7 @@ fn open_for_owner(
     let pool = hkask_storage::SqliteDriver::file_pool_with_schema(
         ledger_path.to_str().expect("test path"),
     )?;
-    let ledger = HMemStore::from_driver(Arc::new(hkask_storage::SqliteDriver::new(pool)))?;
+    let ledger = HMemStore::from_driver(Arc::new(hkask_storage::SqliteDriver::new(pool)));
     let memory = Arc::new(hkask_memory::MemoryStore::open(
         &hkask_storage::DatabaseRegistry::new(),
         dir.join("curator.db").to_str().expect("test path"),

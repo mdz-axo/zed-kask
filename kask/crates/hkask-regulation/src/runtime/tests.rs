@@ -104,7 +104,7 @@ async fn observations_expire_without_another_write() {
 /// expect: "My configured outcome thresholds control alerts from startup" [P9]
 #[tokio::test]
 async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result<()> {
-    let configuration: crate::set_points::SetPointsConfig = serde_yaml_neo::from_str(
+    let configuration: crate::set_points::SetPointsConfig = serde_yaml_ng::from_str(
         "outcome_warning_threshold: 0.95\noutcome_critical_threshold: 0.90\n",
     )?;
     let points = crate::set_points::SetPoints::from_config(&configuration);
@@ -121,7 +121,7 @@ async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result
             .await;
     }
     let alert = ledger.check_outcome("review").await.expect("90% must warn");
-    assert_eq!(alert.severity, crate::algedonic::AlertSeverity::Warning);
+    assert_eq!(alert.severity, hkask_types::EscalationSeverity::Warning);
     assert!(default_ledger.check_outcome("review").await.is_none());
     ledger
         .record_outcome("review", false, Some("internal"))
@@ -130,7 +130,7 @@ async fn configured_outcome_thresholds_apply_at_construction() -> anyhow::Result
         .check_outcome("review")
         .await
         .expect("below 90% must escalate");
-    assert_eq!(alert.severity, crate::algedonic::AlertSeverity::Critical);
+    assert_eq!(alert.severity, hkask_types::EscalationSeverity::Critical);
     Ok(())
 }
 
@@ -295,4 +295,8 @@ async fn record_cycle_keeps_delivery_failures_distinct_from_undispositioned() {
     assert_eq!(health.last_cycle_deviations, 2);
     assert_eq!(health.last_cycle_undispositioned, 1);
     assert_eq!(health.last_cycle_delivery_failures, 1);
+    assert!(
+        health.last_cycle_completed_at.is_some(),
+        "a completed cycle carries its liveness timestamp"
+    );
 }

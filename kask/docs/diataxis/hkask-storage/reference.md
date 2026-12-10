@@ -1,7 +1,7 @@
 ---
 title: "hkask-storage — Reference"
 audience: [architects, developers]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "2.5.0"
 status: "Active"
 domain: "Persistence"
@@ -103,7 +103,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-003
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/core/connection.rs:361-411,554-569,630-726,764-880,896-935,937-1059,1284-1305; kask/crates/hkask-storage/src/database/driver.rs:15-47; kask/crates/hkask-storage/src/database/sqlite.rs:42-157; kask/crates/hkask-storage/src/maintenance_inventory.rs:169-205,294-375; kask/crates/hkask-storage/src/hmem.rs:136-163; kask/crates/hkask-storage/src/embeddings.rs:64-110; kask/crates/hkask-storage/src/regulation_store.rs:30-104 — registry node added 2026-12-07: one pool per canonical path + access, cache-hit passphrase verification; open_existing export removed
 status: VERIFIED
 -->
@@ -188,7 +188,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-008
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-28
 status: VERIFIED
 -->
@@ -231,7 +231,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-002
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/core/store_macros.rs:44-86; kask/crates/hkask-storage/src/core/connection.rs:347-392; kask/crates/hkask-storage/src/database/driver.rs:15-97; kask/crates/hkask-storage/src/hmem.rs:296-352,784-830
 status: VERIFIED
 -->
@@ -318,7 +318,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STOR-007
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/maintenance_inventory.rs:57-101,169-218,206-293,294-375
 status: VERIFIED
 -->

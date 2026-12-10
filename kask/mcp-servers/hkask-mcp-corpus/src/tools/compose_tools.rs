@@ -52,7 +52,7 @@ fn load_cognition_config(
     })?;
 
     let mut config: crate::compose::CognitionConfig =
-        serde_yaml_neo::from_str(&yaml_str).map_err(|e| {
+        serde_yaml_ng::from_str(&yaml_str).map_err(|e| {
             McpToolError::invalid_argument(format!(
                 "Failed to parse cognition config at {}: {e}",
                 resolved_path.display()

@@ -24,6 +24,12 @@ use std::collections::{HashMap, HashSet};
 /// channel; a wedged MCP plane must not be hammered every 13s cycle.
 pub(crate) const BOARD_RETRY_INTERVAL_CYCLES: u64 = 5;
 
+/// How many regulation cycles between repeat deliveries once a condition's
+/// card is confirmed. The board coalesces repeats into at most one comment
+/// per hour, so per-cycle delivery only buys a full board read; this cadence
+/// matches the board's ~60s reconciliation interval.
+pub(crate) const BOARD_REPEAT_INTERVAL_CYCLES: u64 = 5;
+
 /// The per-occurrence decision the ledger hands the routing path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AlertOccurrence {
@@ -92,16 +98,18 @@ impl PendingAlert {
         }
     }
 
-    /// A pending condition retries on the bounded cadence; a confirmed one
-    /// delivers every occurrence so the board can coalesce the repeat as a
-    /// comment on its open card.
+    /// A pending condition retries on the bounded retry cadence; a confirmed
+    /// one delivers on the repeat cadence so the board can coalesce the repeat
+    /// as a comment on its open card without a full board read every cycle.
     fn board_due(&self, cycle: u64) -> bool {
-        if !self.board_pending {
-            return true;
-        }
+        let interval = if self.board_pending {
+            BOARD_RETRY_INTERVAL_CYCLES
+        } else {
+            BOARD_REPEAT_INTERVAL_CYCLES
+        };
         match self.last_board_attempt_cycle {
             None => true,
-            Some(last) => cycle.saturating_sub(last) >= BOARD_RETRY_INTERVAL_CYCLES,
+            Some(last) => cycle.saturating_sub(last) >= interval,
         }
     }
 }
@@ -309,7 +317,30 @@ mod tests {
         let confirmed = ledger.observe("variety_deficit_exceeded");
         assert!(!ledger.is_pending("variety_deficit_exceeded"));
         assert!(
-            confirmed.board_due,
+            !confirmed.board_due,
+            "a confirmed condition waits for the repeat cadence instead of reading the board every cycle"
+        );
+    }
+
+    #[test]
+    fn confirmed_condition_delivers_repeats_on_the_repeat_cadence() {
+        let mut ledger = PendingAlertLedger::default();
+        let first = ledger.observe("condition");
+        assert!(first.board_due);
+        ledger.record_board_outcome("condition", BoardDelivery::Confirmed { repeat: false });
+
+        // The delivery cycle's attempt is already recorded; the next repeat
+        // waits for the full repeat interval.
+        for _ in 0..BOARD_REPEAT_INTERVAL_CYCLES - 1 {
+            ledger.end_cycle();
+            assert!(
+                !ledger.observe("condition").board_due,
+                "repeat delivery must wait for the bounded cadence"
+            );
+        }
+        ledger.end_cycle();
+        assert!(
+            ledger.observe("condition").board_due,
             "a confirmed condition still coalesces repeat comments on the card"
         );
     }

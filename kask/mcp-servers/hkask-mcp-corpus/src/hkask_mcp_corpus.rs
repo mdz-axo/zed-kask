@@ -453,9 +453,9 @@ pub fn credential_requirements() -> Vec<hkask_mcp_server::CredentialRequirement>
 
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // Resolve the inference port once, before entering the sync server-construction
-    // closure. `resolve_inference_port` is async (it may connect to the zed IPC bridge);
-    // the closure passed to `run_server` is sync, so the await must happen here.
-    let inference_port = hkask_inference::resolve_inference_port().await;
+    // closure. `resolve_inference_port` constructs a lazy port; the bridge
+    // connection is deferred to each call.
+    let inference_port = hkask_inference::resolve_inference_port();
     // One registry per process: every corpus DB opener shares one pool per
     // canonical path.
     let database_registry = hkask_storage::DatabaseRegistry::new();

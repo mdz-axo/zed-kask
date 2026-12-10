@@ -825,14 +825,9 @@ impl AgentContract {
 /// reality and not seek fresh state.
 ///
 /// The block is compact — only high-signal fields that change the model's
-/// regulatory posture: regulation effectiveness, escalation count, critical
-/// alerts, editor-store degradation, alert log cap status.
+/// regulatory posture: loop reading, escalation count, critical alerts,
+/// editor-store degradation, alert log cap status.
 pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
-    let acceptance_rate = snapshot
-        .get("regulation_acceptance_rate")
-        .and_then(|v| v.as_f64())
-        .map(|v| format!("{:.0}%", v * 100.0))
-        .unwrap_or_else(|| "unavailable".to_string());
     let regulation_enabled = match snapshot
         .get("regulation_enabled")
         .and_then(|value| value.as_bool())
@@ -898,7 +893,6 @@ pub(crate) fn format_state_block(snapshot: &serde_json::Value) -> String {
 
     format!(
         "## Current System State (snapshot at session start — pull curator_status for live updates)\n\
-        - Regulation acceptance rate: {acceptance_rate}\n\
         - Regulation enabled: {regulation_enabled}\n\
         - Escalations (current cycle): {escalations}\n\
         - Algedonic review cards not Done: {pending_escalations}\n\
@@ -1313,7 +1307,6 @@ mod status_snapshot_tests {
     #[test]
     fn session_state_does_not_turn_missing_measurements_into_health() {
         let state = format_state_block(&json!({}));
-        assert!(state.contains("Regulation acceptance rate: unavailable"));
         assert!(state.contains("Escalations (current cycle): unavailable"));
         assert!(state.contains("Algedonic review cards not Done: unavailable"));
         assert!(state.contains("Critical alerts: unavailable"));
@@ -1336,7 +1329,6 @@ mod status_snapshot_tests {
     #[test]
     fn session_state_displays_the_providers_actual_readings() {
         let state = format_state_block(&json!({
-            "regulation_acceptance_rate": 0.75,
             "escalation_count": 0,
             "critical_alerts": 0,
             "editor_store": {"degraded": false},
@@ -1347,7 +1339,7 @@ mod status_snapshot_tests {
             "native_first_rate": 0.62,
             "native_first_samples": 26
         }));
-        assert!(state.contains("Regulation acceptance rate: 75%"));
+
         assert!(state.contains("Editor memory store degraded: false"));
         assert!(state.contains("Alert log: 199/200 (approaching cap)"));
         assert!(state.contains("Loop reading: turning"));

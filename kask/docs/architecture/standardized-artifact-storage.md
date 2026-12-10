@@ -1,7 +1,7 @@
 ---
 title: "Standardized Artifact Storage"
 audience: [developers, architects, operators, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "2.6.1"
 status: "Active"
 domain: "Lifecycle"
@@ -198,7 +198,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARTIFACT-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/agent_paths.rs:63-75,120-155,157-230,276-309; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:5-21,26-443
 status: VERIFIED
 -->

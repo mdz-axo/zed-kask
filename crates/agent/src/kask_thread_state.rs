@@ -145,6 +145,23 @@ pub(crate) struct KaskThreadState {
     ifc_values: ValueStore,
 }
 
+/// Merge an automatic turn-memory result into a turn's provenance status.
+/// Success only fills an empty status: an explicit private-memory write is
+/// more specific and must not be overwritten. Failure or unavailability is
+/// appended, because hiding it behind an earlier success would be a false
+/// receipt.
+fn merge_memory_status(slot: &mut Option<SharedString>, status: SharedString) {
+    let failure =
+        status.starts_with("turn_memory=failed") || status.starts_with("turn_memory=unavailable");
+    match slot {
+        Some(existing) if failure && !existing.contains(status.as_str()) => {
+            *existing = format!("{existing}; {status}").into();
+        }
+        Some(_) => {}
+        None => *slot = Some(status),
+    }
+}
+
 impl KaskThreadState {
     pub fn new() -> Self {
         Self {
@@ -673,6 +690,28 @@ impl KaskThreadState {
             return Some(entry.clone());
         }
         self.latest_provenance.clone()
+    }
+
+    /// Update the memory-status leg of an existing turn's provenance. The
+    /// provider/model/private legs were verified before generation; only the
+    /// asynchronous memory outcome arrives later. Returns the updated
+    /// provenance for the caller to refresh the UI through the existing
+    /// ACP provenance entry.
+    pub(crate) fn update_request_provenance_memory_status(
+        &mut self,
+        user_message_id: Option<&ClientUserMessageId>,
+        memory_status: SharedString,
+    ) -> Option<RequestProvenance> {
+        if let Some(id) = user_message_id {
+            let entry = self.request_provenance.get_mut(id)?;
+            merge_memory_status(&mut entry.memory_status, memory_status);
+            return Some(entry.clone());
+        }
+        if let Some(latest) = self.latest_provenance.as_mut() {
+            merge_memory_status(&mut latest.memory_status, memory_status);
+            return Some(latest.clone());
+        }
+        None
     }
 
     pub(crate) fn request_provenance_map(
@@ -1337,6 +1376,80 @@ mod tests {
     };
     use acp_thread::ClientUserMessageId;
     use language_model::LanguageModelToolUseId;
+
+    #[test]
+    fn automatic_memory_failure_appends_to_explicit_success() {
+        let mut state = KaskThreadState::new();
+        let id = ClientUserMessageId::new();
+        state.record_request_provenance(
+            Some(&id),
+            acp_thread::RequestProvenance {
+                provider: "p".into(),
+                model: "m".into(),
+                private: true,
+                memory_status: Some("private_memory=saved (curator-private.db)".into()),
+            },
+        );
+
+        let updated = state
+            .update_request_provenance_memory_status(
+                Some(&id),
+                "turn_memory=failed (disk full)".into(),
+            )
+            .expect("updated provenance");
+        let status = updated.memory_status.expect("status");
+
+        assert!(status.contains("private_memory=saved"), "got: {status}");
+        assert!(
+            status.contains("turn_memory=failed (disk full)"),
+            "the automatic failure must not be masked: {status}"
+        );
+    }
+
+    #[test]
+    fn automatic_memory_success_does_not_overwrite_explicit_status() {
+        let mut state = KaskThreadState::new();
+        let id = ClientUserMessageId::new();
+        state.record_request_provenance(
+            Some(&id),
+            acp_thread::RequestProvenance {
+                provider: "p".into(),
+                model: "m".into(),
+                private: true,
+                memory_status: Some("private_memory=saved (curator-private.db)".into()),
+            },
+        );
+
+        let updated = state
+            .update_request_provenance_memory_status(Some(&id), "turn_memory=saved".into())
+            .expect("updated provenance");
+
+        assert_eq!(
+            updated.memory_status.as_deref(),
+            Some("private_memory=saved (curator-private.db)")
+        );
+    }
+
+    #[test]
+    fn automatic_memory_success_fills_empty_status() {
+        let mut state = KaskThreadState::new();
+        let id = ClientUserMessageId::new();
+        state.record_request_provenance(
+            Some(&id),
+            acp_thread::RequestProvenance {
+                provider: "p".into(),
+                model: "m".into(),
+                private: false,
+                memory_status: None,
+            },
+        );
+
+        let updated = state
+            .update_request_provenance_memory_status(Some(&id), "turn_memory=saved".into())
+            .expect("updated provenance");
+
+        assert_eq!(updated.memory_status.as_deref(), Some("turn_memory=saved"));
+    }
 
     fn agent_message_with_text(text: &str) -> std::sync::Arc<Message> {
         let mut message = AgentMessage::default();

@@ -1,7 +1,7 @@
 ---
 title: "UI Widget Diagrams — Graph, Kanban, Scenarios"
 audience: [architects, developers]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "1.5.1"
 status: "Active"
 domain: "Composition"
@@ -134,7 +134,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-GRAPH
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: crates/hkask-graph-widget/src/block.rs (EvidenceKind, GraphBlockBody, NodeBody); crates/hkask-graph-widget/src/layout.rs (LayoutNode, LayeredLayout, compute_layout); crates/hkask-graph-widget/src/propagate.rs (recompute_marginals, fallible recompute_posteriors); crates/hkask-graph-widget/src/view.rs (GraphWidget::repropagate, comparison_rows, inference_error)
 status: VERIFIED
 -->
@@ -268,7 +268,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-KANBAN
-verified_date: 2026-12-05
+verified_date: 2026-12-09
 verified_against: crates/hkask-kanban-widget/src/block.rs (KanbanBlockBody L22, ColumnBody L51, TaskBody L67 — activity L85, no gas fields; CommentBody L116, VerificationBody L130, TaskActivityBody L141, board_with_tasks L154); crates/hkask-kanban-widget/src/view.rs (KanbanWidget L102-131 — no disagree_draft, render_dispatch_status L238, group_tasks_into_columns L798); crates/hkask-kanban-widget/src/move_controller.rs (fields L58-77, stage_move L123, confirm_move L144, cancel_move L159, dispatch_move L173, cancel_dispatch L259)
 status: VERIFIED
 -->
@@ -385,7 +385,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-SCENARIOS
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: crates/hkask-scenarios-widget/src/block.rs (ScenariosBlockBody L28, PipelineOverview L46, RecentForecast L60, CalibrationSummary L76, EventTreeSummary L96, EventNode L110); crates/hkask-scenarios-widget/src/view.rs (ScenariosWidget L53, ScaffoldingPrompt L495, scaffolding_for_state L501, SC-18 pin scenarios_widget_has_no_rung_dispatch_surface L684)
 status: VERIFIED
 -->

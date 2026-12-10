@@ -1560,12 +1560,11 @@ impl ResearchServer {
 /// Run the research MCP server (used by binary target).
 pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
     // Resolve the inference port before entering the sync server-
-    // construction closure. `resolve_inference_port` is async (it constructs
-    // a `LazyInferencePort` — the bridge connection itself is deferred to
-    // each call, which re-tries the socket); the closure passed to
-    // `run_server` is sync, so the await must happen here. Used by the deep
-    // strategy's LLM rerank stage.
-    let inference_port = hkask_inference::resolve_inference_port().await;
+    // construction closure. `resolve_inference_port` constructs a
+    // `LazyInferencePort` — the bridge connection itself is deferred to
+    // each call, which re-tries the socket. Used by the deep strategy's
+    // LLM rerank stage.
+    let inference_port = hkask_inference::resolve_inference_port();
     // One registry per process: the research DB opener shares one pool per
     // canonical path with any other opener in this process.
     let database_registry = hkask_storage::DatabaseRegistry::new();

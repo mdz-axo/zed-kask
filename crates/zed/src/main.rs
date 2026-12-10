@@ -954,7 +954,7 @@ fn main() {
                         ledger
                             .read()
                             .await
-                            .record_skill_span(&skill_id, "outcome", payload)
+                            .record_skill_span(&skill_id, hkask_regulation::SkillPhase::Outcome, payload)
                             .await;
                     });
                 },
@@ -1061,21 +1061,21 @@ fn main() {
             tokio::sync::mpsc::unbounded_channel::<hkask_regulation::AlertEvent>();
         spawn_alert_toast_drainer(alert_sink_rx, cx);
         let alert_sink = std::sync::Arc::new(ToastAlertSink::new(alert_sink_tx));
-        let (shared_set_points, inference_forecast, sensor_reading) = {
+        let (shared_set_points, inference_forecast, sensor_coverage) = {
             let loop_guard = cybernetics_loop_for_tick
                 .try_read()
                 .expect("cybernetics loop uncontended at startup");
             (
                 loop_guard.set_points().clone(),
                 loop_guard.inference_forecast_handle(),
-                loop_guard.sensor_reading_handle(),
+                loop_guard.sensor_coverage_handle(),
             )
         };
         let metacognition_loop = std::sync::Arc::new(
             hkask_regulation::MetacognitionLoop::new(regulation_ledger.clone())
                 .with_set_points(&shared_set_points)
                 .with_inference_forecast_source(inference_forecast)
-                .with_sensor_reading_source(sensor_reading)
+                .with_sensor_coverage_source(sensor_coverage)
                 .with_alert_receiver(alert_rx)
                 .with_alert_sink(alert_sink)
                 .with_stage_actions({
@@ -1091,6 +1091,44 @@ fn main() {
                             "kanban_task_move".to_string(),
                             "kanban_task_verify".to_string(),
                         ],
+                    );
+                    // Therapy's operator-approved modification path.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "therapy_act",
+                        vec![
+                            "memory_insert".to_string(),
+                            "memory_update".to_string(),
+                            "memory_resolve_contradiction".to_string(),
+                            "curator_memory_prune".to_string(),
+                            "curator_memory_dedup".to_string(),
+                        ],
+                    );
+                    // Goal closure and correction are native human
+                    // ActionChoice tools, never worker MCP routes.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "goal_closure",
+                        vec![
+                            "kanban_goal_close".to_string(),
+                            "kanban_goal_correct_outcome".to_string(),
+                        ],
+                    );
+                    // Skill-maintenance proposals are decided on their
+                    // review card; the verdict is recorded there.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Prompted,
+                        "skill_maintenance_verdict",
+                        vec![
+                            "kanban_task_comment".to_string(),
+                            "kanban_task_verify".to_string(),
+                        ],
+                    );
+                    // The operator's direct age-prune valve.
+                    actions.register(
+                        hkask_regulation::TriggerOrigin::Manual,
+                        "memory_prune",
+                        vec!["curator_memory_prune".to_string()],
                     );
                     actions
                 }),
@@ -1771,289 +1809,281 @@ fn main() {
                                 )
                             })
                             .await;
-                        match real_memory_port {
-                            Ok(real) => {
-                                // Start the background consolidation timer before
-                                // moving the port into the Arc<dyn MemoryPort>.
-                                // The timer runs on the tokio runtime and fires
-                                // consolidation on the configured cadence,
-                                // decoupled from the ingestion path.
-                                //
-                                // The returned JoinHandle is dropped — in tokio,
-                                // dropping a JoinHandle detaches the task (it
-                                // continues running). We don't need to await it.
-                                if real.start_consolidation_timer().is_some() {
-                                    log::info!(
-                                        "hKask consolidation timer started \
-                                         (cadence: {}s)",
-                                        kask_settings.memory.consolidation_cadence_secs
-                                    );
-                                }
-                                // Keep a typed handle for the curator context
-                                // injector, which calls `recall_context_curator`
-                                // (an inherent method on `RealMemoryPort`, not on
-                                // the `MemoryPort` trait). The trait-object coercion
-                                // below would lose the concrete type.
-                                let real_memory_typed: std::sync::Arc<kask_bridge::RealMemoryPort> =
-                                    std::sync::Arc::new(real);
-                                memory_for_status = Some(real_memory_typed.clone());
-                                let real_memory: std::sync::Arc<dyn hkask_types::MemoryPort> =
-                                    real_memory_typed.clone();
-                                let bridge = std::sync::Arc::new(
-                                    kask_bridge::BridgeMemoryPort::new(real_memory.clone()),
-                                );
-                                agent::set_memory_port(Some(bridge));
-                                log::info!(
-                                    "hKask memory port upgraded to RealMemoryPort \
-                                     (agent: {agent_name})"
-                                );
+                        let real = real_memory_port;
+                        // Start the background consolidation timer before
+                        // moving the port into the Arc<dyn MemoryPort>.
+                        // The timer runs on the tokio runtime and fires
+                        // consolidation on the configured cadence,
+                        // decoupled from the ingestion path.
+                        //
+                        // The returned JoinHandle is dropped — in tokio,
+                        // dropping a JoinHandle detaches the task (it
+                        // continues running). We don't need to await it.
+                        if real.start_consolidation_timer().is_some() {
+                            log::info!(
+                                "hKask consolidation timer started \
+                                 (cadence: {}s)",
+                                kask_settings.memory.consolidation_cadence_secs
+                            );
+                        }
+                        // Keep a typed handle for the curator context
+                        // injector, which calls `recall_context_curator`
+                        // (an inherent method on `RealMemoryPort`, not on
+                        // the `MemoryPort` trait). The trait-object coercion
+                        // below would lose the concrete type.
+                        let real_memory_typed: std::sync::Arc<kask_bridge::RealMemoryPort> =
+                            std::sync::Arc::new(real);
+                        memory_for_status = Some(real_memory_typed.clone());
+                        let real_memory: std::sync::Arc<dyn hkask_types::MemoryPort> =
+                            real_memory_typed.clone();
+                        let bridge = std::sync::Arc::new(
+                            kask_bridge::BridgeMemoryPort::new(real_memory.clone()),
+                        );
+                        agent::set_memory_port(Some(bridge));
+                        log::info!(
+                            "hKask memory port upgraded to RealMemoryPort \
+                             (agent: {agent_name})"
+                        );
 
 
-                                // Set env vars for the curator MCP server so it
-                                // reads from the same `agents/curator/curator.db` the
-                                // agent writes curator copies to. These are read
-                                // by `open_curator_stores` in the curator MCP
-                                // server and by `open_curator_semantic` in
-                                // `RealMemoryPort::new`.
-                                //
-                                // `HKASK_CURATOR_DB` — the curator's sovereign DB
-                                // path. `HKASK_CURATOR_WEBID` — the curator's
-                                // WebID, stashed in a non-global env var that
-                                // `mcp_env()` maps to `HKASK_WEBID` only for the
-                                // curator server (via the config_env allowlist).
-                                // We do NOT set `HKASK_WEBID` here — it's
-                                // process-global and would override the identity
-                                // of all other MCP servers (condenser,
-                                // etc.), which resolve their identity from it in
-                                // `transport.rs`.
-                                // `HKASK_CURATOR_DB` and `HKASK_CURATOR_WEBID` were initialized
-                                // once during single-threaded startup (`bootstrap_kask_process_env_single_threaded`)
-                                // before any thread pool spawned (S175-F02: no multi-threaded
-                                // `std::env::set_var`). Log the active curator route from
-                                // `KaskSettings::resolved_data_dir()` and notify MCP descriptors.
-                                let curator_db = kask_settings
-                                    .resolved_data_dir()
-                                    .join(hkask_types::agent_paths::agent_db("curator"));
-                                let curator_webid = hkask_types::WebID::from_persona(b"curator");
-                                log::info!(
-                                    "Curator env ready — DB: {}, WebID: {}",
-                                    curator_db.display(),
-                                    curator_webid.redacted_display(),
-                                );
-                                // zed-kask: D3 — F15: MCP re-sync (curator server, deferred, Guardrail).
-                                cx.update(|cx| sync_kask_mcp_servers(cx));
+                        // Set env vars for the curator MCP server so it
+                        // reads from the same `agents/curator/curator.db` the
+                        // agent writes curator copies to. These are read
+                        // by `open_curator_stores` in the curator MCP
+                        // server and by `open_curator_semantic` in
+                        // `RealMemoryPort::new`.
+                        //
+                        // `HKASK_CURATOR_DB` — the curator's sovereign DB
+                        // path. `HKASK_CURATOR_WEBID` — the curator's
+                        // WebID, stashed in a non-global env var that
+                        // `mcp_env()` maps to `HKASK_WEBID` only for the
+                        // curator server (via the config_env allowlist).
+                        // We do NOT set `HKASK_WEBID` here — it's
+                        // process-global and would override the identity
+                        // of all other MCP servers (condenser,
+                        // etc.), which resolve their identity from it in
+                        // `transport.rs`.
+                        // `HKASK_CURATOR_DB` and `HKASK_CURATOR_WEBID` were initialized
+                        // once during single-threaded startup (`bootstrap_kask_process_env_single_threaded`)
+                        // before any thread pool spawned (S175-F02: no multi-threaded
+                        // `std::env::set_var`). Log the active curator route from
+                        // `KaskSettings::resolved_data_dir()` and notify MCP descriptors.
+                        let curator_db = kask_settings
+                            .resolved_data_dir()
+                            .join(hkask_types::agent_paths::agent_db("curator"));
+                        let curator_webid = hkask_types::WebID::from_persona(b"curator");
+                        log::info!(
+                            "Curator env ready — DB: {}, WebID: {}",
+                            curator_db.display(),
+                            curator_webid.redacted_display(),
+                        );
+                        // zed-kask: D3 — F15: MCP re-sync (curator server, deferred, Guardrail).
+                        cx.update(|cx| sync_kask_mcp_servers(cx));
 
-                                // D11: Wire the context injector now that the real memory port exists.
-                                // The injector shares the same memory port as the ingestion path.
-                                //
-                                // Note: set_context_injector uses OnceLock, so this is a one-shot.
-                                // If the user logs out and back in as a different user, the
-                                // injector is not re-wired.
-                                //
-                                // zed-kask: D26 — the agent injector is wired
-                                // unconditionally for interface stability, but
-                                // recall is curator-scoped (2026-09-28):
-                                // `inject_context` returns empty for non-curator
-                                // threads, so this wiring performs no injection
-                                // for agent threads today. `auto_inject` still
-                                // gates the curator injector's recall; tool
-                                // warnings live in the system prompt template
-                                // (`system_prompt.hbs`).
-                                let auto_inject = kask_settings.memory.auto_inject;
-                                let injector = std::sync::Arc::new(
-                                    kask_bridge::BridgeContextInjector::new(
-                                        real_memory_typed.clone(),
-                                        kask_settings.memory.recall_limit,
-                                        kask_settings.memory.recall_min_confidence,
-                                        auto_inject,
-                                    ),
-                                );
-                                agent::set_context_injector(Some(injector));
-                                log::info!(
-                                    "hKask context injector wired (agent: {agent_name}, \
-                                     auto_inject={auto_inject})"
-                                );
+                        // D11: Wire the context injector now that the real memory port exists.
+                        // The injector shares the same memory port as the ingestion path.
+                        //
+                        // Note: set_context_injector uses OnceLock, so this is a one-shot.
+                        // If the user logs out and back in as a different user, the
+                        // injector is not re-wired.
+                        //
+                        // zed-kask: D26 — the agent injector is wired
+                        // unconditionally for interface stability, but
+                        // recall is curator-scoped (2026-09-28):
+                        // `inject_context` returns empty for non-curator
+                        // threads, so this wiring performs no injection
+                        // for agent threads today. `auto_inject` still
+                        // gates the curator injector's recall; tool
+                        // warnings live in the system prompt template
+                        // (`system_prompt.hbs`).
+                        let auto_inject = kask_settings.memory.auto_inject;
+                        let injector = std::sync::Arc::new(
+                            kask_bridge::BridgeContextInjector::new(
+                                real_memory_typed.clone(),
+                                kask_settings.memory.recall_limit,
+                                kask_settings.memory.recall_min_confidence,
+                                auto_inject,
+                            ),
+                        );
+                        agent::set_context_injector(Some(injector));
+                        log::info!(
+                            "hKask context injector wired (agent: {agent_name}, \
+                             auto_inject={auto_inject})"
+                        );
 
-                                // zed-kask: D94 — spec B: wire the per-turn
-                                // instrument-affordance injector (task-matched
-                                // skill candidates at the request tail). The
-                                // `kask.affordance.enabled` gate is read per
-                                // turn at the call site, so this wiring is
-                                // unconditional — an off flag keeps the hook
-                                // inert and a settings flip applies without a
-                                // restart. OnceLock semantics: a re-run
-                                // deferred task drops the second wiring with
-                                // a warn.
-                                if let Some(embedding_port) = embedding_port_for_affordance {
-                                    log::info!(
-                                        "hKask affordance injector wired (gated by \
-                                         kask.affordance.enabled; embedding model: \
-                                         {embedding_model_for_affordance})"
-                                    );
-                                    agent::set_affordance_injector(Some(std::sync::Arc::new(
-                                        kask_bridge::AffordanceInjector::new(
-                                            std::sync::Arc::new(
-                                                kask_bridge::PortAffordanceEmbedding::new(
-                                                    embedding_port,
-                                                    embedding_model_for_affordance,
-                                                ),
-                                            ),
+                        // zed-kask: D94 — spec B: wire the per-turn
+                        // instrument-affordance injector (task-matched
+                        // skill candidates at the request tail). The
+                        // `kask.affordance.enabled` gate is read per
+                        // turn at the call site, so this wiring is
+                        // unconditional — an off flag keeps the hook
+                        // inert and a settings flip applies without a
+                        // restart. OnceLock semantics: a re-run
+                        // deferred task drops the second wiring with
+                        // a warn.
+                        if let Some(embedding_port) = embedding_port_for_affordance {
+                            log::info!(
+                                "hKask affordance injector wired (gated by \
+                                 kask.affordance.enabled; embedding model: \
+                                 {embedding_model_for_affordance})"
+                            );
+                            agent::set_affordance_injector(Some(std::sync::Arc::new(
+                                kask_bridge::AffordanceInjector::new(
+                                    std::sync::Arc::new(
+                                        kask_bridge::PortAffordanceEmbedding::new(
+                                            embedding_port,
+                                            embedding_model_for_affordance,
                                         ),
-                                    )));
-                                } else {
-                                    log::warn!(
-                                        "hKask affordance injector not wired — embedding \
-                                         port unavailable, so task-matched skill suggestions \
-                                         cannot run (semantic memory recall is in the same \
-                                         degraded state; remediation is the embedding \
-                                         provider's API key)"
-                                    );
-                                }
-
-                                // Wire the memory health source into the cybernetics
-                                // loop so it can sense memory growth, low-confidence
-                                // accumulation, and memory-life configuration. Without
-                                // this, 4 memory regulation loops are blind — their
-                                // policy rules (`TripleCount`, `LowConfidenceCount`,
-                                // `ConsolidationCandidates`, `MemoryLife`) can never fire
-                                // because no signal is produced. This closes the
-                                // dead-policy gap.
-                                //
-                                // The health source is the `RealMemoryPort` itself —
-                                // it implements `MemoryHealthSource` by reading from
-                                // the curator's `MemoryStore` behind the self-healing
-                                // handle. `TripleCount` counts the sheddable tiers
-                                // (turn storage + goal events); the additive-by-design
-                                // knowledge layer is exempt (algedonic card 33b0eebb,
-                                // option (A), 2026-10-18).
-                                let memory_health_source: std::sync::Arc<
-                                    dyn hkask_regulation::MemoryHealthSource,
-                                > = real_memory_typed.clone();
-                                {
-                                    let loop_for_health =
-                                        cybernetics_loop_for_panel_deferred.clone();
-                                    gpui_tokio::Tokio::spawn(cx, async move {
-                                        let mut loop_guard = loop_for_health.write().await;
-                                        loop_guard.set_memory_health_source(memory_health_source);
-                                    })
-                                    .detach();
-                                }
-
-                                // zed-kask: D87 — wire the experimentation health
-                                // source into the cybernetics loop (§P8.9
-                                // step 1 — the Layer-A afferent pathway for
-                                // the experimentation program). Without this, the
-                                // loop is blind to stuck experiments: a
-                                // running experiment unresolved past the
-                                // stale set point (D-3: 7 days) or at its
-                                // declared budget ceiling with no verdict
-                                // produces no signal.
-                                let experimentation_passphrase = passphrase.clone();
-                                let experimentation_registry = database_registry.clone();
-                                let experimentation_health_source = cx
-                                    .background_spawn(async move {
-                                        kask_bridge::BridgeExperimentationHealthSource::open(
-                                            &experimentation_registry,
-                                            &experimentation_passphrase,
-                                        )
-                                    })
-                                    .await;
-                                match experimentation_health_source {
-                                    Ok(source) => {
-                                        let experimentation_source: std::sync::Arc<
-                                            dyn hkask_regulation::ExperimentationHealthSource,
-                                        > = std::sync::Arc::new(source);
-                                        let loop_for_experimentation =
-                                            cybernetics_loop_for_panel_deferred.clone();
-                                        gpui_tokio::Tokio::spawn(cx, async move {
-                                            let mut loop_guard =
-                                                loop_for_experimentation.write().await;
-                                            loop_guard
-                                                .set_experimentation_health_source(experimentation_source);
-                                        })
-                                        .detach();
-                                        log::info!(
-                                            "hKask experimentation health source wired — the regulation loop senses stuck experiments (stale set point: 7 days)"
-                                        );
-                                    }
-                                    Err(error) => {
-                                        // A broken source is not "no deviation"
-                                        // — warn so an unreadable registry is
-                                        // distinguishable from a healthy one
-                                        // (the `.rules` failure-signal rule).
-                                        log::warn!(
-                                            "hKask experimentation health source not wired: {error}"
-                                        );
-                                    }
-                                }
-
-                                // D11 curator mirror: wire the curator context
-                                // injector so the Curator recalls its own
-                                // sovereign memory from
-                                // `agents/curator/curator.db`). Without this, the
-                                // Curator has no automatic recall — it must
-                                // call `curator_memory_recall` /
-                                // `curator_semantic_search` as tools, which is
-                                // the asymmetry this block fixes.
-                                let curator_injector = std::sync::Arc::new(
-                                    kask_bridge::BridgeContextInjector::new_curator(
-                                        real_memory_typed,
-                                        kask_settings.memory.recall_limit,
-                                        kask_settings.memory.recall_min_confidence,
-                                        auto_inject,
-                                    )
-                                    .with_federated_sources(
-                                        kask_settings.memory.federated_auto_inject,
-                                        kask_settings.memory.federated_source_ids.clone(),
-                                        kask_settings.federated_sources_manifest_path(),
-                                    )
-                                    .with_recall_exclude_curator_authored(
-                                        kask_settings.memory.recall_exclude_curator_authored,
                                     ),
-                                );
-                                agent::set_curator_context_injector(Some(curator_injector));
+                                ),
+                            )));
+                        } else {
+                            log::warn!(
+                                "hKask affordance injector not wired — embedding \
+                                 port unavailable, so task-matched skill suggestions \
+                                 cannot run (semantic memory recall is in the same \
+                                 degraded state; remediation is the embedding \
+                                 provider's API key)"
+                            );
+                        }
+
+                        // Wire the memory health source into the cybernetics
+                        // loop so it can sense memory growth, low-confidence
+                        // accumulation, and memory-life configuration. Without
+                        // this, 4 memory regulation loops are blind — their
+                        // policy rules (`TripleCount`, `LowConfidenceCount`,
+                        // `ConsolidationCandidates`, `MemoryLife`) can never fire
+                        // because no signal is produced. This closes the
+                        // dead-policy gap.
+                        //
+                        // The health source is the `RealMemoryPort` itself —
+                        // it implements `MemoryHealthSource` by reading from
+                        // the curator's `MemoryStore` behind the self-healing
+                        // handle. `TripleCount` counts the sheddable tiers
+                        // (turn storage + goal events); the additive-by-design
+                        // knowledge layer is exempt (algedonic card 33b0eebb,
+                        // option (A), 2026-10-18).
+                        let memory_health_source: std::sync::Arc<
+                            dyn hkask_regulation::MemoryHealthSource,
+                        > = real_memory_typed.clone();
+                        {
+                            let loop_for_health =
+                                cybernetics_loop_for_panel_deferred.clone();
+                            gpui_tokio::Tokio::spawn(cx, async move {
+                                let mut loop_guard = loop_for_health.write().await;
+                                loop_guard.set_memory_health_source(memory_health_source);
+                            })
+                            .detach();
+                        }
+
+                        // zed-kask: D87 — wire the experimentation health
+                        // source into the cybernetics loop (§P8.9
+                        // step 1 — the Layer-A afferent pathway for
+                        // the experimentation program). Without this, the
+                        // loop is blind to stuck experiments: a
+                        // running experiment unresolved past the
+                        // stale set point (D-3: 7 days) or at its
+                        // declared budget ceiling with no verdict
+                        // produces no signal.
+                        let experimentation_passphrase = passphrase.clone();
+                        let experimentation_registry = database_registry.clone();
+                        let experimentation_health_source = cx
+                            .background_spawn(async move {
+                                kask_bridge::BridgeExperimentationHealthSource::open(
+                                    &experimentation_registry,
+                                    &experimentation_passphrase,
+                                )
+                            })
+                            .await;
+                        match experimentation_health_source {
+                            Ok(source) => {
+                                let experimentation_source: std::sync::Arc<
+                                    dyn hkask_regulation::ExperimentationHealthSource,
+                                > = std::sync::Arc::new(source);
+                                let loop_for_experimentation =
+                                    cybernetics_loop_for_panel_deferred.clone();
+                                gpui_tokio::Tokio::spawn(cx, async move {
+                                    let mut loop_guard =
+                                        loop_for_experimentation.write().await;
+                                    loop_guard
+                                        .set_experimentation_health_source(experimentation_source);
+                                })
+                                .detach();
                                 log::info!(
-                                    "hKask curator context injector wired \
-                                     (agent: {agent_name}, auto_inject={auto_inject}) — \
-                                     curator will recall from its own sovereign DB; \
-                                     selected sealed external sources opt in separately; \
-                                     tool warnings always on"
+                                    "hKask experimentation health source wired — the regulation loop senses stuck experiments (stale set point: 7 days)"
                                 );
-
-                                if !auto_inject {
-                                    // auto_inject is off — the injectors are wired
-                                    // (so tool warnings still land) but memory recall
-                                    // is disabled. Per the .rules trap "Process-global
-                                    // hooks set at runtime need a startup-failure signal",
-                                    // the warn names both hooks and their actual state
-                                    // (wired-but-recall-disabled, not unwired) so the
-                                    // operator can remediate correctly.
-                                    log::warn!(
-                                        "kask.memory.auto_inject is false — \
-                                         both the user context injector and the \
-                                         curator context injector are wired with \
-                                         recall disabled. Tool warnings remain on. \
-                                         Set kask.memory.auto_inject true to enable \
-                                         memory recall for both agents."
-                                    );
-                                }
-
-                                // zed-kask: D44 — no tool router is wired. The
-                                // LazyToolRouter was removed (2026-08-30): the
-                                // full registered MCP surface is presented
-                                // every turn, the system-prompt visibility
-                                // marker names tools hidden by the remaining
-                                // filter layers (scope, profile, curator
-                                // gating), and the `list_mcp_tools` meta-tool
-                                // lets the model enumerate the surface on
-                                // demand.
                             }
-                            Err(e) => {
+                            Err(error) => {
+                                // A broken source is not "no deviation"
+                                // — warn so an unreadable registry is
+                                // distinguishable from a healthy one
+                                // (the `.rules` failure-signal rule).
                                 log::warn!(
-                                    "Failed to open memory DB for {agent_name}: {e}"
+                                    "hKask experimentation health source not wired: {error}"
                                 );
                             }
                         }
+
+                        // D11 curator mirror: wire the curator context
+                        // injector so the Curator recalls its own
+                        // sovereign memory from
+                        // `agents/curator/curator.db`). Without this, the
+                        // Curator has no automatic recall — it must
+                        // call `curator_memory_recall` /
+                        // `curator_semantic_search` as tools, which is
+                        // the asymmetry this block fixes.
+                        let curator_injector = std::sync::Arc::new(
+                            kask_bridge::BridgeContextInjector::new_curator(
+                                real_memory_typed,
+                                kask_settings.memory.recall_limit,
+                                kask_settings.memory.recall_min_confidence,
+                                auto_inject,
+                            )
+                            .with_federated_sources(
+                                kask_settings.memory.federated_auto_inject,
+                                kask_settings.memory.federated_source_ids.clone(),
+                                kask_settings.federated_sources_manifest_path(),
+                            )
+                            .with_recall_exclude_curator_authored(
+                                kask_settings.memory.recall_exclude_curator_authored,
+                            ),
+                        );
+                        agent::set_curator_context_injector(Some(curator_injector));
+                        log::info!(
+                            "hKask curator context injector wired \
+                             (agent: {agent_name}, auto_inject={auto_inject}) — \
+                             curator will recall from its own sovereign DB; \
+                             selected sealed external sources opt in separately; \
+                             tool warnings always on"
+                        );
+
+                        if !auto_inject {
+                            // auto_inject is off — the injectors are wired
+                            // (so tool warnings still land) but memory recall
+                            // is disabled. Per the .rules trap "Process-global
+                            // hooks set at runtime need a startup-failure signal",
+                            // the warn names both hooks and their actual state
+                            // (wired-but-recall-disabled, not unwired) so the
+                            // operator can remediate correctly.
+                            log::warn!(
+                                "kask.memory.auto_inject is false — \
+                                 both the user context injector and the \
+                                 curator context injector are wired with \
+                                 recall disabled. Tool warnings remain on. \
+                                 Set kask.memory.auto_inject true to enable \
+                                 memory recall for both agents."
+                            );
+                        }
+
+                        // zed-kask: D44 — no tool router is wired. The
+                        // LazyToolRouter was removed (2026-08-30): the
+                        // full registered MCP surface is presented
+                        // every turn, the system-prompt visibility
+                        // marker names tools hidden by the remaining
+                        // filter layers (scope, profile, curator
+                        // gating), and the `list_mcp_tools` meta-tool
+                        // lets the model enumerate the surface on
+                        // demand.
                         // zed-kask: trusted native goal ingress is independent of turn
                         // ingestion, model readiness, and semantic-store availability.
                         let memory_for_goals = memory_for_status.clone();
@@ -2158,16 +2188,16 @@ fn main() {
                     // port is swapped in and curator turns route through it.
                     // Status reads the board even when curator memory could not
                     // open; memory health remains attached when available.
+                    // One board sink serves status reads, CyberneticsLoop
+                    // alerts, and MetacognitionLoop skill-feedback alerts.
+                    let board = std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
+                        panel_tool_invoker.clone(),
+                    ));
                     let mut status_provider = kask_bridge::BridgeMetacognitionProvider::new(
                         metacognition_loop_for_deferred.clone(),
                     )
                     .with_regulation_enabled(kask_settings.curator.always_on)
-                    .with_board(
-                        std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
-                            panel_tool_invoker.clone(),
-                        )),
-                        cx.background_executor().clone(),
-                    );
+                    .with_board(board.clone(), cx.background_executor().clone());
                     if let Some(memory) = memory_for_status.clone() {
                         status_provider = status_provider.with_memory_port(memory);
                     }
@@ -2178,18 +2208,18 @@ fn main() {
                     // review" kanban board through the same governed channel
                     // the panels use, handed in here rather than read from a
                     // global.
-                    let board_sink: std::sync::Arc<dyn hkask_regulation::AlertEscalationSink> =
-                        std::sync::Arc::new(kask_bridge::BoardAlertEscalationSink::new(
-                            panel_tool_invoker.clone(),
-                        ));
+                    let board_sink: std::sync::Arc<dyn hkask_regulation::AlertEscalationSink> = board;
+                    let board_sink_for_cybernetics = board_sink.clone();
                     let cybernetics_loop_for_board = cybernetics_loop_for_panel_deferred.clone();
                     gpui_tokio::Tokio::spawn(cx, async move {
                         cybernetics_loop_for_board
                             .write()
                             .await
-                            .set_alert_escalation_sink(Some(board_sink));
+                            .set_alert_escalation_sink(Some(board_sink_for_cybernetics));
                     })
                     .detach();
+                    metacognition_loop_for_deferred
+                        .set_alert_escalation_sink(Some(board_sink));
                     log::info!("hKask algedonic alerts wired to the Algedonic review kanban board");
                     hkask_tool_invoker::set_tool_invoker(Some(panel_tool_invoker));
                     log::info!(
@@ -2676,6 +2706,9 @@ fn main() {
             false,
             cx,
         );
+        // zed-kask: D18 — agent_ui owns the rendering seam, not the viz
+        // implementation; register the composed renderer at startup.
+        agent_ui::set_media_block_renderer_factory(hkask_viz_core::block_renderer);
         // Wire the worktree spawner when an AgentPanel is created. The
         // spawner is process-global (Mutex-based, re-settable) so the IPC
         // server's GPUI-side task can read it when a `CreateWorktreeThread`
@@ -3441,7 +3474,11 @@ async fn upgrade_regulation_archive(
             feedback_runtime.spawn(async move {
                 let ledger = ledger.read().await;
                 ledger
-                    .record_skill_span(&skill_id, "operator_feedback", payload)
+                    .record_skill_span(
+                        &skill_id,
+                        hkask_regulation::SkillPhase::OperatorFeedback,
+                        payload,
+                    )
                     .await;
             });
             Ok(())
@@ -4316,8 +4353,9 @@ impl ToastAlertSink {
 
 impl hkask_regulation::AlertSink for ToastAlertSink {
     fn on_alert(&self, event: &hkask_regulation::AlertEvent) {
-        // Only critical alerts warrant a toast — warnings are surfaced via
-        // the Kask panel status bar and the `curator_status` tool.
+        // Only critical alerts warrant a toast. Warning/info alerts stay on
+        // their owning surfaces (logs, the review board, and aggregate
+        // counts in `curator_status`); this sink does not forward them.
         if !event.critical {
             return;
         }

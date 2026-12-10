@@ -1366,8 +1366,7 @@ pub(crate) mod tests {
         // vacuously (embed-failure outcome equals the trigger-failure one).
         ensure_embedding_model_env();
         let driver = SqliteDriver::in_memory_driver();
-        let h_mem_store =
-            hkask_storage::HMemStore::from_driver(Arc::clone(&driver)).expect("h_mem store");
+        let h_mem_store = hkask_storage::HMemStore::from_driver(Arc::clone(&driver));
         let embedding_store = hkask_storage::EmbeddingStore::from_driver(
             Arc::clone(&driver),
             hkask_storage::embedding_dim(),

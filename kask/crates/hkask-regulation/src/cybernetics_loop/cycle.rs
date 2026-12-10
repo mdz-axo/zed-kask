@@ -6,13 +6,13 @@
 //! (`route_action_as_alert`), and the cycle-internal helpers
 //! (`deliver_alert_to_board`) is private to this module.
 
-use crate::algedonic::{AlertSeverity, RuntimeAlert};
+use crate::algedonic::RuntimeAlert;
 use crate::loops::RegulationData;
 use crate::loops::{
-    ActionType, CurationInput, Deviation, LoopId, RegulatoryAction, RegulatoryActionParams, Signal,
-    SignalMetric,
+    ActionType, Deviation, LoopId, RegulatoryAction, RegulatoryActionParams, Signal, SignalMetric,
 };
 use crate::regulation_policy::{self, RegulationPolicy, RegulationReason, alert_deficit_threshold};
+use hkask_types::EscalationSeverity;
 use hkask_types::WebID;
 use hkask_types::event::{CyclePhase, RegulationRecord, Span, SpanKind};
 
@@ -24,11 +24,7 @@ impl super::CyberneticsLoop {
     /// give the Curator visibility into regulatory effectiveness — which
     /// actions are working, which are being substituted, and which are
     /// being blocked.
-    pub(super) async fn emit_regulation_span(
-        &self,
-        kind: SpanKind,
-        observation: serde_json::Value,
-    ) {
+    pub(super) fn emit_regulation_span(&self, kind: SpanKind, observation: serde_json::Value) {
         if let Some(ref sink) = self.event_sink {
             let event = RegulationRecord::new(
                 WebID::from_persona(b"regulation"),
@@ -161,12 +157,11 @@ impl super::CyberneticsLoop {
         self.emit_regulation_span(
             SpanKind::ToolOutcomeBreakdown,
             serde_json::json!({ "domains": breakdown }),
-        )
-        .await;
+        );
     }
 
     /// Compare: detect deviations from set-points.
-    pub(super) async fn compare(&self, signals: &[Signal]) -> Vec<Deviation> {
+    pub(super) fn compare(&self, signals: &[Signal]) -> Vec<Deviation> {
         signals.iter().filter_map(Deviation::from_signal).collect()
     }
 
@@ -241,14 +236,13 @@ impl super::CyberneticsLoop {
                     );
                     break;
                 }
-                let action = RegulatoryAction::with_metric(
+                let action = RegulatoryAction::new(
                     LoopId::Curation,
                     ActionType::Escalate,
                     RegulatoryActionParams::reason(format!(
                         "inference_observation_gap: event ids {first_lost_id}..={} dropped before observation",
                         gap.last_lost_id
                     )),
-                    "inference_observation_gap".to_string(),
                 );
                 if !self.route_action_as_alert(&action).await {
                     break;
@@ -287,7 +281,7 @@ impl super::CyberneticsLoop {
                                 LoopId::Curation,
                                 ActionType::Escalate,
                                 RegulatoryActionParams::reason("circuit_breaker_open"),
-                                SignalMetric::CircuitBreakerState.as_str().to_string(),
+                                SignalMetric::CircuitBreakerState,
                             );
                             self.route_action_as_alert(&action).await
                         } else {
@@ -342,14 +336,13 @@ impl super::CyberneticsLoop {
                     }
                 }
                 ResilienceEvent::PermanentFailure(failure) => {
-                    let action = RegulatoryAction::with_metric(
+                    let action = RegulatoryAction::new(
                         LoopId::Curation,
                         ActionType::Escalate,
                         RegulatoryActionParams::reason(format!(
                             "inference_permanent_failure:{:?} — {}",
                             failure.kind, failure.detail
                         )),
-                        "inference_permanent_failure".to_string(),
                     );
                     self.route_action_as_alert(&action).await
                 }
@@ -399,10 +392,11 @@ impl super::CyberneticsLoop {
         // by registered Sensor implementations.
 
         // Append signals from pluggable sensor providers and retain the
-        // aggregate sense-input reading for LoopView. A required source that
-        // cannot be read makes the reading Fault; it is not dropped as zero.
+        // per-metric coverage for LoopView and status. A required source
+        // that cannot be read makes the aggregate reading Fault; it is not
+        // dropped as zero. Quiet and measured channels keep their identities.
         let report = self.sensor_registry.sense_all(LoopId::Cybernetics).await;
-        *self.sensor_reading.write() = report.reading;
+        *self.sensor_coverage.write() = report.coverage;
         signals.extend(report.signals);
         signals.extend(self.sense_inference_resilience().await);
 
@@ -611,14 +605,14 @@ impl super::CyberneticsLoop {
                     domain: domain.clone(),
                     deficit: 1,
                     threshold: 1,
-                    severity: AlertSeverity::Warning,
+                    severity: EscalationSeverity::Warning,
                     escalated: true,
                     timestamp: chrono::Utc::now(),
                     message: message.clone(),
                     occurrence_count: 1,
                 };
                 let sent = if let Some(ref tx) = self.alerts_tx {
-                    tx.send(CurationInput::Alert(alert.clone())).is_ok()
+                    tx.send(alert.clone()).is_ok()
                 } else {
                     false
                 };
@@ -641,7 +635,7 @@ impl super::CyberneticsLoop {
                         serde_json::json!({
                             "domain": alert.domain,
                             "message": alert.message,
-                            "severity": "Warning",
+                            "severity": alert.severity,
                             "timestamp": alert.timestamp.to_rfc3339(),
                         }),
                         0,
@@ -706,7 +700,7 @@ impl super::CyberneticsLoop {
         if action.action_type == ActionType::Notify {
             tracing::info!(
                 target: "reg.cybernetics",
-                metric = action.metric_name.as_deref().unwrap_or("unknown"),
+                metric = action.metric.map_or("unknown", |metric| metric.as_str()),
                 "Notify disposition observed"
             );
             return true;
@@ -734,7 +728,7 @@ impl super::CyberneticsLoop {
             domain: action.parameters.reason.clone(),
             deficit,
             threshold,
-            severity: AlertSeverity::Critical,
+            severity: action.severity,
             escalated: true,
             timestamp: chrono::Utc::now(),
             message,
@@ -752,9 +746,7 @@ impl super::CyberneticsLoop {
         // observations; such an escalation becomes manual-review-only
         // (null recovery signal), like permanent inference failures.
         let observation = action
-            .metric_name
-            .as_deref()
-            .and_then(SignalMetric::from_str_name)
+            .metric
             .and_then(|metric| self.observations.lock().get(&metric).cloned())
             .filter(|signal| signal.is_recovery_trigger());
         let delivery = if occurrence.board_due {
@@ -779,15 +771,6 @@ impl super::CyberneticsLoop {
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .record_board_outcome(&condition, board_delivery);
-        if matches!(
-            board_delivery,
-            crate::cybernetics_loop::alert_ledger::BoardDelivery::Confirmed { repeat: true }
-        ) {
-            // The existing card received a repeat; no second live alert or
-            // archive event should compete with its review record.
-            return true;
-        }
-
         let Some(status) = self
             .pending_alerts
             .lock()
@@ -796,6 +779,22 @@ impl super::CyberneticsLoop {
         else {
             return false;
         };
+
+        if matches!(
+            board_delivery,
+            crate::cybernetics_loop::alert_ledger::BoardDelivery::Confirmed { repeat: true }
+        ) || (matches!(
+            board_delivery,
+            crate::cybernetics_loop::alert_ledger::BoardDelivery::NotAttempted
+        ) && status.board_confirmed)
+        {
+            // The existing card received a repeat, or this occurrence's
+            // repeat delivery was cadence-skipped: either way the board
+            // already retains the condition, so no second live alert,
+            // diagnosis span, or archive event should compete with its
+            // review record.
+            return true;
+        }
 
         // Preserve the archive fallback's quiet steady state: once the
         // archive retains a condition while the board is unavailable, a
@@ -825,10 +824,10 @@ impl super::CyberneticsLoop {
             .should_emit_live(&condition, occurrence.is_transition);
         if should_emit_live {
             sent_live = if let Some(ref alerts_tx) = self.alerts_tx {
-                match alerts_tx.send(CurationInput::Alert(alert.clone())) {
+                match alerts_tx.send(alert.clone()) {
                     Ok(()) => true,
                     Err(e) => {
-                        tracing::warn!(target: "reg.cybernetics", error = %e, "Failed to send CurationInput::Alert via live channel — falling back to persistence");
+                        tracing::warn!(target: "reg.cybernetics", error = %e, "Failed to send RuntimeAlert via live channel — falling back to persistence");
                         false
                     }
                 }
@@ -862,7 +861,7 @@ impl super::CyberneticsLoop {
                         "domain": alert.domain,
                         "deficit": alert.deficit,
                         "threshold": alert.threshold,
-                        "severity": "Critical",
+                        "severity": alert.severity,
                         "escalated": true,
                         "message": alert.message,
                         "occurrence_count": alert.occurrence_count,
@@ -912,18 +911,21 @@ impl super::CyberneticsLoop {
             // -- VarietyDeficit AboveSetPoint -------------------------------
             RegulationReason::VarietyDeficitExceeded => {
                 let at = proposed.action_type;
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    at,
-                    RegulatoryActionParams::with_data(
-                        "variety_deficit_exceeded",
-                        RegulationData::VarietyDeficitExceeded {
-                            deficit: dev.signal.value,
-                            threshold: dev.signal.set_point,
-                        },
-                    ),
-                    dev.signal.metric.as_str().into(),
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        at,
+                        RegulatoryActionParams::with_data(
+                            proposed.reason.as_str(),
+                            RegulationData::VarietyDeficitExceeded {
+                                deficit: dev.signal.value,
+                                threshold: dev.signal.set_point,
+                            },
+                        ),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
 
             // -- ToolReliability BelowSetPoint ------------------------------
@@ -939,31 +941,35 @@ impl super::CyberneticsLoop {
                     );
                 }
                 let at = proposed.action_type;
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    at,
-                    RegulatoryActionParams::with_data(
-                        "tool_reliability_degraded",
-                        RegulationData::ToolReliabilityDegraded {
-                            reliability: dev.signal.value,
-                            threshold: dev.signal.set_point,
-                        },
-                    ),
-                    dev.signal.metric.as_str().into(),
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        at,
+                        RegulatoryActionParams::with_data(
+                            proposed.reason.as_str(),
+                            RegulationData::ToolReliabilityDegraded {
+                                reliability: dev.signal.value,
+                                threshold: dev.signal.set_point,
+                            },
+                        ),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
             // -- Observational metrics → Notify (no substitution ladder) --
             RegulationReason::LowConfidenceCountObserved
             | RegulationReason::ConsolidationCandidatesObserved
             | RegulationReason::PendingEscalationsObserved
-            | RegulationReason::InferenceHealthForecastAdvisory => {
-                Some(RegulatoryAction::with_metric(
+            | RegulationReason::InferenceHealthForecastAdvisory => Some(
+                RegulatoryAction::with_metric(
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::reason(proposed.reason.as_str()),
-                    dev.signal.metric.as_str().into(),
-                ))
-            }
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // -- Meta-regulatory and domain-specific Escalate dispositions.
             //    These carry NoData when no quantitative variant exists.
             RegulationReason::AlgedonicEventsExceeded
@@ -972,29 +978,35 @@ impl super::CyberneticsLoop {
             | RegulationReason::MemoryLifeLow
             | RegulationReason::MemoryStoreGrowth
             | RegulationReason::CircuitBreakerOpen
-            | RegulationReason::ModelUnavailable => Some(RegulatoryAction::with_metric(
-                proposed.target,
-                proposed.action_type,
-                RegulatoryActionParams::reason(proposed.reason.as_str()),
-                dev.signal.metric.as_str().into(),
-            )),
+            | RegulationReason::ModelUnavailable => Some(
+                RegulatoryAction::with_metric(
+                    proposed.target,
+                    proposed.action_type,
+                    RegulatoryActionParams::reason(proposed.reason.as_str()),
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry the observed storm count into escalation evidence.
-            RegulationReason::OcrSilentFailuresExceeded => Some(RegulatoryAction::with_metric(
-                proposed.target,
-                proposed.action_type,
-                RegulatoryActionParams::with_data(
-                    proposed.reason.as_str(),
-                    RegulationData::OcrSilentFailuresExceeded {
-                        count: dev.signal.value,
-                        threshold: dev.signal.set_point,
-                    },
-                ),
-                dev.signal.metric.as_str().into(),
-            )),
+            RegulationReason::OcrSilentFailuresExceeded => Some(
+                RegulatoryAction::with_metric(
+                    proposed.target,
+                    proposed.action_type,
+                    RegulatoryActionParams::with_data(
+                        proposed.reason.as_str(),
+                        RegulationData::OcrSilentFailuresExceeded {
+                            count: dev.signal.value,
+                            threshold: dev.signal.set_point,
+                        },
+                    ),
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry the stuck-experiment count into escalation evidence; the
             // delivery path enriches the board card's context with the ids.
-            RegulationReason::ExperimentationStuckExperimentsExceeded => {
-                Some(RegulatoryAction::with_metric(
+            RegulationReason::ExperimentationStuckExperimentsExceeded => Some(
+                RegulatoryAction::with_metric(
                     proposed.target,
                     proposed.action_type,
                     RegulatoryActionParams::with_data(
@@ -1004,9 +1016,10 @@ impl super::CyberneticsLoop {
                             threshold: dev.signal.set_point,
                         },
                     ),
-                    dev.signal.metric.as_str().into(),
-                ))
-            }
+                    dev.signal.metric,
+                )
+                .with_severity(proposed.severity()),
+            ),
             // Carry typed fleet-health data so extract_deficit_threshold can
             // populate the advisory context with real counts instead of (0, 0).
             RegulationReason::ContextServerFleetDegraded => {
@@ -1025,12 +1038,15 @@ impl super::CyberneticsLoop {
                     // pre-fix behavior.
                     RegulationData::NoData
                 };
-                Some(RegulatoryAction::with_metric(
-                    proposed.target,
-                    proposed.action_type,
-                    RegulatoryActionParams::with_data(proposed.reason.as_str(), data),
-                    dev.signal.metric.as_str().into(),
-                ))
+                Some(
+                    RegulatoryAction::with_metric(
+                        proposed.target,
+                        proposed.action_type,
+                        RegulatoryActionParams::with_data(proposed.reason.as_str(), data),
+                        dev.signal.metric,
+                    )
+                    .with_severity(proposed.severity()),
+                )
             }
         }
     }

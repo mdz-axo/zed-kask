@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::loops::SenseReading;
 use crate::runtime::RegulationLedger;
 
 /// The window is capped and keeps recency: the oldest records drop out, so
@@ -57,7 +58,7 @@ async fn sensor_bus_replaces_late_wired_metric_source() {
     let report = bus.sense_all(LoopId::Cybernetics).await;
     assert_eq!(report.signals.len(), 1);
     assert_eq!(report.signals.first().map(|signal| signal.value), Some(1.0));
-    assert_eq!(report.reading, SenseReading::Empty);
+    assert_eq!(report.coverage.reading(), SenseReading::Empty);
 }
 
 struct NoDataSensor;
@@ -83,33 +84,41 @@ async fn sensor_bus_keeps_no_data_distinct_from_unavailable() {
     let idle = SensorBus::new();
     idle.register(SignalMetric::ToolReliability, Arc::new(NoDataSensor));
     assert_eq!(
-        idle.sense_all(LoopId::Cybernetics).await.reading,
+        idle.sense_all(LoopId::Cybernetics).await.coverage.reading(),
         SenseReading::Idle
     );
 
     let faulted = SensorBus::new();
     faulted.register(SignalMetric::TripleCount, Arc::new(UnavailableSensor));
     let report = faulted.sense_all(LoopId::Cybernetics).await;
-    assert_eq!(report.reading, SenseReading::Fault);
+    assert_eq!(report.coverage.reading(), SenseReading::Fault);
     assert!(report.signals.is_empty());
+    assert_eq!(report.coverage.unavailable, vec![SignalMetric::TripleCount]);
 
     let mixed = SensorBus::new();
     mixed.register(SignalMetric::TripleCount, Arc::new(UnavailableSensor));
     mixed.register(SignalMetric::ToolReliability, Arc::new(FixedSensor(0.0)));
     let report = mixed.sense_all(LoopId::Cybernetics).await;
-    assert_eq!(report.reading, SenseReading::Fault);
+    assert_eq!(report.coverage.reading(), SenseReading::Fault);
     assert_eq!(report.signals.len(), 1, "a real measurement is retained");
+    assert_eq!(
+        report.coverage.measured,
+        vec![SignalMetric::ToolReliability]
+    );
+    assert_eq!(report.coverage.unavailable, vec![SignalMetric::TripleCount]);
 
     let no_data = SensorBus::new();
     no_data.register(SignalMetric::ToolReliability, Arc::new(NoDataSensor));
     no_data.register(SignalMetric::VarietyDeficit, Arc::new(FixedSensor(0.0)));
     let report = no_data.sense_all(LoopId::Cybernetics).await;
     assert_eq!(
-        report.reading,
-        SenseReading::Idle,
-        "one legitimate no-data source prevents a fabricated healthy reading"
+        report.coverage.reading(),
+        SenseReading::Partial,
+        "mixed coverage is partial observation, not total non-observation"
     );
     assert_eq!(report.signals.len(), 1, "the real measurement is retained");
+    assert_eq!(report.coverage.measured, vec![SignalMetric::VarietyDeficit]);
+    assert_eq!(report.coverage.no_data, vec![SignalMetric::ToolReliability]);
 }
 
 /// The variety feed is the tool-dispatch twin of the outcome feed: one

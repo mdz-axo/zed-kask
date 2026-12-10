@@ -15,15 +15,25 @@ use crate::id::WebID;
 
 // ── CuratorDirective — Curation → Cybernetics directives ────────────────────
 
-/// Severity level for domain escalations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Severity level for domain escalations and algedonic alerts.
+///
+/// The single severity vocabulary for both Curation (`CuratorDirective`) and
+/// Regulation (`RuntimeAlert`, `RegulatoryAction`). The former
+/// `hkask_regulation::AlertSeverity` was consolidated here 2026-12-09; its
+/// PascalCase serde representation is retained as a decode alias so
+/// historical regulation rows still deserialize.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EscalationSeverity {
     /// Informational — no action needed.
+    #[serde(alias = "Info")]
     Info,
     /// Warning — attention recommended.
+    #[serde(alias = "Warning")]
     Warning,
     /// Critical — immediate attention required.
+    #[default]
+    #[serde(alias = "Critical")]
     Critical,
 }
 
@@ -41,24 +51,25 @@ impl std::fmt::Display for EscalationSeverity {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CuratorDirective {
-    CalibrateThreshold {
-        domain: String,
-        new_threshold: u64,
-    },
+    /// Adjust a domain's variety threshold. The effect is process-lifetime:
+    /// it is applied to the live `AlgedonicManager` and is not replayed
+    /// after an editor restart (the acknowledgment is archived).
+    CalibrateThreshold { domain: String, new_threshold: u64 },
     /// Override energy budget beyond Cybernetics set-points.
     ///
     /// This is the Curation-level metacognitive override for an agent's
     /// governed per-window call cap. It is distinct from inference resilience.
-    OverrideEnergyBudget {
-        agent: WebID,
-        new_budget: u64,
-    },
+    /// The effect is process-lifetime: it is applied to live state and is not
+    /// replayed after an editor restart (the acknowledgment is archived).
+    OverrideEnergyBudget { agent: WebID, new_budget: u64 },
     /// Replenish an agent's energy budget by a specific amount.
     ///
     /// Used when an agent has exhausted its budget but Curation
     /// \[NORMATIVE\] determines it should continue operating. This is the
     /// Curator's ability to inject energy into the system (P9 — Homeostatic
-    /// Self-Regulation), governed by human/curator authority.
+    /// Self-Regulation), governed by human/curator authority. The effect is
+    /// process-lifetime: it is applied to live state and is not replayed
+    /// after an editor restart (the acknowledgment is archived).
     ReplenishBudget {
         agent: WebID,
         amount: u64,
@@ -71,9 +82,9 @@ pub enum CuratorDirective {
     ///
     /// Removes the agent from the active-overrides registry so that
     /// normal replenishment resumes. This is the inverse of `OverrideEnergyBudget`.
-    ClearOverride {
-        agent: WebID,
-    },
+    /// The effect is process-lifetime: it is applied to live state and is not
+    /// replayed after an editor restart (the acknowledgment is archived).
+    ClearOverride { agent: WebID },
     /// Escalate a domain-level variety deficit or quality threat to the user.
     ///
     /// Narrows the variety gap: the system has ~500 distinct operations but
@@ -140,7 +151,7 @@ fn default_drift_threshold() -> f64 {
 ///
 /// Lives in `hkask-types`, not `hkask-regulation`
 /// (curation regulates cybernetics — its config belongs in the foundation layer).
-/// YAML loading remains in `hkask-regulation` (requires `serde_yaml_neo`).
+/// YAML loading remains in `hkask-regulation` (requires `serde_yaml_ng`).
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct CurationThresholdConfig {
     #[serde(default = "default_coherence_threshold")]

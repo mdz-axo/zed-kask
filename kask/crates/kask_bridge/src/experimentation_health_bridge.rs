@@ -91,8 +91,8 @@ impl ExperimentationHealthSource for BridgeExperimentationHealthSource {
 mod tests {
     use super::*;
     use hkask_experimentation::types::{
-        Prediction, RUBRIC_KIND_IMPLEMENTATION, RUBRIC_KIND_METRIC, Rubric, RubricVerification,
-        VARIANT_ROLE_BASELINE,
+        FitnessKind, Prediction, RUBRIC_KIND_IMPLEMENTATION, RUBRIC_KIND_METRIC, Rubric,
+        RubricVerification, VARIANT_ROLE_BASELINE,
     };
     use hkask_storage::database::sqlite::SqliteDriver;
 
@@ -142,6 +142,7 @@ mod tests {
                 budget: &serde_json::json!({"max_runs": 9}),
                 max_runs: 9,
                 linked_goal_id: None,
+                continues_experiment_id: None,
                 experiment_key: None,
                 design_spec: None,
             })
@@ -165,6 +166,7 @@ mod tests {
                 &serde_json::json!({"pass_rate": 0.5}),
                 None,
                 &[],
+                FitnessKind::Admission,
             )
             .expect("fitness at the ceiling");
 
@@ -178,7 +180,7 @@ mod tests {
         // A verdict un-sticks it: the experiment resolves and leaves the
         // running set entirely.
         // (Resolved experiments are never stuck — stuck_running filters on
-        // STATUS_RUNNING; this is pinned in the experimentation crate's snapshot
+        // ExperimentStatus::Running; this is pinned in the experimentation crate's snapshot
         // tests. Here the budget-spent branch is the bridge's own path.)
     }
 }

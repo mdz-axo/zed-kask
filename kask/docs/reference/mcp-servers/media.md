@@ -1,7 +1,7 @@
 ---
 title: "Media MCP Server Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "0.44.1"
 status: "Active"
 domain: "Composition"
@@ -31,7 +31,7 @@ research-evidence source.
 ```mermaid
 flowchart TD
     binary["main.rs binary — #[tokio::main] → run()"]
-    run["run() — hkask_mcp_media.rs:489"]
+    run["run() — hkask_mcp_media.rs:635"]
     port["InferencePort: vision/chat/embed via IPC; transcription child-local"]
     db["GalleryStore — SQLite file DB, no in-memory fallback"]
     ffmpeg["FfmpegRunner::detect — + YtDlpRunner::detect"]
@@ -52,8 +52,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-006
-verified_date: 2026-12-04
-verified_against: kask/mcp-servers/hkask-mcp-media/src/main.rs:6-9; kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:192,464-479,489; kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21
+verified_date: 2026-12-09
+verified_against: kask/mcp-servers/hkask-mcp-media/src/main.rs:6-9; kask/mcp-servers/hkask-mcp-media/src/hkask_mcp_media.rs:297,554,635; kask/mcp-servers/hkask-mcp-media/src/tool_surface_tests.rs:16-21
 status: VERIFIED
 -->
 
@@ -304,7 +304,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-008
-verified_date: 2026-12-05
+verified_date: 2026-12-09
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180,625-657,788-903
 status: VERIFIED
 -->
@@ -358,7 +358,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-007
-verified_date: 2026-12-05
+verified_date: 2026-12-09
 verified_against: kask/mcp-servers/hkask-mcp-media/src/gallery/store.rs:151-180,625-657,788-903
 status: VERIFIED
 -->

@@ -222,7 +222,7 @@ There is no `KaskGuardSettings` struct. Direct chat is unguarded (provider-side 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `consolidation_cadence_secs` | `u64` | `300` | 0 = disabled; otherwise at least 60s. First pass waits one interval; cadences above one hour are preserved. Since 2026-11-06 (D100 item 4) the one timer carries BOTH stores' consolidation passes and the private forgetting leg — 0 is the single "no automated passes" switch |
-| `confidence_floor` | `f64` | `0.3` | Memory retention floor (0.0–1.0). The consolidation pass deletes rows at or below it; emitted as `HKASK_MEMORY_CONFIDENCE_FLOOR` for the curator MCP server (on difference from the default), whose write responses warn (`deferred_delete`) when a write lands at or below it (CU-31 b) |
+| `confidence_floor` | `f64` | `0.3` | Memory retention floor (0.0–1.0). The consolidation pass deletes auto-prunable episodic rows (`curator:thread:`, `skill_use_issue:`) at or below it; knowledge-layer rows are protected and counted as `protected_count`. Emitted as `HKASK_MEMORY_CONFIDENCE_FLOOR` for the curator MCP server (on difference from the default), whose write responses warn (`deferred_delete`) when an auto-prunable write lands at or below it (CU-31 b) |
 | `recall_limit` | `u32` | `5` | Max snippets retrieved for context injection |
 | `recall_min_confidence` | `f64` | `0.3` | Min confidence for injection (0.0–1.0) |
 | `auto_inject` | `bool` | `true` | Auto-inject recalled memories into prompts |

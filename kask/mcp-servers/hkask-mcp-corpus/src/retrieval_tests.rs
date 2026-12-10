@@ -658,7 +658,7 @@ async fn style_tools_classify_provider_failures_without_losing_detail() {
     });
     std::fs::write(
         &config_path,
-        serde_yaml_neo::to_string(&config).expect("cognition YAML"),
+        serde_yaml_ng::to_string(&config).expect("cognition YAML"),
     )
     .expect("config file");
     let inference_cases = [
@@ -810,7 +810,7 @@ async fn style_tools_classify_provider_failures_without_losing_detail() {
         config["jinja2_template"] = json!(template);
         std::fs::write(
             &config_path,
-            serde_yaml_neo::to_string(&config).expect("cognition YAML"),
+            serde_yaml_ng::to_string(&config).expect("cognition YAML"),
         )
         .expect("config file");
         let port = Arc::new(RecordingPort::default());
@@ -1021,7 +1021,7 @@ async fn dimension_centroid_tool_and_rewrite_validation_round_trip() {
     });
     std::fs::write(
         &config_path,
-        serde_yaml_neo::to_string(&config).expect("yaml"),
+        serde_yaml_ng::to_string(&config).expect("yaml"),
     )
     .expect("config file");
     let rewrite = |dimension: &str| crate::tools::compose_tools::RewriteRequest {
@@ -1133,7 +1133,7 @@ async fn rewrite_centroid_lookup_failure_is_not_missing() {
     let config_path = directory.path().join("cognition.yaml");
     std::fs::write(
         &config_path,
-        serde_yaml_neo::to_string(&config).expect("yaml"),
+        serde_yaml_ng::to_string(&config).expect("yaml"),
     )
     .expect("config");
     let port = Arc::new(RecordingPort {

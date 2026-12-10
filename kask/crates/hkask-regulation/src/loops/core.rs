@@ -4,7 +4,31 @@
 
 use super::actions::RegulatoryAction;
 use super::signals::Deviation;
-use crate::algedonic::RuntimeAlert;
+
+/// Delivery outcome of the typed dispositions one cycle routed.
+///
+/// `typed` counts every disposition sent through a delivery boundary;
+/// `retained` counts those a durable review surface accepted; `lost` counts
+/// the remainder. Notify is a handled observation, so it is retained by
+/// construction. Shared by CyberneticsLoop's alert routing and
+/// MetacognitionLoop's skill-feedback routing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct DeliveryTally {
+    pub(crate) typed: u64,
+    pub(crate) retained: u64,
+    pub(crate) lost: u64,
+}
+
+impl DeliveryTally {
+    pub(crate) fn record(&mut self, retained: bool) {
+        self.typed = self.typed.saturating_add(1);
+        if retained {
+            self.retained = self.retained.saturating_add(1);
+        } else {
+            self.lost = self.lost.saturating_add(1);
+        }
+    }
+}
 
 /// Loop identifiers for the 4-loop model.
 ///
@@ -41,7 +65,7 @@ impl std::fmt::Display for LoopId {
 
 /// What triggered this regulation cycle.
 ///
-/// Adapted from Fermi's `TriggerReason` pattern — recording provenance
+/// Adapted from the trigger-reason pattern — recording provenance
 /// enables Regulation to correlate trigger type with regulatory effectiveness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +79,7 @@ pub enum TriggerOrigin {
     /// Triggered by an external event (regulation record, goal transition, etc.).
     EventDriven,
     /// Model-initiated but human-gated — a skill's PDCA loop reached a stage
-    /// that needs a person AND a model that obliges (Fermi `Prompted`).
+    /// that needs a person AND a model that obliges (prompted).
     /// Distinct from `Manual` (operator-initiated): `Prompted` is
     /// model-initiated, the human gates rather than drives. Example:
     /// `algedonic-review` step 4 (ACT — Execute operator decisions) — the
@@ -75,14 +99,20 @@ pub enum TriggerOrigin {
 pub struct LoopMetrics {
     /// Milliseconds between sense start and act completion (loop latency).
     pub delay_ms: u64,
-    /// Fraction of deviations that produced a typed disposition, bounded to
-    /// 0.0–1.0. Both `Notify` and `Escalate` are handled responses.
+    /// Fraction of deviations whose typed disposition was retained by a
+    /// durable feedback surface, bounded to 0.0–1.0. Both `Notify` and
+    /// `Escalate` are handled responses; a computed-but-lost disposition
+    /// does not count as coverage.
     pub response_coverage: f64,
     /// How well actions match deviations (0.0–1.0).
     /// 1.0 = every deviation had a corresponding action (or no deviations
     /// detected — trivially matched). 0.0 = deviations detected but none matched.
     /// Computed as: matched_deviations / total_deviations.
     pub fidelity_score: f64,
+    /// Deviations that received no typed disposition this cycle.
+    pub undispositioned: u64,
+    /// Typed dispositions no durable feedback surface retained this cycle.
+    pub delivery_failures: u64,
     /// What triggered this tick.
     pub trigger: TriggerOrigin,
 }
@@ -93,7 +123,8 @@ impl Default for LoopMetrics {
             delay_ms: 0,
             response_coverage: 1.0,
             fidelity_score: 1.0,
-
+            undispositioned: 0,
+            delivery_failures: 0,
             trigger: TriggerOrigin::Scheduled,
         }
     }
@@ -116,26 +147,30 @@ impl LoopMetrics {
         elapsed_ms: u64,
         deviations: &[Deviation],
         actions: &[RegulatoryAction],
+        delivery: &DeliveryTally,
+        undispositioned: u64,
         trigger: TriggerOrigin,
     ) -> Self {
         // Response coverage. When no deviations exist, the loop is
         // trivially responsive (it responded to all zero deviations) — 1.0,
         // not 0.0. Reporting 0.0 when healthy makes "broken" and "healthy"
-        // indistinguishable to the operator.
+        // indistinguishable to the operator. Coverage counts retained
+        // dispositions, so a computed-but-lost action is not coverage.
         let response_coverage = if deviations.is_empty() {
             1.0
         } else {
-            (actions.len() as f64 / deviations.len() as f64).min(1.0)
+            (delivery.retained as f64 / deviations.len() as f64).min(1.0)
         };
 
-        // Fidelity: count how many deviations had a matching action by metric_name.
+        // Fidelity: count how many deviations had a matching action by typed
+        // metric identity. A missing metric never falls back to parsing the
+        // human-readable reason string.
         let matched = deviations
             .iter()
             .filter(|d| {
-                let metric_str = d.signal.metric.as_str();
                 actions
                     .iter()
-                    .any(|a| a.metric_name.as_deref() == Some(metric_str))
+                    .any(|action| action.metric == Some(d.signal.metric))
             })
             .count() as f64;
         let fidelity_score = if deviations.is_empty() {
@@ -143,38 +178,45 @@ impl LoopMetrics {
         } else {
             matched / deviations.len() as f64
         };
-        // All matches use metric_name directly.
-
         Self {
             delay_ms: elapsed_ms,
             response_coverage,
             fidelity_score,
-
+            undispositioned,
+            delivery_failures: delivery.lost,
             trigger,
         }
     }
 }
 
-// ── Trust/absence assembly layer (Fermi LoopView) ──────────────────────────
+// ── Trust/absence assembly layer (loop-view assembly) ──────────────────────────
 
-/// Four-way absence distinction for sense inputs (Fermi `panel_absence` module).
+/// Five-way absence/coverage distinction for sense inputs (loop-view absence
+/// module).
 ///
 /// The `.rules` `unwrap_or(0)` trap exists because this distinction is missing:
 /// a DB outage returning 0 is read as "no deviation." This enum makes the
 /// distinction a type — `Empty` is a real zero, `Fault` is an error, `Unknown`
-/// is a None, and `Idle` means the sensor hasn't ticked yet.
+/// is a None, `Idle` means the sensor hasn't ticked yet, and `Partial` means
+/// some metrics were measured while others legitimately had no data.
 ///
-/// Fermi's defining discipline: empty is never blank. `idle` / `fault` /
-/// `unknown` are distinct; unobserved counters are neither healthy nor broken.
+/// The defining discipline: empty is never blank. `idle` / `fault` /
+/// `unknown` / `partial` are distinct; unobserved counters are neither healthy
+/// nor broken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SenseReading {
     /// No data — counter at 0, but the sensor ticked and returned 0. This is
     /// a real measurement, not an absence.
     Empty,
-    /// Wired but not yet ticked — the sensor has never run. Distinct from
-    /// `Empty` (which is a real zero) and `Fault` (which is an error).
+    /// Wired but not yet ticked, or every registered source had no data.
+    /// Distinct from `Empty` (which is a real zero), `Partial` (which has
+    /// some measurements), and `Fault` (which is an error).
     Idle,
+    /// Some metrics produced a real measurement while others legitimately had
+    /// no data. Partial coverage is not a fault and must not mask a real
+    /// regulation defect reported by a measured metric.
+    Partial,
     /// Tick fired but returned an error — the sensor is broken. Distinct
     /// from `Unknown` (which is a None, not an error).
     Fault,
@@ -183,7 +225,7 @@ pub enum SenseReading {
     Unknown,
 }
 
-/// Does the loop's output chain produce? (Fermi `loop_model` module)
+/// Does the loop's output chain produce? (loop-view production module)
 ///
 /// Answers: is the loop emitting actions in response to deviations? A loop
 /// that is wired but never ticks is `NotProducing`; a loop that ticks but
@@ -204,7 +246,7 @@ pub enum LoopModel {
     NotProducing,
 }
 
-/// Does the output carry the signal? (Fermi `outcome_trust` module)
+/// Does the output carry the signal? (loop-view outcome-trust module)
 ///
 /// Answers: when the loop produces actions, do those actions actually move
 /// the metric? This was the impact-verification layer (the rollout-impact
@@ -225,7 +267,7 @@ pub enum OutcomeTrust {
     Unverified,
 }
 
-/// Has the writer ever run? (Fermi `liveness_trust` module)
+/// Has the writer ever run? (loop-view liveness module)
 ///
 /// Answers: has the loop's tick ever fired? `NeverRun` means the loop is wired
 /// but has never ticked (the dominant failure mode — a loop that reports
@@ -246,7 +288,7 @@ pub enum LivenessTrust {
 
 /// The composite reading from the trust/absence assembly layer.
 ///
-/// This is the Fermi `LoopView.reading` — the four modules compose into a
+/// This is the loop-view reading — the four modules compose into a
 /// single verdict that distinguishes wiring-closed from turning from working.
 /// The defining discipline: **wiring-closed ≠ turning ≠ working**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -293,7 +335,7 @@ impl std::fmt::Display for Reading {
     }
 }
 
-/// Trust/absence assembly layer (Fermi `LoopView`).
+/// Trust/absence assembly layer (loop-view assembly).
 ///
 /// Composes four modules into a `Reading`:
 /// - `loop_model` — does the chain produce?
@@ -310,13 +352,13 @@ impl std::fmt::Display for Reading {
 /// signal?).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LoopView {
-    /// Does the chain produce? (Fermi `loop_model`)
+    /// Does the chain produce? (loop-view production)
     pub loop_model: LoopModel,
-    /// Is empty idle/faulty/unknowable? (Fermi `panel_absence`)
+    /// Is empty idle/faulty/unknowable? (loop-view absence)
     pub panel_absence: SenseReading,
-    /// Does output carry the signal? (Fermi `outcome_trust`)
+    /// Does output carry the signal? (loop-view outcome trust)
     pub outcome_trust: OutcomeTrust,
-    /// Has the writer ever run? (Fermi `liveness_trust`)
+    /// Has the writer ever run? (loop-view liveness)
     pub liveness_trust: LivenessTrust,
     /// The composite reading — wiring-closed, turning, homeostatic, broken,
     /// or unobserved.
@@ -348,26 +390,28 @@ impl LoopView {
     /// Priority order (first match wins):
     /// 1. `NeverRun` -> `WiringClosed` — the loop is wired but has never
     ///    ticked. This is the dominant failure mode.
-    /// 2. `Fault` -> `Broken` — the sensor is broken, so the loop is turning
-    ///    but can't sense.
-    /// 3. `Unknown` -> `Unobserved` — we can't read the sensor.
-    /// 4. `Idle` -> `Unobserved` — the sensor hasn't ticked; nothing is
-    ///    observed, and claiming homeostasis would fabricate an observation.
+    /// 2. `Fault` -> `Broken` — a configured sensor source is unreadable.
+    /// 3. `Stalled` -> `Broken` — deviations exist with no typed
+    ///    disposition (sensed, then dropped with no action) or a typed
+    ///    disposition was not retained (computed, then lost). Missing or
+    ///    quiet coverage must never mask this live defect.
+    /// 4. `Unknown` -> `Unobserved` — we can't read the sensor.
     /// 5. `NotProducing` -> `WiringClosed` — the chain is wired but not
     ///    turning (no ticks firing).
     /// 6. `Untrusted` -> `Broken` — the loop is turning but actions are
     ///    making things worse.
-    /// 7. `Stalled` -> `Broken` — deviations exist with no typed
-    ///    disposition (sensed, then dropped with no action) or a typed
-    ///    disposition was not retained (computed, then lost): both are live
-    ///    defects rather than "not enough data".
-    /// 8. `Trusted` + `Producing` -> `Turning` — the loop is turning and
+    /// 7. `Idle` -> `Unobserved` — no registered source produced a
+    ///    measurement; claiming homeostasis would fabricate an observation.
+    /// 8. `Stale` -> `WiringClosed` — the writer stopped; a stale loop
+    ///    cannot claim a current Homeostatic/Turning observation. Stronger
+    ///    fault/stalled evidence above keeps precedence over staleness.
+    /// 9. `Trusted` + `Producing` -> `Turning` — the loop is turning and
     ///    working with verified impact.
-    /// 9. `Producing` + `Unverified` -> `Homeostatic` — the loop is turning
-    ///    and met its latest cycle's demand (no deviations, or all
-    ///    dispositioned); impact is unverified, stated as a caveat rather
-    ///    than collapsing the state into "not enough data".
-    /// 10. Default -> `Unobserved` — genuinely not enough data to tell.
+    /// 10. `Producing` -> `Homeostatic` — the loop met its latest cycle's
+    ///     demand with impact unverified. `Partial` coverage reaches this
+    ///     branch: measured signals determine demand; the coverage caveat is
+    ///     rendered separately rather than promoted to full observability.
+    /// 11. Default -> `Unobserved` — genuinely not enough data to tell.
     pub fn compute_reading(
         loop_model: LoopModel,
         panel_absence: SenseReading,
@@ -388,14 +432,16 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 3: If we can't read the sensor, we can't tell the state.
-        if panel_absence == SenseReading::Unknown {
-            return Reading::Unobserved;
+        // Priority 3: Unmet demand is a live defect independent of coverage. It
+        // used to sit below Idle, so one quiet sensor could hide another
+        // sensor's undispositioned deviation or lost delivery. A measured
+        // signal must remain actionable even when a sibling has no data.
+        if loop_model == LoopModel::Stalled {
+            return Reading::Broken;
         }
 
-        // Priority 4: An unticked sensor observes nothing — homeostasis
-        // would be a fabricated observation.
-        if panel_absence == SenseReading::Idle {
+        // Priority 4: If we can't read the sensor, we can't tell the state.
+        if panel_absence == SenseReading::Unknown {
             return Reading::Unobserved;
         }
 
@@ -411,26 +457,29 @@ impl LoopView {
             return Reading::Broken;
         }
 
-        // Priority 7: Demand unmet — a deviation with no typed disposition
-        // (the unacknowledged-alarm class) or a typed disposition whose
-        // delivery was not retained (the computed-but-lost class). This used
-        // to fall to the default `Unobserved` ("not enough data"), reading a
-        // live defect as an absence (observed live through 2026-11-02: the
-        // chronic `deviations: 1, advisories_computed: 0` signature read
-        // `unobserved` for weeks while a below-threshold native-first rate
-        // was silently dropped by the policy).
-        if loop_model == LoopModel::Stalled {
-            return Reading::Broken;
+        // Priority 7: No registered source produced a measurement. This is
+        // a quiet observation window, not an unreadable sensor; the status
+        // surface renders that distinction from the coverage list.
+        if panel_absence == SenseReading::Idle {
+            return Reading::Unobserved;
         }
 
-        // Priority 8: If the output is trusted and the chain is producing,
+        // Priority 8: If the writer stopped, a current Homeostatic/Turning
+        // observation would be fabricated from stale state.
+        if liveness_trust == LivenessTrust::Stale {
+            return Reading::WiringClosed;
+        }
+
+        // Priority 9: If the output is trusted and the chain is producing,
         // the loop is turning and working.
         if outcome_trust == OutcomeTrust::Trusted && loop_model == LoopModel::Producing {
             return Reading::Turning;
         }
 
-        // Priority 9: The chain met its cycle's demand with impact
+        // Priority 10: The chain met its cycle's demand with impact
         // unverified — healthy homeostasis, the ordinary quiet session.
+        // `Partial` coverage reaches this branch: demand is assessed on the
+        // measured signals, while the status surface names the quiet ones.
         // `Unverified` is the only production outcome reading since the
         // rollout-impact pathway retired (2026-10-31); before this branch
         // every such session read `Unobserved` indefinitely.
@@ -443,10 +492,10 @@ impl LoopView {
     }
 }
 
-// ── Declared door registry (Fermi STAGE_ACTIONS) ───────────────────────────
+// ── Declared door registry (stage-action registry) ───────────────────────────
 
 /// Registry of declared human doors for `Manual` and `Prompted` regulation
-/// stages (Fermi `STAGE_ACTIONS`). Maps `(trigger, stage_name)` to the MCP
+/// stages (stage-action registry). Maps `(trigger, stage_name)` to the MCP
 /// tool names that serve as the human door for that stage.
 ///
 /// The registry is the declared surface — the skill is the model-coordinated
@@ -508,17 +557,12 @@ impl StageActions {
 }
 
 // ── Inter-loop channel types ───────────────────────────────────────────────
-
-/// Cybernetics sends `Alert` through the `mpsc::Sender<CurationInput>` channel.
-///
-/// Each pathway gets its own typed `tokio::mpsc` channel. Channel identity
-/// replaces the former `LoopId` and `DispatchTarget` routing of the old
-/// Communication Loop.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum CurationInput {
-    /// Algedonic alert from Cybernetics (variety deficit escalation)
-    Alert(RuntimeAlert),
-}
+//
+// Cybernetics sends `RuntimeAlert` directly over the `tokio::mpsc` channel.
+// Each pathway gets its own typed channel; channel identity replaces the
+// former `LoopId` and `DispatchTarget` routing of the old Communication Loop.
+// The former single-variant `CurationInput::Alert` wrapper was removed
+// 2026-12-09: it added a layer without adding a distinction.
 
 #[cfg(test)]
 mod tests;

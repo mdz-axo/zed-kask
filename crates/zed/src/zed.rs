@@ -6719,6 +6719,7 @@ mod tests {
                 false,
                 cx,
             );
+            agent_ui::set_media_block_renderer_factory(hkask_viz_core::block_renderer);
 
             tasks_ui::init(cx);
             project::debugger::breakpoint_store::BreakpointStore::init(

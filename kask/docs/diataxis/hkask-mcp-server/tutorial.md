@@ -1,7 +1,7 @@
 ---
 title: "hkask-mcp-server — Tutorial: Build Your First MCP Server"
 audience: [developers new to hKask MCP servers]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "2.0.2"
 status: "Active"
 domain: "MCP"
@@ -28,7 +28,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MCPSRV-001
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:38-50,117-168; kask/crates/hkask-mcp-server/src/server/tool_execution.rs:75-96; kask/crates/hkask-mcp-server/src/server/transport.rs (run_stdio_server)
 status: VERIFIED
 -->

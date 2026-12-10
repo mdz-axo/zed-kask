@@ -76,7 +76,7 @@ pub(crate) const DEFAULT_MAX_ALERTS: usize = 200;
 /// 2026-10-19: the knob exists, the policy is unchanged until the operator
 /// sets it via `HKASK_REG_CONFIG` under the key `algedonic_events_max`).
 /// Only Critical alerts escalate to the board (`algedonic.rs` —
-/// `escalated: severity == AlertSeverity::Critical`), while the metric
+/// `escalated: severity == EscalationSeverity::Critical`), while the metric
 /// counts Warning too, so a loop that carries any standing advisory fires
 /// under the default — the operator calibrates that tolerance here rather
 /// than in a recompile. Bounds: a value at or above `max_alerts` is rejected
@@ -241,8 +241,8 @@ pub(crate) struct SetPointsConfig {
 impl SetPointsConfig {
     /// expect: "The system provides configurable regulation thresholds for the cybernetic control loop"
     /// Load set-points from a YAML string.
-    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml_neo::Error> {
-        serde_yaml_neo::from_str(yaml)
+    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml_ng::Error> {
+        serde_yaml_ng::from_str(yaml)
     }
 
     /// expect: "The system provides configurable regulation thresholds for the cybernetic control loop"

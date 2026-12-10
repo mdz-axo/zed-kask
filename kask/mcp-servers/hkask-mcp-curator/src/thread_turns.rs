@@ -58,8 +58,7 @@ mod tests {
 
     fn store() -> MemoryStore {
         let driver = SqliteDriver::in_memory_driver();
-        let h_mem_store =
-            hkask_storage::HMemStore::from_driver(Arc::clone(&driver)).expect("h_mem store");
+        let h_mem_store = hkask_storage::HMemStore::from_driver(Arc::clone(&driver));
         MemoryStore::try_new_without_embeddings(h_mem_store).expect("memory store")
     }
 

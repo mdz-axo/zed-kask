@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI gate: the duplication scan-base pin must name the second parent of the
-# most recent upstream merge.
+# most recent upstream merge that postdates it.
 #
 # The pin (kask/scripts/duplication-scan-base.txt) defines the fork-diverged
 # scan set the duplication ratchet measures against. A stale pin silently
@@ -13,6 +13,23 @@
 # The ratchet's own doctrine (check-duplication-ratchet.sh): "Refresh the
 # pin in the upstream-merge commit". This gate makes that doctrine
 # mechanical: it fails the moment a merge lands without refreshing the pin.
+#
+# Only a merge that postdates the pin can make it stale. A merge already in
+# the pin's ancestry is upstream's own history (or a sync the pin has
+# already recorded) and must not dictate the scan base. This matters after
+# a rebase-based upstream sync: the fork's history is linear, but a full
+# clone still carries upstream's old merge commits, so the most recent
+# merge can be years old (observed 2026-12-09: a 2024-02 upstream PR merge
+# whose second parent is a PR branch). Treating that as the sync point
+# would force the pin to a meaningless commit and widen the scan set to
+# nearly the whole tree. `--ancestry-path "$PIN"..HEAD` restricts the
+# search to merges that descend from the pin; when there are none, the
+# linear-history branch below verifies the pin directly.
+#
+# A pull_request checkout is itself a synthetic trial merge
+# ("Merge <head-sha> into <base-sha>", both full 40-hex SHAs). It is a CI
+# artifact, not an upstream sync, so it is skipped; every other post-pin
+# merge stays fail-closed.
 #
 # Exit codes: 0 = pin current, 1 = pin stale/missing/unverifiable.
 set -uo pipefail
@@ -35,7 +52,16 @@ PIN="$(head -n1 "$PIN_FILE" | tr -d '[:space:]')"
   exit 1
 }
 
-MERGE="$(git log --merges -1 --format=%H 2>/dev/null)"
+MERGE=""
+while IFS= read -r candidate; do
+  [ -n "$candidate" ] || continue
+  subject="$(git log -1 --format=%s "$candidate" 2>/dev/null)"
+  if [[ "$subject" =~ ^Merge\ [0-9a-f]{40}\ into\ [0-9a-f]{40}$ ]]; then
+    continue
+  fi
+  MERGE="$candidate"
+  break
+done < <(git log --merges --format=%H --ancestry-path "$PIN"..HEAD 2>/dev/null)
 if [ -n "$MERGE" ]; then
   SECOND="$(git rev-parse --verify -q "${MERGE}^2" 2>/dev/null)"
   [ -n "$SECOND" ] || {
@@ -46,7 +72,7 @@ if [ -n "$MERGE" ]; then
   if [ "$PIN" != "$SECOND" ]; then
     echo "FAIL: duplication scan-base pin is stale."
     echo "  pin:      $PIN"
-    echo "  expected: $SECOND (second parent of $MERGE)"
+    echo "  expected: $SECOND (second parent of $MERGE, the most recent merge after the pin)"
     echo "  Refresh it in the upstream-merge commit, together with duplication-ratchet-baseline.txt."
     exit 1
   fi
@@ -73,4 +99,4 @@ if git show-ref --verify --quiet refs/remotes/upstream/main; then
   fi
 fi
 
-echo "OK: duplication scan-base pin is current ($PIN, linear history)."
+echo "OK: duplication scan-base pin is current ($PIN; no upstream merge after the pin)."

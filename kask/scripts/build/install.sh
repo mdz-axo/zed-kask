@@ -9,14 +9,14 @@
 #
 # Usage:
 #   # Binary install (downloads the published release archive):
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
 #   # Source install (clones the tag and builds locally):
-#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash
 #   bash kask/scripts/build/install.sh --fast --skip-deps
 #
 # Environment variables:
 #   HKASK_VERSION       Tag to clone/install (default: derived from the workspace
-#                       Cargo.toml version, or 0.42.0 if unreadable; falls back
+#                       Cargo.toml version, or 0.42.1 if unreadable; falls back
 #                       to main only if HKASK_ALLOW_FALLBACK=true)
 #   HKASK_BINARY_MODE   Set to "true" by --binary
 #   HKASK_RELEASE_URL_BASE  Directory containing release archives (default:
@@ -43,7 +43,7 @@ _HKASK_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 if [ ! -f "$_HKASK_INSTALL_DIR/install-common.sh" ]; then
     echo "Error: install-common.sh not found beside install.sh." >&2
     echo "Use the bootstrap installer instead:" >&2
-    echo "  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary" >&2
     exit 1
 fi
 # shellcheck source=install-common.sh
@@ -104,7 +104,7 @@ clone_repo() {
             HKASK_VERSION="$(awk -F'"' '/^version *=* "/{print $2; exit}' "$local_root/Cargo.toml")"
         fi
         if [ -z "$HKASK_VERSION" ]; then
-            HKASK_VERSION="0.42.0"
+            HKASK_VERSION="0.42.1"
             log_warning "Could not derive version from Cargo.toml — using default $HKASK_VERSION"
         fi
     fi
@@ -169,7 +169,7 @@ install_binary_release() {
         fi
     fi
     if [ -z "$version" ]; then
-        version="0.42.0"
+        version="0.42.1"
         log_warning "Could not derive version — using default $version"
     fi
     case "$version" in
@@ -308,24 +308,46 @@ install_system_dependencies() {
 # repo's rust-toolchain.toml on the first cargo invocation inside the repo.
 
 install_rust() {
-    if command -v rustc >/dev/null 2>&1; then
+    # A rustup shim on PATH is not a usable toolchain: `command -v rustc`
+    # succeeds even when no default toolchain is configured, and the first
+    # cargo invocation then fails with "rustup could not choose a version".
+    # Verify both binaries actually run before declaring Rust present.
+    local rust_usable=false
+    if command -v rustc >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1 \
+        && rustc --version >/dev/null 2>&1 && cargo --version >/dev/null 2>&1; then
+        rust_usable=true
+    fi
+
+    if [ "$rust_usable" = true ]; then
         log "Rust already installed: $(rustc --version)"
     else
         log "Installing Rust toolchain via rustup..."
         if [ "${CI:-}" != "true" ]; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-            if [ -f "$HOME/.cargo/env" ]; then
-                # shellcheck disable=SC1091
-                source "$HOME/.cargo/env"
+            if command -v rustup >/dev/null 2>&1; then
+                # Rustup is present but has no usable default toolchain.
+                rustup default stable
+            else
+                curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+                if [ -f "$HOME/.cargo/env" ]; then
+                    # shellcheck disable=SC1091
+                    source "$HOME/.cargo/env"
+                fi
             fi
         else
             # Loud and truthful: this branch FAILS the install — a CI image
-            # without rustc must pre-provision it, not get an interactive
-            # rustup. The old "skipping" message contradicted the behavior:
-            # the last line before an abort must never say "skipping".
-            log_error "CI environment without rustc — CI images must pre-provision Rust (see kask-invariants.yml); refusing an interactive rustup install"
+            # without a usable toolchain must pre-provision it, not get an
+            # interactive rustup. The old "skipping" message contradicted the
+            # behavior: the last line before an abort must never say
+            # "skipping".
+            log_error "CI environment without a usable Rust toolchain — CI images must pre-provision Rust (see kask-invariants.yml); refusing an interactive rustup install"
             return 1
         fi
+    fi
+
+    # Fail closed: a shim that still cannot run rustc/cargo is not a toolchain.
+    if ! rustc --version >/dev/null 2>&1 || ! cargo --version >/dev/null 2>&1; then
+        log_error "Rust toolchain is not usable (rustc/cargo --version failed)"
+        return 1
     fi
 
     # rust-toolchain.toml auto-installs the pinned components (rustfmt, clippy,
@@ -384,10 +406,14 @@ build_hkask() {
     clone_repo
     local workspace_root="$HKASK_SOURCE_DIR"
 
-    run_preflight_checks "$workspace_root"
-
+    # Enter the workspace before any cargo invocation: rustup resolves the
+    # toolchain from the current directory's rust-toolchain.toml, so running
+    # the preflight checks from the caller's cwd can fail with "rustup could
+    # not choose a version" even when the pinned toolchain is installed.
     log "Building zed-kask in $workspace_root..."
     cd "$workspace_root"
+
+    run_preflight_checks "$workspace_root"
 
     # Cap concurrent rustc invocations. The release profile links the zed
     # binary with thin LTO — every package compiles at codegen-units=16 (the
@@ -936,7 +962,7 @@ Options:
 
 Environment Variables:
     HKASK_VERSION         Tag to install (default: derived from workspace
-                          Cargo.toml version, or 0.42.0 if unreadable)
+                          Cargo.toml version, or 0.42.1 if unreadable)
     HKASK_BINARY_MODE     true for --binary, false for --source
     HKASK_RELEASE_URL_BASE Directory containing release archives
                           (default: the v<version> GitHub release)
@@ -961,10 +987,10 @@ Runtime tools for full media/PDF functionality (not installed automatically):
 
 Examples:
     # Install the published binary release
-    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --binary
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
 
     # Build and install from the pinned source tag
-    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.0/script/install.sh | bash -s -- --source
+    curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --source
 
     # Quick rebuild from an existing checkout (parity flags, no LTO)
     bash kask/scripts/build/install.sh --source --fast --skip-deps

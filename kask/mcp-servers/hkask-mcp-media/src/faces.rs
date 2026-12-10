@@ -355,7 +355,7 @@ impl MediaServer {
         let sidecar_text = std::fs::read_to_string(&sidecar)
             .map_err(|e| MediaError::Io(format!("{}: failed to read sidecar: {}", fname, e)))?;
 
-        let parsed: FaceSidecar = serde_yaml_neo::from_str(&sidecar_text).map_err(|e| {
+        let parsed: FaceSidecar = serde_yaml_ng::from_str(&sidecar_text).map_err(|e| {
             MediaError::SidecarInvalid(format!(
                 "{}: invalid sidecar YAML: {}",
                 sidecar.display(),
@@ -524,7 +524,7 @@ impl MediaServer {
 }
 
 /// Resolve the default face reference folder: `{kask_data_dir}/mcp/media/faces/`.
-pub(crate) fn default_face_folder() -> Option<std::path::PathBuf> {
+pub(crate) fn default_face_folder() -> std::path::PathBuf {
     let dir =
         hkask_types::agent_paths::resolve_under_data_dir(std::path::Path::new("mcp/media/faces"));
     if let Some(parent) = dir.parent() {
@@ -537,7 +537,7 @@ pub(crate) fn default_face_folder() -> Option<std::path::PathBuf> {
             );
         }
     }
-    Some(dir)
+    dir
 }
 
 #[cfg(test)]

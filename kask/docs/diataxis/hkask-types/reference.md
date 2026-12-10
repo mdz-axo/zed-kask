@@ -1,7 +1,7 @@
 ---
 title: "hkask-types — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-05
+last_updated: 2026-12-09
 version: "2.6.1"
 status: "Active"
 domain: "Foundation"
@@ -84,7 +84,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-004
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/hkask_types.rs:7-53
 status: VERIFIED
 -->
@@ -173,7 +173,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-006
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/ports/inference_port.rs:115-183,184-431; kask/crates/hkask-types/src/ports/memory_port.rs:88-131; kask/crates/hkask-types/src/event.rs:497-546
 status: VERIFIED
 -->
@@ -191,13 +191,13 @@ status: VERIFIED
 
 | Type | Contract | Evidence |
 |---|---|---|
-| `RegulationRecord` | observer, span, phase, observation, optional regulation/outcome, parent, visibility | `kask/crates/hkask-types/src/event.rs:15-28` |
+| `RegulationRecord` | observer, span, phase, observation, optional regulation/outcome, parent, visibility | `kask/crates/hkask-types/src/event.rs:16-28` |
 | `SpanNamespace` | validated namespace wrapper | `kask/crates/hkask-types/src/event.rs:60-65` |
-| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:258-330` |
-| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:359-409` |
-| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:411-459` |
-| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:497-502` |
-| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:537-546` |
+| `SpanCategory` | Cybernetics, Curation, Inference, Memory, Skill, Unknown | `kask/crates/hkask-types/src/event.rs:260-281` |
+| `Span` | validated namespace plus full path | `kask/crates/hkask-types/src/event.rs:358-403` |
+| `SpanKind` | canonical reusable event pairs, including inference transition/recovery | `kask/crates/hkask-types/src/event.rs:405-442` |
+| `CyclePhase` | Sense, Compute, Compare, Act | `kask/crates/hkask-types/src/event.rs:488-494` |
+| `RegulationSink` | persistence and source-ID dedup port | `kask/crates/hkask-types/src/event.rs:528-537` |
 | `LedgerHealth`, `RegulationHealth`, `RegulationSpan` | Regulation measurements and typed namespace source | `kask/crates/hkask-types/src/regulation.rs:25-155` |
 
 ## Inference IPC surface
@@ -219,7 +219,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-010
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-ipc-wire/src/inference_ipc.rs:1-47,87-345
 status: VERIFIED
 -->
@@ -255,7 +255,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-005
-verified_date: 2026-09-28
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/agent_paths.rs:12-26,42-46,63-265
 status: VERIFIED
 -->
@@ -311,7 +311,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-002
-verified_date: 2026-09-28
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/agent_paths.rs:12-26,63-154,157-235,238-265,312-443
 status: VERIFIED
 -->
@@ -341,7 +341,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-TYPES-003
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-types/src/ports.rs:7-23; kask/crates/hkask-types/src/ports/inference_port.rs:17-40,101-431; kask/crates/hkask-types/src/ports/memory_port.rs:75,88-131; kask/crates/hkask-types/src/hkask_types.rs:77
 status: VERIFIED
 -->

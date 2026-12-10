@@ -108,7 +108,7 @@ The canonical product contains:
 
 ### `FindingsSpec` — `findings-spec-v1`
 
-Contains `design_spec_id`, seal/fingerprint when registered, real executor report references, observations, effect/uncertainty, deviations, missingness, validity limitations, auxiliary-failure localization, per-hypothesis conclusion, typed scientific outcome, exploratory findings, and reproduction/audit references. Evidence used to invent a refinement is exploratory; a refinement creates a new `HypothesisSpec` with lineage and requires a fresh sealed experiment or disjoint confirmatory set.
+Contains `design_spec_id`, seal/fingerprint when registered, real executor report references, observations, effect/uncertainty, deviations, missingness, validity limitations, auxiliary-failure localization, per-hypothesis conclusion, typed scientific outcome, exploratory findings, and reproduction/audit references. Evidence used to invent a refinement is exploratory; a refinement creates a new `HypothesisSpec` with lineage and requires a fresh sealed experiment or disjoint confirmatory set. When registered, keep the registry's stage-labelled report references (`baseline`, `admission`, `confirmation`, `held_out`) as distinct evidence classes; `declared_assumptions` remain unverified statements, not report references.
 
 ## Instructions
 
@@ -246,7 +246,9 @@ Use `lean-prover` only when an exact finite proposition is useful (for example o
 
 Name the exact executable seam and its typed report. Software/agent designs may bind test harnesses; empirical/observational designs may bind recorded external datasets or research runs when a live executor exists; physical, biological and human-subject designs bind a human-operated protocol and stop. An unavailable executor is not a negative scientific result.
 
-Return the complete `DesignSpec` to `hypothesis-testing`. Do not call the registry here.
+Return the complete `DesignSpec` to `hypothesis-testing`. Do not call the registry here. A revised `DesignSpec` is a new declaration with its own predecessor lineage; `hypothesis-testing` passes `continues_experiment_id` when that revision follows an earlier registry experiment. Continuation does not copy the parent's seal, variants, runs, budget, or resolution, and it is not an `experiment_key` replay.
+
+Before handoff, an optional read-only prior-art check may use the registry's `population_query`: newest-first compact summaries (id, hypothesis, layer, status) filtered by `layer` and `status`, 50 by default and at most 200. Step-1 normalization fixes the hypothesis; `layer` is the registry layer (`experiment_propose`'s closed enum), not the design's domain. Matching is the designer's judgment, not a deterministic duplicate test: a revision names the earlier experiment's id for `hypothesis-testing` to pass as `continues_experiment_id`, an independent replication proceeds, and only a non-revision duplicate stops before scientific spend. With no offset parameter, no match means only “no match in the returned page” — raise the limit and iterate `created_since` windows before claiming more; absence is not novelty evidence (FINER novelty stays with `hypothesis-framer`), and presence or resolution is not a scientific verdict. Open a specific experiment with `lineage_read` when the summary is not enough; compact summaries do not authenticate reports. Record the query's filters, limit, date and matched ids — or “no match in returned page” — in `DesignSpec` provenance. This inspection never writes: the write tools remain `hypothesis-testing`'s.
 
 ### 6. Interpret executed evidence
 
@@ -263,7 +265,7 @@ After execution, render `experimental-design/interpret-findings` with the sealed
 }
 ```
 
-The template proposes evidence classifications with cited bases; it does not establish their truth. ED-2I checks internal consistency and report presence only:
+The template proposes evidence classifications with cited bases; it does not establish their truth. Use the registry's `lineage_read.review` as the read-only cross-check for contract state, remaining budget, per-variant stage counts, report references, assumptions, and resolution; it does not rank a winner or authenticate those references. ED-2I checks internal consistency and report presence only:
 
 ```lisp
 (and (not (and prediction_contradicted equivalence_met)) (if equivalence_met equivalence_prespecified true) (if (= (length run_reports) 0) (not measurement_valid) true))

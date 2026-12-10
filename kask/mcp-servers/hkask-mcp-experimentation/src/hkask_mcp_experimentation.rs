@@ -138,7 +138,7 @@ mod tool_surface_tests {
     #[test]
     fn closed_vocabulary_inputs_enumerate_their_values_in_the_live_schema() {
         use hkask_experimentation::types::{
-            LAYERS, RUBRIC_KINDS, SCIENTIFIC_OUTCOMES, VARIANT_ROLES, VERDICTS,
+            LAYERS, RUBRIC_KINDS, ResolutionToken, ScientificOutcome, VARIANT_ROLES,
         };
         let tools = crate::server::ExperimentationServer::experimentation_router().list_all();
         let enum_of = |tool: &str, path: &[&str]| {
@@ -162,11 +162,11 @@ mod tool_surface_tests {
         );
         assert_eq!(
             enum_of("selection_record", &["properties", "verdict"]),
-            VERDICTS
+            ResolutionToken::LEGACY_VERDICTS
         );
         assert_eq!(
             enum_of("selection_record", &["properties", "scientific_outcome"]),
-            SCIENTIFIC_OUTCOMES
+            ScientificOutcome::ALL_STRS
         );
         assert_eq!(
             enum_of(

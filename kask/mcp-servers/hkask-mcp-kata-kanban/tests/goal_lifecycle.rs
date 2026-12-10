@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 fn open(path: &std::path::Path, clock: &Arc<Mutex<DateTime<Utc>>>) -> KanbanService {
     let pool = SqliteDriver::file_pool_with_schema(path.to_str().expect("path")).expect("pool");
     let clock = clock.clone();
-    KanbanService::new(HMemStore::from_driver(Arc::new(SqliteDriver::new(pool))).expect("store"))
+    KanbanService::new(HMemStore::from_driver(Arc::new(SqliteDriver::new(pool))))
         .with_goal_clock(Arc::new(move || *clock.lock().expect("clock")))
 }
 fn declaration() -> GoalDeclaration {
@@ -105,7 +105,7 @@ impl Fixture {
             self.dir.path().join("goals.db").to_str().expect("path"),
         )
         .expect("pool");
-        HMemStore::from_driver(Arc::new(SqliteDriver::new(pool))).expect("store")
+        HMemStore::from_driver(Arc::new(SqliteDriver::new(pool)))
     }
     fn goal(&self, id: hkask_types::GoalID) -> Goal {
         self.service

@@ -528,7 +528,7 @@ mod tests {
         crate::distillation::tests::ensure_embedding_model_env();
         let driver = SqliteDriver::in_memory_driver();
         let memory = hkask_memory::MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)).expect("hmem"),
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
                 .expect("embed"),
         );
@@ -690,7 +690,7 @@ mod tests {
         crate::distillation::tests::ensure_embedding_model_env();
         let driver = SqliteDriver::in_memory_driver();
         let memory = hkask_memory::MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)).expect("hmem"),
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
                 .expect("embed"),
         );

@@ -1,6 +1,8 @@
 //! Typed central regulation dispositions and evidence payloads.
 
 use super::core::LoopId;
+use super::signals::SignalMetric;
+use hkask_types::EscalationSeverity;
 
 /// Typed regulation data — replaces the previous `serde_json::Value` pass-through.
 ///
@@ -44,14 +46,9 @@ pub enum RegulationData {
     /// `ExperimentationHealthSource` at delivery), so the board card names the
     /// experiments to unstick.
     ExperimentationStuckExperimentsExceeded { count: f64, threshold: f64 },
-    /// Native-first rate exceeded the set point — the fraction of completed
-    /// substantive agent turns that used zero kask instruments rose above
-    /// the allowed ceiling.
-    ///
-    /// Carries the observed rate and threshold at escalation time as
-    /// quantitative trigger evidence for the advisory; the corrective is
-    /// operator/harness work (per-turn affordance injection, gates), not a
-    /// self-heal.
+    /// Decode-only remnant of the retired native-first-rate alerting rule
+    /// (2026-11-17). No policy rule constructs this variant; it remains so
+    /// historical serialized `RegulationData` rows still deserialize.
     NativeFirstRateExceeded { rate: f64, threshold: f64 },
 
     /// No typed regulation data — used for non-regulation actions.
@@ -81,16 +78,9 @@ impl RegulationData {
 ///
 /// Replaces `serde_json::Value` to make the required `reason` field
 /// type-safe and compile-time verifiable. Extra structured data is
-/// stored in `data` for observation/metrics.
-///
-/// # Design note: why `reason` is a free-form `String`
-///
-/// `LoopMetrics::from_cycle` does string matching on `reason` to
-/// compute fidelity scores. Making `reason` a typed enum would prevent
-/// misspellings but would also require updating the enum every time a
-/// new action is added — coupling the type system to runtime heuristics.
-/// The current design keeps the heuristic flexible while ensuring the
-/// field is always present (no `Option`, no JSON key lookup).
+/// stored in `data` for observation/metrics. `reason` remains the
+/// human-readable disposition identity; fidelity is computed from the
+/// typed metric, never by parsing this string.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RegulatoryActionParams {
     /// Human-readable reason for the action (required for observability).
@@ -133,25 +123,55 @@ pub struct RegulatoryAction {
     pub target: LoopId,
     pub action_type: ActionType,
     pub parameters: RegulatoryActionParams,
-    /// The signal metric this action targets. Set by `compute()` so
-    /// downstream readers don't need to infer it from JSON key sniffing.
+    /// The sensor metric this action targets, when the action arose from a
+    /// measurable signal. `None` is deliberate for event-only escalations
+    /// (for example an observation gap or permanent inference failure):
+    /// they are manual-review conditions and must not acquire a recovery
+    /// signal by parsing their reason string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metric_name: Option<String>,
+    pub metric: Option<SignalMetric>,
+    /// Severity carried by the policy disposition. Event-only escalations
+    /// default to Critical; policy rules set their own severity.
+    #[serde(default)]
+    pub severity: EscalationSeverity,
 }
 
 impl RegulatoryAction {
-    /// Create an action with its target metric set for impact verification.
-    pub fn with_metric(
+    /// Create an event-only action with no measurable recovery metric.
+    pub fn new(
         target: LoopId,
         action_type: ActionType,
         parameters: RegulatoryActionParams,
-        metric_name: String,
     ) -> Self {
         Self {
             target,
             action_type,
             parameters,
-            metric_name: Some(metric_name),
+            metric: None,
+            severity: EscalationSeverity::Critical,
+        }
+    }
+
+    /// Set the disposition's severity.
+    #[must_use]
+    pub fn with_severity(mut self, severity: EscalationSeverity) -> Self {
+        self.severity = severity;
+        self
+    }
+
+    /// Create an action tied to the sensor metric that produced it.
+    pub fn with_metric(
+        target: LoopId,
+        action_type: ActionType,
+        parameters: RegulatoryActionParams,
+        metric: SignalMetric,
+    ) -> Self {
+        Self {
+            target,
+            action_type,
+            parameters,
+            metric: Some(metric),
+            severity: EscalationSeverity::Critical,
         }
     }
 }

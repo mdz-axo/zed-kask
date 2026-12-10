@@ -11,7 +11,7 @@ path = "src/hkask_keystore.rs"
 
 [dependencies]
 hkask-types.workspace = true
-oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
+oo7 = { workspace = true, features = ["async-std", "native_crypto"] }
 async-std.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

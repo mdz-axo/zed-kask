@@ -385,8 +385,7 @@ impl MemoryStore {
         let pool = database.sqlite_pool()?;
         let driver: Arc<dyn hkask_storage::database::driver::DatabaseDriver> =
             Arc::new(SqliteDriver::new_labeled(pool, db_path));
-        let h_mem_store = HMemStore::from_driver(Arc::clone(&driver))
-            .map_err(|error| hkask_storage::DatabaseError::SqlCipher(error.to_string()))?;
+        let h_mem_store = HMemStore::from_driver(Arc::clone(&driver));
         let embedding_store = EmbeddingStore::from_driver(driver, dim)
             .map_err(|error| hkask_storage::DatabaseError::SqlCipher(error.to_string()))?;
         Ok(Self::new(h_mem_store, embedding_store))
@@ -1813,8 +1812,7 @@ mod tests {
 
     fn test_store() -> MemoryStore {
         let driver = SqliteDriver::in_memory_driver();
-        let h_mem_store =
-            hkask_storage::HMemStore::from_driver(Arc::clone(&driver)).expect("h_mem store");
+        let h_mem_store = hkask_storage::HMemStore::from_driver(Arc::clone(&driver));
         let embedding_store =
             hkask_storage::EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())
                 .expect("embedding store");
@@ -1867,7 +1865,7 @@ mod tests {
         let h_mem_driver = SqliteDriver::in_memory_driver();
         let embedding_driver = SqliteDriver::in_memory_driver();
         let store = MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&h_mem_driver))?,
+            HMemStore::from_driver(Arc::clone(&h_mem_driver)),
             EmbeddingStore::from_driver(embedding_driver, hkask_storage::embedding_dim())?,
         );
         let result = store
@@ -1883,7 +1881,7 @@ mod tests {
         assert_eq!(store.h_mem_count()?, 0);
         assert_eq!(store.embedding_count()?, 0);
         assert!(
-            HMemStore::from_driver(Arc::clone(&h_mem_driver))?
+            HMemStore::from_driver(Arc::clone(&h_mem_driver))
                 .query_by_entity(&hkask_storage::EntityRef::from("semantic:target"))?
                 .is_empty()
         );
@@ -2203,8 +2201,7 @@ mod tests {
         let webid = WebID::from_persona(b"curator");
         let driver_short = SqliteDriver::in_memory_driver();
         let h_mem_store_short =
-            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&driver_short))
-                .expect("hmem store");
+            hkask_storage::HMemStore::from_driver(std::sync::Arc::clone(&driver_short));
         let embedding_store_short = hkask_storage::EmbeddingStore::from_driver(
             driver_short,
             hkask_storage::embedding_dim(),
@@ -2406,7 +2403,7 @@ mod tests {
     fn prune_by_age_in_prefixes_filters_before_the_limit() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver))?,
+            HMemStore::from_driver(Arc::clone(&driver)),
             EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())?,
         );
         let webid = WebID::from_persona(b"curator");
@@ -3578,7 +3575,7 @@ mod tests {
             let driver = SqliteDriver::in_memory_driver();
             let dim = hkask_storage::embedding_dim();
             let store = MemoryStore::new(
-                hkask_storage::HMemStore::from_driver(Arc::clone(&driver))?,
+                hkask_storage::HMemStore::from_driver(Arc::clone(&driver)),
                 hkask_storage::EmbeddingStore::from_driver(Arc::clone(&driver), dim)?,
             );
             let destination = "style:test:hopper:centroid";

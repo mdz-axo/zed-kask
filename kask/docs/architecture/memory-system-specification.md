@@ -1,7 +1,7 @@
 ---
 title: "Memory System Specification"
 audience: [developers, architects, agents, operators]
-last_updated: 2026-12-07
+last_updated: 2026-12-09
 version: "5.4.1"
 status: "Active"
 domain: "Lifecycle"
@@ -130,7 +130,7 @@ narrative generation loop.
   (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`)
 - Curator-scoped public recall + private-thread preference/context recall (D6 + D100 + D107):
   `BridgeContextInjector::inject_context` returns empty for public non-Curator
-  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:511@RealMemoryPort`).
+  threads, recalls from `curator.db` for public Curator threads, and recalls standing private preferences and private context from `agents/curator/curator-private.db` on privacy-marked (locked) threads (`kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`; `kask/crates/kask_bridge/src/memory.rs:876@RealMemoryPort::recall_context_curator`).
   The `MemoryPort` trait's `recall_context` / `recall_thread` keep their
   default no-op implementations (`kask/crates/hkask-types/src/ports/memory_port.rs:106,136`), while `store_private_memory` (`kask/crates/hkask-types/src/ports/memory_port.rs:113-123`) persists explicit locked-thread preferences synchronously to `curator-private.db`.
 - External-evidence injection is opt-in for Curator chat and off by default.
@@ -199,7 +199,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-ARCH
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/memory.rs:86-119,219-275; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275,405-425; kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/hkask-memory/src/memory_store.rs:292; kask/crates/hkask-memory/src/curator_store.rs:171-341; kask/crates/kask_bridge/src/settings.rs:939@KaskSettings::effective_embedding_model; kask/crates/hkask-storage/src/core/connection.rs:361-411,896-935; kask/crates/hkask-storage/src/core/sql/schema.sql:1-8 — shared CuratorStoreHandle and process registry added 2026-12-07: one store set per canonical path, memory + regulation archive together
 status: VERIFIED
 -->
@@ -213,7 +213,7 @@ status: VERIFIED
 | `RealMemoryPort`             | `kask_bridge`   | Ingestion, public/private curator recall, explicit private-memory saves, consolidation timer; receives the shared public handle and builds the private store (`kask/crates/kask_bridge/src/memory.rs:231@RealMemoryPort::new`) |
 | `BridgeContextInjector`      | `kask_bridge`   | Implements `agent::ContextInjector`; recalls public Curator memory and locked-thread private preferences/context (`kask/crates/kask_bridge/src/context_injector.rs:373@BridgeContextInjector::new_curator`, `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`) |
 | `CuratorStoreHandle`         | `kask_bridge`   | Clone-shared public handle over one `CuratorStoreSet` (memory + regulation archive) and one self-healing state (`kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69`) |
-| `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore<CuratorStoreSet>`; public handle and private sibling each own one store set (`kask/crates/kask_bridge/src/memory/curator_stores.rs:174-275`; `kask/crates/hkask-memory/src/curator_store.rs:347@SelfHealingStore`) |
+| `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore<CuratorStoreSet>`; public handle and private sibling each own one store set (`kask/crates/kask_bridge/src/memory/curator_stores.rs:174-275`; `kask/crates/hkask-memory/src/curator_store.rs:336@SelfHealingStore`) |
 | `DatabaseRegistry`           | `hkask-storage` | Process-lifetime pool per canonical path + access mode; cache hits verify the caller's passphrase (`kask/crates/hkask-storage/src/core/connection.rs:361-411`) |
 | `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:292@MemoryStore`) |
 | `MemoryConsolidator`         | `hkask-memory`  | Confidence-floor cleanup (`kask/crates/hkask-memory/src/consolidation_service.rs`) |
@@ -439,7 +439,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-ERD
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-storage/src/core/sql/schema.sql:1-29
 status: VERIFIED
 -->
@@ -461,7 +461,7 @@ All index definitions live in `kask/crates/hkask-storage/src/core/sql/schema.sql
 
 ## 4. Ingestion
 
-**Source:** `kask/crates/kask_bridge/src/memory.rs:511@RealMemoryPort` (`impl MemoryPort for RealMemoryPort`,
+**Source:** `kask/crates/kask_bridge/src/memory.rs:501` (`impl MemoryPort for RealMemoryPort`,
 `ingest_turn` semaphore) and `kask/crates/kask_bridge/src/memory/ingest.rs:211-555@write_turn`
 (`write_turn`).
 
@@ -574,7 +574,7 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-INGEST
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/goals.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69,174-275 — public participant named CuratorStoreHandle 2026-12-07
 status: VERIFIED
 -->
@@ -612,7 +612,7 @@ status: VERIFIED
 
 ## 5. Recall
 
-**Source:** `kask/crates/kask_bridge/src/memory.rs:1232@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
+**Source:** `kask/crates/kask_bridge/src/memory.rs:1233@RealMemoryPort::recall_from` (`RealMemoryPort::recall_from`,
 `RealMemoryPort::recall_thread_from`), and
 `kask/crates/kask_bridge/src/context_injector.rs:452-574@BridgeContextInjector::inject_context`
 (`inject_context`). Each recall function embeds on the async side and hands
@@ -709,7 +709,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PL-MEMORY-RECALL
-verified_date: 2026-12-07
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/kask_bridge/src/memory.rs:498-1320
 status: VERIFIED
 -->
@@ -794,7 +794,7 @@ write, so it is deleted on the next tick, not deferred by the gate.
 
 **Source:** `kask/mcp-servers/hkask-mcp-curator/src/distillation.rs`
 (spawn `:165`, core `distill_store` `:408`), started from the server
-factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2028-2057@run`).
+factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2047-2076@run`).
 
 The `curator_memory_extract` tool is on-demand ALWAYS-mode learning: an
 agent lists a thread's turns and inserts the lessons worth keeping. The
@@ -1122,11 +1122,13 @@ floor — live in the curator server, pinned by
   passage, or derive `recall_text` from entity, attribute, and the supplied JSON
   value. Embedding generation must succeed before publication; `SemanticWrite::publish`
   commits the h_mem and its vector in one transaction. Failure stores neither.
-- **`memory_update`** — Bayesian-combines confidence (log-odds pooling),
-  rather than assigning the incoming confidence directly. A combined
-  confidence at or below `confidence_floor` (§ consolidation) means the next
-  consolidation pass deletes the row; the same holds for
-  `memory_resolve_contradiction`'s `update_confidence`. The shared
+- **`memory_update`** — Bayesian-combines confidence (log-odds pooling,
+  `ConfidenceUpdate::Combine`), rather than assigning the incoming confidence
+  directly. `memory_resolve_contradiction`'s `update_confidence` uses
+  `ConfidenceUpdate::Replace` instead. For an auto-prunable episodic entity,
+  a resulting confidence at or below `confidence_floor` (§ consolidation)
+  means the next consolidation pass deletes the row; knowledge-layer
+  entities are protected from the automatic sweep. The shared
   `MemoryStore::prepare_semantic_revision` derives missing `recall_text` from the
   revised value and re-embeds the canonical passage. Publication atomically
   deletes the old row and inserts its replacement plus vector; the tool returns
@@ -1160,7 +1162,7 @@ floor — live in the curator server, pinned by
   only supported strategies (operator reaffirmation 2026-09-04); there is no
   merge. `h_mem_ids` and `reason` are required, echoed in the response, and
   not stored (open operator decision, CU-23).
-- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:655@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
+- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:678@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
   hard-delete curator h_mems older than `max_age_days`, optionally sparing
   those recalled within a recent window. The default scope is turn storage
   (`curator:thread:`); `prefixes` may narrow it to the allowlisted episodic
@@ -1168,12 +1170,12 @@ floor — live in the curator server, pinned by
   refused at the tool boundary (security remediation R3), so a model caller
   cannot widen the valve to knowledge-layer rows; an unknown argument is
   refused rather than silently widening or narrowing the scope.
-- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:790@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: among
+- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:812@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: among
   the newest `limit` rows (default 10000), group by (entity, attribute,
   normalized string value), keep the highest-confidence h_mem, and delete the
   rest. Non-string values are skipped; the result reports `deleted_count` and
   `limit_reached` when older rows may remain unscanned.
-- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:924@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
+- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:946@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
   complete id, as candidates for `memory_insert`; read-only.
 - **`curator_report_skill_use_issue`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:32@CuratorServer::curator_report_skill_use_issue`) — skill-reported tool
   issues stored at the 0.5 floor under `skill_use_issue:<skill_name>`,
@@ -1242,7 +1244,7 @@ graph TD
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
 verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081 (curator_semantic_search),1128 (curator_federated_search),1345 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:25 (curator_report_skill_use_issue),127 (memory_insert),318 (memory_update),409 (memory_resolve_contradiction),551 (curator_memory_prune),670 (curator_memory_dedup),752 (curator_memory_backfill_embeddings),804 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 status: VERIFIED
 -->
 
@@ -1291,13 +1293,16 @@ sovereignty:
 
 - **The user can purge memory.** The `memory_resolve_contradiction` tool
   allows the user to forget or reduce confidence in a memory
-  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:513@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:655@CuratorServer::curator_memory_prune`)
-  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:790@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
+  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:519@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:678@CuratorServer::curator_memory_prune`)
+  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:812@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
   The user is never trapped by accumulated memory.
 
 - **Two things are deleted without a request, and both are bounded.**
-  Consolidation deletes h_mems at or below the confidence floor
-  (`kask/crates/hkask-memory/src/consolidation_service.rs`) across both `curator.db` and `curator-private.db`.
+  Consolidation deletes auto-prunable episodic h_mems (`curator:thread:`,
+  `skill_use_issue:`) at or below the confidence floor
+  (`kask/crates/hkask-memory/src/consolidation_service.rs`) across both
+  `curator.db` and `curator-private.db`; knowledge-layer rows are counted as
+  `protected_count` and left for operator-approved resolution.
   The distillation-gated forgetting pass (§6) deletes conversation turns in `curator.db` —
   never lessons — once their thread's distillation watermark is older than
   `forgetting_days` (default 7; 0 disables it), and `fire_private_forgetting_pass` (`kask/crates/kask_bridge/src/memory.rs:360-373`) prunes aged `curator:thread:` rows in `curator-private.db`. The distillation pass itself
@@ -1320,7 +1325,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-WHO
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/memory/ingest.rs:211-555; kask/crates/kask_bridge/src/context_injector.rs:275-560; kask/crates/hkask-types/src/ports/memory_port.rs:106,113,136; kask/crates/hkask-memory/src/curator_store.rs:63-76
 status: VERIFIED
 -->
@@ -1336,11 +1341,11 @@ knowledge or consent.
 |---|---|---|
 | Episodic/semantic removal | Complete elimination of the type distinction | ✅ Done |
 | User memory store removal & private store split | `RealMemoryPort` holds `curator.db` + `curator-private.db` through the shared public `CuratorStoreHandle` and private `CuratorStore` (`kask/crates/kask_bridge/src/memory.rs:86-119@RealMemoryPort`) — no per-user store | ✅ Done |
-| 1 | Confidence in recall ranking | ✅ Done (`kask/crates/kask_bridge/src/memory.rs:1232@RealMemoryPort::recall_from`, candidate sort) |
+| 1 | Confidence in recall ranking | ✅ Done (`kask/crates/kask_bridge/src/memory.rs:1233@RealMemoryPort::recall_from`, candidate sort) |
 | 2 | Absence signaling (hypocognition guard) | ✅ Done (`kask/crates/kask_bridge/src/context_injector.rs:494-510@BridgeContextInjector::inject_context`) |
 | 3 | Connectedness tracking (co-occurrence links) | ✅ Done — schema (`kask/crates/hkask-storage/src/core/sql/schema.sql:22-29`), recording (`kask/crates/kask_bridge/src/context_injector.rs:555@BridgeContextInjector::inject_context`), ranking bonus (`RealMemoryPort::recall_from`) |
 | 4 | Canonical goal evidence and optional forecasts | Replaced 2026-10-20 — retained source/specification, native human closure, blinded unknown-aware assessment and revision-safe current recall; no score-to-confidence mutation (§4) |
-| 5 | Curator memory edit tools | ✅ Done (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:134@CuratorServer::memory_insert`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:325@CuratorServer::memory_update`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:513@CuratorServer::memory_resolve_contradiction`) |
+| 5 | Curator memory edit tools | ✅ Done (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:134@CuratorServer::memory_insert`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:325@CuratorServer::memory_update`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:519@CuratorServer::memory_resolve_contradiction`) |
 | 6 | Therapy process (skill) | ✅ Done (`.agents/skills/therapy/SKILL.md`) |
 | 7 | Q3 reflection pass | Partial — the additive distillation pass landed 2026-09-01 (§6, operator "Option A" ruling); modification-reflection remains therapy-only |
 | 8 | ALWAYS-mode distillation pass | ✅ Done — additive lesson layer, latest-only transactional watermark, source-thread key reuse, and mutable-state provenance gate (`distillation.rs`) |

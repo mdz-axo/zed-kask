@@ -1,7 +1,7 @@
 ---
 title: "hkask-condenser — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-11-18
+last_updated: 2026-12-09
 version: "1.6.0"
 status: "Active"
 domain: "Condensation"
@@ -77,7 +77,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-003
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-condenser/src/engine.rs (CondenserEngine, impl Default for CondenserEngine, CondenserEngine::{new, compress, set_profile, profile}); kask/crates/hkask-condenser/src/algorithms.rs (CondenserAlgorithm, RtkStyleAlgorithm, WordRankAlgorithm, FlashrankAlgorithm, try_compress_structured_json_array); kask/crates/hkask-condenser/src/spillover.rs (SpilloverVault, SpilloverStore, SpilloverPrivacy, condense_text_with_spillover)
 status: VERIFIED
 -->
@@ -168,7 +168,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-COND-002
-verified_date: 2026-12-01
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-condenser/src/types.rs:27-82; kask/crates/hkask-condenser/src/engine.rs (CondenserEngine::{new, compress, set_profile, profile}); kask/crates/kask_bridge/src/condenser_bridge.rs:42-125; crates/agent/src/thread.rs:8875-8947
 status: VERIFIED
 -->

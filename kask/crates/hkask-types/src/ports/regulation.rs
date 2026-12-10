@@ -7,4 +7,9 @@ pub struct ConsolidationOutcome {
     /// over F5: the no-op sweeps (0 rows deleted every observed tick) no
     /// longer pay the pass cost.
     pub skipped: bool,
+    /// Low-confidence rows skipped because their entity is knowledge-layer
+    /// (outside the auto-prunable episodic prefixes). Zero for a skipped
+    /// pass; a positive count is the protected population the sweep left
+    /// for operator-approved resolution.
+    pub protected_count: usize,
 }

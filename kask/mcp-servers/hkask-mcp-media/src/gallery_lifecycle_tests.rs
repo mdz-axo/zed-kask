@@ -630,8 +630,6 @@ fn analysis_vision_text(prompt: &str) -> String {
 fn invalid_analysis_vision_text(prompt: &str) -> String {
     if prompt.contains("Return ONLY a JSON array") {
         "[]".to_string()
-    } else if prompt.contains("color palette") && prompt.contains("JSON object") {
-        "{}".to_string()
     } else if prompt.contains("JSON object") {
         "{}".to_string()
     } else {

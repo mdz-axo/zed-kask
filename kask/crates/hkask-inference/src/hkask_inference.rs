@@ -203,7 +203,7 @@ async fn connect_bridge(label: &str) -> Option<InferenceIpcClient> {
 /// inference call (it re-tries `InferenceIpcClient::from_env()` per
 /// call), so resolution here is cheap and an absent bridge surfaces at
 /// call time, not at startup.
-pub async fn resolve_inference_port() -> std::sync::Arc<dyn hkask_types::InferencePort> {
+pub fn resolve_inference_port() -> std::sync::Arc<dyn hkask_types::InferencePort> {
     std::sync::Arc::new(LazyInferencePort::new()) as std::sync::Arc<dyn hkask_types::InferencePort>
 }
 
@@ -1180,7 +1180,7 @@ mod tests {
             let messages = prepared_chat_messages();
             let direct =
                 DirectEmbeddingPort::try_new("ollama/offline-test-model").expect("local port");
-            let lazy = resolve_inference_port().await;
+            let lazy = resolve_inference_port();
             let model = (case == "explicit").then_some("ollama/explicit-test-model");
             for port in [&direct as &dyn InferencePort, lazy.as_ref()] {
                 let result = port
@@ -1365,7 +1365,7 @@ mod tests {
             std::env::set_var(INFERENCE_SOCKET_ENV, &dead_socket);
         }
         let outcome = {
-            let port = resolve_inference_port().await;
+            let port = resolve_inference_port();
             let outcome = port
                 .rerank(
                     "OpenRouter/qwen/qwen3-reranker-8b",

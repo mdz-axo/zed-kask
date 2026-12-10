@@ -1,7 +1,7 @@
 ---
 title: "Documentation Standards"
 audience: [contributors authoring or editing documentation in `kask/docs/`]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "0.39.6"
 status: "Active"
 domain: "Cross-cutting"
@@ -59,7 +59,7 @@ per [`core/MDS.md`](core/MDS.md) §2 (Five Categories):
 ---
 title: "Document Title"
 audience: [role, list]
-last_updated: YYYY-MM-DD
+last_updated: 2026-12-09
 version: "MAJOR.MINOR.PATCH"
 status: "Active"
 domain: "Cross-cutting"
@@ -103,7 +103,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-STD-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/docs/architecture/DOCUMENTATION_STANDARDS.md:51-182; kask/docs/README.md:99-112
 status: VERIFIED
 -->
@@ -377,7 +377,7 @@ Documents spanning multiple categories list all applicable categories in the met
 ---
 title: "Documentation Standards"
 audience: [all contributors authoring or editing documentation in `docs/`]
-last_updated: 2026-09-28
+last_updated: 2026-12-09
 version: "0.39.5"
 status: "Active"
 domain: "Cross-cutting"

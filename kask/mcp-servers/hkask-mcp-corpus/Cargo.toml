@@ -55,7 +55,7 @@ pulldown-cmark.workspace = true
 # windows-1252 default; 2026-10-02: Latin-1 saved pages were unconvertible).
 encoding_rs.workspace = true
 
-serde_yaml_neo.workspace = true
+serde_yaml_ng.workspace = true
 
 # Read host-compatible settings files outside the editor process.
 dirs.workspace = true

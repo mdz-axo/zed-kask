@@ -15,11 +15,23 @@ use serde_json::{Value, json};
 const CONDITION_MARKER: &str = "algedonic-condition: ";
 const CONTEXT_MARKER: &str = "algedonic-context: ";
 
+/// Board recovery reconciliation cadence. The cybernetics tick calls
+/// `reconcile_conditions` every 10s, but board cards change on human/review
+/// cadence; a full board read is only useful once a minute. New alerts and
+/// re-degradation bypass this throttle (see `force_reconcile`).
+const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
 struct OpenCard {
     task_id: String,
     status: TaskStatus,
-    condition: String,
     recovery_signal: Option<Signal>,
+}
+
+/// The delivery path's read model: one condition's card, without the
+/// recovery-signal parse only reconciliation needs.
+struct ConditionCard {
+    task_id: String,
+    status: TaskStatus,
     latest_comment: Option<(String, chrono::DateTime<chrono::Utc>)>,
 }
 
@@ -33,6 +45,9 @@ pub struct BoardAlertEscalationSink {
     /// `list_board_tasks` when a fetch fails, so a deleted board re-resolves
     /// (and re-creates) on the next call instead of erroring until restart.
     board_id: tokio::sync::Mutex<Option<String>>,
+    /// Last successful recovery reconciliation. `None` forces the next
+    /// call to run: startup, a failed read, a new alert, or re-degradation.
+    last_reconcile_at: tokio::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl BoardAlertEscalationSink {
@@ -40,7 +55,13 @@ impl BoardAlertEscalationSink {
         Self {
             invoker,
             board_id: tokio::sync::Mutex::new(None),
+            last_reconcile_at: tokio::sync::Mutex::new(None),
         }
+    }
+
+    /// Force the next `reconcile_conditions` call to read the board.
+    async fn force_reconcile(&self) {
+        *self.last_reconcile_at.lock().await = None;
     }
 
     async fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
@@ -127,45 +148,75 @@ impl BoardAlertEscalationSink {
         let tasks = self.list_board_tasks().await?;
         let mut cards = Vec::new();
         for task in &tasks {
-            let status = task["status"]
-                .as_str()
-                .and_then(TaskStatus::parse_str)
-                .ok_or_else(|| "kanban_task_list: missing or invalid status".to_string())?;
+            let status = card_status(task)?;
             if status == TaskStatus::Done {
                 continue;
             }
-            let Some(task_id) = task["task_id"].as_str() else {
-                return Err("kanban_task_list: missing task_id".to_string());
-            };
+            let task_id = card_task_id(task)?;
             let description = task["description"].as_str().unwrap_or_default();
-            let Some(condition) = marker_value(description, CONDITION_MARKER) else {
+            if marker_value(description, CONDITION_MARKER).is_none() {
                 continue; // Skill proposals and manually added cards are not alert conditions.
-            };
-            let recovery_signal = marker_value(description, CONTEXT_MARKER)
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .and_then(|context| context.get("recovery_signal").cloned())
-                .and_then(|signal| serde_json::from_value::<Signal>(signal).ok())
-                .filter(Signal::is_recovery_trigger);
-            let latest_comment = task.get("activity")
-                .filter(|activity| !activity.is_null() && activity["kind"] == "comment")
-                .and_then(|activity| {
-                    let parsed = activity["text"].as_str().zip(activity["at"].as_str())
-                        .and_then(|(text, at)| chrono::DateTime::parse_from_rfc3339(at).ok()
-                            .map(|time| (text.to_string(), time.with_timezone(&chrono::Utc))));
-                    if parsed.is_none() {
-                        tracing::warn!(target: "reg.alert", task_id, "Board activity timestamp unreadable; retaining repeat comment");
+            }
+            let recovery_signal = match marker_value(description, CONTEXT_MARKER) {
+                None => None,
+                Some(raw) => match serde_json::from_str::<Value>(raw) {
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "reg.alert",
+                            task_id,
+                            %error,
+                            "Malformed algedonic-context JSON; card is manual-review-only"
+                        );
+                        None
                     }
-                    parsed
-                });
+                    Ok(context) => match parse_recovery_signal(&context) {
+                        Ok(signal) => signal,
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "reg.alert",
+                                task_id,
+                                %error,
+                                "Malformed recovery_signal in algedonic-context; card is manual-review-only"
+                            );
+                            None
+                        }
+                    },
+                },
+            };
             cards.push(OpenCard {
                 task_id: task_id.to_string(),
                 status,
-                condition: condition.to_string(),
                 recovery_signal,
-                latest_comment,
             });
         }
         Ok((board_id, cards))
+    }
+
+    /// Find the open card carrying `condition` for the delivery path.
+    ///
+    /// Unlike `open_cards`, this never parses `algedonic-context`: delivery
+    /// needs only identity, status, and the latest comment, so a malformed
+    /// recovery signal cannot warn on the alert-delivery path.
+    async fn find_condition_card(&self, condition: &str) -> Result<Option<ConditionCard>, String> {
+        let tasks = self.list_board_tasks().await?;
+        for task in &tasks {
+            let status = card_status(task)?;
+            if status == TaskStatus::Done {
+                continue;
+            }
+            let task_id = card_task_id(task)?;
+            let description = task["description"].as_str().unwrap_or_default();
+            if marker_value(description, CONDITION_MARKER) != Some(condition) {
+                continue;
+            }
+            let latest_comment = card_latest_comment(task, task_id);
+            return Ok(Some(ConditionCard {
+                task_id: task_id.to_string(),
+                status,
+                latest_comment,
+            }));
+        }
+        Ok(None)
     }
 
     /// Count every work item on the board that has not reached verified Done,
@@ -256,10 +307,90 @@ fn marker_value<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
+fn card_status(task: &Value) -> Result<TaskStatus, String> {
+    task["status"]
+        .as_str()
+        .and_then(TaskStatus::parse_str)
+        .ok_or_else(|| "kanban_task_list: missing or invalid status".to_string())
+}
+
+fn card_task_id(task: &Value) -> Result<&str, String> {
+    task["task_id"]
+        .as_str()
+        .ok_or_else(|| "kanban_task_list: missing task_id".to_string())
+}
+
+fn card_latest_comment(
+    task: &Value,
+    task_id: &str,
+) -> Option<(String, chrono::DateTime<chrono::Utc>)> {
+    task.get("activity")
+        .filter(|activity| !activity.is_null() && activity["kind"] == "comment")
+        .and_then(|activity| {
+            let parsed = activity["text"].as_str().zip(activity["at"].as_str())
+                .and_then(|(text, at)| chrono::DateTime::parse_from_rfc3339(at).ok()
+                    .map(|time| (text.to_string(), time.with_timezone(&chrono::Utc))));
+            if parsed.is_none() {
+                tracing::warn!(target: "reg.alert", task_id, "Board activity timestamp unreadable; retaining repeat comment");
+            }
+            parsed
+        })
+}
+
+fn repeat_note(output: &str, was_in_review: bool) -> String {
+    if was_in_review {
+        format!("Re-degraded before verification: {output}")
+    } else {
+        format!("Repeated: {output}")
+    }
+}
+
+/// D63 already emits an hourly steady-state heartbeat. Mirror that cadence
+/// on a card only when its latest comment is an identical alert; changed
+/// observations and re-degradation remain immediate.
+fn should_record_repeat(
+    was_in_review: bool,
+    latest_comment: Option<&(String, chrono::DateTime<chrono::Utc>)>,
+    note: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    was_in_review
+        || latest_comment.is_none_or(|(body, at)| {
+            body != note || now.signed_duration_since(at.to_owned()) >= chrono::Duration::hours(1)
+        })
+}
+
+/// Parse the `recovery_signal` member of an algedonic-context object.
+///
+/// The writer (`deliver_alert_to_board`) serializes a missing recovery
+/// signal as an explicit `null`, so both an absent key and `null` mean
+/// "manual-review-only". Only a present, non-null value that fails to
+/// deserialize is malformed.
+fn parse_recovery_signal(context: &Value) -> Result<Option<Signal>, serde_json::Error> {
+    match context.get("recovery_signal") {
+        None | Some(Value::Null) => Ok(None),
+        Some(signal) => serde_json::from_value::<Signal>(signal.clone())
+            .map(|signal| Some(signal).filter(Signal::is_recovery_trigger)),
+    }
+}
+
 #[async_trait::async_trait]
 impl AlertEscalationSink for BoardAlertEscalationSink {
     async fn reconcile_conditions(&self, observations: &[Signal]) -> Result<(), AlertPersistError> {
-        self.reconcile_at(observations, chrono::Utc::now()).await
+        let now = tokio::time::Instant::now();
+        {
+            let last = self.last_reconcile_at.lock().await;
+            if let Some(last_at) = *last
+                && now.duration_since(last_at) < RECONCILE_INTERVAL
+            {
+                return Ok(());
+            }
+        }
+        // Record success only: a failed read must retry on the next tick
+        // rather than wait out the interval.
+        self.reconcile_at(observations, chrono::Utc::now()).await?;
+        *self.last_reconcile_at.lock().await = Some(now);
+        Ok(())
     }
 
     async fn try_persist_alert(
@@ -269,27 +400,23 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
         error_context: &str,
     ) -> Result<AlertDeliveryOutcome, AlertPersistError> {
         let condition = hkask_regulation::alert_condition(output);
-        let (board_id, cards) = self
-            .open_cards()
+        let board_id = self
+            .board_id()
             .await
             .map_err(AlertPersistError::BoardRead)?;
-        if let Some(card) = cards.iter().find(|card| card.condition == condition) {
+        if let Some(card) = self
+            .find_condition_card(&condition)
+            .await
+            .map_err(AlertPersistError::BoardRead)?
+        {
             let was_in_review = card.status == TaskStatus::Review;
-            let note = if was_in_review {
-                format!("Re-degraded before verification: {output}")
-            } else {
-                format!("Repeated: {output}")
-            };
-            // D63 already emits an hourly steady-state heartbeat. Mirror that
-            // cadence on a card only when its latest comment is an identical
-            // alert; changed observations and re-degradation remain immediate.
-            let record_repeat = was_in_review
-                || card.latest_comment.as_ref().is_none_or(|(body, at)| {
-                    body != &note
-                        || chrono::Utc::now().signed_duration_since(at.to_owned())
-                            >= chrono::Duration::hours(1)
-                });
-            if record_repeat {
+            let note = repeat_note(output, was_in_review);
+            if should_record_repeat(
+                was_in_review,
+                card.latest_comment.as_ref(),
+                &note,
+                chrono::Utc::now(),
+            ) {
                 self.comment(&card.task_id, note)
                     .await
                     .map_err(AlertPersistError::BoardWrite)?;
@@ -305,6 +432,9 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
                 )
                 .await
                 .map_err(AlertPersistError::BoardWrite)?;
+                // Re-degradation is an immediate transition; the next
+                // recovery reconciliation must observe it promptly.
+                self.force_reconcile().await;
             }
             return Ok(AlertDeliveryOutcome::Confirmed(None));
         }
@@ -325,6 +455,9 @@ impl AlertEscalationSink for BoardAlertEscalationSink {
         let task_id = created["task_id"].as_str().ok_or_else(|| {
             AlertPersistError::BoardWrite("kanban_task_create: missing task_id".into())
         })?;
+        // A new condition is new information; do not make its first
+        // recovery check wait out the reconciliation interval.
+        self.force_reconcile().await;
         Ok(AlertDeliveryOutcome::Confirmed(Some(task_id.to_string())))
     }
 }
@@ -565,5 +698,307 @@ mod tests {
         let sink = BoardAlertEscalationSink::new(Arc::new(Unwired));
         assert!(sink.try_persist_alert("degraded", 0.5, "{}").await.is_err());
         assert!(sink.reconcile_conditions(&[]).await.is_err());
+    }
+
+    fn condition_task(status: &str, condition: &str) -> Value {
+        let context = json!({ "kind": "skill_feedback_drift", "skill_id": "demo-skill" });
+        let description = format!(
+            "Skill 'demo-skill' feedback drift — outcome success rate declined\n\n\
+             Confidence: 0.5\n\n\
+             {CONDITION_MARKER}{condition}\n\
+             {CONTEXT_MARKER}{context}"
+        );
+        json!({ "task_id": "t", "status": status, "description": description })
+    }
+
+    #[test]
+    fn null_recovery_signal_is_manual_review_only_not_malformed() {
+        // `deliver_alert_to_board` writes `"recovery_signal": null` for
+        // escalations with no measurable recovery trigger.
+        let context = json!({ "recovery_signal": null });
+        assert!(matches!(parse_recovery_signal(&context), Ok(None)));
+    }
+
+    #[test]
+    fn missing_recovery_signal_is_manual_review_only() {
+        assert!(matches!(parse_recovery_signal(&json!({})), Ok(None)));
+    }
+
+    #[test]
+    fn malformed_recovery_signal_is_an_error() {
+        let context = json!({ "recovery_signal": { "unexpected": true } });
+        assert!(parse_recovery_signal(&context).is_err());
+    }
+
+    #[test]
+    fn valid_recovery_signal_still_parses() {
+        let context = json!({ "recovery_signal": {
+            "source": "cybernetics",
+            "metric": "tool_reliability",
+            "value": 0.5,
+            "set_point": 0.8,
+            "timestamp": "2026-12-09T00:00:00Z",
+        }});
+        let signal = parse_recovery_signal(&context)
+            .expect("valid signal")
+            .expect("recovery trigger");
+        assert_eq!(signal.metric.as_str(), "tool_reliability");
+    }
+
+    #[test]
+    fn repeat_note_distinguishes_re_degradation() {
+        assert_eq!(repeat_note("out", false), "Repeated: out");
+        assert_eq!(
+            repeat_note("out", true),
+            "Re-degraded before verification: out"
+        );
+    }
+
+    #[test]
+    fn repeat_policy_records_without_a_latest_comment() {
+        assert!(should_record_repeat(
+            false,
+            None,
+            "Repeated: out",
+            chrono::Utc::now()
+        ));
+    }
+
+    #[test]
+    fn repeat_policy_records_a_changed_note_immediately() {
+        let now = chrono::Utc::now();
+        let latest = (
+            "Repeated: old".to_string(),
+            now - chrono::Duration::minutes(5),
+        );
+        assert!(should_record_repeat(
+            false,
+            Some(&latest),
+            "Repeated: new",
+            now
+        ));
+    }
+
+    #[test]
+    fn repeat_policy_suppresses_an_identical_note_within_the_hour() {
+        let now = chrono::Utc::now();
+        let latest = (
+            "Repeated: same".to_string(),
+            now - chrono::Duration::minutes(59),
+        );
+        assert!(!should_record_repeat(
+            false,
+            Some(&latest),
+            "Repeated: same",
+            now
+        ));
+    }
+
+    #[test]
+    fn repeat_policy_records_an_identical_note_after_the_hour() {
+        let now = chrono::Utc::now();
+        let latest = (
+            "Repeated: same".to_string(),
+            now - chrono::Duration::hours(1),
+        );
+        assert!(should_record_repeat(
+            false,
+            Some(&latest),
+            "Repeated: same",
+            now
+        ));
+    }
+
+    #[test]
+    fn re_degradation_is_always_recorded() {
+        let now = chrono::Utc::now();
+        let latest = ("Re-degraded before verification: same".to_string(), now);
+        assert!(should_record_repeat(
+            true,
+            Some(&latest),
+            "Re-degraded before verification: same",
+            now
+        ));
+    }
+
+    #[tokio::test]
+    async fn find_condition_card_returns_only_the_matching_open_card() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [
+                condition_task("backlog", condition),
+                condition_task("done", "another_condition"),
+                json!({ "task_id": "manual", "status": "backlog", "description": "no markers" }),
+            ]}),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        let card = sink
+            .find_condition_card(condition)
+            .await
+            .expect("read")
+            .expect("card");
+        assert_eq!(card.task_id, "t");
+        assert_eq!(card.status, TaskStatus::Backlog);
+        assert!(card.latest_comment.is_none());
+    }
+
+    #[tokio::test]
+    async fn find_condition_card_does_not_parse_algedonic_context() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let description =
+            format!("Skill drift\n\n{CONDITION_MARKER}{condition}\n{CONTEXT_MARKER}{{not json");
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [json!({
+                "task_id": "t", "status": "backlog", "description": description,
+            })]}),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        let card = sink
+            .find_condition_card(condition)
+            .await
+            .expect("read")
+            .expect("card");
+        assert_eq!(card.task_id, "t");
+    }
+
+    #[tokio::test]
+    async fn find_condition_card_returns_none_for_an_unknown_condition() {
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [condition_task("backlog", "some_other_condition")] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder);
+        assert!(
+            sink.find_condition_card("missing")
+                .await
+                .expect("read")
+                .is_none()
+        );
+    }
+
+    /// expect: "Repeated skill feedback reuses one condition card and re-degradation returns it to work"
+    #[tokio::test]
+    async fn repeated_skill_condition_reuses_card_and_redegrades_to_in_progress() {
+        let condition = "skill_feedback_drift:demo-skill";
+        let output = "skill_feedback_drift:demo-skill — Skill 'demo-skill' outcome success rate declined from 100% to 0% (prior window → current window); review the skill's feedback trend and rubric";
+        let context = json!({ "kind": "skill_feedback_drift", "skill_id": "demo-skill" });
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [condition_task("backlog", condition)] }),
+            json!({}),
+            json!({ "tasks": [condition_task("review", condition)] }),
+            json!({}),
+            json!({}),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        let created = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            created.expect("create"),
+            AlertDeliveryOutcome::Confirmed(Some("t".into()))
+        );
+
+        let repeated = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            repeated.expect("repeat"),
+            AlertDeliveryOutcome::Confirmed(None),
+            "the existing condition card receives the repeat, not a new card"
+        );
+        assert_eq!(
+            recorder.names(),
+            [
+                "kanban_board_list",
+                "kanban_task_list",
+                "kanban_task_create",
+                "kanban_task_list",
+                "kanban_task_comment",
+            ],
+            "a repeated condition must not create a second card"
+        );
+
+        let redegraded = sink
+            .try_persist_alert(output, 0.5, &context.to_string())
+            .await;
+        assert_eq!(
+            redegraded.expect("re-degrade"),
+            AlertDeliveryOutcome::Confirmed(None)
+        );
+        let calls = recorder.calls.lock().expect("calls");
+        let names: Vec<_> = calls.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            &names[names.len() - 2..],
+            ["kanban_task_comment", "kanban_task_move"],
+            "re-degradation comments and moves the unverified card"
+        );
+        assert_eq!(
+            calls.last().expect("move").1["target_status"],
+            json!("in_progress")
+        );
+    }
+
+    /// expect: "An idle hour of 10-second ticks performs 60 recovery reads, not 360"
+    #[tokio::test(start_paused = true)]
+    async fn recovery_reconciliation_is_throttled_to_one_board_read_per_minute() {
+        let mut replies = vec![board(), json!({ "tasks": [] })];
+        replies.extend(std::iter::repeat_with(|| json!({ "tasks": [] })).take(59));
+        let recorder = Recorder::with_replies(replies);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+
+        for _ in 0..360 {
+            tokio::time::advance(std::time::Duration::from_secs(10)).await;
+            sink.reconcile_conditions(&[]).await.expect("reconcile");
+        }
+
+        let task_lists = recorder
+            .names()
+            .iter()
+            .filter(|name| *name == "kanban_task_list")
+            .count();
+        assert_eq!(task_lists, 60, "one board read per minute, not per tick");
+    }
+
+    /// expect: "A new alert forces reconciliation on the next tick"
+    #[tokio::test(start_paused = true)]
+    async fn new_alert_forces_next_tick_reconciliation() {
+        let recorder = Recorder::with_replies(vec![
+            board(),
+            json!({ "tasks": [] }),
+            json!({ "tasks": [] }),
+            json!({ "task_id": "t" }),
+            json!({ "tasks": [] }),
+        ]);
+        let sink = BoardAlertEscalationSink::new(recorder.clone());
+        let context = json!({ "kind": "skill_feedback_drift" });
+
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.reconcile_conditions(&[]).await.expect("first read");
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.try_persist_alert(
+            "skill_feedback_drift:demo-skill — new condition",
+            0.5,
+            &context.to_string(),
+        )
+        .await
+        .expect("new alert");
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        sink.reconcile_conditions(&[]).await.expect("forced read");
+
+        let task_lists = recorder
+            .names()
+            .iter()
+            .filter(|name| *name == "kanban_task_list")
+            .count();
+        assert_eq!(
+            task_lists, 3,
+            "the new alert's own read plus the forced next-tick read"
+        );
     }
 }

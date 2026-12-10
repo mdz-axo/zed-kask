@@ -93,7 +93,7 @@ fn source_path(root: &Path, relative: &Path) -> Result<PathBuf> {
 fn validate(root: &Path, text: &str) -> Result<Vec<String>> {
     let root = root.canonicalize()?;
     let registry: Registry =
-        serde_yaml_neo::from_str(text).context("invalid constraint registry")?;
+        serde_yaml_ng::from_str(text).context("invalid constraint registry")?;
     ensure!(
         !registry.principles.is_empty(),
         "required inventory has no principles"

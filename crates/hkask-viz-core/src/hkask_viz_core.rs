@@ -2,16 +2,16 @@
 //! Block-renderer registry for the D18 markdown seam.
 //!
 //! The D18 seam (`markdown::MarkdownElement::media_block_renderer`) accepts a
-//! single `Box<dyn Fn(&str, &mut Window, &App) -> Option<AnyElement>>` callback
+//! single `Box<dyn Fn(&str, &mut Window, &mut App) -> Option<AnyElement>>` callback
 //! that is invoked for *every* fenced code block, with only the block body
 //! (not the fence language). Each registered renderer self-selects by
 //! inspecting the body and returns `Some(element)` to intercept the block or
 //! `None` to fall through to the default code-block renderer.
 //!
 //! This crate composes the kask viz widgets (the `viz`-tagged widgets:
-//! graph, kanban, scenarios) into one such callback, so
-//! `agent_ui::render_agent_markdown` registers a single renderer that
-//! dispatches across all viz block types. The widgets share
+//! graph, kanban, scenarios) into one such callback, so the application can
+//! register it once and `agent_ui::render_agent_markdown` can apply it across
+//! all viz block types. The widgets share
 //! an identical create-and-cache pattern (guard → parse → discriminator check
 //! → construct → wrap); [`VizWidget`] captures that pattern once and a
 //! registry of factory pointers drives [`block_renderer`]. Adding a new

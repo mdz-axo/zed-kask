@@ -4,8 +4,8 @@ Kata-Kanban workflow coordination MCP server — task management with WIP limits
 
 ## Tools
 
-Twenty-eight registered tools (pinned against the live `tool_router()` by
-`tool_surface_is_exactly_28_registered_tools` in `src/hkask_mcp_kata_kanban.rs`).
+Twenty-nine registered tools (pinned against the live `tool_router()` by
+`tool_surface_is_exactly_29_registered_tools` in `src/hkask_mcp_kata_kanban.rs`).
 
 ### Board management
 | Tool | Description |

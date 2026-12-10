@@ -1,7 +1,7 @@
 ---
 title: "Scenarios MCP Server Reference"
 audience: [developers, architects]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "0.47.1"
 status: "Active"
 domain: "Composition"
@@ -68,7 +68,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-RF-005
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/mcp-servers/hkask-mcp-scenarios/src/hkask_mcp_scenarios.rs (29 #[tool] handlers across scenario_router + equity_forecast_router + decision_tools_router; tool_surface_is_exactly_29_registered_tools pin); kask/mcp-servers/hkask-mcp-scenarios/src/decision_tools.rs; kask/mcp-servers/hkask-mcp-scenarios/src/superforecast.rs; kask/mcp-servers/hkask-mcp-scenarios/src/types.rs
 status: VERIFIED
 -->

@@ -12,7 +12,7 @@
 //! `CyberneticsLoop` and `SetPoints` in `hkask-regulation`,
 //! the crate responsible for homeostatic self-regulation.
 
-use super::loops::{LoopId, SenseReading, Signal, SignalMetric};
+use super::loops::{LoopId, SensorCoverage, Signal, SignalMetric};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -25,12 +25,12 @@ pub(crate) enum SensorOutcome {
     Unavailable,
 }
 
-/// The bus's signals plus the sense-input reading the loop must not collapse
-/// into a fabricated zero.
+/// The bus's real signals plus the per-metric coverage the loop must not
+/// collapse into a fabricated zero.
 #[derive(Debug, Clone)]
 pub(crate) struct SensorReport {
     pub signals: Vec<Signal>,
-    pub reading: SenseReading,
+    pub coverage: SensorCoverage,
 }
 
 /// A pluggable sensor that produces one kind of signal metric.
@@ -57,8 +57,9 @@ pub(crate) trait Sensor: Send + Sync {
 ///
 /// Providers are keyed by metric so late wiring replaces the previous source
 /// instead of duplicating it. Every registered source is required: an
-/// `Unavailable` outcome makes the aggregate reading `Fault`, while
-/// `NoData` remains an explicit idle state.
+/// `Unavailable` outcome makes the aggregate reading `Fault`, `NoData` remains
+/// explicit, and mixed measurement/no-data coverage reads `Partial` rather
+/// than being flattened into a fabricated zero or total non-observation.
 pub(crate) struct SensorBus {
     providers: Mutex<Vec<(SignalMetric, Arc<dyn Sensor>)>>,
 }
@@ -80,33 +81,26 @@ impl SensorBus {
 
     /// expect: "The system provides pluggable metric sensing for the cybernetic regulation loop"
     pub async fn sense_all(&self, source: LoopId) -> SensorReport {
-        let providers: Vec<Arc<dyn Sensor>> = self
+        let providers: Vec<(SignalMetric, Arc<dyn Sensor>)> = self
             .providers
             .lock()
             .iter()
-            .map(|(_, provider)| Arc::clone(provider))
+            .map(|(metric, provider)| (*metric, Arc::clone(provider)))
             .collect();
         let mut signals = Vec::new();
-        let mut any_no_data = false;
-        let mut any_unavailable = false;
-        for provider in &providers {
+        let mut coverage = SensorCoverage::default();
+        for (metric, provider) in &providers {
             match provider.observe().await {
                 SensorOutcome::Signal(mut signal) => {
                     signal.source = source;
                     signals.push(signal);
+                    coverage.measured.push(*metric);
                 }
-                SensorOutcome::NoData => any_no_data = true,
-                SensorOutcome::Unavailable => any_unavailable = true,
+                SensorOutcome::NoData => coverage.no_data.push(*metric),
+                SensorOutcome::Unavailable => coverage.unavailable.push(*metric),
             }
         }
-        let reading = if any_unavailable {
-            SenseReading::Fault
-        } else if any_no_data || signals.is_empty() {
-            SenseReading::Idle
-        } else {
-            SenseReading::Empty
-        };
-        SensorReport { signals, reading }
+        SensorReport { signals, coverage }
     }
 }
 

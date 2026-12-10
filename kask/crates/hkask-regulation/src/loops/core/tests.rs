@@ -10,6 +10,8 @@ fn from_cycle_healthy_reports_trivially_correct_metrics() {
         0,
         &[], // no deviations — healthy
         &[], // no actions
+        &DeliveryTally::default(),
+        0,
         TriggerOrigin::Scheduled,
     );
     assert_eq!(
@@ -40,17 +42,82 @@ fn from_cycle_response_coverage_is_dispositions_over_deviations() {
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("tool_reliability_degraded"),
-        "tool_reliability".into(),
+        SignalMetric::ToolReliability,
     );
-    let metrics = LoopMetrics::from_cycle(0, &deviations, &[action], TriggerOrigin::Scheduled);
+    let delivery = DeliveryTally {
+        typed: 1,
+        retained: 1,
+        lost: 0,
+    };
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &deviations,
+        &[action],
+        &delivery,
+        0,
+        TriggerOrigin::Scheduled,
+    );
     assert_eq!(
         metrics.response_coverage, 0.5,
-        "1 disposition / 2 deviations = 0.5"
+        "1 retained disposition / 2 deviations = 0.5"
     );
     assert_eq!(
         metrics.fidelity_score, 0.5,
         "1 matched / 2 deviations = 0.5"
     );
+}
+
+/// A computed-but-lost disposition is not coverage: the telemetry and the
+/// LoopView must agree that delivery failed.
+#[test]
+fn from_cycle_lost_delivery_is_not_coverage() {
+    let signal = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
+    let deviation = Deviation::from_signal(&signal).unwrap();
+    let action = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("tool_reliability_degraded"),
+        SignalMetric::ToolReliability,
+    );
+    let delivery = DeliveryTally {
+        typed: 1,
+        retained: 0,
+        lost: 1,
+    };
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &[deviation],
+        &[action],
+        &delivery,
+        0,
+        TriggerOrigin::Scheduled,
+    );
+    assert_eq!(metrics.response_coverage, 0.0);
+    assert_eq!(metrics.delivery_failures, 1);
+}
+
+/// The action's wire shape carries the typed metric under `metric`; the
+/// retired string field is not kept as a compatibility alias. Event-only
+/// actions omit the field entirely.
+#[test]
+fn regulatory_action_serializes_typed_metric_identity() {
+    let metric_action = RegulatoryAction::with_metric(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("tool_reliability_degraded"),
+        SignalMetric::ToolReliability,
+    );
+    let value = serde_json::to_value(&metric_action).expect("action serializes");
+    assert_eq!(value["metric"], "tool_reliability");
+    assert!(value.get("metric_name").is_none());
+
+    let event_action = RegulatoryAction::new(
+        LoopId::Curation,
+        ActionType::Escalate,
+        RegulatoryActionParams::reason("inference_observation_gap"),
+    );
+    let value = serde_json::to_value(&event_action).expect("event action serializes");
+    assert!(value.get("metric").is_none());
 }
 
 // ── TriggerOrigin::Prompted tests (F1) ─────────────────────────────────
@@ -72,10 +139,24 @@ fn triggered_origin_prompted_is_distinct_from_manual() {
 /// `Manual` cycles.
 #[test]
 fn prompted_triggers_tracked_separately_from_manual() {
-    let metrics_prompted = LoopMetrics::from_cycle(0, &[], &[], TriggerOrigin::Prompted);
+    let metrics_prompted = LoopMetrics::from_cycle(
+        0,
+        &[],
+        &[],
+        &DeliveryTally::default(),
+        0,
+        TriggerOrigin::Prompted,
+    );
     assert_eq!(metrics_prompted.trigger, TriggerOrigin::Prompted);
 
-    let metrics_manual = LoopMetrics::from_cycle(0, &[], &[], TriggerOrigin::Manual);
+    let metrics_manual = LoopMetrics::from_cycle(
+        0,
+        &[],
+        &[],
+        &DeliveryTally::default(),
+        0,
+        TriggerOrigin::Manual,
+    );
     assert_eq!(metrics_manual.trigger, TriggerOrigin::Manual);
     assert_ne!(
         metrics_prompted.trigger, metrics_manual.trigger,
@@ -85,17 +166,64 @@ fn prompted_triggers_tracked_separately_from_manual() {
 
 // ── LoopView tests (F2 + F5) ───────────────────────────────────────────
 
-/// Pin F5: `SenseReading` has four distinct variants. Empty is never
-/// blank — idle, fault, and unknown are distinct states, not a single
-/// "no data" bucket.
+/// Pin F5: `SenseReading` has five distinct variants. Empty is never
+/// blank — idle, partial, fault, and unknown are distinct states, not a
+/// single "no data" bucket.
 #[test]
-fn sense_reading_distinguishes_four_states() {
-    assert_ne!(SenseReading::Empty, SenseReading::Idle);
-    assert_ne!(SenseReading::Empty, SenseReading::Fault);
-    assert_ne!(SenseReading::Empty, SenseReading::Unknown);
-    assert_ne!(SenseReading::Idle, SenseReading::Fault);
-    assert_ne!(SenseReading::Idle, SenseReading::Unknown);
-    assert_ne!(SenseReading::Fault, SenseReading::Unknown);
+fn sense_reading_distinguishes_five_states() {
+    let states = [
+        SenseReading::Empty,
+        SenseReading::Idle,
+        SenseReading::Partial,
+        SenseReading::Fault,
+        SenseReading::Unknown,
+    ];
+    for (index, state) in states.iter().enumerate() {
+        for other in &states[index + 1..] {
+            assert_ne!(state, other);
+        }
+    }
+}
+
+/// Quiet coverage must not mask a live defect, while a measured homeostatic
+/// cycle remains a real observation with partial coverage.
+#[test]
+fn loop_view_partial_coverage_preserves_demand_and_defects() {
+    let defect = LoopView::new(
+        LoopModel::Stalled,
+        SenseReading::Partial,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        defect.reading,
+        Reading::Broken,
+        "a measured, undispositioned deviation remains Broken despite a quiet sibling"
+    );
+
+    let all_quiet_defect = LoopView::new(
+        LoopModel::Stalled,
+        SenseReading::Idle,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        all_quiet_defect.reading,
+        Reading::Broken,
+        "coverage never erases an already-recorded unmet demand"
+    );
+
+    let met = LoopView::new(
+        LoopModel::Producing,
+        SenseReading::Partial,
+        OutcomeTrust::Unverified,
+        LivenessTrust::Live,
+    );
+    assert_eq!(
+        met.reading,
+        Reading::Homeostatic,
+        "measured signals can establish demand met; coverage is reported separately"
+    );
 }
 
 /// Pin F2: `LoopView` composes four modules into a `Reading`. The
@@ -217,8 +345,8 @@ fn loop_view_composes_four_modules_into_reading() {
         "Producing (demand met) + Unverified -> Homeostatic, never Unobserved"
     );
 
-    // Stale + Empty + Producing + Unverified -> Homeostatic (was running,
-    // demand met; impact still unverified)
+    // Stale + Empty + Producing + Unverified -> WiringClosed: a stopped
+    // writer cannot claim a current healthy observation.
     let view = LoopView::new(
         LoopModel::Producing,
         SenseReading::Empty,
@@ -227,11 +355,12 @@ fn loop_view_composes_four_modules_into_reading() {
     );
     assert_eq!(
         view.reading,
-        Reading::Homeostatic,
-        "Stale + Producing + Unverified -> Homeostatic"
+        Reading::WiringClosed,
+        "Stale + Producing + Unverified -> WiringClosed"
     );
 
-    // Stale + Empty + Producing + Trusted -> Turning (was running, still verified)
+    // Stale + Empty + Producing + Trusted -> WiringClosed: even a verified
+    // prior outcome is not a current observation.
     let view = LoopView::new(
         LoopModel::Producing,
         SenseReading::Empty,
@@ -240,8 +369,8 @@ fn loop_view_composes_four_modules_into_reading() {
     );
     assert_eq!(
         view.reading,
-        Reading::Turning,
-        "Stale + Trusted + Producing -> Turning (stale but still verified)"
+        Reading::WiringClosed,
+        "Stale + Trusted + Producing -> WiringClosed"
     );
 
     // Live + Idle + Producing + Unverified -> Unobserved (sensor hasn't ticked)
@@ -255,6 +384,67 @@ fn loop_view_composes_four_modules_into_reading() {
         view.reading,
         Reading::Unobserved,
         "Idle sensor + Unverified -> Unobserved"
+    );
+}
+
+/// Staleness must not mask a stronger live defect. The priority order in
+/// `compute_reading` is part of the shared feedback contract, so pin the
+/// combinations where `Stale` competes with Fault, Unknown, Idle, and
+/// Stalled rather than only testing Stale in an otherwise healthy view.
+#[test]
+fn loop_view_stale_does_not_mask_live_defects() {
+    let stale_view = |loop_model, panel_absence, outcome_trust| {
+        LoopView::new(
+            loop_model,
+            panel_absence,
+            outcome_trust,
+            LivenessTrust::Stale,
+        )
+        .reading
+    };
+
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Fault,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Broken,
+        "a broken sensor outranks a stale writer"
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Stalled,
+            SenseReading::Empty,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Broken,
+        "unmet demand outranks a stale writer"
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Unknown,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Unobserved
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Idle,
+            OutcomeTrust::Unverified
+        ),
+        Reading::Unobserved
+    );
+    assert_eq!(
+        stale_view(
+            LoopModel::Producing,
+            SenseReading::Empty,
+            OutcomeTrust::Unverified
+        ),
+        Reading::WiringClosed,
+        "a healthy prior reading cannot remain current after the writer stops"
     );
 }
 

@@ -26,11 +26,11 @@ pub(crate) mod signals;
 
 pub(crate) use actions::{ActionType, RegulatoryAction};
 pub(crate) use actions::{RegulationData, RegulatoryActionParams};
-pub use core::CurationInput;
 pub use core::TriggerOrigin;
 pub use core::{
     LivenessTrust, LoopModel, LoopView, OutcomeTrust, Reading, SenseReading, StageActions,
 };
 pub(crate) use core::{LoopId, LoopMetrics};
 pub(crate) use signals::Signal;
-pub(crate) use signals::{Deviation, DeviationDirection, SignalMetric};
+pub(crate) use signals::{Deviation, DeviationDirection};
+pub use signals::{SensorCoverage, SignalMetric};

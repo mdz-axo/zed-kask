@@ -1,8 +1,8 @@
 ---
 title: "Predictive Curator & Experimentation Enhancements — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
-last_updated: 2026-12-08
-version: "0.3.1"
+last_updated: 2026-12-09
+version: "0.3.2"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -17,6 +17,8 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Revision 0.2.0 (2026-12-07).** Revised after a read-only nested-PDCA review and a bounded Curator research pass (`b2147ea36bba3110`). Operator decisions Q1–Q8 are recorded in §14. The material changes are: E1 is a **bridge-only deterministic ranker seam** (learned ranking, traces, and the trainer are deferred); E2 drops `eval_set_size`/`SmallEvalSet`, exposes reliability through `lineage_read`, and makes thresholds configurable provisional defaults; E4 is **calibration-only**, default-off, Notify-only, with a cursor-isolated snapshot port; human gates are attention-budgeted and risk-tiered, not a rigid checkpoint at every step. The deferred versioned eval-set schema work is tracked as kanban task `52a39301-a10a-4604-9afd-8d5142cb803a` on **Ongoing Work**.
 
 **Revision 0.3.0 (2026-12-07).** Implementation is complete and the plan moves from `Implementing` to `Active`. Added: the Safety Net Map with the pre-declared E1 latency threshold and measured p50/p95/allocations (§4.3); the E2 registry census and threshold-ratification input (§11.1); the registered E2 prospective study stopped at the seal gate (§11.2); the E4 calibration module and the explicit shadow-study blocker (§11.3); the eval-set declaration-schema design (task `52a39301`, now in Review); and deferred-work tasks for the learned ranker (`a544869e-6c33-4144-ac9a-8b1f29b16a1b`) and the E4 advisory trial (`2c2469cc-050a-437f-bfe5-1c21d3f31a4c`). DIVERGENCE.md assessment: no new D-seam is required — the ranking, reliability, and forecast surfaces extend existing seams D8/D9/D63/D65/D79/D87 and are kask-internal policy/readback additions, not new upstream divergences. The concurrent DIVERGENCE.md edit in the working tree was left untouched; the owning streams should fold the new surfaces into those rows when next editing them.
+
+**Successor cross-reference (2026-12-09).** [`experimentation-mcp-capability-refactor-2026-12-09.md`](experimentation-mcp-capability-refactor-2026-12-09.md) is the capability-recomposition successor for the registry read model, typed continuation, measurement stages, and review snapshot. This plan remains the historical record of E1–E4 and is not rewritten by that successor.
 
 ---
 
@@ -476,7 +478,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-PLAN-RELIABILITY-001
-verified_date: 2026-12-08
+verified_date: 2026-12-09
 verified_against: kask/crates/kask_bridge/src/memory.rs:1512-1577; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:435; crates/agent/src/tools/spawn_agent_tool.rs:102-114; crates/eval_cli/src/main.rs:944-990; kask/crates/hkask-experimentation/src/types.rs:670-672; kask/crates/kask_bridge/src/inference_chat.rs:1315; kask/crates/hkask-regulation/src/inference_resilience.rs:49-79
 status: VERIFIED
 -->

@@ -96,12 +96,62 @@ pub struct ForecastBasisStatus {
     pub calibrated: bool,
 }
 
+/// Per-metric sensor coverage from the metacognition snapshot. `measured`
+/// includes healthy zeros; `no_data` is a legitimate quiet channel;
+/// `unavailable` is a configured source that could not be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SensorCoverageStatus {
+    #[serde(default)]
+    pub measured: Vec<String>,
+    #[serde(default)]
+    pub no_data: Vec<String>,
+    #[serde(default)]
+    pub unavailable: Vec<String>,
+}
+
+impl SensorCoverageStatus {
+    fn is_partial(&self) -> bool {
+        !self.measured.is_empty() && !self.no_data.is_empty()
+    }
+
+    fn all_quiet(&self) -> bool {
+        self.measured.is_empty() && !self.no_data.is_empty() && self.unavailable.is_empty()
+    }
+
+    fn is_fully_measured(&self) -> bool {
+        !self.measured.is_empty() && self.no_data.is_empty() && self.unavailable.is_empty()
+    }
+
+    fn render(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.measured.is_empty() {
+            parts.push(format!("measured: {}", self.measured.join(", ")));
+        }
+        if !self.no_data.is_empty() {
+            parts.push(format!("no data: {}", self.no_data.join(", ")));
+        }
+        if !self.unavailable.is_empty() {
+            parts.push(format!("unavailable: {}", self.unavailable.join(", ")));
+        }
+        if parts.is_empty() {
+            return "no sensors registered".to_string();
+        }
+        let detail = parts.join("; ");
+        if !self.unavailable.is_empty() {
+            format!("degraded — {detail}")
+        } else if self.is_partial() {
+            format!("partly observed — {detail}")
+        } else if self.all_quiet() {
+            format!("no current measurements — {detail}")
+        } else {
+            format!("fully observed — {detail}")
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CuratorStatusOutput {
     pub status: String,
-    /// Observed share of regulation outcomes accepted by the loop; not a
-    /// causal effectiveness measure. Unavailable when the source has no sample.
-    pub regulation_acceptance_rate: Option<f64>,
     /// Alerts the metacognition loop raised in its most recent cycle only.
     pub escalation_count: Option<usize>,
     /// Cards on the Algedonic review board not yet Done. `None` when the
@@ -166,6 +216,10 @@ pub struct CuratorStatusOutput {
     /// or has not produced a forecast; never an actuator.
     #[serde(default)]
     pub inference_forecast: Option<InferenceForecastStatus>,
+    /// Per-metric sense coverage behind `loop_reading`. `None` when the
+    /// metacognition provider isn't wired or the snapshot predates coverage.
+    #[serde(default)]
+    pub sensor_coverage: Option<SensorCoverageStatus>,
 }
 
 /// A declared human door for a `Manual`/`Prompted` regulation stage.
@@ -174,13 +228,6 @@ pub struct DeclaredDoor {
     pub trigger: String,
     pub stage: String,
     pub tools: Vec<String>,
-}
-
-fn read_regulation_acceptance_rate(snapshot: &serde_json::Value) -> Option<f64> {
-    snapshot
-        .get("regulation_acceptance_rate")
-        .and_then(|value| value.as_f64())
-        .filter(|rate| (0.0..=1.0).contains(rate))
 }
 
 fn read_loop_cycles(snapshot: &serde_json::Value) -> Option<u64> {
@@ -196,10 +243,17 @@ fn read_native_first_rate(snapshot: &serde_json::Value) -> Option<f64> {
         .filter(|rate| (0.0..=1.0).contains(rate))
 }
 
+fn read_sensor_coverage(snapshot: &serde_json::Value) -> Option<SensorCoverageStatus> {
+    snapshot
+        .get("sensor_coverage")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
 fn status_line(
     regulation_enabled: Option<bool>,
     editor_store_degraded: Option<bool>,
     loop_reading: Option<&str>,
+    sensor_coverage: Option<&SensorCoverageStatus>,
     alert_log_approaching_cap: Option<bool>,
 ) -> String {
     if regulation_enabled == Some(false) {
@@ -212,26 +266,36 @@ fn status_line(
         "degraded (editor memory store unreadable, unwritable, or structurally damaged)".to_string()
     } else if loop_reading == Some("homeostatic") {
         // `Homeostatic` implies liveness `Live` and a met demand on the
-        // latest cycle (`compute_reading` returns `WiringClosed` for
-        // `NeverRun` first and `Broken` for undispositioned deviations):
-        // the loop turned, sensed, and either found no deviations or
-        // dispositioned them all (open conditions are carried by the
-        // review board). Impact stays unverified — the only impact
-        // producer (the rollout-impact pathway) retired 2026-10-31 — and
-        // that caveat is stated rather than read as health. This state was
-        // introduced 2026-11-02: before it, every homeostatic session read
-        // `unobserved` indefinitely (observed live 2026-10-08: 720 cycles
-        // at zero deviations read as "not monitored").
-        "healthy (loop turning; homeostasis observed; impact unverified)".to_string()
+        // latest cycle. Partial coverage qualifies the observation rather
+        // than promoting it to full health: measured signals met demand;
+        // the quiet metrics are named on the coverage line.
+        match sensor_coverage {
+            Some(coverage) if coverage.is_partial() => {
+                "partial (loop turning; partly observed — demand met on measured signals; impact unverified)"
+                    .to_string()
+            }
+            Some(coverage) if coverage.is_fully_measured() => {
+                // Impact stays unverified — the only impact producer (the
+                // rollout-impact pathway) retired 2026-10-31.
+                "healthy (loop turning; homeostasis observed; impact unverified)".to_string()
+            }
+            Some(_) => {
+                "partial (loop turning; sensor coverage incomplete; impact unverified)"
+                    .to_string()
+            }
+            None => "partial (loop turning; sensor coverage unavailable; impact unverified)"
+                .to_string(),
+        }
     } else if loop_reading == Some("unobserved") {
-        // `Unobserved` is the honest can't-tell: the loop's sensor cannot
-        // be read (panel absence `Unknown`/`Idle`) — NOT the ordinary quiet
-        // session, which reads `homeostatic` (observed, demand met) since
-        // 2026-11-02. The former permanent-unobserved behavior (2026-10-08
-        // through 2026-11-02: loop_model was derived from the
-        // structurally-zero impact counters, so every state collapsed
-        // here) mislabeled healthy homeostasis and live defects alike.
-        "partial (loop reading unobserved — sensors unreadable, not merely quiet)".to_string()
+        // Quiet sensors are not unreadable sensors. `Unavailable` maps to
+        // Broken above; here the honest state is that this window produced
+        // no measurement (or coverage itself is absent).
+        if sensor_coverage.is_some_and(SensorCoverageStatus::all_quiet) {
+            "partial (loop reading unobserved — all sensors quiet; no current measurement)"
+                .to_string()
+        } else {
+            "partial (loop reading unobserved — sensor coverage unavailable)".to_string()
+        }
     } else if loop_reading.is_none() || editor_store_degraded.is_none() {
         "partial (loop reading or editor-store health not monitored)".to_string()
     } else if alert_log_approaching_cap == Some(true) {
@@ -246,39 +310,41 @@ fn status_line(
 mod status_snapshot_tests {
     use super::*;
 
-    #[test]
-    fn status_reads_the_providers_acceptance_rate_without_inventing_effectiveness() {
-        assert_eq!(
-            read_regulation_acceptance_rate(
-                &serde_json::json!({"regulation_acceptance_rate": 0.75})
-            ),
-            Some(0.75)
-        );
-        assert_eq!(
-            read_regulation_acceptance_rate(&serde_json::json!({"regulation_effectiveness": 0.75})),
-            None
-        );
-        assert_eq!(
-            read_regulation_acceptance_rate(
-                &serde_json::json!({"regulation_acceptance_rate": 1.5})
-            ),
-            None
-        );
+    fn fully_measured_coverage() -> SensorCoverageStatus {
+        SensorCoverageStatus {
+            measured: vec!["variety_deficit".to_string()],
+            no_data: Vec::new(),
+            unavailable: Vec::new(),
+        }
+    }
+
+    fn partial_coverage() -> SensorCoverageStatus {
+        SensorCoverageStatus {
+            measured: vec!["variety_deficit".to_string()],
+            no_data: vec!["tool_reliability".to_string()],
+            unavailable: Vec::new(),
+        }
     }
 
     #[test]
     fn status_line_never_calls_a_broken_or_unobserved_loop_healthy() {
         assert_eq!(
-            status_line(Some(true), Some(false), Some("broken"), Some(false)),
+            status_line(Some(true), Some(false), Some("broken"), None, Some(false)),
             "degraded (regulation loop broken)"
         );
-        assert!(status_line(None, None, None, None).starts_with("partial"));
+        assert!(status_line(None, None, None, None, None).starts_with("partial"));
         assert!(
-            status_line(Some(true), Some(false), Some("unobserved"), Some(false))
-                .starts_with("partial")
+            status_line(
+                Some(true),
+                Some(false),
+                Some("unobserved"),
+                None,
+                Some(false)
+            )
+            .starts_with("partial")
         );
         assert!(
-            status_line(Some(true), Some(false), Some("turning"), Some(true))
+            status_line(Some(true), Some(false), Some("turning"), None, Some(true))
                 .contains("alert log approaching cap")
         );
     }
@@ -291,7 +357,13 @@ mod status_snapshot_tests {
     /// conflation this state splits).
     #[test]
     fn status_line_labels_homeostasis_healthy() {
-        let line = status_line(Some(true), Some(false), Some("homeostatic"), Some(false));
+        let line = status_line(
+            Some(true),
+            Some(false),
+            Some("homeostatic"),
+            Some(&fully_measured_coverage()),
+            Some(false),
+        );
         assert!(
             line.starts_with("healthy"),
             "observed homeostasis is healthy; got: {line}"
@@ -310,15 +382,86 @@ mod status_snapshot_tests {
         );
     }
 
+    /// Mixed coverage is named as partial observation, never promoted to full
+    /// health. A measured defect still takes the degraded path.
+    #[test]
+    fn status_line_partial_coverage_is_not_full_health() {
+        let coverage = partial_coverage();
+        let line = status_line(
+            Some(true),
+            Some(false),
+            Some("homeostatic"),
+            Some(&coverage),
+            Some(false),
+        );
+        let no_coverage = status_line(
+            Some(true),
+            Some(false),
+            Some("homeostatic"),
+            None,
+            Some(false),
+        );
+        assert!(no_coverage.starts_with("partial"), "got: {no_coverage}");
+        assert!(
+            no_coverage.contains("coverage unavailable"),
+            "missing coverage must not be promoted to healthy; got: {no_coverage}"
+        );
+        assert!(line.starts_with("partial"), "got: {line}");
+        assert!(line.contains("partly observed"), "got: {line}");
+        assert!(!line.starts_with("healthy"), "got: {line}");
+
+        let broken = status_line(
+            Some(true),
+            Some(false),
+            Some("broken"),
+            Some(&coverage),
+            Some(false),
+        );
+        assert_eq!(
+            broken, "degraded (regulation loop broken)",
+            "quiet coverage must not mask a measured defect"
+        );
+    }
+
+    /// An all-quiet window is an absence of measurements, not an unreadable
+    /// sensor; the coverage line names the quiet metric.
+    #[test]
+    fn status_line_quiet_coverage_is_not_called_unreadable() {
+        let coverage = SensorCoverageStatus {
+            measured: Vec::new(),
+            no_data: vec!["tool_reliability".to_string()],
+            unavailable: Vec::new(),
+        };
+        let line = status_line(
+            Some(true),
+            Some(false),
+            Some("unobserved"),
+            Some(&coverage),
+            Some(false),
+        );
+        assert!(line.contains("all sensors quiet"), "got: {line}");
+        assert!(!line.contains("unreadable"), "got: {line}");
+        assert_eq!(
+            coverage.render(),
+            "no current measurements — no data: tool_reliability"
+        );
+    }
+
     /// An operator-disabled Curator is named as disabled, not as a broken loop.
     #[test]
     fn status_line_names_disabled_mode_without_calling_it_a_failure() {
-        let line = status_line(Some(false), None, None, None);
+        let line = status_line(Some(false), None, None, None, None);
         assert!(line.starts_with("disabled"), "got: {line}");
         assert!(line.contains("always_on"), "got: {line}");
         // The operator's setting is the primary fact even if a stale
         // snapshot still carries a prior reading.
-        let stale = status_line(Some(false), Some(false), Some("homeostatic"), Some(false));
+        let stale = status_line(
+            Some(false),
+            Some(false),
+            Some("homeostatic"),
+            None,
+            Some(false),
+        );
         assert!(stale.starts_with("disabled"), "got: {stale}");
     }
 
@@ -328,14 +471,20 @@ mod status_snapshot_tests {
     /// observe.
     #[test]
     fn status_line_labels_unobserved_as_genuinely_unknown() {
-        let line = status_line(Some(true), Some(false), Some("unobserved"), Some(false));
+        let line = status_line(
+            Some(true),
+            Some(false),
+            Some("unobserved"),
+            None,
+            Some(false),
+        );
         assert!(
             line.starts_with("partial"),
             "never healthy (Goodhart); got: {line}"
         );
         assert!(
-            line.contains("sensors unreadable"),
-            "the reading names what is absent — observability, not impact; got: {line}"
+            line.contains("coverage unavailable"),
+            "an absent coverage surface is not called a healthy observation; got: {line}"
         );
         assert!(
             !line.contains("homeostasis"),
@@ -360,9 +509,15 @@ mod status_snapshot_tests {
             "the ledger's regulation_health.total_cycles is the status source, \
              not the loop-quality tick_count"
         );
+        let coverage = fully_measured_coverage();
         let output = CuratorStatusOutput {
-            status: status_line(Some(true), Some(false), Some("homeostatic"), Some(false)),
-            regulation_acceptance_rate: None,
+            status: status_line(
+                Some(true),
+                Some(false),
+                Some("homeostatic"),
+                Some(&coverage),
+                Some(false),
+            ),
             escalation_count: Some(0),
             pending_escalations: Some(6),
             critical_alerts: Some(0),
@@ -377,6 +532,7 @@ mod status_snapshot_tests {
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
+            sensor_coverage: Some(coverage),
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -393,41 +549,9 @@ mod status_snapshot_tests {
         }
     }
 
-    #[test]
-    fn status_serializes_only_the_measured_rate_name() {
-        let output = CuratorStatusOutput {
-            status: status_line(None, None, None, None),
-            regulation_acceptance_rate: Some(0.75),
-            regulation_enabled: None,
-            escalation_count: None,
-            pending_escalations: None,
-            critical_alerts: None,
-            variety_deficit: None,
-            editor_store_degraded: None,
-            alert_log_count: None,
-            alert_log_cap: None,
-            alert_log_approaching_cap: None,
-            loop_reading: None,
-            loop_cycles: None,
-            native_first_rate: None,
-            native_first_samples: None,
-            inference_forecast: None,
-            declared_doors: Vec::new(),
-        };
-        let value = serde_json::to_value(output).expect("status output serializes");
-        assert_eq!(value["regulation_acceptance_rate"], serde_json::json!(0.75));
-        assert!(value.get("regulation_effectiveness").is_none());
-        assert!(value.get("editor_store_degraded").is_some());
-        assert!(
-            value.get("memory_degraded").is_none(),
-            "the ambiguous unscoped field name is retired"
-        );
-    }
-
     fn rendered(escalation_count: Option<usize>, pending: Option<usize>) -> String {
         let output = CuratorStatusOutput {
-            status: status_line(None, None, None, None),
-            regulation_acceptance_rate: None,
+            status: status_line(None, None, None, None, None),
             regulation_enabled: None,
             escalation_count,
             pending_escalations: pending,
@@ -442,6 +566,7 @@ mod status_snapshot_tests {
             native_first_rate: None,
             native_first_samples: None,
             inference_forecast: None,
+            sensor_coverage: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -480,8 +605,13 @@ mod status_snapshot_tests {
             "out-of-range rates are dropped, not clamped"
         );
         let output = CuratorStatusOutput {
-            status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
-            regulation_acceptance_rate: None,
+            status: status_line(
+                Some(true),
+                Some(false),
+                Some("unobserved"),
+                None,
+                Some(false),
+            ),
             escalation_count: None,
             pending_escalations: None,
             critical_alerts: None,
@@ -496,6 +626,7 @@ mod status_snapshot_tests {
             native_first_rate: Some(0.62),
             native_first_samples: Some(26),
             inference_forecast: None,
+            sensor_coverage: None,
             declared_doors: Vec::new(),
         };
         match language_model::LanguageModelToolResultContent::from(output) {
@@ -529,8 +660,13 @@ mod status_snapshot_tests {
     #[test]
     fn status_output_carries_advisory_forecast() {
         let output = CuratorStatusOutput {
-            status: status_line(Some(true), Some(false), Some("unobserved"), Some(false)),
-            regulation_acceptance_rate: None,
+            status: status_line(
+                Some(true),
+                Some(false),
+                Some("unobserved"),
+                None,
+                Some(false),
+            ),
             escalation_count: None,
             pending_escalations: None,
             critical_alerts: None,
@@ -544,6 +680,7 @@ mod status_snapshot_tests {
             loop_cycles: None,
             native_first_rate: None,
             native_first_samples: None,
+            sensor_coverage: None,
             inference_forecast: Some(InferenceForecastStatus {
                 horizon_secs: 60,
                 timeout_probability: 0.2,
@@ -599,7 +736,6 @@ impl AgentTool for CuratorStatusTool {
         cx.background_executor().spawn(async move {
             let input = input.recv().await.map_err(|_| CuratorStatusOutput {
                 status: "error: invalid input".to_string(),
-                regulation_acceptance_rate: None,
                 escalation_count: None,
                 pending_escalations: None,
                 critical_alerts: None,
@@ -614,6 +750,7 @@ impl AgentTool for CuratorStatusTool {
                 native_first_rate: None,
                 native_first_samples: None,
                 inference_forecast: None,
+                sensor_coverage: None,
                 declared_doors: Vec::new(),
             })?;
 
@@ -625,7 +762,6 @@ impl AgentTool for CuratorStatusTool {
             let Some(provider) = provider else {
                 return Ok(CuratorStatusOutput {
                     status: "provider not wired".to_string(),
-                    regulation_acceptance_rate: None,
                     escalation_count: None,
                     pending_escalations: None,
                     critical_alerts: None,
@@ -640,13 +776,13 @@ impl AgentTool for CuratorStatusTool {
                     native_first_rate: None,
                     native_first_samples: None,
                     inference_forecast: None,
+                    sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
             };
             let Some(snapshot) = provider.health_snapshot_json().await else {
                 return Ok(CuratorStatusOutput {
                     status: "snapshot unavailable".to_string(),
-                    regulation_acceptance_rate: None,
                     escalation_count: None,
                     pending_escalations: None,
                     critical_alerts: None,
@@ -661,10 +797,10 @@ impl AgentTool for CuratorStatusTool {
                     native_first_rate: None,
                     native_first_samples: None,
                     inference_forecast: None,
+                    sensor_coverage: None,
                     declared_doors: Vec::new(),
                 });
             };
-            let acceptance_rate = read_regulation_acceptance_rate(&snapshot);
             let loop_cycles = read_loop_cycles(&snapshot);
             let native_first_rate = read_native_first_rate(&snapshot);
             let native_first_samples = snapshot
@@ -711,6 +847,7 @@ impl AgentTool for CuratorStatusTool {
                 .get("loop_reading")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+            let sensor_coverage = read_sensor_coverage(&snapshot);
             let regulation_enabled = snapshot.get("regulation_enabled").and_then(|v| v.as_bool());
             // Declared human doors for Manual/Prompted stages (Fermi
             // STAGE_ACTIONS). Each entry is (trigger, stage, [tool_names]).
@@ -740,11 +877,11 @@ impl AgentTool for CuratorStatusTool {
                 regulation_enabled,
                 editor_store_degraded,
                 loop_reading.as_deref(),
+                sensor_coverage.as_ref(),
                 alert_log_approaching_cap,
             );
             Ok(CuratorStatusOutput {
                 status,
-                regulation_acceptance_rate: acceptance_rate,
                 escalation_count,
                 pending_escalations,
                 critical_alerts: critical,
@@ -764,6 +901,7 @@ impl AgentTool for CuratorStatusTool {
                 native_first_samples,
                 declared_doors,
                 inference_forecast,
+                sensor_coverage,
             })
         })
     }
@@ -774,7 +912,6 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
         let text = format!(
             "Curator Status: {}\n\
              Regulation Enabled: {}\n\
-             Regulation Acceptance Rate: {}\n\
              New Alerts (latest cycle): {}\n\
              Algedonic Review Cards Not Done: {}\n\
              Critical Alerts: {}\n\
@@ -782,6 +919,7 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
              Editor Memory Store: {}\n\
              Algedonic Log: {}\n\
              Loop Reading: {}\n\
+             Sensor Coverage: {}\n\
              Loop Cycles: {}\n\
              Native First Rate: {}\n\
              Declared Doors: {}\n\
@@ -792,10 +930,6 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                 Some(false) => "no (kask.curator.always_on=false)".to_string(),
                 None => "not available".to_string(),
             },
-            output
-                .regulation_acceptance_rate
-                .map(|v| format!("{:.1}%", v * 100.0))
-                .unwrap_or_else(|| "not available".to_string()),
             output
                 .escalation_count
                 .map(|c| c.to_string())
@@ -837,6 +971,11 @@ impl From<CuratorStatusOutput> for language_model::LanguageModelToolResultConten
                 _ => "not available".to_string(),
             },
             output.loop_reading.as_deref().unwrap_or("not available"),
+            output
+                .sensor_coverage
+                .as_ref()
+                .map(SensorCoverageStatus::render)
+                .unwrap_or_else(|| "not available".to_string()),
             output
                 .loop_cycles
                 .map(|c| c.to_string())
@@ -1310,11 +1449,20 @@ impl AgentTool for CuratorDirectiveTool {
             };
 
             match sink.send_directive(input.directive) {
-                Ok(true) => Ok(CuratorDirectiveOutput {
-                    accepted: true,
-                    message: format!("directive '{directive_type}' accepted by the regulation loop"),
-                    directive_type,
-                }),
+                Ok(true) => {
+                    let durability = if directive_type == "escalate_domain" {
+                        "delivered to the review board"
+                    } else {
+                        "applied to live state; not replayed after restart"
+                    };
+                    Ok(CuratorDirectiveOutput {
+                        accepted: true,
+                        message: format!(
+                            "directive '{directive_type}' accepted by the regulation loop ({durability})"
+                        ),
+                        directive_type,
+                    })
+                }
                 Ok(false) => Ok(CuratorDirectiveOutput {
                     accepted: false,
                     message: format!(

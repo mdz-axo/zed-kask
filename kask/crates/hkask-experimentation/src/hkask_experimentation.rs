@@ -8,9 +8,16 @@
 //! MCP server (`hkask-mcp-experimentation`) and the host health bridge
 //! (`kask_bridge::experimentation_health_bridge`).
 
+mod read_model;
 pub mod reliability;
+mod review;
 pub mod store;
 pub mod types;
+
+pub use review::{
+    BudgetReview, ContractReview, EvidenceReview, ResolutionReview, ReviewSnapshot, StageCounts,
+    VariantReview,
+};
 
 // ── Registry path (shared by the MCP child and the in-host bridge) ────────
 

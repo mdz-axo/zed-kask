@@ -560,7 +560,6 @@ impl MediaServer {
                 }
                 _ => {
                     self.gallery_search_tags(query, limit, tag_types, min_similarity)
-                        .await
                 }
             }
         })
@@ -569,7 +568,7 @@ impl MediaServer {
 
     /// Tags-mode core: fuzzy match against user and model metadata (the original
     /// gallery_search body).
-    async fn gallery_search_tags(
+    fn gallery_search_tags(
         &self,
         query: String,
         limit: Option<usize>,
@@ -928,9 +927,8 @@ impl MediaServer {
                 // Stage 1: scan the face reference folder for new reference
                 // faces. Default folder: mcp/media/faces/. Skipped silently if
                 // the folder does not exist.
-                if let Some(folder) = crate::default_face_folder()
-                    && folder.is_dir()
-                {
+                let folder = crate::default_face_folder();
+                if folder.is_dir() {
                     match self.run_face_scan_folder(&folder, false).await {
                         Ok(result) => {
                             face_scan = result;
@@ -1418,11 +1416,7 @@ impl MediaServer {
             let folder = if let Some(p) = folder_path {
                 std::path::PathBuf::from(p)
             } else {
-                crate::default_face_folder().ok_or_else(|| {
-                    McpToolError::invalid_argument(
-                        "HOME not set and no folder_path provided".to_string(),
-                    )
-                })?
+                crate::default_face_folder()
             };
 
             hkask_mcp_server::ensure_existing_dir(&folder, "Face folder")?;

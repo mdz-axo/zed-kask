@@ -615,8 +615,8 @@ impl Database {
         )
     }
 
-    pub fn in_memory() -> Result<Self, DatabaseError> {
-        Ok(Self {
+    pub fn in_memory() -> Self {
+        Self {
             path: String::from(":memory:"),
             passphrase: zeroize::Zeroizing::new(String::new()),
             extensions: None,
@@ -624,7 +624,7 @@ impl Database {
             maintenance_lease: None,
             registry: None,
             pool_cache: std::sync::Mutex::new(None),
-        })
+        }
     }
 
     fn initialize_schema(conn: &rusqlite::Connection) -> Result<(), DatabaseError> {
@@ -883,7 +883,7 @@ impl Database {
         let Some(registry) = &self.registry else {
             return self.file_pool_inner(true);
         };
-        let key = self.registry_key()?;
+        let key = self.registry_key();
         registry.pool_for(
             key,
             || self.file_pool_inner(true),
@@ -911,7 +911,7 @@ impl Database {
     /// the file exists yet. This makes a first open of a new database key the
     /// same as every later open of it, and keeps a symlinked path on one key
     /// instead of splitting it from its target after the first open.
-    fn registry_key(&self) -> Result<DatabasePoolKey, DatabaseError> {
+    fn registry_key(&self) -> DatabasePoolKey {
         let path = std::path::Path::new(&self.path);
         let parent = path
             .parent()
@@ -928,10 +928,10 @@ impl Database {
             }
             other => other,
         };
-        Ok(DatabasePoolKey {
+        DatabasePoolKey {
             canonical_path,
             access,
-        })
+        }
     }
 
     fn file_pool_inner(
@@ -1283,7 +1283,7 @@ fn classify_open_probe_failure(path: &str, probe_error: Option<&rusqlite::Error>
 /// corrupt file returns `Corrupted`.
 pub fn open_database(path: &str, passphrase: &str) -> Result<Database, DatabaseError> {
     if path == ":memory:" {
-        return Database::in_memory();
+        return Ok(Database::in_memory());
     }
     let db = Database::open(path, passphrase)?;
     db.sqlite_pool()?;
@@ -1298,7 +1298,7 @@ pub fn open_database_with_registry(
     passphrase: &str,
 ) -> Result<Database, DatabaseError> {
     if path == ":memory:" {
-        return Database::in_memory();
+        return Ok(Database::in_memory());
     }
     let db = Database::open(path, passphrase)?.with_registry(registry.clone());
     db.sqlite_pool()?;

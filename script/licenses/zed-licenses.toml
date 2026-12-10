@@ -26,6 +26,16 @@ accepted = [
     # permissive license — no copyleft, no attribution obligation — so it is
     # accepted rather than hidden. Removing it means removing video decode.
     "WTFPL",
+    # zed-kask: D110 wallet dependencies declare two permissive licenses
+    # outside the upstream list. hex_lit (via bitcoin) is MITNFA — MIT plus a
+    # no-false-attribution clause; Fedora classes it Free and GPL-compatible.
+    # minicbor (via cdk/Cashu) is BlueOak-1.0.0 — permissive with an express
+    # patent grant; its only obligation is passing on the license text or
+    # link, which this generated attribution file does. Both were already
+    # reviewed and accepted per-crate in kask/deny.toml (2026-08-12); this
+    # aligns the attribution generator with that policy. Reviewed 2026-12-10.
+    "MITNFA",
+    "BlueOak-1.0.0",
 ]
 
 [fuchsia-cprng.clarify]

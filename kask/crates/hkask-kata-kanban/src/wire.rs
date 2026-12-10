@@ -18,6 +18,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "kanban_board_delete",
     "kanban_board_export",
     "kanban_board_export_nip100",
+    "kanban_board_gate_summary",
     "kanban_board_import",
     "kanban_board_import_nip100",
     "kanban_board_list",

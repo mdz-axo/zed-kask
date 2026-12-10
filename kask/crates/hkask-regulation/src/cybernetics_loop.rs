@@ -35,7 +35,9 @@ use crate::sensor_provider::{SensorBus, VarietySensor};
 use crate::runtime::RegulationLedger;
 use crate::set_points::SetPoints;
 
-use crate::loops::{CurationInput, LoopMetrics, TriggerOrigin};
+use crate::algedonic::RuntimeAlert;
+pub(crate) use crate::loops::core::DeliveryTally;
+use crate::loops::{LoopMetrics, TriggerOrigin};
 
 use hkask_types::CuratorDirective;
 use hkask_types::WebID;
@@ -111,31 +113,6 @@ impl ConditionLogState {
     }
 }
 
-/// Delivery outcome of the typed dispositions one cycle routed.
-///
-/// `typed` counts every disposition sent through the routing boundary
-/// (Notify observations and Escalate deliveries); `retained` counts those a
-/// board or the regulation archive durably accepted; `lost` counts the
-/// remainder. Notify is a handled observation, so it is retained by
-/// construction.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct DeliveryTally {
-    pub(crate) typed: u64,
-    pub(crate) retained: u64,
-    pub(crate) lost: u64,
-}
-
-impl DeliveryTally {
-    fn record(&mut self, retained: bool) {
-        self.typed = self.typed.saturating_add(1);
-        if retained {
-            self.retained = self.retained.saturating_add(1);
-        } else {
-            self.lost = self.lost.saturating_add(1);
-        }
-    }
-}
-
 /// The Cybernetics Loop — homeostatic self-regulation.
 ///
 /// Implements the sense→compare→compute→act regulation cycle.
@@ -180,13 +157,11 @@ pub struct CyberneticsLoop {
     /// via the governed tool channel. The `event_sink` retains regulation
     /// history independently if board delivery fails.
     alert_escalation_sink: Option<Arc<dyn crate::algedonic::AlertEscalationSink>>,
-    /// Direct alerts channel: Cybernetics → Curation (CurationInput).
-    alerts_tx: Option<mpsc::UnboundedSender<CurationInput>>,
+    /// Direct alerts channel: Cybernetics → Curation (RuntimeAlert).
+    alerts_tx: Option<mpsc::UnboundedSender<RuntimeAlert>>,
     /// Direct tool consumption channel: McpRuntime::invoke → Cybernetics.
     /// Direct curator directive channel: Curation → Cybernetics.
     curator_directive_rx: Option<Arc<RwLock<mpsc::UnboundedReceiver<CuratorDirective>>>>,
-    /// Loop-quality telemetry from the most recent tick cycle.
-    loop_quality: RwLock<LoopMetrics>,
     /// Coalesces only semantically identical persistent signal telemetry.
     loop_telemetry_state: Mutex<LoopTelemetryState>,
     /// Log-surface condition coalescing for the degradation warn arms —
@@ -204,9 +179,10 @@ pub struct CyberneticsLoop {
     delivery_tally: Mutex<DeliveryTally>,
     /// Pluggable metric sensors (Fermi Extractor pattern).
     sensor_registry: Arc<SensorBus>,
-    /// Latest aggregate sense-input reading, shared with metacognition so
-    /// LoopView can distinguish a real zero from a missing or broken sensor.
-    sensor_reading: Arc<parking_lot::RwLock<crate::loops::SenseReading>>,
+    /// Latest per-metric sense coverage, shared with metacognition so LoopView
+    /// can distinguish a real zero from quiet or broken sources without
+    /// letting one quiet metric mask another metric's defect.
+    sensor_coverage: Arc<parking_lot::RwLock<crate::loops::SensorCoverage>>,
     observations: parking_lot::Mutex<HashMap<crate::loops::SignalMetric, crate::loops::Signal>>,
     /// Optional context-server health source retained so advisory construction
     /// can carry the current fleet counts as quantitative trigger evidence.
@@ -291,13 +267,14 @@ impl CyberneticsLoop {
             alert_escalation_sink: None,
             alerts_tx: None,
             curator_directive_rx: None,
-            loop_quality: RwLock::new(LoopMetrics::default()),
             loop_telemetry_state: Mutex::new(LoopTelemetryState::default()),
             condition_log_state: Mutex::new(ConditionLogState::default()),
             pending_alerts: Mutex::new(alert_ledger::PendingAlertLedger::default()),
             delivery_tally: Mutex::new(DeliveryTally::default()),
             sensor_registry,
-            sensor_reading: Arc::new(parking_lot::RwLock::new(crate::loops::SenseReading::Idle)),
+            sensor_coverage: Arc::new(parking_lot::RwLock::new(
+                crate::loops::SensorCoverage::default(),
+            )),
             observations: parking_lot::Mutex::new(HashMap::new()),
             context_server_health_source: None,
         }
@@ -324,12 +301,12 @@ impl CyberneticsLoop {
         self.alert_escalation_sink = sink;
     }
 
-    /// Wire the direct alerts channel for Cybernetics → Curation CurationInput delivery.
+    /// Wire the direct alerts channel for Cybernetics → Curation RuntimeAlert delivery.
     ///
     /// expect: "The system provides configurable cybernetic self-regulation"
     /// post: returns Self for chaining
     #[must_use = "builder methods must be chained or assigned"]
-    pub fn with_alerts_channel(mut self, tx: mpsc::UnboundedSender<CurationInput>) -> Self {
+    pub fn with_alerts_channel(mut self, tx: mpsc::UnboundedSender<RuntimeAlert>) -> Self {
         self.alerts_tx = Some(tx);
         self
     }
@@ -448,9 +425,9 @@ impl CyberneticsLoop {
         Arc::clone(&self.inference_forecast_latest)
     }
 
-    /// Latest aggregate sense-input reading for LoopView.
-    pub fn sensor_reading_handle(&self) -> Arc<parking_lot::RwLock<crate::loops::SenseReading>> {
-        Arc::clone(&self.sensor_reading)
+    /// Latest per-metric sense coverage for LoopView and the status surface.
+    pub fn sensor_coverage_handle(&self) -> Arc<parking_lot::RwLock<crate::loops::SensorCoverage>> {
+        Arc::clone(&self.sensor_coverage)
     }
 
     /// Wire a context-server health source so the cybernetics loop can sense
@@ -772,7 +749,7 @@ impl CyberneticsLoop {
                 tracing::warn!(target: "reg.alert", %error, "Alert condition reconciliation failed");
             }
         }
-        let deviations = self.compare(&signals).await;
+        let deviations = self.compare(&signals);
         let actions = self.compute(&deviations).await;
         let delivery = self.act(&actions).await;
         // §9.4's clearing leg on the log surface: a warned condition that
@@ -791,7 +768,7 @@ impl CyberneticsLoop {
             .filter(|dev| {
                 !actions
                     .iter()
-                    .any(|action| action.metric_name.as_deref() == Some(dev.signal.metric.as_str()))
+                    .any(|action| action.metric == Some(dev.signal.metric))
             })
             .count() as u64;
         debug_assert_eq!(
@@ -807,9 +784,14 @@ impl CyberneticsLoop {
 
         let elapsed_ms = start.elapsed().as_millis() as u64;
 
-        let quality =
-            LoopMetrics::from_cycle(elapsed_ms, &deviations, &actions, TriggerOrigin::Scheduled);
-        *self.loop_quality.write().await = quality;
+        let quality = LoopMetrics::from_cycle(
+            elapsed_ms,
+            &deviations,
+            &actions,
+            &delivery,
+            undispositioned,
+            TriggerOrigin::Scheduled,
+        );
 
         // Coalesce only semantically identical persistent deviation/advisory
         // cycles. Changed values and clearing always emit. Exact repeats
@@ -828,6 +810,8 @@ impl CyberneticsLoop {
                 "trigger": format!("{:?}", quality.trigger),
                 "deviations": deviations.len(),
                 "advisories_computed": actions.len(),
+                "undispositioned": quality.undispositioned,
+                "delivery_failures": quality.delivery_failures,
                 // Name the deviating metric(s), not just count them — a
                 // count-only row left the operator unable to see WHICH
                 // signal deviated (observed live through 2026-11-02: the
@@ -865,8 +849,7 @@ impl CyberneticsLoop {
             if decision.condition_cleared {
                 observation["condition_cleared"] = serde_json::Value::Bool(true);
             }
-            self.emit_regulation_span(SpanKind::LoopMetricsTelemetry, observation)
-                .await;
+            self.emit_regulation_span(SpanKind::LoopMetricsTelemetry, observation);
             // The idle heartbeat also carries the per-domain tool-outcome
             // breakdown when any domain has samples. Persistent-condition
             // summaries stay one record so the coalescer cannot amplify itself.

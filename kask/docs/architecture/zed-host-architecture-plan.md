@@ -1,7 +1,7 @@
 ---
 title: "zed-kask — Minimal-Cost Divergence Fork Architecture & Migration Plan"
 audience: [architects, integrators]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "0.48.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -58,7 +58,7 @@ mds_categories: [composition, trust, lifecycle]
 > Fork Zed into **`zed-kask`** (`Clones/zed-kask`), tracking `upstream` and diverging only in three areas.[^conway] hKask is trimmed to the Curator + sovereignty + tools, compiled into zed-kask under the `kask/` namespace. No backward compatibility.
 >
 > 1. **zed-kask inherits the generic surface and infrastructure**: chat, editor UI, language-model routing, provider credentials, and thread storage. Some of those upstream files carry isolated D-seams; only files absent from `DIVERGENCE.md` are presumed unchanged.
-> 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5513-5579@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2631-2726@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@main`.
+> 2. **Divergence #1 — skill execution:** `SkillTool::run` resolves the current project skill catalog, then reads the selected body through the injected project-aware resolver (`crates/agent/src/tools/skill_tool.rs:194-310`; implementation at `crates/agent/src/agent.rs:5539-5605@skill_body_resolver_for_project`; registration at `crates/agent/src/agent.rs:1211@NativeAgent::register_session`). Project-local skills resolve through project buffers, including remote workspaces and unsaved edits; global skills resolve through the filesystem. Slash activation uses the same resolver (`crates/agent/src/agent.rs:2631-2726@NativeAgent::send_skill_invocation`). The model reads the resulting `render_skill_envelope` and coordinates any PDCA loop, using `lisp_eval` for deterministic checks and `render_template` for `kask/registry/templates/` scaffolding. The template base path is wired at `crates/zed/src/main.rs:711-729@main`.
 > 3. **Divergence #2 — Curator agent:** the Curator (VSM S4) is a native in-process zed-kask agent (`Agent::Curator` variant, D2), selectable in the Agent Panel. Curation→Cybernetics directives flow through the `CuratorDirective` channel (`kask/crates/hkask-types/src/curator.rs:46`, wired in `crates/zed/src/main.rs:780-788@main`, sink at `crates/zed/src/main.rs:1150-1164@main`). ACP is optional (only for external-agent interop).
 > 4. **Divergence #3 — hKask tool processing:** compile hKask's keep-crates into zed-kask; host the 11 on-disk MCP servers (§2.3) as **child processes over stdio** (D3), governed by the in-process `McpRuntime`. Child tool wrappers frame successful responses with duration and usage but do not emit a duplicate outcome event; governed completions persist `SpanKind::ToolCompleted`, with `reg.mcp` reserved for persistence diagnostics (`kask/crates/hkask-mcp-server/src/server/tool_execution.rs:71-89`; `kask/crates/hkask-mcp/src/runtime.rs`).
 > 5. **Thread → memory:** zed-kask threads parsed into per-user / Curator memory (D6).
@@ -336,7 +336,7 @@ zed-kask/
 └── kask/              # ── OURS (additive; upstream never touches here) ──
     ├── crates/        # 27 crates (25 hkask-* + dme-harness + kask_bridge)
     ├── mcp-servers/   # the 11 on-disk servers (240 tools; curator may be unloaded via override)
-    ├── registry/      # 61 prompt-template directories (245 .j2 templates) under registry/templates/
+    ├── registry/      # 62 prompt-template directories (250 .j2 templates) under registry/templates/
     ├── scripts/       # check-hkask-no-zed-deps.sh + hKask admin/build scripts
     └── docs/          # ← documentation home (see 14.3)
 ```
@@ -371,6 +371,28 @@ The repository consolidation is complete: hKask keep-crates, MCP servers, skills
 The repository consolidation is complete. `DIVERGENCE.md` lives at the repo root (the authoritative divergence surface record). The `kask/` namespace isolates hKask from upstream. The `kask/scripts/check-hkask-no-zed-deps.sh` CI script enforces the dependency invariant.
 
 ---
+
+## 15. Private inference and memory privacy (FR-3/FR-4 contract)
+
+> Consolidated 2026-12-09 from the D-2 requirements contract and the M5
+> read-side execution record (the source plan is deleted; git history is the
+> archive). FR-1, FR-2 and FR-5 — the kask-side serving
+> stack — were superseded by operator ruling 2026-11-11: private inference is
+> served by the local Ollama or llama.cpp install through the editor's built-in
+> providers; the live record is `DIVERGENCE.md` D9 and D100. No open operator
+> decisions remain.
+
+| FR | Subject | Status | Live enforcement |
+| --- | --- | --- | --- |
+| FR-3 | Routing, surfaced and PI-controlled | **In force, implemented** | Fixed routing set `PRIVATE_THREAD_LOCAL_PROVIDERS` (`ollama`, `llama.cpp`) admitted through `is_private_thread_local_model` (`crates/agent/src/thread.rs:247-273`); D100; private threads disable external-network MCP servers |
+| FR-4 | Memory privacy invariants | **In force, implemented** | Ingest provenance stamping (`kask/crates/kask_bridge/src/memory/ingest.rs:60,218`), the `Visibility` provenance mark (`kask/crates/hkask-types/src/visibility.rs:87-119`), and the M5 read-side decorator (`kask/crates/hkask-mcp-server/src/server/call_provenance.rs:1`, `kask/crates/hkask-mcp-server/src/server/transport.rs:149`) |
+
+Verification oracles: FR-3's routing pins live in code and D100
+(`only_local_ollama_and_llama_cpp_models_serve_a_private_thread`,
+`retired_keys_parse_and_cannot_widen_the_set`); FR-4's read side was
+adjudicated by the M5-A landing on 2026-11-05 (ingest + injector +
+store-split amendment). Corpus, media, and kata-kanban content remain off the
+thread-routing axis in v1 as ruled stated limits.
 
 ## References
 

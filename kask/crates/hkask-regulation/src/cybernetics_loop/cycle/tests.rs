@@ -1,8 +1,8 @@
 use crate::CyberneticsLoop;
 use crate::cybernetics_loop::test_support::CapturingSink;
 use crate::loops::{
-    ActionType, CurationInput, Deviation, DeviationDirection, LoopId, RegulationData,
-    RegulatoryAction, RegulatoryActionParams, Signal, SignalMetric,
+    ActionType, Deviation, DeviationDirection, LoopId, RegulationData, RegulatoryAction,
+    RegulatoryActionParams, Signal, SignalMetric,
 };
 use crate::regulation_policy::RegulationPolicy;
 use crate::runtime::RegulationLedger;
@@ -368,7 +368,6 @@ async fn cap_exhaustion_is_observed_after_window_refill() {
 
     cyber.tick().await;
     let alert = rx.try_recv().expect("exhaustion alert");
-    let CurationInput::Alert(alert) = alert;
     assert!(alert.message.contains("exhausted"));
     assert!(
         rx.try_recv().is_err(),
@@ -522,11 +521,10 @@ async fn routing_advice_does_not_resolve_alert() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(sink.clone()));
-    let action = RegulatoryAction::with_metric(
+    let action = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("test_escalation"),
-        "test_metric".to_string(),
     );
     regulation_loop.route_action_as_alert(&action).await;
     assert_eq!(sink.persisted.lock().expect("persisted").len(), 1);
@@ -539,11 +537,10 @@ async fn delivery_tally_counts_notify_and_confirmed_escalation_as_retained() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(escalation));
-    let notify = RegulatoryAction::with_metric(
+    let notify = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Notify,
         RegulatoryActionParams::reason("informational_observation"),
-        "test_metric".to_string(),
     );
 
     let tally = regulation_loop
@@ -605,11 +602,10 @@ async fn delivery_tally_separates_retained_from_lost() {
     let mut regulation_loop =
         CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())));
     regulation_loop.set_alert_escalation_sink(Some(Arc::new(SelectiveEscalationSink)));
-    let lost = RegulatoryAction::with_metric(
+    let lost = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("unconfirmed_condition"),
-        "test_metric".to_string(),
     );
 
     let tally = regulation_loop.act(&[fallback_alert_action(), lost]).await;
@@ -651,13 +647,20 @@ async fn repeat_uses_the_delivery_result_without_a_second_board_read() {
     let mut regulation = CyberneticsLoop::new(Arc::new(RwLock::new(RegulationLedger::default())))
         .with_event_sink(archive.clone() as Arc<dyn hkask_types::RegulationSink>);
     regulation.set_alert_escalation_sink(Some(recorder.clone()));
-    let action = RegulatoryAction::with_metric(
+    let action = RegulatoryAction::new(
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("repeat_delivery_contract"),
-        "test_metric".to_string(),
     );
     assert!(regulation.route_action_as_alert(&action).await);
+    // A confirmed repeat is delivered on the repeat cadence, not every cycle.
+    for _ in 0..crate::cybernetics_loop::alert_ledger::BOARD_REPEAT_INTERVAL_CYCLES {
+        regulation
+            .pending_alerts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .end_cycle();
+    }
     assert!(regulation.route_action_as_alert(&action).await);
     assert_eq!(recorder.0.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert_eq!(
@@ -714,7 +717,7 @@ async fn experimentation_alert_carries_stuck_experiment_ids() {
                 threshold: 0.0,
             },
         ),
-        "experimentation_stuck_experiments".into(),
+        SignalMetric::ExperimentationStuckExperiments,
     );
     regulation_loop.route_action_as_alert(&action).await;
 
@@ -779,7 +782,7 @@ async fn tool_reliability_alert_carries_outcome_breakdown() {
                 threshold: 0.8,
             },
         ),
-        "tool_reliability".into(),
+        SignalMetric::ToolReliability,
     );
     regulation_loop.route_action_as_alert(&action).await;
 
@@ -934,7 +937,7 @@ async fn growth_breach_escalates_to_the_board_and_recovery_does_not() {
     let actions = regulation.compute(&[growth]).await;
     let escalation = actions
         .iter()
-        .find(|action| action.metric_name.as_deref() == Some("triple_count"))
+        .find(|action| action.metric == Some(SignalMetric::TripleCount))
         .expect("the growth breach must produce an action");
     assert_eq!(
         escalation.action_type,
@@ -998,31 +1001,33 @@ async fn additive_only_store_above_the_old_ceiling_does_not_breach() {
     );
 }
 
-/// Pins B2: fidelity matching must use metric_name only, not string
-/// fallback on reason. An action without metric_name but with a reason
-/// that would have matched under the old fallback (e.g., "low" matching
-/// "energy_budget_low") must NOT count as a match. Before the fix, the
-/// string fallback produced false positives by conflating direction
-/// semantics ("low" matched both "energy_budget_low" and
-/// "low_confidence_count").
+/// Fidelity matching uses typed metric identity only. An event-only
+/// action has no metric, and its reason must not be parsed as a substitute:
+/// the retired string fallback produced false positives by conflating
+/// direction words such as "low" across unrelated conditions.
 #[test]
-fn from_cycle_fidelity_no_string_fallback() {
+fn from_cycle_fidelity_requires_typed_metric() {
     use crate::loops::core::{LoopMetrics, TriggerOrigin};
     let signal = Signal::new(LoopId::Cybernetics, SignalMetric::ToolReliability, 0.1, 0.2);
     let deviation = Deviation::from_signal(&signal).unwrap();
-    // An action with no metric_name but a reason that contains "low" —
-    // under the old fallback this would have matched the deviation's
-    // metric via reason.contains("low").
     let action = RegulatoryAction {
         target: LoopId::Curation,
         action_type: ActionType::Escalate,
         parameters: RegulatoryActionParams::reason("some_unrelated_low_thing"),
-        metric_name: None,
+        metric: None,
+        severity: hkask_types::EscalationSeverity::Critical,
     };
-    let metrics = LoopMetrics::from_cycle(0, &[deviation], &[action], TriggerOrigin::Scheduled);
+    let metrics = LoopMetrics::from_cycle(
+        0,
+        &[deviation],
+        &[action],
+        &crate::loops::core::DeliveryTally::default(),
+        0,
+        TriggerOrigin::Scheduled,
+    );
     assert_eq!(
         metrics.fidelity_score, 0.0,
-        "action without metric_name must not match via string fallback"
+        "an action without a typed metric must not match via reason-string fallback"
     );
 }
 
@@ -1109,7 +1114,7 @@ async fn memory_observations_report_all_metrics_and_recovery() {
         "only configuration remains observable without a store"
     );
     assert_eq!(
-        *regulation.sensor_reading_handle().read(),
+        regulation.sensor_coverage_handle().read().reading(),
         crate::loops::SenseReading::Fault,
         "an unavailable configured store must not read as healthy"
     );
@@ -1420,7 +1425,7 @@ async fn escalate_with_circuit_observation(signal_value: f64) -> Arc<RecordingEs
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("circuit_breaker_open"),
-        SignalMetric::CircuitBreakerState.as_str().to_string(),
+        SignalMetric::CircuitBreakerState,
     );
     regulation_loop.route_action_as_alert(&action).await;
     escalation
@@ -1669,8 +1674,8 @@ async fn reopened_inference_circuit_routes_native_escalation() {
         .unwrap_or_else(|error| error.into_inner());
     assert_eq!(
         persisted.len(),
-        2,
-        "the repeated condition reaches the card sink"
+        1,
+        "a same-cycle duplicate reaches the card sink once; repeats wait for the repeat cadence"
     );
     assert_eq!(
         persisted.first().map(String::as_str),
@@ -2502,7 +2507,7 @@ fn fallback_alert_action() -> RegulatoryAction {
         LoopId::Curation,
         ActionType::Escalate,
         RegulatoryActionParams::reason("persistent_fallback_condition"),
-        "inference_model_available".to_string(),
+        SignalMetric::InferenceModelAvailable,
     )
 }
 
@@ -2554,13 +2559,12 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
     regulation.set_alert_escalation_sink(Some(board.clone()));
     let action = fallback_alert_action();
 
-    for _ in 0..7 {
+    for _ in 0..11 {
         regulation.act(std::slice::from_ref(&action)).await;
     }
 
     let mut live = Vec::new();
-    while let Ok(input) = alerts_rx.try_recv() {
-        let CurationInput::Alert(alert) = input;
+    while let Ok(alert) = alerts_rx.try_recv() {
         live.push(alert);
     }
     assert_eq!(live.len(), 1, "live emission is once per transition");
@@ -2581,8 +2585,8 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
         contexts[1]
     );
     assert!(
-        contexts[2].contains("\"occurrence_count\":7"),
-        "a confirmed condition keeps coalescing repeats: {}",
+        contexts[2].contains("\"occurrence_count\":11"),
+        "a confirmed condition keeps coalescing repeats on the repeat cadence: {}",
         contexts[2]
     );
     drop(contexts);
@@ -2602,7 +2606,7 @@ async fn persistent_condition_emits_once_and_retries_board_on_bounded_cadence() 
         .unwrap_or_else(|error| error.into_inner())
         .status("persistent_fallback_condition")
         .expect("the condition stays tracked while active");
-    assert_eq!(status.occurrence_count, 7);
+    assert_eq!(status.occurrence_count, 11);
     assert!(status.live_emitted);
     assert!(status.board_confirmed);
     assert!(!status.board_pending, "confirmation clears pending");
@@ -2669,8 +2673,7 @@ async fn recurrence_after_clear_is_a_new_live_transition() {
     regulation.act(std::slice::from_ref(&action)).await;
 
     let mut live = Vec::new();
-    while let Ok(input) = alerts_rx.try_recv() {
-        let CurationInput::Alert(alert) = input;
+    while let Ok(alert) = alerts_rx.try_recv() {
         live.push(alert);
     }
     assert_eq!(
@@ -2997,8 +3000,7 @@ async fn alerts_channel_without_board_confirmation_persists_archive_keeps_pendin
         };
 
         let mut tick1_live_circuit_alerts = 0usize;
-        while let Ok(msg) = alerts_rx.try_recv() {
-            let crate::CurationInput::Alert(alert) = msg;
+        while let Ok(alert) = alerts_rx.try_recv() {
             if alert.domain == "circuit_breaker_open" {
                 tick1_live_circuit_alerts += 1;
             }
@@ -3014,7 +3016,7 @@ async fn alerts_channel_without_board_confirmation_persists_archive_keeps_pendin
             LoopId::Curation,
             ActionType::Escalate,
             RegulatoryActionParams::reason("circuit_breaker_open"),
-            SignalMetric::CircuitBreakerState.as_str().to_string(),
+            SignalMetric::CircuitBreakerState,
         );
         regulation.sense().await;
         regulation

@@ -630,6 +630,22 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         authority: "operator ruling 2026-11-13 (mcp-tool-review of hkask-mcp-experimentation, EX-A1); Lange, Grillotti, Yamada, Charakorn & Ha, The Agentic Scientist, arXiv:2610.18933 (2026)",
     },
     DerivedConcept {
+        term: "run_budget",
+        aliases: &["run budget", "max_runs", "run ceiling"],
+        identity: "a positive integer max_runs ceiling on the sum of run_count over one experiment's fitness records and final evaluations",
+        definition: "The experimentation registry's exact run-count budget: declaration sets budget.max_runs, the store sums recorded fitness and final-evaluation runs, and a record that would exceed the ceiling is refused while exactly-at-ceiling is allowed. It is not a provider-cost reservation, a soft estimate, or ShinkaEvolve's max_api_costs reservation model; those cannot be interchanged with the registry's exact count.",
+        constituents: &["experiment", "run"],
+        authority: "operator ruling 2026-12-09 (experimentation MCP capability refactor, derived-registry rulings)",
+    },
+    DerivedConcept {
+        term: "continuation",
+        aliases: &["inquiry continuation", "continues_experiment_id"],
+        identity: "continues_experiment_id: an optional parent experiment id linking a revised inquiry to an earlier experiment, distinct from experiment_key replay",
+        definition: "A typed link for a revised inquiry: the parent must exist, the child receives its own id, state, seal, variants, runs, budget and resolution, and the link does not enter the seal fingerprint. Replay means the same declaration retried; continuation means a revised inquiry follows an earlier one. Blank ids are refused, and a replay with a changed or self-referential continuation is refused rather than mutating the parent.",
+        constituents: &["experiment", "hypothesis"],
+        authority: "operator ruling 2026-12-09 (experimentation MCP capability refactor, derived-registry rulings)",
+    },
+    DerivedConcept {
         term: "baseline_variant",
         aliases: &["baseline", "control arm", "baseline arm"],
         identity: "the control arm of an experiment: the one variant measured alone, before any challenger spend, whose measured fitness is the comparison point every other variant answers to",
@@ -1731,6 +1747,25 @@ pub const DERIVED_CONCEPTS: &[DerivedConcept] = &[
         definition: "Etienne Wenger, Communities of Practice: Learning, Meaning, and Identity (Cambridge University Press, 1998), and Ikujiro Nonaka & Hirotaka Takeuchi, The Knowledge-Creating Company (Oxford University Press, 1995): the process of giving concrete, persistent form to abstract experience so past lessons guide future behavior directly without depending on episodic recall. In zed-kask it grounds therapy's learning-loop closure (experience -> memory -> therapy -> skill/template/rule).",
         constituents: &["skill", "episodic memory", "proactive guidance"],
         authority: "operator ruling 2026-10-14 (Cohort 8 skill-corpus audit); Wenger, Communities of Practice (1998); Nonaka & Takeuchi (1995)",
+    },
+    DerivedConcept {
+        term: "forgetting_curve",
+        aliases: &["forgetting curves", "retention curve"],
+        identity: "R(t) = exp(-t/S): retrieval strength t days after the last recall, with S the memory-life constant",
+        definition: "Wozniak & Gorzelanczyk's (1995) two-component model of long-term memory, equation (3): retention decays exponentially with elapsed days since the most recent recall. In zed-kask, `Confidence::memory_decay` applies it at recall time and `touch_recall` resets the clock; the default S is 90 days (`hkask_memory::DEFAULT_MEMORY_LIFE_DAYS`).",
+        constituents: &["forgetting", "learning"],
+        authority: "operator ruling 2026-12-09 (feedback/closure consolidation pass); Wozniak & Gorzelanczyk (1995), as cited in hkask-memory/src/bayesian.rs",
+    },
+    DerivedConcept {
+        term: "memory_consolidation",
+        aliases: &[
+            "memory consolidation pass",
+            "confidence-floor consolidation",
+        ],
+        identity: "the zed-kask maintenance operation that deletes auto-prunable h_mems at or below a confidence floor and distills finished threads into lessons, while protecting knowledge-layer rows from automatic deletion",
+        definition: "A local maintenance operation, not the neuroscience process of the same name: the editor's `MemoryConsolidator` sweeps low-confidence rows only for auto-prunable episodic prefixes (`curator:thread:`, `skill_use_issue:`), and the curator's distillation pass extracts lessons with an atomic watermark. Knowledge-layer rows are protected because a model caller can lower their confidence; intentional removal goes through operator-approved contradiction resolution.",
+        constituents: &["forgetting", "learning"],
+        authority: "operator ruling 2026-12-09 (feedback/closure consolidation pass)",
     },
     DerivedConcept {
         term: "homeostasis",
@@ -3834,6 +3869,25 @@ mod tests {
             assert!(
                 concept.authority.starts_with("operator ruling 2026-11-13"),
                 "{term} cites the 2026-11-13 ruling"
+            );
+        }
+    }
+
+    /// expect: [P5] The 2026-12-09 experimentation capability rulings resolve
+    /// through aliases and carry their operator authority.
+    #[test]
+    fn capability_refactor_rulings_resolve_with_authority() {
+        for (query, expected_term) in [
+            ("run budget", "run_budget"),
+            ("max_runs", "run_budget"),
+            ("continuation", "continuation"),
+            ("continues_experiment_id", "continuation"),
+        ] {
+            let concept = resolve_derived(query).expect("capability ruling must resolve");
+            assert_eq!(concept.term, expected_term);
+            assert!(
+                concept.authority.starts_with("operator ruling 2026-12-09"),
+                "{query} cites the 2026-12-09 ruling"
             );
         }
     }

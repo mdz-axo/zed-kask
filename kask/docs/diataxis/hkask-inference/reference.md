@@ -1,7 +1,7 @@
 ---
 title: "hkask-inference — Reference"
 audience: [developers, architects, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "3.6.1"
 status: "Active"
 domain: "Inference"
@@ -104,7 +104,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-REF
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/inference_ipc_client.rs:337-360,518-720,1060-1255; kask/crates/hkask-inference/src/hkask_inference.rs:88-105,179-417,463-533; kask/crates/hkask-inference/src/media_router.rs:9-72
 status: VERIFIED
 -->
@@ -245,7 +245,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-WIRE
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-inference/src/hkask_inference.rs:101-110,179-417,442-497
 status: VERIFIED
 -->
@@ -321,7 +321,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-INF-PROVIDER
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-inference/src/config.rs:38-158; kask/crates/hkask-inference/src/hkask_inference.rs:442-497; kask/crates/kask_bridge/src/inference_chat.rs:708-742,926-944
 status: VERIFIED
 -->

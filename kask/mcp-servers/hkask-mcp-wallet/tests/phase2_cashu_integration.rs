@@ -2,7 +2,8 @@
 //! `cdk::mint::Mint` backed by `cdk-fake-wallet` and encrypted SQLCipher
 //! `wallet.db` storage.
 //!
-//! Covers all Phase 2 verification gates from `wallet-cashu-lightning-design.md` §7:
+//! Covers all Phase 2 verification gates from the archived wallet design's §7
+//! (successor: `kask/docs/reference/mcp-servers/wallet.md` + `DIVERGENCE.md` D110):
 //! 1. Mint (NUT-04), receive, send (declined & approved), NUT-11 P2PK send/receive
 //!    (unauthorized rejection + authorized redemption), NUT-05 melt + NUT-08 change,
 //!    idempotent retry refusal (T8), and unallowlisted mint refusal (T4).

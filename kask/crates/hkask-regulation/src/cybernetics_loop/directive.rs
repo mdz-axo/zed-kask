@@ -124,9 +124,9 @@ impl super::CyberneticsLoop {
     /// existing open card via a comment; different concerns get their own cards. Rapid repeats are handled by the directive
     /// dampener.
     ///
-    /// NOT routed to the live `CurationInput` channel: that channel only
-    /// carries `RuntimeAlert` (measured deficit/threshold); dressing an
-    /// explicit concern as one would fabricate a sensor reading. The board
+    /// NOT routed to the live alert channel: that channel only carries
+    /// `RuntimeAlert` (measured deficit/threshold); dressing an explicit
+    /// concern as one would fabricate a sensor reading. The board
     /// is the human-review path of record; the acknowledgment record (with
     /// the full payload) is the archive copy.
     async fn apply_escalate_domain(

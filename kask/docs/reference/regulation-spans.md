@@ -40,23 +40,25 @@ stderr lines into this pathway (`kask/crates/hkask-mcp/src/runtime.rs`).
 
 `CANONICAL_NAMESPACES` is the source of truth for accepted `reg.*` roots and sub-namespaces (`kask/crates/hkask-types/src/event.rs:75-154`). `SpanNamespace::new` validates a full namespace; `SpanNamespace::parse` accepts short or full forms, and hierarchical validation allows descendants of a registered root (`kask/crates/hkask-types/src/event.rs:156-271`).
 
-`SpanKind` currently has 11 variants. `Span::from_kind` converts each variant to the canonical namespace/path pair in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:411-449`):
+`SpanKind` currently has 7 variants. `Span::from_kind` converts each variant to the canonical namespace/path pair in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:405-442`):
 
 | Group | Typed variants |
 | --- | --- |
 | Tool dispatch | `ToolCompleted` |
 | Curation and variety | `CurationDirectiveAcknowledged`, `VarietyAlgedonicAlert` |
-| Outcome assessment | `ImpactVerified`, `ActionBlocked`, `RegulatoryPlateauDetected`, `LoopMetricsTelemetry`, `ToolOutcomeBreakdown` |
+| Outcome assessment | `LoopMetricsTelemetry`, `ToolOutcomeBreakdown` |
 | Inference resilience | `InferenceCircuitTransition`, `InferenceObservedRecovery` |
 
-`CyclePhase` is `Sense | Compute | Compare | Act`; there is no `Verify` phase (`kask/crates/hkask-types/src/event.rs:493-502`).
+The former `ImpactVerified`, `ActionBlocked`, and `RegulatoryPlateauDetected` variants were removed 2026-12-09 with the retired impact/plateau pathways; they were not serde-decoded, so no historical row depends on them.
+
+`CyclePhase` is `Sense | Compute | Compare | Act`; there is no `Verify` phase (`kask/crates/hkask-types/src/event.rs:488-494`).
 
 `SpanCategory` is the typed dispatch key for span-category-dependent logic — a closed
 classification of a namespace's `short_name()` prefix: `Cybernetics` (`variety`,
 `outcome`, `alert`), `Curation` (`curation`, `spec`), `Inference`, `Skill`, `Memory`
 (historical — `reg.pod*`/`reg.connector*`, pods removed 2026-09-09; the variant
 remains so archived events still classify), and `Unknown` for anything else, so
-the caller decides the fallback policy explicitly (`kask/crates/hkask-types/src/event.rs:267-283`).
+the caller decides the fallback policy explicitly (`kask/crates/hkask-types/src/event.rs:260-281`).
 
 **The `reg.*` prefix is reserved.** `SpanNamespace::parse` prepends `reg.` to a short
 form and `short_name()` strips it (`kask/crates/hkask-types/src/event.rs:210-219,232-235`);
@@ -122,7 +124,7 @@ The default variety window and expected-variety controls are defined in the Regu
 ## 6. Adding a span
 
 1. Add or confirm the namespace root in `CANONICAL_NAMESPACES` (`kask/crates/hkask-types/src/event.rs:75-154`).
-2. Add a `SpanKind` only when a typed constructor is shared and useful; map it in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:446-499`).
+2. Add a `SpanKind` only when a typed constructor is shared and useful; map it in `namespace_and_path` (`kask/crates/hkask-types/src/event.rs:433-443`).
 3. Add a validation test proving the constructed namespace is canonical.
 4. Choose the real path: tracing for diagnostics, `RegulationRecord` persistence for durable cybernetic evidence, or both.
 5. If the observation feeds reliability or variety, wire it to `record_outcome` or `increment_variety`; a trace line alone does not close the loop.

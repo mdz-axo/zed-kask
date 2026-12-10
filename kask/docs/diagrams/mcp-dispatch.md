@@ -1,7 +1,7 @@
 ---
 title: "MCP Dispatch Diagrams — Runtime Invoke and Tool-Call Sequence"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "1.3.1"
 status: "Active"
 domain: "Trust"
@@ -36,8 +36,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-002
-verified_date: 2026-12-04
-verified_against: kask/crates/hkask-mcp/src/runtime.rs:1630,1665-1788; kask/crates/hkask-regulation/src/energy.rs:26,30-40
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-mcp/src/runtime.rs:1864-1975 (invoke, invoke_governed, charge_metered, ToolPortError); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),272-284 (auto-registration)
 status: VERIFIED
 -->
 
@@ -110,8 +110,8 @@ sequenceDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-SEQ-MCP-TOOL-CALL-001
-verified_date: 2026-12-04
-verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs:1630,1665-1788; kask/crates/hkask-regulation/src/energy.rs:26,30-40; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
+verified_date: 2026-12-09
+verified_against: crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-mcp/src/tool_port.rs:26-84; kask/crates/hkask-mcp/src/runtime.rs:1864-1975; kask/crates/hkask-regulation/src/energy.rs:36-51,272-284; kask/crates/hkask-types/src/tool_response.rs:61; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
 

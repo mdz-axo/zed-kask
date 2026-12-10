@@ -42,14 +42,11 @@ const RESERVED_EVAL_SET_KEYS: &[&str] = &[
 /// first variant registers, resolved by the first selection. One selection
 /// resolves an experiment; a further selection is a failed_precondition
 /// conflict, never a silent overwrite.
-pub const STATUS_PROPOSED: &str = "proposed";
-pub const STATUS_RUNNING: &str = "running";
-pub const STATUS_RESOLVED: &str = "resolved";
-
+///
 /// Closed status vocabulary for population queries — parse-don't-validate
 /// at the tool boundary: the tool schema renders the closed set and invalid
 /// values reject at deserialization instead of reaching the handler.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ExperimentStatus {
     Proposed,
@@ -59,43 +56,188 @@ pub enum ExperimentStatus {
 
 impl ExperimentStatus {
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Proposed => STATUS_PROPOSED,
-            Self::Running => STATUS_RUNNING,
-            Self::Resolved => STATUS_RESOLVED,
+            Self::Proposed => "proposed",
+            Self::Running => "running",
+            Self::Resolved => "resolved",
         }
     }
 }
 
-pub const VERDICT_SELECTED: &str = "selected";
-pub const VERDICT_REJECTED: &str = "rejected";
+impl std::str::FromStr for ExperimentStatus {
+    type Err = String;
 
-/// The closed verdict vocabulary: the `verdict` field accepts these two and
-/// nothing else. A scientific outcome goes in `scientific_outcome`.
-pub const VERDICTS: &[&str] = &[VERDICT_SELECTED, VERDICT_REJECTED];
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "proposed" => Ok(Self::Proposed),
+            "running" => Ok(Self::Running),
+            "resolved" => Ok(Self::Resolved),
+            other => Err(format!("unknown experiment status {other:?}")),
+        }
+    }
+}
 
-/// Typed scientific outcome vocabulary (task `f1a90cd2`) — the design-family
-/// resolution set that replaces `selected`/`rejected` for a design with no
-/// meaningful binary baseline. Only the two genuinely binary resolutions
-/// (`rejected`, `corroborated`) enter Brier calibration; the bounded and the
-/// two void outcomes never test the preregistered binary claim and are
-/// excluded on this typed field, never by parsing reject-reason text.
-pub const SCIENTIFIC_OUTCOME_REJECTED: &str = "rejected";
-pub const SCIENTIFIC_OUTCOME_CORROBORATED: &str = "corroborated";
-pub const SCIENTIFIC_OUTCOME_EQUIVALENCE: &str = "evidence_of_practical_equivalence";
-pub const SCIENTIFIC_OUTCOME_INCONCLUSIVE: &str = "inconclusive";
-pub const SCIENTIFIC_OUTCOME_MEASUREMENT_VOID: &str = "measurement_void";
-pub const SCIENTIFIC_OUTCOME_DESIGN_VOID: &str = "design_void";
+/// Typed scientific outcome vocabulary (ED-2) — the design-family resolution
+/// set that replaces `selected`/`rejected` for a design with no meaningful
+/// binary baseline. Only the two genuinely binary resolutions (`rejected`,
+/// `corroborated`) enter Brier calibration; the bounded and the two void
+/// outcomes never test the preregistered binary claim and are excluded on
+/// this typed field, never by parsing reject-reason text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScientificOutcome {
+    Rejected,
+    Corroborated,
+    #[serde(rename = "evidence_of_practical_equivalence")]
+    Equivalence,
+    Inconclusive,
+    MeasurementVoid,
+    DesignVoid,
+}
 
-pub const SCIENTIFIC_OUTCOMES: &[&str] = &[
-    SCIENTIFIC_OUTCOME_REJECTED,
-    SCIENTIFIC_OUTCOME_CORROBORATED,
-    SCIENTIFIC_OUTCOME_EQUIVALENCE,
-    SCIENTIFIC_OUTCOME_INCONCLUSIVE,
-    SCIENTIFIC_OUTCOME_MEASUREMENT_VOID,
-    SCIENTIFIC_OUTCOME_DESIGN_VOID,
-];
+impl ScientificOutcome {
+    /// Every outcome in declaration order, for exhaustive tests.
+    pub const ALL: &'static [Self] = &[
+        Self::Rejected,
+        Self::Corroborated,
+        Self::Equivalence,
+        Self::Inconclusive,
+        Self::MeasurementVoid,
+        Self::DesignVoid,
+    ];
+
+    /// The wire vocabulary, for the tool schema.
+    pub const ALL_STRS: &'static [&'static str] = &[
+        "rejected",
+        "corroborated",
+        "evidence_of_practical_equivalence",
+        "inconclusive",
+        "measurement_void",
+        "design_void",
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rejected => "rejected",
+            Self::Corroborated => "corroborated",
+            Self::Equivalence => "evidence_of_practical_equivalence",
+            Self::Inconclusive => "inconclusive",
+            Self::MeasurementVoid => "measurement_void",
+            Self::DesignVoid => "design_void",
+        }
+    }
+}
+
+impl std::str::FromStr for ScientificOutcome {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "rejected" => Ok(Self::Rejected),
+            "corroborated" => Ok(Self::Corroborated),
+            "evidence_of_practical_equivalence" => Ok(Self::Equivalence),
+            "inconclusive" => Ok(Self::Inconclusive),
+            "measurement_void" => Ok(Self::MeasurementVoid),
+            "design_void" => Ok(Self::DesignVoid),
+            other => Err(format!("unknown scientific outcome {other:?}")),
+        }
+    }
+}
+
+/// The stored resolution token: a legacy `selected`/`rejected` verdict or a
+/// typed [`ScientificOutcome`].
+///
+/// This replaces the former dual-use `verdict` string, which held either a
+/// legacy verdict or a scientific outcome and needed three error variants to
+/// police the union. The variant now carries which vocabulary resolved the
+/// experiment, so the store cannot represent a mismatched pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionToken {
+    Selected,
+    Rejected,
+    Scientific(ScientificOutcome),
+}
+
+impl ResolutionToken {
+    /// The legacy verdict vocabulary, for the `verdict` tool schema.
+    pub const LEGACY_VERDICTS: &'static [&'static str] = &["selected", "rejected"];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Rejected => "rejected",
+            Self::Scientific(outcome) => outcome.as_str(),
+        }
+    }
+
+    /// The scientific outcome when this resolution came through the typed
+    /// field; `None` for a legacy verdict.
+    #[must_use]
+    pub const fn scientific_outcome(self) -> Option<ScientificOutcome> {
+        match self {
+            Self::Scientific(outcome) => Some(outcome),
+            Self::Selected | Self::Rejected => None,
+        }
+    }
+
+    /// Affirmative resolutions require a named human review record.
+    #[must_use]
+    pub const fn is_affirmative(self) -> bool {
+        matches!(
+            self,
+            Self::Selected
+                | Self::Scientific(
+                    ScientificOutcome::Corroborated | ScientificOutcome::Equivalence
+                )
+        )
+    }
+
+    /// A rejection must name why; every other resolution stands on its typed
+    /// field alone.
+    #[must_use]
+    pub const fn requires_reject_reasons(self) -> bool {
+        matches!(
+            self,
+            Self::Rejected | Self::Scientific(ScientificOutcome::Rejected)
+        )
+    }
+
+    /// Only a legacy `selected` names a winning variant.
+    #[must_use]
+    pub const fn requires_selected_variant(self) -> bool {
+        matches!(self, Self::Selected)
+    }
+}
+
+impl std::str::FromStr for ResolutionToken {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "selected" => Ok(Self::Selected),
+            "rejected" => Ok(Self::Rejected),
+            other => ScientificOutcome::from_str(other)
+                .map(Self::Scientific)
+                .map_err(|_| format!("unknown resolution token {other:?}")),
+        }
+    }
+}
+
+impl Serialize for ResolutionToken {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ResolutionToken {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
 
 // The pre-registered prediction is "the tiny controller" of the repair plan
 // (§P8.1): the confidence is the experiment's own probability for the claim.
@@ -111,7 +253,7 @@ pub struct Prediction {
 // Added by the 2026-10-19 scientific-design evolution (task `f1a90cd2`).
 /// The seal attestation for a design with no meaningful binary baseline pass
 /// rate (single-arm calibration, observational estimation, equivalence).
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ScientificHeadroom {
     /// The design family, for example `measurement_or_calibration`,
     /// `observational_estimation`, `single_arm` or `equivalence`. Not blank.
@@ -534,6 +676,10 @@ pub struct ExperimentRecord {
     /// the pre-registered claim against the measured outcome; this field is
     /// the explicit registry ↔ goal-loop join.
     pub linked_goal_id: Option<String>,
+    /// The earlier experiment this revised inquiry continues. This is
+    /// inquiry metadata, distinct from replay's `experiment_key`; it is not
+    /// part of the sealed measurement contract.
+    pub continues_experiment_id: Option<String>,
     /// The typed rubric bundle (P1, the agentic-scientist-v3 integration) —
     /// the machine-checkable eval contract declared before measurement.
     pub rubrics: Vec<Rubric>,
@@ -543,7 +689,7 @@ pub struct ExperimentRecord {
     /// present it joins the seal fingerprint, so post-seal design drift is
     /// refused rather than silently reused.
     pub design_spec: Option<serde_json::Value>,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
 }
 
@@ -560,12 +706,14 @@ pub struct ExperimentSummary {
     pub id: String,
     pub hypothesis: String,
     pub layer: String,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
     pub max_runs: u64,
     pub prediction: Prediction,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked_goal_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continues_experiment_id: Option<String>,
 }
 
 /// Variant roles (P4): the baseline is the pre-registered comparison
@@ -596,6 +744,68 @@ pub struct VariantRecord {
     pub created_at: String,
 }
 
+/// The caller-selectable post-seal fitness kind on the wire.
+///
+/// `Admission` is the default; `Confirmation` is a separate measurement
+/// under the same seal. The store derives `Baseline` and `HeldOut` itself,
+/// so neither is a caller-selectable kind.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FitnessKind {
+    #[default]
+    Admission,
+    Confirmation,
+}
+
+/// The registry-derived stage of a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasurementStage {
+    Baseline,
+    Admission,
+    Confirmation,
+    HeldOut,
+}
+
+impl MeasurementStage {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::Admission => "admission",
+            Self::Confirmation => "confirmation",
+            Self::HeldOut => "held_out",
+        }
+    }
+
+    /// Legacy rows have no stored stage. They derive one from their seal
+    /// citation; the registry does not backfill the column.
+    #[must_use]
+    pub const fn from_legacy_seal(seal_id: Option<&str>) -> Self {
+        if seal_id.is_some() {
+            Self::Admission
+        } else {
+            Self::Baseline
+        }
+    }
+}
+
+impl std::str::FromStr for MeasurementStage {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "baseline" => Ok(Self::Baseline),
+            "admission" => Ok(Self::Admission),
+            "confirmation" => Ok(Self::Confirmation),
+            "held_out" => Ok(Self::HeldOut),
+            other => Err(format!("unknown measurement stage {other:?}")),
+        }
+    }
+}
+
 /// A fitness record — recorded report refs the caller asserts name real
 /// reports (§P8.3); the server stores the declaration, it does not
 /// authenticate the reports.
@@ -613,6 +823,9 @@ pub struct FitnessRecord {
     /// The seal this record cites (P2) — required for post-seal records;
     /// NULL for the baseline's own pre-seal measurement.
     pub seal_id: Option<String>,
+    /// The store-derived measurement stage. New rows persist it; legacy
+    /// rows derive it from `seal_id` without a fabricated backfill.
+    pub stage: MeasurementStage,
     /// Explicit assumptions declared by the caller alongside this fitness
     /// record (Notes on Architectural Grounding, Implication 18).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -644,15 +857,18 @@ pub struct DisqualifierOutcome {
 pub struct SelectionRecord {
     pub id: String,
     pub experiment_id: String,
-    pub verdict: String,
+    /// The resolution token. The field keeps its historical wire name
+    /// (`verdict`) but is now typed: a legacy `Selected`/`Rejected` or a
+    /// `Scientific(outcome)`.
+    pub verdict: ResolutionToken,
     pub selected_variant_id: Option<String>,
     pub reject_reasons: Vec<String>,
     pub algedonic_reference: Option<String>,
-    /// The typed scientific outcome (task `f1a90cd2`) when this selection
-    /// resolved a scientific design rather than a legacy artifact experiment.
-    /// `None` for legacy `selected`/`rejected` selections; the calibration
-    /// record keys on this field, never on reject-reason text.
-    pub scientific_outcome: Option<String>,
+    /// The typed scientific outcome when this selection resolved a scientific
+    /// design rather than a legacy artifact experiment. `None` for legacy
+    /// `selected`/`rejected` selections; the calibration record keys on this
+    /// field, never on reject-reason text.
+    pub scientific_outcome: Option<ScientificOutcome>,
     /// Recorded outcomes for declared `kind: disqualifier` rubrics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rubric_outcomes: Vec<DisqualifierOutcome>,
@@ -696,6 +912,8 @@ pub struct FinalEvaluationRecord {
     pub variant_id: String,
     /// The seal whose frozen contract this evaluation runs under.
     pub seal_id: String,
+    /// Derived stage: a final evaluation is always held out.
+    pub stage: MeasurementStage,
     pub runs: Vec<String>,
     pub run_count: u64,
     pub scores: serde_json::Value,
@@ -708,7 +926,7 @@ pub struct FinalEvaluationRecord {
 #[derive(Debug, Clone, Serialize)]
 pub struct ExperimentHealth {
     pub id: String,
-    pub status: String,
+    pub status: ExperimentStatus,
     pub created_at: String,
     pub max_runs: u64,
     /// Runs recorded so far: fitness records plus final evaluations, the
@@ -732,7 +950,7 @@ impl ExperimentationHealthSnapshot {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(stale_days as i64);
         self.experiments
             .iter()
-            .filter(|experiment| experiment.status == STATUS_RUNNING)
+            .filter(|experiment| experiment.status == ExperimentStatus::Running)
             .filter(|experiment| {
                 let stale = chrono::DateTime::parse_from_rfc3339(&experiment.created_at)
                     .map(|stamp| stamp.with_timezone(&chrono::Utc) < cutoff)
@@ -751,6 +969,8 @@ impl ExperimentationHealthSnapshot {
 pub enum ExperimentationError {
     #[error("experiment {0} not found")]
     ExperimentNotFound(String),
+    #[error("continued experiment {0} not found")]
+    ContinuationNotFound(String),
     #[error("variant {0} not found")]
     VariantNotFound(String),
     #[error(
@@ -779,18 +999,20 @@ pub enum ExperimentationError {
     RunCountInvalid(u64),
     #[error(
         "verdict must be one of {}; got {:?} (a scientific outcome goes in scientific_outcome)",
-        VERDICTS.join(", "),
+        ResolutionToken::LEGACY_VERDICTS.join(", "),
         .0
     )]
     UnknownVerdict(String),
     #[error(
         "scientific_outcome must be one of {}; got {:?}",
-        SCIENTIFIC_OUTCOMES.join(", "),
+        ScientificOutcome::ALL_STRS.join(", "),
         .0
     )]
     UnknownScientificOutcome(String),
     #[error("supply exactly one of verdict or scientific_outcome; got {0}")]
     SelectionResolutionConflict(&'static str),
+    #[error("stored selection resolution is inconsistent: {0}")]
+    InvalidStoredSelection(String),
     #[error(
         "experiment_seal requires exactly one of baseline_pass_rate or scientific_headroom — a design either has a meaningful binary pass rate or it does not, never both and never neither"
     )]
@@ -842,9 +1064,11 @@ pub enum ExperimentationError {
     )]
     DisqualifierEvidenceMissing(Vec<String>),
     #[error(
-        "affirmative selection blocked: named_human disqualifier rubric(s) {0:?} require a non-empty algedonic_reference naming the human review record"
+        "affirmative resolution requires a non-empty algedonic_reference naming the human review record — the registry records the review, it does not replace it"
     )]
-    NamedHumanDisqualifierMissingReview(Vec<String>),
+    AffirmativeSelectionMissingReview,
+    #[error("{0}")]
+    SelectionWithoutEvidence(String),
     #[error("duplicate rubric id {0:?} — rubric ids must be unique and stable")]
     DuplicateRubricId(String),
     #[error(
@@ -869,6 +1093,10 @@ pub enum ExperimentationError {
         "experiment {0} has no seal — record the baseline variant's fitness and seal before recording any other variant or a final evaluation"
     )]
     ExperimentNotSealed(String),
+    #[error(
+        "confirmation fitness requires an active seal — seal the experiment first, or record admission fitness"
+    )]
+    ConfirmationRequiresSeal,
     #[error(
         "experiment {0} is sealed by {1} — every fitness record after the seal must cite that seal_id"
     )]

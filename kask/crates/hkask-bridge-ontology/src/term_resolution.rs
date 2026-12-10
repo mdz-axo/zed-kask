@@ -576,6 +576,21 @@ mod tests {
         }
     }
 
+    /// The 2026-12-09 feedback/closure consolidation rulings resolve derived:
+    /// the forgetting curve's published decay model and the local
+    /// confidence-floor maintenance operation.
+    #[test]
+    fn memory_consolidation_rulings_resolve_derived() {
+        for term in ["forgetting curve", "memory consolidation"] {
+            let resolved = resolve_term(term);
+            assert_eq!(
+                (resolved.tier.as_str(), resolved.namespace.as_str()),
+                ("derived", "derived"),
+                "{resolved:?}"
+            );
+        }
+    }
+
     /// expect: one word, several published senses — the formal upper sense
     /// is chosen and the web-vocabulary sense is listed, never dropped.
     #[test]

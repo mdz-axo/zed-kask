@@ -329,16 +329,15 @@ fn open_keyring()
     async move {
         TEST_WORKER_LABEL_READ_FAILURE.with(|flag| flag.set(fail_label_reads));
         let mut keyring = backend.write().await;
+        let secret = oo7::Secret::text("hkask-test-only-keyring-secret-32-bytes");
         if keyring.is_none() {
-            let temporary = oo7::file::UnlockedKeyring::temporary(
-                "hkask-test-only-keyring-secret-32-bytes".into(),
-            )
-            .await
-            .map_err(|error| KeychainError::Platform(error.to_string()))?;
+            let temporary = oo7::file::UnlockedKeyring::temporary(secret.clone())
+                .await
+                .map_err(|error| KeychainError::Platform(error.to_string()))?;
             *keyring = Some(oo7::file::Keyring::Unlocked(temporary));
         }
         drop(keyring);
-        Ok(std::sync::Arc::new(oo7::Keyring::File(backend)))
+        Ok(std::sync::Arc::new(oo7::Keyring::File(backend, secret)))
     }
 }
 
@@ -1316,7 +1315,7 @@ mod integration_tests {
     #[test]
     fn unit_test_keyring_is_disposable() -> Result<(), KeychainError> {
         let keyring = block_on(open_keyring())?;
-        let oo7::Keyring::File(backend) = &*keyring else {
+        let oo7::Keyring::File(backend, _) = &*keyring else {
             panic!("unit tests must never use Secret Service");
         };
         // The disposable backend moves into the 'static async block —
@@ -1526,7 +1525,7 @@ mod integration_tests {
                     if *item == 1 {
                         Ok("some-other-label".to_string())
                     } else {
-                        Err(oo7::Error::File(oo7::file::Error::Locked))
+                        Err(oo7::Error::File(Box::new(oo7::file::Error::Locked)))
                     }
                 })
             }));

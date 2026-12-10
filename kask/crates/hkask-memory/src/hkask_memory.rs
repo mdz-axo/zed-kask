@@ -39,6 +39,7 @@ pub mod temporal_conflicts; // Pure-Rust temporal interval overlap & sweep-line 
 pub mod test_support;
 pub mod text_chunking; // Pure chunking helpers (no store access)
 
+pub use bayesian::{ConfidenceUpdate, apply_confidence_update, combine_confidences};
 pub use consolidation_service::MemoryConsolidator;
 pub use curator_store::{
     CuratorOpenConfig, CuratorOpenFailure, CuratorStoreSet, DEFAULT_HEAL_RETRY_INTERVAL,
@@ -68,12 +69,28 @@ pub use ranking::{HeuristicRanker, RankCandidate, RankedCandidate, RecallRanker}
 /// this floor so the two schedulers cannot drift (magic-number audit X-08).
 pub const MIN_MAINTENANCE_CADENCE_SECS: u64 = 60;
 
+/// Entity prefixes whose rows automatic maintenance may hard-delete.
+///
+/// The operator's `curator_memory_prune` valve is fail-closed to episodic
+/// prefixes. Automatic confidence-floor consolidation must honor the same
+/// boundary: a model caller can lower a knowledge-layer row's confidence
+/// through `memory_update` / `memory_resolve_contradiction`, so deleting every
+/// low-confidence row would bypass the operator-approval boundary the prune
+/// valve exists to enforce.
+pub const AUTO_PRUNABLE_ENTITY_PREFIXES: &[&str] = &["curator:thread:", "skill_use_issue:"];
+
+/// Whether automatic maintenance may hard-delete rows for `entity`.
+#[must_use]
+pub fn is_auto_prunable_entity(entity: &str) -> bool {
+    AUTO_PRUNABLE_ENTITY_PREFIXES
+        .iter()
+        .any(|prefix| entity.starts_with(prefix))
+}
+
 pub use temporal_conflicts::{
     ConflictGroup, TimedFact, ValiditySpan, canonical_json_hash, detect_temporal_clashes,
 };
 pub use text_chunking::strip_gutenberg_headers;
-
-pub use bayesian::combine_confidences;
 
 // ── Canonical span namespace (hoisted from 5 per-call .expect() sites) ──
 //

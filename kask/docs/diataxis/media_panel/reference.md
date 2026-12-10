@@ -1,7 +1,7 @@
 ---
 title: "media_panel — Reference: Media Viewer Interaction Model"
 audience: [developers extending the media panel or media widget]
-last_updated: 2026-11-18
+last_updated: 2026-12-09
 version: "3.5.1"
 status: "Active"
 domain: "Media"
@@ -153,7 +153,7 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-001
-verified_date: 2026-11-06
+verified_date: 2026-12-09
 verified_against: crates/media_panel/src/media_panel.rs:97-118 (MediaPanel fields); crates/media_panel/src/media_viewer.rs:107-117 (RequestOwner — ten variants); crates/media_panel/src/media_viewer.rs:565-577 (ResourceState, RequestLifecycle); crates/media_panel/src/media_viewer.rs:773-1004 (MediaViewer fields incl. thread, concat_queue, live_jobs, inspector/activity state, the S2 drag-selection state at :909,:914, the selection popover at :920, the S3 transcript search at :927, and the ten request lifecycles at :803,:819,:823,:833,:839,:844,:862,:895,:972,:987)
 status: VERIFIED
 -->
@@ -263,7 +263,7 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEDIA-PANEL-002
-verified_date: 2026-11-06
+verified_date: 2026-12-09
 verified_against: crates/media_panel/src/media_viewer/gallery.rs:16-120 (request, apply, commit, navigation); crates/media_panel/src/media_viewer/wire.rs:36 (parse_gallery_listing validation)
 status: VERIFIED
 -->

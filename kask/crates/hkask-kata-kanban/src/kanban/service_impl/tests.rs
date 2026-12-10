@@ -15,7 +15,7 @@ use super::types::KanbanError;
 
 fn make_store() -> HMemStore {
     let driver = hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
-    HMemStore::from_driver(driver).expect("hmem store init")
+    HMemStore::from_driver(driver)
 }
 
 fn make_default_columns() -> Vec<ColumnDef> {
@@ -101,7 +101,7 @@ fn assert_board_and_task_retained(env: &FaultEnv, task: &Task) -> anyhow::Result
 
 fn fault_env() -> anyhow::Result<FaultEnv> {
     let driver = hkask_storage::database::sqlite::SqliteDriver::in_memory_driver();
-    let store = HMemStore::from_driver(driver.clone())?;
+    let store = HMemStore::from_driver(driver.clone());
     let service = KanbanService::new(store.clone());
     let owner = WebID::new();
     let board = service.board_create(owner, "Board", &make_default_columns())?;
@@ -377,8 +377,7 @@ fn concurrent_comments_preserve_all_successful_appends() -> anyhow::Result<()> {
     let pool = hkask_storage::SqliteDriver::file_pool_with_schema(
         path.to_str().expect("utf-8 temp path"),
     )?;
-    let store =
-        HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)))?;
+    let store = HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)));
     let svc = KanbanService::new(store);
     let owner = WebID::new();
     let board = svc.board_create(owner, "Race Board", &make_default_columns())?;
@@ -477,8 +476,7 @@ fn concurrent_moves_into_a_wip_one_column_admit_exactly_one() -> anyhow::Result<
     let pool = hkask_storage::SqliteDriver::file_pool_with_schema(
         path.to_str().expect("utf-8 temp path"),
     )?;
-    let store =
-        HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)))?;
+    let store = HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)));
     let svc = KanbanService::new(store);
     let owner = WebID::new();
     let mut columns = KanbanService::standard_columns();
@@ -694,8 +692,7 @@ fn concurrent_claim_next_calls_get_different_tasks() -> anyhow::Result<()> {
     let pool = hkask_storage::SqliteDriver::file_pool_with_schema(
         path.to_str().expect("utf-8 temp path"),
     )?;
-    let store =
-        HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)))?;
+    let store = HMemStore::from_driver(std::sync::Arc::new(hkask_storage::SqliteDriver::new(pool)));
     let svc = KanbanService::new(store);
     let owner = WebID::new();
     let board = svc.board_create(owner, "Claim Race", &make_default_columns())?;

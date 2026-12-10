@@ -53,7 +53,7 @@ fn observed_host(directory: &std::path::Path) -> (Arc<GoalHost>, Arc<ScanCounter
         scans: AtomicUsize::new(0),
         fail: AtomicBool::new(false),
     });
-    let ledger = HMemStore::from_driver(counter.clone()).expect("observed ledger");
+    let ledger = HMemStore::from_driver(counter.clone());
     let unshared = Arc::get_mut(&mut host).expect("host is not shared during fixture setup");
     unshared.service = KanbanService::new(ledger.clone());
     unshared.ledger = ledger;

@@ -226,9 +226,8 @@ impl PartialEq for LispValue {
             // comparing closures by value is unsound. Two distinct lambda
             // values are always unequal, even if they have the same source.
             // This is correct for `assoc` (which compares keys, not functions)
-            // and for `=` (which should only be called on numbers).
-            (LispValue::Lambda { .. }, LispValue::Lambda { .. }) => false,
-            (LispValue::NativeFunc(_), LispValue::NativeFunc(_)) => false,
+            // and for `=` (which should only be called on numbers). The
+            // wildcard also covers every cross-variant pair.
             _ => false,
         }
     }
@@ -535,12 +534,11 @@ fn unescape_string(s: &str, budget: &EvalBudget) -> Result<Rc<str>, LispError> {
                 Some('t') => out.push('\t'),
                 Some('r') => out.push('\r'),
                 Some('"') => out.push('"'),
-                Some('\\') => out.push('\\'),
+                Some('\\') | None => out.push('\\'),
                 Some(other) => {
                     out.push('\\');
                     out.push(other);
                 }
-                None => out.push('\\'),
             }
         } else {
             out.push(c);

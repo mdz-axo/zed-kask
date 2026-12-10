@@ -1,7 +1,7 @@
 ---
 title: "hkask-regulation — Explanation"
 audience: [developers, architects, agents]
-last_updated: 2026-10-22
+last_updated: 2026-12-09
 version: "2.3.0"
 status: "Active"
 domain: "Regulation"
@@ -22,10 +22,10 @@ regulates.[^conant-ashby] The ledger and its current health surfaces are defined
 
 The central action vocabulary is deliberately smaller than the system's complete
 response vocabulary. `ActionType` contains only `Escalate` and `Notify` at
-`kask/crates/hkask-regulation/src/loops/actions.rs:143-148`. `Notify` records an
+`kask/crates/hkask-regulation/src/loops/actions.rs:167-172`. `Notify` records an
 informational observation; `Escalate` is accepted only when its target is Curation
 and then follows the evidence-bearing review path
-(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-643`).
+(`kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:702-717`).
 
 Automatic control belongs beside the resource it can actually govern. The central
 loop therefore does not claim generic throttle, circuit-break, calibration,
@@ -47,8 +47,8 @@ stateDiagram-v2
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-005
-verified_date: 2026-12-01
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:336-438 (sense),456-569 (act),575-723 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:143-160
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:387-516 (sense),519-552 (compute),554-677 (act),695-897 (route_action_as_alert); kask/crates/hkask-regulation/src/loops/actions.rs:121-172
 status: VERIFIED
 -->
 
@@ -124,10 +124,11 @@ that wrote that store was already gone. Removed with it:
 `StagnationDetector` plateau machinery, `classify_decision` /
 `insufficient_block_sample` / `block_severity`, `ImpactReport` and the
 `rollout_progress_score` telemetry field. `RegulationLedger::record_cycle`
-still bumps `total_cycles` once per tick; `RegulationHealth`'s
-accepted/staged/blocked counters are structurally zero since, so
-`acceptance_rate()` is `None` and the metacognition status reads "impact
-unverified" — now structurally, not incidentally.
+still bumps `total_cycles` once per tick. `RegulationHealth` now carries
+only the latest cycle's deviation/disposition/delivery demand; impact
+efficacy is unverified by construction, and the dead
+`regulation_acceptance_rate` status field is removed rather than reported
+as an unavailable number.
 
 ## Why escalation is board-backed
 
@@ -154,25 +155,30 @@ emitted per occurrence — emission is deduped, loss never is
 ```mermaid
 sequenceDiagram
     participant CL as CyberneticsLoop
+    participant Ledger as PendingAlertLedger
     participant Board as Review board
     participant CI as Curation live channel
     participant RA as Regulation archive
-    CL->>Board: deliver alert to board
-    alt repeat on open card
-        Board-->>CL: Confirmed — suppress duplicates
-    else new condition card
-        Board-->>CL: Confirmed with card id
+    CL->>Ledger: begin cycle - occurrence, count, board_due
+    CL->>Board: deliver when due (retry 5 cycles pending / repeat 5 confirmed)
+    alt new condition card
+        Board-->>CL: Confirmed(Some card id)
+    else repeat on open card
+        Board-->>CL: Confirmed(None) - suppress duplicate live/archive
+    else unconfirmed
+        Board-->>CL: Attempted or error - stay pending for cadence retry
     end
-    CL->>CI: send live alert
-    alt live channel unavailable
-        CL->>RA: persist fallback record
+    CL->>CI: send live alert once per condition transition
+    alt live unavailable or board not confirmed
+        CL->>RA: persist fallback once per condition
     end
+    CL->>CL: record DeliveryTally; log LOST per occurrence if no channel accepted
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-REG-006
-verified_date: 2026-12-07
-verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:628-824 (route_action_as_alert: board delivery L681-700, live channel L744-768, archive fallback L773-808, honest LOST L819-822); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:1-398 (PendingAlertLedger); kask/crates/hkask-regulation/src/algedonic.rs:77-119 (AlertDeliveryOutcome, AlertEscalationSink)
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-regulation/src/cybernetics_loop/cycle.rs:693-900 (route_action_as_alert: board delivery 752-773, live channel 825-853, archive fallback 856-891, honest LOST 893-898); kask/crates/hkask-regulation/src/cybernetics_loop/alert_ledger.rs:22-33,97-105 (bounded retry/repeat cadence and board_due); kask/crates/hkask-regulation/src/algedonic.rs:63-121 (AlertDeliveryOutcome, AlertEscalationSink)
 status: VERIFIED
 -->
 

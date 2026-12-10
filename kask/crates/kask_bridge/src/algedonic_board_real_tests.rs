@@ -107,7 +107,7 @@ async fn alert_to_real_board_repeats_recovers_and_requires_verification(
     use hkask_regulation::AlertEscalationSink;
 
     let driver = SqliteDriver::in_memory_driver();
-    let store = HMemStore::from_driver(driver.clone()).expect("kanban store");
+    let store = HMemStore::from_driver(driver.clone());
     let idempotency = Arc::new(
         hkask_mcp_kata_kanban::idempotency::IdempotencyStore::with_driver(driver)
             .expect("idempotency store"),

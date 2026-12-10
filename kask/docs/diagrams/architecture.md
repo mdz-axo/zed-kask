@@ -1,7 +1,7 @@
 ---
 title: "hKask Architecture Diagrams — Ontology Bridge, Skill/MCP/Lisp Seam, Credentials, Tool Port, Event Store, Viz-Core, Skill Learning Loop"
 audience: [architects, developers, agents]
-last_updated: 2026-12-04
+last_updated: 2026-12-09
 version: "1.3.1"
 status: "Active"
 domain: "Cross-cutting"
@@ -23,7 +23,7 @@ vocabulary lives inside any MCP server; every crate that does tagging or
 anchoring depends on this crate.
 
 **Regenerated (2026-11-18):** the crate is organized around the P8.3
-ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (310 `DerivedConcept` entries),
+ladder — `data_cube.rs` (RDF Data Cube), `derived.rs` (319 `DerivedConcept` entries),
 `ontology_graph.rs`, `published.rs` (89 pinned sources in `sources/SOURCES.lock`), `rdf.rs`, `schema_org.rs`,
 and `term_resolution.rs` (`kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` —
 17 `pub mod` entries). The dependent set now spans **18 crates**: 5 `kask/crates/` (`hkask-condenser`, `hkask-kata-kanban`, `hkask-media`, `hkask-types`, `kask_bridge`), 2 Zed-side crates (`crates/agent`, `crates/hkask-media-widget`), and all 11 built-in MCP servers.
@@ -44,7 +44,7 @@ flowchart TD
             sumo["sumo.rs - SUMO upper"]
         end
         subgraph ladder["Ladder and graph modules"]
-            derived["derived.rs - 310 concepts"]
+            derived["derived.rs - 319 concepts"]
             ontology_graph["ontology_graph.rs - BFS walk"]
             published["published.rs - 89 sources"]
             rdf["rdf.rs - RDF core"]
@@ -82,8 +82,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-001
-verified_date: 2026-12-04
-verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110; kask/crates/hkask-bridge-ontology/src/derived.rs:46-3303 (319 entries); kask/crates/hkask-condenser/Cargo.toml:14; kask/crates/hkask-kata-kanban/Cargo.toml:16; kask/crates/hkask-media/Cargo.toml:13; kask/crates/hkask-types/Cargo.toml:20; kask/crates/kask_bridge/Cargo.toml:19; crates/agent/Cargo.toml:50; crates/hkask-media-widget/Cargo.toml:31; kask/scripts/build/mcp-servers.txt
 status: VERIFIED
 -->
 
@@ -124,8 +124,8 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ONT-002
-verified_date: 2026-12-04
-verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:207-381
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-bridge-ontology/src/axis.rs:203-381
 status: VERIFIED
 -->
 
@@ -196,7 +196,7 @@ architecture-beta
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-SKILL-MCP-LISP-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent_skills/agent_skills.rs; crates/agent/src/tools/lisp_eval_tool.rs; crates/agent/src/tools/render_template_tool.rs; crates/agent/src/thread.rs; crates/agent/src/tools/list_mcp_tools_tool.rs; kask/crates/hkask-lisp/src/hkask_lisp.rs; kask/crates/hkask-mcp/src/tool_port.rs; kask/crates/hkask-mcp/src/runtime.rs; kask/crates/hkask-regulation/src/energy.rs; kask/crates/hkask-types/src/tool_response.rs; kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443
 status: VERIFIED
 -->
@@ -281,7 +281,7 @@ erDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ERD-CREDENTIAL-RESOLUTION-001
-verified_date: 2026-12-04
+verified_date: 2026-12-09
 verified_against: kask/crates/hkask-mcp-server/src/server/credentials.rs; kask/crates/hkask-mcp-server/src/server/context.rs; kask/crates/hkask-keystore/src/keychain.rs; kask/crates/kask_bridge/src/identity.rs; kask/crates/kask_bridge/src/mcp_servers/env.rs:93; crates/settings_ui/src/pages/kask_page.rs:328
 status: VERIFIED
 -->
@@ -300,16 +300,17 @@ with `permission_denied` at tool time.
 
 The dispatch seam is `McpRuntime::invoke` (inherent method; the single-implementor
 `ToolPort` trait was removed 2026-11-24, `e25a006`). The `hkask-mcp/src/tool_port.rs`
-module keeps the shared types — `ToolInfo`, `ToolPortError` — folded there from the
-deleted `hkask-tool-port` crate on 2026-11-07 (commit `9b6b648a20`); there is no
-`ToolPort` trait and no authorization check — the per-call capability gate and the
-FIDES taint lattice were removed 2026-08-12. `McpRuntime::invoke` meters the call
-and dispatches it; the only pre-dispatch refusal is the runaway-loop breaker.
-Verified current 2026-12-01.
+module keeps the shared `ToolPortError` type folded there from the deleted
+`hkask-tool-port` crate on 2026-11-07 (commit `9b6b648a20`); there is no `ToolPort`
+trait, no `ToolInfo` wrapper, and no authorization check — the per-call capability
+gate and the FIDES taint lattice were removed 2026-08-12, and the dead
+`get_tool_info` accessor was replaced by the `registered_servers()` snapshot of
+`McpTool` definitions. `McpRuntime::invoke` meters the call and dispatches it; the
+only pre-dispatch refusal is the runaway-loop breaker. Verified current 2026-12-09.
 
 ```mermaid
 classDiagram
-    class ToolInfo {
+    class McpTool {
         +name: String
         +description: String
         +input_schema: Value
@@ -332,7 +333,7 @@ classDiagram
         +start_server_with_env(server, command, env)
         +stop_server(server)
         +tool_surface_changes()
-        +get_tool_info(server, tool) Option~ToolInfo~
+        +registered_servers() Vec~McpTool~
     }
 
     class CallCapManager {
@@ -343,19 +344,19 @@ classDiagram
         <<enumeration>>
         Charged
         AutoRegistered
-        CeilingReached
+        CeilingReached { ceiling: u32 }
     }
 
     McpRuntime ..> ToolPortError : returns (inherent invoke)
-    McpRuntime ..> ToolInfo : inherent get_tool_info returns
+    McpRuntime ..> McpTool : registered_servers snapshot returns
     McpRuntime ..> CallCapManager : charges via CyberneticsLoop
     CallCapManager ..> CallMeterOutcome : returns
 ```
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-CAP-001
-verified_date: 2026-12-04
-verified_against: kask/crates/hkask-mcp/src/tool_port.rs (ToolPortError L26-84, is_retryable L77; ToolInfo L91-98); kask/crates/hkask-mcp/src/runtime.rs (invoke L1653, invoke_governed L1695, get_tool_info L1609); kask/crates/hkask-regulation/src/energy.rs (CallMeterOutcome L30-40, DEFAULT_RUNAWAY_CALL_CEILING L26)
+verified_date: 2026-12-09
+verified_against: kask/crates/hkask-mcp/src/tool_port.rs:26-84,77 (ToolPortError, is_retryable); kask/crates/hkask-mcp/src/runtime.rs:322-329 (McpTool),787-893 (with_governance, registered_servers, tool_surface_changes, start_server_with_env),1776 (stop_server),1864-1907 (invoke, invoke_governed); kask/crates/hkask-regulation/src/energy.rs:36-51 (DEFAULT_RUNAWAY_CALL_CEILING, CallMeterOutcome),209-293 (CallCapManager)
 status: VERIFIED
 -->
 
@@ -449,8 +450,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-12-04
-verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/conversation_view.rs
+verified_date: 2026-12-10
+verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs; crates/zed/src/main.rs
 status: VERIFIED
 -->
 
@@ -460,8 +461,11 @@ status: VERIFIED
 tags are disjoint, so factory order is arbitrary. A body claimed by none
 returns `None` and falls through to the default code-block renderer.
 
-**Wiring seam:** `crates/agent_ui/src/conversation_view.rs` —
-`render_agent_markdown` calls `.media_block_renderer(hkask_viz_core::block_renderer())`.
+**Wiring seam:** `crates/zed/src/main.rs` registers
+`hkask_viz_core::block_renderer` through
+`agent_ui::set_media_block_renderer_factory`;
+`crates/agent_ui/src/conversation_view.rs` applies the registered callback in
+`render_agent_markdown`.
 
 ## Skill Learning Loop
 
@@ -492,7 +496,8 @@ flowchart TD
         S[curator_status - board cards not Done, log cap] --> R[Algedonic review board - alert cards triaged in standard columns]
         R --> W[Gemba walk - reg_query reg.skill, issue memories, proposal cards]
         W --> V[record_skill_feedback - operator verdict, Curator session only]
-        LV[S4 label-validity sense - outcome >= 85 pct vs operator <= 50 pct, 5/3 floor] -->|FeedbackDrift alert| R
+        FD[Feedback drift sense - outcome or operator acceptance decline] -->|skill_feedback_drift condition| R
+                LV[S4 label-validity sense - outcome >= 85 pct vs operator <= 50 pct, 5/3 floor] -->|skill_label_validity condition| R
     end
     subgraph Propose
         P1[skill-maintenance proposal - board card]
@@ -521,7 +526,7 @@ flowchart TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-ARCH-LEARNING-LOOP-001
-verified_date: 2026-11-30
+verified_date: 2026-12-09
 verified_against: crates/agent/src/tools/skill_tool.rs; crates/agent/src/agent.rs; crates/agent/src/thread.rs; crates/agent/src/kask_thread_state.rs; crates/zed/src/main.rs; kask/crates/kask_bridge/src/memory/curator_stores.rs; kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs; kask/crates/hkask-regulation/src/cybernetics_loop/directive.rs; kask/crates/hkask-regulation/src/metacognition.rs:339-510; crates/agent/src/curator_agent_server.rs
 status: VERIFIED
 -->
@@ -532,7 +537,7 @@ status: VERIFIED
 | Observe | `Thread::run_tool` (active skill set) | `reg.skill.<id>.tool_failure` — unclassified evidence | automatic |
 | Observe | `curator_report_skill_use_issue` | `skill_use_issue:<skill>` h_mem with `failure_origin` | Curator, unprompted |
 | Observe | native `kanban_goal_close` | Retained human choice, blinded findings and optional forecast projection (D58) | human ActionChoice; host drainer |
-| Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `FeedbackDrift` alert when `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans) | automatic |
+| Sense (S4) | `MetacognitionLoop::sense_feedback_drift` | `skill_feedback_drift:{skill_id}` on outcome/operator decline and `skill_label_validity:{skill_id}` on `outcome >= 85%` (`>= 5` spans) vs `operator_feedback <= 50%` (`>= 3` spans); delivered to the review board | automatic |
 | Evaluate | `algedonic-review` (triage, then gemba walk) | one Algedonic review board + `reg.skill.<id>.operator_feedback` | operator with Curator |
 | Propose | `skill-maintenance`, delegated kanban task (schema evolution), `memory_insert` / `therapy` | proposal card, kanban task, curator memory | Curator / agent |
 | Execute | same card assigned or delegated to a spawned agent | card comments and deliverables | delegated agent |
