@@ -14,9 +14,9 @@ for d in "$SKILLS"/*/; do
     src="$(basename "$d")"
     md="$d/SKILL.md"
     [ -f "$md" ] || continue
-    # Backticked tokens that look like skill ids (kebab-case, >=2 words or a
-    # known name), plus "use `x`" / "to `x`" forms.
-    grep -o -E '`[a-z][a-z0-9]*(-[a-z0-9]+)+`' "$md" | tr -d '`' | sort -u | while read -r tok; do
+    # Backticked tokens that look like skill ids (one lowercase word or
+    # kebab-case); the is_known gate below filters them to real skills.
+    grep -o -E '`[a-z][a-z0-9]*(-[a-z0-9]+)*`' "$md" | tr -d '`' | sort -u | while read -r tok; do
         [ "$tok" = "$src" ] && continue
         if is_known "$tok"; then
             printf '%s -> %s OK\n' "$src" "$tok"

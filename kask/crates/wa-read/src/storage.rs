@@ -5,11 +5,12 @@ use std::io::Read;
 use std::path::Path;
 
 const MIB: usize = 1024 * 1024;
+const GIB: usize = 1024 * MIB;
 const MAX_FILES: usize = 4096;
 const MAX_FILE: usize = 64 * MIB;
-const MAX_INPUT: usize = 512 * MIB;
-const MAX_DECODED: usize = 512 * MIB;
-const MAX_RECORDS: usize = 250_000;
+const MAX_INPUT: usize = 2 * GIB;
+const MAX_DECODED: usize = 2 * GIB;
+const MAX_RECORDS: usize = 5_000_000;
 const MAX_BLOCK: usize = 8 * MIB;
 const MAX_KEY: usize = 64 * 1024;
 const MAX_VALUE: usize = 4 * MIB;
