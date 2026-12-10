@@ -523,11 +523,13 @@ fn merge_gallery_records_merges_by_src_and_reconciles_deletions() {
     ];
     // The fresh page (offset 0): deleted.png is gone; keep-b shifted
     // from index 2 to 1.
-    let records = serde_json::json!([
-        {"id": "asset-a", "index": 0, "path": "/gallery/keep-a.png", "media_type": "image"},
-        {"id": "asset-b", "index": 1, "path": "/gallery/keep-b.png", "media_type": "image"},
-    ]);
-    merge_gallery_records(&mut assets, records.as_array().unwrap(), 0, None);
+    let records: Vec<hkask_media::wire::GalleryAssetWireRow> =
+        serde_json::from_value(serde_json::json!([
+            {"id": "asset-a", "index": 0, "path": "/gallery/keep-a.png", "media_type": "image"},
+            {"id": "asset-b", "index": 1, "path": "/gallery/keep-b.png", "media_type": "image"},
+        ]))
+        .expect("gallery rows");
+    merge_gallery_records(&mut assets, &records, 0, None);
 
     let srcs: Vec<&str> = assets.iter().map(|a| a.src.as_str()).collect();
     assert_eq!(
@@ -578,10 +580,12 @@ fn merge_gallery_records_reconciles_only_the_fetched_window() {
     ];
     // Page at offset 100: one record — in-window-kept shifted down to
     // 100 because in-window-deleted was removed.
-    let records = serde_json::json!([
-        {"index": 100, "path": "/gallery/in-window-kept.png", "media_type": "image"},
-    ]);
-    merge_gallery_records(&mut assets, records.as_array().unwrap(), 100, None);
+    let records: Vec<hkask_media::wire::GalleryAssetWireRow> =
+        serde_json::from_value(serde_json::json!([
+            {"index": 100, "path": "/gallery/in-window-kept.png", "media_type": "image"},
+        ]))
+        .expect("gallery rows");
+    merge_gallery_records(&mut assets, &records, 100, None);
 
     let srcs: Vec<&str> = assets.iter().map(|a| a.src.as_str()).collect();
     assert_eq!(

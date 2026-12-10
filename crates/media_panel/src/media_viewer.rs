@@ -608,7 +608,7 @@ struct GalleryListing {
     total: u64,
     offset: usize,
     limit: usize,
-    assets: Vec<Value>,
+    assets: Vec<hkask_media::wire::GalleryAssetWireRow>,
 }
 
 type JobListing = JobListPayload;

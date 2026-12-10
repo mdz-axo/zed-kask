@@ -42,66 +42,40 @@ pub(super) fn parse_gallery_listing(
 ) -> Result<GalleryListing, String> {
     let payload = payload
         .ok_or_else(|| "gallery_list_assets returned unparsable or failed output.".to_string())?;
-    let object = payload
-        .as_object()
-        .ok_or_else(|| "gallery_list_assets returned a non-object payload.".to_string())?;
-    let gallery_id = object
-        .get("gallery_id")
-        .and_then(Value::as_str)
-        .filter(|gallery_id| !gallery_id.is_empty())
-        .ok_or_else(|| "gallery_list_assets returned no gallery_id.".to_string())?
-        .to_string();
-    let total = object
-        .get("total")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| "gallery_list_assets returned no valid total.".to_string())?;
-    let offset = object
-        .get("offset")
-        .and_then(Value::as_u64)
-        .and_then(|offset| usize::try_from(offset).ok())
-        .ok_or_else(|| "gallery_list_assets returned no valid offset.".to_string())?;
-    if offset != requested_offset {
+    let listing: hkask_media::wire::GalleryListAssetsResponse = serde_json::from_value(payload)
+        .map_err(|error| format!("gallery_list_assets returned invalid data: {error}"))?;
+    if listing.gallery_id.is_empty() {
+        return Err("gallery_list_assets returned no gallery_id.".to_string());
+    }
+    if listing.offset != requested_offset {
         return Err(format!(
-            "gallery_list_assets returned offset {offset} for requested offset {requested_offset}."
+            "gallery_list_assets returned offset {} for requested offset {requested_offset}.",
+            listing.offset
         ));
     }
-    let limit = object
-        .get("limit")
-        .and_then(Value::as_u64)
-        .and_then(|limit| usize::try_from(limit).ok())
-        .filter(|limit| *limit > 0)
-        .ok_or_else(|| "gallery_list_assets returned no valid limit.".to_string())?;
-    let assets = object
-        .get("assets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "gallery_list_assets returned no assets array.".to_string())?;
-    if assets.len() > limit {
+    if listing.limit == 0 {
+        return Err("gallery_list_assets returned no valid limit.".to_string());
+    }
+    if listing.assets.len() > listing.limit {
         return Err("gallery_list_assets returned more rows than its limit.".into());
     }
-    for (position, asset) in assets.iter().enumerate() {
-        let record = asset
-            .as_object()
-            .ok_or_else(|| format!("gallery_list_assets row {position} is not an object."))?;
-        let expected_index = offset
+    for (position, asset) in listing.assets.iter().enumerate() {
+        let expected_index = listing
+            .offset
             .checked_add(position)
             .ok_or_else(|| "gallery_list_assets row index overflowed.".to_string())?;
-        let index = record
-            .get("index")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .ok_or_else(|| format!("gallery_list_assets row {position} has no valid index."))?;
-        if index != expected_index {
+        if asset.index != expected_index {
             return Err(format!(
-                "gallery_list_assets row {position} has index {index}, expected {expected_index}."
+                "gallery_list_assets row {position} has index {}, expected {expected_index}.",
+                asset.index
             ));
         }
-        for field in ["id", "path", "media_type"] {
-            if record
-                .get(field)
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .is_none()
-            {
+        for (field, value) in [
+            ("id", asset.id.as_deref()),
+            ("path", Some(asset.path.as_str())),
+            ("media_type", Some(asset.media_type.as_str())),
+        ] {
+            if value.filter(|value| !value.is_empty()).is_none() {
                 return Err(format!(
                     "gallery_list_assets row {position} has no valid {field}."
                 ));
@@ -109,11 +83,11 @@ pub(super) fn parse_gallery_listing(
         }
     }
     Ok(GalleryListing {
-        gallery_id,
-        total,
-        offset,
-        limit,
-        assets: assets.clone(),
+        gallery_id: listing.gallery_id,
+        total: listing.total,
+        offset: listing.offset,
+        limit: listing.limit,
+        assets: listing.assets,
     })
 }
 
@@ -1928,31 +1902,16 @@ pub(super) fn asset_from_hint(hint: &str, tool: &SharedString) -> Option<MediaAs
 /// the page says nothing about them.
 pub(super) fn merge_gallery_records(
     assets: &mut Vec<MediaAsset>,
-    records: &[Value],
+    records: &[hkask_media::wire::GalleryAssetWireRow],
     offset: usize,
     total: Option<u64>,
 ) {
-    let listed_srcs: HashSet<&str> = records
-        .iter()
-        .filter_map(|record| record.get("path").and_then(|path| path.as_str()))
-        .collect();
+    let listed_srcs: HashSet<&str> = records.iter().map(|record| record.path.as_str()).collect();
     for record in records {
-        let Some(src) = record.get("path").and_then(|p| p.as_str()) else {
-            continue;
-        };
-        let kind = record
-            .get("media_type")
-            .and_then(|k| k.as_str())
-            .unwrap_or("image")
-            .to_string();
-        let gallery_index = record
-            .get("index")
-            .and_then(|i| i.as_u64())
-            .map(|i| i as usize);
-        let gallery_asset_id = record
-            .get("id")
-            .and_then(|id| id.as_str())
-            .map(str::to_string);
+        let src = record.path.as_str();
+        let kind = record.media_type.clone();
+        let gallery_index = Some(record.index);
+        let gallery_asset_id = record.id.clone();
         if let Some(existing) = assets.iter_mut().find(|existing| existing.src == src) {
             existing.gallery_index = gallery_index;
             if let Some(asset_id) = gallery_asset_id.as_deref()

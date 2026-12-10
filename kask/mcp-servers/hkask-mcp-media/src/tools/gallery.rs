@@ -26,7 +26,7 @@ const DEFAULT_ANALYSIS_PIPELINES: [&str; 4] = ["objects", "colors", "composition
 
 pub use hkask_media::wire::{
     GalleryAnnotationCreateRequest, GalleryAnnotationDeleteRequest, GalleryAnnotationListRequest,
-    GalleryAnnotationUpdateRequest,
+    GalleryAnnotationUpdateRequest, GalleryAssetWireRow, GalleryListAssetsResponse,
 };
 
 fn validate_annotation_value(value: &str) -> Result<(), McpToolError> {
@@ -1620,31 +1620,34 @@ impl MediaServer {
                 .gallery_store
                 .count_assets(&ga.gallery_id)
                 .map_err(|e| map_media_error(e.into()))?;
-            let records: Vec<serde_json::Value> = assets
+            let records: Vec<GalleryAssetWireRow> = assets
                 .iter()
                 .enumerate()
-                .map(|(i, image)| {
-                    serde_json::json!({
-                        "index": offset + i,
-                        "id": image.id,
-                        "missing": image.missing,
-                        "metadata_stale": image.metadata_stale,
-                        "path": image.absolute_path,
-                        "media_type": image.media_type,
-                        "width": image.width,
-                        "height": image.height,
-                        "format": image.format,
-                        "added_at": image.added_at,
-                    })
+                .map(|(i, image)| GalleryAssetWireRow {
+                    index: offset + i,
+                    id: Some(image.id.clone()),
+                    missing: image.missing,
+                    metadata_stale: image.metadata_stale,
+                    path: image.absolute_path.clone(),
+                    media_type: image.media_type.clone(),
+                    width: image.width,
+                    height: image.height,
+                    format: image.format.clone(),
+                    added_at: image.added_at.clone(),
                 })
                 .collect();
-            Ok(serde_json::json!({
-                "gallery_id": ga.gallery_id,
-                "total": total,
-                "offset": offset,
-                "limit": limit,
-                "assets": records,
-            }))
+            serde_json::to_value(GalleryListAssetsResponse {
+                gallery_id: ga.gallery_id,
+                total,
+                offset,
+                limit,
+                assets: records,
+            })
+            .map_err(|error| {
+                McpToolError::internal(format!(
+                    "gallery_list_assets response serialization failed: {error}"
+                ))
+            })
         })
         .await
     }
@@ -2510,6 +2513,60 @@ pub(super) mod tests {
             .as_str()
             .ok_or("gallery id")?
             .to_string())
+    }
+
+    /// The listing response is the shared wire contract: exact key set and
+    /// typed round-trip.
+    #[tokio::test]
+    async fn gallery_list_assets_matches_the_shared_wire_contract()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let server = research_server();
+        let dir = crate::test_support::contained_tempdir()?;
+        organize(&server, dir.path(), 2, "read-only").await?;
+        let response = payload(
+            &server
+                .gallery_list_assets(wire(serde_json::json!({}))?)
+                .await?,
+        );
+        let typed: hkask_media::wire::GalleryListAssetsResponse =
+            serde_json::from_value(response.clone())?;
+        assert!(!typed.gallery_id.is_empty());
+        assert_eq!(typed.total, 2);
+        assert_eq!(typed.offset, 0);
+        assert_eq!(typed.limit, 100);
+        assert_eq!(typed.assets.len(), 2);
+        for (position, asset) in typed.assets.iter().enumerate() {
+            assert_eq!(asset.index, position);
+            assert!(asset.id.as_deref().is_some_and(|id| !id.is_empty()));
+            assert!(!asset.path.is_empty());
+            assert_eq!(asset.media_type, "image");
+            assert_eq!((asset.width, asset.height), (2, 2));
+            assert!(!asset.format.is_empty());
+            assert!(!asset.added_at.is_empty());
+            assert!(!asset.missing);
+        }
+        let mut keys: Vec<&str> = response["assets"][0]
+            .as_object()
+            .expect("asset object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        let mut expected = vec![
+            "index",
+            "id",
+            "missing",
+            "metadata_stale",
+            "path",
+            "media_type",
+            "width",
+            "height",
+            "format",
+            "added_at",
+        ];
+        expected.sort_unstable();
+        assert_eq!(keys, expected);
+        Ok(())
     }
 
     /// dcterms:identifier: `MediaServer::gallery_delete_image`
