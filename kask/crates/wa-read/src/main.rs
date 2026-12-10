@@ -473,7 +473,12 @@ fn sstable_entries(file: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     if file.len() < 48 {
         return out;
     }
-    let magic = u64::from_le_bytes(file[file.len() - 8..].try_into().unwrap());
+    // Guarded by the len check above: the tail slice is exactly 8 bytes;
+    // a short slice (impossible here) fails the magic check via the 0 fallback.
+    let magic = file[file.len() - 8..]
+        .try_into()
+        .map(u64::from_le_bytes)
+        .unwrap_or(0);
     if magic != 0xdb4775248b80fb57 {
         return out;
     }
@@ -809,9 +814,8 @@ fn parse_db_dir(dir: &str) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
                 if let Ok(data) = fs::read(&path) {
                     let name = Path::new(&path)
                         .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .to_string();
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
                     let entries = if name.ends_with(".ldb") {
                         sstable_entries(&data)
                     } else {
@@ -833,7 +837,7 @@ fn mode_selftest() {
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len())
             .step_by(2)
-            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .filter_map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
             .collect()
     }
     assert_eq!(
@@ -919,9 +923,12 @@ fn scan_messages(
         for (_key, value) in entries {
             let mut mod_chk = vec![0x22u8, 0x10];
             mod_chk.extend_from_slice(b"msgRowOpaqueData");
-            if find_sub(&value, &mod_chk).is_none() {
-                continue;
-            }
+            // Captured once here (the marker cannot change between the check
+            // and the former second scan): one scan, no unwrap.
+            let mod_off = match find_sub(&value, &mod_chk) {
+                Some(off) => off,
+                None => continue,
+            };
             let id_str = match id_field(&value) {
                 Some(s) => s,
                 None => continue,
@@ -936,7 +943,6 @@ fn scan_messages(
                 }
             }
             n_records += 1;
-            let mod_off = find_sub(&value, &mod_chk).unwrap();
             let mut t = 0f64;
             if let Some(off) = find_sub(&value, b"\"\x01t\x4e") {
                 if off + 12 <= value.len() {
@@ -1177,7 +1183,9 @@ fn mode_thread(db_dir: &str, chat_id: &str, key_hex: Option<&str>) {
         }
         out.push((m.t, m.from_me, m.sender.clone(), text));
     }
-    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    // NaN timestamps (corrupt records) order as equal — stable sort keeps
+    // their relative order instead of panicking.
+    out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     for (t, from_me, sender, text) in &out {
         let who = if *from_me {
             format!("me({})", sender)
