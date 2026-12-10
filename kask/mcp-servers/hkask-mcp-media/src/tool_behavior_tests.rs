@@ -7966,12 +7966,88 @@ async fn a_gif_request_is_bounded_before_ffmpeg_runs() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// expect: clips that cannot be joined by stream copy are refused naming
-/// the clip and the difference; clips that agree are joined.
-/// [P1] Measured on the installed server (rounds l1, l2): two WAV files
-/// were published as an MP4 "video" holding PCM audio and no picture; a
-/// silent clip followed by one with sound was published without the
-/// sound; both reported `concatenated`.
+/// A copied middle and encoded edges must use the same MP4 video clock.
+#[tokio::test]
+async fn mixed_clip_preserves_timeline_with_non_default_mp4_timescale()
+-> Result<(), Box<dyn std::error::Error>> {
+    let env = video_server_env().await?;
+    let root = crate::test_support::contained_tempdir()?;
+    let source = root.path().join("mixed-clock.mp4");
+    lavfi_fixture(
+        &source,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x90:rate=30:duration=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=8",
+            "-c:v",
+            "libx264",
+            "-g",
+            "60",
+            "-sc_threshold",
+            "0",
+            "-c:a",
+            "aac",
+            "-video_track_timescale",
+            "90000",
+        ],
+    )
+    .await?;
+    let result = hkask_mcp_test_support::parse_envelope(
+        &env.server
+            .video_clip(crate::test_support::wire(
+                serde_json::json!({"video_url": source, "start_sec": 1.1, "end_sec": 7.2}),
+            )?)
+            .await?,
+    );
+    let clip = result["output"].as_str().expect("clip output path");
+    let probe = tokio::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_streams", "-of", "json", clip])
+        .output()
+        .await?;
+    assert!(
+        probe.status.success(),
+        "{}",
+        String::from_utf8_lossy(&probe.stderr)
+    );
+    let probe: serde_json::Value = serde_json::from_slice(&probe.stdout)?;
+    for kind in ["video", "audio"] {
+        let stream = probe["streams"]
+            .as_array()
+            .expect("streams")
+            .iter()
+            .find(|stream| stream["codec_type"] == kind)
+            .expect("required track");
+        let duration: f64 = stream["duration"]
+            .as_str()
+            .expect("track duration")
+            .parse()?;
+        assert!(
+            (duration - 6.1).abs() < 0.08,
+            "{kind} duration {duration}: {probe}"
+        );
+    }
+    let decode = tokio::process::Command::new("ffmpeg")
+        .args([
+            "-v", "warning", "-xerror", "-i", clip, "-map", "0:v:0", "-map", "0:a:0", "-f", "null",
+            "-",
+        ])
+        .output()
+        .await?;
+    assert!(
+        decode.status.success() && decode.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+    Ok(())
+}
+
+/// The clip and the difference are named; clips that agree are joined.
+/// Previously mixed audio-only and video inputs reported `concatenated`.
 #[tokio::test]
 async fn clips_that_differ_are_not_joined() -> Result<(), Box<dyn std::error::Error>> {
     use crate::test_support::wire;
