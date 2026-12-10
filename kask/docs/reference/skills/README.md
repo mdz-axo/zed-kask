@@ -19,7 +19,7 @@ mds_categories: [domain, composition]
 > - `lisp_eval` — sandboxed Lisp for skill-directed deterministic checks; no I/O/`eval`/network.
 >   Native background decode/evaluation uses `eval_sandboxed_with_cancellation`, one monotonic
 >   flag, mandatory teardown, cleanup join and publication/weak pending-owner guards; raw/pure
->   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2565@eval_sandboxed_with_cancellation`;
+>   APIs are unchanged (`kask/crates/hkask-lisp/src/hkask_lisp.rs:2595@eval_sandboxed_with_cancellation`;
 >   `crates/agent/src/tools/lisp_eval_tool.rs:384@LispEvalTool::run`). Defaults remain 100000 steps /
 >   depth 1024 (`crates/agent/src/tools/lisp_eval_tool.rs:301@default_max_steps`, `crates/agent/src/tools/lisp_eval_tool.rs:305@default_max_depth`). Titles read
 >   form only; copying/display stay foreground. [Bounds and nonpreemptible phases](../lisp-eval-dialect.md#numeric-admission-and-limits)
