@@ -78,13 +78,21 @@ All eleven servers auto-load by default (`load_default: true`) unless disabled i
 
 The platform's question-throughput capability. Research questions live on an **Open Questions** kanban board — you file them, or the machine files them from regulation signals. One invocation of the `eureka-cycle` skill runs one full human-chaired cycle: orient on the question's lineage and curator memory, route it (research-resolvable, experiment-requiring, or forecasting), generate cited candidate hypotheses, and bring you a **funding brief — you fund what runs**; nothing routes to spend unconfirmed. Funded work executes through the delegated lifecycles (`hypothesis-testing` + `experimental-design`, `self-improvement`, research runs) under sealed, pre-registered predictions in the `experimentation` registry, and resolves at the `algedonic-review` gemba walk with a study report whose memory candidates go to your review. Functional goals carry their own native lifecycle (`kanban_goal_create` → `kanban_goal_judge` → human-gated `kanban_goal_close` with fresh blinded assessment, D58), keeping worker claims, machine evidence, and human acceptance separate.
 
+## Release 0.42.1 highlights
+
+- **Native-only agent surface.** External and custom agent harnesses are removed (D129); the Agent Panel offers the Z-K agent and the Curator, and the View menu carries **Extensions**.
+- **Regulation you can read.** `curator_status` separates measured, legitimately quiet (`no_data`), and unreadable (`unavailable`) sensor coverage per metric, so a quiet sensor cannot hide a live defect. Confirmed alert repeats arrive on a bounded cadence, call caps own their refill windows, and the inference observation backlog is bounded with explicit gaps.
+- **Experimentation lifecycle.** The 8-tool registry supports typed inquiry continuation (`continues_experiment_id`), store-derived measurement stages (baseline, admission, confirmation, held-out), and a deterministic `lineage_read.review` snapshot of contract state, budget, stage coverage, evidence, and resolution.
+- **Local inference and prompts.** The Ollama context-window override is removed: models use the context length Ollama reports, with per-model `available_models.max_tokens` as the only override. Prompt surfaces are aligned with runtime capabilities, so compact Steer prompts claim only the file/search tools they actually have.
+- **Goal resilience.** Assessment and projection retries back off independently (30s → 60s → 120s → 300s cap, pausing after eight consecutive failures); success or native closure/correction resets the backoff.
+
 ## Installation
 
 ### Prebuilt binary (Linux x86_64)
 
 Tagged releases publish a `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz`
 archive and its `.sha256` checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
-page. For `v0.42.1` (once its assets are published), install with:
+page. For `v0.42.1`, install with:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
@@ -100,13 +108,19 @@ Lean/Lake toolchain. Corpus bundles install by default; pass
 curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary --skip-corpora
 ```
 
-For full media and PDF functionality, install these runtime tools (they are
-not installed automatically):
+The prebuilt binary needs the platform runtime libraries; the CI smoke install
+uses these Debian/Ubuntu packages (on other distributions, install the
+equivalents):
 
 ```bash
-# Debian/Ubuntu
-sudo apt-get install ffmpeg poppler-utils
-# Arch
+sudo apt-get install curl ca-certificates ffmpeg poppler-utils \
+  libasound2-dev libssl-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+```
+
+For full media and PDF functionality, the installer checks `ffmpeg`,
+`ffprobe`, `pdftotext`, `pdftoppm`, and `pdfimages`; on Arch install them with:
+
+```bash
 sudo pacman -S ffmpeg poppler
 ```
 
@@ -116,6 +130,16 @@ Verify the install:
 zed-kask --help
 ls ~/.local/bin/hkask-mcp-*
 ```
+
+The corpus bundle installs by default. Verify it and its sealed run identity:
+
+```bash
+ls ~/.local/share/zed-kask/agents/curator/zk-ref-open/
+jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.json
+```
+
+The run id should match `kask/registry/zk-ref-open/bundle.json` shipped with
+the release.
 
 If `~/.local/bin` is not on your `PATH`, start a new shell or:
 ```bash
@@ -150,6 +174,7 @@ Environment variables the installer honors:
 | `HKASK_VERSION` | `0.42.1` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.1`) |
 | `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
 | `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the release archive directory |
+| `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus reads `corpus-<id>` | Override the corpus bundle download base |
 | `HKASK_BUILD_TYPE` | `release` | Source mode: `release` or `release-fast` |
 | `HKASK_STRIP_FAST` | `false` | `--fast` only: strip the installed `--fast` binaries (`.dwo` sidecars keep the symbols) |
 | `HKASK_SOURCE_DIR` | unset | Use an existing checkout instead of cloning |
