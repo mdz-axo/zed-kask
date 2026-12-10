@@ -170,7 +170,7 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 
 | Section | Line | Status vs. upstream |
 |---------|------|---------------------|
-| Expectation-led inquiry (kask) | `:5` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:394@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
+| Expectation-led inquiry (kask) | `:5` | **New section** (D75 — one falsifiable expected observation before substantive inquiry; pinned by `test_system_prompt_establishes_expectation_before_substantive_inquiry`, `crates/agent/src/templates.rs:435@test_system_prompt_establishes_expectation_before_substantive_inquiry`) |
 | Communication | `:9` | Identical |
 | Formatting Responses | `:20` | **Modified** (§5.3, §5.4) |
 | Tool Use | `:42` | **Modified** (structured tool-call bullet; D44 hidden-tools marker bullet at `:62-63`) |
