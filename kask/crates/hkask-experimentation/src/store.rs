@@ -2043,7 +2043,14 @@ impl ExperimentationStore {
              (SELECT COALESCE(SUM(f.run_count), 0) FROM fitness_records f \
                WHERE f.experiment_id = e.id) \
              + (SELECT COALESCE(SUM(v.run_count), 0) FROM final_evaluations v \
-               WHERE v.experiment_id = e.id) AS recorded_runs \
+               WHERE v.experiment_id = e.id) AS recorded_runs, \
+             MAX( \
+               e.created_at, \
+               COALESCE((SELECT MAX(f.created_at) FROM fitness_records f \
+                 WHERE f.experiment_id = e.id), e.created_at), \
+               COALESCE((SELECT MAX(v.created_at) FROM final_evaluations v \
+                 WHERE v.experiment_id = e.id), e.created_at) \
+             ) AS last_activity_at \
              FROM experiments e ORDER BY e.created_at DESC",
             &[],
         )?;
@@ -2056,6 +2063,7 @@ impl ExperimentationStore {
                     created_at: row.get_str(2)?.to_string(),
                     max_runs: required_int(row, 3)?,
                     recorded_runs: required_int(row, 4)?,
+                    last_activity_at: row.get_str(5)?.to_string(),
                 })
             })
             .collect::<Result<Vec<_>, ExperimentationError>>()?;
@@ -3764,36 +3772,87 @@ mod tests {
         assert!(snapshot.stuck_running(7).is_empty(), "resolved: not stuck");
     }
 
+    /// D-3's stale set point measures inactivity, not age: an experiment
+    /// created long ago but with a recent fitness record is still
+    /// progressing and must not read as stuck.
+    #[test]
+    fn health_snapshot_staleness_uses_last_activity_not_creation() {
+        let store = store();
+        let experiment = propose(&store, "skill", None); // ceiling 18
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        let old = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
+        store
+            .driver
+            .execute(
+                "UPDATE experiments SET created_at = ?1 WHERE id = ?2",
+                &[DbValue::Text(old), DbValue::Text(experiment.id.clone())],
+            )
+            .expect("age the experiment");
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["r1".to_string()],
+                1,
+                &serde_json::json!({}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("fitness");
+        let snapshot = store.health_snapshot().expect("snapshot");
+        assert!(
+            snapshot.stuck_running(7).is_empty(),
+            "recent activity keeps a long-running experiment healthy"
+        );
+    }
+
     #[test]
     fn snapshot_stuck_rules() {
         use crate::types::{ExperimentHealth, ExperimentationHealthSnapshot};
         let old = (chrono::Utc::now() - chrono::Duration::days(30)).to_rfc3339();
         let fresh = chrono::Utc::now().to_rfc3339();
-        let row = |id: &str, status: ExperimentStatus, created_at: &str, recorded_runs: u64| {
+        let row = |id: &str,
+                   status: ExperimentStatus,
+                   created_at: &str,
+                   last_activity_at: &str,
+                   recorded_runs: u64| {
             ExperimentHealth {
                 id: id.to_string(),
                 status,
                 created_at: created_at.to_string(),
+                last_activity_at: last_activity_at.to_string(),
                 max_runs: 18,
                 recorded_runs,
             }
         };
         let snapshot = ExperimentationHealthSnapshot {
             experiments: vec![
-                // Running, created 30 days ago: stuck on age (D-3: 7 days).
-                row("exp_stale", ExperimentStatus::Running, &old, 3),
+                // Running, no activity for 30 days: stuck on inactivity (D-3).
+                row("exp_stale", ExperimentStatus::Running, &old, &old, 3),
+                // Running, created 30 days ago but active today: healthy —
+                // the stale rule reads last activity, not creation.
+                row("exp_active_old", ExperimentStatus::Running, &old, &fresh, 3),
                 // Running, fresh, whole budget recorded: stuck on spend.
-                row("exp_spent", ExperimentStatus::Running, &fresh, 18),
+                row("exp_spent", ExperimentStatus::Running, &fresh, &fresh, 18),
                 // Running, fresh, under budget: healthy.
-                row("exp_healthy", ExperimentStatus::Running, &fresh, 3),
+                row("exp_healthy", ExperimentStatus::Running, &fresh, &fresh, 3),
                 // Proposed and old: the queue is not the running set.
-                row("exp_queued", ExperimentStatus::Proposed, &old, 0),
+                row("exp_queued", ExperimentStatus::Proposed, &old, &old, 0),
                 // Resolved, old, budget spent: never stuck.
-                row("exp_done", ExperimentStatus::Resolved, &old, 18),
-                // Running with an unreadable timestamp: reads as stuck.
+                row("exp_done", ExperimentStatus::Resolved, &old, &old, 18),
+                // Running with an unreadable activity timestamp: reads as stuck.
                 row(
                     "exp_bad_stamp",
                     ExperimentStatus::Running,
+                    &fresh,
                     "not a timestamp",
                     0,
                 ),

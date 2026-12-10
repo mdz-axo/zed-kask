@@ -10,6 +10,9 @@ contract:
     blocker_delta: integer
     predicted_findings: integer
     predicted_blockers: integer
+    refutation:
+      type: object
+      required: false
   output:
     review: object
     lessons_learned: array
@@ -60,7 +63,7 @@ predicted_blockers: {{ predicted_blockers | default(0) }}
 
 ## Step 0 — Reconcile the prediction and compute counts/verdict (`CR-2`, D)
 
-Before rendering or finalizing the report, the agent runs `CR-2` `lisp_eval` (D) over `adjudicated_findings`, `rejected_findings`, `prior_blockers`, the perspectives render's `predicted_findings` and `predicted_blockers`, the operator-confirmed `fixed_ids`, and `health_assessment` (`"improves" | "regresses" | "neutral"`) to deterministically compute `severity_counts`, `blocker_delta`, the prediction gap, the `open_blockers` id list (Blockers neither waived nor fixed — from the rows, never counted by hand), and `verdict` (`Approve | Request changes | Comment`).
+Before rendering or finalizing the report, the agent runs `CR-2` `lisp_eval` (D) over `adjudicated_findings`, `rejected_findings`, `prior_blockers`, the perspectives render's `predicted_findings` and `predicted_blockers`, the operator-confirmed `fixed_ids`, and `health_assessment` (`"improves" | "regresses" | "neutral"`) to deterministically compute `severity_counts`, `blocker_delta`, the prediction gap, the `open_blockers` id list (Blockers neither waived nor fixed — from the rows, never counted by hand), and `verdict` (`Approve | Request changes | Comment`). When the refute phase ran, `adjudicated_findings` carries the post-refutation severities (a defective refutation row keeps its pre-refutation severity), and the `CR-3` summary is reported in `review.refutation`.
 
 Report all four prediction numbers plus the gap in `review.prediction_reconciliation`.
 A gap is not a defect; an unreported gap is — it is the only signal that the
@@ -127,6 +130,10 @@ Also emit `decoupling` in the review object (`in_thread` | `spawn_agent` |
 and how this review was invoked: an `in_thread` author-review is a
 self-check — say so and discount reliability claims accordingly
 (grounding-verify's decoupling discipline); never present it as independent.
+When the refute phase ran, extend it with `author_model` and `verifier_model`
+(and the `refutation` summary from `CR-3`): a cross-model refutation is a
+different evidence regime from a same-model one and the reader must be able to
+tell them apart.
 
 ## Step 6 — Loop closure
 
@@ -156,7 +163,8 @@ Respond with a JSON object:
 {
   "review": {
     "verdict": "Approve | Request changes | Comment",
-    "decoupling": "in_thread | spawn_agent | fresh_session | unknown",
+    "decoupling": "in_thread | spawn_agent | fresh_session | unknown (+ author_model / verifier_model when the refute phase ran)",
+    "refutation": {"rows": 0, "defects": 0, "retained": 0, "downgraded": 0},
     "summary": "one-line: N findings (B blockers, S should-fix, N nit, F fyi), verdict",
     "prediction_reconciliation": {"predicted_findings": 0, "found_findings": 0, "predicted_blockers": 0, "found_blockers": 0, "gap": [0, 0]},
     "findings_by_severity": {
@@ -189,7 +197,10 @@ adjudicate's `blocker_delta` baseline is typed and emitted, never inferred.
 - Every Blocker/Should-fix finding carries a concrete remedy AND a falsifier.
 - Coverage honesty is mandatory: checked / not_checked / residual_risk. Never
   a bare "LGTM". The `decoupling` field is mandatory — an in_thread
-  author-review is disclosed as a self-check, never presented as independent.
+  author-review is disclosed as a self-check, never presented as independent;
+  when the refute phase ran, `author_model`/`verifier_model` and the `CR-3`
+  `refutation` summary are recorded, and a defective refutation row keeps its
+  pre-refutation severity.
 - lessons_learned must be concrete and derived from this review's findings, not
   generic platitudes; recurring defect classes route to curator memory / the
   .rules proposal path (never edit `.rules` inline; every rule proposal passes

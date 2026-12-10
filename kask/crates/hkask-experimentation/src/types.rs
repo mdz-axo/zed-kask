@@ -954,6 +954,11 @@ pub struct ExperimentHealth {
     pub id: String,
     pub status: ExperimentStatus,
     pub created_at: String,
+    /// The latest activity timestamp: the experiment's creation, its newest
+    /// fitness record, or its newest final evaluation, whichever is latest.
+    /// Staleness reads this, not `created_at` — a long-running experiment
+    /// that is still recording measurements is progressing, not stuck.
+    pub last_activity_at: String,
     pub max_runs: u64,
     /// Runs recorded so far: fitness records plus final evaluations, the
     /// same sum the budget refusal uses.
@@ -969,8 +974,8 @@ pub struct ExperimentationHealthSnapshot {
 
 impl ExperimentationHealthSnapshot {
     /// Ids of running experiments that are stuck (§P8.9 step 1, D-3):
-    /// unresolved past `stale_days`, or with their whole declared budget
-    /// recorded but no verdict yet. An unparseable timestamp reads as
+    /// no recorded activity past `stale_days`, or with their whole declared
+    /// budget recorded but no verdict yet. An unparseable timestamp reads as
     /// stuck — visible, never silent.
     pub fn stuck_running(&self, stale_days: u64) -> Vec<String> {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(stale_days as i64);
@@ -978,7 +983,7 @@ impl ExperimentationHealthSnapshot {
             .iter()
             .filter(|experiment| experiment.status == ExperimentStatus::Running)
             .filter(|experiment| {
-                let stale = chrono::DateTime::parse_from_rfc3339(&experiment.created_at)
+                let stale = chrono::DateTime::parse_from_rfc3339(&experiment.last_activity_at)
                     .map(|stamp| stamp.with_timezone(&chrono::Utc) < cutoff)
                     .unwrap_or(true);
                 let spent = experiment.recorded_runs >= experiment.max_runs;

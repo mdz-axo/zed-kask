@@ -150,7 +150,7 @@ cannot honour[^parnas-1972].
 | `(gt (len available_tools) 0)` | `:41` | Entire tool-use half is replaced by a no-tools instruction |
 | `(gt mcp_tools_hidden 0)` | `:62` | Drops the hidden-tools visibility marker (D44) — the count of registered-but-filtered MCP tools, with the `list_mcp_tools` recovery path |
 | `(contains available_tools 'grep')` | `:80` | Drops the grep/find_path search guidance |
-| `(contains available_tools 'spawn_agent')` | `:135` | Drops `## Multi-agent delegation` |
+| `(contains available_tools 'spawn_agent')` | `:142` | Drops `## Multi-agent delegation` |
 | `sandboxing` + `(contains available_tools 'terminal')` | `:177-178` | Drops `## Terminal sandbox` entirely |
 | `is_linux` / `is_windows` | `:184`, `:191`, `:208` | Selects the platform-correct writable-temp and network story |
 | `model_name` | `:235` | Drops `## Model Information` |
@@ -182,7 +182,7 @@ matrix over §5's divergences and the template's own headings; it decides nothin
 | Fixing Diagnostics | `:114` | Identical |
 | Debugging | `:119` | Identical |
 | Calling External APIs | `:128` | Identical |
-| Multi-agent delegation | `:136` | Identical |
+| Multi-agent delegation | `:143` | **Modified** — exploratory/constructive composition taxonomy and the opt-in `report_contract` guidance, after Sage-A1.5[^sage-a15] |
 | Final Message | `:151` | Identical (the D40 functional-outcome-first bullet was reverted 2026-10-31) |
 | System Information | `:165` | Identical |
 | Terminal sandbox | `:179` | Identical |
@@ -446,6 +446,9 @@ cargo test -p markdown --lib mermaid
 ```
 
 ## References
+
+[^sage-a15]: Sage-A1.5 Team, Shanghai Artificial Intelligence Laboratory. (2026). *Sage-A1.5: From Long-Horizon Execution to Scientific Exploration with Capability Composition*. arXiv:2610.28578. https://arxiv.org/abs/2610.28578.
+    Cited for the exploratory/constructive composition patterns and the structured subagent feedback protocol adapted into the delegation prompt and `subagent_report`. The harness keeps verification external and independent; the paper's in-weights verification is not adopted.
 
 [^nygard-adr]: Nygard, M. (2011). *Documenting architecture decisions*. https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions.
     Cited for the practice of recording the *why* of a structural decision alongside the artifact; applied here to prompt divergences, which are otherwise unrecoverable from the template alone.

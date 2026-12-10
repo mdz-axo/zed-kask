@@ -810,6 +810,14 @@ normalized-identical descriptor pairs.
 - No board creation and no activation without separate explicit approval.
 - Do not invent criteria, anchors, weights, evidence rules, or rationale
   guidance from the model's own knowledge.
+- When criteria derive from a task request (a benchmark or eval set), run
+  `experimental-design`'s `RUBRIC-LEAK-1` answerability screen before
+  sealing: a criterion naming an identifier absent from the request is
+  implementation-form and must be disclosed as such (`named_human`
+  authority) or rewritten in the request's terms. Expert-authored criteria
+  are not exempt from disclosure — an undisclosed implementation-form
+  criterion measures the rubric author's choices, not the stated
+  requirement.
 - Do not rewrite expert criteria into longer model-written prose.
 - Do not present ResearchRubrics axes, EQM markers, Fermi branches, or any
   other framework as a universal domain taxonomy.

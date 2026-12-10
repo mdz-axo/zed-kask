@@ -2,7 +2,7 @@
 title: "Verification-anchored compaction — design note"
 audience: [developers, architects, agents]
 last_updated: 2026-12-10
-version: "0.1.0"
+version: "0.1.1"
 status: "Proposal"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -212,3 +212,13 @@ scope for this note and must not be claimed from the deterministic metric.
   excluded from the verification allowlist. The report contract added to
   `spawn_agent` (2026-12-10) is a claim surface, not a verification
   surface.
+
+## 8. Reference
+
+Sage-A1.5 Team, Shanghai Artificial Intelligence Laboratory. (2026).
+*Sage-A1.5: From Long-Horizon Execution to Scientific Exploration with
+Capability Composition*. arXiv:2610.28578.
+<https://arxiv.org/abs/2610.28578>
+
+D10 license class for `zk-ref-open` ingestion: `arxiv_nonexclusive`
+(proposed; operator approval is required before any corpus mutation).

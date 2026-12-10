@@ -1,8 +1,8 @@
 ---
 title: "The Co-Research Environment — The Thesis of zed-kask"
 audience: [architects, users, agents]
-last_updated: 2026-12-05
-version: "0.2.0"
+last_updated: 2026-12-10
+version: "0.3.0"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle, curation]
@@ -46,6 +46,8 @@ Map a research institution onto zed-kask and every seat is occupied:
 ## The Lineage
 
 The specific case came first. The hypothesis-testing program translates Sakana's AI Scientist (v2, arXiv:2504.08066; v3, arXiv:2610.18933) into human-in-the-loop form: Sakana automates the researcher out of the loop and then needs mechanical policemen to keep the unattended loop honest; zed-kask seats the researcher in and needs instruments and accountability instead. The initial `co-scientist` name and direct framing-to-harness path were retired on 2026-10-18: the functional surface is now `hypothesis-testing`, which delegates study construction to the deep `experimental-design` method before preregistration. The landed instruments include the experimentation server's rubric block, variant roles, sealed eval contracts, and final evaluations ([`experimentation.md`](../../reference/mcp-servers/experimentation.md)), plus the D1–D4 operator rulings in the derived ontology registry (commits `4b652e8eb9`, `cfe8ecb654`). This charter is the general case: that principle was never one feature's design constraint — it is the platform's identity.
+
+A contemporary contrast sharpens the same line. Sage-A1.5 (Sage-A1.5 Team, Shanghai Artificial Intelligence Laboratory, arXiv:2610.28578, 2026) trains task delegation, parallel orchestration, and evidence verification into the model's own execution policy — "learned model capabilities rather than … fixed rules in an external framework." zed-kask makes the opposite allocation: orchestration and verification live in the harness as inspectable skills, deterministic gates, independent assessment, and native human closure, because in-weights verification is opaque and cannot supply the accountability this charter requires. The contrast is not absolute — the paper's own case studies still commit real state changes through an independent numerical gate — but the locus of authority differs: the model proposes, the harness and the human dispose.
 
 ## Worked Expression: Work on Nostr (WoN)
 
