@@ -11,61 +11,10 @@
 
 use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
-use hkask_storage::database::sqlite::SqliteDriver;
-use hkask_types::WebID;
 use rmcp::handler::server::wrapper::Parameters;
 
-use hkask_mcp_kata_kanban::test_support::make_server_shared_idempotency;
+use hkask_mcp_kata_kanban::test_support::{create_board, create_task, make_server, move_task};
 use hkask_mcp_test_support::parse_envelope as parse;
-
-fn make_server() -> KanbanServer {
-    make_server_shared_idempotency(SqliteDriver::in_memory_driver(), WebID::new())
-}
-
-async fn create_board(server: &KanbanServer, name: &str) -> String {
-    let out = server
-        .kanban_board_create(Parameters(BoardCreateRequest {
-            name: name.to_string(),
-            columns: None,
-            idempotency_key: None,
-            done_requires_verification: None,
-        }))
-        .await
-        .expect("board create ok");
-    parse(&out)["board_id"]
-        .as_str()
-        .expect("board_id in response")
-        .to_string()
-}
-
-async fn create_task(server: &KanbanServer, board_id: &str, title: &str) -> String {
-    let out = server
-        .kanban_task_create(Parameters(TaskCreateRequest {
-            board_id: board_id.to_string(),
-            title: title.to_string(),
-            description: None,
-            criteria: None,
-            advances: Vec::new(),
-            idempotency_key: None,
-        }))
-        .await
-        .expect("task create ok");
-    parse(&out)["task_id"]
-        .as_str()
-        .expect("task_id in response")
-        .to_string()
-}
-
-async fn move_task(server: &KanbanServer, task_id: &str, target: &str) {
-    let out = server
-        .kanban_task_move(Parameters(TaskMoveRequest {
-            task_id: task_id.to_string(),
-            target_status: target.to_string(),
-        }))
-        .await
-        .expect("move ok");
-    parse(&out);
-}
 
 async fn comment_task(server: &KanbanServer, task_id: &str, body: &str) {
     let out = server
