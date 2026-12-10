@@ -400,7 +400,22 @@ pub(crate) fn scan(dir: &Path, visit: impl FnMut(&[u8])) -> Scan {
             Err(error) => reader.scan.issue(dir, error),
         }
     }
-    files.sort_by_key(fs::DirEntry::file_name);
+    // Newest-first read order: the WAL holds the newest writes and LevelDB
+    // table file numbers grow with time, so logs ascending before tables
+    // descending makes first-seen tie-breaking keep the newest version.
+    let mut logs = Vec::new();
+    let mut tables = Vec::new();
+    for entry in files {
+        if entry.path().extension().is_some_and(|e| e == "log") {
+            logs.push(entry);
+        } else {
+            tables.push(entry);
+        }
+    }
+    logs.sort_by_key(fs::DirEntry::file_name);
+    tables.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
+    logs.append(&mut tables);
+    let files = logs;
     reader.scan.files_seen = files.len();
     if files.is_empty() {
         reader.scan.issue(dir, "no supported LevelDB data files");

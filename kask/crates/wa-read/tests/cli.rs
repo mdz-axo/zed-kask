@@ -111,6 +111,19 @@ fn message(id: &[u8], text: Option<&[u8]>) -> Vec<u8> {
     value
 }
 
+fn message_with_timestamp(id: &[u8], ts: [u8; 8], text: &[u8]) -> Vec<u8> {
+    let mut value = b"\xff\x0fo\"\x02id\"".to_vec();
+    sized(id, &mut value);
+    value.extend(b"\"\x01tN");
+    value.extend(ts);
+    value.extend(b"\"\x10msgRowOpaqueDataB");
+    let mut pb = vec![0x0a];
+    sized(text, &mut pb);
+    sized(&pb, &mut value);
+    value.extend(b"{\x02");
+    value
+}
+
 #[test]
 fn distinguishes_missing_empty_and_partial() {
     let dir = Fixture::new();
@@ -259,6 +272,35 @@ fn table_block(contents: &[u8], compression: u8, table: &mut Vec<u8>) -> Vec<u8>
     handle
 }
 
+fn one_entry_block(key: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut data = vec![0]; // shared prefix length
+    varint(key.len(), &mut data);
+    varint(value.len(), &mut data);
+    data.extend_from_slice(key);
+    data.extend_from_slice(value);
+    data.extend([0, 0, 0, 0, 1, 0, 0, 0]); // one restart at offset zero
+    data
+}
+
+fn ldb_with_one_message(id: &[u8], text: &[u8]) -> Vec<u8> {
+    let mut key = b"row".to_vec();
+    key.extend(257u64.to_le_bytes()); // sequence 1, value type 1
+    let mut table = Vec::new();
+    let data = table_block(
+        &one_entry_block(&key, &message(id, Some(text))),
+        0,
+        &mut table,
+    );
+    let meta = table_block(&[0, 0, 0, 0, 1, 0, 0, 0], 0, &mut table);
+    let index = table_block(&one_entry_block(&key, &data), 0, &mut table);
+    let start = table.len();
+    table.extend(meta);
+    table.extend(index);
+    table.resize(start + 40, 0);
+    table.extend(0xdb4775248b80fb57u64.to_le_bytes());
+    table
+}
+
 #[test]
 fn sstable_reads_a_valid_snappy_block() {
     let mut key = b"row".to_vec();
@@ -318,4 +360,194 @@ fn checks_command_arity_and_hash_selftest() {
     let out = capture(Command::new(env!("CARGO_BIN_EXE_wa-read")).arg("selftest"));
     assert!(out.status.success());
     assert_eq!(out.stdout, b"SHA-256 SELFTEST PASSED\n");
+}
+
+#[test]
+fn sstable_footer_with_overflowing_index_handle_is_skipped() {
+    // Metaindex handle varints (offset 0, size 0), then an index offset
+    // varint that overflows 64 bits: nine 0xff continuation bytes plus 0x7f.
+    let mut table = vec![0, 0];
+    table.extend([0xff; 9]);
+    table.push(0x7f);
+    table.push(0x01); // index size varint
+    table.resize(40, 0);
+    table.extend(0xdb4775248b80fb57u64.to_le_bytes());
+    let dir = Fixture::new();
+    fs::write(dir.0.join("000001.ldb"), table).unwrap();
+    let out = run("chats", &dir.0, &[]);
+    receipt(
+        &out,
+        1,
+        &[
+            "status=unreadable",
+            "files_scanned=0",
+            "records_scanned=0",
+            "scan_issues=1",
+        ],
+    );
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn wal_batch_with_overflowing_key_length_is_skipped() {
+    let dir = Fixture::new();
+    let mut batch = 1u64.to_le_bytes().to_vec();
+    batch.extend(1u32.to_le_bytes()); // one entry
+    batch.push(1); // put
+    batch.extend([0xff; 9]);
+    batch.push(0x01); // key length varint: u64::MAX
+    let mut log = Vec::new();
+    wal_record(1, &batch, &mut log);
+    fs::write(dir.0.join("000001.log"), log).unwrap();
+    let out = run("chats", &dir.0, &[]);
+    receipt(
+        &out,
+        1,
+        &[
+            "status=unreadable",
+            "files_scanned=0",
+            "records_scanned=0",
+            "scan_issues=1",
+        ],
+    );
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn oversized_body_length_surfaces_as_a_partial_scan_issue() {
+    let dir = Fixture::new();
+    let mut value = b"\xff\x0fo\"\x02id\"".to_vec();
+    sized(b"false_mychat_X", &mut value);
+    value.extend(b"\"\x10msgRowOpaqueDataB");
+    value.extend([0xff; 9]);
+    value.push(0x01); // body length varint: u64::MAX
+    value.extend(b"{\x02");
+    let mut batch = 1u64.to_le_bytes().to_vec();
+    batch.extend(1u32.to_le_bytes());
+    batch.push(1);
+    sized(b"row", &mut batch);
+    sized(&value, &mut batch);
+    let mut log = Vec::new();
+    wal_record(1, &batch, &mut log);
+    fs::write(dir.0.join("000001.log"), log).unwrap();
+    let out = run("thread", &dir.0, &["mychat"]);
+    receipt(
+        &out,
+        3,
+        &[
+            "status=partial",
+            "records_scanned=1",
+            "message_records=1",
+            "message_issues=1",
+            "unique_messages=1",
+            "metadata_only_messages=1",
+            "emitted_rows=1",
+        ],
+    );
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1);
+    assert!(stdout.contains("\tmetadata_only\t"), "{stdout}");
+}
+
+#[test]
+fn nan_timestamp_sorts_and_emits_without_panicking() {
+    let dir = Fixture::new();
+    let mut batch = 1u64.to_le_bytes().to_vec();
+    batch.extend(2u32.to_le_bytes());
+    for (id, ts) in [
+        (&b"false_mychat_N"[..], [0, 0, 0, 0, 0, 0, 0xf8, 0x7f]),
+        (&b"false_mychat_T"[..], [0, 0, 0, 0, 0, 0, 0xf0, 0x3f]),
+    ] {
+        batch.push(1);
+        sized(b"row", &mut batch);
+        sized(&message_with_timestamp(id, ts, b"ts"), &mut batch);
+    }
+    let mut log = Vec::new();
+    wal_record(1, &batch, &mut log);
+    fs::write(dir.0.join("000001.log"), log).unwrap();
+    let out = run("thread", &dir.0, &["mychat"]);
+    receipt(
+        &out,
+        0,
+        &[
+            "status=success",
+            "message_records=2",
+            "unique_messages=2",
+            "emitted_rows=2",
+        ],
+    );
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    let mut lines = stdout.lines();
+    let nan_row = lines.next().unwrap();
+    assert!(nan_row.contains("\t\tincoming\t"), "{nan_row}");
+    let timed_row = lines.next().unwrap();
+    assert!(timed_row.contains("\t1970-01-01 00:00\t"), "{timed_row}");
+    assert!(lines.next().is_none());
+}
+
+#[test]
+fn dedup_keeps_the_wal_version_over_an_older_table() {
+    let dir = Fixture::new();
+    let id = b"false_mychat_D";
+    let mut batch = 1u64.to_le_bytes().to_vec();
+    batch.extend(1u32.to_le_bytes());
+    batch.push(1);
+    sized(b"row", &mut batch);
+    sized(&message(id, Some(b"v2-new")), &mut batch);
+    let mut log = Vec::new();
+    wal_record(1, &batch, &mut log);
+    fs::write(dir.0.join("000001.log"), log).unwrap();
+    fs::write(
+        dir.0.join("000001.ldb"),
+        ldb_with_one_message(id, b"v1-old"),
+    )
+    .unwrap();
+    let out = run("thread", &dir.0, &["mychat"]);
+    receipt(
+        &out,
+        0,
+        &[
+            "status=success",
+            "records_scanned=2",
+            "message_records=2",
+            "unique_messages=1",
+            "duplicate_records=1",
+            "emitted_rows=1",
+        ],
+    );
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(stdout.contains("v2-new"), "{stdout}");
+    assert!(!stdout.contains("v1-old"), "{stdout}");
+}
+
+#[test]
+fn dedup_keeps_the_newest_table_version() {
+    let dir = Fixture::new();
+    let id = b"false_mychat_D";
+    fs::write(
+        dir.0.join("000001.ldb"),
+        ldb_with_one_message(id, b"v1-old"),
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("000002.ldb"),
+        ldb_with_one_message(id, b"v2-new"),
+    )
+    .unwrap();
+    let out = run("thread", &dir.0, &["mychat"]);
+    receipt(
+        &out,
+        0,
+        &[
+            "status=success",
+            "records_scanned=2",
+            "message_records=2",
+            "unique_messages=1",
+            "duplicate_records=1",
+            "emitted_rows=1",
+        ],
+    );
+    let stdout = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(stdout.contains("v2-new"), "{stdout}");
+    assert!(!stdout.contains("v1-old"), "{stdout}");
 }
