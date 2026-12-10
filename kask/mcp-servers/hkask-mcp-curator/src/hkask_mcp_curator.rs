@@ -1991,13 +1991,14 @@ async fn publish_provenance_upgraded_revision(
             &vector,
             &model,
             &passage,
-            |attribute, val| {
+            |attribute, val, provenance| {
                 let probe = hkask_storage::HMem::new(
                     &entity_for_proj,
                     attribute,
                     val.clone(),
                     owner_for_proj,
-                );
+                )
+                .with_provenance(provenance);
                 hkask_memory::semantic_passage_for_h_mem(&probe)
             },
         )

@@ -112,7 +112,7 @@ fn store_writer(path: &str, writer_id: usize, iterations: usize) {
                 &vector,
                 "stress-model",
                 "stress passage",
-                |_, _| None,
+                |_, _, _| None,
             )
             .expect("publish h_mem");
         if i % 10 == 0 {
@@ -174,7 +174,7 @@ fn dual_pool_writer(path: &str, writer_id: usize, iterations: usize) {
                     &vector,
                     "stress-model",
                     "dual-pool passage",
-                    |_, _| None,
+                    |_, _, _| None,
                 )
                 .expect("publish h_mem");
         }

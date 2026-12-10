@@ -221,8 +221,8 @@ The scan's counts, the approved-proposal count, the execution check and the post
    **For system wiring defects** — these are not contradictions between memories and take no Festinger strategy. The proposal is a code fix: correct the writing path to enforce the invariant it violates (confidence floor, embedding contract, key convention), with a pinning test in the same change. Grounding: the operator's standing rule — fix the tool, never work around the tool failure — applied to the memory system itself.
 
    **For charter-alignment findings** — the values pass's resolution options (the charter is grounding, not a gate: every option requires operator approval, nothing auto-modifies):
-   - **Annotate**: a true record that steers badly — `memory_update` to lower confidence and mark the tension in the value, keeping the row as history.
-   - **Amend**: `memory_update` with a new_value that rewrites the lesson to respect the cited value.
+   - **Annotate**: a true record that steers badly — use `memory_update` to lower confidence. For a `tool_observed` record, leave its value intact and propose a separate evidence-cited interpretation to capture the tension.
+   - **Amend**: use `memory_update` with a `new_value` to revise a lesson, not to rewrite a `tool_observed` record.
    - **Escalate to board**: the conflict indicates live system behavior, not just a stored lesson — file an algedonic card on the review board instead of editing memory.
    - **Record practice gap**: a thin or unpracticed value with no conflicting lesson — card the gap for the operator.
 

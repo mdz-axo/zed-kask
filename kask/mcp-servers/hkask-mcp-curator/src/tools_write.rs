@@ -313,7 +313,7 @@ impl CuratorServer {
     /// The new confidence is combined with the existing confidence using
     /// log-odds (Bayesian) pooling — not replacement.
     #[tool(
-        description = "Combine a new confidence (0.0 to 1.0) into a memory's stored confidence by log-odds pooling, optionally replacing its value; the row is replaced and the response carries the replacement h_mem_id. This is ConfidenceUpdate::Combine; memory_resolve_contradiction's update_confidence uses ConfidenceUpdate::Replace instead. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
+        description = "Combine a new confidence (0.0 to 1.0) into a memory's stored confidence by log-odds pooling, optionally replacing its value. A tool_observed value cannot be changed through this tool; confidence-only updates are allowed. The row is replaced and the response carries the replacement h_mem_id. This is ConfidenceUpdate::Combine; memory_resolve_contradiction's update_confidence uses ConfidenceUpdate::Replace instead. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
     )]
     pub async fn memory_update(
         &self,
@@ -336,11 +336,17 @@ impl CuratorServer {
                 hkask_memory::ConfidenceUpdate::Combine,
             );
 
-            // Use the new value if provided, otherwise keep the existing.
             let value = req
                 .new_value
                 .map(serde_json::Value::from)
                 .unwrap_or_else(|| existing_h_mem.value.clone());
+            if existing_h_mem.provenance == hkask_storage::Provenance::ToolObserved
+                && value != existing_h_mem.value
+            {
+                return Err(McpToolError::failed_precondition(
+                    "memory_update cannot replace a tool_observed value. Omit new_value to update confidence, or record a separate interpretation with its own evidence.",
+                ));
+            }
 
             let effective_provenance = join_provenance(
                 hkask_mcp_server::current_call_provenance(),

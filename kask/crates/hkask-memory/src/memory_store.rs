@@ -103,11 +103,30 @@ fn validate_entity_key(entity: &str) -> Result<(), MemoryStoreError> {
 /// Plain chunks use their string value. Distilled mutable state requires its
 /// provenance-bearing `recall_text`; durable lessons use `text`. Goal projections
 /// preserve their complete canonical payload, without score-based redaction.
+/// Tool observations without explicit text derive a passage without modifying the value.
 pub fn semantic_passage_for_h_mem(h_mem: &HMem) -> Option<String> {
-    semantic_passage_for_value(h_mem.entity.as_str(), &h_mem.attribute, &h_mem.value)
+    semantic_passage_for_value(
+        h_mem.entity.as_str(),
+        &h_mem.attribute,
+        &h_mem.value,
+        h_mem.provenance,
+    )
 }
 
 fn semantic_passage_for_value(
+    entity: &str,
+    attribute: &str,
+    value: &serde_json::Value,
+    provenance: hkask_storage::Provenance,
+) -> Option<String> {
+    let passage = explicit_semantic_passage(entity, attribute, value);
+    passage.or_else(|| {
+        (provenance == hkask_storage::Provenance::ToolObserved)
+            .then(|| format!("{entity} {attribute}: {value}"))
+    })
+}
+
+fn explicit_semantic_passage(
     entity: &str,
     attribute: &str,
     value: &serde_json::Value,
@@ -194,8 +213,8 @@ impl SemanticWrite<'_> {
             vector,
             model,
             &self.passage,
-            |attribute, value| {
-                semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value)
+            |attribute, value, provenance| {
+                semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value, provenance)
             },
         )?;
         self.memory.emit_store_event(&self.h_mem);
@@ -1306,7 +1325,7 @@ impl MemoryStore {
         let deleted_passage = deleted_passage.map(str::to_string);
         let result = self.h_mem_store.driver().transaction(&mut |tx| {
             let rows = tx.query(
-                "SELECT attribute, value FROM hmems WHERE entity = ?1",
+                "SELECT attribute, value, provenance FROM hmems WHERE entity = ?1",
                 &[DbValue::Text(entity.clone())],
             )?;
             after_check();
@@ -1347,7 +1366,8 @@ impl MemoryStore {
                             "invalid h_mem value JSON during orphan cleanup: {error}"
                         ))
                     })?;
-                if semantic_passage_for_value(&entity, attribute, &value).as_deref()
+                let provenance = hkask_storage::Provenance::parse_stored(row.get(2)?.as_text()?);
+                if semantic_passage_for_value(&entity, attribute, &value, provenance).as_deref()
                     == Some(passage)
                 {
                     passage_shared = true;

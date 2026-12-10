@@ -430,6 +430,7 @@ pub struct MemoryUpdateRequest {
     ///
     /// Supply complete JSON text for the replacement value. Omit this field
     /// to change confidence only; JSON text `"null"` represents a null value.
+    /// A `tool_observed` memory accepts only an unchanged value.
     pub new_value: Option<AnyJsonValue>,
     /// Optional: reason for the confidence update (e.g. "Brier score 0.12 on
     /// resolved forecast", "contradicted by newer observation").
