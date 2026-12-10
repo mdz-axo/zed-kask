@@ -27,9 +27,8 @@ use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
 /// - When sending a follow-up using an existing agent session_id, the agent already has the context from the previous turn. Send only a short, direct message. Do NOT repeat the original task or context.
 ///
 /// ### Parallel delegation patterns
-/// - Run multiple independent information-seeking subtasks in parallel when you have distinct questions that can be answered independently.
-/// - Split implementation into disjoint codebase slices and spawn multiple agents for them in parallel when the write scopes do not overlap.
-/// - When a plan has multiple independent steps, prefer delegating those steps in parallel rather than serializing them unnecessarily.
+/// - Your instructions name the two composition patterns (exploratory and constructive); choose one deliberately and state it in the delegated message.
+/// - Run independent subtasks in parallel rather than serializing them unnecessarily.
 /// - Reuse the returned session_id when you want to follow up on the same delegated subproblem instead of creating a duplicate session.
 ///
 /// ### Model selection
@@ -39,7 +38,13 @@ use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
 /// - A resumed session keeps its existing model, so `model` cannot be combined with `session_id`.
 ///
 /// ### Output
-/// - You will receive only the agent's final message as output.
+/// - You will receive the agent's final message as `output`. Set
+///   `report_contract` when you need a machine-checkable result: the output
+///   then also carries a structured `report` with `status`
+///   (ok/unknown/insufficient_evidence/conflict/ambiguous), `evidence`
+///   (source/snippet/supports), `unresolved_issues`, and `answer`.
+/// - The report is the subagent's self-assessment, not a verification: treat
+///   its status and evidence as claims to check, never as confirmed facts.
 /// - Successful calls return a session_id that you can use for follow-up messages.
 /// - Successful calls also return `usage` (input/output/cache tokens, wall-clock
 ///   milliseconds, entry count) so orchestrators can record per-run cost.
@@ -77,6 +82,23 @@ pub struct SpawnAgentToolInput {
     /// answers from its own knowledge, not from prior session recall.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub isolate_memory: bool,
+    /// Ask the subagent to end its final message with a structured report
+    /// (status, evidence, unresolved issues). Use when the result must be
+    /// machine-checkable; omit for simple delegations. The report is the
+    /// subagent's self-assessment, not a verification.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_contract: bool,
+}
+
+/// Append the report contract to a delegated message when the caller asked
+/// for a machine-checkable result. The default path leaves the message
+/// byte-identical to the caller's text.
+fn message_with_report_contract(message: String, report_contract: bool) -> String {
+    if report_contract {
+        format!("{message}{}", super::subagent_report::report_instruction())
+    } else {
+        message
+    }
 }
 
 fn deserialize_session_id<'de, D>(deserializer: D) -> Result<Option<acp_v2::SessionId>, D::Error>
@@ -123,6 +145,11 @@ pub enum SpawnAgentToolOutput {
         session_info: SubagentSessionInfo,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<SubagentUsage>,
+        /// Structured self-assessment parsed from the subagent's final
+        /// message. Absent on records written before the report contract;
+        /// the raw `output` remains the authoritative text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        report: Option<super::subagent_report::SubagentReport>,
     },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,11 +168,21 @@ impl From<SpawnAgentToolOutput> for LanguageModelToolResultContent {
                 output,
                 session_info: _, // Don't show this to the model
                 usage,
-            } => serde_json::to_string(
-                &serde_json::json!({ "session_id": session_id, "output": output, "usage": usage }),
-            )
-            .unwrap_or_else(|e| format!("Failed to serialize spawn_agent output: {e}"))
-            .into(),
+                report,
+            } => {
+                let mut value = serde_json::json!({
+                    "session_id": session_id,
+                    "output": output,
+                    "usage": usage,
+                });
+                if let Some(report) = report {
+                    value["report"] =
+                        serde_json::to_value(report).unwrap_or(serde_json::Value::Null);
+                }
+                serde_json::to_string(&value)
+                    .unwrap_or_else(|e| format!("Failed to serialize spawn_agent output: {e}"))
+                    .into()
+            }
             SpawnAgentToolOutput::Error {
                 session_id,
                 error,
@@ -218,6 +255,7 @@ impl AgentTool for SpawnAgentTool {
                 model,
                 prompt_variant,
                 isolate_memory,
+                report_contract,
             } = input;
             let (subagent, mut session_info) = cx
                 .update(|cx| {
@@ -261,6 +299,7 @@ impl AgentTool for SpawnAgentTool {
                 .map_err(|error| *error)?;
 
             let send_start = std::time::Instant::now();
+            let message = message_with_report_contract(message, report_contract);
             let send_result = subagent.send(message, cx).await;
             let elapsed_ms = send_start.elapsed().as_millis() as u64;
 
@@ -298,15 +337,20 @@ impl AgentTool for SpawnAgentTool {
             )]));
 
             let (output, result) = match send_result {
-                Ok(output) => (
-                    output.clone(),
-                    Ok(SpawnAgentToolOutput::Success {
-                        session_id: session_info.session_id.clone(),
-                        session_info,
-                        output,
-                        usage,
-                    }),
-                ),
+                Ok(output) => {
+                    let report = report_contract
+                        .then(|| super::subagent_report::parse_subagent_report(&output));
+                    (
+                        output.clone(),
+                        Ok(SpawnAgentToolOutput::Success {
+                            session_id: session_info.session_id.clone(),
+                            session_info,
+                            output,
+                            usage,
+                            report,
+                        }),
+                    )
+                }
                 Err(e) => {
                     let error = e.to_string();
                     (
@@ -416,6 +460,7 @@ mod tests {
                 elapsed_ms: 1_234,
                 entries: 4,
             }),
+            report: None,
         };
 
         let value = serde_json::to_value(&output).expect("serialize success output");
@@ -439,6 +484,55 @@ mod tests {
             tool_value.get("session_info").is_none(),
             "session_info stays out of the model-facing tool result"
         );
+        assert!(
+            tool_value.get("report").is_none(),
+            "absent report must stay absent, never a fabricated status"
+        );
+    }
+
+    #[test]
+    fn success_report_serializes_status_evidence_and_unresolved_issues() {
+        let output = SpawnAgentToolOutput::Success {
+            session_id: acp_v2::SessionId::new("subagent-id"),
+            output: "done".to_string(),
+            session_info: SubagentSessionInfo {
+                session_id: acp_v2::SessionId::new("subagent-id"),
+                message_start_index: 0,
+                message_end_index: None,
+            },
+            usage: None,
+            report: Some(super::super::subagent_report::SubagentReport {
+                status: super::super::subagent_report::SubagentReportStatus::InsufficientEvidence,
+                evidence: vec![super::super::subagent_report::SubagentEvidence {
+                    source: "https://example.com/spec".into(),
+                    snippet: "section 4".into(),
+                    supports: "the claim".into(),
+                }],
+                unresolved_issues: vec!["one gap".into()],
+                answer: "done".into(),
+            }),
+        };
+
+        let LanguageModelToolResultContent::Text(text) =
+            LanguageModelToolResultContent::from(output)
+        else {
+            panic!("spawn_agent output must serialize as text JSON");
+        };
+        let tool_value: serde_json::Value =
+            serde_json::from_str(&text).expect("tool result is JSON");
+        assert_eq!(
+            tool_value["report"]["status"],
+            json!("insufficient_evidence")
+        );
+        assert_eq!(
+            tool_value["report"]["evidence"][0]["source"],
+            json!("https://example.com/spec")
+        );
+        assert_eq!(
+            tool_value["report"]["unresolved_issues"][0],
+            json!("one gap")
+        );
+        assert_eq!(tool_value["report"]["answer"], json!("done"));
     }
 
     #[test]
@@ -452,6 +546,7 @@ mod tests {
                 message_end_index: None,
             },
             usage: None,
+            report: None,
         };
 
         let value = serde_json::to_value(&output).expect("serialize success output");
@@ -547,5 +642,48 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(input.session_id.unwrap().to_string(), "existing-session");
+    }
+
+    #[test]
+    fn report_contract_defaults_to_false_and_round_trips() {
+        let input: SpawnAgentToolInput = serde_json::from_value(json!({
+            "label": "label",
+            "message": "message",
+        }))
+        .unwrap();
+        assert!(!input.report_contract);
+        assert_eq!(
+            serde_json::to_value(&input).unwrap(),
+            json!({"label": "label", "message": "message", "session_id": null})
+        );
+
+        let input: SpawnAgentToolInput = serde_json::from_value(json!({
+            "label": "label",
+            "message": "message",
+            "report_contract": true,
+        }))
+        .unwrap();
+        assert!(input.report_contract);
+        assert_eq!(
+            serde_json::to_value(&input).unwrap(),
+            json!({
+                "label": "label",
+                "message": "message",
+                "session_id": null,
+                "report_contract": true,
+            })
+        );
+    }
+
+    #[test]
+    fn report_contract_appends_the_instruction_only_when_requested() {
+        assert_eq!(
+            message_with_report_contract("task".to_string(), false),
+            "task"
+        );
+
+        let message = message_with_report_contract("task".to_string(), true);
+        assert!(message.starts_with("task"));
+        assert!(message.contains(super::super::subagent_report::REPORT_SENTINEL));
     }
 }

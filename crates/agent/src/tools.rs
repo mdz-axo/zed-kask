@@ -35,6 +35,7 @@ mod rename_tool;
 mod render_template_tool;
 mod skill_tool;
 mod spawn_agent_tool;
+mod subagent_report;
 mod symbol_locator;
 mod terminal_tool;
 mod tool_permissions;

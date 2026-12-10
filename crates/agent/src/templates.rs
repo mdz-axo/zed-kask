@@ -213,6 +213,47 @@ mod tests {
         }
     }
 
+    /// The delegation taxonomy and the structured-report contract render only
+    /// when `spawn_agent` is available. The taxonomy is adapted from
+    /// Sage-A1.5 (arXiv:2610.28578); the report note keeps the subagent's
+    /// self-assessment from being read as verified fact (D128).
+    #[test]
+    fn test_system_prompt_delegation_patterns_and_report_contract() {
+        let project = prompt_store::ProjectContext::default();
+        let render = |tools: Vec<SharedString>| {
+            let template = SystemPromptTemplate {
+                project: &project,
+                available_tools: tools,
+                model_name: Some("test-model".to_string()),
+                date: "2026-01-01".to_string(),
+                user_agents_md: None,
+                static_context: None,
+                agent_identity: None,
+                is_curator: false,
+                sandboxing: false,
+                is_linux: false,
+                is_windows: false,
+                mcp_tools_hidden: 0,
+                mcp_list_tool_available: true,
+                anchor_full: true,
+                selective_onto_anchor: false,
+                shell: "bash".to_string(),
+            };
+            template.render(&Templates::new()).unwrap()
+        };
+
+        let with_spawn = render(vec!["spawn_agent".into()]);
+        assert!(with_spawn.contains("Exploratory composition"));
+        assert!(with_spawn.contains("Constructive composition"));
+        assert!(with_spawn.contains("arXiv:2610.28578"));
+        assert!(with_spawn.contains("self-assessment, not as verified fact"));
+        assert!(with_spawn.contains("skip it for simple lookups"));
+
+        let without_spawn = render(vec!["echo".into()]);
+        assert!(!without_spawn.contains("Exploratory composition"));
+        assert!(!without_spawn.contains("## Multi-agent delegation"));
+    }
+
     /// S3 byte-identity pin: the native Z-K full prompt must be exactly the
     /// bytes it was before the agent-aware opening was introduced.
     #[test]
