@@ -7,7 +7,7 @@
 //!   clock-driven Live Monitoring / Due / Resolved bands + linked board drift)
 //! - View 2: Event-Tree DAG (embeds `hkask-graph-widget::GraphWidget` with
 //!   before-and-after probability deltas, plain-language If-Then rules, and
-//!   one-click Commit Update to `scenario_propagate` / `scenario_recompute_posteriors`)
+//!   one-click evidence commit to `scenario_recompute_posteriors`)
 //! - View 3: Chronological Timeline (horizon lanes, Today + decision deadline,
 //!   overdue alerts, early-warning signposts, and belief-update history rail)
 //!
@@ -60,7 +60,7 @@ const PROJECT_UPDATE_TOOL: &str = "scenario_project_update";
 const PROJECT_DELETE_TOOL: &str = "scenario_project_delete";
 const FRAME_DOCUMENT_TOOL: &str = "scenario_frame_document";
 const QUANTIFY_TOOL: &str = "scenario_quantify";
-const PROPAGATE_TOOL: &str = "scenario_propagate";
+
 const RECOMPUTE_POSTERIORS_TOOL: &str = "scenario_recompute_posteriors";
 const DECLARE_TOOL: &str = "scenario_declare";
 const SCORE_TOOL: &str = "scenario_score";
@@ -573,11 +573,12 @@ impl ScenariosPanel {
         let body = event_tree_to_graph_body(tree);
         let weak_panel = cx.entity().downgrade();
         let selected_id = self.selected_event_id.clone();
+        let project_id = detail.project_id.clone();
         let widget = cx.new(|cx| {
             let mut graph = GraphWidget::new(body, cx);
             graph.set_on_commit_evidence(Arc::new(move |items, _window, cx| {
                 let _ = weak_panel.update(cx, |panel, cx| {
-                    panel.commit_graph_evidence(items, cx);
+                    panel.commit_graph_evidence(&project_id, items, cx);
                 });
             }));
             if let Some(eid) = selected_id.as_deref() {
@@ -590,17 +591,23 @@ impl ScenariosPanel {
 
     /// Commit interactive what-if overrides from `GraphWidget` back to
     /// `hkask-mcp-scenarios` (Slice 5).
-    /// - A single hard override on a root node calls `scenario_propagate`
-    ///   (preserving CPTs and producing the propagation journal).
-    /// - Root likelihood ratios or multiple root overrides use
-    ///   `scenario_recompute_posteriors` with `persist: true`.
-    /// - Dependent-event evidence remains a what-if preview; the original
-    ///   conditional tables cannot represent it as a saved model.
-    fn commit_graph_evidence(&mut self, items: Vec<EvidenceCommitItem>, cx: &mut Context<Self>) {
-        if items.is_empty() {
+    /// Evidence is conditioned just as in preview. Setting a new prior is a
+    /// separate modeling operation (`scenario_propagate`), not an observation.
+    fn commit_graph_evidence(
+        &mut self,
+        project_id: &str,
+        items: Vec<EvidenceCommitItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() || self.selected_project_id.as_deref() != Some(project_id) {
             return;
         }
-        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+        let Some(tree) = self
+            .detail
+            .as_ref()
+            .filter(|detail| detail.project_id == project_id)
+            .and_then(|detail| detail.last_tree.as_ref())
+        else {
             return;
         };
         if items.iter().any(|item| {
@@ -625,66 +632,48 @@ impl ScenariosPanel {
             .map(|n| n.to_scenario_event_json())
             .collect();
 
-        let single_root_hard = if items.len() == 1 {
-            if let EvidenceKind::Hard(new_prior) = items[0].kind {
-                tree.nodes
-                    .iter()
-                    .find(|n| n.id == items[0].event_id && n.depends_on.is_empty())
-                    .map(|_| (items[0].event_id.clone(), new_prior))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let (tool_name, args) = if let Some((event_id, new_prior)) = single_root_hard {
-            (
-                PROPAGATE_TOOL,
-                serde_json::json!({
-                    "events": events_json,
-                    "event_id": event_id,
-                    "new_prior": new_prior,
-                }),
-            )
-        } else {
-            let evidence: Vec<serde_json::Value> = items
-                .iter()
-                .map(|item| match item.kind {
-                    EvidenceKind::Hard(p) => serde_json::json!({
-                        "event_id": item.event_id,
-                        "observed_probability": p,
-                    }),
-                    EvidenceKind::Soft(lr) => serde_json::json!({
-                        "event_id": item.event_id,
-                        "likelihood_ratio": lr,
-                    }),
-                })
-                .collect();
-            (
-                RECOMPUTE_POSTERIORS_TOOL,
-                serde_json::json!({
-                    "events": events_json,
-                    "evidence": evidence,
-                    "persist": true,
-                }),
-            )
-        };
+        let project_id = project_id.to_owned();
+        let evidence: Vec<_> = items
+            .iter()
+            .map(|item| match item.kind {
+                EvidenceKind::Hard(0.0) => {
+                    serde_json::json!({"event_id": item.event_id, "occurred": false})
+                }
+                EvidenceKind::Hard(1.0) => {
+                    serde_json::json!({"event_id": item.event_id, "occurred": true})
+                }
+                EvidenceKind::Hard(p) => {
+                    serde_json::json!({"event_id": item.event_id, "observed_probability": p})
+                }
+                EvidenceKind::Soft(lr) => {
+                    serde_json::json!({"event_id": item.event_id, "likelihood_ratio": lr})
+                }
+            })
+            .collect();
+        let args = serde_json::json!({
+            "project_id": project_id,
+            "events": events_json,
+            "evidence": evidence,
+            "persist": true,
+        });
 
         self.mutation_error = None;
         self.status_notice = Some("Saving probability update…".into());
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = invoker.invoke_tool(SCENARIOS_SERVER, tool_name, args).await;
+            let result = invoker
+                .invoke_tool(SCENARIOS_SERVER, RECOMPUTE_POSTERIORS_TOOL, args)
+                .await;
             let _ = this.update(cx, |panel, cx| match result {
+                _ if panel.selected_project_id.as_deref() != Some(project_id.as_str()) => {}
                 Ok(raw) => {
                     if let Some(err) = parse_tool_error(&raw) {
                         panel.mutation_error = Some(err.message.into());
                         panel.status_notice = None;
                     } else {
                         panel.mutation_error = None;
-                        panel.status_notice = Some(format!("Update saved via {tool_name}.").into());
+                        panel.status_notice = Some("Evidence update saved.".into());
                         panel.fetch_project_detail(cx);
                     }
                     cx.notify();
@@ -2518,7 +2507,6 @@ mod tests {
             PROJECT_DELETE_TOOL,
             FRAME_DOCUMENT_TOOL,
             QUANTIFY_TOOL,
-            PROPAGATE_TOOL,
             RECOMPUTE_POSTERIORS_TOOL,
             DECLARE_TOOL,
             SCORE_TOOL,

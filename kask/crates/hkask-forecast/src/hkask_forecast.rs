@@ -117,15 +117,25 @@ pub fn bayesian_update(
     if prior == 1.0 {
         return (evidence_base_rate == evidence_likelihood).then_some(1.0);
     }
-    let joint = evidence_likelihood * prior;
-    let upper = joint + (1.0 - prior);
+    let upper = evidence_likelihood.mul_add(prior, 1.0 - prior);
     const RELATIVE_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
-    if joint - evidence_base_rate > RELATIVE_ROUNDOFF * joint
-        || evidence_base_rate - upper > RELATIVE_ROUNDOFF * upper
-    {
+    if evidence_base_rate - upper > RELATIVE_ROUNDOFF * upper {
         return None;
     }
-    Some(joint / evidence_base_rate.max(joint))
+    // Scale both sides before multiplication when the evidence is tiny.
+    // Multiplying first can round a subnormal joint all the way to zero or
+    // to the entire evidence mass, even when the posterior is ordinary.
+    let scale = if evidence_base_rate < f64::EPSILON {
+        1.0 / f64::EPSILON
+    } else {
+        1.0
+    };
+    let evidence_mass = evidence_base_rate * scale;
+    let joint = (evidence_likelihood * scale) * prior;
+    if joint - evidence_mass > RELATIVE_ROUNDOFF * joint {
+        return None;
+    }
+    Some(joint / evidence_mass.max(joint))
 }
 
 // ── Conditional-tree marginalization ────────────────────────────────────────
@@ -180,10 +190,12 @@ pub fn marginalize(parent_marginals: &[f64], conditionals: &[f64]) -> f64 {
 /// re-propagation cannot drift from `scenario_quantify`.
 #[must_use = "combined probability should be used"]
 pub fn combine_independent_channels(channel_probabilities: &[f64]) -> f64 {
-    let survival = channel_probabilities
+    channel_probabilities
         .iter()
-        .fold(1.0, |acc, &probability| acc * (1.0 - probability));
-    1.0 - survival
+        .fold(0.0, |combined, &probability| {
+            // P(previous union) + P(next and none of the previous channels).
+            probability.mul_add(1.0 - combined, combined)
+        })
 }
 
 /// The MAIA three-level certainty tier for a probability, matching the
@@ -432,6 +444,16 @@ mod tests {
         assert_eq!(bayesian_update(0.1, 0.2, 0.02), Some(1.0));
         assert!(close(bayesian_update(0.9, 0.1, 0.19).unwrap(), 0.09 / 0.19));
         assert!(close(bayesian_update(0.5, 1e-15, 1e-15).unwrap(), 0.5));
+    }
+
+    #[test]
+    fn rare_evidence_and_channels_do_not_round_to_certainty_or_zero() {
+        let smallest = f64::from_bits(1);
+        assert_eq!(bayesian_update(0.75, smallest, smallest), Some(0.75));
+        assert_eq!(bayesian_update(0.25, smallest, smallest), Some(0.25));
+        assert_eq!(bayesian_update(0.75, 2.0 * smallest, smallest), None);
+        assert_eq!(combine_independent_channels(&[1e-20]), 1e-20);
+        assert_eq!(combine_independent_channels(&[1e-20, 1e-20]), 2e-20);
     }
 
     #[test]

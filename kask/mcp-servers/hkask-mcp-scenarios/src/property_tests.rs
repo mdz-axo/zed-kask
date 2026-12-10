@@ -67,17 +67,10 @@ fn event(id: &str, probability: f64, depends_on: Vec<EventDependency>) -> Scenar
 /// (validation rejects overlap), conditionals sized 2^k. The stream wraps
 /// when exhausted — repeated draws stay valid, only less varied.
 ///
-/// `single_group` limits every dependent event to one dependency group
-/// (the global-enumeration domain). `independent_parents` additionally
-/// enforces that each event's parents have pairwise-disjoint ancestries —
-/// the condition under which the documented parent-independence
-/// marginalization is exact (see the module doc).
-fn carve_tree(
-    n_events: usize,
-    stream: &[(f64, u8)],
-    single_group: bool,
-    independent_parents: bool,
-) -> Vec<ScenarioEvent> {
+/// `single_group` limits each dependent event to one dependency group.
+/// At most one parent is selected per existing undirected component, so
+/// linking a new node never forms an undirected cycle.
+fn carve_tree(n_events: usize, stream: &[(f64, u8)], single_group: bool) -> Vec<ScenarioEvent> {
     let mut cursor = 0usize;
     let take = |stream: &[(f64, u8)], cursor: &mut usize| -> (f64, u8) {
         let pair = stream[*cursor % stream.len()];
@@ -86,14 +79,12 @@ fn carve_tree(
     };
 
     let mut events: Vec<ScenarioEvent> = Vec::with_capacity(n_events);
-    // ancestry[i] = {i} ∪ ancestors of i — used to enforce the
-    // parent-independence precondition when requested.
-    let mut ancestry: Vec<HashSet<usize>> = Vec::with_capacity(n_events);
+    let mut components: Vec<usize> = Vec::with_capacity(n_events);
 
     for i in 0..n_events {
         let (probability, structure) = take(stream, &mut cursor);
         let mut depends_on: Vec<EventDependency> = Vec::new();
-        let mut used_parents: HashSet<usize> = HashSet::new();
+        let mut joined_components = HashSet::new();
 
         // Event 0 is always a root; later events are roots when the structure
         // byte says so, else they carry 1-2 disjoint dependency groups.
@@ -107,20 +98,14 @@ fn carve_tree(
                 let (_, group_structure) = take(stream, &mut cursor);
                 let wanted = 1 + ((group_structure >> 1) % 2) as usize; // 1-2 parents
                 let mut parents: Vec<usize> = Vec::new();
-                let mut chosen_ancestry: HashSet<usize> = HashSet::new();
-                let mut candidate = (group_structure as usize) % i;
-                let mut tries = 0;
-                while parents.len() < wanted && tries < i {
-                    tries += 1;
-                    let inadmissible = used_parents.contains(&candidate)
-                        || (independent_parents
-                            && !ancestry[candidate].is_disjoint(&chosen_ancestry));
-                    if !inadmissible {
+                let start = group_structure as usize % i;
+                for candidate in (0..i).map(|offset| (start + offset) % i) {
+                    if joined_components.insert(components[candidate]) {
                         parents.push(candidate);
-                        used_parents.insert(candidate);
-                        chosen_ancestry.extend(ancestry[candidate].iter().copied());
+                        if parents.len() == wanted {
+                            break;
+                        }
                     }
-                    candidate = (candidate + 3) % i;
                 }
                 if parents.is_empty() {
                     break; // no admissible parent left; no room for this group
@@ -138,17 +123,12 @@ fn carve_tree(
             }
         }
 
-        let mut own = HashSet::from([i]);
-        for dep in &depends_on {
-            for parent_id in &dep.parent_event_ids {
-                let parent_index: usize = parent_id
-                    .trim_start_matches('e')
-                    .parse()
-                    .expect("generated parent id");
-                own.extend(ancestry[parent_index].iter().copied());
+        for component in &mut components {
+            if joined_components.contains(component) {
+                *component = i;
             }
         }
-        ancestry.push(own);
+        components.push(i);
 
         events.push(event(&format!("e{i}"), probability, depends_on));
     }
@@ -304,20 +284,6 @@ fn correlated_parents_are_refused_before_marginalization() {
     assert!(error.to_string().contains("multiply-connected"));
 }
 
-// The acyclic generators also produce undirected cycles. Reject only that
-// supported diagnostic; every other error on generated input is a test failure.
-fn admitted_tree(events: &[ScenarioEvent]) -> Option<crate::types::EventTree> {
-    match build_event_tree(events) {
-        Ok(tree) => Some(tree),
-        Err(crate::types::ScenarioError::InvalidInput(message))
-            if message.contains("multiply-connected") =>
-        {
-            None
-        }
-        Err(error) => panic!("unexpected refusal for generated events: {error}"),
-    }
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -335,8 +301,8 @@ proptest! {
         n_events in 2usize..=7,
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
-        let events = carve_tree(n_events, &stream, true, true);
-        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
+        let events = carve_tree(n_events, &stream, true);
+        let tree = build_event_tree(&events).expect("generated polytree must be admitted");
         let (oracle_marginals, oracle_joint) = enumerate_joint(&events);
         let server = server_marginals(&tree);
 
@@ -351,20 +317,20 @@ proptest! {
         prop_assert!((tree.joint_probability - oracle_joint).abs() < 1e-12);
     }
 
-    /// Hypothesis: for multi-group trees (correlated parents included), the
+    /// Hypothesis: for multi-group polytrees, the
     /// server's marginals and joint match the documented noisy-OR rule
     /// re-implemented independently — disjoint groups are separate channels
     /// combined per the published formula, and the joint factor per
     /// dependent event is the noisy-OR of the all-parents-true
     /// conditionals. Domain: as above, with 1-2 disjoint dependency groups
-    /// per event, ancestries unconstrained.
+    /// per event, with an undirected forest.
     #[test]
     fn multi_group_marginals_match_documented_noisy_or_rule(
         n_events in 2usize..=7,
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
-        let events = carve_tree(n_events, &stream, false, false);
-        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
+        let events = carve_tree(n_events, &stream, false);
+        let tree = build_event_tree(&events).expect("generated polytree must be admitted");
         let (oracle_marginals, oracle_joint) = documented_rule(&events);
         let server = server_marginals(&tree);
 
@@ -387,19 +353,17 @@ proptest! {
     /// Hypothesis (invariant): input order is incidental — reversing the
     /// event list yields identical per-event marginals and joint. The
     /// topological sort must absorb input order; only f64 product reordering
-    /// may differ. Domain: the unconstrained multi-group generator.
+    /// may differ. Domain: the multi-group polytree generator.
     #[test]
     fn marginals_are_invariant_under_input_permutation(
         n_events in 2usize..=7,
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
-        let events = carve_tree(n_events, &stream, false, false);
-        let forward = admitted_tree(&events);
+        let events = carve_tree(n_events, &stream, false);
+        let forward = build_event_tree(&events).expect("generated polytree must be admitted");
         let mut reversed = events.clone();
         reversed.reverse();
-        let backward = admitted_tree(&reversed);
-        prop_assert_eq!(forward.is_some(), backward.is_some());
-        let (Some(forward), Some(backward)) = (forward, backward) else { return Ok(()); };
+        let backward = build_event_tree(&reversed).expect("reordering preserves admission");
 
         let forward_marginals = server_marginals(&forward);
         let backward_marginals = server_marginals(&backward);
@@ -419,14 +383,14 @@ proptest! {
         n_events in 2usize..=7,
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
-        let events = carve_tree(n_events, &stream, false, false);
-        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
+        let events = carve_tree(n_events, &stream, false);
+        let tree = build_event_tree(&events).expect("generated polytree must be admitted");
         let server = server_marginals(&tree);
 
         for event in &events {
             let marginal = *server.get(event.id.as_str()).expect("every event resolves");
             prop_assert!(marginal.is_finite());
-                        prop_assert!(tree.joint_probability <= marginal + 1e-12);
+            prop_assert!(tree.joint_probability <= marginal + 1e-12);
             prop_assert!((0.0..=1.0).contains(&marginal));
             if event.depends_on.is_empty() {
                 prop_assert!((marginal - event.probability).abs() < 1e-12);

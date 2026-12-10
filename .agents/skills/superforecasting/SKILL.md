@@ -119,19 +119,20 @@ The former single inside-view step is split into three steps. Generation and cou
 
 1. Incorporate new evidence and update probabilities using likelihood ratios and Bayesian reasoning.
 2. Assess the strength (weak/moderate/strong) and direction (supports/contradicts/neutral) of each piece of evidence.
-3. Calculate or estimate the likelihood ratio (P(E|H) / P(E|~H)) for each evidence item.
-4. Compute each update via `lisp_eval` — the posterior of one update is the prior of the next (gate chained updates on `(numberp posterior)` so `"invalid"` stops the chain); the `lisp_eval` posterior is the authoritative D value (the template's `updated_probability` is a cross-check):
+3. Estimate each likelihood ratio conditional on evidence already used, under both H and not-H. Use an unconditional ratio for a later item only if conditional independence under both hypotheses is justified; otherwise use a supported joint ratio or withhold the redundant or unsourced update. If no new evidence qualifies, retain the prior.
+4. Compute each update via `lisp_eval` — the posterior of one update is the prior of the next (gate chained updates on `(numberp posterior)` so `"invalid"` stops the chain); skip a withheld (`null`) ratio with its rationale; `lisp_eval` computes the only posterior:
    - form: `(if (and (numberp prior) (<= 0 prior) (<= prior 1) (numberp likelihood_ratio) (>= likelihood_ratio 0) (> (+ (* prior likelihood_ratio) (- 1 prior)) 0)) (/ (* prior likelihood_ratio) (+ (* prior likelihood_ratio) (- 1 prior))) "invalid")`
    - env: `{ "prior": <current prior>, "likelihood_ratio": <P(E|H) / P(E|~H)> }`
    - receipts:
      ```lisp-receipts
+     {"gate": "SF-4", "case": "duplicate-evidence-is-neutral-given-original", "env": {"prior": 0.75, "likelihood_ratio": 1.0}, "expected": 0.75}
      {"gate": "SF-4", "case": "valid-update", "env": {"prior": 0.5, "likelihood_ratio": 3.0}, "expected": 0.75}
      {"gate": "SF-4", "case": "negative-lr-refused", "env": {"prior": 0.5, "likelihood_ratio": -2.0}, "expected": "invalid"}
      {"gate": "SF-4", "case": "zero-denominator-refused", "env": {"prior": 1.0, "likelihood_ratio": 0.0}, "expected": "invalid"}
      {"gate": "SF-4", "case": "prior-out-of-bounds-refused", "env": {"prior": 1.2, "likelihood_ratio": 1.0}, "expected": "invalid"}
      ```
 
-   > **MCP tool step (when the forecast is tracked in the scenarios server's tree — call `scenario_update` directly):** pass the prior, the template's `evidence_likelihood` (P(E|H)) and `evidence_base_rate` (P(E)), and an evidence description — this returns a calculation only, not a forecast-store write. Retain its evidence and calculation as working artifacts. A changed admitted probability needs a new declaration identity. The two Bayesian parameterizations agree only for coherent evidence probabilities.
+   Retain the conditional likelihood-ratio chain and its provenance as the working calculation. Do not run `scenario_update` on separately estimated aggregate inputs as a second result. A changed admitted probability requires a new declaration identity.
 5. Make many small updates most of the time, and occasional large updates when evidence is very strong.
 6. Update the prior probability to the posterior probability based on the accumulated evidence.
 

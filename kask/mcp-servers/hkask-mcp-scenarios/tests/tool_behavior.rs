@@ -1010,38 +1010,57 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
 /// F092: recompute updates node marginals; the persisted joint is derived
 /// state and must be recomputed from those updated nodes, not left stale.
 #[tokio::test]
-async fn scenario_recompute_posteriors_recomputes_the_persisted_joint() {
+async fn scenario_recompute_posteriors_saves_a_coherent_tree_to_the_named_project() {
     let server = make_server();
+    for project_id in ["selected", "sibling"] {
+        invoke_tool!(
+            server,
+            scenario_frame_document,
+            FrameDocumentRequest {
+                subject: "ACME".into(),
+                project_id: Some(project_id.into()),
+                answers: serde_json::from_value(serde_json::json!({})).expect("valid framing"),
+            }
+        );
+    }
     let event = independent_event("evt-a", "root event", 0.5);
     let mut child = independent_event("evt-b", "child event", 0.5);
     child.depends_on = vec![EventDependency {
         parent_event_ids: vec!["evt-a".into()],
         conditionals: vec![0.25, 0.75],
     }];
-    let parsed = invoke_tool!(
-        server,
-        scenario_recompute_posteriors,
-        PosteriorsRequest {
-            events: vec![event, child],
-            evidence: vec![PosteriorEvidenceEntry {
-                event_id: "evt-a".to_owned(),
-                occurred: Some(true),
-                observed_probability: None,
-                likelihood_ratio: None,
-            }],
-            persist: Some(true),
-            project_id: None,
-        }
-    );
+    let events = vec![event, child];
+    let request = |persist| PosteriorsRequest {
+        events: events.clone(),
+        evidence: vec![PosteriorEvidenceEntry {
+            event_id: "evt-a".to_owned(),
+            occurred: Some(true),
+            observed_probability: None,
+            likelihood_ratio: None,
+        }],
+        persist: Some(persist),
+        project_id: Some("selected".into()),
+    };
+    let preview = invoke_tool!(server, scenario_recompute_posteriors, request(false));
+    let parsed = invoke_tool!(server, scenario_recompute_posteriors, request(true));
+    assert_eq!(preview["nodes"], parsed["nodes"]);
     assert_eq!(parsed["nodes"][0]["posterior_probability"], 1.0);
 
     let project = invoke_tool!(
         server,
         scenario_project_get,
         ProjectGetRequest {
-            project_id: "ACME".into(),
+            project_id: "selected".into(),
         }
     );
+    let sibling = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "sibling".into()
+        }
+    );
+    assert!(sibling["last_tree"].is_null());
     assert_eq!(parsed["nodes"][1]["posterior_probability"], 0.75);
     assert_eq!(project["last_tree"]["joint_probability"], 0.75, "{project}");
     assert_eq!(

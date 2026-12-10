@@ -8,10 +8,7 @@ contract:
     expert_prior: array
   output:
     evidence_items: array
-    likelihood_ratios: array
-    evidence_likelihood: float
-    evidence_base_rate: float
-    updated_probability: float
+
 ---
 {# goal: Incorporate new evidence via Bayesian updating with likelihood ratios. Revise the prior probability based on evidence strength. #}
 You are a Bayesian updating specialist. Your task is to incorporate new evidence and update probabilities using likelihood ratios and Bayesian reasoning.
@@ -34,7 +31,7 @@ Hypothesis Probability: {{ hypothesis_analysis.primary_probability }}
 {{ loop.index }}. {{ evidence }}
 {% endfor %}
 {% else %}
-[No new evidence provided - evaluate based on existing hypothesis analysis]
+[No new evidence provided — return an empty evidence_items array; do not reuse prior evidence.]
 {% endif %}
 
 {% if expert_prior %}
@@ -60,7 +57,7 @@ Belief updating is to good forecasting as brushing and flossing are to good dent
 
 ### Key Concepts
 
-**Likelihood Ratio**: P(E|H) / P(E|~H)
+**Conditional likelihood ratio**: P(E | H, earlier evidence) / P(E | not-H, earlier evidence). Use an unconditional ratio only when the item is conditionally independent of earlier evidence under both hypotheses.
 - How much more likely is this evidence if the hypothesis is true vs. false?
 - LR > 1: Evidence supports hypothesis
 - LR < 1: Evidence contradicts hypothesis
@@ -83,7 +80,7 @@ For each piece of evidence:
 1. Assess strength (weak/moderate/strong)
 2. Calculate or estimate likelihood ratio
 3. Determine direction (supports or contradicts hypothesis)
-4. Update probability accordingly
+4. Record the source and the earlier evidence accounted for. If no defensible ratio is available, leave it null; the caller computes the posterior only from supported ratios.
 
 ## Output
 
@@ -92,9 +89,8 @@ Respond with a JSON object containing:
     evidence: string,
     strength: string (weak/moderate/strong),
     direction: string (supports/contradicts/neutral),
-    likelihood_ratio: float
-  }
-- likelihood_ratios: Array of floats (LR for each evidence item)
-- evidence_likelihood: float (0.0-1.0, P(E|H) — how likely is this evidence if the hypothesis is true? Aggregate across all evidence items.)
-- evidence_base_rate: float (0.0-1.0, P(E) — how likely is this evidence in general, regardless of the hypothesis? The marginal probability of the evidence.)
-- updated_probability: float (0.0-1.0, your LLM-estimated posterior for cross-validation against the deterministic bayesian_update computation)
+    source: string,
+    conditioned_on: array (earlier evidence items already accounted for),
+    likelihood_ratio: float|null,
+    rationale: string (why the ratio is defensible, or why it is withheld)
+  } in application order. Do not produce a posterior or independently estimated aggregate probabilities.
