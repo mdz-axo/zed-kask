@@ -480,14 +480,23 @@ fn fire_private_forgetting_pass(private_store: &CuratorStore, forgetting_days: u
         return;
     };
     let max_age = forgetting_days as i64;
-    match store.prune_by_age_in_prefixes(&[TURN_ENTITY_PREFIX], max_age, Some(max_age)) {
-        Ok(outcome) => {
+    let scope = hkask_memory::MaintenanceScope {
+        prefixes: Some(vec![TURN_ENTITY_PREFIX.to_string()]),
+        max_age_days: max_age,
+        spare_recalled_within_days: Some(max_age),
+        limit: None,
+        admission: hkask_memory::RowAdmission::All,
+    };
+    match store.prune_by_age_in_scope(&scope) {
+        Ok(report) => {
+            let outcome = report.outcome;
             tracing::info!(
                 target: "reg.memory",
                 candidates = outcome.candidates,
                 deleted = outcome.deleted_count,
                 spared = outcome.spared_count,
                 failed = outcome.failed_count,
+                excluded_private = report.excluded_private,
                 forgetting_days,
                 "Private forgetting pass complete"
             );

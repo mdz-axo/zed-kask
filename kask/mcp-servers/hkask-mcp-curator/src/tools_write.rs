@@ -781,6 +781,19 @@ impl CuratorServer {
                 vec![thread_turns::SHARED_TURN_PREFIX]
             };
 
+            let admission = maintenance_admission();
+            let scope = hkask_memory::MaintenanceScope {
+                prefixes: Some(
+                    explicit_scope
+                        .iter()
+                        .map(|prefix| (*prefix).to_string())
+                        .collect(),
+                ),
+                max_age_days: req.max_age_days,
+                spare_recalled_within_days: req.spare_recalled_within_days,
+                limit: None,
+                admission,
+            };
             let mut outcome = hkask_memory::memory_store::PruneOutcome {
                 candidates: 0,
                 deleted_count: 0,
@@ -789,17 +802,15 @@ impl CuratorServer {
             };
             let mut excluded_private = 0usize;
             for memory in &memories {
-                let (part, excluded) = prune_admitted_by_age(
-                    memory,
-                    Some(explicit_scope.as_slice()),
-                    req.max_age_days,
-                    req.spare_recalled_within_days,
-                )?;
+                let report = memory
+                    .prune_by_age_in_scope(&scope)
+                    .map_err(|error| map_memory_store_error(error, "Age-based prune failed"))?;
+                let part = report.outcome;
                 outcome.candidates += part.candidates;
                 outcome.deleted_count += part.deleted_count;
                 outcome.spared_count += part.spared_count;
                 outcome.failed_count += part.failed_count;
-                excluded_private += excluded;
+                excluded_private += report.excluded_private;
             }
 
             RegulationSpan::Curation.emit("memory_pruned");
@@ -839,10 +850,10 @@ impl CuratorServer {
     }
 
     /// Deduplicate h_mems by normalized string value. Groups by
-    /// (entity, attribute, normalized_value), keeps highest-confidence,
-    /// deletes the rest. Non-string values skipped.
+    /// (entity, attribute, normalized_value, inference_provenance), keeps
+    /// highest-confidence, deletes the rest. Non-string values skipped.
     #[tool(
-        description = "Delete duplicate curator h_mems: among the newest `limit` rows (default 10000), rows sharing entity, attribute and normalized string value keep the highest-confidence one and lose the rest. Deterministic, non-LLM. Non-string values and turn storage (curator:thread:) skipped. limit_reached is true when older rows may have been left unscanned."
+        description = "Delete duplicate curator h_mems: among the newest `limit` rows (default 10000), rows sharing entity, attribute, normalized value, and inference-provenance lane keep the highest-confidence row. Public calls never delete private-marked rows. Deterministic, non-LLM. Non-string values and turn storage (curator:thread:) skipped. limit_reached is true when older rows may have been left unscanned."
     )]
     pub async fn curator_memory_dedup(
         &self,
@@ -866,13 +877,27 @@ impl CuratorServer {
             };
             let mut excluded_private = 0usize;
             let mut limit_reached = false;
+            let admission = maintenance_admission();
             for memory in &memories {
                 let remaining = limit.saturating_sub(outcome.scanned);
                 if remaining == 0 {
                     limit_reached = true;
                     break;
                 }
-                let (part, excluded) = dedup_admitted_by_normalized_value(memory, remaining)?;
+                let scope = hkask_memory::MaintenanceScope {
+                    prefixes: None,
+                    max_age_days: 0,
+                    spare_recalled_within_days: None,
+                    limit: Some(remaining),
+                    admission,
+                };
+                let report =
+                    memory
+                        .dedup_by_normalized_value_in_scope(&scope)
+                        .map_err(|error| {
+                            map_memory_store_error(error, "Normalized-value dedup failed")
+                        })?;
+                let part = report.outcome;
                 if part.scanned == remaining {
                     limit_reached = true;
                 }
@@ -882,7 +907,7 @@ impl CuratorServer {
                 outcome.failed_count += part.failed_count;
                 outcome.skipped_non_string += part.skipped_non_string;
                 outcome.skipped_turn_storage += part.skipped_turn_storage;
-                excluded_private += excluded;
+                excluded_private += report.excluded_private;
             }
 
             RegulationSpan::Curation.emit("memory_deduped");

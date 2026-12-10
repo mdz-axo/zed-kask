@@ -29,6 +29,8 @@ use hkask_types::event::{CyclePhase, RegulationRecord, Span};
 use hkask_types::visibility::Confidence;
 use thiserror::Error;
 
+use crate::maintenance::TURN_STORAGE_PREFIX;
+
 #[derive(Error, Debug)]
 pub enum MemoryStoreError {
     #[error("HMem error: {0}")]
@@ -272,38 +274,10 @@ pub struct DedupOutcome {
     pub skipped_turn_storage: usize,
 }
 
-/// Normalize a string value for near-duplicate comparison: lowercase,
-/// strip leading/trailing whitespace, collapse internal whitespace runs to
-/// a single space, and strip common punctuation. Two values that differ only
-/// in case, spacing, or trailing punctuation are treated as duplicates.
-fn normalize_value(value: &str) -> String {
-    let lower = value.to_lowercase();
-    let mut result = String::with_capacity(lower.len());
-    let mut prev_was_space = false;
-    for ch in lower.chars() {
-        if ch.is_whitespace() {
-            if !prev_was_space && !result.is_empty() {
-                result.push(' ');
-            }
-            prev_was_space = true;
-        } else if ch.is_ascii_punctuation() {
-            // Skip punctuation — "AAPL." and "aapl" are the same value.
-            prev_was_space = false;
-        } else {
-            result.push(ch);
-            prev_was_space = false;
-        }
-    }
-    result.trim_end().to_string()
-}
-
 /// Default memory life in days: 90 days (a quarter).
 ///
 /// Wozniak & Gorzelanczyk (1995), equation (3): R(t) = exp(-t/S).
 pub(crate) const DEFAULT_MEMORY_LIFE_DAYS: f64 = crate::bayesian::DEFAULT_MEMORY_LIFE_DAYS;
-
-/// Entity prefixes holding conversation-turn storage, not knowledge facts.
-const TURN_STORAGE_PREFIX: &str = "curator:thread:";
 
 /// Unified memory store — one store for all h_mems.
 ///
@@ -1498,278 +1472,6 @@ impl MemoryStore {
         Ok(self.h_mem_store.query_below_confidence(threshold, limit)?)
     }
 
-    // ── Age-based pruning ──────────────────────────────────────────────
-    //
-    // Confidence decay (Wozniak-Gorzelanczyk) lowers recall weight over time
-    // but never deletes. Age-based pruning is the complementary operation:
-    // it hard-deletes h_mems older than a cutoff, bounding storage growth from
-    // the time axis. The caller can spare actively-recalled memories by
-    // setting `spare_recalled_within_days` — an h_mem recalled recently stays
-    // even if it is old.
-
-    /// Prune h_mems older than `max_age_days`, optionally sparing h_mems
-    /// recalled within the last `spare_recalled_within_days` days.
-    ///
-    /// Full-store scope — every entity is a candidate, including
-    /// knowledge-layer rows (operator rulings, verified status, reified
-    /// lessons). The curator's forgetting valve uses
-    /// [`prune_by_age_in_prefixes`] instead, so durable knowledge survives
-    /// episodic turnover.
-    ///
-    /// Returns the count of deleted h_mems. Failures on individual deletes
-    /// are counted but do not abort the batch — a single stale row must not
-    /// block pruning of the rest.
-    pub fn prune_by_age(
-        &self,
-        max_age_days: i64,
-        spare_recalled_within_days: Option<i64>,
-    ) -> Result<PruneOutcome, MemoryStoreError> {
-        let (cutoff, spare_cutoff) = Self::prune_cutoffs(max_age_days, spare_recalled_within_days);
-        let (candidates, already_spared) = if let Some(ref spare_cutoff) = spare_cutoff {
-            (
-                self.h_mem_store
-                    .query_prunable_older_than(&cutoff, spare_cutoff, 100_000)?,
-                self.h_mem_store
-                    .count_spared_older_than(&cutoff, spare_cutoff)?,
-            )
-        } else {
-            (self.h_mem_store.query_older_than(&cutoff, 100_000)?, 0)
-        };
-        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff, already_spared))
-    }
-
-    /// Prune aged h_mems scoped to entity prefixes — the safe default for
-    /// the curator's forgetting valve. Turn storage (`curator:thread:`)
-    /// is episodic and prunable by age;
-    /// knowledge-layer rows outside the prefixes outlive episodic turnover
-    /// unless the caller explicitly opts into full-store [`prune_by_age`].
-    pub fn prune_by_age_in_prefixes(
-        &self,
-        prefixes: &[&str],
-        max_age_days: i64,
-        spare_recalled_within_days: Option<i64>,
-    ) -> Result<PruneOutcome, MemoryStoreError> {
-        let (cutoff, spare_cutoff) = Self::prune_cutoffs(max_age_days, spare_recalled_within_days);
-        // Both the prefix and spare-recall predicates must be in SQL before
-        // ORDER/LIMIT: filtering either after a capped read lets an
-        // out-of-scope population fill the page and starve the rows this
-        // valve exists to prune.
-        let (candidates, already_spared) = if let Some(ref spare_cutoff) = spare_cutoff {
-            (
-                self.h_mem_store.query_prunable_older_than_in_prefixes(
-                    &cutoff,
-                    prefixes,
-                    spare_cutoff,
-                    100_000,
-                )?,
-                self.h_mem_store.count_spared_older_than_in_prefixes(
-                    &cutoff,
-                    prefixes,
-                    spare_cutoff,
-                )?,
-            )
-        } else {
-            (
-                self.h_mem_store
-                    .query_older_than_in_prefixes(&cutoff, prefixes, 100_000)?,
-                0,
-            )
-        };
-        Ok(self.prune_candidates(max_age_days, candidates, spare_cutoff, already_spared))
-    }
-
-    /// The age cutoff and optional spare-recall cutoff for one prune pass.
-    /// Both derive from a single `now` so the two predicates cannot disagree
-    /// by a clock tick.
-    fn prune_cutoffs(
-        max_age_days: i64,
-        spare_recalled_within_days: Option<i64>,
-    ) -> (
-        chrono::DateTime<chrono::Utc>,
-        Option<chrono::DateTime<chrono::Utc>>,
-    ) {
-        let now = chrono::Utc::now();
-        let cutoff = now - chrono::Duration::days(max_age_days);
-        let spare_cutoff =
-            spare_recalled_within_days.map(|days| now - chrono::Duration::days(days));
-        (cutoff, spare_cutoff)
-    }
-
-    /// Delete each prune candidate, sparing ones recalled more recently
-    /// than `spare_cutoff`. Each delete routes through `delete_h_mem` so the
-    /// pruned row takes its passage-scoped embedding with it and the last
-    /// row of an entity sweeps the emptied entity's references (deletions
-    /// must clean up what they orphan — operator ruling 2026-09-09; the
-    /// former raw `delete_by_id` + post-loop cleanup only saw emptied
-    /// entities, stranding passage embeddings under live entities — the
-    /// 2026-10-01 orphan class). Individual delete failures are counted,
-    /// not propagated — one stuck row must not block pruning of the rest.
-    fn prune_candidates(
-        &self,
-        max_age_days: i64,
-        candidates: Vec<HMem>,
-        spare_cutoff: Option<chrono::DateTime<chrono::Utc>>,
-        already_spared: usize,
-    ) -> PruneOutcome {
-        let mut deleted_count = 0usize;
-        let mut spared_count = already_spared;
-        let mut failed_count = 0usize;
-
-        for h_mem in &candidates {
-            // Spare actively-recalled memories when the caller requested it.
-            if let Some(ref spare_cutoff) = spare_cutoff {
-                if h_mem.recalled_at > *spare_cutoff {
-                    spared_count += 1;
-                    continue;
-                }
-            }
-            match self.delete_h_mem(&h_mem.id) {
-                Ok(()) => {
-                    deleted_count += 1;
-                }
-                Err(error) => {
-                    failed_count += 1;
-                    tracing::warn!(
-                        target: "reg.consolidation",
-                        %error,
-                        h_mem_id = %h_mem.id.as_uuid(),
-                        "Failed to delete aged h_mem during prune_by_age"
-                    );
-                }
-            }
-        }
-
-        let total_candidates = candidates.len() + already_spared;
-        tracing::info!(
-            target: "reg.consolidation",
-            max_age_days,
-            candidates = total_candidates,
-            deleted = deleted_count,
-            spared = spared_count,
-            failed = failed_count,
-            "Age-based prune complete"
-        );
-
-        PruneOutcome {
-            candidates: total_candidates,
-            deleted_count,
-            spared_count,
-            failed_count,
-        }
-    }
-
-    // ── Near-duplicate value dedup ─────────────────────────────────
-    //
-    // The existing dedup layers do NOT cover this case:
-    // 1. `recall_dedup::dedup_h_mems` — recall-time exact-EAV hash filter
-    //    (first-seen wins, no store mutation, no fuzzy matching).
-    // 2. Therapy skill — LLM-driven semantic contradiction resolution
-    //    (operator-in-the-loop, handles divergent values, not near-duplicates).
-    //
-    // This pass is the missing fourth layer: deterministic fuzzy string
-    // dedup that deletes stored near-duplicates. It normalizes string
-    // values (lowercase, strip punctuation, collapse whitespace) and groups
-    // h_mems by (entity, attribute, normalized_value), keeping the
-    // highest-confidence one and deleting the rest. Non-string values are
-    // skipped — structural dedup is the EAV path's job.
-
-    /// Deduplicate h_mems by normalized string value within each
-    /// (entity, attribute) group. For each group of near-duplicate
-    /// values, the highest-confidence h_mem is kept and the rest are
-    /// deleted. Returns the count of deleted duplicates.
-    /// Scans all stored h_mems (no perspective filter)
-    /// — the curator's memory is a single store and dedup is global.
-    /// Turn-storage entities (`curator:thread:`) are
-    /// excluded and counted in `skipped_turn_storage`.
-    pub fn dedup_by_normalized_value(
-        &self,
-        limit: usize,
-    ) -> Result<DedupOutcome, MemoryStoreError> {
-        let h_mems = self.h_mem_store.query_all(limit)?;
-
-        // Group by (entity, attribute, normalized_value) for string values.
-        let mut groups: std::collections::HashMap<(String, String, String), Vec<&HMem>> =
-            std::collections::HashMap::new();
-        let mut skipped_non_string = 0usize;
-        let mut skipped_turn_storage = 0usize;
-
-        for h_mem in &h_mems {
-            if h_mem.entity.starts_with(TURN_STORAGE_PREFIX) {
-                skipped_turn_storage += 1;
-                continue;
-            }
-            let Some(value_str) = h_mem.value.as_str() else {
-                skipped_non_string += 1;
-                continue;
-            };
-            let normalized = normalize_value(value_str);
-            let key = (
-                h_mem.entity.to_string(),
-                h_mem.attribute.clone(),
-                normalized,
-            );
-            groups.entry(key).or_default().push(h_mem);
-        }
-
-        let mut deleted_count = 0usize;
-        let mut failed_count = 0usize;
-        let mut groups_with_dupes = 0usize;
-
-        for (_key, group) in &groups {
-            if group.len() < 2 {
-                continue;
-            }
-            groups_with_dupes += 1;
-            // Keep the highest-confidence h_mem; delete the rest.
-            let mut sorted = group.clone();
-            sorted.sort_by(|a, b| {
-                b.confidence
-                    .value()
-                    .partial_cmp(&a.confidence.value())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            // The first one is kept; delete the rest.
-            for h_mem in &sorted[1..] {
-                // Route through delete_h_mem — the deletion-cleanup contract
-                // (2026-09-09 ruling): a raw delete_by_id strands the deleted
-                // near-duplicate's passage embedding under the live entity,
-                // an orphan the entity-scoped sweep can never see.
-                match self.delete_h_mem(&h_mem.id) {
-                    Ok(()) => deleted_count += 1,
-                    Err(error) => {
-                        failed_count += 1;
-                        tracing::warn!(
-                            target: "reg.consolidation",
-                            %error,
-                            h_mem_id = %h_mem.id.as_uuid(),
-                            "Failed to delete duplicate h_mem during dedup_by_normalized_value"
-                        );
-                    }
-                }
-            }
-        }
-
-        tracing::info!(
-            target: "reg.consolidation",
-            scanned = h_mems.len(),
-            groups_with_dupes,
-            deleted = deleted_count,
-            failed = failed_count,
-            skipped_non_string,
-            skipped_turn_storage,
-            "Normalized-value dedup complete"
-        );
-
-        Ok(DedupOutcome {
-            scanned: h_mems.len(),
-            groups_with_dupes,
-            deleted_count,
-            failed_count,
-            skipped_non_string,
-            skipped_turn_storage,
-        })
-    }
-
     // ── Co-occurrence connectedness (Priority 3) ────────────────────────
     //
     // When memories are recalled together, their entities are linked.
@@ -1838,6 +1540,7 @@ impl MemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::maintenance::{MaintenanceScope, RowAdmission};
     use hkask_storage::SqliteDriver;
     use hkask_types::Confidence;
     use hkask_types::WebID;
@@ -1849,6 +1552,35 @@ mod tests {
             hkask_storage::EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())
                 .expect("embedding store");
         MemoryStore::new(h_mem_store, embedding_store)
+    }
+
+    fn prune_scope(
+        prefixes: Option<&[&str]>,
+        max_age_days: i64,
+        spare_recalled_within_days: Option<i64>,
+    ) -> MaintenanceScope {
+        MaintenanceScope {
+            prefixes: prefixes.map(|prefixes| {
+                prefixes
+                    .iter()
+                    .map(|prefix| (*prefix).to_string())
+                    .collect()
+            }),
+            max_age_days,
+            spare_recalled_within_days,
+            limit: None,
+            admission: RowAdmission::All,
+        }
+    }
+
+    fn dedup_scope(limit: usize) -> MaintenanceScope {
+        MaintenanceScope {
+            prefixes: None,
+            max_age_days: 0,
+            spare_recalled_within_days: None,
+            limit: Some(limit),
+            admission: RowAdmission::All,
+        }
     }
 
     #[test]
@@ -2324,7 +2056,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_by_age_deletes_old_h_mems() {
+    fn prune_in_scope_deletes_old_h_mems() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Insert an old h_mem by backdating its observed_at via direct store access.
@@ -2342,7 +2074,10 @@ mod tests {
         // Insert a recent h_mem.
         store_h_mem(&store, "company:msft", "sector", "technology", webid);
 
-        let outcome = store.prune_by_age(50, None).expect("prune succeeds");
+        let outcome = store
+            .prune_by_age_in_scope(&prune_scope(None, 50, None))
+            .expect("prune succeeds")
+            .outcome;
         assert_eq!(outcome.candidates, 1, "one h_mem is older than 50 days");
         assert_eq!(outcome.deleted_count, 1);
         assert_eq!(outcome.spared_count, 0);
@@ -2365,7 +2100,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_by_age_in_prefixes_spares_knowledge_rows() {
+    fn prune_in_scope_spares_knowledge_rows() {
         // The forgetting valve is turn-scoped by default: aged episodic
         // rows are deleted while knowledge-layer rows (rulings, verified
         // status, lessons) survive regardless of age. Pinning this guards
@@ -2398,8 +2133,9 @@ mod tests {
             .expect("insert aged ruling");
 
         let outcome = store
-            .prune_by_age_in_prefixes(&["curator:thread:"], 50, None)
-            .expect("scoped prune succeeds");
+            .prune_by_age_in_scope(&prune_scope(Some(&["curator:thread:"]), 50, None))
+            .expect("scoped prune succeeds")
+            .outcome;
         assert_eq!(outcome.candidates, 1, "only the turn row is in scope");
         assert_eq!(outcome.deleted_count, 1);
 
@@ -2419,8 +2155,11 @@ mod tests {
             .expect("query turn");
         assert!(turn.is_empty(), "aged turn row was pruned");
 
-        // Explicit full-store opt-in does reach knowledge rows.
-        let outcome = store.prune_by_age(50, None).expect("full prune succeeds");
+        // Explicit full-store scope does reach knowledge rows.
+        let outcome = store
+            .prune_by_age_in_scope(&prune_scope(None, 50, None))
+            .expect("full prune succeeds")
+            .outcome;
         assert_eq!(
             outcome.deleted_count, 1,
             "the aged knowledge row is deleted"
@@ -2431,7 +2170,7 @@ mod tests {
     /// older out-of-prefix rows, a post-LIMIT Rust filter saw only those
     /// rows and starved the aged in-prefix turn row.
     #[test]
-    fn prune_by_age_in_prefixes_filters_before_the_limit() -> anyhow::Result<()> {
+    fn prune_in_scope_does_not_starve_in_prefix_rows_behind_the_page_cap() -> anyhow::Result<()> {
         let driver = SqliteDriver::in_memory_driver();
         let store = MemoryStore::new(
             HMemStore::from_driver(Arc::clone(&driver)),
@@ -2460,7 +2199,9 @@ mod tests {
         aged_turn.observed_at = chrono::Utc::now() - chrono::Duration::days(100);
         store.h_mem_store.insert(&aged_turn)?;
 
-        let outcome = store.prune_by_age_in_prefixes(&["curator:thread:"], 50, None)?;
+        let outcome = store
+            .prune_by_age_in_scope(&prune_scope(Some(&["curator:thread:"]), 50, None))?
+            .outcome;
         assert_eq!(
             outcome.candidates, 1,
             "only the in-prefix row is a candidate"
@@ -2471,7 +2212,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_by_age_sares_recalled_within_grace_window() {
+    fn prune_in_scope_spares_recalled_within_grace_window() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Old h_mem that was recalled recently.
@@ -2496,7 +2237,10 @@ mod tests {
         old_stale.recalled_at = chrono::Utc::now() - chrono::Duration::days(90);
         store.h_mem_store.insert(&old_stale).expect("insert");
 
-        let outcome = store.prune_by_age(50, Some(30)).expect("prune succeeds");
+        let outcome = store
+            .prune_by_age_in_scope(&prune_scope(None, 50, Some(30)))
+            .expect("prune succeeds")
+            .outcome;
         assert_eq!(outcome.candidates, 2);
         assert_eq!(outcome.deleted_count, 1, "only the stale one is deleted");
         assert_eq!(
@@ -2520,7 +2264,7 @@ mod tests {
     }
 
     #[test]
-    fn dedup_by_normalized_value_deletes_near_duplicates() {
+    fn dedup_in_scope_deletes_near_duplicates() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Three h_mems for the same entity+attribute with near-duplicate values.
@@ -2539,8 +2283,9 @@ mod tests {
         store.store(numeric).expect("store numeric");
 
         let outcome = store
-            .dedup_by_normalized_value(1000)
-            .expect("dedup succeeds");
+            .dedup_by_normalized_value_in_scope(&dedup_scope(1000))
+            .expect("dedup succeeds")
+            .outcome;
         assert_eq!(outcome.scanned, 5);
         assert_eq!(
             outcome.groups_with_dupes, 1,
@@ -2566,13 +2311,16 @@ mod tests {
     /// Repeated turn text is a repeated turn: value-dedup must not delete it
     /// (Phase B 2026-09-26 removed two such rows as "duplicates").
     #[test]
-    fn dedup_skips_turn_storage() {
+    fn dedup_in_scope_skips_turn_storage() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         store_h_mem(&store, "curator:thread:t1", "chunk:0", "continue", webid);
         store_h_mem(&store, "curator:thread:t1", "chunk:0", "continue", webid);
 
-        let outcome = store.dedup_by_normalized_value(1000).expect("dedup");
+        let outcome = store
+            .dedup_by_normalized_value_in_scope(&dedup_scope(1000))
+            .expect("dedup")
+            .outcome;
         assert_eq!(outcome.deleted_count, 0);
         assert_eq!(outcome.skipped_turn_storage, 2);
         let remaining = store
@@ -2583,7 +2331,7 @@ mod tests {
     }
 
     #[test]
-    fn dedup_keeps_highest_confidence() {
+    fn dedup_in_scope_keeps_highest_confidence() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         // Low-confidence duplicate inserted first.
@@ -2607,8 +2355,9 @@ mod tests {
         store.store(high).expect("store");
 
         let outcome = store
-            .dedup_by_normalized_value(1000)
-            .expect("dedup succeeds");
+            .dedup_by_normalized_value_in_scope(&dedup_scope(1000))
+            .expect("dedup succeeds")
+            .outcome;
         assert_eq!(outcome.deleted_count, 1);
 
         // The high-confidence one survives.
@@ -2630,34 +2379,6 @@ mod tests {
             stored_rows, 1,
             "dedup must delete, not hide, the duplicate row"
         );
-    }
-
-    #[test]
-    fn normalize_value_handles_case_punctuation_and_whitespace() {
-        // Direct unit test of the normalization helper.
-        assert_eq!(normalize_value("AAPL"), "aapl");
-        assert_eq!(normalize_value("AAPL."), "aapl");
-        assert_eq!(normalize_value(" aapl "), "aapl");
-        assert_eq!(normalize_value("AaPL,  Inc."), "aapl inc");
-        assert_eq!(normalize_value("  multiple   spaces  "), "multiple spaces");
-        assert_eq!(normalize_value(""), "");
-    }
-
-    #[test]
-    fn normalize_value_strips_punctuation_from_numeric_strings() {
-        // Documents the aggressive punctuation stripping: all ASCII
-        // punctuation is removed, not just trailing. This means "3.14" and
-        // "314" normalize to the same key. This is intentional for ticker-like
-        // values ("AAPL." == "aapl") but may surprise for decimal strings.
-        // Non-string JSON values (numbers) are skipped by dedup entirely, so
-        // this only affects numeric values stored as JSON strings.
-        assert_eq!(normalize_value("3.14"), "314");
-        assert_eq!(normalize_value("3,14"), "314");
-        assert_eq!(normalize_value("3-14"), "314");
-        // Values that differ only in punctuation are treated as duplicates.
-        assert_eq!(normalize_value("3.14"), normalize_value("314"));
-        // But values with different digits are NOT duplicates.
-        assert_ne!(normalize_value("3.14"), normalize_value("3.15"));
     }
 
     #[test]
@@ -2834,16 +2555,11 @@ mod tests {
     /// sibling shares the deleted row's passage — the raw `delete_by_id`
     /// shape the review caught stranded exactly this embedding.
     #[test]
-    fn dedup_removes_the_deleted_rows_passage_embedding_under_a_live_entity() {
+    fn dedup_in_scope_removes_the_deleted_rows_passage_embedding_under_a_live_entity() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         let high = "Revenue trend is up.";
         let low = "revenue trend is up";
-        assert_eq!(
-            normalize_value(high),
-            normalize_value(low),
-            "the pair must be a near-duplicate group"
-        );
         store_h_mem(&store, "company:a", "lesson", high, webid);
         store_h_mem(&store, "company:a", "lesson", low, webid);
         let dim = hkask_storage::embedding_dim();
@@ -2854,7 +2570,10 @@ mod tests {
             .store_embedding("company:a", &vec![0.6; dim], "test-model", Some(low))
             .expect("seed low embedding");
 
-        let outcome = store.dedup_by_normalized_value(100).expect("dedup");
+        let outcome = store
+            .dedup_by_normalized_value_in_scope(&dedup_scope(100))
+            .expect("dedup")
+            .outcome;
         assert_eq!(outcome.deleted_count, 1);
         assert_eq!(outcome.failed_count, 0);
 
@@ -2920,7 +2639,7 @@ mod tests {
     /// Pin the prune valve to the same orphan-cleanup ruling: pruning the
     /// aged rows of an entity must not leave its embeddings behind.
     #[test]
-    fn prune_by_age_cleans_references_of_emptied_entities() {
+    fn prune_in_scope_cleans_references_of_emptied_entities() {
         let store = test_store();
         let webid = WebID::from_persona(b"curator");
         let mut aged = hkask_storage::HMem::new(
@@ -2940,7 +2659,10 @@ mod tests {
             )
             .expect("seed embedding");
 
-        let outcome = store.prune_by_age(50, None).expect("prune succeeds");
+        let outcome = store
+            .prune_by_age_in_scope(&prune_scope(None, 50, None))
+            .expect("prune succeeds")
+            .outcome;
         assert!(outcome.deleted_count >= 1, "aged row must be pruned");
         assert_eq!(
             store

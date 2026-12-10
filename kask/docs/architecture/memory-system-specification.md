@@ -794,7 +794,7 @@ write, so it is deleted on the next tick, not deferred by the gate.
 
 **Source:** `kask/mcp-servers/hkask-mcp-curator/src/distillation.rs`
 (spawn `:165`, core `distill_store` `:408`), started from the server
-factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2048-2077@run`).
+factory (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1843@run`).
 
 The `curator_memory_extract` tool is on-demand ALWAYS-mode learning: an
 agent lists a thread's turns and inserts the lessons worth keeping. The
@@ -1207,22 +1207,28 @@ floor — live in the curator server, pinned by
   only supported strategies (operator reaffirmation 2026-09-04); there is no
   merge. `h_mem_ids` and `reason` are required, echoed in the response, and
   not stored (open operator decision, CU-23).
-- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:678@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
+- **`curator_memory_prune`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:711@CuratorServer::curator_memory_prune`) — deterministic bulk hygiene:
   hard-delete curator h_mems older than `max_age_days`, optionally sparing
   those recalled within a recent window. The default scope is turn storage
   (`curator:thread:`); `prefixes` may narrow it to the allowlisted episodic
   namespaces `curator:thread:` and `skill_use_issue:`. `all_layers=true` is
   refused at the tool boundary (security remediation R3), so a model caller
   cannot widen the valve to knowledge-layer rows; an unknown argument is
-  refused rather than silently widening or narrowing the scope.
-- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:812@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: among
-  the newest `limit` rows (default 10000), group by (entity, attribute,
-  normalized string value), keep the highest-confidence h_mem, and delete the
-  rest. Non-string values are skipped; the result reports `deleted_count` and
-  `limit_reached` when older rows may remain unscanned.
-- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:946@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
+  refused rather than silently widening or narrowing the scope. The shared
+  `hkask-memory` maintenance kernel performs the uncapped prefix scan and
+  excludes private-marked rows from public calls; any excluded rows are
+  reported as `excluded_private_rows`.
+- **`curator_memory_dedup`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:855@CuratorServer::curator_memory_dedup`) — deterministic bulk hygiene: take
+  the newest `limit` raw rows (default 10000), apply the call's admission
+  filter, group by (entity, attribute, normalized string value, inference
+  provenance), keep the highest-confidence h_mem, and delete the rest.
+  Provenance lanes are isolated, so a private duplicate cannot delete a
+  public row. Non-string values and turn storage are skipped; the result
+  reports `deleted_count`, `excluded_private_rows`, and `limit_reached` when
+  older rows may remain unscanned.
+- **`curator_memory_extract`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1002@CuratorServer::curator_memory_extract`) — lists one thread's stored turns, by its
   complete id, as candidates for `memory_insert`; read-only.
-- **`curator_report_skill_use_issue`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:32@CuratorServer::curator_report_skill_use_issue`) — skill-reported tool
+- **`curator_report_skill_use_issue`** (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:47@CuratorServer::curator_report_skill_use_issue`) — skill-reported tool
   issues stored at the 0.5 floor under `skill_use_issue:<skill_name>`,
   with the report text embedded under the entity (the same shared
   contract) so the reports are semantically recallable.
@@ -1288,7 +1294,7 @@ graph TD
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-MEM-THERAPY-TOOLS
-verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081 (curator_semantic_search),1128 (curator_federated_search),1345 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:25 (curator_report_skill_use_issue),127 (memory_insert),318 (memory_update),409 (memory_resolve_contradiction),551 (curator_memory_prune),670 (curator_memory_dedup),752 (curator_memory_backfill_embeddings),804 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
+verified_against: kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924 (curator_semantic_search),971 (curator_federated_search),1188 (curator_memory_recall); kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:45 (curator_report_skill_use_issue),147 (memory_insert),338 (memory_update),549 (memory_resolve_contradiction),711 (curator_memory_prune),855 (curator_memory_dedup),950 (curator_memory_backfill_embeddings),1002 (curator_memory_extract); kask/registry/templates/therapy/scan.j2; kask/registry/templates/therapy/classify.j2; kask/registry/templates/therapy/report.j2; crates/agent/src/tests/mod.rs
 verified_date: 2026-12-09
 status: VERIFIED
 -->
@@ -1338,8 +1344,8 @@ sovereignty:
 
 - **The user can purge memory.** The `memory_resolve_contradiction` tool
   allows the user to forget or reduce confidence in a memory
-  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:519@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:678@CuratorServer::curator_memory_prune`)
-  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:812@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
+  (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:549@CuratorServer::memory_resolve_contradiction`). `curator_memory_prune` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:711@CuratorServer::curator_memory_prune`)
+  and `curator_memory_dedup` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:855@CuratorServer::curator_memory_dedup`) provide deterministic bulk hygiene.
   The user is never trapped by accumulated memory.
 
 - **Two things are deleted without a request, and both are bounded.**
@@ -1390,7 +1396,7 @@ knowledge or consent.
 | 2 | Absence signaling (hypocognition guard) | ✅ Done (`kask/crates/kask_bridge/src/context_injector.rs:494-510@BridgeContextInjector::inject_context`) |
 | 3 | Connectedness tracking (co-occurrence links) | ✅ Done — schema (`kask/crates/hkask-storage/src/core/sql/schema.sql:22-29`), recording (`kask/crates/kask_bridge/src/context_injector.rs:555@BridgeContextInjector::inject_context`), ranking bonus (`RealMemoryPort::recall_from`) |
 | 4 | Canonical goal evidence and optional forecasts | Replaced 2026-10-20 — retained source/specification, native human closure, blinded unknown-aware assessment and revision-safe current recall; no score-to-confidence mutation (§4) |
-| 5 | Curator memory edit tools | ✅ Done (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:134@CuratorServer::memory_insert`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:325@CuratorServer::memory_update`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:519@CuratorServer::memory_resolve_contradiction`) |
+| 5 | Curator memory edit tools | ✅ Done (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:147@CuratorServer::memory_insert`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:338@CuratorServer::memory_update`, `kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:549@CuratorServer::memory_resolve_contradiction`) |
 | 6 | Therapy process (skill) | ✅ Done (`.agents/skills/therapy/SKILL.md`) |
 | 7 | Q3 reflection pass | Partial — the additive distillation pass landed 2026-09-01 (§6, operator "Option A" ruling); modification-reflection remains therapy-only |
 | 8 | ALWAYS-mode distillation pass | ✅ Done — additive lesson layer, latest-only transactional watermark, source-thread key reuse, and mutable-state provenance gate (`distillation.rs`) |

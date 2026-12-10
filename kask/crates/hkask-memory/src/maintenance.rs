@@ -24,15 +24,13 @@ use hkask_types::InferenceProvenance;
 
 use crate::memory_store::{DedupOutcome, MemoryStore, MemoryStoreError, PruneOutcome};
 
-/// Turn-storage prefix. Kept local while the maintenance kernel is additive;
-/// M1b deletes the duplicate `memory_store::TURN_STORAGE_PREFIX` and this
-/// copy becomes the single definition.
-const TURN_STORAGE_PREFIX: &str = "curator:thread:";
+/// Entity prefix holding conversation-turn storage, not knowledge facts.
+pub(crate) const TURN_STORAGE_PREFIX: &str = "curator:thread:";
 
-/// Normalize a string value for near-duplicate comparison.
-///
-/// Byte-identical to `memory_store::normalize_value` while the kernel is
-/// additive; M1b deletes the old copy and this becomes the one definition.
+/// Normalize a string value for near-duplicate comparison: lowercase, strip
+/// punctuation, collapse internal whitespace runs to one space, and trim the
+/// ends. Two values that differ only in case, spacing, or punctuation are
+/// duplicates.
 fn normalize_value(value: &str) -> String {
     let lower = value.to_lowercase();
     let mut result = String::with_capacity(lower.len());
@@ -496,6 +494,27 @@ mod tests {
         assert_eq!(report.excluded_private, 1);
         assert!(store.get_by_id(&private_id).expect("lookup").is_some());
         assert!(store.get_by_id(&public_id).expect("lookup").is_none());
+    }
+
+    #[test]
+    fn normalize_value_handles_case_punctuation_and_whitespace() {
+        assert_eq!(normalize_value("AAPL"), "aapl");
+        assert_eq!(normalize_value("AAPL."), "aapl");
+        assert_eq!(normalize_value(" aapl "), "aapl");
+        assert_eq!(normalize_value("AaPL,  Inc."), "aapl inc");
+        assert_eq!(normalize_value("  multiple   spaces  "), "multiple spaces");
+        assert_eq!(normalize_value(""), "");
+    }
+
+    #[test]
+    fn normalize_value_strips_punctuation_from_numeric_strings() {
+        // The aggressive punctuation stripping is intentional for ticker-like
+        // values; non-string JSON numbers never reach normalization at all.
+        assert_eq!(normalize_value("3.14"), "314");
+        assert_eq!(normalize_value("3,14"), "314");
+        assert_eq!(normalize_value("3-14"), "314");
+        assert_eq!(normalize_value("3.14"), normalize_value("314"));
+        assert_ne!(normalize_value("3.14"), normalize_value("3.15"));
     }
 
     #[test]

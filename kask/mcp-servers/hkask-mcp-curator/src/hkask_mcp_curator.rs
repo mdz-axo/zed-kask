@@ -147,6 +147,20 @@ pub(crate) fn call_admits(h_mem: &hkask_storage::HMem) -> bool {
         || h_mem.inference_provenance != hkask_types::InferenceProvenance::PrivateInference
 }
 
+/// Row admission for maintenance calls: a private call context may maintain
+/// both stores, while a public context must not see private-marked rows.
+/// This is the bulk-maintenance form of the same provenance rule as
+/// [`call_admits`].
+pub(crate) fn maintenance_admission() -> hkask_memory::RowAdmission {
+    if hkask_mcp_server::current_call_provenance()
+        == hkask_types::InferenceProvenance::PrivateInference
+    {
+        hkask_memory::RowAdmission::All
+    } else {
+        hkask_memory::RowAdmission::PublicOnly
+    }
+}
+
 fn join_provenance(
     a: hkask_types::InferenceProvenance,
     b: hkask_types::InferenceProvenance,
@@ -619,186 +633,6 @@ fn persist_curation_record(
             "Failed to persist the curation record to the Regulation archive"
         );
     }
-}
-
-fn normalize_dedup_value(value: &str) -> String {
-    let lower = value.to_lowercase();
-    let mut result = String::with_capacity(lower.len());
-    let mut prev_was_space = false;
-    for ch in lower.chars() {
-        if ch.is_whitespace() {
-            if !prev_was_space && !result.is_empty() {
-                result.push(' ');
-            }
-            prev_was_space = true;
-        } else if ch.is_ascii_punctuation() {
-            prev_was_space = false;
-        } else {
-            result.push(ch);
-            prev_was_space = false;
-        }
-    }
-    result.trim_end().to_string()
-}
-
-fn prune_admitted_by_age(
-    memory: &hkask_memory::MemoryStore,
-    prefixes: Option<&[&str]>,
-    max_age_days: i64,
-    spare_recalled_within_days: Option<i64>,
-) -> Result<(hkask_memory::memory_store::PruneOutcome, usize), McpToolError> {
-    let now = chrono::Utc::now();
-    let cutoff = now - chrono::Duration::days(max_age_days);
-    let spare_cutoff = spare_recalled_within_days.map(|days| now - chrono::Duration::days(days));
-
-    let raw_rows = if let Some(prefixes) = prefixes {
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for prefix in prefixes {
-            let batch = backfill::scan_hmems_by_prefix_uncapped(memory, prefix)
-                .map_err(|e| map_memory_store_error(e, "Age-based prune failed"))?;
-            for row in batch {
-                if seen.insert(row.id) {
-                    out.push(row);
-                }
-            }
-        }
-        out
-    } else {
-        backfill::scan_hmems_by_prefix_uncapped(memory, "")
-            .map_err(|e| map_memory_store_error(e, "Age-based prune failed"))?
-    };
-
-    let mut excluded_private = 0usize;
-    let mut candidates = 0usize;
-    let mut deleted_count = 0usize;
-    let mut spared_count = 0usize;
-    let mut failed_count = 0usize;
-
-    for h_mem in raw_rows {
-        if h_mem.observed_at >= cutoff {
-            continue;
-        }
-        if !call_admits(&h_mem) {
-            excluded_private += 1;
-            continue;
-        }
-        candidates += 1;
-        if let Some(ref spare_cutoff) = spare_cutoff {
-            if h_mem.recalled_at > *spare_cutoff {
-                spared_count += 1;
-                continue;
-            }
-        }
-        match memory.delete_h_mem(&h_mem.id) {
-            Ok(()) => deleted_count += 1,
-            Err(error) => {
-                failed_count += 1;
-                tracing::warn!(
-                    target: "hkask.mcp.curator",
-                    %error,
-                    h_mem_id = %h_mem.id,
-                    "Failed to delete aged h_mem during curator_memory_prune"
-                );
-            }
-        }
-    }
-
-    Ok((
-        hkask_memory::memory_store::PruneOutcome {
-            candidates,
-            deleted_count,
-            spared_count,
-            failed_count,
-        },
-        excluded_private,
-    ))
-}
-
-fn dedup_admitted_by_normalized_value(
-    memory: &hkask_memory::MemoryStore,
-    limit: usize,
-) -> Result<(hkask_memory::memory_store::DedupOutcome, usize), McpToolError> {
-    let mut all_rows = backfill::scan_hmems_by_prefix_uncapped(memory, "")
-        .map_err(|e| map_memory_store_error(e, "Normalized-value dedup failed"))?;
-    all_rows.sort_by_key(|row| std::cmp::Reverse(row.observed_at));
-    let scanned_rows: Vec<hkask_storage::HMem> = all_rows.into_iter().take(limit).collect();
-    let scanned = scanned_rows.len();
-
-    let mut groups: std::collections::HashMap<
-        (String, String, String, hkask_types::InferenceProvenance),
-        Vec<&hkask_storage::HMem>,
-    > = std::collections::HashMap::new();
-    let mut skipped_non_string = 0usize;
-    let mut skipped_turn_storage = 0usize;
-    let mut excluded_private = 0usize;
-
-    for h_mem in &scanned_rows {
-        if !call_admits(h_mem) {
-            excluded_private += 1;
-            continue;
-        }
-        if h_mem.entity.starts_with(thread_turns::SHARED_TURN_PREFIX) {
-            skipped_turn_storage += 1;
-            continue;
-        }
-        let Some(value_str) = h_mem.value.as_str() else {
-            skipped_non_string += 1;
-            continue;
-        };
-        let normalized = normalize_dedup_value(value_str);
-        let key = (
-            h_mem.entity.to_string(),
-            h_mem.attribute.clone(),
-            normalized,
-            h_mem.inference_provenance,
-        );
-        groups.entry(key).or_default().push(h_mem);
-    }
-
-    let mut deleted_count = 0usize;
-    let mut failed_count = 0usize;
-    let mut groups_with_dupes = 0usize;
-
-    for group in groups.values() {
-        if group.len() < 2 {
-            continue;
-        }
-        groups_with_dupes += 1;
-        let mut sorted = group.clone();
-        sorted.sort_by(|a, b| {
-            b.confidence
-                .value()
-                .partial_cmp(&a.confidence.value())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        for h_mem in &sorted[1..] {
-            match memory.delete_h_mem(&h_mem.id) {
-                Ok(()) => deleted_count += 1,
-                Err(error) => {
-                    failed_count += 1;
-                    tracing::warn!(
-                        target: "hkask.mcp.curator",
-                        %error,
-                        h_mem_id = %h_mem.id,
-                        "Failed to delete duplicate h_mem during curator_memory_dedup"
-                    );
-                }
-            }
-        }
-    }
-
-    Ok((
-        hkask_memory::memory_store::DedupOutcome {
-            scanned,
-            groups_with_dupes,
-            deleted_count,
-            failed_count,
-            skipped_non_string,
-            skipped_turn_storage,
-        },
-        excluded_private,
-    ))
 }
 
 /// One human-readable cause line per staleness reason — the reasons are

@@ -24,42 +24,6 @@ fn model_is_mismatched(stored: Option<&str>, requested: &str, actual: Option<&st
     }
 }
 
-/// Paginate `h_mems_by_prefix_since` from `0001-01-01T00:00:00Z` so scans never
-/// silently truncate at the 100,000-row per-page cap.
-pub(crate) fn scan_hmems_by_prefix_uncapped(
-    memory: &hkask_memory::MemoryStore,
-    prefix: &str,
-) -> Result<Vec<hkask_storage::HMem>, hkask_memory::MemoryStoreError> {
-    const PAGE_CAP: usize = 100_000;
-    let mut cursor = chrono::DateTime::from_timestamp(-62_135_596_800, 0).unwrap_or_default();
-    let mut seen_ids = std::collections::HashSet::new();
-    let mut all = Vec::new();
-    loop {
-        let page = memory.h_mems_by_prefix_since(prefix, cursor)?;
-        let page_len = page.len();
-        let mut max_ts = cursor;
-        let mut added = 0usize;
-        for row in page {
-            if row.observed_at > max_ts {
-                max_ts = row.observed_at;
-            }
-            if seen_ids.insert(row.id) {
-                all.push(row);
-                added += 1;
-            }
-        }
-        if page_len < PAGE_CAP {
-            break;
-        }
-        cursor = if added == 0 {
-            max_ts + chrono::Duration::nanoseconds(1)
-        } else {
-            max_ts
-        };
-    }
-    Ok(all)
-}
-
 /// Missing-passage backfill: h_mems whose exact canonical passage has no
 /// embedding row.
 pub(crate) async fn backfill_missing_passages(
@@ -67,7 +31,7 @@ pub(crate) async fn backfill_missing_passages(
     memory: &hkask_memory::MemoryStore,
     dry_run: bool,
 ) -> Result<serde_json::Value, McpToolError> {
-    let mut active = scan_hmems_by_prefix_uncapped(memory, "")
+    let mut active = hkask_memory::scan_hmems_by_prefix_uncapped(memory, "")
         .map_err(|e| map_memory_store_error(e, "Failed to scan active h_mems"))?;
     active.sort_by_key(|row| std::cmp::Reverse(row.observed_at));
 
@@ -751,37 +715,5 @@ mod tests {
                 .expect("coverage"),
             "missing mode must recover a thread passage"
         );
-    }
-
-    /// The maintenance scan must cross the storage layer's 100,000-row page
-    /// cap. A single `h_mems_by_prefix_since` call would silently stop at the
-    /// cap and leave older rows unscanned.
-    #[test]
-    fn scan_hmems_by_prefix_uncapped_reads_past_the_page_cap() {
-        let driver = SqliteDriver::in_memory_driver();
-        let store = hkask_memory::MemoryStore::new(
-            HMemStore::from_driver(Arc::clone(&driver)),
-            EmbeddingStore::from_driver(Arc::clone(&driver), hkask_storage::embedding_dim())
-                .expect("embedding store"),
-        );
-        let webid = WebID::from_persona(b"curator");
-        let mut template = HMem::new("bulk:scan", "fact", serde_json::json!("unique-0"), webid);
-        template.observed_at = chrono::DateTime::parse_from_rfc3339("2000-01-03T00:00:00+00:00")
-            .expect("timestamp")
-            .with_timezone(&chrono::Utc);
-        let template_id = template.id.as_uuid();
-        store.store(template).expect("template row");
-
-        driver
-            .execute_batch(&format!(
-                "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000)
-                 INSERT INTO hmems (id, entity, attribute, value, valid_from, recalled_at, confidence, perspective, visibility, owner_webid, ontology, provenance, inference_provenance)
-                 SELECT '00000000-0000-0000-0000-' || substr('000000000000' || x, -12), 'bulk:scan', 'fact', '{{\"v\":\"v\"}}', '2000-01-02T00:00:00+00:00', '2000-01-02T00:00:00+00:00', 1.0, NULL, 'private', owner_webid, NULL, 'model_inference', 'public_provider'
-                 FROM cnt, hmems WHERE hmems.id = '{template_id}'"
-            ))
-            .expect("bulk insert");
-
-        let rows = scan_hmems_by_prefix_uncapped(&store, "").expect("uncapped scan");
-        assert_eq!(rows.len(), 100_001, "the scan must cross the 100k page cap");
     }
 }

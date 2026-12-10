@@ -2916,7 +2916,7 @@ async fn private_consolidation_twin_prunes_low_confidence_across_the_split() {
 /// knowledge-layer row survives, a recently-RECALLED aged turn row is
 /// spared (the decay-clock discipline), and `forgetting_days == 0`
 /// disables the leg entirely. The store-level scope/spare semantics are
-/// pinned in hkask-memory (`prune_by_age_in_prefixes_spares_knowledge_rows`);
+/// pinned in hkask-memory (`prune_in_scope_spares_knowledge_rows`);
 /// this pin holds the bridge-side SEAM: the leg's arguments, its own store,
 /// and its disable knob.
 #[tokio::test]
