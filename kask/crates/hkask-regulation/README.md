@@ -11,7 +11,7 @@ Homeostatic self-regulation engine for hKask. Regulation enforces Ashby's Law of
 | `energy` | Per-agent tool-call caps (`CallCap`, `CallCapManager`) |
 | `metacognition` | Curator's sense→compare→compute→act governance loop |
 | `set_points` | Loop 6 set-points config & loaders |
-| `sensor_provider` | Pluggable metric sensors (Fermi Extractor pattern) — public for cross-loop registration |
+| `sensor_provider` | Pluggable metric sensors (Fermi Extractor pattern) — public for cross-loop registration; `SensorBus` retains per-metric `SensorCoverage` (`measured` / `no_data` / `unavailable`) |
 | `loops` | The four-module LoopView assembly (`loops::core`, `loops::signals`, `loops::actions`) |
 
 ## Key Types
@@ -23,6 +23,7 @@ Homeostatic self-regulation engine for hKask. Regulation enforces Ashby's Law of
 | `CallCap` | Per-agent tool-call cap (ceiling + remaining + reset cycle) |
 | `CallCapManager` | Registry of per-agent `CallCap`s with curation overrides |
 | `SetPoints` | Configurable regulatory thresholds |
+| `SensorCoverage` | Per-metric sense outcomes; mixed measured/no-data coverage derives `SenseReading::Partial`, and any unavailable source derives `Fault` |
 
 The `runtime_policy` module (`DefaultPolicy`, `PolicyVerdict`) was removed
 2026-08-12. Its FIDES `Source`→`Sink` block read two constants — every tool was

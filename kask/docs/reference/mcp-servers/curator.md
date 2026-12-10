@@ -17,7 +17,10 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Health scopes:** `curator_ping` is this MCP child's store-readiness probe
 (`scope: "child_store_readiness"`). The editor process's in-process memory
 health is a separate reading, `curator_status.editor_store_degraded`; neither
-probe substitutes for the other.
+probe substitutes for the other. The same `curator_status` readback carries
+per-metric sensor coverage (`measured`, `no_data`, `unavailable`) from the
+metacognition snapshot, so a legitimately quiet sensor is never reported as an
+unreadable one and cannot mask a live defect.
 
 The curator server is the **Curator's sovereign memory and regulation-readback
 surface**: the durable h_mem store the whole platform learns through, the

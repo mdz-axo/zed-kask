@@ -1,6 +1,6 @@
 # hkask-mcp-curator — Curator MCP Server
 
-MCP server exposing Regulation history, memory search and child-store readiness (`curator_ping`). Live regulation health (`loop_reading`, alert-log cap and acceptance rate) comes from the **one** built-in `curator_status` AgentTool over the host's metacognition provider, not from a second MCP implementation or an inferred event-history snapshot. `curator_ping` probes this MCP child's stores; the editor process's in-process memory health is reported separately as `curator_status.editor_store_degraded`.
+MCP server exposing Regulation history, memory search and child-store readiness (`curator_ping`). Live regulation health (`loop_reading`, alert-log cap, acceptance rate, and per-metric sensor coverage — `measured` / `no_data` / `unavailable`) comes from the **one** built-in `curator_status` AgentTool over the host's metacognition provider, not from a second MCP implementation or an inferred event-history snapshot. `curator_ping` probes this MCP child's stores; the editor process's in-process memory health is reported separately as `curator_status.editor_store_degraded`.
 
 **Version:** v0.42.1 | **Crate:** `hkask-mcp-curator`
 

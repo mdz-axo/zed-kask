@@ -37,7 +37,7 @@ Skills are authored in-repo under [`.agents/skills/`](./.agents/skills/) and see
 
 ### The Curator
 
-The **Curator** is a native in-process agent — an `Agent::Curator` variant selectable alongside the Zed coding agent in the Agent Panel. It is the system's cybernetic regulator, not an autonomous agent: a background loop (sense → compare → compute → act) monitors regulation health, memory, and experimentation health, coalesces persistent signals, raises algedonic alerts when the system drifts, and escalates _to the user_ via the **Algedonic review** kanban board rather than acting unilaterally. It carries its own sovereign memory store (`agents/curator/curator.db`), federated search over sealed reference corpora, an operator-configured interaction mode (`kask.curator.interaction_mode`), and full coding capabilities plus regulatory context and tools. External and custom agent harnesses were removed under D129, so the Agent Panel's native surface is the Z-K agent and the Curator only.
+The **Curator** is a native in-process agent — an `Agent::Curator` variant selectable alongside the Zed coding agent in the Agent Panel. It is the system's cybernetic regulator, not an autonomous agent: a background loop (sense → compare → compute → act) monitors regulation health, memory, and experimentation health, coalesces persistent signals, raises algedonic alerts when the system drifts, and escalates _to the user_ via the **Algedonic review** kanban board rather than acting unilaterally. It carries its own sovereign memory store (`agents/curator/curator.db`), federated search over sealed reference corpora, an operator-configured interaction mode (`kask.curator.interaction_mode`), and full coding capabilities plus regulatory context and tools. Its `curator_status` readback distinguishes per-metric sensor coverage — measured, legitimately quiet (`no_data`), and unreadable (`unavailable`) — so a quiet sensor cannot mask a live defect. External and custom agent harnesses were removed under D129, so the Agent Panel's native surface is the Z-K agent and the Curator only.
 
 ### Steer panels
 
@@ -62,7 +62,7 @@ The `media` MCP server is the fleet's largest (**81 tools**): research-evidence 
 | --- | --- | ---: |
 | `corpus` | Document conversion, chunking, ontology-anchored tagging/embedding, grounded QA pipeline, style replicas, bundle export | 20 |
 | `curator` | Curator memory, federated corpus search, regulation query, algedonic signals, skill-use issue reporting | 18 |
-| `experimentation` | Experiment registry: pre-registered predictions, variant lineages, budget-enforced fitness records, held-out final evaluations, selection fossils | 8 |
+| `experimentation` | Experiment registry: pre-registered predictions, variant lineages, typed inquiry continuation, derived measurement stages, budget-enforced fitness records, held-out final evaluations, selection fossils, and a deterministic review snapshot | 8 |
 | `kata-kanban` | Toyota Kata task boards, offline NIP-100 export/import behind a privacy/path leak gate, Improvement/Coaching Kata state, and canonical functional goals | 28 |
 | `media` | Research-evidence ingestion, gallery annotation, transcription, educt transcript layers, time-keyed video/audio layers, reels, redactions | 81 |
 | `nostr-blossom` | Local Blossom media sidecar (`BUD-01`/`BUD-02`/`BUD-06`/`BUD-11`) storing allowlisted authors' content-addressed blobs | 3 |

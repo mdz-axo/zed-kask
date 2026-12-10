@@ -372,6 +372,28 @@ The repository consolidation is complete. `DIVERGENCE.md` lives at the repo root
 
 ---
 
+## 15. Private inference and memory privacy (FR-3/FR-4 contract)
+
+> Consolidated 2026-12-09 from the D-2 requirements contract and the M5
+> read-side execution record (the source plan is deleted; git history is the
+> archive). FR-1, FR-2 and FR-5 — the kask-side serving
+> stack — were superseded by operator ruling 2026-11-11: private inference is
+> served by the local Ollama or llama.cpp install through the editor's built-in
+> providers; the live record is `DIVERGENCE.md` D9 and D100. No open operator
+> decisions remain.
+
+| FR | Subject | Status | Live enforcement |
+| --- | --- | --- | --- |
+| FR-3 | Routing, surfaced and PI-controlled | **In force, implemented** | Fixed routing set `PRIVATE_THREAD_LOCAL_PROVIDERS` (`ollama`, `llama.cpp`) admitted through `is_private_thread_local_model` (`crates/agent/src/thread.rs:247-273`); D100; private threads disable external-network MCP servers |
+| FR-4 | Memory privacy invariants | **In force, implemented** | Ingest provenance stamping (`kask/crates/kask_bridge/src/memory/ingest.rs:60,218`), the `Visibility` provenance mark (`kask/crates/hkask-types/src/visibility.rs:87-119`), and the M5 read-side decorator (`kask/crates/hkask-mcp-server/src/server/call_provenance.rs:1`, `kask/crates/hkask-mcp-server/src/server/transport.rs:149`) |
+
+Verification oracles: FR-3's routing pins live in code and D100
+(`only_local_ollama_and_llama_cpp_models_serve_a_private_thread`,
+`retired_keys_parse_and_cannot_widen_the_set`); FR-4's read side was
+adjudicated by the M5-A landing on 2026-11-05 (ingest + injector +
+store-split amendment). Corpus, media, and kata-kanban content remain off the
+thread-routing axis in v1 as ruled stated limits.
+
 ## References
 
 [^fowler-strangler]:

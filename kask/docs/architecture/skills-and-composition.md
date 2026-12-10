@@ -88,6 +88,21 @@ tools and no MCP server tools (see `kask/docs/diagrams/mcp-dispatch.md`). Pinned
 `curator_static_context_survives_local_harness_profiles` and
 `small_local_model_gets_the_compact_prompt_and_tools`.
 
+**Behavioral verification (2026-12-03).** The compact Curator target condition
+is met: after iterations fixed identity precedence and descriptor salience, a
+bounded session with a pre-registered paraphrase-tolerant evaluator and a
+decoupled critic passed 6/6 on both, so the compact profile states its reduced
+tool surface honestly rather than impersonating the full Curator. The
+per-model `kask.models.compact_profile_models` override (e.g.
+`ollama/qwen3.8:latest`, `num_ctx` unchanged) is documented in
+`kask/docs/reference/kask-settings.md:441`. Structural pins:
+`curator_static_context_survives_local_harness_profiles`
+(`crates/agent/src/thread.rs:18180`),
+`compact_context_is_honest_about_the_tool_surface`
+(`crates/agent/src/curator_agent_server.rs:1467`), and
+`test_compact_system_prompt_renders_agent_overlay`
+(`crates/agent/src/templates.rs:370`).
+
 ## 3. Rendering pipeline
 
 `SystemPromptTemplate` (`crates/agent/src/templates.rs:42-97@SystemPromptTemplate`) is the Handlebars
