@@ -6,7 +6,9 @@ use credentials_provider::test_support::FakeCredentialsProvider;
 /// The experimentation server's registration entry is pinned: id, binary, the
 /// SQLCipher passphrase credential, and the config allowlist aligned with
 /// the crate's actual env reads (HKASK_DATA_DIR for the D28 default DB
-/// path, HKASK_EXPERIMENTATION_DB for the override). A drift here breaks launch
+/// path, HKASK_EXPERIMENTATION_DB for the override, and
+/// HKASK_INFERENCE_SOCKET for dispatch through the parent's inference
+/// bridge). A drift here breaks launch
 /// under governed env before any tool runs — the allowlist is the only
 /// delivery path for the passphrase (no std::env fallback tier in the
 /// child).
@@ -21,6 +23,7 @@ fn experimentation_registration_entry_is_pinned() {
     let expected_config: &[&str] = &[
         "HKASK_DATA_DIR",
         "HKASK_EXPERIMENTATION_DB",
+        "HKASK_INFERENCE_SOCKET",
         "HKASK_EXPERIMENTATION_RELIABILITY_NO_HEADROOM_BASELINE_PASS_RATE",
         "HKASK_EXPERIMENTATION_RELIABILITY_BUDGET_RUNS_PER_VARIANT",
     ];

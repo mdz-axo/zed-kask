@@ -353,6 +353,11 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // (the same non-secret DB-path pattern as HKASK_KANBAN_DB and
             // HKASK_RESEARCH_DB).
             "HKASK_EXPERIMENTATION_DB",
+            // IPC bridge socket — `dispatch_destination` routes the
+            // experiment-dispatch inference call through zed's
+            // LanguageModelRegistry when this is set (the same non-secret
+            // socket path scenarios/media carry in config_env).
+            "HKASK_INFERENCE_SOCKET",
             // Evaluator-reliability rule settings (no-headroom threshold
             // ratified 2026-12-08; budget runs per variant provisional).
             "HKASK_EXPERIMENTATION_RELIABILITY_NO_HEADROOM_BASELINE_PASS_RATE",
