@@ -299,17 +299,19 @@ Keyword matching is token-aware (`kask/crates/hkask-bridge-ontology/src/axis.rs`
 
 ### `derived` and `term_resolution` — exact term anchoring
 
-`derived::DERIVED_CONCEPTS` stores 319 reviewed compositions with a canonical term, identity, and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46@DERIVED_CONCEPTS`). `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
+`derived::DERIVED_CONCEPTS` stores 321 reviewed compositions with a canonical term, identity, and authority (`kask/crates/hkask-bridge-ontology/src/derived.rs:46@DERIVED_CONCEPTS`). `term_resolution::resolve_term` returns `TermResolution { tier, term, namespace, concept, identity, authority, note, definition, status, source, alternatives }`: `identity`/`authority` are present on the derived rung, `definition` on derived resolutions and only when supplied by a published source, `status` on published deprecation/supersession, `source` on published ones, and `alternatives` lists every other sense found (`TermSense { tier, namespace, concept, definition, status, source }`).
 
 The sealed reference-model corpus is now run
-`b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
-(310,743 passages), with the two-component memory model registered at
+`9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
+(310,721 passages), with the two-component memory model registered at
 `corpus:zk-ref-open::fine:utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0`;
 the analytic-rubric and rubric-anatomy commentary records are registered at
 `corpus:zk-ref-open::fine:utf8-6e65696c2d6261747461676c69612d646576696e63656e7a692d323032322d72756272696361732d616e616c6974696361732e6d64:0`
 and
 `corpus:zk-ref-open::fine:utf8-6d6573736965722d323032322d727562726963732e6d64:0`.
-The experimentation reference model was refreshed in the same run; release
+The experimentation reference model was refreshed in the same run, and an
+operator-approved follow-up contraction removed
+`swarm-orchestration-model.md`; federated recall confirms it is absent. Release
 upload is deferred.
 
 `TERM_RESOLUTION_PROTOCOL` remains `published-term-resolution-v2`. The current resolver includes W3C RDF Data Cube; v1 records do not reconcile, and v2 records whose stored tags no longer match current canonicalization are rejected for re-tagging (`kask/crates/hkask-types/src/corpus.rs:328-336`). `canonicalize_terms` preserves trimmed candidate terms, deduplicates them, and derives grouped ontology tags and concept unions through the same resolver (`kask/crates/hkask-bridge-ontology/src/term_resolution.rs:17-20`, `kask/crates/hkask-bridge-ontology/src/term_resolution.rs:186-280`). The built-in `onto_anchor` tool is the agent-facing wrapper over this authority (`crates/agent/src/tools/onto_anchor_tool.rs`).

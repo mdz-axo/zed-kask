@@ -127,8 +127,9 @@ The governing requirements are in [`architecture/DOCUMENTATION_STANDARDS.md`](./
 
 Entity refs are resolvable in the sealed `zk-ref-open` corpus (`fine` index);
 the `corpus:zk-ref-open::fine:` prefix is elided below. The current sealed run
-is `b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
-(310,743 passages, exported 2026-12-09; release upload deferred). Citations
+is `9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
+(310,721 passages, exported 2026-12-09 after the operator-approved
+swarm-source contraction; release upload deferred). Citations
 marked `commentary` are operator-authorized own-words definitional records that
 stand in for their named origin works; the origin works themselves are cited
 where resolvable.

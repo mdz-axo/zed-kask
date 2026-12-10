@@ -31,7 +31,7 @@ itself was deleted 2026-11-01 (git history retains it). This document is the
 inventory.
 
 Current counts: **89 pinned files across 19 source directories** — 18
-indexed vocabularies plus one non-RDF authority pin — and **319 derived
+indexed vocabularies plus one non-RDF authority pin — and **321 derived
 rulings** in the registry.
 
 ## 2. The resolution ladder in functional terms
@@ -151,7 +151,7 @@ Namespace IRIs and directory bindings are declared in
 
 ## 4. The derived registry
 
-319 rulings (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3303@DERIVED_CONCEPTS`),
+321 rulings (`kask/crates/hkask-bridge-ontology/src/derived.rs:46-3311@DERIVED_CONCEPTS`),
 each a `DerivedConcept` with: canonical `term`, `aliases`, a
 machine-checkable `identity`, a `definition` stating load-bearing
 semantics so a violation is nameable, `constituents` that must themselves
@@ -162,8 +162,8 @@ discipline; resolution is exact under the same normalization
 (`resolve_derived`, `kask/crates/hkask-bridge-ontology/src/derived.rs:3322@resolve_derived`).
 
 The reference-model corpus was refreshed on 2026-12-09 to sealed run
-`b2c15756be399b6e7bd5051a1b255749fa6b472b98860e4777eb87d2a40b5103`
-(310,743 passages). Its additions include the two-component memory model
+`9dcda277e6758724da218da273f2413cfb1581eb0e1db9671e1a2f3f89ba0a1c`
+(310,721 passages). Its additions include the two-component memory model
 (`corpus:zk-ref-open::fine:utf8-776f7a6e69616b2d676f727a656c616e637a796b2d313939352d74776f2d636f6d706f6e656e74732e706466:0`,
 CC BY 4.0), which grounds `forgetting_curve`, and two operator-owned
 commentary records for the analytic-rubric and rubric-anatomy models
@@ -171,7 +171,10 @@ commentary records for the analytic-rubric and rubric-anatomy models
 and
 `corpus:zk-ref-open::fine:utf8-6d6573736965722d323032322d727562726963732e6d64:0`).
 The experimentation reference model was re-embedded from the current
-`kask/docs/research/experimentation-reference-model.md`. Release upload is
+`kask/docs/research/experimentation-reference-model.md`. A same-day operator-
+approved contraction then removed `swarm-orchestration-model.md` (22 rows)
+after its retired capability lost its last independent consumer; federated
+recall confirms no `zk-ref-open` entity for it remains. Release upload is
 deferred; the exported bundle and local asset hashes are verified.
 
 Grouped by the domains they serve: finance (the DuPont family, valuation,
