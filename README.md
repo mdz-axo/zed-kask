@@ -78,13 +78,7 @@ All eleven servers auto-load by default (`load_default: true`) unless disabled i
 
 The platform's question-throughput capability. Research questions live on an **Open Questions** kanban board — you file them, or the machine files them from regulation signals. One invocation of the `eureka-cycle` skill runs one full human-chaired cycle: orient on the question's lineage and curator memory, route it (research-resolvable, experiment-requiring, or forecasting), generate cited candidate hypotheses, and bring you a **funding brief — you fund what runs**; nothing routes to spend unconfirmed. Funded work executes through the delegated lifecycles (`hypothesis-testing` + `experimental-design`, `self-improvement`, research runs) under sealed, pre-registered predictions in the `experimentation` registry, and resolves at the `algedonic-review` gemba walk with a study report whose memory candidates go to your review. Functional goals carry their own native lifecycle (`kanban_goal_create` → `kanban_goal_judge` → human-gated `kanban_goal_close` with fresh blinded assessment, D58), keeping worker claims, machine evidence, and human acceptance separate.
 
-## Release 0.42.1 highlights
 
-- **Native-only agent surface.** External and custom agent harnesses are removed (D129); the Agent Panel offers the Z-K agent and the Curator, and the View menu carries **Extensions**.
-- **Regulation you can read.** `curator_status` separates measured, legitimately quiet (`no_data`), and unreadable (`unavailable`) sensor coverage per metric, so a quiet sensor cannot hide a live defect. Confirmed alert repeats arrive on a bounded cadence, call caps own their refill windows, and the inference observation backlog is bounded with explicit gaps.
-- **Experimentation lifecycle.** The 8-tool registry supports typed inquiry continuation (`continues_experiment_id`), store-derived measurement stages (baseline, admission, confirmation, held-out), and a deterministic `lineage_read.review` snapshot of contract state, budget, stage coverage, evidence, and resolution.
-- **Local inference and prompts.** The Ollama context-window override is removed: models use the context length Ollama reports, with per-model `available_models.max_tokens` as the only override. Prompt surfaces are aligned with runtime capabilities, so compact Steer prompts claim only the file/search tools they actually have.
-- **Goal resilience.** Assessment and projection retries back off independently (30s → 60s → 120s → 300s cap, pausing after eight consecutive failures); success or native closure/correction resets the backoff.
 
 ## Installation
 
