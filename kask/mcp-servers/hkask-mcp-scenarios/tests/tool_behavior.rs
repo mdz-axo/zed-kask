@@ -124,6 +124,7 @@ async fn declare(server: &ScenariosServer, forecast_id: &str, events: Vec<Scenar
     server
         .scenario_declare(Parameters(DeclareRequest {
             forecast_id: forecast_id.into(),
+            reviewed_marginals: None,
             resolution_at: cutoffs(&events),
             events,
             resolver: "test-source".into(),
@@ -397,6 +398,7 @@ async fn journal_failure_is_surfaced_before_memory_changes()
     let result = server
         .scenario_declare(Parameters(DeclareRequest {
             forecast_id: "persistence-regression".into(),
+            reviewed_marginals: None,
             resolution_at: cutoffs(&[independent_event("event", "durable event", 0.9)]),
             events: vec![independent_event("event", "durable event", 0.9)],
             resolver: "test-source".into(),
@@ -1442,6 +1444,7 @@ async fn scenario_declaration_rejects_late_scaffolds_and_early_outcomes() {
         server
             .scenario_declare(Parameters(DeclareRequest {
                 forecast_id: "late".into(),
+                reviewed_marginals: None,
                 resolution_at: cutoffs(&[event.clone()]),
                 events: vec![event.clone()],
                 resolver: "source".into()
@@ -1455,6 +1458,7 @@ async fn scenario_declaration_rejects_late_scaffolds_and_early_outcomes() {
         server
             .scenario_declare(Parameters(DeclareRequest {
                 forecast_id: "scaffold".into(),
+                reviewed_marginals: None,
                 resolution_at: cutoffs(&[event.clone()]),
                 events: vec![event.clone()],
                 resolver: "source".into()
@@ -1626,10 +1630,59 @@ fn immediately_after_cutoff() -> chrono::DateTime<chrono::Utc> {
 fn declaration_request(id: &str, events: Vec<ScenarioEvent>) -> DeclareRequest {
     DeclareRequest {
         forecast_id: id.into(),
+        reviewed_marginals: None,
         resolution_at: cutoffs(&events),
         events,
         resolver: "test-source".into(),
     }
+}
+
+#[tokio::test]
+async fn declaration_requires_reviewed_marginals_to_match_before_writing() {
+    let directory = tempfile::tempdir().expect("temp directory");
+    let snapshot = directory.path().join("forecasts.json");
+    let server = file_backed_server(&snapshot);
+    set_clock(&server, before_cutoff);
+    let mut leaf = independent_event("leaf", "dependent event", 0.5);
+    leaf.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["event".into()],
+        conditionals: vec![0.0, 1.0],
+    }];
+    let events = vec![independent_event("event", "root event", 0.75), leaf];
+    for reviewed in [vec![("event", 0.75), ("leaf", 1.0)], vec![("event", 0.75)]] {
+        let mut request = declaration_request("persistence-regression", events.clone());
+        request.reviewed_marginals =
+            Some(reviewed.into_iter().map(|(id, p)| (id.into(), p)).collect());
+        let error = server
+            .scenario_declare(Parameters(request))
+            .await
+            .expect_err("must refuse to replace probabilities the researcher reviewed");
+        assert!(error.message.contains("reviewed_marginals"));
+        let status = invoke_tool!(server, scenario_status, StatusRequest {});
+        assert_eq!(status["pipeline"]["forecast_count"], 0);
+        assert!(!snapshot.exists());
+        assert!(!snapshot.with_extension("json.journal").exists());
+    }
+    let mut request = declaration_request("persistence-regression", events);
+    request.reviewed_marginals = Some([("event".into(), 0.75), ("leaf".into(), 0.75)].into());
+    server
+        .scenario_declare(Parameters(request))
+        .await
+        .expect("matching reviewed marginals");
+    set_clock(&server, at_cutoff);
+    let score = invoke_tool!(
+        server,
+        scenario_score,
+        ScoreRequest {
+            forecast_id: "persistence-regression".into(),
+            outcomes: vec![OutcomeEntry {
+                event_id: "leaf".into(),
+                occurred: true
+            }],
+        }
+    );
+    assert_eq!(score["per_event"][0]["forecast_probability"], 0.75);
+    assert_eq!(score["per_event"][0]["brier_score"], 0.0625);
 }
 
 #[tokio::test]

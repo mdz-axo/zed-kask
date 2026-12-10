@@ -1485,6 +1485,11 @@ impl ScenariosPanel {
             .iter()
             .map(|n| n.to_scenario_event_json())
             .collect();
+        let reviewed_marginals: std::collections::BTreeMap<_, _> = tree
+            .nodes
+            .iter()
+            .map(|node| (&node.id, node.marginal_probability))
+            .collect();
         let mut resolution_at = serde_json::Map::new();
         for node in &tree.nodes {
             resolution_at.insert(
@@ -1495,6 +1500,7 @@ impl ScenariosPanel {
         let args = serde_json::json!({
             "forecast_id": forecast_id,
             "events": events_json,
+            "reviewed_marginals": reviewed_marginals,
             "resolution_at": resolution_at,
             "resolver": resolver,
         });

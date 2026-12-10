@@ -163,7 +163,7 @@ quantified backbone.
    takes the project-wide `forecast_id`) and then `scenario_propagate`
    with the full event list and the event's new prior to recompute
    descendants and the joint (propagate takes events, event_id, new_prior
-   — no forecast_id). Mint a `forecast_id` for each frozen prospective declaration. Call `scenario_declare` with `forecast_id`, full `events`, exact event-ID → UTC timestamp `resolution_at` map and a named `resolver` before outcome visibility. Revised probabilities, propositions or horizons require a new identity; calibrate and propagate do not declare a forecast. The propagation
+   — no forecast_id). Mint a `forecast_id` for each frozen prospective declaration. Call `scenario_declare` with `forecast_id`, full `events`, exact event-ID → UTC timestamp `resolution_at` map and a named `resolver` before outcome visibility. When declaring a reviewed tree, also pass its `reviewed_marginals` keyed by every event ID. If they do not match the server's recomputation, return to quantification and human review; do not retry without the check. Revised probabilities, propositions or horizons require a new identity; calibrate and propagate do not declare a forecast. The propagation
    journal is the audit
    record — report the deltas. When the evidence is an OBSERVATION (an
    observed probability, an occurred/not-occurred outcome, or a likelihood
@@ -195,7 +195,7 @@ are idempotent even after cutoff, preserving original timestamps/probabilities;
 changed membership/proposition/probability/cutoff/resolver conflicts. Old date-only
 declarations remain unscored history; never repair them by post-outcome admission.
 
-17. Before resolution, call `scenario_declare` with `forecast_id`, full events, exact event-ID → UTC timestamp `resolution_at` map and a named outcome-source `resolver` if not already declared. Never declare after observing the outcome. At resolution call `scenario_score` with the same ID and the observed outcomes; the server reads the frozen events and resolver from the stored declaration. The server scores stored tree marginals, not resolution-time inputs; duplicate/conflicting outcomes are refused. Report raw loss, event counts, convention and limitations, not universal bands. Declaration records a caller-reported source rule, not authentication. A score is evidence for Review, never automatic task verification or human goal closure.
+17. Before resolution, call `scenario_declare` with `forecast_id`, full events, exact event-ID → UTC timestamp `resolution_at` map and a named outcome-source `resolver` if not already declared, using the reviewed-tree check in step 14. Never declare after observing the outcome. At resolution call `scenario_score` with the same ID and the observed outcomes; the server reads the frozen events and resolver from the stored declaration. The server scores stored tree marginals, not resolution-time inputs; duplicate/conflicting outcomes are refused. Report raw loss, event counts, convention and limitations, not universal bands. Declaration records a caller-reported source rule, not authentication. A score is evidence for Review, never automatic task verification or human goal closure.
 18. Call `scenario_calibration` for descriptive eligible-history bins. Report
     `signed_probability_error` (mean p−outcome in qualifying bins) with
     `signed_probability_error_sample_count`, `signed_probability_error_qualifying_bins`

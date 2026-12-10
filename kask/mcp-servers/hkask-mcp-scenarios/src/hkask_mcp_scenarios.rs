@@ -1809,7 +1809,7 @@ impl ScenariosServer {
 
     /// Freeze a prospective scenario forecast in the existing journal.
     #[tool(
-        description = "Declare a prospective scenario forecast before resolution. Requires resolution_at mapping exactly every event ID to an RFC 3339 timestamp. Freezes each full event, marginal, precise cutoff and resolver. Admission is strictly before cutoff; the UTC cutoff date must match the descriptive deadline. Complete declarations journal atomically; identical retries preserve original timestamps and p, including after cutoff. Scaffold probabilities with withheld market base rates are ineligible. New probabilities or propositions require a new forecast_id. The resolver is a declared caller-reported source, not authenticated evidence."
+        description = "Declare a prospective scenario forecast before resolution. Requires resolution_at mapping exactly every event ID to an RFC 3339 timestamp. Freezes each full event, marginal, precise cutoff and resolver. When declaring from a reviewed tree, pass reviewed_marginals for all events; a mismatch refuses the declaration. Admission is strictly before cutoff; the UTC cutoff date must match the descriptive deadline. Complete declarations journal atomically; identical retries preserve original timestamps and p, including after cutoff. Scaffold probabilities with withheld market base rates are ineligible. New probabilities or propositions require a new forecast_id. The resolver is a declared caller-reported source, not authenticated evidence."
     )]
     pub async fn scenario_declare(
         &self,
@@ -1820,6 +1820,22 @@ impl ScenariosServer {
                 return Err(McpToolError::invalid_argument("forecast_id and resolver must be nonempty"));
             }
             let tree = superforecast::build_event_tree(&req.events).map_err(map_scenario_error)?;
+            if let Some(reviewed) = &req.reviewed_marginals {
+                if reviewed.len() != tree.nodes.len()
+                    || tree.nodes.iter().any(|node| !reviewed.contains_key(&node.event.id))
+                {
+                    return Err(McpToolError::invalid_argument("reviewed_marginals must contain exactly the declared event IDs"));
+                }
+                for node in &tree.nodes {
+                    let reviewed_probability = reviewed[&node.event.id];
+                    if reviewed_probability != node.marginal_probability {
+                        return Err(McpToolError::failed_precondition(format!(
+                            "Cannot declare this reviewed tree: reviewed_marginals for event '{}' show {}, but the event definitions recompute to {}. No forecast was written. Re-quantify and review the tree before declaring.",
+                            node.event.id, reviewed_probability, node.marginal_probability
+                        )));
+                    }
+                }
+            }
             let mut store = self.forecast_store.lock().unwrap_or_else(|e| e.into_inner());
             require_loaded(store.load_error())?;
             let now = store.now();

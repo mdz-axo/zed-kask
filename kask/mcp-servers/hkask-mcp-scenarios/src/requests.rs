@@ -351,6 +351,9 @@ pub struct OutcomeEntry {
 pub struct DeclareRequest {
     pub forecast_id: String,
     pub events: Vec<ScenarioEvent>,
+    /// When declaring from a reviewed tree, supply its marginal for every event ID.
+    /// A mismatch refuses the declaration; this does not override the event model.
+    pub reviewed_marginals: Option<std::collections::BTreeMap<String, f64>>,
     /// Exact RFC 3339 outcome cutoff for every event ID, with no missing or
     /// extra IDs. Declaration must precede it; resolution cannot precede it.
     pub resolution_at: std::collections::BTreeMap<String, chrono::DateTime<chrono::Utc>>,

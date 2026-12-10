@@ -167,7 +167,7 @@ full derivation is in git history — see the Redesign record):
 
 | Tool | Description | Key params |
 |------|-------------|------------|
-| `scenario_declare` | Freeze full events/marginals, exact event-ID → RFC 3339 UTC cutoff map and caller-reported resolver. Keys exactly match events; cutoff UTC dates match descriptive deadlines; declared_at is strictly before cutoff. Whole manifest journals atomically; identical same-ID retries are idempotent even after cutoff, changed declarations conflict. Withheld-market scaffolds are ineligible. | `forecast_id`, `events`, `resolution_at`, `resolver` |
+| `scenario_declare` | Freeze full events/marginals, exact event-ID → RFC 3339 UTC cutoff map and caller-reported resolver. Keys exactly match events; cutoff UTC dates match descriptive deadlines; declared_at is strictly before cutoff. Whole manifest journals atomically; identical same-ID retries are idempotent even after cutoff, changed declarations conflict. Withheld-market scaffolds are ineligible. A reviewed tree must supply its marginals; any mismatch refuses declaration. | `forecast_id`, `events`, `resolution_at`, `resolver`, `reviewed_marginals` (for reviewed trees) |
 | `scenario_score` | Resolve a stored timestamped prospective declaration at/after its frozen cutoff by `forecast_id`; the declaration (events, resolver, cutoffs) is read from the store, not resent. Score stored marginals. Duplicate/conflicting outcomes fail; unmatched outcomes are listed and ignored. Old date-only/undeclared history is unscored. Raw loss has no quality bands. | `forecast_id`, `outcomes` |
 | `scenario_calibration` | Calibration curve from stored forecasts (10 probability bins, actual hit rate vs mean forecast), optionally filtered by subject. | `subject` |
 
@@ -211,7 +211,12 @@ eligibility/source limits, not score labels.
 `resolution_at: { event_id: RFC3339_UTC_timestamp }`. Keys exactly match event IDs;
 each cutoff's UTC date matches its descriptive `deadline`. Admission requires
 `declared_at < cutoff`; scoring requires `now >= cutoff`. A resolver name records
-a caller-reported source rule, not authenticated evidence.
+a caller-reported source rule, not authenticated evidence. When declaring from a
+reviewed tree, pass `reviewed_marginals` keyed by every event ID, as the Scenarios
+panel does. The server refuses mismatches before writing; the values are a check,
+not an override. Evidence-updated marginals that the event definitions cannot
+reproduce are inspectable but not declarable. Direct declarations from event
+definitions without a reviewed tree omit `reviewed_marginals`.
 
 `ForecastStore` (`src/superforecast/store.rs`) writes the complete declaration
 manifest as ONE synced journal batch before publishing any member. Identical
