@@ -9,10 +9,11 @@
 #
 # Scan set: kask/ plus every file that differs from the upstream commit
 # pinned in duplication-scan-base.txt (the second parent of the last
-# upstream merge), filtered to source extensions. The pin — not a live
-# upstream ref — defines the set, so a bare CI clone (no upstream remote,
-# depth 1 plus one fetched commit) computes the same set as a full clone.
-# Refresh the pin in the upstream-merge commit, the same doctrine as the
+# upstream merge, or the merge-base with upstream/main after a rebase-based
+# sync), filtered to source extensions. The pin — not a live upstream ref —
+# defines the set, so a bare CI clone (no upstream remote, depth 1 plus one
+# fetched commit) computes the same set as a full clone. Refresh the pin in
+# the upstream-merge or upstream-rebase commit, the same doctrine as the
 # dead-code baseline: refreshing is part of reviewing what upstream brought.
 # check-duplication-pin.sh enforces that doctrine mechanically.
 #
