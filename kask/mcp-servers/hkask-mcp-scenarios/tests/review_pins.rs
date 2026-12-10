@@ -108,15 +108,8 @@ async fn an_argument_the_tool_does_not_name_is_refused() {
     assert_eq!(kind, None);
     assert!(message.contains("has_dedline"), "{message}");
 
-    for tool in ScenariosServer::combined_router().list_all() {
-        let schema = serde_json::to_value(&tool.input_schema).expect("schema");
-        assert_eq!(
-            schema["additionalProperties"],
-            json!(false),
-            "{} must declare its arguments closed",
-            tool.name
-        );
-    }
+    let tools = ScenariosServer::combined_router().list_all();
+    hkask_mcp_test_support::schema::assert_closed_schemas(&tools, &[]);
 }
 
 // ── SC-09: closed vocabularies ─────────────────────────────────────────
