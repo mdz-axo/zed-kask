@@ -16,19 +16,23 @@
 use std::sync::Arc;
 
 use hkask_mcp_server::server::{McpToolError, execute_tool};
-use hkask_types::AnyJsonValue;
 use hkask_types::McpErrorKind;
+use hkask_types::template::LLMParameters;
 use hkask_types::tool_schema::optional_string_enum;
+use hkask_types::{AnyJsonValue, ChatMessage, InferenceError};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_handler, tool_router};
 use schemars::{JsonSchema, json_schema};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
-use hkask_experimentation::store::ExperimentationStore;
+use hkask_experimentation::store::{
+    DispatchReservation, DispatchReservationOutcome, ExperimentationStore,
+};
 use hkask_experimentation::types::{
     DisqualifierOutcome, ExperimentStatus, ExperimentationError, FitnessKind, LAYERS, Prediction,
-    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_CHALLENGER,
-    VARIANT_ROLES, validate_design_spec, validate_rubrics,
+    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, VARIANT_ROLE_BASELINE,
+    VARIANT_ROLE_CHALLENGER, VARIANT_ROLES, validate_design_spec, validate_rubrics,
 };
 
 hkask_mcp_server::mcp_server!(
@@ -48,7 +52,8 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
         ExperimentationError::ExperimentNotFound(_)
         | ExperimentationError::ContinuationNotFound(_)
         | ExperimentationError::VariantNotFound(_)
-        | ExperimentationError::ArtifactNotFound(_) => McpToolError::not_found(error.to_string()),
+        | ExperimentationError::ArtifactNotFound(_)
+        | ExperimentationError::DispatchNotFound(_) => McpToolError::not_found(error.to_string()),
         ExperimentationError::VariantNotInExperiment(..)
         | ExperimentationError::UnknownLayer(_)
         | ExperimentationError::BlankOptional(_)
@@ -86,6 +91,9 @@ pub fn map_experimentation_error(error: ExperimentationError) -> McpToolError {
             McpToolError::invalid_argument(error.to_string())
         }
         ExperimentationError::ExperimentResolved(_)
+        | ExperimentationError::DispatchDigestConflict(..)
+        | ExperimentationError::DispatchDigestMismatch { .. }
+        | ExperimentationError::DispatchRequiresBaseline(_)
         | ExperimentationError::DuplicateBaseline(..)
         | ExperimentationError::BudgetExhausted(..)
         | ExperimentationError::AlreadySealed(..)
@@ -141,6 +149,91 @@ fn require_runs(runs: &[String], run_count: u64) -> Result<(), McpToolError> {
         return Err(map_experimentation_error(
             ExperimentationError::RunCountInvalid(run_count),
         ));
+    }
+    Ok(())
+}
+
+/// The exact destination a dispatch will use: the editor IPC socket when
+/// configured, otherwise the provider route for the requested model.
+fn dispatch_destination(model: &str) -> String {
+    if let Ok(path) = std::env::var("HKASK_INFERENCE_SOCKET") {
+        if !path.trim().is_empty() {
+            return format!("ipc://{path}");
+        }
+    }
+    let config = hkask_inference::InferenceConfig::from_env();
+    let base = if model.starts_with("OpenRouter/") {
+        &config.openrouter_base_url
+    } else if model.starts_with("ollama/") {
+        &config.ollama_base_url
+    } else if model.starts_with("RunPod/") {
+        return format!("runpod://{model}");
+    } else {
+        match config.default_provider {
+            hkask_inference::ProviderId::OpenRouter => &config.openrouter_base_url,
+            hkask_inference::ProviderId::Ollama => &config.ollama_base_url,
+            hkask_inference::ProviderId::Runpod => return format!("runpod://{model}"),
+        }
+    };
+    format!("{base}/chat/completions")
+}
+
+/// The canonical dispatch envelope. The digest binds exactly these bytes:
+/// destination, model, messages, sampling parameters, and run count.
+fn dispatch_body(
+    destination: &str,
+    model: &str,
+    messages: &[DispatchMessage],
+    temperature: f32,
+    top_p: f32,
+    run_count: u64,
+) -> serde_json::Value {
+    let messages = messages
+        .iter()
+        .map(|message| {
+            serde_json::json!({
+                "role": message.role,
+                "content": message.content,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "destination": destination,
+        "model": model,
+        "messages": messages,
+        "parameters": {
+            "temperature": temperature,
+            "top_p": top_p,
+        },
+        "run_count": run_count,
+    })
+}
+
+fn request_digest(body: &serde_json::Value) -> String {
+    let bytes = serde_json::to_vec(body).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn validate_dispatch_messages(messages: &[DispatchMessage]) -> Result<(), McpToolError> {
+    if messages.is_empty() {
+        return Err(map_experimentation_error(ExperimentationError::Empty(
+            "messages",
+        )));
+    }
+    for message in messages {
+        if !matches!(message.role.as_str(), "system" | "user" | "assistant") {
+            return Err(McpToolError::invalid_argument(format!(
+                "message role must be system, user, or assistant; got {:?}",
+                message.role
+            )));
+        }
+        if message.content.trim().is_empty() {
+            return Err(map_experimentation_error(ExperimentationError::Empty(
+                "message content",
+            )));
+        }
     }
     Ok(())
 }
@@ -331,6 +424,57 @@ pub struct SelectionRecordRequest {
     /// and any triggered disqualifier voids selection.
     #[serde(default)]
     pub rubric_outcomes: Vec<DisqualifierOutcome>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DispatchMessage {
+    /// Message role: `system`, `user`, or `assistant`.
+    pub role: String,
+    /// Message content.
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentDispatchRequest {
+    pub experiment_id: String,
+    pub variant_id: String,
+    /// Caller-defined step identity, unique within the variant. Replaying the
+    /// same step returns the existing receipt without spending budget twice.
+    pub step_id: String,
+    /// Provider-prefixed model id (e.g. `OpenRouter/...`).
+    pub model: String,
+    /// The exact message array to send. The server injects no workspace,
+    /// memory, tools, or answer-key text.
+    pub messages: Vec<DispatchMessage>,
+    /// Sampling temperature; defaults to the inference parameter default.
+    pub temperature: Option<f32>,
+    /// Nucleus sampling top-p; defaults to the inference parameter default.
+    pub top_p: Option<f32>,
+    /// Runs this step spends against `budget.max_runs` (default 1).
+    pub run_count: Option<u64>,
+    /// Preview only: return the destination, body, and digest without
+    /// reserving budget or sending.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// The digest returned by a dry_run preview. Required to execute; the
+    /// server re-computes it and refuses a mismatch.
+    pub approved_digest: Option<String>,
+    /// Operator-supplied offline reply. When present, no model is called and
+    /// the receipt records `mode: scripted` with this text.
+    pub scripted_reply: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DispatchReceiptReadRequest {
+    /// The experiment the step belongs to.
+    pub experiment_id: String,
+    /// The variant the step belongs to.
+    pub variant_id: String,
+    /// The caller-defined step identity.
+    pub step_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -743,6 +887,230 @@ impl ExperimentationServer {
                 "count": experiments.len(),
                 "experiments": experiments,
             }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Preview or execute one bounded explicit-message inference step for a registered experiment variant. dry_run returns the exact destination, request body, and SHA-256 digest without reserving budget or sending. To execute, pass that digest as approved_digest: the server re-computes it, reserves run_count against budget.max_runs, dispatches the approved bytes through the inference port, and stores a durable receipt. Replaying the same experiment/variant/step returns the existing receipt without spending twice; a different digest is refused. Pre-seal, only the baseline variant may dispatch. scripted_reply records an operator-supplied offline reply (mode=scripted) instead of calling a model."
+    )]
+    pub async fn experiment_dispatch(
+        &self,
+        Parameters(request): Parameters<ExperimentDispatchRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "experiment_dispatch", async {
+            require_non_empty("experiment_id", &request.experiment_id)?;
+            require_non_empty("variant_id", &request.variant_id)?;
+            require_non_empty("step_id", &request.step_id)?;
+            require_non_empty("model", &request.model)?;
+            reject_blank("approved_digest", request.approved_digest.as_deref())?;
+            reject_blank("scripted_reply", request.scripted_reply.as_deref())?;
+            validate_dispatch_messages(&request.messages)?;
+            let run_count = request.run_count.unwrap_or(1);
+            if run_count == 0 || run_count > i64::MAX as u64 {
+                return Err(map_experimentation_error(
+                    ExperimentationError::RunCountInvalid(run_count),
+                ));
+            }
+            let experiment = self
+                .store
+                .experiment_by_id(&request.experiment_id)
+                .map_err(map_experimentation_error)?;
+            let variant = self
+                .store
+                .variant_by_id(&request.variant_id)
+                .map_err(map_experimentation_error)?;
+            if variant.experiment_id != request.experiment_id {
+                return Err(map_experimentation_error(
+                    ExperimentationError::VariantNotInExperiment(
+                        request.variant_id.clone(),
+                        request.experiment_id.clone(),
+                    ),
+                ));
+            }
+            let defaults = LLMParameters::default();
+            let temperature = request.temperature.unwrap_or(defaults.temperature);
+            let top_p = request.top_p.unwrap_or(defaults.top_p);
+            let destination = dispatch_destination(&request.model);
+            let body = dispatch_body(
+                &destination,
+                &request.model,
+                &request.messages,
+                temperature,
+                top_p,
+                run_count,
+            );
+            let digest = request_digest(&body);
+            let existing = self
+                .store
+                .dispatch_receipt_by_step(
+                    &request.experiment_id,
+                    &request.variant_id,
+                    &request.step_id,
+                )
+                .map_err(map_experimentation_error)?;
+
+            if request.dry_run {
+                let used = self
+                    .store
+                    .used_run_count(&request.experiment_id)
+                    .map_err(map_experimentation_error)?;
+                let sealed = self
+                    .store
+                    .seal_for_experiment(&request.experiment_id)
+                    .map_err(map_experimentation_error)?
+                    .is_some();
+                let dispatch_allowed = experiment.status != ExperimentStatus::Resolved
+                    && (sealed || variant.role == VARIANT_ROLE_BASELINE);
+                return Ok(serde_json::json!({
+                    "dry_run": true,
+                    "request_digest": digest,
+                    "destination": destination,
+                    "requested_model": request.model,
+                    "body": body,
+                    "run_count": run_count,
+                    "dispatch_allowed": dispatch_allowed,
+                    "budget": {
+                        "max_runs": experiment.max_runs,
+                        "used_runs": used,
+                        "remaining_runs": experiment.max_runs.saturating_sub(used),
+                    },
+                    "existing_receipt": existing,
+                }));
+            }
+
+            let approved = request.approved_digest.as_deref().ok_or_else(|| {
+                McpToolError::invalid_argument(
+                    "approved_digest is required to execute a dispatch; call with dry_run first",
+                )
+            })?;
+            if approved != digest {
+                return Err(map_experimentation_error(
+                    ExperimentationError::DispatchDigestMismatch {
+                        approved: approved.to_string(),
+                        computed: digest,
+                    },
+                ));
+            }
+            let mode = if request.scripted_reply.is_some() {
+                "scripted"
+            } else {
+                "live"
+            };
+            let outcome = self
+                .store
+                .reserve_dispatch(DispatchReservation {
+                    experiment_id: &request.experiment_id,
+                    variant_id: &request.variant_id,
+                    step_id: &request.step_id,
+                    request_digest: &digest,
+                    destination: &destination,
+                    requested_model: &request.model,
+                    mode,
+                    run_count,
+                })
+                .map_err(map_experimentation_error)?;
+            let receipt = match outcome {
+                DispatchReservationOutcome::Existing(existing) => {
+                    if existing.request_digest != digest {
+                        return Err(map_experimentation_error(
+                            ExperimentationError::DispatchDigestConflict(
+                                request.experiment_id.clone(),
+                                request.variant_id.clone(),
+                                request.step_id.clone(),
+                            ),
+                        ));
+                    }
+                    return Ok(serde_json::json!({
+                        "replayed": true,
+                        "receipt": existing,
+                    }));
+                }
+                DispatchReservationOutcome::Reserved(receipt) => receipt,
+            };
+
+            let (status, reported_model, result_text, error) =
+                if let Some(scripted) = request.scripted_reply {
+                    (
+                        "success",
+                        Some("scripted".to_string()),
+                        Some(scripted),
+                        None,
+                    )
+                } else {
+                    let port = hkask_inference::resolve_inference_port();
+                    let messages = request
+                        .messages
+                        .iter()
+                        .map(|message| ChatMessage {
+                            role: message.role.clone(),
+                            content: message.content.clone(),
+                        })
+                        .collect::<Vec<_>>();
+                    let parameters = LLMParameters {
+                        temperature,
+                        top_p,
+                        ..LLMParameters::default()
+                    };
+                    match port
+                        .generate_with_messages(&messages, &parameters, Some(&request.model), None)
+                        .await
+                    {
+                        Ok(result) => ("success", Some(result.model), Some(result.text), None),
+                        Err(error) => {
+                            let status = match &error {
+                                InferenceError::Timeout(_) | InferenceError::Connection(_) => {
+                                    "uncertain"
+                                }
+                                _ => "failure",
+                            };
+                            (status, None, None, Some(error.to_string()))
+                        }
+                    }
+                };
+            let receipt = self
+                .store
+                .complete_dispatch(
+                    &receipt.id,
+                    status,
+                    reported_model.as_deref(),
+                    result_text.as_deref(),
+                    error.as_deref(),
+                )
+                .map_err(map_experimentation_error)?;
+            Ok(serde_json::json!({
+                "replayed": false,
+                "receipt": receipt,
+            }))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read the server-owned dispatch receipt for one experiment/variant/step: approved request digest, destination, requested and reported model, mode, status, result or error, and run_count. Use it to inspect a dispatched step before scoring."
+    )]
+    pub async fn experiment_dispatch_receipt(
+        &self,
+        Parameters(DispatchReceiptReadRequest {
+            experiment_id,
+            variant_id,
+            step_id,
+        }): Parameters<DispatchReceiptReadRequest>,
+    ) -> Result<String, McpToolError> {
+        execute_tool(self, "experiment_dispatch_receipt", async {
+            require_non_empty("experiment_id", &experiment_id)?;
+            require_non_empty("variant_id", &variant_id)?;
+            require_non_empty("step_id", &step_id)?;
+            let receipt = self
+                .store
+                .dispatch_receipt_by_step(&experiment_id, &variant_id, &step_id)
+                .map_err(map_experimentation_error)?
+                .ok_or_else(|| {
+                    McpToolError::not_found(format!(
+                        "no dispatch receipt for {experiment_id}/{variant_id}/{step_id}"
+                    ))
+                })?;
+            Ok(serde_json::json!({ "receipt": receipt }))
         })
         .await
     }

@@ -130,6 +130,13 @@ For each type designed, ask:
 - What happens when an error occurs at each step?
 - What happens when the system is shut down mid-operation?
 
+### 2b. Audit the Test Oracle
+
+For every proposed test, name the independent oracle and the refactor it must
+survive. A test coupled to private APIs, or one that re-implements the
+production algorithm, is a gap. A property without a shrinking regression
+witness is incomplete.
+
 ### 3. Challenge Assumptions
 
 The proposal made claims about correctness, performance, or safety. Test them:

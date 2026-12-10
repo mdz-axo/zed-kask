@@ -322,6 +322,7 @@ the assembler of that record, not an authority superior to the assessor.
 | `decision` | string | The acceptance decision the rubric supports. |
 | `scope` | string | Bounded context and exclusions. |
 | `anchors` | array | Non-empty `{term, rung, source}` records from `onto_anchor`; coarse or unresolved anchors remain visible. |
+| `domain_ontologies` | array | `{name, authority, locator, coverage, pinned}` records naming the established/published ontologies the expert identifies for the domain; empty only when the expert confirms none apply. A load-bearing term left coarse in `anchors` while a named domain ontology defines it must cite that ontology's concept IRI and definition, or record why it does not. |
 | `reference_classes` | array | Non-empty `{name, source, comparability, standard_setting_use, validation_use}` records; no synthetic prior when none is comparable. A class that informs neither standard setting nor validation remains a lead. |
 | `evidence_sources` | array | Non-empty `{name, locator, kind}` records. |
 | `authority_roles` | array | Non-empty `{role, domain}` records. These are assessment roles; legal acceptance authority is recorded separately on the pack when applicable. |
@@ -333,7 +334,10 @@ the assembler of that record, not an authority superior to the assessor.
 
 **Focusing operator.** A domain profile is built by: (1) triage of artifact
 class, decision, scope, and evidence; (2) `onto_anchor` resolution of
-load-bearing terms; (3) source-bound reference-class selection; (4) optional
+load-bearing terms; (2b) expert identification of established domain
+ontologies, recorded in `domain_ontologies`, with coarse terms checked
+against them before remaining coarse; (3) source-bound reference-class
+selection; (4) optional
 Fermi question generation with 3–7 children per branch, depth ≤3, and
 fan-in ≤3; (5) leaf stopping only when one evidence source, one authority,
 and one verdict can assess the leaf; (6) expert recomposition. A branch that

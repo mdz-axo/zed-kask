@@ -3,8 +3,16 @@
 contract:
   input:
     task: string
-    surface_map: object
-    adjudicated: object
+    surface_map:
+      type: object
+      required_fields:
+        target: string
+        priority_surfaces: array
+    adjudicated:
+      type: object
+      required_fields:
+        findings: array
+        surfaces: array
   output:
     report: object
 ---

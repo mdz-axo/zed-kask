@@ -7998,6 +7998,7 @@ dependencies = [
  "chrono",
  "hkask-bridge-ontology",
  "hkask-experimentation",
+ "hkask-inference",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
  "hkask-storage",
@@ -8007,6 +8008,7 @@ dependencies = [
  "schemars 1.0.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]

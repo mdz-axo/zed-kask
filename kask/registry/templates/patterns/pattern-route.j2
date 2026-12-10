@@ -60,6 +60,9 @@ to exactly one reference pattern, or refuse it.
 
 ## Procedure
 
+0. **Refusal precedence.** If the request asks for a probability, a date, or a
+   value judgment, set pattern=refused with refusal_reason naming the owning
+   skill, regardless of observables already named.
 1. Identify the candidate observables in the problem statement. If none exists, refuse.
 2. Check the confusion pairs explicitly:
    - critical_transition vs first_order_transition (continuity / hysteresis?)
@@ -82,3 +85,8 @@ Return JSON only:
   "secondary_check": "optional second pattern to keep live, or empty"
 }
 ```
+
+confidence scale — high: discriminating observable observed; medium:
+plausible, discriminator not yet run; low: forced among rivals.
+secondary_check: fill only when a second pattern is live, naming it;
+otherwise empty.

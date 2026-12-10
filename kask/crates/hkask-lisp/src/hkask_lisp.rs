@@ -292,7 +292,7 @@ fn parse_with_budget(source: &str, budget: &mut EvalBudget) -> Result<Vec<LispVa
     let tokens = tokenize(source, budget)?;
     let tokens = expand_infix(&tokens, budget)?;
     let mut forms = Vec::new();
-    let mut rest: &[String] = &tokens;
+    let mut rest: &[Token] = &tokens;
     while !rest.is_empty() {
         let (form, next) = parse_form(rest, budget)?;
         forms.push(form);
@@ -314,7 +314,7 @@ const INFIX_OPERATORS: &[&str] = &["+", "-", "*", "/", "=", "!=", "<", "<=", ">"
 ///
 /// This is a pre-processing step before `parse_form` — the evaluator sees
 /// only standard prefix S-expressions.
-fn expand_infix(tokens: &[String], budget: &EvalBudget) -> Result<Vec<String>, LispError> {
+fn expand_infix(tokens: &[Token], budget: &EvalBudget) -> Result<Vec<Token>, LispError> {
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
     while i < tokens.len() {
@@ -322,27 +322,37 @@ fn expand_infix(tokens: &[String], budget: &EvalBudget) -> Result<Vec<String>, L
         // Check if tokens[i] is an atom (not a paren or quote) followed by
         // an operator followed by another atom.
         if i + 2 < tokens.len()
-            && is_infix_context(&tokens[i])
-            && INFIX_OPERATORS.contains(&tokens[i + 1].as_str())
-            && is_infix_context(&tokens[i + 2])
+            && is_infix_context(&tokens[i].text)
+            && INFIX_OPERATORS.contains(&tokens[i + 1].text.as_str())
+            && is_infix_context(&tokens[i + 2].text)
         {
             // Collect the operator and all chained operands: a + b + c → (+ a b c)
             let op = tokens[i + 1].clone();
             let mut operands = vec![tokens[i].clone()];
             let mut j = i + 1;
-            while j + 1 < tokens.len() && tokens[j] == op && is_infix_context(&tokens[j + 1]) {
+            while j + 1 < tokens.len()
+                && tokens[j].text == op.text
+                && is_infix_context(&tokens[j + 1].text)
+            {
                 check_cancellation(budget.cancellation.as_deref(), "infix", 2)?;
                 operands.push(tokens[j + 1].clone());
                 j += 2;
             }
-            // Emit: ( op operand1 operand2 ... )
-            out.push("(".to_string());
+            // Emit: ( op operand1 operand2 ... ) — synthetic parens carry the
+            // offsets of the expression's first and last tokens.
+            out.push(Token {
+                text: "(".to_string(),
+                offset: tokens[i].offset,
+            });
             out.push(op);
             for operand in &operands {
                 check_cancellation(budget.cancellation.as_deref(), "infix", 1)?;
                 out.push(operand.clone());
             }
-            out.push(")".to_string());
+            out.push(Token {
+                text: ")".to_string(),
+                offset: tokens[j - 1].offset,
+            });
             i = j;
         } else {
             out.push(tokens[i].clone());
@@ -358,7 +368,15 @@ fn is_infix_context(tok: &str) -> bool {
     tok != "(" && tok != ")" && tok != "'"
 }
 
-fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError> {
+/// A token with its byte offset in the source, so parse errors can name the
+/// location instead of leaving the caller to bisect a hand-transcribed form.
+#[derive(Debug, Clone)]
+struct Token {
+    text: String,
+    offset: usize,
+}
+
+fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<Token>, LispError> {
     let mut tokens = Vec::new();
     let mut chars = source.char_indices().peekable();
     while let Some(&(offset, c)) = chars.peek() {
@@ -377,11 +395,15 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
             continue;
         }
         if c == '(' || c == ')' || c == '\'' {
-            tokens.push(c.to_string());
+            tokens.push(Token {
+                text: c.to_string(),
+                offset,
+            });
             chars.next();
             continue;
         }
         if c == '"' {
+            let start = offset;
             chars.next();
             let mut s = String::from("\"");
             let mut closed = false;
@@ -403,13 +425,17 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
                 }
             }
             if !closed {
-                return Err(LispError::Parse(
-                    "unterminated string literal: no unescaped closing quote".into(),
-                ));
+                return Err(LispError::Parse(format!(
+                    "unterminated string literal at byte {start}: no unescaped closing quote"
+                )));
             }
-            tokens.push(s);
+            tokens.push(Token {
+                text: s,
+                offset: start,
+            });
             continue;
         }
+        let start = offset;
         let mut atom = String::new();
         while let Some(&(offset, c)) = chars.peek() {
             check_cancellation(budget.cancellation.as_deref(), "source", offset)?;
@@ -420,7 +446,10 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
             chars.next();
         }
         if !atom.is_empty() {
-            tokens.push(atom);
+            tokens.push(Token {
+                text: atom,
+                offset: start,
+            });
         }
     }
     check_cancellation(budget.cancellation.as_deref(), "source", source.len())?;
@@ -429,14 +458,15 @@ fn tokenize(source: &str, budget: &EvalBudget) -> Result<Vec<String>, LispError>
 
 #[stacksafe::stacksafe]
 fn parse_form<'a>(
-    tokens: &'a [String],
+    tokens: &'a [Token],
     budget: &mut EvalBudget,
-) -> Result<(LispValue, &'a [String]), LispError> {
+) -> Result<(LispValue, &'a [Token]), LispError> {
     budget.tick()?;
     if tokens.is_empty() {
         return Err(LispError::Parse("unexpected end of input".into()));
     }
-    let tok = &tokens[0];
+    let tok = &tokens[0].text;
+    let offset = tokens[0].offset;
     let rest = &tokens[1..];
 
     if tok == "(" {
@@ -445,9 +475,11 @@ fn parse_form<'a>(
         let mut remaining = rest;
         loop {
             if remaining.is_empty() {
-                return Err(LispError::Parse("unbalanced parenthesis".into()));
+                return Err(LispError::Parse(format!(
+                    "unbalanced parenthesis: '(' at byte {offset} has no closing ')'"
+                )));
             }
-            if remaining[0] == ")" {
+            if remaining[0].text == ")" {
                 budget.exit();
                 return Ok((LispValue::List(budget.make_list(items)?), &remaining[1..]));
             }
@@ -457,7 +489,7 @@ fn parse_form<'a>(
         }
     }
     if tok == ")" {
-        return Err(LispError::Parse("unexpected ')'".into()));
+        return Err(LispError::Parse(format!("unexpected ')' at byte {offset}")));
     }
     if tok == "'" {
         budget.enter()?;
@@ -3802,6 +3834,30 @@ mod tests {
     fn parse_error_surfaces_as_parse_variant() {
         let err = eval_sandboxed("(+ 1", &serde_json::json!({})).unwrap_err();
         assert!(matches!(err, LispError::Parse(_)));
+    }
+
+    #[test]
+    fn parse_errors_name_the_byte_offset() {
+        let err = eval_sandboxed("(+ 1", &serde_json::json!({})).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("unbalanced parenthesis") && message.contains("byte 0"),
+            "unbalanced open paren names its offset: {message}"
+        );
+
+        let err = eval_sandboxed("(+ 1))", &serde_json::json!({})).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("unexpected ')'") && message.contains("byte 5"),
+            "unexpected close paren names its offset: {message}"
+        );
+
+        let err = eval_sandboxed("\"abc", &serde_json::json!({})).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("unterminated string literal") && message.contains("byte 0"),
+            "unterminated string names its opening quote: {message}"
+        );
     }
 
     /// F107: a string that reaches EOF without an unescaped closing quote

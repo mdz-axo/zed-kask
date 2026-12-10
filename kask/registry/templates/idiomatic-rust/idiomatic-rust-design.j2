@@ -138,6 +138,36 @@ Run the Rust API Guidelines checklist against the proposed public API:
 - The guidelines are the citable anchor for API design; clippy does not lint
   naming, `#[must_use]`, `Send`/`Sync`, or `Debug`/`Display` conformance.
 
+### 7. Test Design and Oracle Independence
+
+- State the test seam as data-in/data-out: a `check(input, expected)` function
+  that survives internal refactors. Test features, not private implementation.
+- For each invariant, name the independent oracle: a reference implementation,
+  round-trip, metamorphic relation, or exhaustive small domain. A test that
+  re-implements the production algorithm is not independent.
+- Choose the layer deliberately: property tests for input-domain invariants,
+  compile-fail tests for type-level guarantees, expectation/snapshot tests for
+  complex outputs, and a minimal regression witness for each fixed bug.
+- Keep tests fast: avoid I/O in the core seam, consolidate integration tests
+  into one binary, and do not hide slow tests behind `#[cfg]`.
+
+### 8. Dependency and API Evolution
+
+- For each new dependency, run `cargo deny --config kask/deny.toml check` and
+  record maintenance, MSRV, license, and transitive-cost evidence. Reject a
+  dependency that is only a shallow wrapper.
+- If the crate has a published baseline or release tag, run
+  `cargo semver-checks check-release`. If no baseline exists, say so and rely
+  on the API-guidelines checklist rather than inventing one.
+
+### 9. Compile-Time and Test-Time Cost
+
+- State the compile-time and test-time effect of the design: generic/macro
+  expansion, integration-test binaries, and doctests.
+- Prefer one integration-test binary; for internal crates, consider
+  `doctest = false` when doctest linking dominates. Do not add abstraction
+  whose compile-time cost exceeds its benefit.
+
 ## Output
 
 ```json

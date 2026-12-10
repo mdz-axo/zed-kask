@@ -713,6 +713,13 @@ fn resolve_template_path(
     }
 }
 
+/// Validate the context against the template's `contract.input` mapping.
+///
+/// Each input spec is a type string (`string`, `string|null`, …) or a mapping
+/// with `type`, `required` (default true), `default`, `non_blank`, and
+/// `required_fields`. `required_fields` names the fields an object input must
+/// carry; a missing one is reported as `parent.field` so a nested gap is
+/// legible instead of surfacing as an opaque Jinja undefined error.
 fn validate_contract_inputs(
     content: &str,
     context: &std::collections::HashMap<String, serde_json::Value>,
@@ -744,6 +751,41 @@ fn validate_contract_inputs(
         return Err(format!(
             "missing required input field(s): {}",
             missing.join(", ")
+        ));
+    }
+
+    // Nested required fields: an object input may declare `required_fields`
+    // (a mapping of field name -> type/spec). When the object is present,
+    // each declared field must be present; a missing one is reported with
+    // its dotted path so the caller can name the gap instead of hitting an
+    // opaque Jinja undefined error. Subfield specs honor the same
+    // required/default/nullable rules as top-level inputs.
+    let mut missing_nested = inputs
+        .iter()
+        .filter_map(|(name, specification)| {
+            let name = name.as_str()?;
+            let required_fields = specification
+                .get("required_fields")
+                .and_then(serde_yaml::Value::as_mapping)?;
+            let object = context.get(name)?.as_object()?;
+            Some(
+                required_fields
+                    .iter()
+                    .filter_map(|(field, field_spec)| {
+                        let field = field.as_str()?;
+                        (contract_input_is_required(field_spec) && !object.contains_key(field))
+                            .then(|| format!("{name}.{field}"))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten()
+        .collect::<Vec<_>>();
+    missing_nested.sort();
+    if !missing_nested.is_empty() {
+        return Err(format!(
+            "missing required input field(s): {}",
+            missing_nested.join(", ")
         ));
     }
 

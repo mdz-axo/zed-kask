@@ -852,6 +852,32 @@ pub struct DisqualifierOutcome {
     pub evidence_ref: Option<String>,
 }
 
+/// A server-owned dispatch receipt — the durable record of one bounded
+/// explicit-message inference step. The receipt binds the approved request
+/// digest to the experiment/variant/step identity, the destination, the
+/// requested and reported model, and the result or error. A `reserved` row
+/// is a budget-spending dispatch whose outcome is not yet recorded (a crash
+/// leaves it visible as uncertain, never silently unspent).
+#[derive(Debug, Clone, Serialize)]
+pub struct DispatchReceipt {
+    pub id: String,
+    pub experiment_id: String,
+    pub variant_id: String,
+    pub step_id: String,
+    pub request_digest: String,
+    pub destination: String,
+    pub requested_model: String,
+    /// `live` (inference port) or `scripted` (operator-supplied offline reply).
+    pub mode: String,
+    /// `reserved` | `success` | `failure` | `uncertain`.
+    pub status: String,
+    pub reported_model: Option<String>,
+    pub result_text: Option<String>,
+    pub error: Option<String>,
+    pub run_count: u64,
+    pub created_at: String,
+}
+
 /// A selection fossil — selected and rejected both retained (§P8.7-Q4).
 #[derive(Debug, Clone, Serialize)]
 pub struct SelectionRecord {
@@ -981,6 +1007,18 @@ pub enum ExperimentationError {
     VariantNotInExperiment(String, String),
     #[error("no experiment or variant has id {0}")]
     ArtifactNotFound(String),
+    #[error("no dispatch receipt for {0}")]
+    DispatchNotFound(String),
+    #[error(
+        "dispatch for experiment {0} variant {1} step {2} is already bound to a different request digest"
+    )]
+    DispatchDigestConflict(String, String, String),
+    #[error(
+        "dispatch approved digest does not match the computed request: approved {approved}, computed {computed}"
+    )]
+    DispatchDigestMismatch { approved: String, computed: String },
+    #[error("experiment {0} is not sealed — only the baseline variant may dispatch before sealing")]
+    DispatchRequiresBaseline(String),
     #[error("layer must be one of {}; got {:?}", LAYERS.join(", "), .0)]
     UnknownLayer(String),
     #[error("{0} must not be blank when supplied; omit the field instead")]

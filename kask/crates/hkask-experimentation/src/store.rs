@@ -21,14 +21,20 @@ use sha2::{Digest, Sha256};
 /// Maximum variant-ancestry walk before a parent cycle is suspected.
 const MAX_VARIANT_ANCESTRY: usize = 128;
 
+/// Column order for every `dispatch_receipts` read.
+const DISPATCH_COLUMNS: &str = "id, experiment_id, variant_id, step_id, request_digest, \
+     destination, requested_model, mode, status, reported_model, result_text, error, run_count, \
+     created_at";
+
 use crate::read_model::{ExperimentReadModel, PriorOutcomeView};
 use crate::reliability::{ReliabilityAssessment, ReliabilitySettings, classify_selection_fossil};
 use crate::types::{
-    DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus, ExperimentSummary,
-    ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord, FitnessKind,
-    FitnessRecord, MeasurementStage, Prediction, RUBRIC_KIND_DISQUALIFIER, ResolutionToken, Rubric,
-    ScientificHeadroom, ScientificOutcome, SealRecord, SelectionRecord, VARIANT_ROLE_ABLATION,
-    VARIANT_ROLE_BASELINE, VARIANT_ROLES, VariantRecord, validate_eval_set_size,
+    DispatchReceipt, DisqualifierOutcome, ExperimentHealth, ExperimentRecord, ExperimentStatus,
+    ExperimentSummary, ExperimentationError, ExperimentationHealthSnapshot, FinalEvaluationRecord,
+    FitnessKind, FitnessRecord, MeasurementStage, Prediction, RUBRIC_KIND_DISQUALIFIER,
+    ResolutionToken, Rubric, ScientificHeadroom, ScientificOutcome, SealRecord, SelectionRecord,
+    VARIANT_ROLE_ABLATION, VARIANT_ROLE_BASELINE, VARIANT_ROLES, VariantRecord,
+    validate_eval_set_size,
 };
 
 /// Serialize a column value as canonical JSON text. `?Sized` admits slice
@@ -203,6 +209,25 @@ fn experiment_from_row(row: &DbRow) -> Result<ExperimentRecord, ExperimentationE
     })
 }
 
+fn dispatch_from_row(row: &DbRow) -> Result<DispatchReceipt, ExperimentationError> {
+    Ok(DispatchReceipt {
+        id: row.get_str(0)?.to_string(),
+        experiment_id: row.get_str(1)?.to_string(),
+        variant_id: row.get_str(2)?.to_string(),
+        step_id: row.get_str(3)?.to_string(),
+        request_digest: row.get_str(4)?.to_string(),
+        destination: row.get_str(5)?.to_string(),
+        requested_model: row.get_str(6)?.to_string(),
+        mode: row.get_str(7)?.to_string(),
+        status: row.get_str(8)?.to_string(),
+        reported_model: optional_text(row, 9),
+        result_text: optional_text(row, 10),
+        error: optional_text(row, 11),
+        run_count: required_int(row, 12)?,
+        created_at: row.get_str(13)?.to_string(),
+    })
+}
+
 fn variant_from_row(row: &DbRow) -> Result<VariantRecord, ExperimentationError> {
     Ok(VariantRecord {
         id: row.get_str(0)?.to_string(),
@@ -332,6 +357,27 @@ struct RecordWrite<'a> {
     final_evaluation: bool,
 }
 
+/// One dispatch reservation request. The server computes the digest and
+/// destination; the store owns the budget check and the durable receipt.
+#[derive(Debug, Clone, Copy)]
+pub struct DispatchReservation<'a> {
+    pub experiment_id: &'a str,
+    pub variant_id: &'a str,
+    pub step_id: &'a str,
+    pub request_digest: &'a str,
+    pub destination: &'a str,
+    pub requested_model: &'a str,
+    pub mode: &'a str,
+    pub run_count: u64,
+}
+
+/// The outcome of a reservation: a new receipt, or the existing receipt for
+/// the same experiment/variant/step (a replay — no budget spent twice).
+pub enum DispatchReservationOutcome {
+    Reserved(DispatchReceipt),
+    Existing(DispatchReceipt),
+}
+
 pub struct ExperimentationStore {
     driver: Arc<dyn DatabaseDriver>,
 }
@@ -416,9 +462,27 @@ impl ExperimentationStore {
                  scores TEXT NOT NULL, \
                  created_at TEXT NOT NULL \
              ); \
+             CREATE TABLE IF NOT EXISTS dispatch_receipts ( \
+                 id TEXT PRIMARY KEY, \
+                 experiment_id TEXT NOT NULL, \
+                 variant_id TEXT NOT NULL, \
+                 step_id TEXT NOT NULL, \
+                 request_digest TEXT NOT NULL, \
+                 destination TEXT NOT NULL, \
+                 requested_model TEXT NOT NULL, \
+                 mode TEXT NOT NULL, \
+                 status TEXT NOT NULL, \
+                 reported_model TEXT, \
+                 result_text TEXT, \
+                 error TEXT, \
+                 run_count INTEGER NOT NULL, \
+                 created_at TEXT NOT NULL, \
+                 UNIQUE (experiment_id, variant_id, step_id) \
+             ); \
              CREATE INDEX IF NOT EXISTS variants_by_experiment ON variants(experiment_id); \
              CREATE INDEX IF NOT EXISTS fitness_by_variant ON fitness_records(variant_id); \
-             CREATE INDEX IF NOT EXISTS selection_by_experiment ON selection_records(experiment_id)",
+             CREATE INDEX IF NOT EXISTS selection_by_experiment ON selection_records(experiment_id); \
+             CREATE INDEX IF NOT EXISTS dispatch_by_experiment ON dispatch_receipts(experiment_id)",
         )?;
         let fitness_cols = driver.query("PRAGMA table_info(fitness_records)", &[])?;
         let has_assumptions = fitness_cols
@@ -1354,6 +1418,238 @@ impl ExperimentationStore {
             &[DbValue::Text(experiment_id.to_string())],
         )?;
         rows.iter().map(|row| final_eval_from_row(row)).collect()
+    }
+
+    // ── Dispatch (bounded explicit-message inference) ───────────────────
+
+    /// The dispatch receipt for one experiment/variant/step, if any.
+    pub fn dispatch_receipt_by_step(
+        &self,
+        experiment_id: &str,
+        variant_id: &str,
+        step_id: &str,
+    ) -> Result<Option<DispatchReceipt>, ExperimentationError> {
+        let row = self.driver.query_optional(
+            &format!(
+                "SELECT {DISPATCH_COLUMNS} FROM dispatch_receipts \
+                 WHERE experiment_id = ?1 AND variant_id = ?2 AND step_id = ?3"
+            ),
+            &[
+                DbValue::Text(experiment_id.to_string()),
+                DbValue::Text(variant_id.to_string()),
+                DbValue::Text(step_id.to_string()),
+            ],
+        )?;
+        row.map(|row| dispatch_from_row(&row)).transpose()
+    }
+
+    fn dispatch_receipt_by_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<DispatchReceipt>, ExperimentationError> {
+        let row = self.driver.query_optional(
+            &format!("SELECT {DISPATCH_COLUMNS} FROM dispatch_receipts WHERE id = ?1"),
+            &[DbValue::Text(id.to_string())],
+        )?;
+        row.map(|row| dispatch_from_row(&row)).transpose()
+    }
+
+    /// The experiment's dispatch receipts, oldest first.
+    pub fn dispatch_receipts_for_experiment(
+        &self,
+        experiment_id: &str,
+    ) -> Result<Vec<DispatchReceipt>, ExperimentationError> {
+        let rows = self.driver.query(
+            &format!(
+                "SELECT {DISPATCH_COLUMNS} FROM dispatch_receipts \
+                 WHERE experiment_id = ?1 ORDER BY created_at"
+            ),
+            &[DbValue::Text(experiment_id.to_string())],
+        )?;
+        rows.iter().map(dispatch_from_row).collect()
+    }
+
+    /// Runs already spent against the experiment's ceiling: fitness records,
+    /// final evaluations, and dispatch receipts (a `reserved` receipt has
+    /// already committed its budget, so a crash cannot unspend it).
+    pub fn used_run_count(&self, experiment_id: &str) -> Result<u64, ExperimentationError> {
+        let row = self.driver.query_optional(
+            "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
+               WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
+               FROM final_evaluations WHERE experiment_id = ?1), 0) + \
+               COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
+               WHERE experiment_id = ?1), 0)",
+            &[DbValue::Text(experiment_id.to_string())],
+        )?;
+        let recorded = row.map(|row| row.get_int(0)).transpose()?.unwrap_or(0);
+        u64::try_from(recorded).map_err(|_| {
+            ExperimentationError::Serialization("negative recorded run total".to_string())
+        })
+    }
+
+    /// Reserve one dispatch step. The reservation is the budget spend: it
+    /// happens before any send, so a replay of the same step returns the
+    /// existing receipt without spending twice, and a crash leaves a
+    /// `reserved` row whose outcome is visibly uncertain. Pre-seal, only the
+    /// baseline variant may dispatch (the fitness ordering).
+    pub fn reserve_dispatch(
+        &self,
+        request: DispatchReservation<'_>,
+    ) -> Result<DispatchReservationOutcome, ExperimentationError> {
+        let experiment = self.experiment_by_id(request.experiment_id)?;
+        if experiment.status == ExperimentStatus::Resolved {
+            return Err(ExperimentationError::ExperimentResolved(
+                request.experiment_id.to_string(),
+            ));
+        }
+        let variant = self.variant_by_id(request.variant_id)?;
+        if variant.experiment_id != request.experiment_id {
+            return Err(ExperimentationError::VariantNotInExperiment(
+                request.variant_id.to_string(),
+                request.experiment_id.to_string(),
+            ));
+        }
+        if self.seal_for_experiment(request.experiment_id)?.is_none()
+            && variant.role != VARIANT_ROLE_BASELINE
+        {
+            return Err(ExperimentationError::DispatchRequiresBaseline(
+                request.experiment_id.to_string(),
+            ));
+        }
+        if let Some(existing) = self.dispatch_receipt_by_step(
+            request.experiment_id,
+            request.variant_id,
+            request.step_id,
+        )? {
+            return Ok(DispatchReservationOutcome::Existing(existing));
+        }
+
+        let id = format!("dsp_{}", uuid::Uuid::new_v4().simple());
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let run_count_value = db_int(request.run_count)?;
+        let experiment_param = [DbValue::Text(request.experiment_id.to_string())];
+        let mut refusal = None;
+        let mut inserted = false;
+        let transaction = self.driver.transaction(&mut |tx| {
+            let status = tx
+                .query_optional(
+                    "SELECT status FROM experiments WHERE id = ?1",
+                    &experiment_param,
+                )?
+                .map(|row| row.get_str(0).map(str::to_string))
+                .transpose()?;
+            if status.as_deref() == Some(ExperimentStatus::Resolved.as_str()) {
+                refusal = Some(ExperimentationError::ExperimentResolved(
+                    request.experiment_id.to_string(),
+                ));
+                return Err(DbError::Database("dispatch refused".to_string()));
+            }
+            let seal = tx.query_optional(
+                "SELECT id FROM seals WHERE experiment_id = ?1",
+                &experiment_param,
+            )?;
+            if seal.is_none() && variant.role != VARIANT_ROLE_BASELINE {
+                refusal = Some(ExperimentationError::DispatchRequiresBaseline(
+                    request.experiment_id.to_string(),
+                ));
+                return Err(DbError::Database("dispatch refused".to_string()));
+            }
+            let recorded = tx
+                .query_optional(
+                    "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
+                       WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
+                       FROM final_evaluations WHERE experiment_id = ?1), 0) + \
+                       COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
+                       WHERE experiment_id = ?1), 0)",
+                    &experiment_param,
+                )?
+                .map(|row| row.get_int(0))
+                .transpose()?
+                .unwrap_or(0);
+            let recorded = u64::try_from(recorded)
+                .map_err(|_| DbError::Database("negative recorded run total".to_string()))?;
+            let would_be_total = recorded.checked_add(request.run_count);
+            if would_be_total.is_none_or(|total| total > experiment.max_runs) {
+                refusal = Some(ExperimentationError::BudgetExhausted(
+                    request.experiment_id.to_string(),
+                    would_be_total.unwrap_or(u64::MAX),
+                    experiment.max_runs,
+                ));
+                return Err(DbError::Database("dispatch refused".to_string()));
+            }
+            let changes = tx.execute(
+                "INSERT OR IGNORE INTO dispatch_receipts \
+                 (id, experiment_id, variant_id, step_id, request_digest, destination, \
+                  requested_model, mode, status, reported_model, result_text, error, \
+                  run_count, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'reserved', NULL, NULL, NULL, ?9, ?10)",
+                &[
+                    DbValue::Text(id.clone()),
+                    DbValue::Text(request.experiment_id.to_string()),
+                    DbValue::Text(request.variant_id.to_string()),
+                    DbValue::Text(request.step_id.to_string()),
+                    DbValue::Text(request.request_digest.to_string()),
+                    DbValue::Text(request.destination.to_string()),
+                    DbValue::Text(request.requested_model.to_string()),
+                    DbValue::Text(request.mode.to_string()),
+                    run_count_value.clone(),
+                    DbValue::Text(created_at.clone()),
+                ],
+            )?;
+            inserted = changes > 0;
+            Ok(())
+        });
+        if let Some(refusal) = refusal {
+            return Err(refusal);
+        }
+        transaction?;
+        if inserted {
+            let receipt = self.dispatch_receipt_by_id(&id)?.ok_or_else(|| {
+                ExperimentationError::Serialization(
+                    "reserved dispatch receipt missing after insert".to_string(),
+                )
+            })?;
+            Ok(DispatchReservationOutcome::Reserved(receipt))
+        } else {
+            let existing = self
+                .dispatch_receipt_by_step(
+                    request.experiment_id,
+                    request.variant_id,
+                    request.step_id,
+                )?
+                .ok_or_else(|| {
+                    ExperimentationError::Serialization(
+                        "conflicting dispatch receipt missing after insert".to_string(),
+                    )
+                })?;
+            Ok(DispatchReservationOutcome::Existing(existing))
+        }
+    }
+
+    /// Complete a reserved dispatch with its outcome. The receipt is the
+    /// durable record; a `reserved` row left by a crash stays visible as
+    /// uncertain rather than being silently retried.
+    pub fn complete_dispatch(
+        &self,
+        id: &str,
+        status: &str,
+        reported_model: Option<&str>,
+        result_text: Option<&str>,
+        error: Option<&str>,
+    ) -> Result<DispatchReceipt, ExperimentationError> {
+        self.driver.execute(
+            "UPDATE dispatch_receipts SET status = ?2, reported_model = ?3, \
+             result_text = ?4, error = ?5 WHERE id = ?1",
+            &[
+                DbValue::Text(id.to_string()),
+                DbValue::Text(status.to_string()),
+                text_or_null(reported_model),
+                text_or_null(result_text),
+                text_or_null(error),
+            ],
+        )?;
+        self.dispatch_receipt_by_id(id)?
+            .ok_or_else(|| ExperimentationError::DispatchNotFound(id.to_string()))
     }
 
     // ── Selection ──────────────────────────────────────────────────────
@@ -5628,5 +5924,76 @@ mod tests {
                 .eval_set_size,
             None
         );
+    }
+
+    #[test]
+    fn dispatch_reservation_replays_and_spends_budget_once() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 2);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        let reservation = DispatchReservation {
+            experiment_id: &experiment.id,
+            variant_id: &baseline.id,
+            step_id: "step-1",
+            request_digest: "digest-a",
+            destination: "ipc:///tmp/test.sock",
+            requested_model: "OpenRouter/test",
+            mode: "scripted",
+            run_count: 1,
+        };
+
+        let first = store.reserve_dispatch(reservation).expect("reserve");
+        let receipt = match first {
+            DispatchReservationOutcome::Reserved(receipt) => receipt,
+            DispatchReservationOutcome::Existing(_) => panic!("first reservation must be new"),
+        };
+        assert_eq!(receipt.status, "reserved");
+        assert_eq!(store.used_run_count(&experiment.id).expect("used"), 1);
+
+        // Replaying the same step returns the existing receipt and spends nothing.
+        let replay = store.reserve_dispatch(reservation).expect("replay");
+        assert!(matches!(replay, DispatchReservationOutcome::Existing(_)));
+        assert_eq!(store.used_run_count(&experiment.id).expect("used"), 1);
+
+        // A second step that would exceed max_runs is refused.
+        let over = store.reserve_dispatch(DispatchReservation {
+            step_id: "step-2",
+            run_count: 2,
+            ..reservation
+        });
+        assert!(matches!(
+            over,
+            Err(ExperimentationError::BudgetExhausted(..))
+        ));
+
+        // Pre-seal, a challenger may not dispatch.
+        let challenger = variant(&store, &experiment.id, "challenger", None, None);
+        let refused = store.reserve_dispatch(DispatchReservation {
+            variant_id: &challenger.id,
+            step_id: "challenger-step",
+            ..reservation
+        });
+        assert!(matches!(
+            refused,
+            Err(ExperimentationError::DispatchRequiresBaseline(_))
+        ));
+
+        let done = store
+            .complete_dispatch(&receipt.id, "success", Some("scripted"), Some("A"), None)
+            .expect("complete");
+        assert_eq!(done.status, "success");
+        assert_eq!(done.result_text.as_deref(), Some("A"));
+        let read = store
+            .dispatch_receipt_by_step(&experiment.id, &baseline.id, "step-1")
+            .expect("read")
+            .expect("receipt present");
+        assert_eq!(read.id, receipt.id);
     }
 }

@@ -1598,6 +1598,31 @@ fn contract_validation_rejects_missing_required_render_inputs() {
 }
 
 #[test]
+fn contract_validation_names_missing_nested_required_fields() {
+    let input = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object\n      required_fields:\n        target: string\n        priority_surfaces: array\n---\n{{ surface_map.target }}";
+    let context = std::collections::HashMap::from([(
+        "surface_map".to_string(),
+        serde_json::json!({"target": "t"}),
+    )]);
+
+    let error = validate_contract_inputs(input, &context).expect_err("missing nested field");
+    assert!(
+        error.contains("surface_map.priority_surfaces"),
+        "got: {error}"
+    );
+
+    let complete = std::collections::HashMap::from([(
+        "surface_map".to_string(),
+        serde_json::json!({"target": "t", "priority_surfaces": []}),
+    )]);
+    validate_contract_inputs(input, &complete).expect("complete nested object admits");
+
+    let optional_parent = "[inference]\ncontract:\n  input:\n    surface_map:\n      type: object\n      required: false\n      required_fields:\n        target: string\n---\nbody";
+    validate_contract_inputs(optional_parent, &std::collections::HashMap::new())
+        .expect("an absent optional parent skips its nested fields");
+}
+
+#[test]
 fn expectation_inquiry_requires_active_user_goal() {
     let path = registry_template_base().join("gradient-hunter/expectation-inquiry.j2");
     let template = std::fs::read_to_string(path).expect("shipped inquiry template");

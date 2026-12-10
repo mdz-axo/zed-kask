@@ -56,6 +56,11 @@ pub(crate) fn tool_to_pko(tool_name: &str) -> Option<PkoConcept> {
         // procedures the registry holds, stamped as the other servers stamp
         // their list/status reads (operator ruling 2026-11-13, EX-A1).
         "population_query" => Some(PROCEDURE_EXECUTION),
+        // A dispatch is the step actually occurring: a bounded
+        // explicit-message inference call whose receipt is the record.
+        "experiment_dispatch" => Some(STEP_EXECUTION),
+        // Reading a dispatch receipt traces what generated the step.
+        "experiment_dispatch_receipt" => Some(WAS_GENERATED_BY),
         _ => None,
     }
 }
@@ -71,8 +76,9 @@ pub(crate) fn tool_to_dc(tool_name: &str) -> Option<DcConcept> {
         | "experiment_seal"
         | "fitness_record"
         | "final_evaluation_record"
-        | "selection_record" => Some(DATASET),
-        "lineage_read" | "population_query" => Some(REPORT),
+        | "selection_record"
+        | "experiment_dispatch" => Some(DATASET),
+        "lineage_read" | "population_query" | "experiment_dispatch_receipt" => Some(REPORT),
         _ => None,
     }
 }
