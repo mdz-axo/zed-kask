@@ -251,6 +251,14 @@ impl GraphWidget {
         cx.notify();
     }
 
+    /// Read the applied selection for the rendering benchmark's correctness check.
+    #[cfg(feature = "bench-support")]
+    pub fn selected_event_id(&self) -> Option<&str> {
+        self.selected
+            .and_then(|index| self.body.nodes.get(index))
+            .map(|node| node.id.as_str())
+    }
+
     /// Collect the current evidence overrides in deterministic node order.
     fn commit_items(&self) -> Vec<EvidenceCommitItem> {
         let mut items: Vec<(usize, EvidenceCommitItem)> = self

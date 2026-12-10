@@ -15,7 +15,7 @@ chrono.workspace = true
 criterion.workspace = true
 gpui = { workspace = true, features = ["bench-support"] }
 gpui_platform = { workspace = true, features = ["bench-support", "font-kit"] }
-hkask_graph_widget.workspace = true
+hkask_graph_widget = { workspace = true, features = ["bench-support"] }
 scenarios_panel.workspace = true
 settings.workspace = true
 theme.workspace = true
