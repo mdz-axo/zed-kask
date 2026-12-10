@@ -16,6 +16,7 @@
 //! in this child process or reconstruct its reading from event history.
 
 pub(crate) mod backfill;
+pub(crate) mod condensation;
 pub(crate) mod db;
 pub(crate) mod distillation;
 pub(crate) mod forgetting;

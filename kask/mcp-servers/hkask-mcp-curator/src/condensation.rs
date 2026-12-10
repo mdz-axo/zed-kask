@@ -1,0 +1,663 @@
+//! Read-only condensation-candidate scan — the detection half of the
+//! therapy condensation loop.
+//!
+//! The knowledge layer is additive-only (memory-system-specification.md §6):
+//! distillation never edits or deletes a lesson, and near-duplicate
+//! formulations are explicitly out of scope for the write path
+//! (`distillation.rs` `prepare_lesson`). Left unmeasured, same-key
+//! reformulations accumulate silently across threads. This pass is the
+//! measurement: at most once per day it groups knowledge-layer lessons by
+//! (entity, attribute), scores each cluster with average pairwise embedding
+//! cosine over the vectors the write path already stored (no inference
+//! calls), falling back to token Jaccard when same-model vectors are
+//! unavailable, and writes one `curator-process` record
+//! (`condensation_candidates_<yyyy-mm-dd>`) for the therapy skill to consume.
+//!
+//! It never edits or deletes a lesson. Every condensation remains a
+//! user-approved therapy proposal. Pinned by
+//! `scan_adds_only_its_process_record`.
+
+use crate::CuratorDb;
+use hkask_memory::MemoryStore;
+use hkask_storage::{HMem, Provenance};
+use hkask_types::regulation::RegulationSpan;
+use hkask_types::{Confidence, InferenceProvenance, Visibility, WebID};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Minimum rows under one (entity, attribute) key before it is a cluster.
+pub(crate) const MIN_CLUSTER_SIZE: usize = 3;
+/// Clusters reported in the record, largest first.
+pub(crate) const MAX_REPORTED_CLUSTERS: usize = 50;
+/// Sample h_mem ids carried per reported cluster.
+pub(crate) const MAX_SAMPLE_IDS: usize = 5;
+/// Texts compared per cluster (bounds the pairwise work on a large cluster).
+const MAX_SIMILARITY_TEXTS: usize = 50;
+/// Average pairwise token-Jaccard at or above which a cluster is classified
+/// `near_duplicate` when embeddings are unavailable. A heuristic, labeled as
+/// such in the record.
+pub(crate) const NEAR_DUPLICATE_JACCARD: f64 = 0.5;
+/// Average pairwise embedding cosine at or above which a cluster is a
+/// high-confidence `near_duplicate`.
+pub(crate) const NEAR_DUPLICATE_COSINE: f64 = 0.75;
+/// Average pairwise embedding cosine at or above which a cluster is
+/// `related` — review-worthy, but not a high-confidence duplicate.
+pub(crate) const RELATED_COSINE: f64 = 0.5;
+/// Lexical-Jaccard floor for the `related` band when embeddings are
+/// unavailable (paraphrases share fewer tokens than meanings).
+pub(crate) const RELATED_JACCARD: f64 = 0.25;
+
+const RECORD_ENTITY: &str = "curator-process";
+const RECORD_PREFIX: &str = "condensation_candidates_";
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct CondensationOutcome {
+    pub knowledge_rows: usize,
+    pub private_rows_excluded: usize,
+    pub clusters_total: usize,
+    pub rows_in_clusters: usize,
+    pub near_duplicate_clusters: usize,
+    pub related_clusters: usize,
+    pub record_written: bool,
+    pub skipped_same_day: bool,
+}
+
+#[derive(Debug)]
+struct Cluster {
+    entity: String,
+    attribute: String,
+    count: usize,
+    sample_ids: Vec<String>,
+    token_sets: Vec<HashSet<String>>,
+    vectors: Vec<(String, Vec<f32>)>,
+}
+
+impl Cluster {
+    fn new(entity: String, attribute: String) -> Self {
+        Self {
+            entity,
+            attribute,
+            count: 0,
+            sample_ids: Vec::new(),
+            token_sets: Vec::new(),
+            vectors: Vec::new(),
+        }
+    }
+
+    fn average_jaccard(&self) -> Option<f64> {
+        if self.token_sets.len() < 2 {
+            return None;
+        }
+        let mut total = 0.0;
+        let mut pairs = 0usize;
+        for (index, left) in self.token_sets.iter().enumerate() {
+            for right in &self.token_sets[index + 1..] {
+                total += jaccard(left, right);
+                pairs += 1;
+            }
+        }
+        (pairs > 0).then(|| total / pairs as f64)
+    }
+
+    fn average_cosine(&self) -> Option<f64> {
+        // Compare only same-model vectors. Pick the model with the most
+        // vectors rather than assuming the first row's model dominates.
+        let mut model_counts: HashMap<&str, usize> = HashMap::new();
+        for (model, _) in &self.vectors {
+            *model_counts.entry(model.as_str()).or_insert(0) += 1;
+        }
+        let model = model_counts
+            .into_iter()
+            .max_by_key(|(_, count)| *count)
+            .map(|(model, _)| model.to_string())?;
+        let same_model: Vec<&Vec<f32>> = self
+            .vectors
+            .iter()
+            .filter(|(candidate, _)| *candidate == model)
+            .map(|(_, vector)| vector)
+            .collect();
+        if same_model.len() < 2 {
+            return None;
+        }
+        let mut total = 0.0;
+        let mut pairs = 0usize;
+        for (index, left) in same_model.iter().enumerate() {
+            for right in &same_model[index + 1..] {
+                total += cosine(left, right);
+                pairs += 1;
+            }
+        }
+        (pairs > 0).then(|| total / pairs as f64)
+    }
+
+    /// `("embedding", score)` when same-model vectors are available,
+    /// else `("lexical", score)` from token Jaccard, else `("none", _)`.
+    fn similarity(&self) -> (&'static str, Option<f64>) {
+        if let Some(score) = self.average_cosine() {
+            ("embedding", Some(score))
+        } else if let Some(score) = self.average_jaccard() {
+            ("lexical", Some(score))
+        } else {
+            ("none", None)
+        }
+    }
+
+    fn classification(&self) -> &'static str {
+        match self.similarity() {
+            ("embedding", Some(score)) if score >= NEAR_DUPLICATE_COSINE => "near_duplicate",
+            ("embedding", Some(score)) if score >= RELATED_COSINE => "related",
+            ("lexical", Some(score)) if score >= NEAR_DUPLICATE_JACCARD => "near_duplicate",
+            ("lexical", Some(score)) if score >= RELATED_JACCARD => "related",
+            (_, Some(_)) => "distinct_lessons",
+            (_, None) => "insufficient_text",
+        }
+    }
+}
+
+/// Timer entry point: resolve the store and run the daily scan.
+pub(crate) fn run_condensation_scan(
+    db: &CuratorDb,
+    webid: WebID,
+    now: chrono::DateTime<chrono::Utc>,
+) -> CondensationOutcome {
+    let stores = db.get();
+    let Some(memory) = stores.memory.as_ref() else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.condensation",
+            "Curator memory store unavailable — condensation scan skipped (store self-heals on next open)"
+        );
+        return CondensationOutcome::default();
+    };
+    scan_and_record(memory, webid, now)
+}
+
+/// The scan itself, over an open store. Writes at most one process record
+/// per UTC day; never mutates a lesson.
+fn scan_and_record(
+    memory: &MemoryStore,
+    webid: WebID,
+    now: chrono::DateTime<chrono::Utc>,
+) -> CondensationOutcome {
+    let date = now.format("%Y-%m-%d").to_string();
+    let attribute = format!("{RECORD_PREFIX}{date}");
+
+    let existing = match memory.h_mems_by_entity(RECORD_ENTITY) {
+        Ok(existing) => existing,
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.condensation",
+                %error,
+                "Failed to read curator-process records — condensation scan skipped"
+            );
+            return CondensationOutcome::default();
+        }
+    };
+    if existing.iter().any(|record| record.attribute == attribute) {
+        return CondensationOutcome {
+            skipped_same_day: true,
+            ..CondensationOutcome::default()
+        };
+    }
+
+    // The empty prefix is the storage layer's match-all fallback; the
+    // wrapper caps the read at 100_000 rows and warns on a full page.
+    let rows = match memory.h_mems_by_entity_prefix("") {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.condensation",
+                %error,
+                "Failed to read memory for the condensation scan"
+            );
+            return CondensationOutcome::default();
+        }
+    };
+
+    // Existing embeddings, keyed by (entity_ref, canonical passage). The
+    // scan makes no inference calls: it reuses the vectors the write path
+    // already stored. A lesson without a same-model vector falls back to
+    // the lexical signal.
+    let mut vectors: HashMap<(String, String), (String, Vec<f32>)> = HashMap::new();
+    match memory.all_embeddings_with_text() {
+        Ok(embeddings) => {
+            for (entity_ref, vector, passage, model) in embeddings {
+                if let Some(passage) = passage {
+                    vectors.insert((entity_ref, passage), (model, vector));
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.condensation",
+                %error,
+                "Failed to read embeddings — condensation scan falls back to lexical similarity"
+            );
+        }
+    }
+
+    let mut outcome = CondensationOutcome::default();
+    let mut clusters: BTreeMap<(String, String), Cluster> = BTreeMap::new();
+    for row in &rows {
+        // Knowledge lessons are bare lowercase-hyphen slugs. System records
+        // (`curator:thread:`, `skill_use_issue:`, `kanban:`, …) and the
+        // curator's own process records are not lessons.
+        if row.entity.contains(':') || row.entity == RECORD_ENTITY {
+            continue;
+        }
+        if row.inference_provenance == InferenceProvenance::PrivateInference {
+            outcome.private_rows_excluded += 1;
+            continue;
+        }
+        outcome.knowledge_rows += 1;
+        let key = (row.entity.to_string(), row.attribute.clone());
+        let cluster = clusters
+            .entry(key.clone())
+            .or_insert_with(|| Cluster::new(key.0, key.1));
+        cluster.count += 1;
+        if cluster.sample_ids.len() < MAX_SAMPLE_IDS {
+            cluster.sample_ids.push(row.id.to_string());
+        }
+        if cluster.token_sets.len() < MAX_SIMILARITY_TEXTS {
+            if let Some(text) = row.value.get("text").and_then(|value| value.as_str()) {
+                cluster.token_sets.push(token_set(text));
+            }
+        }
+        if cluster.vectors.len() < MAX_SIMILARITY_TEXTS {
+            if let Some(passage) = hkask_memory::semantic_passage_for_h_mem(row) {
+                if let Some((model, vector)) = vectors.get(&(row.entity.to_string(), passage)) {
+                    cluster.vectors.push((model.clone(), vector.clone()));
+                }
+            }
+        }
+    }
+
+    let mut flagged: Vec<&Cluster> = clusters
+        .values()
+        .filter(|cluster| cluster.count >= MIN_CLUSTER_SIZE)
+        .collect();
+    flagged.sort_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.entity.cmp(&right.entity))
+            .then_with(|| left.attribute.cmp(&right.attribute))
+    });
+
+    outcome.clusters_total = flagged.len();
+    outcome.rows_in_clusters = flagged.iter().map(|cluster| cluster.count).sum();
+    outcome.near_duplicate_clusters = flagged
+        .iter()
+        .filter(|cluster| cluster.classification() == "near_duplicate")
+        .count();
+    outcome.related_clusters = flagged
+        .iter()
+        .filter(|cluster| cluster.classification() == "related")
+        .count();
+
+    let reported: Vec<serde_json::Value> = flagged
+        .iter()
+        .take(MAX_REPORTED_CLUSTERS)
+        .map(|cluster| {
+            let (basis, score) = cluster.similarity();
+            serde_json::json!({
+                "entity": cluster.entity,
+                "attribute": cluster.attribute,
+                "count": cluster.count,
+                "classification": cluster.classification(),
+                "similarity_basis": basis,
+                "similarity": score.map(|value| (value * 1000.0).round() / 1000.0),
+                "avg_jaccard": cluster
+                    .average_jaccard()
+                    .map(|value| (value * 1000.0).round() / 1000.0),
+                "sample_ids": cluster.sample_ids,
+            })
+        })
+        .collect();
+
+    let text = format!(
+        "Condensation-candidate scan {date}: {} duplicate-key clusters ({} rows) across {} knowledge lessons; {} near-duplicate and {} related clusters are condensation candidates for therapy.",
+        outcome.clusters_total,
+        outcome.rows_in_clusters,
+        outcome.knowledge_rows,
+        outcome.near_duplicate_clusters,
+        outcome.related_clusters,
+    );
+    let recall_text = format!(
+        "condensation candidates {date}: {} clusters, {} near-duplicate, {} related",
+        outcome.clusters_total, outcome.near_duplicate_clusters, outcome.related_clusters
+    );
+    let value = serde_json::json!({
+        "text": text,
+        "recall_text": recall_text,
+        "scanned_at": now.to_rfc3339(),
+        "knowledge_rows": outcome.knowledge_rows,
+        "private_rows_excluded": outcome.private_rows_excluded,
+        "clusters_total": outcome.clusters_total,
+        "rows_in_clusters": outcome.rows_in_clusters,
+        "near_duplicate_clusters": outcome.near_duplicate_clusters,
+        "related_clusters": outcome.related_clusters,
+        "min_cluster_size": MIN_CLUSTER_SIZE,
+        "near_duplicate_jaccard": NEAR_DUPLICATE_JACCARD,
+        "near_duplicate_cosine": NEAR_DUPLICATE_COSINE,
+        "related_cosine": RELATED_COSINE,
+        "related_jaccard": RELATED_JACCARD,
+        "clusters": reported,
+    });
+    let record = HMem::new(RECORD_ENTITY, &attribute, value, webid)
+        .with_confidence(Confidence::new(0.5))
+        .with_visibility(Visibility::Shared)
+        // A platform record of what the scan measured — not a synthesis.
+        .with_provenance(Provenance::ToolObserved);
+    match memory.store(record) {
+        Ok(()) => {
+            outcome.record_written = true;
+            RegulationSpan::Curation.emit("condensation_scanned");
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.condensation",
+                %error,
+                "Failed to write the condensation-candidate record"
+            );
+        }
+    }
+    outcome
+}
+
+fn token_set(text: &str) -> HashSet<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|token| token.len() > 2)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn jaccard(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
+    let union = left.union(right).count();
+    if union == 0 {
+        return 1.0;
+    }
+    left.intersection(right).count() as f64 / union as f64
+}
+
+fn cosine(left: &[f32], right: &[f32]) -> f64 {
+    if left.len() != right.len() {
+        return 0.0;
+    }
+    let mut dot = 0.0f32;
+    let mut left_norm = 0.0f32;
+    let mut right_norm = 0.0f32;
+    for (left, right) in left.iter().zip(right) {
+        dot += left * right;
+        left_norm += left * left;
+        right_norm += right * right;
+    }
+    if left_norm == 0.0 || right_norm == 0.0 {
+        return 0.0;
+    }
+    (dot / (left_norm.sqrt() * right_norm.sqrt())) as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+    use hkask_storage::database::sqlite::SqliteDriver;
+    use hkask_storage::{EmbeddingStore, HMemStore};
+    use std::sync::Arc;
+
+    fn test_store() -> MemoryStore {
+        let driver = SqliteDriver::in_memory_driver();
+        let h_mem_store = HMemStore::from_driver(Arc::clone(&driver));
+        let embedding = EmbeddingStore::from_driver(driver, hkask_storage::embedding_dim())
+            .expect("embeddings");
+        MemoryStore::new(h_mem_store, embedding)
+    }
+
+    fn webid() -> WebID {
+        WebID::from_persona(b"curator")
+    }
+
+    fn store_lesson(store: &MemoryStore, entity: &str, attribute: &str, text: &str) {
+        let lesson = HMem::new(
+            entity,
+            attribute,
+            serde_json::json!({ "text": text }),
+            webid(),
+        )
+        .with_confidence(Confidence::new(0.5));
+        store.store(lesson).expect("store lesson");
+    }
+
+    fn fixed_now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn scan_adds_only_its_process_record() {
+        let store = test_store();
+        for text in [
+            "alpha beta gamma delta",
+            "alpha beta gamma epsilon",
+            "alpha beta gamma zeta",
+        ] {
+            store_lesson(&store, "test-lesson", "shared-key", text);
+        }
+        // Below the cluster threshold.
+        store_lesson(&store, "other-lesson", "pair-key", "one two three");
+        store_lesson(&store, "other-lesson", "pair-key", "one two four");
+        let before = store.h_mem_count().expect("count before");
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.clusters_total, 1);
+        assert_eq!(outcome.rows_in_clusters, 3);
+        assert_eq!(outcome.near_duplicate_clusters, 1);
+        assert!(outcome.record_written);
+        assert_eq!(
+            store.h_mem_count().expect("count after"),
+            before + 1,
+            "the scan adds only its process record — no lesson is edited or deleted"
+        );
+        let records = store.h_mems_by_entity(RECORD_ENTITY).expect("records");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].attribute, format!("{RECORD_PREFIX}2026-12-10"));
+        assert!(
+            records[0]
+                .value
+                .get("text")
+                .and_then(|v| v.as_str())
+                .is_some()
+        );
+        assert!(
+            records[0]
+                .value
+                .get("recall_text")
+                .and_then(|v| v.as_str())
+                .is_some()
+        );
+        let clusters = records[0]
+            .value
+            .get("clusters")
+            .and_then(|value| value.as_array())
+            .expect("clusters array");
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0]["entity"], "test-lesson");
+        assert_eq!(clusters[0]["count"], 3);
+        assert_eq!(clusters[0]["classification"], "near_duplicate");
+    }
+
+    #[test]
+    fn same_day_rerun_skips_and_next_day_writes() {
+        let store = test_store();
+        for text in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"] {
+            store_lesson(&store, "test-lesson", "shared-key", text);
+        }
+        let day_one = fixed_now();
+        let first = scan_and_record(&store, webid(), day_one);
+        assert!(first.record_written);
+
+        let same_day = scan_and_record(&store, webid(), day_one + chrono::Duration::hours(2));
+        assert!(same_day.skipped_same_day);
+        assert_eq!(
+            store
+                .h_mems_by_entity(RECORD_ENTITY)
+                .expect("records")
+                .len(),
+            1
+        );
+
+        let next_day = scan_and_record(&store, webid(), day_one + chrono::Duration::days(1));
+        assert!(next_day.record_written);
+        assert_eq!(
+            store
+                .h_mems_by_entity(RECORD_ENTITY)
+                .expect("records")
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn private_and_system_rows_are_excluded() {
+        let store = test_store();
+        for text in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"] {
+            store_lesson(&store, "test-lesson", "shared-key", text);
+        }
+        let private = HMem::new(
+            "private-lesson",
+            "shared-key",
+            serde_json::json!({ "text": "alpha beta gamma" }),
+            webid(),
+        )
+        .with_confidence(Confidence::new(0.5))
+        .with_inference_provenance(InferenceProvenance::PrivateInference);
+        store.store(private).expect("private lesson");
+        store_lesson(&store, "curator:thread:abc", "chunk:0", "alpha beta gamma");
+        store_lesson(
+            &store,
+            "skill_use_issue:demo",
+            "tool_failure:x",
+            "alpha beta gamma",
+        );
+        store_lesson(
+            &store,
+            "curator-process",
+            "therapy_session_2026-12-10",
+            "alpha beta gamma",
+        );
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.knowledge_rows, 3);
+        assert_eq!(outcome.private_rows_excluded, 1);
+        assert_eq!(outcome.clusters_total, 1);
+        assert_eq!(outcome.rows_in_clusters, 3);
+    }
+
+    #[test]
+    fn distinct_lessons_under_one_key_are_not_near_duplicates() {
+        let store = test_store();
+        store_lesson(
+            &store,
+            "distinct-lesson",
+            "shared-key",
+            "the quick brown fox jumps over the lazy dog",
+        );
+        store_lesson(
+            &store,
+            "distinct-lesson",
+            "shared-key",
+            "quarterly revenue increased by twelve percent year over year",
+        );
+        store_lesson(
+            &store,
+            "distinct-lesson",
+            "shared-key",
+            "always verify the build provenance before deploying a release",
+        );
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.clusters_total, 1);
+        assert_eq!(outcome.near_duplicate_clusters, 0);
+        let records = store.h_mems_by_entity(RECORD_ENTITY).expect("records");
+        let clusters = records[0]
+            .value
+            .get("clusters")
+            .and_then(|value| value.as_array())
+            .expect("clusters array");
+        assert_eq!(clusters[0]["classification"], "distinct_lessons");
+    }
+
+    #[test]
+    fn related_band_is_review_worthy_not_a_duplicate_verdict() {
+        let store = test_store();
+        // Lexical Jaccard ~0.33: above the related floor, below near-duplicate.
+        store_lesson(
+            &store,
+            "related-lesson",
+            "shared-key",
+            "alpha beta gamma delta",
+        );
+        store_lesson(
+            &store,
+            "related-lesson",
+            "shared-key",
+            "alpha beta gamma epsilon",
+        );
+        store_lesson(&store, "related-lesson", "shared-key", "alpha beta zeta");
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.clusters_total, 1);
+        assert_eq!(outcome.near_duplicate_clusters, 0);
+        assert_eq!(outcome.related_clusters, 1);
+        let records = store.h_mems_by_entity(RECORD_ENTITY).expect("records");
+        let clusters = records[0]
+            .value
+            .get("clusters")
+            .and_then(|value| value.as_array())
+            .expect("clusters array");
+        assert_eq!(clusters[0]["classification"], "related");
+        assert_eq!(clusters[0]["similarity_basis"], "lexical");
+    }
+
+    #[test]
+    fn embedding_similarity_drives_classification_when_available() {
+        let store = test_store();
+        let dim = hkask_storage::embedding_dim();
+        for (index, text) in ["alpha beta gamma", "alpha beta delta", "alpha beta epsilon"]
+            .iter()
+            .enumerate()
+        {
+            let lesson = HMem::new(
+                "embedded-lesson",
+                "shared-key",
+                serde_json::json!({ "text": text }),
+                webid(),
+            )
+            .with_confidence(Confidence::new(0.5));
+            let passage =
+                hkask_memory::semantic_passage_for_h_mem(&lesson).expect("canonical passage");
+            let mut vector = vec![0.0f32; dim];
+            vector[0] = 1.0;
+            vector[1] = 0.01 * index as f32;
+            store.store(lesson).expect("store lesson");
+            store
+                .store_embedding("embedded-lesson", &vector, "test-model", Some(&passage))
+                .expect("store embedding");
+        }
+
+        let outcome = scan_and_record(&store, webid(), fixed_now());
+
+        assert_eq!(outcome.clusters_total, 1);
+        assert_eq!(outcome.near_duplicate_clusters, 1);
+        let records = store.h_mems_by_entity(RECORD_ENTITY).expect("records");
+        let clusters = records[0]
+            .value
+            .get("clusters")
+            .and_then(|value| value.as_array())
+            .expect("clusters array");
+        assert_eq!(clusters[0]["classification"], "near_duplicate");
+        assert_eq!(clusters[0]["similarity_basis"], "embedding");
+    }
+}

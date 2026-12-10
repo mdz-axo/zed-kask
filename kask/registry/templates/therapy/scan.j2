@@ -16,7 +16,7 @@ First inventory the memory architecture's own valves (section 0) — the memory 
 
 ### 0. Architecture valve inventory (run before any maintenance proposal)
 
-The memory system maintains itself — reconcile the store's state against its built-in valves before interpreting anything as waste. For curator memory: the decay setting (`memory_life_days` — confidence decays with days since last recall; recall resets the clock), the distillation timer (compresses finished conversations into lessons, watermarks coverage), the forgetting horizon (`forgetting_days`, default 7 days — deletes covered conversation copies once the watermark ages past it; rides the distillation timer), the manual prune valve (`curator_memory_prune`), and the alarm sensors (memory-life, growth). Record each valve's setting and the store's corresponding state (e.g., episodic-tier age span vs the forgetting horizon; row count vs the growth ceiling). A maintenance finding must name the valve it replicates or adjusts and why the automatic path hasn't already done the work — routine architecture behavior is not a finding.
+The memory system maintains itself — reconcile the store's state against its built-in valves before interpreting anything as waste. For curator memory: the decay setting (`memory_life_days` — confidence decays with days since last recall; recall resets the clock), the distillation timer (compresses finished conversations into lessons, watermarks coverage), the forgetting horizon (`forgetting_days`, default 7 days — deletes covered conversation copies once the watermark ages past it; rides the distillation timer), the condensation-candidate scan (read-only daily detection: `condensation_candidates_<date>` records under `curator-process`; it detects duplicate-key clusters but never edits or deletes a lesson — therapy is the execution path), the manual prune valve (`curator_memory_prune`), and the alarm sensors (memory-life, growth). Record each valve's setting and the store's corresponding state (e.g., episodic-tier age span vs the forgetting horizon; row count vs the growth ceiling). A maintenance finding must name the valve it replicates or adjusts and why the automatic path hasn't already done the work — routine architecture behavior is not a finding.
 
 ### 1. Contradictions
 
@@ -28,6 +28,7 @@ Query by entity and compare values:
 ### 2. Fragmentation
 
 Look for isolated h_mems (low connectedness) that are semantically similar to well-connected clusters:
+- Read the latest `condensation_candidates_*` record (`curator_memory_recall` with entity `curator-process`) first: its `near_duplicate` clusters are the prioritized candidates and its `related` clusters are review-worthy; `distinct_lessons` means the similarity signal found little overlap, so verify before treating the key as distinct. The record is a detection aid, not a deletion authority.
 - Query by embedding similarity to find near-duplicates.
 - Check if the near-duplicates are connected (co-occur in recall) or isolated.
 - Isolated near-duplicates are dilution candidates.

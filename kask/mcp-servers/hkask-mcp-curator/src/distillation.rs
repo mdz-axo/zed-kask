@@ -306,6 +306,22 @@ pub(crate) fn spawn_distillation_timer(
                     "Memory forgetting pass complete"
                 );
             }
+            // Read-only condensation-candidate detection (at most one
+            // record per UTC day). It never edits or deletes a lesson —
+            // therapy consumes the record and the operator approves every
+            // condensation.
+            let condensation = crate::condensation::run_condensation_scan(&db, webid, now);
+            if condensation.record_written {
+                tracing::info!(
+                    target: "hkask.mcp.curator.condensation",
+                    knowledge_rows = condensation.knowledge_rows,
+                    clusters_total = condensation.clusters_total,
+                    rows_in_clusters = condensation.rows_in_clusters,
+                    near_duplicate_clusters = condensation.near_duplicate_clusters,
+                    related_clusters = condensation.related_clusters,
+                    "Condensation-candidate scan complete"
+                );
+            }
         }
     });
 }

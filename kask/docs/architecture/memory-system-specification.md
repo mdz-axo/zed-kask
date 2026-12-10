@@ -376,17 +376,18 @@ used two date formats and both string and object values):
 
 - **Attribute:** `<record_type>_<yyyy-mm-dd>` — hyphenated dates only
   (the `2026_09_09` underscore form is retired). Known record types:
-  `therapy_session_*`, `therapy_values_pass_*`, `*_decision_*`,
-  `*_followups_*`.
+  `therapy_session_*`, `therapy_values_pass_*`,
+  `condensation_candidates_*`, `*_decision_*`, `*_followups_*`.
 - **Value:** a JSON **object** carrying `text` (the record) and
   `recall_text` (the recall summary); optional `note`. Never a bare
   string, never stringified JSON (the 2026-09-01 corruption class).
 - **Consumers that depend on these forms:** the regulation-loop growth
   sensor reads `therapy_session_*` rows (card c148d75d); the
   values-pass charter-version trigger reads `therapy_values_pass_*`
-  rows carrying `charter_version` (therapy skill, card 49e44a76).
-  Changing these forms requires updating both consumers in the same
-  change.
+  rows carrying `charter_version` (therapy skill, card 49e44a76); the
+  therapy scan reads the latest `condensation_candidates_*` row as its
+  fragmentation worklist. Changing these forms requires updating every
+  consumer in the same change.
 
 ### Memory Store ERD
 
@@ -962,6 +963,48 @@ construction. Forgetting is time-based and distillation-gated.
   Default, `emit_curator_distillation_env`, allowlist), read from
   `HKASK_MEMORY_FORGETTING_DAYS` with malformed values warned and
   defaulted.
+
+### Condensation-candidate scan
+
+**Source:** `kask/mcp-servers/hkask-mcp-curator/src/condensation.rs`,
+riding the distillation timer (`distillation.rs` — same cadence;
+cadence 0 disables it with the rest of the maintenance pass).
+
+The detection half of the therapy condensation loop. The knowledge layer
+is additive-only (§6), so same-key reformulations accumulate across
+threads; this pass measures that accumulation without touching it. At
+most once per UTC day it groups knowledge-layer lessons (bare-slug
+entities, public provenance) by (entity, attribute), flags clusters of
+three or more, and scores each with average pairwise embedding cosine
+over the vectors the write path already stored (no inference calls),
+falling back to token Jaccard when same-model vectors are unavailable.
+Scores band into `near_duplicate` (cosine ≥ 0.75), `related` (≥ 0.50,
+review-worthy), `distinct_lessons` (below), and `insufficient_text`;
+the lexical fallback uses its own wider bands (0.5 / 0.25) because
+paraphrases share fewer tokens than meanings. It writes one
+`curator-process` record, `condensation_candidates_<yyyy-mm-dd>` (the
+record protocol, §3), carrying the cluster counts and the top 50 clusters
+with sample ids, then emits a `RegulationSpan::Curation`
+"condensation_scanned" span.
+
+- **Read-only.** The scan never edits or deletes a lesson; it adds only
+  its own process record. Pinned by
+  `scan_adds_only_its_process_record`.
+- **Private and system rows are excluded.** Private-provenance lessons
+  are counted but never named in the shared record; `curator:` and
+  `skill_use_issue:` system records and `curator-process` itself are out
+  of scope. Pinned by `private_and_system_rows_are_excluded`.
+- **Daily idempotence.** A same-day rerun skips; the next UTC day writes
+  a new record. Pinned by `same_day_rerun_skips_and_next_day_writes`.
+- **The similarity bands are a prioritization aid, not a verdict.** A
+  key can legitimately hold different lessons, and a paraphrase can
+  score below a near-duplicate; the record carries the raw score and
+  basis so therapy reviews rather than obeys the classification. Pinned
+  by `distinct_lessons_under_one_key_are_not_near_duplicates` and
+  `related_band_is_review_worthy_not_a_duplicate_verdict`.
+- **Consumer.** The therapy skill reads the latest record as its
+  fragmentation worklist. The record is a detection aid, not a deletion
+  authority: every condensation remains a user-approved therapy proposal.
 
 ## 7. Decay
 
