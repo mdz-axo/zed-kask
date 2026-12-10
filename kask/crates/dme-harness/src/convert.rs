@@ -493,7 +493,7 @@ pub fn run(args: ConvertArgs) -> Result<()> {
             );
             let ranked_bytes = std::fs::read(&cc.path)
                 .with_context(|| format!("read the ranked column list {}", cc.path))?;
-            let ranked_sha = gguf_writer::sha256_bytes(&ranked_bytes);
+            let ranked_sha = hkask_types::hashing::sha256_bytes(&ranked_bytes);
             let ranked_text = std::str::from_utf8(&ranked_bytes)
                 .with_context(|| format!("the ranked column list {} is not UTF-8", cc.path))?;
             let mut seen = BTreeSet::new();
@@ -759,7 +759,7 @@ pub fn run(args: ConvertArgs) -> Result<()> {
         },
         "bridge": {
             "site": cfg.site, "layer": cfg.layer, "ridge_lambda": cfg.ridge_lambda,
-            "phi_sha256": gguf_writer::sha256_bytes(&phi_bytes),
+            "phi_sha256": hkask_types::hashing::sha256_bytes(&phi_bytes),
             "note": "phi: R^d -> R^h linear (bridge_linear); u.f32 = phi(v_target), \
                      alpha applies at edit time — net direction alpha * phi(v), \
                      s = alpha/r with r = 1 (lora_runtime_semantics)",
@@ -996,15 +996,16 @@ mod tests {
     /// parses through the edit leg's own loader.
     #[test]
     fn convert_end_to_end_on_constructed_ground_truth() {
+        // Training Gram diag(1, 25/16) has an exact binary Cholesky factor.
         let fixture = ConvertFixture::new(
             "e2e",
             &[
                 ("a0", vec![1.0, 0.0, 1.0]),
                 ("a1", vec![0.0, 1.0, 1.0]),
-                ("a2", vec![2.0, 3.0, 5.0]),
+                ("a2", vec![0.0, 0.75, 0.75]),
                 ("a3", vec![3.0, 1.0, 4.0]),
             ],
-            &[1.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 1.0],
+            &[1.0, 0.0, 0.0, 1.0, 0.0, 0.75, 3.0, 1.0],
         );
         let dummy_gguf = fixture.dir().join("target.gguf");
         std::fs::write(&dummy_gguf, b"dummy").unwrap();
@@ -1042,7 +1043,7 @@ mod tests {
             vec![3.0, 1.0, 4.0]
         );
         let cov = read_f32s(&out.join("covdiag.f32"), 3).unwrap();
-        assert!((cov[0] - 2.0 / 3.0).abs() < 1e-6);
+        assert!((cov[0] - 2.0 / 9.0).abs() < 1e-6);
         // the emitted EditSpec parses through the edit leg's own loader
         let spec = crate::edit::load_spec(&out.join("edit-spec.json")).expect("spec parses");
         assert!(matches!(
@@ -1081,15 +1082,11 @@ mod tests {
             assert!(sha.unwrap().len() == 64, "manifest {key} hash present");
         }
         assert!(man["inputs"]["input_gguf"]["sha256"].as_str().is_some());
-        // determinism: the seeded control repeats bit-for-bit
-        let a = xorshift_unit(20261106, 0, 3);
-        let b = xorshift_unit(20261106, 0, 3);
-        assert_eq!(a, b);
-        // the demo-good gate fixture: copy the real manifest out for the
-        // decision-time lisp gate (gates/demo-good.json is regenerated
-        // from this run)
-        let demo = std::env::temp_dir().join("dme-convert-e2e-manifest.json");
-        std::fs::copy(out.join("convert-manifest.json"), &demo).expect("copy demo manifest");
+        // SHA-256 of the row-major little-endian f64 matrix [[1, 0], [0, 1], [1, 1]].
+        assert_eq!(
+            man["bridge"]["phi_sha256"],
+            "68f8cc89a71819f5b47bf9226f24d82314c434cf24ce014776bc51007badeeb5"
+        );
     }
 
     /// M2/S2-7: an anchor with no captures refuses loudly.
@@ -1298,12 +1295,9 @@ mod tests {
         assert_eq!(man["trigger"]["selected"], serde_json::json!([2, 0]));
         assert_eq!(man["trigger"]["columns"]["count"], 2);
         assert!(man["trigger"]["columns"]["sha256"].as_str().unwrap().len() == 64);
-        assert!(
-            man["trigger"]["ranked_list"]["sha256"]
-                .as_str()
-                .unwrap()
-                .len()
-                == 64
+        assert_eq!(
+            man["trigger"]["ranked_list"]["sha256"],
+            "fe6ef8bf7165afee5ad7ea904c5dfa237f986cae437ff744ee3bd775221e41be"
         );
         assert_eq!(man["projected_weights_touched"], 12);
         let share = man["projected_edited_share"].as_f64().unwrap();

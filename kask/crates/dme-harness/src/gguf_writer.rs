@@ -137,12 +137,6 @@ pub fn sha256_file(path: &Path) -> Result<String, GgufError> {
     Ok(hkask_types::hashing::sha256_file(path)?)
 }
 
-/// In-memory SHA-256 (converter provenance — e.g. the fitted bridge's
-/// bytes). Hex formatting mirrors `sha256_file`.
-pub fn sha256_bytes(b: &[u8]) -> String {
-    hkask_types::hashing::sha256_bytes(b)
-}
-
 /// Read one tensor's exact data region.
 pub fn read_tensor_bytes(
     path: &Path,
