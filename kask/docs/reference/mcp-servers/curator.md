@@ -25,6 +25,22 @@ E4 baseline observation window (`baseline_window`): snapshot count and
 first/last `observed_at`, with explicit `pending`, `empty`, `collecting`, and
 `unavailable` states. The read uses the editor-owned baseline store through a
 shared summary slot; it does not open a second database or enable forecasting.
+The same readback also carries on-demand E4 baseline coverage and
+climatology (`baseline_coverage`, `baseline_climatology`,
+`baseline_analysis_error`): raw timeout-transition and saturation-snapshot
+counts, the largest observation gap, scored vs missing forward-horizon
+windows (60 s, overlapping; the issuing snapshot counts for timeout
+transitions but not saturation; a window with no future snapshot is missing,
+never a non-event), per-event rates, and the in-sample constant-rate Brier
+reference `p(1-p)`. That analysis is deliberately separate from the routine
+metacognition health snapshot — session-state reads carry only the cheap
+`baseline_window` summary and never scan the full baseline table; the scan
+runs only because `curator_status` itself asks for it. The numbers are
+provisional, in-sample evidence for the operator's outcome-definition seal
+gate: not a shadow score, no `calibrated` flag, no efficacy or
+environmental-impact claim, and the forecast sensor stays off. A malformed
+analysis payload surfaces as `baseline_analysis_error` rather than silently
+reading as healthy or empty.
 
 The curator server is the **Curator's sovereign memory and regulation-readback
 surface**: the durable h_mem store the whole platform learns through, the

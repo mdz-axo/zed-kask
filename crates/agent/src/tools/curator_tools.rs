@@ -135,7 +135,7 @@ pub struct BaselineClimatologyStatus {
 /// (recorder not opened yet), `empty`, `collecting`, or `unavailable`
 /// (configured but unreadable). The window is evidence for a later
 /// calibration gate; it never enables the forecast sensor.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaselineWindowStatus {
     pub state: String,
     #[serde(default)]

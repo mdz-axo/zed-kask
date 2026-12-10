@@ -2,7 +2,7 @@
 title: "Predictive Curator & Experimentation Enhancements — Refactor Architecture Plan"
 audience: [architects, developers, operators, agents]
 last_updated: 2026-12-10
-version: "0.3.3"
+version: "0.3.4"
 status: "Active"
 domain: "Cross-cutting"
 mds_categories: [domain, composition, trust, lifecycle]
@@ -21,6 +21,8 @@ mds_categories: [domain, composition, trust, lifecycle]
 **Successor cross-reference (2026-12-09).** [`experimentation-mcp-capability-refactor-2026-12-09.md`](experimentation-mcp-capability-refactor-2026-12-09.md) is the capability-recomposition successor for the registry read model, typed continuation, measurement stages, and review snapshot. This plan remains the historical record of E1–E4 and is not rewritten by that successor.
 
 **Revision 0.3.3 (2026-12-10).** Added the read-only E4 baseline-window readback through `curator_status.baseline_window`; the recorder still opens one store, the forecast sensor stays default-off, and no calibration or efficacy evaluation was run.
+
+**Revision 0.3.4 (2026-12-10).** Extended that readback with on-demand provisional baseline coverage and climatology (`curator_status.baseline_coverage` / `baseline_climatology`, §11.3): forward 60 s horizon windows over the stored snapshots, per-event rates, and the in-sample constant-rate Brier reference `p(1-p)`. The analysis runs only when `curator_status` asks — routine session-state snapshots still carry only the cheap `baseline_window` summary. It is provisional in-sample evidence for the seal gate, not a shadow score; the forecast sensor stays off, `calibrated` stays false, and no calibration or efficacy evaluation was run.
 
 ---
 
@@ -791,7 +793,7 @@ per-sense-cycle tap in `CyberneticsLoop` wired at boot. It records
 snapshots only: the forecast sensor stays default-off, `calibrated` stays
 false, and no forecast is scored. The store's summary (count and
 first/last `observed_at`) is the seal packet's explicit baseline-window
-evidence. **Readback landed 2026-12-10:** `curator_status.baseline_window` exposes that summary through a shared `BaselineSummarySlot` over the same store, with explicit `pending`, `empty`, `collecting`, and `unavailable` states; no second database is opened and the sensor remains off. Pinned by `summary_slot_distinguishes_pending_empty_populated_and_unavailable`, `snapshot_carries_baseline_window_states`, and `status_renders_baseline_window_states`. **Operator decision 2026-12-09:** let the baseline accrue before
+evidence. **Readback landed 2026-12-10:** `curator_status.baseline_window` exposes that summary through a shared `BaselineSummarySlot` over the same store, with explicit `pending`, `empty`, `collecting`, and `unavailable` states; no second database is opened and the sensor remains off. Pinned by `summary_slot_distinguishes_pending_empty_populated_and_unavailable`, `snapshot_carries_baseline_window_states`, and `status_renders_baseline_window_states`. **Coverage/climatology landed 2026-12-10:** the same readback now also exposes on-demand `baseline_coverage` and `baseline_climatology` (plus `baseline_analysis_error`): `hkask_regulation::baseline_climatology` scores per-snapshot forward 60 s horizon windows over the stored snapshots — overlapping; the issuing snapshot counts for timeout transitions but not saturation; a window with no future snapshot is missing, never a non-event — and reports raw timeout transitions, saturation snapshots, the largest observation gap, scored/missing windows, per-event rates, and the in-sample constant-rate Brier reference `p(1-p)`. The scan runs only when `curator_status` asks for it (the routine metacognition snapshot still carries only the cheap `baseline_window` summary, and a malformed payload surfaces as `baseline_analysis_error`, never silently healthy/empty). The numbers are provisional in-sample evidence for the outcome-definition/criterion seal gate: not a shadow score, `calibrated` stays false, the sensor stays off, and no efficacy or environmental-impact claim is made. Pinned by `baseline_climatology_counts_horizon_events_and_missing_windows`, `zero_event_baseline_has_zero_brier_reference_not_no_data`, and the climatology arms of the three readback pins above. **Operator decision 2026-12-09:** let the baseline accrue before
 sealing; the initial ~10-minute zero-event window is not a representative
 climatology reference. (2) seal the outcome definitions (what counts as a timeout or
 saturation event within `horizon_secs`) and the calibration criterion
