@@ -73,9 +73,6 @@ use types::*;
 /// Update-magnitude bands: |posterior − prior| below these is small/moderate.
 const UPDATE_MAGNITUDE_SMALL_MAX: f64 = 0.05;
 const UPDATE_MAGNITUDE_MODERATE_MAX: f64 = 0.15;
-/// Confidence-interpretation bands for calibrated estimates.
-const CONFIDENCE_INTERPRETATION_HIGH: f64 = 0.7;
-const CONFIDENCE_INTERPRETATION_MODERATE: f64 = 0.5;
 
 // ── Error classification ───────────────────────────────────────────────────
 
@@ -255,13 +252,11 @@ impl ScenariosServer {
 
 // ── MCP Tools ──────────────────────────────────────────────────────────────
 
-/// The note a tree response carries when some node's parents share an
-/// ancestor: marginalization treats parents as independent, so that node's
-/// marginal is approximate. `None` when every node's parents are independent.
-fn dependent_parents_note(tree: &EventTree) -> Option<&'static str> {
+/// Warn when reading a saved tree from before polytree admission was enforced.
+fn legacy_approximation_note(tree: &EventTree) -> Option<&'static str> {
     let events: Vec<ScenarioEvent> = tree.nodes.iter().map(|n| n.event.clone()).collect();
     (!superforecast::parents_are_independent(&events)).then_some(
-        "some event's parents share an ancestor: marginals treat parents as independent, so that event's marginal is approximate. The joint probability is unaffected.",
+        "Legacy multiply-connected graph: its stored marginals and joint may not describe a single probability model. Revise the dependencies and re-quantify before declaring.",
     )
 }
 
@@ -647,7 +642,7 @@ impl ScenariosServer {
             let approximation_note = project
                 .last_tree
                 .as_ref()
-                .and_then(dependent_parents_note);
+                .and_then(legacy_approximation_note);
             let tree_json = project.last_tree.as_ref().map(|t| {
                 serde_json::json!({
                     "subject": t.subject,
@@ -930,7 +925,7 @@ impl ScenariosServer {
     /// which events actually condition each other. The flat-tree mode is
     /// retained as a first-class citizen, not a legacy path.
     #[tool(
-        description = "Compose a set of annotated prediction-market records (MarketRecord JSON) into a validated EventTree with caller-authored dependency edges. Each record passes the per-record market-bridge gates: a closed or resolved market is refused; a low reliability tier or a match confidence of low withholds that record's base rate and leaves a 0.5 scaffold. Question-overlap duplicates are flagged; cycles, more than 4 parents per edge and wrong-length conditional tables are rejected. Returns the resolved tree (marginals, joint probability) plus composition warnings; approximation_note is set when an event's parents share an ancestor. Detailed-mode tool: the simpler path (scenario_quantify, then scenario_risk_measure over caller-supplied branch returns) is the intended on-ramp before wiring full trees."
+        description = "Compose a set of annotated prediction-market records (MarketRecord JSON) into a validated EventTree with caller-authored dependency edges. Each record passes the per-record market-bridge gates: a closed or resolved market is refused; a low reliability tier or a match confidence of low withholds that record's base rate and leaves a 0.5 scaffold. Question-overlap duplicates are flagged; cycles, more than 4 parents per edge and wrong-length conditional tables are rejected. Returns the resolved tree (marginals, joint probability) plus composition warnings; multiply-connected graphs are refused. Detailed-mode tool: the simpler path (scenario_quantify, then scenario_risk_measure over caller-supplied branch returns) is the intended on-ramp before wiring full trees."
     )]
     pub async fn scenario_from_markets_set(
         &self,
@@ -973,7 +968,6 @@ impl ScenariosServer {
                     "nodes": nodes,
                 },
                 "warnings": warnings,
-                "approximation_note": dependent_parents_note(&tree),
                 "provenance": provenance("scenario_from_markets_set", {
                     let mut m = serde_json::Map::new();
                     m.insert("market_count".into(), records.len().into());
@@ -1407,7 +1401,7 @@ impl ScenariosServer {
     /// Quantify an event tree: compute marginal probabilities, joint probability,
     /// and build the full resolved tree with sensitivity rankings.
     #[tool(
-        description = "Quantify a scenario event tree. Takes an array of ScenarioEvent objects with conditional dependencies and computes: (1) topological sort of dependency graph, (2) marginal probabilities for each event via conditional probability propagation, treating each event's parents as independent, (3) joint probability of the full event chain, (4) certainty distance per event, (5) sensitivity ranking. Rejects cycles, blank or repeated event ids, missing parent references, wrong-length conditional tables and more than 20 parents in one group. approximation_note is set when an event's parents share an ancestor, where its marginal is approximate. Stores the tree in the project record named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Returns the full resolved EventTree. To render this tree inline for the user, emit a fenced `graph` code block whose body is a JSON object: {\"viz\":\"event_tree\", \"subject\":..., \"joint_probability\":..., \"nodes\":[{\"id\",\"name\",\"question\",\"marginal_probability\",\"certainty_tier\",\"depends_on\":[{\"parent_event_ids\":[...],\"conditionals\":[...]}]}]} — the conversation view renders it as an interactive event-tree DAG (pan/zoom; click a node to set evidence and re-propagate). Pass through the fields this tool returns; keep `depends_on[].conditionals` intact so the DAG can re-propagate when evidence is set."
+        description = "Quantify a scenario event tree. Takes an array of ScenarioEvent objects with conditional dependencies and computes: (1) topological sort of dependency graph, (2) marginal probabilities for each event via conditional probability propagation, treating each event's parents as independent, (3) joint probability of the full event chain, (4) certainty distance per event, (5) sensitivity ranking. Rejects cycles, blank or repeated event ids, missing parent references, wrong-length conditional tables and more than 20 parents in one group. Rejects multiply-connected graphs because coherent marginalization requires an undirected forest. Stores the tree in the project record named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Returns the full resolved EventTree. To render this tree inline for the user, emit a fenced `graph` code block whose body is a JSON object: {\"viz\":\"event_tree\", \"subject\":..., \"joint_probability\":..., \"nodes\":[{\"id\",\"name\",\"question\",\"marginal_probability\",\"certainty_tier\",\"depends_on\":[{\"parent_event_ids\":[...],\"conditionals\":[...]}]}]} — the conversation view renders it as an interactive event-tree DAG (pan/zoom; click a node to set evidence and re-propagate). Pass through the fields this tool returns; keep `depends_on[].conditionals` intact so the DAG can re-propagate when evidence is set."
     )]
     pub async fn scenario_quantify(
         &self,
@@ -1459,8 +1453,7 @@ impl ScenariosServer {
                     "most_uncertain": most_uncertain,
                     "most_certain": most_certain,
                 },
-                "approximation_note": dependent_parents_note(&tree),
-                "framework": "Conditional probability tree. Each node's marginal is computed via full joint-table marginalization under parent independence: P(E) = Sum_a P(E|a) * Product_i P(p_i)^{a_i} * (1-P(p_i))^{1-a_i}. Root nodes use their intrinsic probability. Joint = product of all-nodes-occur conditionals."
+                "framework": "Binary polytree. Root events use independent priors. Each dependency group marginalizes its conditional table over independent parent assignments; disjoint groups combine by noisy-OR. The all-events joint is the product of root priors and each dependent event's probability with all parents true."
             });
 
             Ok(output)
@@ -1533,7 +1526,7 @@ impl ScenariosServer {
                     m.insert("changed_nodes".into(), result.journal.len().into());
                     m
                 }),
-                "approximation_note": dependent_parents_note(&result.tree),
+
                 "framework": "Tree-level Bayesian propagation: the named root event's prior is revised; every descendant marginal is recomputed via CPT marginalization under parent independence; the journal records each changed node (one tâtonnement round, Bhattacharya Prop. 6, arXiv:2211.03244).",
             });
 
@@ -1547,7 +1540,7 @@ impl ScenariosServer {
     /// (diagnostic) — answering "given the leaf was observed, what is the
     /// posterior on the root?", which forward-only propagation cannot.
     #[tool(
-        description = "Recompute event-tree posterior probabilities under evidence, in BOTH directions: forward to descendants (causal) and backward to ancestors (diagnostic) — answering 'given the leaf was observed, what is the posterior on the root?', which forward-only propagation cannot. Takes the same valid event tree scenario_quantify accepts plus evidence entries (exactly one of observed_probability, occurred, or likelihood_ratio per entry, and at most one entry per event). Hard evidence clamps the node's marginal; soft evidence (a likelihood ratio) applies a Bayesian update. Uses edge-excluding tree messages on polytrees (singly-connected DAGs). Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible or unsatisfied evidence returns an explicit error, not an estimate. On multiply-connected DAGs it degrades to forward-only marginalization with a note naming the limitation — never silently. Returns per-node prior marginal, posterior, certainty tier, and the method used. When persist is true, stores the recomputed tree (with its refreshed joint probability) in the project named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Shares its engine (hkask_forecast::posterior) with the graph widget's interactive re-propagation — one implementation."
+        description = "Recompute event-tree posterior probabilities under evidence, in BOTH directions: forward to descendants (causal) and backward to ancestors (diagnostic) — answering 'given the leaf was observed, what is the posterior on the root?', which forward-only propagation cannot. Takes the same valid event tree scenario_quantify accepts plus evidence entries (exactly one of observed_probability, occurred, or likelihood_ratio per entry, and at most one entry per event). Hard evidence clamps the node's marginal; soft evidence (a likelihood ratio) applies a Bayesian update. Uses edge-excluding tree messages on polytrees (singly-connected DAGs). Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible or unsatisfied evidence returns an explicit error, not an estimate. Multiply-connected graphs are refused. Returns per-node prior marginal, posterior, certainty tier, and the method used. Persistence requires evidence on roots only, so the same conditional tables still describe the updated marginals and joint. When persist is true, stores the recomputed tree in the project named by the optional project_id; when omitted, the unique project whose subject matches the tree's subject, else the subject itself. Shares its engine (hkask_forecast::posterior) with the graph widget's interactive re-propagation — one implementation."
     )]
     pub async fn scenario_recompute_posteriors(
         &self,
@@ -1652,44 +1645,50 @@ impl ScenariosServer {
                 }
             }
 
-            let polytree = hkask_forecast::posterior::is_polytree(&nodes);
-            let (posteriors, method) = if polytree {
-                (
-                    hkask_forecast::posterior::recompute_posteriors(&nodes, &topo, &evidence)
-                        .map_err(|error| {
-                            use hkask_forecast::posterior::PosteriorError;
-                            match &error {
-                                PosteriorError::InvalidModel(_)
-                                | PosteriorError::InvalidEvidence(_)
-                                | PosteriorError::ImpossibleEvidence =>
-                                    McpToolError::invalid_argument(error.to_string()),
-                                PosteriorError::UnsatisfiedMarginals =>
-                                    McpToolError::failed_precondition(error.to_string()),
-                            }
-                        })?,
-                    "polytree_backward_inference",
-                )
-            } else {
-                (
-                    hkask_forecast::posterior::forward_marginals(&nodes, &topo, &evidence),
-                    "forward_marginalization_only",
-                )
-            };
+            if req.persist.unwrap_or(false)
+                && let Some(node) = nodes.iter().enumerate().find_map(|(index, node)| {
+                    (!node.parents.is_empty() && evidence.contains_key(&index)).then_some(node)
+                })
+            {
+                return Err(McpToolError::failed_precondition(format!(
+                    "Cannot persist evidence on dependent event '{}': the original conditional tables cannot represent this posterior. Use persist=false to inspect it without replacing the project tree.", node.id
+                )));
+            }
+            let method = "polytree_backward_inference";
+            let mut posteriors = hkask_forecast::posterior::recompute_posteriors(&nodes, &topo, &evidence)
+                .map_err(|error| {
+                    use hkask_forecast::posterior::PosteriorError;
+                    match &error {
+                        PosteriorError::InvalidModel(_)
+                        | PosteriorError::InvalidEvidence(_)
+                        | PosteriorError::ImpossibleEvidence =>
+                            McpToolError::invalid_argument(error.to_string()),
+                        PosteriorError::UnsatisfiedMarginals =>
+                            McpToolError::failed_precondition(error.to_string()),
+                    }
+                })?;
 
             let persisted = if req.persist.unwrap_or(false) {
                 let now = chrono::Utc::now();
-                let mut updated_tree = tree.clone();
+                // Root-only evidence leaves the conditional tables intact. Rebuild
+                // through the same path as declaration, so both use the same arithmetic.
+                let mut events = req.events.clone();
+                for event in &mut events {
+                    let i = id_index[event.id.as_str()];
+                    if evidence.contains_key(&i) {
+                        event.probability = posteriors[i];
+                    }
+                }
+                let mut updated_tree = superforecast::build_event_tree(&events)
+                    .map_err(map_scenario_error)?;
                 let mut updates = Vec::new();
-                for (i, node) in updated_tree.nodes.iter_mut().enumerate() {
-                    let prior = node.marginal_probability;
-                    let posterior = posteriors[i];
+                for node in &mut updated_tree.nodes {
+                    let i = id_index[node.event.id.as_str()];
+                    let prior = tree.nodes[i].marginal_probability;
+                    let posterior = node.marginal_probability;
+                    posteriors[i] = posterior;
                     if (posterior - prior).abs() > 1e-9 || evidence.contains_key(&i) {
-                        node.marginal_probability = posterior;
-                        if node.event.depends_on.is_empty() {
-                            node.event.probability = posterior;
-                        }
                         node.event.update_count = node.event.update_count.saturating_add(1);
-                        node.certainty_distance = (posterior - 0.5).abs() * 2.0;
                         updates.push(types::BeliefUpdateEntry {
                             timestamp: now,
                             method: "recompute_posteriors".to_string(),
@@ -1700,10 +1699,6 @@ impl ScenariosServer {
                         });
                     }
                 }
-                // The marginals moved; the joint is derived state and must
-                // move with them before the tree is persisted.
-                updated_tree.joint_probability =
-                    superforecast::joint_probability(&updated_tree.nodes);
                 self.persist_tree_with_updates(
                     &updated_tree,
                     updates,
@@ -1718,7 +1713,7 @@ impl ScenariosServer {
                 "subject": tree.subject,
                 "event_count": nodes.len(),
                 "evidence_count": evidence.len(),
-                "polytree": polytree,
+
                 "method": method,
                 "persisted": persisted,
                 "nodes": nodes.iter().enumerate().map(|(i, n)| serde_json::json!({
@@ -1730,9 +1725,7 @@ impl ScenariosServer {
                     "certainty_tier": hkask_forecast::certainty_tier(posteriors[i]),
                     "evidence_applied": evidence.contains_key(&i),
                 })).collect::<Vec<_>>(),
-                "note": if polytree { serde_json::Value::Null } else { serde_json::json!(
-                    "multiply-connected DAG: backward inference double-counts evidence on non-polytrees; forward marginals only"
-                )},
+
                 "provenance": provenance("scenario_recompute_posteriors", {
                     let mut m = serde_json::Map::new();
                     m.insert("engine".into(), "hkask_forecast::posterior (shared with the graph widget)".into());
@@ -1747,7 +1740,7 @@ impl ScenariosServer {
 
     /// Bayesian update: revise a probability with new evidence.
     #[tool(
-        description = "Bayesian update for a scenario event. Apply Bayes' theorem: P(H|E) = P(E|H) × P(H) / P(E). Provide prior probability, evidence likelihood (how likely is the evidence if the hypothesis is true?), and evidence base rate (how common is this evidence in general?). The three must fit one probability model: P(E|H) × P(H) cannot exceed P(E), and such inputs are refused. The posterior is exact and not clamped: a prior of 0 or 1 stays there. Returns the posterior probability and the magnitude of the update. Computes only; nothing is stored, and forecast_id and event_id are echoed back."
+        description = "Bayesian update for a scenario event. Apply Bayes' theorem: P(H|E) = P(E|H) × P(H) / P(E). Provide prior probability, evidence likelihood (how likely is the evidence if the hypothesis is true?), and evidence base rate (how common is this evidence in general?). The three must fit one probability model: P(E) must lie between P(E|H) × P(H) and that joint mass plus P(not H), up to floating-point roundoff. Inconsistent inputs are refused; coherent priors of 0 and 1 remain unchanged. Returns the posterior probability and the magnitude of the update. Computes only; nothing is stored, and forecast_id and event_id are echoed back."
     )]
     pub async fn scenario_update(
         &self,
@@ -1760,7 +1753,7 @@ impl ScenariosServer {
             if !(0.0..=1.0).contains(&req.evidence_likelihood) {
                 return Err(McpToolError::invalid_argument("evidence_likelihood must be in [0, 1]"));
             }
-            if req.evidence_base_rate <= 0.0 || req.evidence_base_rate > 1.0 {
+            if !(req.evidence_base_rate > 0.0 && req.evidence_base_rate <= 1.0) {
                 return Err(McpToolError::invalid_argument("evidence_base_rate must be in (0, 1]"));
             }
 
@@ -1769,11 +1762,14 @@ impl ScenariosServer {
                 req.evidence_likelihood,
                 req.evidence_base_rate,
             )
-            .ok_or_else(|| McpToolError::invalid_argument(format!(
-                "evidence_likelihood × prior_probability ({}) exceeds evidence_base_rate ({}): P(E and H) cannot exceed P(E). Check the base rate: P(E) = P(E|H)·P(H) + P(E|not H)·(1 − P(H))",
-                req.evidence_likelihood * req.prior_probability,
-                req.evidence_base_rate
-            )))?;
+            .ok_or_else(|| {
+                let joint = req.evidence_likelihood * req.prior_probability;
+                McpToolError::invalid_argument(format!(
+                "Incoherent evidence_base_rate ({}): must be between P(E and H) ({joint}) and P(E and H) + P(not H) ({}). Check P(E) = P(E|H)·P(H) + P(E|not H)·P(not H).",
+                req.evidence_base_rate,
+                joint + (1.0 - req.prior_probability)
+                ))
+            })?;
 
             let delta = posterior - req.prior_probability;
             let direction = if delta > 0.0 { "increased" } else if delta < 0.0 { "decreased" } else { "unchanged" };
@@ -1979,9 +1975,9 @@ impl ScenariosServer {
         }).await
     }
 
-    /// Calibrate a forecast using Fermi decomposition and outside/inside view.
+    /// Review a Fermi estimate alongside a separate historical frequency.
     #[tool(
-        description = "Calibrate a forecast probability using Tetlock's methodology. Combines Fermi decomposition (a confidence-weighted mean; at least one sub-question needs confidence above 0) and an optional outside view: base_rate in [0, 1] together with reference_count. Giving only one of the two is refused. Returns a model estimate, not an empirically calibrated probability. Historical correction is withheld until a prospective evaluation policy is approved."
+        description = "Report a Fermi summary and an optional historical frequency separately; no blending, Bayesian update, or calibration. A historical outside_view requires reference_class, source, outcome_count, and sample_size. The server verifies the count arithmetic, not source reliability or case comparability. Without an outside_view, no historical rate is returned."
     )]
     pub async fn scenario_calibrate(
         &self,
@@ -2001,19 +1997,27 @@ impl ScenariosServer {
             let fermi_estimate = superforecast::calibrate_from_fermi(&req.sub_questions)
                 .map_err(map_scenario_error)?;
 
-            // Stage 2+3: Outside/inside view blending (if base rate provided)
-            let (calibrated, confidence) = match (req.base_rate, req.reference_count) {
-                (Some(base_rate), Some(reference_count)) => {
-                    require_unit("base_rate", base_rate)?;
-                    superforecast::outside_view_adjustment(base_rate, fermi_estimate, reference_count)
-                }
-                // No base rate: use Fermi estimate directly, lower confidence
-                (None, None) => (fermi_estimate, 0.5),
-                _ => {
+            let outside_view = if let Some(view) = req.outside_view {
+                if view.reference_class.trim().is_empty() || view.source.trim().is_empty() {
                     return Err(McpToolError::invalid_argument(
-                        "base_rate and reference_count go together: supply both for the outside view, or neither",
-                    ))
+                        "outside_view requires a non-blank reference_class and source",
+                    ));
                 }
+                if view.sample_size == 0 || view.outcome_count > view.sample_size {
+                    return Err(McpToolError::invalid_argument(
+                        "outside_view requires sample_size > 0 and outcome_count <= sample_size",
+                    ));
+                }
+                Some(serde_json::json!({
+                    "reference_class": view.reference_class,
+                    "source": view.source,
+                    "outcome_count": view.outcome_count,
+                    "sample_size": view.sample_size,
+                    "observed_frequency": view.outcome_count as f64 / view.sample_size as f64,
+                    "source_status": "caller_supplied_not_verified",
+                }))
+            } else {
+                None
             };
 
             // No historical correction is deployed without a prospective evaluation policy.
@@ -2021,33 +2025,14 @@ impl ScenariosServer {
                 "question": req.question,
                 "fermi_estimate": fermi_estimate,
                 "fermi_pct": format!("{:.1}%", fermi_estimate * 100.0),
-                "reference_class": req.reference_class,
-                "base_rate": req.base_rate,
-                "reference_count": req.reference_count,
-                "calibrated_probability": calibrated,
-                "calibrated_pct": format!("{:.1}%", calibrated * 100.0),
-                "confidence": confidence,
-                "confidence_pct": format!("{:.1}%", confidence * 100.0),
-                "certainty_tier": serde_json::to_value(CertaintyTier::from_probability(calibrated)).unwrap_or_default(),
+                "outside_view": outside_view,
                 "adjustment_status": "withheld: no validated prospective correction policy",
                 "sub_questions": req.sub_questions.iter().map(|sq| serde_json::json!({
                     "question": sq.question,
                     "estimate": sq.estimate,
                     "confidence": sq.confidence,
                 })).collect::<Vec<_>>(),
-                "interpretation": if confidence >= CONFIDENCE_INTERPRETATION_HIGH {
-                    "High-confidence estimate — strong reference class and/or consistent sub-questions."
-                } else if confidence >= CONFIDENCE_INTERPRETATION_MODERATE {
-                    "Moderate confidence — consider adding more Fermi sub-questions or finding a better reference class."
-                } else {
-                    "Low confidence — the estimate is close to a coin flip. Seek additional data."
-                },
-                "methodology": {
-                    "stage_1": "Fermi decomposition: confidence-weighted average of sub-question estimates",
-                    "stage_2": "Outside view: blend base rate with shrinkage estimator (regression toward 0.5 based on reference count)",
-                    "stage_3": "Inside view: apply case-specific evidence through the forecasting workflow, then use scenario_update for explicit Bayesian revisions",
-                    "stage_4": "Bayesian updating: use scenario_update tool to revise with new evidence",
-                },
+                "methodology": "Fermi summary: confidence-weighted mean of caller estimates. Historical frequency: outcome_count / sample_size. Neither is a posterior or calibration claim.",
                 "reference": "Tetlock & Gardner, Superforecasting (2015), Ch. 4-6"
             });
 

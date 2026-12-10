@@ -7,9 +7,8 @@
 //!
 //! Pipeline:
 //! 1. Fermi decomposition — confidence-weighted sub-question averaging
-//! 2. Outside view — base rate calibration with shrinkage estimator
-//! 3. Bayesian updating — P(H|E) = P(E|H) × P(H) / P(E)
-//! 4. Brier scoring — (prediction - outcome)²
+//! 2. Bayesian updating — P(H|E) = P(E|H) × P(H) / P(E)
+//! 3. Brier scoring — (prediction - outcome)²
 
 use thiserror::Error;
 
@@ -92,39 +91,15 @@ pub fn calibrate_from_fermi(questions: &[FermiQuestion]) -> Result<f64, Forecast
     Ok(weighted_sum / total_weight)
 }
 
-// ── Outside view (base rate calibration) ───────────────────────────────────
-
-/// Blend inside-view estimate with outside-view base rate using a shrinkage
-/// estimator. Higher reference_count → more weight on the outside view.
-/// Returns (calibrated_probability, confidence).
-#[must_use = "adjustment result should be used"]
-pub fn outside_view_adjustment(
-    base_rate: f64,
-    inside_estimate: f64,
-    reference_count: u64,
-) -> (f64, f64) {
-    // Regression toward the mean: the less reference data, the more we
-    // regress toward 0.5 (the uninformative prior).
-    let shrinkage = 1.0 / (1.0 + reference_count as f64);
-    let regressed_base = 0.5 + (1.0 - shrinkage) * (base_rate - 0.5);
-
-    // Blend outside and inside view. Outside view gets more weight
-    // when the reference count is high.
-    let outside_weight = (reference_count as f64 / (reference_count as f64 + 3.0)).min(0.8);
-    let calibrated = regressed_base * outside_weight + inside_estimate * (1.0 - outside_weight);
-
-    let confidence = 0.5 + 0.3 * outside_weight;
-
-    (calibrated, confidence)
-}
-
 // ── Bayesian updating ──────────────────────────────────────────────────────
 
-/// Bayes' theorem for one hypothesis: P(H|E) = P(E|H) × P(H) / P(E), exact
-/// and unclamped (a prior of 0 or 1 stays there). Returns `None` when the
-/// inputs cannot belong to one probability model: an input outside [0, 1] or
-/// non-finite, P(E) = 0, or P(E|H) × P(H) > P(E) (the joint P(E and H)
-/// cannot exceed P(E)).
+/// Bayes' rule with total probability over `{H, not H}`:
+/// https://www.probabilitycourse.com/chapter1/1_4_3_bayes_rule.php
+/// With `joint = P(E|H) P(H)`, the feasible evidence rate is
+/// `joint <= P(E) <= joint + P(not H)`, with `P(E) > 0`.
+/// Allow roundoff of four machine epsilons relative to the violated bound,
+/// never an absolute tolerance that could swamp rare evidence. Normalize any
+/// roundoff at the lower bound to a posterior of 1.
 #[must_use = "posterior probability should be used"]
 pub fn bayesian_update(
     prior: f64,
@@ -132,10 +107,25 @@ pub fn bayesian_update(
     evidence_base_rate: f64,
 ) -> Option<f64> {
     let unit = |p: f64| p.is_finite() && (0.0..=1.0).contains(&p);
+    if !unit(prior)
+        || !unit(evidence_likelihood)
+        || !unit(evidence_base_rate)
+        || evidence_base_rate == 0.0
+    {
+        return None;
+    }
+    if prior == 1.0 {
+        return (evidence_base_rate == evidence_likelihood).then_some(1.0);
+    }
     let joint = evidence_likelihood * prior;
-    let valid = unit(prior) && unit(evidence_likelihood) && unit(evidence_base_rate);
-    (valid && evidence_base_rate > 0.0 && joint <= evidence_base_rate + 1e-12)
-        .then(|| (joint / evidence_base_rate).min(1.0))
+    let upper = joint + (1.0 - prior);
+    const RELATIVE_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
+    if joint - evidence_base_rate > RELATIVE_ROUNDOFF * joint
+        || evidence_base_rate - upper > RELATIVE_ROUNDOFF * upper
+    {
+        return None;
+    }
+    Some(joint / evidence_base_rate.max(joint))
 }
 
 // ── Conditional-tree marginalization ────────────────────────────────────────
@@ -438,6 +428,13 @@ mod tests {
     }
 
     #[test]
+    fn bayesian_update_accepts_both_rounded_evidence_bounds() {
+        assert_eq!(bayesian_update(0.1, 0.2, 0.02), Some(1.0));
+        assert!(close(bayesian_update(0.9, 0.1, 0.19).unwrap(), 0.09 / 0.19));
+        assert!(close(bayesian_update(0.5, 1e-15, 1e-15).unwrap(), 0.5));
+    }
+
+    #[test]
     fn bayesian_update_keeps_certainty_and_impossibility() {
         // A prior of 0 stays 0 and a prior of 1 stays 1 under coherent
         // evidence; evidence the hypothesis rules out drives the posterior to 0.
@@ -450,6 +447,11 @@ mod tests {
     fn bayesian_update_refuses_inputs_no_probability_model_admits() {
         // P(E|H)·P(H) = 0.81 > P(E) = 0.5: the ratio would be 1.62.
         assert_eq!(bayesian_update(0.9, 0.9, 0.5), None);
+        // The complementary evidence mass (0.81) exceeds P(not H) (0.1).
+        assert_eq!(bayesian_update(0.9, 0.1, 0.9), None);
+        assert_eq!(bayesian_update(1.0, 0.25, 0.5), None);
+        // An absolute epsilon must not forgive a large relative error on rare evidence.
+        assert_eq!(bayesian_update(0.5, 1e-15, 1e-16), None);
         assert_eq!(bayesian_update(0.7, 0.9, 0.0), None);
         assert_eq!(bayesian_update(0.7, 0.9, -0.5), None);
         assert_eq!(bayesian_update(1.2, 0.5, 0.5), None);
@@ -493,20 +495,6 @@ mod tests {
         ));
         let bad_confidence = vec![FermiQuestion::new("x".into(), 0.5, -0.1)];
         assert!(calibrate_from_fermi(&bad_confidence).is_err());
-    }
-
-    // ── Outside view ────────────────────────────────────────────────
-
-    #[test]
-    fn outside_view_more_references_pull_toward_base_rate() {
-        let few = outside_view_adjustment(0.9, 0.2, 1);
-        let many = outside_view_adjustment(0.9, 0.2, 100);
-        // With many references the estimate converges toward the base rate.
-        assert!(
-            many.0 > few.0,
-            "more references should raise toward base rate"
-        );
-        assert!(many.0 <= 0.9 + 1e-9);
     }
 
     // ── Marginalization ─────────────────────────────────────────────

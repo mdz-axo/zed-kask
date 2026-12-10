@@ -257,7 +257,8 @@ pub struct PosteriorsRequest {
     /// event and must set exactly one of its three fields.
     pub evidence: Vec<PosteriorEvidenceEntry>,
     /// When true, persist the recomputed tree and append timestamped
-    /// belief-update entries to the project record (default false — compute only).
+    /// belief-update entries. Only root evidence can be persisted with the
+    /// existing conditional tables. Defaults to false (inspection only).
     #[serde(default)]
     pub persist: Option<bool>,
     /// Project to store the recomputed tree under when `persist` is true.
@@ -379,12 +380,21 @@ pub struct CalibrateRequest {
     pub question: String,
     /// Fermi sub-questions
     pub sub_questions: Vec<SubQuestion>,
-    /// Reference class description (a label; it does not enter the math)
-    pub reference_class: Option<String>,
-    /// Base rate from the outside view, in [0, 1]. Requires reference_count.
-    pub base_rate: Option<f64>,
-    /// Number of reference cases behind base_rate. Requires base_rate.
-    pub reference_count: Option<u64>,
+    /// Optional historical frequency input, reported separately from the Fermi estimate.
+    pub outside_view: Option<HistoricalOutsideView>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoricalOutsideView {
+    /// Comparable historical reference class, including outcome and horizon.
+    pub reference_class: String,
+    /// Checkable locator for the observations or published aggregate counts.
+    pub source: String,
+    /// Observed occurrences of the target outcome.
+    pub outcome_count: u64,
+    /// Number of observed cases; must be positive.
+    pub sample_size: u64,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

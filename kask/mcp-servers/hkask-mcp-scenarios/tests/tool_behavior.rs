@@ -825,9 +825,7 @@ async fn scenario_calibrate_withholds_unsupported_historical_correction() {
                 estimate: 0.8,
                 confidence: 0.9,
             }],
-            reference_class: None,
-            base_rate: None,
-            reference_count: None,
+            outside_view: None,
         }
     );
     assert!(
@@ -839,9 +837,12 @@ async fn scenario_calibrate_withholds_unsupported_historical_correction() {
     assert!(body.get("isotonic_calibrated_probability").is_none());
     assert!(body.get("calibration_adjusted_probability").is_none());
     assert_eq!(
-        body["calibrated_probability"], 0.8,
+        body["fermi_estimate"], 0.8,
         "history does not correct the estimate"
     );
+    assert!(body["outside_view"].is_null());
+    assert!(body.get("calibrated_probability").is_none());
+    assert!(body.get("confidence").is_none());
 }
 
 // ── scenario_assess unreported-metrics contract ─────────────────────────────
@@ -1012,11 +1013,16 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
 async fn scenario_recompute_posteriors_recomputes_the_persisted_joint() {
     let server = make_server();
     let event = independent_event("evt-a", "root event", 0.5);
+    let mut child = independent_event("evt-b", "child event", 0.5);
+    child.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["evt-a".into()],
+        conditionals: vec![0.25, 0.75],
+    }];
     let parsed = invoke_tool!(
         server,
         scenario_recompute_posteriors,
         PosteriorsRequest {
-            events: vec![event],
+            events: vec![event, child],
             evidence: vec![PosteriorEvidenceEntry {
                 event_id: "evt-a".to_owned(),
                 occurred: Some(true),
@@ -1036,11 +1042,44 @@ async fn scenario_recompute_posteriors_recomputes_the_persisted_joint() {
             project_id: "ACME".into(),
         }
     );
-    assert_eq!(project["last_tree"]["joint_probability"], 1.0, "{project}");
+    assert_eq!(parsed["nodes"][1]["posterior_probability"], 0.75);
+    assert_eq!(project["last_tree"]["joint_probability"], 0.75, "{project}");
     assert_eq!(
         project["last_tree"]["nodes"][0]["marginal_probability"], 1.0,
         "{project}"
     );
+}
+
+#[tokio::test]
+async fn dependent_evidence_is_inspectable_but_cannot_replace_a_project_tree() {
+    let server = make_server();
+    let root = independent_event("root", "root event", 0.5);
+    let mut leaf = independent_event("leaf", "leaf event", 0.5);
+    leaf.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["root".into()],
+        conditionals: vec![0.2, 0.8],
+    }];
+    let events = vec![root, leaf];
+    let request = |persist| PosteriorsRequest {
+        events: events.clone(),
+        evidence: vec![PosteriorEvidenceEntry {
+            event_id: "leaf".into(),
+            occurred: Some(true),
+            observed_probability: None,
+            likelihood_ratio: None,
+        }],
+        persist: Some(persist),
+        project_id: None,
+    };
+    let result = invoke_tool!(server, scenario_recompute_posteriors, request(false));
+    assert_eq!(result["nodes"][1]["posterior_probability"], 1.0);
+    let error = server
+        .scenario_recompute_posteriors(Parameters(request(true)))
+        .await
+        .expect_err("dependent evidence cannot replace the model");
+    assert!(error.message.contains("persist=false"));
+    let status = invoke_tool!(server, scenario_status, StatusRequest {});
+    assert!(status["event_tree"].is_null());
 }
 
 #[tokio::test]
@@ -1122,10 +1161,8 @@ async fn scenario_recompute_posteriors_updates_ancestors_on_leaf_evidence() {
     }
 }
 
-/// PR-08: a multiply-connected DAG (diamond) degrades to forward-only
-/// marginalization with a note naming the limitation — never silently.
 #[tokio::test]
-async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
+async fn posterior_and_declaration_refuse_multiply_connected_graphs() {
     let server = make_server();
     let a = independent_event("evt-a", "root event", 0.5);
     let mut b = independent_event("evt-b", "left event", 0.0);
@@ -1149,33 +1186,30 @@ async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
             conditionals: vec![0.2, 0.7],
         },
     ];
-    let parsed = invoke_tool!(
-        server,
-        scenario_recompute_posteriors,
-        PosteriorsRequest {
-            events: vec![a, b, c, d],
+    let events = vec![a, b, c, d];
+    let error = server
+        .scenario_recompute_posteriors(Parameters(PosteriorsRequest {
+            events: events.clone(),
             evidence: vec![PosteriorEvidenceEntry {
                 event_id: "evt-d".to_string(),
                 occurred: Some(true),
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
-            persist: None,
+            persist: Some(true),
             project_id: None,
-        }
-    );
-    assert_eq!(
-        parsed["method"].as_str(),
-        Some("forward_marginalization_only"),
-        "a diamond is not a polytree — forward only, got: {parsed}"
-    );
-    assert_eq!(parsed["polytree"].as_bool(), Some(false));
-    assert!(
-        parsed["note"]
-            .as_str()
-            .is_some_and(|n| n.contains("multiply-connected")),
-        "the degradation is surfaced with a note, got: {parsed}"
-    );
+        }))
+        .await
+        .expect_err("refuse the multiply-connected graph");
+    assert!(error.message.contains("multiply-connected"));
+    set_clock(&server, before_cutoff);
+    let error = server
+        .scenario_declare(Parameters(declaration_request("diamond", events)))
+        .await
+        .expect_err("never freeze the incoherent marginals");
+    assert!(error.message.contains("multiply-connected"));
+    let status = invoke_tool!(server, scenario_status, StatusRequest {});
+    assert_eq!(status["pipeline"]["forecast_count"], 0);
 }
 
 // ── Slice 4 marginal-scoring pin (PR-02) ─────────

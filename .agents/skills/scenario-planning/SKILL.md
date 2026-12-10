@@ -155,10 +155,11 @@ quantified backbone.
 
 ### Phase 3 — Quantify and update (Tetlock)
 
-13. For each event needing calibration, call `scenario_calibrate` with
-   its Fermi sub-questions, base rate and reference class. Read the returned
-   estimate and source limitations; historical loss does not trigger automatic
-   probability correction or certify calibration.
+13. To compare an estimate with historical evidence, call `scenario_calibrate`
+   with Fermi sub-questions and, when available, an `outside_view` containing
+   `reference_class`, `source`, `outcome_count`, and `sample_size`. Read the
+   Fermi summary and observed frequency separately. Neither adjusts or
+   certifies the forecast.
 14. On new evidence for a single event, call `scenario_update` (Bayes; it
    takes the project-wide `forecast_id`) and then `scenario_propagate`
    with the full event list and the event's new prior to recompute
@@ -170,8 +171,9 @@ quantified backbone.
    ratio) rather than a prior revision, call
    `scenario_recompute_posteriors` instead — it recomputes in BOTH
    directions (backward to ancestors as well as forward to descendants),
-   exact on polytrees, degrading to forward-only with a note on
-   multiply-connected DAGs.
+   on polytrees; the server refuses multiply-connected graphs. Inspect
+   evidence on dependent events with `persist: false`: only root evidence
+   can be persisted with the existing conditional tables.
 15. When multiple independent perspectives exist, collect them and call
    `scenario_synthesize` (dragonfly-eye, explicitly equal weights; historical losses are not comparable reliability weights).
 16. Call `scenario_cross_validate` comparing your estimate against

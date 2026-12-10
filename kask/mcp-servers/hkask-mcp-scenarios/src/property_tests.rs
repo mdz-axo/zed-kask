@@ -23,12 +23,10 @@
 //!    genuine counterexample where two parents of one node were correlated
 //!    (one an ancestor of the other): the server returned the documented
 //!    independence approximation, the enumeration returned the true joint.
-//!    That approximation is the spec (`types.rs`: "Parent probabilities are
-//!    assumed independent during marginalization"), so the enumeration
-//!    oracle's domain is constrained to disjoint-ancestry parent sets, and
-//!    the approximation itself is pinned by a hand-built example test below.
-//! 2. **The documented noisy-OR rule, re-implemented here** — for arbitrary
-//!    trees (correlated parents included), the oracle restates the
+//!    The unsupported graph is now refused, as the hand-built test below
+//!    requires. The numeric properties apply to the admitted graphs.
+//! 2. **The documented noisy-OR rule, re-implemented here** — for admitted
+//!    trees, the oracle restates the
 //!    published per-group formula and noisy-OR combination independently of
 //!    the implementation.
 
@@ -279,17 +277,10 @@ fn server_marginals(tree: &crate::types::EventTree) -> HashMap<&str, f64> {
         .collect()
 }
 
-/// Example pin (hand-built, not generated): when a node's parents are
-/// correlated, the server keeps the documented parent-independence
-/// approximation — marginalizing over the parents' *marginals* — rather
-/// than the true joint. Here e1 ≡ e0 (conditionals 0, 1), so e2's AND-gate
-/// over {e0, e1} returns 0.5·0.5 = 0.25 under independence, not the true
-/// joint value 0.5 (both parents true in exactly the states e0 true, which
-/// have probability 0.5). Found by this property suite's enumeration
-/// oracle on its first run (2026-09-18); pinned so the approximation stays
-/// intentional and visible, not "fixed" silently later.
+/// e1 = e0, and e2 requires both: independence gave P(e2)=0.25
+/// even though P(all)=0.5. This graph must not reach that calculation.
 #[test]
-fn correlated_parents_keep_the_documented_independence_approximation() {
+fn correlated_parents_are_refused_before_marginalization() {
     let events = vec![
         event("e0", 0.5, vec![]),
         event(
@@ -309,18 +300,22 @@ fn correlated_parents_keep_the_documented_independence_approximation() {
             }],
         ),
     ];
-    let tree = build_event_tree(&events).expect("hand-built tree is valid");
-    let server = server_marginals(&tree);
-    let e2 = *server.get("e2").expect("e2 resolves");
+    let error = build_event_tree(&events).expect_err("unsupported graph");
+    assert!(error.to_string().contains("multiply-connected"));
+}
 
-    assert!(
-        (e2 - 0.25).abs() < 1e-12,
-        "independence value is 0.25, got {e2}"
-    );
-    assert!(
-        (e2 - 0.5).abs() > 0.1,
-        "the true-joint value 0.5 must NOT appear: got {e2}"
-    );
+// The acyclic generators also produce undirected cycles. Reject only that
+// supported diagnostic; every other error on generated input is a test failure.
+fn admitted_tree(events: &[ScenarioEvent]) -> Option<crate::types::EventTree> {
+    match build_event_tree(events) {
+        Ok(tree) => Some(tree),
+        Err(crate::types::ScenarioError::InvalidInput(message))
+            if message.contains("multiply-connected") =>
+        {
+            None
+        }
+        Err(error) => panic!("unexpected refusal for generated events: {error}"),
+    }
 }
 
 proptest! {
@@ -341,7 +336,7 @@ proptest! {
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
         let events = carve_tree(n_events, &stream, true, true);
-        let tree = build_event_tree(&events).expect("generated single-group tree is valid");
+        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
         let (oracle_marginals, oracle_joint) = enumerate_joint(&events);
         let server = server_marginals(&tree);
 
@@ -369,7 +364,7 @@ proptest! {
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
         let events = carve_tree(n_events, &stream, false, false);
-        let tree = build_event_tree(&events).expect("generated multi-group tree is valid");
+        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
         let (oracle_marginals, oracle_joint) = documented_rule(&events);
         let server = server_marginals(&tree);
 
@@ -399,10 +394,12 @@ proptest! {
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
         let events = carve_tree(n_events, &stream, false, false);
-        let forward = build_event_tree(&events).expect("valid forward");
+        let forward = admitted_tree(&events);
         let mut reversed = events.clone();
         reversed.reverse();
-        let backward = build_event_tree(&reversed).expect("valid reversed");
+        let backward = admitted_tree(&reversed);
+        prop_assert_eq!(forward.is_some(), backward.is_some());
+        let (Some(forward), Some(backward)) = (forward, backward) else { return Ok(()); };
 
         let forward_marginals = server_marginals(&forward);
         let backward_marginals = server_marginals(&backward);
@@ -423,12 +420,13 @@ proptest! {
         stream in prop::collection::vec((0.0..=1.0f64, any::<u8>()), 8..=64),
     ) {
         let events = carve_tree(n_events, &stream, false, false);
-        let tree = build_event_tree(&events).expect("generated tree is valid");
+        let Some(tree) = admitted_tree(&events) else { return Ok(()); };
         let server = server_marginals(&tree);
 
         for event in &events {
             let marginal = *server.get(event.id.as_str()).expect("every event resolves");
             prop_assert!(marginal.is_finite());
+                        prop_assert!(tree.joint_probability <= marginal + 1e-12);
             prop_assert!((0.0..=1.0).contains(&marginal));
             if event.depends_on.is_empty() {
                 prop_assert!((marginal - event.probability).abs() < 1e-12);

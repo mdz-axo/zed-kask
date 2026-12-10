@@ -30,8 +30,8 @@ Twenty-nine registered tools (pinned against the live `combined_router()` by
 | `scenario_quantify` | Resolve event probabilities, dependency order, and sensitivity. |
 | `scenario_propagate` | Update one root event's prior and recompute the tree, with a per-node journal. |
 | `scenario_recompute_posteriors` | Recompute posteriors under evidence, in both directions (shared engine with the graph widget). |
-| `scenario_update` | Apply a one-off Bayesian update, exact and unclamped (stateless — returns the posterior; incoherent inputs are refused). |
-| `scenario_calibrate` | Estimate probability with Fermi and outside/inside views; no automatic historical correction. |
+| `scenario_update` | Apply Bayes’ rule without writing state; refuse evidence rates incompatible with the prior and likelihood, allowing only floating-point roundoff at the bounds. |
+| `scenario_calibrate` | Report a Fermi summary and optional sourced historical frequency separately; no blending or automatic historical correction. |
 | `scenario_synthesize` | Combine perspectives with explicit equal weights (dragonfly-eye); raw historical loss is context only. |
 
 ### Resolve and learn

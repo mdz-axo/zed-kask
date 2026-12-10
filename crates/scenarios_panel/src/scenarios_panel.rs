@@ -592,8 +592,10 @@ impl ScenariosPanel {
     /// `hkask-mcp-scenarios` (Slice 5).
     /// - A single hard override on a root node calls `scenario_propagate`
     ///   (preserving CPTs and producing the propagation journal).
-    /// - Any other evidence set (soft LR, leaf/non-root, or multiple overrides)
-    ///   calls `scenario_recompute_posteriors` with `persist: true`.
+    /// - Root likelihood ratios or multiple root overrides use
+    ///   `scenario_recompute_posteriors` with `persist: true`.
+    /// - Dependent-event evidence remains a what-if preview; the original
+    ///   conditional tables cannot represent it as a saved model.
     fn commit_graph_evidence(&mut self, items: Vec<EvidenceCommitItem>, cx: &mut Context<Self>) {
         if items.is_empty() {
             return;
@@ -601,6 +603,16 @@ impl ScenariosPanel {
         let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
             return;
         };
+        if items.iter().any(|item| {
+            tree.nodes
+                .iter()
+                .any(|node| node.id == item.event_id && !node.depends_on.is_empty())
+        }) {
+            self.mutation_error = Some("Evidence on a dependent event is preview-only. Saving it would require new conditional tables.".into());
+            self.status_notice = None;
+            cx.notify();
+            return;
+        }
         let Some(invoker) = shared_tool_invoker() else {
             self.mutation_error = Some("MCP tool invoker unavailable".into());
             cx.notify();

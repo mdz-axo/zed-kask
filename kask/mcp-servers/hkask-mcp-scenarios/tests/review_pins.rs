@@ -256,12 +256,14 @@ async fn scenario_update_is_exact_and_refuses_inputs_no_model_admits() {
     let certain = wire!(server, scenario_update, update(1.0, 0.5, 0.5)).expect("prior 1");
     assert_eq!(posterior(certain.clone()), 1.0);
     assert_eq!(certain["direction"], "unchanged");
-    // 0.9 × 0.9 / 0.5 = 1.62 is not a probability.
-    refused(
-        wire!(server, scenario_update, update(0.9, 0.9, 0.5)),
-        InvalidArgument,
-        "P(E and H) cannot exceed P(E)",
-    );
+    // Reject both sides of the evidence bound, even when the ratio is in [0, 1].
+    for (likelihood, base_rate) in [(0.9, 0.5), (0.1, 0.9)] {
+        refused(
+            wire!(server, scenario_update, update(0.9, likelihood, base_rate)),
+            InvalidArgument,
+            "Incoherent evidence_base_rate",
+        );
+    }
 }
 
 // ── SC-11: numbers that are not probabilities ──────────────────────────
@@ -270,23 +272,28 @@ async fn scenario_update_is_exact_and_refuses_inputs_no_model_admits() {
 async fn numbers_that_are_not_probabilities_are_refused() {
     let server = server();
     let one = json!([{"question": "q", "estimate": 0.7, "confidence": 1.0}]);
+    let request = |outcome_count, sample_size, source| {
+        json!({
+            "question": "q", "sub_questions": one,
+            "outside_view": {"reference_class": "comparable one-year cases", "source": source,
+                             "outcome_count": outcome_count, "sample_size": sample_size}
+        })
+    };
+    for (outcome_count, sample_size) in [(11, 10), (0, 0)] {
+        refused(
+            wire!(
+                server,
+                scenario_calibrate,
+                request(outcome_count, sample_size, "fixture:table-1")
+            ),
+            InvalidArgument,
+            "sample_size > 0 and outcome_count <= sample_size",
+        );
+    }
     refused(
-        wire!(
-            server,
-            scenario_calibrate,
-            json!({"question": "q", "sub_questions": one, "base_rate": 1.7, "reference_count": 10})
-        ),
+        wire!(server, scenario_calibrate, request(2, 10, " ")),
         InvalidArgument,
-        "base_rate must be in [0, 1]",
-    );
-    refused(
-        wire!(
-            server,
-            scenario_calibrate,
-            json!({"question": "q", "sub_questions": one, "base_rate": 0.2})
-        ),
-        InvalidArgument,
-        "go together",
+        "non-blank reference_class and source",
     );
     refused(
         wire!(
@@ -297,16 +304,20 @@ async fn numbers_that_are_not_probabilities_are_refused() {
         InvalidArgument,
         "confidence 0",
     );
-    let blended = wire!(
+    let summary = wire!(
         server,
         scenario_calibrate,
-        json!({"question": "q", "sub_questions": one, "base_rate": 0.2, "reference_count": 10})
+        request(2, 10, "fixture:table-1")
     )
-    .expect("base rate and count, no label");
-    assert!(
-        (blended["calibrated_probability"].as_f64().expect("p") - 0.336_363_636_363_636_3).abs()
-            < 1e-12
+    .expect("historical counts with source");
+    assert_eq!(summary["fermi_estimate"], 0.7);
+    assert_eq!(summary["outside_view"]["observed_frequency"], 0.2);
+    assert_eq!(summary["outside_view"]["source"], "fixture:table-1");
+    assert_eq!(
+        summary["outside_view"]["source_status"],
+        "caller_supplied_not_verified"
     );
+    assert!(summary.get("calibrated_probability").is_none());
 
     let cross = |a: f64, b: f64, threshold: Option<f64>| {
         json!({"event_id": "e", "source_a": "a", "estimate_a": a, "sub_questions_a": [],
@@ -410,7 +421,7 @@ async fn event_ids_are_unique_and_a_group_names_at_most_twenty_parents() {
 }
 
 #[tokio::test]
-async fn parents_that_share_an_ancestor_are_named_as_an_approximation() {
+async fn quantification_refuses_multiply_connected_graphs() {
     let server = server();
     let a = event("a", 0.5, json!([]));
     let b = event("b", 0.5, parent(&["a"], &[0.2, 0.8]));
@@ -428,23 +439,10 @@ async fn parents_that_share_an_ancestor_are_named_as_an_approximation() {
 
     let c = event("c", 0.5, parent(&["a"], &[0.3, 0.7]));
     let d = event("d", 0.5, parent(&["b", "c"], &[0.1, 0.2, 0.3, 0.9]));
-    let diamond =
-        wire!(server, scenario_quantify, json!({"events": [a, b, c, d]})).expect("diamond");
-    // Exact P(d) is 0.405; treating b and c as independent gives 0.375.
-    let d_marginal = diamond["nodes"]
-        .as_array()
-        .expect("nodes")
-        .iter()
-        .find(|node| node["id"] == "d")
-        .expect("d")["marginal_probability"]
-        .as_f64()
-        .expect("marginal");
-    assert!((d_marginal - 0.375).abs() < 1e-12);
-    assert!(
-        diamond["approximation_note"]
-            .as_str()
-            .is_some_and(|note| note.contains("share an ancestor")),
-        "{diamond}"
+    refused(
+        wire!(server, scenario_quantify, json!({"events": [a, b, c, d]})),
+        InvalidArgument,
+        "multiply-connected dependency graph",
     );
 }
 

@@ -9,9 +9,8 @@ Pure-math superforecasting pipeline with no MCP or server dependencies. Canonica
 ## Pipeline
 
 1. **Fermi decomposition** — confidence-weighted sub-question averaging
-2. **Outside view** — base rate calibration with shrinkage estimator
-3. **Bayesian updating** — P(H|E) = P(E|H) × P(H) / P(E)
-4. **Brier scoring** — binary `mean((prediction - outcome)²)`, range [0,1]
+2. **Bayesian updating** — P(H|E) = P(E|H) × P(H) / P(E)
+3. **Brier scoring** — binary `mean((prediction - outcome)²)`, range [0,1]
 
 Raw loss is not a calibration or usefulness certificate. Compare forecasts only
 on matched cases, horizons and weights against a declared reference. This crate

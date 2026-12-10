@@ -152,7 +152,7 @@ The former single inside-view step is split into three steps. Generation and cou
 ### stage_6_calibration (P — critiqued by source evidence and later matched-cohort outcomes; `scenario_calibrate` performs no automatic historical correction)
 
 1. Assign an evidence-justified probability using the full 0–100% scale. Calibration is an empirical cohort property, not a label this generation can certify.
-2. Anchor the assignment on `scenario_calibrate` (hkask-mcp-scenarios): call it with the question and per-sub-question estimates (constructed from the stage-3 tree nodes' marginals paired with the stage-1 sub-questions, each with an estimate + confidence) — the server computes the calibrated probability via Tetlock's methodology. Pass its output as `server_calibrated_probability` to the stage-6 render and anchor `final_probability` on it; depart only with explicit justification.
+2. Start from the evidence-updated synthesis, not a fresh Fermi average. Use `scenario_calibrate` for a descriptive cross-check: pass the question and per-sub-question estimates. When the stage-2 historical reference class is applicable, pass `outside_view` with `reference_class`, `source`, `outcome_count`, and `sample_size`. Pass the tool's `fermi_estimate` and `outside_view` to the stage-6 render. Explain material differences; do not blend them or substitute either for the synthesis without evidence. A missing stage-2 anchor still stops the numeric forecast.
 3. Avoid hedge words and use specific percentages matched to evidence quality.
 4. Assess confidence level (low, medium, high) based on evidence quality, model agreement, and reference class stability.
 5. Justify the specific probability and precision against the pipeline's evidence trail.
@@ -404,7 +404,8 @@ Copyable `render_template` context blocks (variable names from each template's `
   "forecasting_question": "<the question being forecast>",
   "synthesized_probability": 0.42,
   "synthesis_output": { "causal_models": [{ "model_name": "<model>" }], "dissenting_views": [{ "view": "<view>" }] },
-  "server_calibrated_probability": 0.42
+  "fermi_estimate": 0.42,
+  "outside_view": null
 }
 ```
 
