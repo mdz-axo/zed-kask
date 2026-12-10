@@ -1927,7 +1927,15 @@ async fn publish_provenance_upgraded_revision(
     confidence: hkask_types::Confidence,
     effective_provenance: hkask_types::InferenceProvenance,
 ) -> Result<hkask_storage::HMemId, McpToolError> {
-    let old_passage = hkask_memory::semantic_passage_for_h_mem(existing_h_mem);
+    if Arc::ptr_eq(source_memory, target_memory) {
+        let write = source_memory
+            .prepare_semantic_revision(previous_id, value, confidence)
+            .map_err(|error| {
+                map_memory_store_error(error, "Failed to prepare upgraded memory revision")
+            })?
+            .with_inference_provenance(effective_provenance);
+        return publish_semantic_write(inference_port, write).await;
+    }
     let now = chrono::Utc::now();
     let mut upgraded = existing_h_mem.clone();
     upgraded.id = hkask_storage::HMemId::new();
@@ -1937,78 +1945,30 @@ async fn publish_provenance_upgraded_revision(
     upgraded.recalled_at = now;
     upgraded.inference_provenance = effective_provenance;
 
-    if !Arc::ptr_eq(source_memory, target_memory) {
-        let write = target_memory
-            .prepare_semantic_write(upgraded)
-            .map_err(|e| map_memory_store_error(e, "Failed to prepare private memory revision"))?;
-        let written_id = publish_semantic_write(inference_port, write).await?;
-        // F073: the revision now lives in the target store, so consume the
-        // source row — otherwise a private resolution of a public incident
-        // leaves the public row open and the logical incident exists twice.
-        // If the source delete fails, compensate by removing the target
-        // write so the stores cannot disagree about which row is current.
-        if let Err(error) = source_memory.delete_h_mem(previous_id) {
-            if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
-                tracing::error!(
-                    target: "hkask.mcp.curator",
-                    %error,
-                    %compensation_error,
-                    "Cross-store revision could not consume the source row or roll back the target write"
-                );
-            }
-            return Err(map_memory_store_error(
-                error,
-                "Failed to consume the source memory revision",
-            ));
-        }
-        return Ok(written_id);
-    }
-
-    let passage = hkask_memory::semantic_passage_for_h_mem(&upgraded).unwrap_or_else(|| {
-        let derived = format!(
-            "{} {}: {}",
-            upgraded.entity, upgraded.attribute, upgraded.value
-        );
-        if let Some(object) = upgraded.value.as_object_mut() {
-            object.insert(
-                "recall_text".to_string(),
-                serde_json::Value::String(derived.clone()),
+    let write = target_memory
+        .prepare_semantic_write(upgraded)
+        .map_err(|e| map_memory_store_error(e, "Failed to prepare private memory revision"))?;
+    let written_id = publish_semantic_write(inference_port, write).await?;
+    // F073: the revision now lives in the target store, so consume the
+    // source row — otherwise a private resolution of a public incident
+    // leaves the public row open and the logical incident exists twice.
+    // If the source delete fails, compensate by removing the target
+    // write so the stores cannot disagree about which row is current.
+    if let Err(error) = source_memory.delete_h_mem(previous_id) {
+        if let Err(compensation_error) = target_memory.delete_h_mem(&written_id) {
+            tracing::error!(
+                target: "hkask.mcp.curator",
+                %error,
+                %compensation_error,
+                "Cross-store revision could not consume the source row or roll back the target write"
             );
-        } else {
-            upgraded.value = json!({"value": upgraded.value, "recall_text": derived});
         }
-        derived
-    });
-    let (vector, model) =
-        semantic_embedding(inference_port, &passage, effective_provenance).await?;
-    let entity_for_proj = upgraded.entity.clone();
-    let owner_for_proj = upgraded.access.owner_webid;
-    source_memory
-        .embedding_store()
-        .publish_h_mem(
-            &upgraded,
-            Some((previous_id, old_passage.as_deref())),
-            &vector,
-            &model,
-            &passage,
-            |attribute, val, provenance| {
-                let probe = hkask_storage::HMem::new(
-                    &entity_for_proj,
-                    attribute,
-                    val.clone(),
-                    owner_for_proj,
-                )
-                .with_provenance(provenance);
-                hkask_memory::semantic_passage_for_h_mem(&probe)
-            },
-        )
-        .map_err(|error| {
-            map_memory_store_error(
-                hkask_memory::MemoryStoreError::from(error),
-                "Failed to publish upgraded memory revision",
-            )
-        })?;
-    Ok(upgraded.id)
+        return Err(map_memory_store_error(
+            error,
+            "Failed to consume the source memory revision",
+        ));
+    }
+    Ok(written_id)
 }
 
 /// Embed `text` under `entity` so semantic recall finds the h_mem being
@@ -2283,7 +2243,10 @@ mod tool_surface_tests {
             ("memory_insert", &["evidence", "0.5", "h_mem_id"][..]),
             (
                 "memory_update",
-                &["log-odds pooling", "replacement h_mem_id"][..],
+                &[
+                    "log-odds pooling",
+                    "preserve value, ID and observation time",
+                ][..],
             ),
             (
                 "memory_resolve_contradiction",

@@ -1,5 +1,27 @@
 use super::*;
 
+fn update_observed_confidence(
+    memory: &hkask_memory::MemoryStore,
+    observation: &hkask_storage::HMem,
+    confidence: hkask_types::Confidence,
+    same_route: bool,
+) -> Result<(), McpToolError> {
+    if !same_route {
+        return Err(McpToolError::failed_precondition(
+            "Cannot update observation confidence across inference routes. Use its original route or record a separate interpretation.",
+        ));
+    }
+    if !memory
+        .set_observed_confidence(&observation.id, observation.confidence, confidence)
+        .map_err(|error| map_memory_store_error(error, "Failed to update observation confidence"))?
+    {
+        return Err(McpToolError::failed_precondition(
+            "The observation changed or was removed; read it again before updating confidence.",
+        ));
+    }
+    Ok(())
+}
+
 #[tool_router(router = write_router, vis = "pub(crate)")]
 impl CuratorServer {
     // ── Skill-use issue reporting (Co-evolution Phase 2) ────────────────
@@ -313,7 +335,7 @@ impl CuratorServer {
     /// The new confidence is combined with the existing confidence using
     /// log-odds (Bayesian) pooling — not replacement.
     #[tool(
-        description = "Combine a new confidence (0.0 to 1.0) into a memory's stored confidence by log-odds pooling, optionally replacing its value. A tool_observed value cannot be changed through this tool; confidence-only updates are allowed. The row is replaced and the response carries the replacement h_mem_id. This is ConfidenceUpdate::Combine; memory_resolve_contradiction's update_confidence uses ConfidenceUpdate::Replace instead. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
+        description = "Update memory confidence by log-odds pooling; tool observations preserve value, ID and observation time. The input must be in [0, 1]. Observation confidence can change only on its original inference route. Other memories can optionally replace their value and rotate their ID; use the returned h_mem_id. This is ConfidenceUpdate::Combine; memory_resolve_contradiction's update_confidence uses ConfidenceUpdate::Replace instead. Above 0.5 raises the stored confidence, below 0.5 lowers it, 0.5 leaves it unchanged."
     )]
     pub async fn memory_update(
         &self,
@@ -353,9 +375,13 @@ impl CuratorServer {
                 existing_h_mem.inference_provenance,
             );
             let target_memory = self.db.write_memory_for_provenance(effective_provenance)?;
-            let written_id = if effective_provenance == existing_h_mem.inference_provenance
-                && Arc::ptr_eq(&source_memory, &target_memory)
-            {
+            let same_route = effective_provenance == existing_h_mem.inference_provenance
+                && Arc::ptr_eq(&source_memory, &target_memory);
+            let observed = existing_h_mem.provenance == hkask_storage::Provenance::ToolObserved;
+            let written_id = if observed {
+                update_observed_confidence(&source_memory, &existing_h_mem, combined, same_route)?;
+                h_mem_id
+            } else if same_route {
                 let write = source_memory
                     .prepare_semantic_revision(&h_mem_id, value, combined)
                     .map_err(|e| map_memory_store_error(e, "Failed to prepare memory revision"))?;
@@ -387,7 +413,7 @@ impl CuratorServer {
             let mut response = json!({
                 "updated": true,
                 "h_mem_id": written_id.to_string(),
-                "semantic_recall": "embedded",
+                "semantic_recall": if observed { "unchanged" } else { "embedded" },
                 "previous_confidence": existing_h_mem.confidence.value(),
                 "input_confidence": req.new_confidence,
                 "combined_confidence": combined_confidence,
@@ -520,7 +546,7 @@ impl CuratorServer {
     /// in the memory store by forgetting or de-conflicting contradictory
     /// h_mems.
     #[tool(
-        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns the replacement id. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction; the reason and the ids are persisted with the deletion as a reg.curation record in the Regulation archive — never in the memory store."
+        description = "Resolve a contradiction between memories by acting on one target h_mem: 'forget' deletes it, 'update_confidence' replaces its confidence and returns its current id. Tool observations keep their ID and require unchanged inference routing. The replacement mode is ConfidenceUpdate::Replace, not Bayesian combination. Requires a non-blank reason citing the contradiction; the reason and the ids are persisted with the deletion as a reg.curation record in the Regulation archive — never in the memory store."
     )]
     pub async fn memory_resolve_contradiction(
         &self,
@@ -593,9 +619,12 @@ impl CuratorServer {
                         confidence,
                         hkask_memory::ConfidenceUpdate::Replace,
                     );
-                    let written_id = if effective_provenance == target_h_mem.inference_provenance
-                        && Arc::ptr_eq(&source_memory, &target_memory)
-                    {
+                    let same_route = effective_provenance == target_h_mem.inference_provenance
+                        && Arc::ptr_eq(&source_memory, &target_memory);
+                    let written_id = if target_h_mem.provenance == hkask_storage::Provenance::ToolObserved {
+                        update_observed_confidence(&source_memory, &target_h_mem, updated_confidence, same_route)?;
+                        target_id
+                    } else if same_route {
                         let write = source_memory
                             .prepare_semantic_revision(
                                 &target_id,

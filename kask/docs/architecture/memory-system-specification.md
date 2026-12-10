@@ -780,8 +780,7 @@ the real pruning and ingestion-independence controls remain green.
 
 **No-op gate (2026-11-12, `36da0f739f`):** before sweeping, the pass reads
 the `hmems` high-water rowid (`MemoryStore::max_h_mem_rowid`,
-`kask/crates/hkask-memory/src/memory_store.rs:417@MemoryStore::max_h_mem_rowid`). Every insert moves it and
-every update is delete-plus-reinsert, so an unchanged value means no new
+`kask/crates/hkask-memory/src/memory_store.rs:417@MemoryStore::max_h_mem_rowid`). Inserts and confidence-changing writes advance it, so an unchanged value means no new
 deletion candidate since the last pass and the pass is skipped
 (`ConsolidationOutcome::skipped`, logged by the timer). The gate lives in the
 database file, so a write by the curator MCP child process re-arms it (pinned
@@ -1171,8 +1170,11 @@ floor — live in the curator server, pinned by
   `ConfidenceUpdate::Replace` instead. For an auto-prunable episodic entity,
   a resulting confidence at or below `confidence_floor` (§ consolidation)
   means the next consolidation pass deletes the row; knowledge-layer
-  entities are protected from the automatic sweep. The shared
-  `MemoryStore::prepare_semantic_revision` derives missing `recall_text` from the
+  entities are protected from the automatic sweep. A same-route confidence edit
+  on `tool_observed` preserves its evidence ID, observation time, value and vector;
+  changing the value or inference route through these tools is refused. Explicit
+  forgetting and retention policies still apply. Other edits use the shared
+  `MemoryStore::prepare_semantic_revision`, which derives missing `recall_text` from the
   revised value and re-embeds the canonical passage. Publication atomically
   deletes the old row and inserts its replacement plus vector; the tool returns
   the replacement ID. Embedding or database failure preserves the old memory.

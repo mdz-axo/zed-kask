@@ -184,10 +184,21 @@ impl SemanticWrite<'_> {
     /// publish path routes the passage embed by it (a private-marked row's
     /// passage embeds through the private leg's local model only — the
     /// model-string discipline). The write preserves the prepared row's
-    /// provenance verbatim (`prepare_semantic_change` carries every field
-    /// except id/value/confidence/timestamps).
+    /// routing provenance; callers can join a stricter route before publication.
     pub fn inference_provenance(&self) -> hkask_types::InferenceProvenance {
         self.h_mem.inference_provenance
+    }
+
+    /// Route a prepared revision using the caller's joined inference provenance.
+    #[must_use]
+    pub fn with_inference_provenance(
+        mut self,
+        provenance: hkask_types::InferenceProvenance,
+    ) -> Self {
+        if provenance == hkask_types::InferenceProvenance::PrivateInference {
+            self.h_mem.inference_provenance = provenance;
+        }
+        self
     }
 
     /// Commit the row and vector together, preserving the prior row on failure.
@@ -475,14 +486,6 @@ impl MemoryStore {
         value: serde_json::Value,
         confidence: Confidence,
     ) -> Result<SemanticWrite<'_>, MemoryStoreError> {
-        self.prepare_semantic_change(id, Some((value, confidence)))
-    }
-
-    fn prepare_semantic_change(
-        &self,
-        id: &hkask_storage::HMemId,
-        revision: Option<(serde_json::Value, Confidence)>,
-    ) -> Result<SemanticWrite<'_>, MemoryStoreError> {
         let mut h_mem = self.h_mem_store.get_by_id(id)?.ok_or_else(|| {
             HMemError::NotFound(hkask_types::NotFound {
                 entity_type: "h_mem".into(),
@@ -491,12 +494,10 @@ impl MemoryStore {
         })?;
         let old_passage = semantic_passage_for_h_mem(&h_mem);
         h_mem.id = hkask_storage::HMemId::new();
-        if let Some((value, confidence)) = revision {
-            h_mem.value = value;
-            h_mem.confidence = confidence;
-            h_mem.observed_at = chrono::Utc::now();
-            h_mem.recalled_at = h_mem.observed_at;
-        }
+        h_mem.value = value;
+        h_mem.confidence = confidence;
+        h_mem.observed_at = chrono::Utc::now();
+        h_mem.recalled_at = h_mem.observed_at;
         Ok(self.semantic_write(h_mem, Some((*id, old_passage))))
     }
 
@@ -1076,6 +1077,17 @@ impl MemoryStore {
     }
 
     // ── Consolidation helpers ─────────────────────────────────────────────
+
+    pub fn set_observed_confidence(
+        &self,
+        id: &hkask_storage::HMemId,
+        previous: Confidence,
+        next: Confidence,
+    ) -> Result<bool, MemoryStoreError> {
+        Ok(self
+            .h_mem_store
+            .set_observed_confidence(id, previous, next)?)
+    }
 
     /// Replace raw EAV/control state atomically, without maintaining an embedding.
     /// Knowledge revisions use `prepare_semantic_revision` instead.
@@ -1919,8 +1931,7 @@ mod tests {
             serde_json::json!("old"),
             owner,
         )
-        .with_perspective(owner)
-        .with_provenance(hkask_storage::Provenance::ToolObserved);
+        .with_perspective(owner);
         let old_id = store
             .prepare_semantic_write(row)?
             .publish(&vector, "test-model")?;
@@ -1953,7 +1964,7 @@ mod tests {
         let stored = store.get_by_id(&id)?.expect("revised row");
         assert_eq!(stored.access.owner_webid, owner);
         assert_eq!(stored.access.perspective, Some(owner));
-        assert_eq!(stored.provenance, hkask_storage::Provenance::ToolObserved);
+        assert_eq!(stored.provenance, hkask_storage::Provenance::ModelInference);
         assert!(store.get_by_id(&sibling_id)?.is_some());
         assert!(store.has_embedding_for_passage("semantic:target", "old")?);
         assert!(store.has_embedding_for_passage("semantic:target", &passage)?);

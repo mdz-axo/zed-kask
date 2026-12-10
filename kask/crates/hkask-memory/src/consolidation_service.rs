@@ -46,7 +46,7 @@ impl MemoryConsolidator {
     /// every tick, ~2s a sweep).
     pub fn consolidate(&self, perspective: &WebID, confidence_floor: f64) -> ConsolidationOutcome {
         // Gate on (hmems high-water rowid, confidence_floor): every insert
-        // moves the rowid and every update is delete-plus-reinsert, so an
+        // moves the rowid and confidence updates also advance it, so an
         // unchanged pair means no new deletion candidates since the last
         // successful pass — skip. A gate-read failure runs the pass
         // (fail-open). The gate is NOT armed here: it advances only after

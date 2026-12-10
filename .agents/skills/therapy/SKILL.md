@@ -290,7 +290,7 @@ The scan's counts, the approved-proposal count, the execution check and the post
    - `memory_resolve_contradiction` with strategy `forget` for "remove_dissonant" and "merge" (merge deletes the isolated duplicate; the tool has no merge strategy — its closed set is `forget` | `update_confidence`).
 
    **Values-alignment proposals:**
-   - `memory_update` for "annotate" and "amend" strategies.
+   - `memory_update` for "annotate" and "amend" strategies. For an observed value, keep confidence changes on its original route and use a separately approved `memory_insert` for an interpretation citing the observation.
    - `kanban_task_create` on the Algedonic review board for "escalate_to_board" and "record_practice_gap" strategies.
 
    **Reification proposals (the learning step):**
