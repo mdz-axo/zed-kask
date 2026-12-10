@@ -442,6 +442,30 @@ Estimates are planning ranges, not measured diffs. Moves count as delete + add. 
 
 If M6 is deferred, subtract its row. If the M1 estimates prove wrong, re-rank before proceeding; an unverified saving is not an acceptance result.
 
+### 7.1 Measured actuals at closeout (2026-12-10)
+
+Recomputed from `git show --numstat` for the execution commits; these are
+whole-commit counts (production, tests, docs/spec), not the planning
+production/test split. The estimates above were optimistic.
+
+| Change | Commit(s) | Insertions | Deletions | Net |
+|---|---|---:|---:|---:|
+| **M1** maintenance kernel + consolidation | `6ae1810e61`, `044c438ba1` | 1,038 | 660 | **+378** |
+| **M2** private curator path | `34253084ab` | 96 | 9 | **+87** |
+| **M3** media listing DTO | `0911bce346` | 168 | 111 | **+57** |
+| **M4/M5** helpers + wrapper/doc, including scenarios follow-up | `3e5f204c85`, `356fdc9607` | 91 | 50 | **+41** |
+| **M1–M5 total** | | **1,393** | **830** | **+563** |
+| **M6** scenarios response typing | `78aae208d1` | 784 | 113 | **+671** |
+| Experimentation allowlist correction | `a9ebf344d4` | 9 | 1 | **+8** |
+
+M1 is the material variance: the new maintenance kernel and its
+characterization tests were additive before the old API and stale tests
+came out, and the consolidation commit also carries the spec/doc updates.
+M6 adds a literal seam pin (431 test lines) and the shared wire DTOs (147
+lines); the server file itself nets +93 lines. No net-line saving is
+claimed for M6 — its benefit is compile-time contract checking, and the
+plan's falsifier (panel change required) did not fire.
+
 ---
 
 ## 8. Operator decision points
@@ -482,6 +506,9 @@ Baseline logs: `/tmp/kask-baseline-2026-12-10.log`, `/tmp/kask-clippy-baseline-2
 
 Every command in §5, full `bash kask/scripts/test`, full `bash kask/scripts/check-clippy.sh`, `./script/clippy`, benchmarks, rust-analyzer/code actions, mutation checks, live MCP probes, and any experiment/efficacy comparison. No green/red claim is made for them.
 
+Execution-session follow-on results are recorded in §10; the list above is
+the plan-authoring session's not-run set, preserved for provenance.
+
 ### 9.3 Acceptance checklist
 
 | Criterion | Status |
@@ -496,6 +523,53 @@ Every command in §5, full `bash kask/scripts/test`, full `bash kask/scripts/che
 | Shared-tree discipline for follow-on execution | **Pass as plan** — pathspec commits, no mutating `fmt --all`, no bare stash/restore/reset, concurrent files excluded |
 
 **Overall:** bounded ranked backlog, not a claim of exhaustive internal-seam coverage. Untraversed internals (storage migrations, Lisp evaluator internals, keystore recovery, corpus bundle processing, media codec/renderer internals, provider selection, signing/payment custody, rubric execution, interop) are named exclusions, not cleared surfaces. Stop until the operator selects a slice and rules on §8.
+
+---
+
+## 10. Execution closeout (2026-12-10)
+
+### 10.1 Commits
+
+| Change | Commit | Note |
+|---|---|---|
+| Plan B | `7e433e66ba` | Plan document only |
+| M3 media listing DTO | `0911bce346` | |
+| M2 private curator path | `34253084ab` | Behavior fix; separate from M1 as required |
+| M4/M5 cleanups | `3e5f204c85` | |
+| M1a maintenance kernel | `6ae1810e61` | Additive characterization/kernel phase |
+| M1b–d consolidation | `044c438ba1` | Old prune/dedup APIs and stale tests removed; spec/docs updated |
+| M4 scenarios/helper follow-up | `356fdc9607` | |
+| M6 scenarios response typing | `78aae208d1` | Structure-only; `scenarios_panel` untouched |
+| Experimentation allowlist correction | `a9ebf344d4` | Separate from M6 as required |
+
+### 10.2 Run in this execution session
+
+| Check | Command / oracle | Result |
+|---|---|---|
+| M6 characterization pin, before refactor | `bash kask/scripts/test -p hkask-mcp-scenarios -- project_list_and_get_match_the_literal_wire_shape` | 1 passed against the old `json!` construction |
+| M6 characterization pin, after refactor | Same command | 1 passed against the typed DTOs; the literal key sets and values are the oracle, not the serializer |
+| M6 canonical tests | `bash kask/scripts/test -p hkask-mcp-scenarios -p scenarios_panel` | 151 run, 151 passed, 0 skipped, rc 0 |
+| M6 clippy | `cargo clippy --locked -p hkask-ipc-wire -p hkask-mcp-scenarios -p scenarios_panel` | rc 0 |
+| Experimentation allowlist pin | `bash kask/scripts/test -p kask_bridge -- all_mcp_servers_allowlists_match_source_env_reads` | 1 passed after adding `HKASK_INFERENCE_SOCKET` to `config_env` |
+| Full `kask_bridge` tests, first run | `bash kask/scripts/test -p kask_bridge` | 429 run, 428 passed, 1 failed: `experimentation_registration_entry_is_pinned` is an exact-allowlist pin and needed the same new entry |
+| Full `kask_bridge` tests, after updating the pin | Same command | 429 run, 429 passed, 0 skipped, rc 0 |
+| `kask_bridge` clippy | `cargo clippy --locked -p kask_bridge` | rc 0 |
+| Format gate (both changes) | `cargo fmt --all -- --check` | rc 0 |
+
+Prior-session results reported at handoff, not re-run here: memory/curator
+344 passed / 2 skipped; scenarios/test-support 138 passed; scoped clippy and
+fmt; full M1 scoped run 772 passed / 1 failed / 2 skipped, where the one
+failure was the experimentation allowlist pin now corrected by
+`a9ebf344d4`. The full M1 scoped suite was not re-run, so no claim is made
+that its total is now green.
+
+### 10.3 Not run in this execution session
+
+Full `bash kask/scripts/test`, `bash kask/scripts/check-clippy.sh`,
+`./script/clippy`, benchmarks, mutation checks, live MCP probes, and any
+experiment/efficacy comparison. No claim is made for them. The allowlist
+fix was validated at the `kask_bridge` seam only; child-process launch under
+the governed env was not exercised.
 
 ---
 
