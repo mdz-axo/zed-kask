@@ -141,8 +141,10 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
     caller-supplied `evidence` key is refused as reserved. A `note` is kept
     by storing `{"value": ..., "_note": ...}`.
   - `memory_update` combines the given confidence with the stored one by
-    log-odds pooling (0.5 leaves it unchanged) and replaces the row; the
-    response carries the replacement id.
+    log-odds pooling (0.5 leaves it unchanged). An observed value cannot be
+    replaced; its confidence update retains the ID, observation time, and
+    embedding and requires the original inference route. Other revisions
+    return the replacement ID.
   - A confidence written at or below `kask.memory.confidence_floor`
     (default 0.3), by `memory_update` or by `update_confidence`, is a
     deferred delete: the editor's consolidation pass removes the row on
