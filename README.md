@@ -82,84 +82,152 @@ The platform's question-throughput capability. Research questions live on an **O
 
 ## Installation
 
+Zed-Kask installs into your home directory (`~/.local`) by default — no
+administrator access is needed for the install itself, only for the system
+packages each route lists in its step 1. Choose one of two routes:
+
+- **Prebuilt binary (recommended).** Download the release archive that CI has
+  built and smoke-installed. Nothing is compiled on your machine.
+- **Source build.** Compile the pinned release yourself — for example to modify
+  the code, or when the prebuilt binary does not match your distribution.
+
+Both routes install the same things: the `zed-kask` editor, all 11
+`hkask-mcp-*` MCP server binaries, the application icon and desktop entry, the
+pinned Lean/Lake proof-checking toolchain, and (by default) the `zk-ref-open`
+reference corpus.
+
 ### Prebuilt binary (Linux x86_64)
 
 Tagged releases publish a `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz`
 archive and its `.sha256` checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
-page. For `v0.42.1`, install with:
+page. For `v0.42.1`:
+
+#### 1. Install the system prerequisites
+
+Do this **before** the download. The installer downloads the program and
+immediately starts it once to confirm it runs, so the shared libraries it
+loads must already be present.
+
+On Debian/Ubuntu, this is the package set the release's CI smoke install uses:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
-```
-
-The binary installer downloads and verifies the release archive, installs
-`zed-kask` plus all 11 `hkask-mcp-*` MCP server binaries to `~/.local/bin`,
-installs the application icon/desktop entry, and provisions the pinned
-Lean/Lake toolchain. Corpus bundles install by default; pass
-`--skip-corpora` to skip them:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary --skip-corpora
-```
-
-The prebuilt binary needs the platform runtime libraries; the CI smoke install
-uses these Debian/Ubuntu packages (on other distributions, install the
-equivalents):
-
-```bash
+sudo apt-get update
 sudo apt-get install curl ca-certificates ffmpeg poppler-utils \
   libasound2-dev libssl-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
 ```
 
-For full media and PDF functionality, the installer checks `ffmpeg`,
-`ffprobe`, `pdftotext`, `pdftoppm`, and `pdfimages`; on Arch install them with:
+The `lib*-dev` packages pull in the runtime libraries Zed-Kask loads at
+startup. `ffmpeg`/`ffprobe` and `poppler-utils` (`pdftotext`, `pdftoppm`,
+`pdfimages`) provide media and PDF processing; the installer checks for them
+and warns if any are missing — the editor still installs, but media and PDF
+features will not work until they are present. On other distributions,
+install the equivalents; on Arch, the media/PDF tools are:
 
 ```bash
 sudo pacman -S ffmpeg poppler
 ```
 
-Verify the install:
+#### 2. Download and install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary
+```
+
+The installer downloads the release archive, verifies it against the
+published SHA-256 checksum (a corruption/tamper check), then installs
+`zed-kask` plus all 11 `hkask-mcp-*` MCP server binaries to
+`~/.local/bin`, along with the application icon/desktop entry and the pinned
+Lean/Lake toolchain.
+
+The `zk-ref-open` reference corpus installs by default. To skip it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --binary --skip-corpora
+```
+
+To inspect the script before running it, replace `| bash -s --` with
+`-o install.sh`, read the file, then run `bash install.sh --binary`.
+
+#### 3. Make sure the commands are on your PATH
+
+`~/.local/bin` is the standard per-user directory for programs. The installer
+adds it to your shell configuration (or links `zed-kask` into `/usr/local/bin`
+when that is writable). Start a new terminal for that to take effect, or
+update the current shell:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+#### 4. Verify the install
 
 ```bash
 zed-kask --help
 ls ~/.local/bin/hkask-mcp-*
 ```
 
-The corpus bundle installs by default. Verify it and its sealed run identity:
+The first command prints the editor's command-line help; the second lists the
+installed MCP servers.
+
+If you installed the corpus, verify it and its sealed run identity:
 
 ```bash
 ls ~/.local/share/zed-kask/agents/curator/zk-ref-open/
 jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.json
 ```
 
+(`jq` is a small JSON reader — `sudo apt-get install jq` on Debian/Ubuntu.)
 The run id should match `kask/registry/zk-ref-open/bundle.json` shipped with
 the release.
 
-If `~/.local/bin` is not on your `PATH`, start a new shell or:
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
+### Source build (Linux)
 
-### Source build (Linux, requires Rust toolchain)
+The zed-kask installer is `kask/scripts/build/install.sh`; run it from a
+checkout. The shorter `script/install.sh` is the bootstrap wrapper used by
+the curl one-liners: from a checkout it hands off to the installer, and
+over a pipe it clones the pinned tag and then runs the installer. The
+installer handles the ordering for you: it clones the pinned tag (or builds
+from your local checkout), installs system dependencies via `script/linux`,
+installs the Rust toolchain if needed, provisions the pinned Lean/Lake
+toolchain via verified Elan (plain `cargo build` remains offline), builds
+`zed` and all 11 `hkask-mcp-*` MCP server binaries with `cargo` (using
+`[profile.release-mcp]` for the servers), and installs them to `~/.local/bin`.
 
-The source installer clones the pinned tag (or builds from your local
-checkout), installs system dependencies via `script/linux`, provisions the
-pinned Lean/Lake toolchain via verified Elan (plain `cargo build` remains
-offline), builds `zed` and all 11 `hkask-mcp-*` MCP server binaries with
-`cargo` (using `[profile.release-mcp]` for the servers), and installs them to
-`~/.local/bin`:
+#### 1. Prerequisites
+
+You need `git`, `curl`, and a terminal with `sudo`, `doas`, or root available
+for the package installation. For full media and PDF functionality, also
+install the media/PDF packages from step 1 of the binary route (`ffmpeg`
+and `poppler-utils` on Debian/Ubuntu; `ffmpeg` and `poppler` on Arch):
+`script/linux` installs build dependencies, not those runtime tools.
+Run the build from a plain terminal, not from inside an upstream Zed
+integrated terminal: the installer refuses that environment so the build
+cannot link against Zed's own bundled libraries.
+
+#### 2. Build and install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.1/script/install.sh | bash -s -- --source
 ```
 
-To build from an existing checkout instead:
+To build from an existing checkout, run the installer directly:
 
 ```bash
-bash script/install.sh --source
-# or, for a quicker rebuild:
+bash kask/scripts/build/install.sh --source
+# or, for a quicker rebuild when dependencies are already installed:
 bash kask/scripts/build/install.sh --source --fast --skip-deps
 ```
+
+(`bash script/install.sh --source` from a checkout is equivalent: the wrapper
+hands off to the same installer.)
+
+`--fast` uses the `release-fast` profile (no LTO, debug symbols kept).
+`--skip-deps` skips `script/linux` when you have already installed the
+system dependencies yourself — for example after running `./script/linux` in
+the checkout — and `--skip-rust` skips the Rust toolchain step. Verify with
+the same commands as step 4 of the binary route above.
+
+### Installer options (both routes)
 
 Environment variables the installer honors:
 
@@ -184,6 +252,8 @@ source, the default), `--install` (default), `--uninstall`, `--build-only`,
 `--system` (system-wide symlink), `--skip-deps` (skip `script/linux`),
 `--skip-rust`, `--skip-checks`, `--skip-corpora` (skip reference corpus
 bundles), `--install-dir DIR`, `--help`.
+
+### Updating
 
 To update a binary install, rerun the binary installer with the newer
 release tag. To update from a local checkout, rebuild from source with
