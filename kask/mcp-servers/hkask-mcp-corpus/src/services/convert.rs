@@ -37,7 +37,7 @@ use crate::ocr::llm_ocr::LlmOcrExecutor;
 use crate::ocr::pipeline::{self, OcrError, OcrExecutor};
 use crate::ocr::triage::parse_target_pages;
 use crate::path_safety::{contain_for_read, contain_for_write};
-use crate::text::{source_component, strip_gutenberg_headers};
+use crate::text::source_component;
 use crate::{
     OCR_FALLBACK_WORD_THRESHOLD, chunk_structure, chunk_word_bounds, default_embedding_model,
     max_concurrency,
@@ -1107,7 +1107,7 @@ impl<'a> ConvertService<'a> {
 
             // Apply Gutenberg stripping if requested
             let processed = if strip_gutenberg.unwrap_or(false) {
-                strip_gutenberg_headers(&source_text)
+                hkask_memory::strip_gutenberg_headers(&source_text)
             } else {
                 source_text
             };

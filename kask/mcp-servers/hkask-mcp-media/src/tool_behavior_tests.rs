@@ -8049,37 +8049,9 @@ async fn clips_that_differ_are_not_joined() -> Result<(), Box<dyn std::error::Er
 /// schemas family by family; this is the count that says none is left.
 #[test]
 fn every_tool_schema_is_closed_at_every_level() {
-    fn open_objects(path: &str, schema: &serde_json::Value, open: &mut Vec<String>) {
-        match schema {
-            serde_json::Value::Object(object) => {
-                if object.contains_key("properties")
-                    && object.get("additionalProperties") != Some(&serde_json::Value::Bool(false))
-                {
-                    open.push(path.to_string());
-                }
-                for (key, value) in object {
-                    open_objects(&format!("{path}/{key}"), value, open);
-                }
-            }
-            serde_json::Value::Array(values) => {
-                for (index, value) in values.iter().enumerate() {
-                    open_objects(&format!("{path}/{index}"), value, open);
-                }
-            }
-            _ => {}
-        }
-    }
     let tools = crate::MediaServer::combined_router().list_all();
     assert_eq!(tools.len(), 81);
-    let mut open = Vec::new();
-    for tool in &tools {
-        let schema = serde_json::to_value(&tool.input_schema).expect("schema");
-        open_objects(&tool.name, &schema, &mut open);
-    }
-    assert!(
-        open.is_empty(),
-        "schemas that accept undeclared arguments: {open:?}"
-    );
+    hkask_mcp_test_support::schema::assert_closed_schemas_at_every_level(&tools);
 }
 
 /// The prompt-capturing vision mock for the sampled-frame caption tool:

@@ -1,9 +1,9 @@
 //! Shared kanban wire constants — the contract between the `hkask-mcp-kata-kanban`
 //! MCP server, the `hkask-kanban-widget` GPUI view, and the `kanban_panel`.
 //!
-//! The five standard task-status wire strings now live in
-//! [`crate::TaskStatus`] (re-exported from [`crate::kanban_status`]), which is
-//! the single source of truth shared by the server and the widget. This module
+//! The five standard task-status wire strings live in
+//! [`hkask_types::TaskStatus`] (`hkask-types/src/kanban_status.rs`), the
+//! single source of truth shared by the server and the widget. This module
 //! retains the server and move-tool names, the operator-specified review
 //! board name, and the board-name length cap — constants not derivable from
 //! the `TaskStatus` enum.

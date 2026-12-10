@@ -603,7 +603,7 @@ impl CorpusServer {
 
             // Apply Gutenberg stripping if requested
             let processed = if strip_gutenberg.unwrap_or(false) {
-                crate::text::strip_gutenberg_headers(&source_text)
+                hkask_memory::strip_gutenberg_headers(&source_text)
             } else {
                 source_text
             };
