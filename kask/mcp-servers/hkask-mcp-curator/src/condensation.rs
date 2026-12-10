@@ -621,6 +621,78 @@ mod tests {
         assert_eq!(clusters[0]["similarity_basis"], "lexical");
     }
 
+    fn cluster_with_embedding_pair(left: &[f32], right: &[f32]) -> Cluster {
+        let mut cluster = Cluster::new("lesson".into(), "shared-key".into());
+        cluster.vectors = vec![
+            ("test-model".into(), left.to_vec()),
+            ("test-model".into(), right.to_vec()),
+        ];
+        cluster
+    }
+
+    #[test]
+    fn embedding_classification_includes_both_cutoffs() {
+        let left = [1.0; 16];
+        // With four or two sign flips, the dot product is 8 or 12 and
+        // the product of the norms is 16. Perturb the last negative component
+        // in either direction to cross the cutoff without a rounding tie.
+        for (flips, expected) in [
+            (4, ["distinct_lessons", "related", "related"]),
+            (2, ["related", "near_duplicate", "near_duplicate"]),
+        ] {
+            let mut right = [1.0; 16];
+            right[16 - flips..].fill(-1.0);
+            for (delta, label) in [-1.0 / 1024.0, 0.0, 1.0 / 1024.0].into_iter().zip(expected) {
+                right[15] = -1.0 + delta;
+                let cluster = cluster_with_embedding_pair(&left, &right);
+                assert_eq!(cluster.classification(), label, "{flips} flips, {delta:+}");
+            }
+        }
+    }
+
+    #[test]
+    fn f32_rounding_keeps_a_borderline_embedding_pair_related() {
+        let cluster =
+            cluster_with_embedding_pair(&[1.0, 0.0, 0.0, 0.0], &[1.0, 1.0, 1.0, 1.0_f32.next_up()]);
+        // The f32 squared norm rounds to 4; with f64 intermediates it is
+        // slightly larger, placing the same input below the related cutoff.
+        assert_eq!(cluster.similarity(), ("embedding", Some(0.5)));
+        assert_eq!(cluster.classification(), "related");
+    }
+
+    #[test]
+    fn degenerate_embedding_pairs_score_zero_instead_of_falling_back() {
+        for (left, right) in [
+            (&[1.0_f32][..], &[1.0, 0.0][..]),
+            (&[][..], &[][..]),
+            (&[0.0][..], &[1.0][..]),
+        ] {
+            let mut cluster = cluster_with_embedding_pair(left, right);
+            let tokens = HashSet::from(["shared".into()]);
+            cluster.token_sets = vec![tokens.clone(), tokens];
+            assert_eq!(cluster.similarity(), ("embedding", Some(0.0)));
+            assert_eq!(cluster.classification(), "distinct_lessons");
+
+            cluster.vectors[1].0 = "different-model".into();
+            assert_eq!(cluster.similarity(), ("lexical", Some(1.0)));
+            assert_eq!(cluster.classification(), "near_duplicate");
+        }
+    }
+
+    #[test]
+    fn embedding_similarity_averages_all_pairs_from_the_largest_model_cohort() {
+        let mut cluster = Cluster::new("lesson".into(), "shared-key".into());
+        cluster.vectors = vec![
+            ("singleton".into(), vec![0.0, 1.0]),
+            ("majority".into(), vec![1.0, 0.0]),
+            ("majority".into(), vec![1.0, 0.0]),
+            ("majority".into(), vec![0.0, 1.0]),
+        ];
+
+        // The majority cohort contributes one identical pair and two orthogonal pairs.
+        assert_eq!(cluster.similarity(), ("embedding", Some(1.0 / 3.0)));
+    }
+
     #[test]
     fn embedding_similarity_drives_classification_when_available() {
         let store = test_store();
