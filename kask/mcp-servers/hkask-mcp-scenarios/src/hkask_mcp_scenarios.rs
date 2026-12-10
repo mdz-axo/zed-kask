@@ -68,6 +68,11 @@ pub use superforecast::ForecastStore;
 pub use superforecast::JournalStore;
 pub use superforecast::ProjectStore;
 
+use hkask_ipc_wire::scenarios_wire::{
+    EventDependencyWire, ProjectCalibrationWire, ProjectDetailWire, ProjectForecastWire,
+    ProjectListResponseWire, ProjectSummaryWire, ProjectTreeNodeWire, ProjectTreeWire,
+    SubQuestionWire,
+};
 use types::*;
 
 /// Update-magnitude bands: |posterior − prior| below these is small/moderate.
@@ -302,28 +307,92 @@ fn tree_nodes_json(tree: &EventTree) -> Vec<serde_json::Value> {
 
 /// One forecast row in the shared read-model shape used by
 /// `scenario_forecast_list` and `scenario_project_get`.
-fn forecast_entry_json(
+fn forecast_entry_wire(
     r: &types::StoredForecastRecord,
     now: chrono::DateTime<chrono::Utc>,
-) -> serde_json::Value {
+) -> ProjectForecastWire {
     // Legacy rows have no declaration: they are non-prospective, unscored
     // history with no cutoff, so they are never overdue.
     let is_overdue = r.outcome.is_none() && r.resolution_at().is_some_and(|at| now >= at);
-    serde_json::json!({
-        "forecast_id": r.forecast_id,
-        "event_id": r.event_id,
-        "event_name": r.event_name,
-        "subject": r.subject,
-        "probability": r.probability,
-        "deadline": r.deadline().map(|d| d.to_string()),
-        "declared_at": r.declared_at(),
-        "resolution_at": r.resolution_at().map(|d| d.to_rfc3339()),
-        "resolver": r.resolver(),
-        "outcome": r.outcome,
-        "resolved_at": r.resolved_at.map(|d| d.to_string()),
-        "is_prospective": r.is_prospective(),
-        "is_overdue": is_overdue,
-    })
+    ProjectForecastWire {
+        forecast_id: r.forecast_id.clone(),
+        event_id: r.event_id.clone(),
+        event_name: r.event_name.clone(),
+        subject: r.subject.clone(),
+        probability: r.probability,
+        deadline: r.deadline().map(|d| d.to_string()),
+        declared_at: r.declared_at().map(str::to_owned),
+        resolution_at: r.resolution_at().map(|d| d.to_rfc3339()),
+        resolver: r.resolver().map(str::to_owned),
+        outcome: r.outcome,
+        resolved_at: r.resolved_at.map(|d| d.to_string()),
+        is_prospective: r.is_prospective(),
+        is_overdue,
+    }
+}
+
+/// One tree node in the `scenario_project_get` read-model shape.
+fn tree_node_wire(node: &types::EventTreeNode) -> ProjectTreeNodeWire {
+    ProjectTreeNodeWire {
+        id: node.event.id.clone(),
+        name: node.event.name.clone(),
+        question: node.event.question.clone(),
+        deadline: node.event.deadline.to_string(),
+        time_horizon: serde_json::to_value(node.event.time_horizon).unwrap_or_default(),
+        scenario_type: serde_json::to_value(node.event.scenario_type).unwrap_or_default(),
+        subject: node.event.subject.clone(),
+        probability: node.event.probability,
+        marginal_probability: node.marginal_probability,
+        certainty_distance: node.certainty_distance,
+        certainty_tier: serde_json::to_value(hkask_forecast::certainty_tier(
+            node.marginal_probability,
+        ))
+        .unwrap_or_default(),
+        basis: node.event.basis.clone(),
+        depends_on: node
+            .event
+            .depends_on
+            .iter()
+            .map(|dependency| EventDependencyWire {
+                parent_event_ids: dependency.parent_event_ids.clone(),
+                conditionals: dependency.conditionals.clone(),
+            })
+            .collect(),
+        sub_questions: node
+            .event
+            .sub_questions
+            .iter()
+            .map(|sub_question| SubQuestionWire {
+                question: sub_question.question.clone(),
+                estimate: sub_question.estimate,
+                confidence: sub_question.confidence,
+            })
+            .collect(),
+        base_rate: node.event.base_rate,
+        reference_class: node.event.reference_class.clone(),
+        update_count: node.event.update_count,
+    }
+}
+
+/// The quantified event tree in the `scenario_project_get` read-model shape.
+fn tree_wire(tree: &EventTree, approximation_note: Option<&'static str>) -> ProjectTreeWire {
+    ProjectTreeWire {
+        subject: tree.subject.clone(),
+        time_horizon: serde_json::to_value(tree.time_horizon).unwrap_or_default(),
+        scenario_type: serde_json::to_value(tree.scenario_type).unwrap_or_default(),
+        event_count: tree.nodes.len(),
+        joint_probability: tree.joint_probability,
+        root_ids: tree.root_ids.clone(),
+        topo_order: tree.topo_order.clone(),
+        approximation_note: approximation_note.map(str::to_owned),
+        nodes: tree.nodes.iter().map(tree_node_wire).collect(),
+    }
+}
+
+/// Serialize a typed wire value into the tool-response `Value`.
+fn wire_value<T: serde::Serialize>(value: T) -> Result<serde_json::Value, McpToolError> {
+    serde_json::to_value(value)
+        .map_err(|error| McpToolError::internal(format!("wire serialization failed: {error}")))
 }
 
 #[tool_router(router = scenario_router, vis = "pub")]
@@ -497,7 +566,10 @@ impl ScenariosServer {
         execute_tool(self, "scenario_project_list", async {
             let now = chrono::Utc::now();
             let projects_guard = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
-            let forecasts_guard = self.forecast_store.lock().unwrap_or_else(|e| e.into_inner());
+            let forecasts_guard = self
+                .forecast_store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
 
             let store_errors: Vec<String> = [
                 forecasts_guard.load_error().map(str::to_owned),
@@ -516,7 +588,7 @@ impl ScenariosServer {
                 ))
             });
 
-            let projects_json: Vec<serde_json::Value> = list
+            let projects_json: Vec<ProjectSummaryWire> = list
                 .into_iter()
                 .map(|p| {
                     let mut pending = 0usize;
@@ -545,39 +617,45 @@ impl ScenariosServer {
                         .last_tree
                         .as_ref()
                         .map(|t| serde_json::to_value(t.scenario_type).unwrap_or_default());
-                    serde_json::json!({
-                        "project_id": p.project_id,
-                        "subject": p.subject,
-                        "has_framing": p.framing_document.is_some(),
-                        "focal_question": p.framing_document.as_ref().map(|f| f.focal_question.clone()),
-                        "action_deadline": p.framing_document.as_ref().and_then(|f| f.action_deadline.clone()),
-                        "time_horizon": time_horizon,
-                        "scenario_type": scenario_type,
-                        "event_count": p.last_tree.as_ref().map(|t| t.nodes.len()).unwrap_or(0),
-                        "joint_probability": p.last_tree.as_ref().map(|t| t.joint_probability),
-                        "linked_board_id": p.linked_board_id,
-                        "linked_goal_id": p.linked_goal_id,
-                        "indicator_count": p.indicators.len(),
-                        "pending_forecasts": pending,
-                        "overdue_forecasts": overdue,
-                        "resolved_forecasts": resolved,
-                        "created_at": p.created_at.to_string(),
-                        "updated_at": p.updated_at.to_string(),
-                        "last_tree_at": p.last_tree_at.map(|t| t.to_rfc3339()),
-                    })
+                    ProjectSummaryWire {
+                        project_id: p.project_id.clone(),
+                        subject: p.subject.clone(),
+                        has_framing: p.framing_document.is_some(),
+                        focal_question: p
+                            .framing_document
+                            .as_ref()
+                            .map(|f| f.focal_question.clone()),
+                        action_deadline: p
+                            .framing_document
+                            .as_ref()
+                            .and_then(|f| f.action_deadline.clone()),
+                        time_horizon,
+                        scenario_type,
+                        event_count: p.last_tree.as_ref().map(|t| t.nodes.len()).unwrap_or(0),
+                        joint_probability: p.last_tree.as_ref().map(|t| t.joint_probability),
+                        linked_board_id: p.linked_board_id.clone(),
+                        linked_goal_id: p.linked_goal_id.clone(),
+                        indicator_count: p.indicators.len(),
+                        pending_forecasts: pending,
+                        overdue_forecasts: overdue,
+                        resolved_forecasts: resolved,
+                        created_at: p.created_at.to_string(),
+                        updated_at: p.updated_at.to_string(),
+                        last_tree_at: p.last_tree_at.map(|t| t.to_rfc3339()),
+                    }
                 })
                 .collect();
 
             let changes = projects_guard
                 .changes()
                 .saturating_add(forecasts_guard.changes());
-            Ok(serde_json::json!({
-                "projects": projects_json,
-                "count": projects_json.len(),
-                "changes": changes,
-                "store_errors": store_errors,
-                "provenance": provenance("scenario_project_list", serde_json::Map::new()),
-            }))
+            wire_value(ProjectListResponseWire {
+                count: projects_json.len(),
+                projects: projects_json,
+                changes,
+                store_errors,
+                provenance: provenance("scenario_project_list", serde_json::Map::new()),
+            })
         })
         .await
     }
@@ -596,13 +674,22 @@ impl ScenariosServer {
             let now = chrono::Utc::now();
             let projects_guard = self.project_store.lock().unwrap_or_else(|e| e.into_inner());
             require_loaded(projects_guard.load_error())?;
-            let project = projects_guard.get(&req.project_id).cloned().ok_or_else(|| {
-                McpToolError::not_found(format!("scenario project '{}' not found", req.project_id))
-            })?;
+            let project = projects_guard
+                .get(&req.project_id)
+                .cloned()
+                .ok_or_else(|| {
+                    McpToolError::not_found(format!(
+                        "scenario project '{}' not found",
+                        req.project_id
+                    ))
+                })?;
             let project_changes = projects_guard.changes();
             drop(projects_guard);
 
-            let forecasts_guard = self.forecast_store.lock().unwrap_or_else(|e| e.into_inner());
+            let forecasts_guard = self
+                .forecast_store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             require_loaded(forecasts_guard.load_error())?;
             let mut forecasts: Vec<&types::StoredForecastRecord> = forecasts_guard
                 .values()
@@ -615,24 +702,31 @@ impl ScenariosServer {
                     &b.forecast_id,
                 ))
             });
-            let forecasts_json: Vec<serde_json::Value> = forecasts
+            let forecasts_json: Vec<ProjectForecastWire> = forecasts
                 .into_iter()
-                .map(|r| forecast_entry_json(r, now))
+                .map(|r| forecast_entry_wire(r, now))
                 .collect();
 
             let subject_store = forecasts_guard.filtered_by_subject(&project.subject);
             let calibration = match superforecast::compute_calibration_curve(&subject_store) {
-                Ok(c) => Some(serde_json::json!({
-                    "total_forecasts": c.total_forecasts,
-                    "resolved_forecasts": c.resolved_forecasts,
-                    "unscored_resolved_forecasts": c.unscored_resolved_forecasts,
-                    "overall_brier": c.overall_brier,
-                    "signed_probability_error": c.signed_probability_error,
-                    "signed_probability_error_sample_count": c.signed_probability_error_sample_count,
-                    "signed_probability_error_qualifying_bins": c.signed_probability_error_qualifying_bins,
-                    "signed_probability_error_bin_min_count": types::SIGNED_PROBABILITY_ERROR_MIN_BIN_COUNT,
-                    "evidence_status": if c.signed_probability_error.is_some() { "descriptive_only" } else { "insufficient" },
-                })),
+                Ok(c) => Some(ProjectCalibrationWire {
+                    total_forecasts: c.total_forecasts,
+                    resolved_forecasts: c.resolved_forecasts,
+                    unscored_resolved_forecasts: c.unscored_resolved_forecasts,
+                    overall_brier: c.overall_brier,
+                    signed_probability_error: c.signed_probability_error,
+                    signed_probability_error_sample_count: c.signed_probability_error_sample_count,
+                    signed_probability_error_qualifying_bins: c
+                        .signed_probability_error_qualifying_bins,
+                    signed_probability_error_bin_min_count:
+                        types::SIGNED_PROBABILITY_ERROR_MIN_BIN_COUNT,
+                    evidence_status: if c.signed_probability_error.is_some() {
+                        "descriptive_only"
+                    } else {
+                        "insufficient"
+                    }
+                    .to_string(),
+                }),
                 Err(ScenarioError::NoForecastData) => None,
                 Err(error) => return Err(map_scenario_error(error)),
             };
@@ -643,55 +737,54 @@ impl ScenariosServer {
                 .last_tree
                 .as_ref()
                 .and_then(legacy_approximation_note);
-            let tree_json = project.last_tree.as_ref().map(|t| {
-                serde_json::json!({
-                    "subject": t.subject,
-                    "time_horizon": serde_json::to_value(t.time_horizon).unwrap_or_default(),
-                    "scenario_type": serde_json::to_value(t.scenario_type).unwrap_or_default(),
-                    "event_count": t.nodes.len(),
-                    "joint_probability": t.joint_probability,
-                    "root_ids": t.root_ids,
-                    "topo_order": t.topo_order,
-                    "approximation_note": approximation_note,
-                    "nodes": t.nodes.iter().map(|n| serde_json::json!({
-                        "id": n.event.id,
-                        "name": n.event.name,
-                        "question": n.event.question,
-                        "deadline": n.event.deadline.to_string(),
-                        "time_horizon": serde_json::to_value(n.event.time_horizon).unwrap_or_default(),
-                        "scenario_type": serde_json::to_value(n.event.scenario_type).unwrap_or_default(),
-                        "subject": n.event.subject,
-                        "probability": n.event.probability,
-                        "marginal_probability": n.marginal_probability,
-                        "certainty_distance": n.certainty_distance,
-                        "certainty_tier": serde_json::to_value(hkask_forecast::certainty_tier(n.marginal_probability)).unwrap_or_default(),
-                        "basis": n.event.basis,
-                        "depends_on": n.event.depends_on,
-                        "sub_questions": n.event.sub_questions,
-                        "base_rate": n.event.base_rate,
-                        "reference_class": n.event.reference_class,
-                        "update_count": n.event.update_count,
-                    })).collect::<Vec<_>>(),
-                })
-            });
+            let tree_json = project
+                .last_tree
+                .as_ref()
+                .map(|tree| tree_wire(tree, approximation_note));
+            let framing_document = project
+                .framing_document
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|error| {
+                    McpToolError::internal(format!(
+                        "framing_document serialization failed: {error}"
+                    ))
+                })?;
+            let indicators = project
+                .indicators
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| {
+                    McpToolError::internal(format!("indicators serialization failed: {error}"))
+                })?;
+            let update_history = project
+                .update_history
+                .iter()
+                .map(serde_json::to_value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| {
+                    McpToolError::internal(format!("update_history serialization failed: {error}"))
+                })?;
 
-            Ok(serde_json::json!({
-                "project_id": project.project_id,
-                "subject": project.subject,
-                "framing_document": project.framing_document,
-                "last_tree": tree_json,
-                "last_tree_at": project.last_tree_at.map(|t| t.to_rfc3339()),
-                "linked_board_id": project.linked_board_id,
-                "linked_goal_id": project.linked_goal_id,
-                "indicators": project.indicators,
-                "update_history": project.update_history,
-                "forecasts": forecasts_json,
-                "calibration": calibration,
-                "created_at": project.created_at.to_string(),
-                "updated_at": project.updated_at.to_string(),
-                "changes": changes,
-                "provenance": provenance("scenario_project_get", serde_json::Map::new()),
-            }))
+            wire_value(ProjectDetailWire {
+                project_id: project.project_id,
+                subject: project.subject,
+                framing_document,
+                last_tree: tree_json,
+                last_tree_at: project.last_tree_at.map(|t| t.to_rfc3339()),
+                linked_board_id: project.linked_board_id,
+                linked_goal_id: project.linked_goal_id,
+                indicators,
+                update_history,
+                forecasts: forecasts_json,
+                calibration,
+                created_at: project.created_at.to_string(),
+                updated_at: project.updated_at.to_string(),
+                changes,
+                provenance: provenance("scenario_project_get", serde_json::Map::new()),
+            })
         })
         .await
     }
@@ -746,9 +839,9 @@ impl ScenariosServer {
                 ))
             });
 
-            let entries: Vec<serde_json::Value> = records
+            let entries: Vec<ProjectForecastWire> = records
                 .into_iter()
-                .map(|r| forecast_entry_json(r, now))
+                .map(|r| forecast_entry_wire(r, now))
                 .collect();
 
             drop(store);
