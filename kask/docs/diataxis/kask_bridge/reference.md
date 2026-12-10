@@ -105,7 +105,7 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 | `KaskGeneralSettings` | concurrency 96; timeout 300s; circuit threshold 3; open interval 30s | `kask/crates/kask_bridge/src/settings.rs:131-146@KaskGeneralSettings` |
 | `KaskMcpSettings` | load defaults; empty overrides; empty delegated-tool grants | `kask/crates/kask_bridge/src/settings.rs:169-177@KaskMcpSettings` |
 | `KaskCuratorSettings` | always on; algedonic threshold 0.8; `collaboration` interaction mode | `kask/crates/kask_bridge/src/settings.rs:199-207@KaskCuratorSettings` |
-| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:224-275@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:304@MemoryStore::default_memory_life_days` |
+| `KaskMemorySettings` | consolidation 300s; confidence 0.3; recall 5 at 0.3; auto-inject; federated auto-inject off with empty `federated_source_ids`; distillation 600s/300s; memory life 90 from `MemoryStore::default_memory_life_days`; forgetting 7 | `kask/crates/kask_bridge/src/settings.rs:224-275@KaskMemorySettings`; `kask/crates/hkask-memory/src/memory_store.rs:308@MemoryStore::default_memory_life_days` |
 | `KaskCondenserSettings` | normal profile; incoming-result compression off | `kask/crates/kask_bridge/src/settings.rs:304-312@KaskCondenserSettings` |
 | `KaskCorpusSettings` | dimension 1024; embedding default `OpenRouter/qwen/qwen3-embedding-8b` (MRL — every embed request carries `dimensions = embedding_dim`); template root `kask/registry` | `kask/crates/kask_bridge/src/settings.rs:344-345@KaskCorpusSettings` |
 | `KaskNostrSettings` | empty `npub`, `seed_relays`, `blossom_servers`; `autopublish: false`; `relay` (`port: 0`, empty allowlist/sync relays); `blossom` (`port: 0`, `max_bytes: 10 GiB`, empty `public_base_url`) | `kask/crates/kask_bridge/src/settings.rs:379-412@KaskNostrSettings` |
@@ -118,7 +118,7 @@ by `run_pending_db_passphrase_rotation` (`crates/zed/src/main.rs:373`) — see
 `BUILT_IN_MCP_SERVERS` contains 11 descriptors
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). IDs and descriptions
 are derived from that registry
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:451@builtin_mcp_server_ids,498@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:456@builtin_mcp_server_ids,503@builtin_mcp_server_pairs`).
 
 ```mermaid
 classDiagram
@@ -238,7 +238,7 @@ Add one `BuiltinMcpServer` value to `BUILT_IN_MCP_SERVERS`. Supply a unique
 registry order is stable and used by the panel
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`). The ID and description
 views derive from the registry, so no companion list is maintained
-(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:451@builtin_mcp_server_ids,498@builtin_mcp_server_pairs`).
+(`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:456@builtin_mcp_server_ids,503@builtin_mcp_server_pairs`).
 
 #### 2. Declare the credential boundary
 

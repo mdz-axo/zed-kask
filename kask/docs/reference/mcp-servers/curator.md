@@ -190,7 +190,7 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
   `curator_memory_backfill_embeddings` (`:950`),
   `curator_memory_extract` (`:1002`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1070@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1074@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from
@@ -283,7 +283,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2052@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2054@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:129`, shared by every
