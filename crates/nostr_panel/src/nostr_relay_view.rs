@@ -165,21 +165,28 @@ impl NostrRelayView {
             }
         };
         cx.spawn(async move |this, cx| {
-            let result = content_of(SYNC_TOOL, task.await);
-            this.update(cx, |this, cx| match result {
-                Ok(_) => {
-                    this.relay_request.finish(epoch, None);
-                    this.load_relay(cx);
-                    cx.emit(RelaySynced);
-                }
-                Err(err) => {
-                    this.relay_request.finish(epoch, Some(err));
-                    cx.notify();
-                }
-            })
-            .log_err();
+            let result = content_of(SYNC_TOOL, task.await).map(|_| ());
+            this.update(cx, |this, cx| this.apply_relay_sync(epoch, result, cx))
+                .log_err();
         })
         .detach();
+    }
+
+    fn apply_relay_sync(&mut self, epoch: u64, result: Result<(), String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) => {
+                if self.relay_request.finish(epoch, None) {
+                    self.load_relay(cx);
+                }
+                // The archive may have changed even when a newer status read owns the tab.
+                cx.emit(RelaySynced);
+            }
+            Err(error) => {
+                if self.relay_request.finish(epoch, Some(error)) {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     /// Explicit opt-in seed-relay connectivity probe via `nostr_account`.
@@ -1086,5 +1093,39 @@ impl NostrRelayView {
 impl Render for NostrRelayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_body(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nostr_event_model::Load;
+    use gpui::TestAppContext;
+    use std::{cell::Cell, rc::Rc};
+
+    #[gpui::test]
+    fn older_sync_success_refreshes_archive_without_superseding_newer_status(
+        cx: &mut TestAppContext,
+    ) {
+        let view = cx.new(|_| NostrRelayView::new());
+        let archive_refreshes = Rc::new(Cell::new(0));
+        let observed = Rc::clone(&archive_refreshes);
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&view, move |_, _: &RelaySynced, _| {
+                observed.set(observed.get() + 1);
+            })
+        });
+
+        view.update(cx, |view, cx| {
+            let sync = view.relay_request.begin();
+            let newer_status = view.relay_request.begin();
+            view.apply_relay_sync(sync, Ok(()), cx);
+            view.apply_relay(newer_status, Err("newer status failed".into()), None, cx);
+            assert_eq!(
+                view.relay_request.state,
+                Load::Failed("newer status failed".into())
+            );
+        });
+        assert_eq!(archive_refreshes.get(), 1);
     }
 }
