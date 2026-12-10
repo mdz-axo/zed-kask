@@ -3,6 +3,7 @@
   "source_id": "zk-ref-open",
   "display_name": "zk-reference-open corpus (fine)",
   "run_id": "2ebccffa6dfdf84ef86343a34f9f64ed33d311e30dbb524e010a75e9ad39de77",
+  "release_tag": "corpus-zk-ref-open-2ebccffa6dfdf84ef86343a34f9f64ed33d311e30dbb524e010a75e9ad39de77",
   "expected_dimensions": 1024,
   "expected_passage_count": 311318,
   "database_sha256": "ab85142de2e15629c0034278ff7007bbb9e68fdcdf446e0386a5297e9e94936b",

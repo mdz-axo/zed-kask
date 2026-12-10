@@ -205,6 +205,16 @@ with **285,588 fine passages across 466 sources** in a single-index `int8`
 run ids (`3f7533d6…`, `fcca9215…`, 282,947 passages) are the historical record
 of those repairs, not the live manifest.
 
+**Per-run release tags (2026-12-10).** A bundle now pins its own release tag
+(`release_tag: corpus-<source_id>-<run_id>`), so a published corpus run is
+immutable and an editor release's pinned manifest keeps resolving to its own
+assets after later corpus runs publish. The installer reads `release_tag`
+from the manifest; a manifest written before per-run tags falls back to the
+legacy rolling `corpus-<source_id>` tag, which is frozen at the last
+pre-versioning run for exactly those old installers. `verify-published-bundle.sh`
+checks the manifest's own tag; old per-run tags are retained deliberately and
+are not stale.
+
 **Federated model-identity compatibility.** The admission gate compares a
 query's model with the source's requested and provider-confirmed actual model
 through a compatibility normalization: a known provider routing prefix

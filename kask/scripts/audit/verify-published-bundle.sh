@@ -2,21 +2,41 @@
 # verify-published-bundle.sh — assert the published corpus release matches the
 # committed bundle manifest, and that no stale part lingers.
 #
-# The installer downloads assets by NAME from
-# releases/download/corpus-<id>/<name> and verifies each against the sha256
-# pinned in kask/registry/zk-ref-open/bundle.json. A stale part left on the
-# release is invisible to that loop (it iterates the manifest, not the
-# release) but is still served to anyone who asks for it by name — so it is
-# checked here explicitly.
+# The installer downloads assets by NAME from the release tag the manifest
+# pins (`release_tag`, `corpus-<source_id>-<run_id>`) and verifies each against
+# the sha256 pinned in kask/registry/zk-ref-open/bundle.json. Per-run tags
+# make a published corpus immutable: an editor release's pinned manifest keeps
+# resolving to its own assets after later corpus runs publish, so old tags are
+# retained deliberately and are NOT stale. A stale part left on THIS run's
+# release is invisible to the installer's loop (it iterates the manifest, not
+# the release) but is still served to anyone who asks for it by name — so it
+# is checked here explicitly.
+#
+# A manifest written before per-run tags has no release_tag; it falls back to
+# the legacy rolling `corpus-<source_id>` tag, frozen at the last
+# pre-versioning run for exactly those old installers.
 set -euo pipefail
 
 repo=${1:-mdz-axo/zed-kask}
-tag=${2:-corpus-zk-ref-open}
 manifest=${3:-kask/registry/zk-ref-open/bundle.json}
 
 if [[ ! -f "$manifest" ]]; then
     echo "manifest not found: $manifest" >&2
     exit 66
+fi
+
+tag=${2:-}
+if [[ -z "$tag" ]]; then
+    if [[ "$(jq -c '.release_tag' "$manifest")" == "null" ]]; then
+        # Pre-versioning manifest (absent or null): the legacy rolling tag.
+        source_id="$(jq -r '.source_id // empty' "$manifest")"
+        tag="corpus-${source_id:-zk-ref-open}"
+    else
+        # Present: use it verbatim. A present-but-empty or malformed tag
+        # fails at `gh release view` below rather than silently checking a
+        # different release.
+        tag="$(jq -r '.release_tag' "$manifest")"
+    fi
 fi
 
 published=$(mktemp)

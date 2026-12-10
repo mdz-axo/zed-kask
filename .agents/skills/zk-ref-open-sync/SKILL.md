@@ -195,8 +195,9 @@ re-enter per the gate — never silently bypass a failed tool.
      `~/Documents/zk-data/zk-reference-open/commentary/` carrying the
      `Reference model origin` + `Stands in for` provenance header
      (`operator_owned`).
-   - Whether this revision uploads to the `corpus-zk-ref-open` GitHub release
-     now or defers upload (`release_in_scope`: true/false).
+   - Whether this revision publishes to its per-run
+     `corpus-zk-ref-open-<run_id>` GitHub release now or defers upload
+     (`release_in_scope`: true/false).
 2. Update `license-map-zkref-open.tsv`, the active revision's census file
    (`census-zkref-open-sha256.<count>-with-manifest-<revision>.txt`), and
    `ACQUISITIONS.tsv` for the approved delta (removing map entries for
@@ -274,13 +275,18 @@ re-enter per the gate — never silently bypass a failed tool.
      `bash kask/scripts/audit/seal-single-index-run.sh <run-dir> fine <confirmed-model> <revision-label> final`
      Record both interim and final `run_id`s and the measured `expected_passage_count`.
 2. Update `kask/registry/zk-ref-open/bundle.json` with the new `run_id`,
+   `release_tag` (`corpus-zk-ref-open-<run_id>`, derived by the exporter),
    `expected_passage_count`, and the three exported asset SHA-256s
    (`zk-ref-open.db.part-000`, `run-identity.json`,
    `representations-manifest.json`). Commit pathspec-only after checking the
    staged index (`git --no-optional-locks status`) when operator-authorized.
-3. If `release_in_scope` is true, upload the exported assets to the
-   `corpus-zk-ref-open` GitHub release (retryable last step — never gates local
-   state, and never leaves stale parts behind).
+3. If `release_in_scope` is true, create the per-run
+   `corpus-zk-ref-open-<run_id>` GitHub release if absent and upload the
+   exported assets plus the `bundle.json` convenience copy (retryable last
+   step — never gates local state). Per-run tags are immutable: never clobber
+   a published run's assets, and leave the legacy rolling
+   `corpus-zk-ref-open` tag frozen at the last pre-versioning run for old
+   installers.
 4. If `release_in_scope` is false, materialize the new bundle into the
    curator's data directory before any recall probe. **The registry update
    alone is not enough:** the running curator serves the materialized copy
@@ -288,9 +294,10 @@ re-enter per the gate — never silently bypass a failed tool.
    or restart re-reads that copy, not `kask/registry/zk-ref-open/bundle.json`.
    Use the installer's own function against a local release layout:
    - Stage the exported assets under
-     `<tmp>/corpus-zk-ref-open/` (the names in `bundle.json`: the
-     `zk-ref-open.db.part-*` files, `run-identity.json`, and
-     `representations-manifest.json`).
+     `<tmp>/corpus-zk-ref-open-<run_id>/` — the manifest's `release_tag`,
+     which the installer appends to `HKASK_CORPUS_URL_BASE` (the names in
+     `bundle.json`: the `zk-ref-open.db.part-*` files, `run-identity.json`,
+     and `representations-manifest.json`).
    - Materialize and register:
      `HKASK_CORPUS_URL_BASE=file://<tmp> bash -c 'source kask/scripts/build/install-common.sh; install_corpus_bundle zk-ref-open kask/registry/zk-ref-open/bundle.json'`
      Capture the exit code before any pipe. The function verifies every asset

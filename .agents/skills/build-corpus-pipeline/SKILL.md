@@ -844,7 +844,10 @@ one sealed calibration run into a shippable package: it verifies the run's seal
 copy from the machine passphrase to a caller-named PUBLIC bundle key, measures
 the content pins (model, dimensions, passage count), splits the database into
 hash-pinned 1 GiB parts, and writes `bundle.json` — the manifest federated
-admission consumes. The sealed run is never modified.
+admission consumes. The manifest pins its per-run release tag
+(`release_tag: corpus-<source_id>-<run_id>`), derived from the sealed run's
+identity so the same run always publishes under the same tag. The sealed run
+is never modified.
 
 The bundle key is public data, not a secret: the corpus is openly licensed, and
 the encryption is the transport wrapper the database format requires. Because
@@ -854,17 +857,26 @@ per-machine rekey and a passphrase rotation can never orphan a shipped corpus.
 Shipping a bundle (operator steps, outside tool execution):
 
 1. Commit the exported `bundle.json` as `kask/registry/<corpus-id>/bundle.json`
-   — the git-pinned trust root the installer verifies against.
-2. Upload the part files and metadata assets to the corpus's release
-   (`corpus-<corpus-id>` tag; override the base with `HKASK_CORPUS_URL_BASE`).
+   — the git-pinned trust root the installer verifies against. It carries the
+   per-run `release_tag`.
+2. Create the per-run release (`corpus-<corpus-id>-<run_id>`) if it does not
+   exist and upload the part files, metadata assets, and the `bundle.json`
+   convenience copy to it (override the download base with
+   `HKASK_CORPUS_URL_BASE`). Per-run tags are immutable: never clobber a
+   published run's assets — a re-export of the same sealed run derives the
+   same tag and the same hashes. The legacy rolling `corpus-<corpus-id>` tag
+   is frozen at the last pre-versioning run for installers that predate
+   `release_tag`; leave it in place.
 3. The installer's corpus stage (`install_corpus_bundle` in
    `kask/scripts/build/install-common.sh`, driven by `install.sh`) downloads
-   each asset, verifies it against the committed hashes, reassembles the
-   database atomically, writes the materialization receipt, and registers
-   the source for federated recall. `--skip-corpora` opts out. A failed
-   corpus install is loud but not fatal to the product install, and is
-   retried by re-running the installer; verified assets are not
-   re-downloaded and interrupted parts resume.
+   each asset from the manifest's `release_tag` (falling back to the legacy
+   rolling `corpus-<corpus-id>` tag when the field is absent), verifies it
+   against the committed hashes, reassembles the database atomically, writes
+   the materialization receipt, and registers the source for federated
+   recall. `--skip-corpora` opts out. A failed corpus install is loud but
+   not fatal to the product install, and is retried by re-running the
+   installer; verified assets are not re-downloaded and interrupted parts
+   resume.
 
 Admission at query time verifies the provenance chain (receipt hashes against
 the bundle manifest, run-id binding, content pins) and opens the database under
