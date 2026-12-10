@@ -98,10 +98,14 @@ static MEDIA_BLOCK_RENDERER_FACTORY: OnceLock<fn() -> markdown::MediaBlockRender
 /// Register the application's D18 media block renderer factory.
 ///
 /// `agent_ui` owns the rendering seam but not the viz implementation; the
-/// application registers it at startup. Duplicate registration is ignored.
+/// application registers it at startup. Re-registering the same factory is a
+/// no-op; a different factory is ignored with a warning.
 pub fn set_media_block_renderer_factory(factory: fn() -> markdown::MediaBlockRendererFn) {
+    if MEDIA_BLOCK_RENDERER_FACTORY.get() == Some(&factory) {
+        return;
+    }
     if MEDIA_BLOCK_RENDERER_FACTORY.set(factory).is_err() {
-        log::warn!("media block renderer factory already registered; ignoring duplicate");
+        log::warn!("a different media block renderer factory is already registered; ignoring it");
     }
 }
 
@@ -1029,6 +1033,18 @@ fn update_active_language_model_from_settings(cx: &mut App) {
 mod tests {
     use super::*;
     use agent_settings::{AgentProfileId, AgentSettings};
+
+    #[test]
+    fn media_block_renderer_factory_registration_is_idempotent() {
+        fn test_factory() -> markdown::MediaBlockRendererFn {
+            Box::new(|_, _, _| None)
+        }
+
+        set_media_block_renderer_factory(test_factory);
+        set_media_block_renderer_factory(test_factory);
+
+        assert!(media_block_renderer().is_some());
+    }
     use command_palette_hooks::CommandPaletteFilter;
     use db::kvp::KeyValueStore;
     use editor::actions::AcceptEditPrediction;

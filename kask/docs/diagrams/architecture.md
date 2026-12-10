@@ -450,8 +450,8 @@ classDiagram
 
 <!-- DIAGRAM_ALIGNMENT
 id: DIAG-VIZ-CORE
-verified_date: 2026-12-09
-verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/conversation_view.rs
+verified_date: 2026-12-10
+verified_against: crates/hkask-viz-core/src/hkask_viz_core.rs; crates/hkask-media-widget/src/hkask_media_widget.rs; crates/agent_ui/src/agent_ui.rs; crates/agent_ui/src/conversation_view.rs; crates/zed/src/main.rs
 status: VERIFIED
 -->
 
@@ -461,8 +461,11 @@ status: VERIFIED
 tags are disjoint, so factory order is arbitrary. A body claimed by none
 returns `None` and falls through to the default code-block renderer.
 
-**Wiring seam:** `crates/agent_ui/src/conversation_view.rs` —
-`render_agent_markdown` calls `.media_block_renderer(hkask_viz_core::block_renderer())`.
+**Wiring seam:** `crates/zed/src/main.rs` registers
+`hkask_viz_core::block_renderer` through
+`agent_ui::set_media_block_renderer_factory`;
+`crates/agent_ui/src/conversation_view.rs` applies the registered callback in
+`render_agent_markdown`.
 
 ## Skill Learning Loop
 

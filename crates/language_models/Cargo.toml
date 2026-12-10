@@ -8,6 +8,10 @@ license = "GPL-3.0-or-later"
 [lints]
 workspace = true
 
+[package.metadata.cargo-machete]
+# `RegisterComponent` derives reference the `component` crate by path.
+ignored = ["component"]
+
 [lib]
 path = "src/language_models.rs"
 doctest = false

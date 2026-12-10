@@ -2,7 +2,7 @@
 //! Block-renderer registry for the D18 markdown seam.
 //!
 //! The D18 seam (`markdown::MarkdownElement::media_block_renderer`) accepts a
-//! single `Box<dyn Fn(&str, &mut Window, &App) -> Option<AnyElement>>` callback
+//! single `Box<dyn Fn(&str, &mut Window, &mut App) -> Option<AnyElement>>` callback
 //! that is invoked for *every* fenced code block, with only the block body
 //! (not the fence language). Each registered renderer self-selects by
 //! inspecting the body and returns `Some(element)` to intercept the block or
