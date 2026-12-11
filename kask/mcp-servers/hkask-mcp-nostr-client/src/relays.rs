@@ -17,6 +17,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use hkask_ipc_wire::nostr_wire::LocalRelayAnnouncement;
+use hkask_mcp_server::nostr_transport::{GuardedTransportError, GuardedWebsocketTransport};
 
 use nostr_sdk::prelude::*;
 use serde_json::{Value, json};
@@ -44,6 +45,13 @@ impl AddressPolicy {
             Self::PublicOnly => "public_wss_only",
             Self::LoopbackAllowed => "loopback_allowed",
         }
+    }
+
+    /// The transport for this policy. Loopback `wss://` is a test-fixture
+    /// capability; loopback `ws://` remains available for the announced local
+    /// relay in every build.
+    pub(crate) fn transport(self) -> GuardedWebsocketTransport {
+        GuardedWebsocketTransport::system(self == Self::LoopbackAllowed)
     }
 }
 
@@ -207,6 +215,21 @@ pub(crate) fn classify_failure(error: &nostr_sdk::error::Error) -> ProbeOutcome 
     let reason = error.to_string();
     let mut source: Option<&(dyn StdError + 'static)> = error.source();
     while let Some(inner) = source {
+        if let Some(transport) = inner.downcast_ref::<GuardedTransportError>() {
+            return match transport {
+                GuardedTransportError::Resolve { .. }
+                | GuardedTransportError::NoAddresses { .. }
+                | GuardedTransportError::NonPublicAddress { .. }
+                | GuardedTransportError::Connect { .. } => ProbeOutcome::Unreachable { reason },
+                GuardedTransportError::TlsConfig(_) | GuardedTransportError::WebSocket(_) => {
+                    ProbeOutcome::HandshakeFailed { reason }
+                }
+                GuardedTransportError::MissingHost
+                | GuardedTransportError::MissingPort
+                | GuardedTransportError::UnsupportedScheme
+                | GuardedTransportError::ProxyUnsupported => ProbeOutcome::Failed { reason },
+            };
+        }
         if let Some(transport) = inner.downcast_ref::<async_wsocket::Error>() {
             return match transport {
                 async_wsocket::Error::Io(_) => ProbeOutcome::Unreachable { reason },
@@ -223,7 +246,9 @@ pub(crate) fn classify_failure(error: &nostr_sdk::error::Error) -> ProbeOutcome 
 /// Try one connection to one relay and name what happened. The connection
 /// is closed again before this returns.
 pub async fn probe_relay(url: &RelayUrl) -> ProbeOutcome {
-    let relay = Relay::new(url.clone());
+    let relay = Relay::builder(url.clone())
+        .websocket_transport(BUILD_ADDRESS_POLICY.transport())
+        .build();
     let attempt = relay.try_connect().timeout(PROBE_TIMEOUT).await;
     relay.shutdown();
     match attempt {
@@ -402,5 +427,29 @@ mod tests {
         assert!(!domain_is_public("printer.local"));
         assert!(!domain_is_public("router.home.arpa"));
         assert!(domain_is_public("relay.example.com"));
+    }
+
+    #[test]
+    fn guarded_transport_failures_keep_the_probe_failure_classification() {
+        let private = nostr_sdk::error::Error::transport(GuardedTransportError::NonPublicAddress {
+            host: "rebind.example".to_string(),
+            ip: std::net::IpAddr::from([127, 0, 0, 1]),
+        });
+        assert_eq!(
+            classify_failure(&private),
+            ProbeOutcome::Unreachable {
+                reason: private.to_string()
+            }
+        );
+
+        let handshake = nostr_sdk::error::Error::transport(GuardedTransportError::WebSocket(
+            "upgrade failed".to_string(),
+        ));
+        assert_eq!(
+            classify_failure(&handshake),
+            ProbeOutcome::HandshakeFailed {
+                reason: handshake.to_string()
+            }
+        );
     }
 }

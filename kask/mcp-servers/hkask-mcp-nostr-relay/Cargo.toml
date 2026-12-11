@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 hkask-bridge-ontology.workspace = true
-hkask-mcp-server.workspace = true
+hkask-mcp-server = { workspace = true, features = ["nostr-transport"] }
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 # Public Nostr input-safety predicate shared with the client. The relay
@@ -32,9 +32,9 @@ futures.workspace = true
 base64.workspace = true
 url.workspace = true
 # The relay engine and its store. Exact pins (root manifest): the SDK states
-# its API is unstable and 0.45.6 is the only un-yanked 0.45 release. The SDK's
-# default TLS provider (ring) is replaced by aws-lc-rs, the provider the rest
-# of the workspace installs.
+# its API is unstable. The supported security-fix releases are nostr 0.45.8+
+# and nostr-sdk 0.45.7+. The SDK's default TLS provider (ring) is replaced by
+# aws-lc-rs, the provider the rest of the workspace installs.
 nostr-sdk = { workspace = true, features = ["local-relay", "aws_lc_rs", "rustls-tls-webpki-roots"] }
 nostr-lmdb.workspace = true
 rustls.workspace = true

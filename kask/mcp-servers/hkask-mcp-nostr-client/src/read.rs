@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 use crate::relays::{
-    AddressPolicy, LocalRelay, MAX_SEED_RELAYS, PROBE_TIMEOUT, ProbeOutcome, classify_failure,
-    read_local_relay, validate_relay_address,
+    AddressPolicy, BUILD_ADDRESS_POLICY, LocalRelay, MAX_SEED_RELAYS, PROBE_TIMEOUT, ProbeOutcome,
+    classify_failure, read_local_relay, validate_relay_address,
 };
 
 /// How long one relay has to finish answering one read.
@@ -183,16 +183,21 @@ impl Session {
                 targets.push((Role::Outbox, url.clone()));
             }
         }
-        let slots = futures::future::join_all(targets.into_iter().map(|(role, url)| async move {
-            let relay = Relay::new(url.clone());
-            let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                Ok(()) => Ok(relay),
-                Err(error) => {
-                    relay.shutdown();
-                    Err(classify_failure(&error))
-                }
-            };
-            Slot { role, url, link }
+        let slots = futures::future::join_all(targets.into_iter().map(|(role, url)| {
+            let transport = policy.transport();
+            async move {
+                let relay = Relay::builder(url.clone())
+                    .websocket_transport(transport)
+                    .build();
+                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
+                    Ok(()) => Ok(relay),
+                    Err(error) => {
+                        relay.shutdown();
+                        Err(classify_failure(&error))
+                    }
+                };
+                Slot { role, url, link }
+            }
         }))
         .await;
         Self {
@@ -212,19 +217,24 @@ impl Session {
                 unique.push(url.clone());
             }
         }
-        let slots = futures::future::join_all(unique.into_iter().map(|url| async move {
-            let relay = Relay::new(url.clone());
-            let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                Ok(()) => Ok(relay),
-                Err(error) => {
-                    relay.shutdown();
-                    Err(classify_failure(&error))
+        let slots = futures::future::join_all(unique.into_iter().map(|url| {
+            let transport = BUILD_ADDRESS_POLICY.transport();
+            async move {
+                let relay = Relay::builder(url.clone())
+                    .websocket_transport(transport)
+                    .build();
+                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
+                    Ok(()) => Ok(relay),
+                    Err(error) => {
+                        relay.shutdown();
+                        Err(classify_failure(&error))
+                    }
+                };
+                Slot {
+                    role: Role::Scoped,
+                    url,
+                    link,
                 }
-            };
-            Slot {
-                role: Role::Scoped,
-                url,
-                link,
             }
         }))
         .await;
@@ -256,16 +266,21 @@ impl Session {
             return Vec::new();
         }
         let added_addresses: Vec<String> = to_add.iter().map(ToString::to_string).collect();
-        let new_slots = futures::future::join_all(to_add.into_iter().map(|url| async move {
-            let relay = Relay::new(url.clone());
-            let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                Ok(()) => Ok(relay),
-                Err(error) => {
-                    relay.shutdown();
-                    Err(classify_failure(&error))
-                }
-            };
-            Slot { role, url, link }
+        let new_slots = futures::future::join_all(to_add.into_iter().map(|url| {
+            let transport = BUILD_ADDRESS_POLICY.transport();
+            async move {
+                let relay = Relay::builder(url.clone())
+                    .websocket_transport(transport)
+                    .build();
+                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
+                    Ok(()) => Ok(relay),
+                    Err(error) => {
+                        relay.shutdown();
+                        Err(classify_failure(&error))
+                    }
+                };
+                Slot { role, url, link }
+            }
         }))
         .await;
         self.slots.extend(new_slots);

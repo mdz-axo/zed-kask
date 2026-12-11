@@ -610,6 +610,7 @@ async-tar = { git = "https://github.com/zed-industries/async-tar", rev = "bd3ad6
 async-task = "4.8.0"
 async-trait = "0.1"
 async-tungstenite = "0.33"
+tokio-tungstenite = "0.28"
 async_zip = { version = "0.0.18", features = ["deflate", "deflate64"] }
 backtrace = "0.3"
 base64 = "0.22"
@@ -996,16 +997,17 @@ cdk-fake-wallet = "=0.18.3"
 # the editor keychain or enters `hkask-mcp-wallet`.
 nwc = { version = "=0.45.2", default-features = false, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
 # Nostr relay engine and its LMDB store, used only by hkask-mcp-nostr-relay.
-# Pinned exactly: the SDK states its API is unstable, 0.45.6 is the only
-# un-yanked 0.45 release, and nostr-lmdb 0.45.0/0.45.1 were yanked. Default
-# features are off so the server picks the TLS provider (aws-lc-rs, as the
-# rest of the workspace) instead of the SDK's default (ring).
-nostr = { version = "=0.45.7", default-features = false, features = ["std", "os-rng", "nip44", "nip59"] }
-nostr-sdk = { version = "=0.45.6", default-features = false }
+# Pinned exactly: the SDK states its API is unstable. The supported
+# security-fix releases are nostr 0.45.8+ and nostr-sdk 0.45.7+; keep the
+# async-wsocket version aligned with nostr-sdk's resolution. Default features
+# are off so the server picks the TLS provider (aws-lc-rs, as the rest of the
+# workspace) instead of the SDK's default (ring).
+nostr = { version = "=0.45.8", default-features = false, features = ["std", "os-rng", "nip44", "nip59"] }
+nostr-sdk = { version = "=0.45.7", default-features = false }
 nostr-lmdb = "=0.45.3"
 # The websocket transport under nostr-sdk, named directly by
 # hkask-mcp-nostr-client only to read its error type (which stage of a relay
-# connection failed). Pinned to the version nostr-sdk 0.45.6 resolves: a
+# connection failed). Pinned to the version nostr-sdk 0.45.7 resolves: a
 # second version in the tree would make that read miss. No features of its
 # own; nostr-sdk selects the TLS provider.
 async-wsocket = { version = "=0.17.0", default-features = false }
@@ -1116,6 +1118,7 @@ wax = { version = "0.7", default-features = false }
 web-sys = "0.3"
 web-time = "1.1.0"
 webpki-roots = "1.0.10"
+rustls-pemfile = "2"
 wgpu = { version = "31.0.1", default-features = false }
 which = "8"
 windows-core = "0.62"

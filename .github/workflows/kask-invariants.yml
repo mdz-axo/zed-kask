@@ -107,6 +107,8 @@ jobs:
           run_gate "Security ratchet — video dimension budget" bash kask/scripts/check-video-dimension-budget.sh
           run_gate "Security ratchet — passphrase provisioning" bash kask/scripts/check-passphrase-provisioning.sh
           run_gate "Security ratchet — HTTP response bounds" bash kask/scripts/check-http-response-bounds.sh
+          run_gate "Security ratchet — Nostr relay guarded transport (R-01)" bash kask/scripts/check-nostr-relay-connect-guard.sh
+          run_gate "Security ratchet — Nostr supported dependency pair (R-02)" bash kask/scripts/check-nostr-dependency-support.sh
           run_gate "Build codegen — shared tool-name generation" bash kask/scripts/check-build-codegen.sh
           run_gate "Curator prune scope — no full-store MCP prune" bash kask/scripts/check-curator-prune-scope.sh
           run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh

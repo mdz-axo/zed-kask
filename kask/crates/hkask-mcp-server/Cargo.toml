@@ -23,13 +23,28 @@ tokio.workspace = true
 url.workspace = true
 reqwest = { workspace = true, optional = true }
 tempfile.workspace = true
+async-wsocket = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+nostr-sdk = { workspace = true, optional = true, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
+tokio-rustls = { workspace = true, optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 [dev-dependencies]
 hkask-storage.workspace = true
 regex.workspace = true
+rustls-pemfile.workspace = true
 
 [features]
 default = []
 http-guard = ["dep:reqwest"]
+nostr-transport = [
+    "dep:async-wsocket",
+    "dep:futures",
+    "dep:nostr-sdk",
+    "dep:tokio-rustls",
+    "dep:tokio-tungstenite",
+    "dep:webpki-roots",
+]
 keystore = ["dep:hkask-keystore"]
 storage = ["dep:hkask-storage", "keystore"]
 memory = ["dep:hkask-memory", "storage"]
