@@ -23,6 +23,13 @@
 //! disguise which vocabulary a failure belongs to. Keep new code on the
 //! vocabulary of the layer it is in.
 
+// sqlite-vec is a link-only dependency: its native `sqlite_vec0` library
+// supplies the loadable extension, and `core::connection` hand-rolls the
+// init FFI because the crate's own declaration has the wrong signature.
+// `as _` keeps the crate (and its static library) in the link without
+// importing an API this crate deliberately does not use.
+use sqlite_vec as _;
+
 pub(crate) mod core;
 pub mod database;
 mod maintenance_inventory;

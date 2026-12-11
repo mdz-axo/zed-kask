@@ -22728,7 +22728,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "zed-reqwest",
- "zeroize",
 ]
 
 [[package]]
