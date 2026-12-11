@@ -208,25 +208,10 @@ fn is_passive_media_mime(mime: &str) -> bool {
     )
 }
 
-fn ext_for_mime(mime: &str) -> &'static str {
-    match mime.trim().to_ascii_lowercase().as_str() {
-        "video/mp4" => ".mp4",
-        "video/quicktime" => ".mov",
-        "video/webm" => ".webm",
-        "image/jpeg" => ".jpg",
-        "image/png" => ".png",
-        "image/gif" => ".gif",
-        "image/webp" => ".webp",
-        "audio/mpeg" => ".mp3",
-        "audio/wav" => ".wav",
-        "audio/ogg" => ".ogg",
-        "audio/mp4" => ".m4a",
-        _ => "",
-    }
-}
 
 fn blob_descriptor_json(record: &BlobRecord, base_url: &str) -> serde_json::Value {
-    let ext = ext_for_mime(&record.mime_type);
+    let ext =
+        hkask_ipc_wire::nostr_wire::blossom_extension_for_mime(&record.mime_type).unwrap_or("");
     json!({
         "url": format!("{base_url}/{}{ext}", record.sha256),
         "sha256": record.sha256,

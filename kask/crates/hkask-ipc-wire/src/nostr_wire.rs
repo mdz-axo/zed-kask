@@ -653,12 +653,59 @@ pub struct NostrPublishResponseWire {
     pub read_back: Option<NostrPublishReadBackWire>,
 }
 
+/// The Blossom URL extension for a MIME type.
+///
+/// The mapping is exact after trimming and ASCII-lowercasing: parameterized
+/// MIME values (for example `video/mp4; codecs=...`) are not stripped and
+/// return `None`. Callers that append the extension directly use
+/// `unwrap_or("")`, preserving the historical empty suffix.
+#[must_use]
+pub fn blossom_extension_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "video/mp4" => Some(".mp4"),
+        "video/quicktime" => Some(".mov"),
+        "video/webm" => Some(".webm"),
+        "image/jpeg" => Some(".jpg"),
+        "image/png" => Some(".png"),
+        "image/gif" => Some(".gif"),
+        "image/webp" => Some(".webp"),
+        "audio/mpeg" => Some(".mp3"),
+        "audio/wav" => Some(".wav"),
+        "audio/ogg" => Some(".ogg"),
+        "audio/mp4" => Some(".m4a"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn tag(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    #[test]
+    fn blossom_extension_preserves_the_exact_mime_mapping() {
+        let cases = [
+            ("video/mp4", ".mp4"),
+            ("video/quicktime", ".mov"),
+            ("video/webm", ".webm"),
+            ("image/jpeg", ".jpg"),
+            ("image/png", ".png"),
+            ("image/gif", ".gif"),
+            ("image/webp", ".webp"),
+            ("audio/mpeg", ".mp3"),
+            ("audio/wav", ".wav"),
+            ("audio/ogg", ".ogg"),
+            ("audio/mp4", ".m4a"),
+        ];
+        for (mime, extension) in cases {
+            assert_eq!(blossom_extension_for_mime(mime), Some(extension));
+        }
+        assert_eq!(blossom_extension_for_mime("  Video/MP4\t"), Some(".mp4"));
+        assert_eq!(blossom_extension_for_mime("video/mp4; codecs=avc1"), None);
+        assert_eq!(blossom_extension_for_mime("application/octet-stream"), None);
     }
 
     /// expect: an event within the bounds is carried whole and marked uncut.
