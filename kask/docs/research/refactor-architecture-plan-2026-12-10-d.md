@@ -12,13 +12,13 @@
 
 ### 1.1 Current system and repository status
 
-- Planning baseline was `8369fe5406`. Execution is now underway; D1–D11, D-X1, and D-X2 are committed, with exact hashes and validation in §12.3. The concurrent security review remains outside this plan's pathspec commits.
+- Planning baseline was `8369fe5406`. Execution is now underway; D1–D11 and D-X1–D-X3 are committed, with exact hashes and validation in §12.3. The concurrent security review remains outside this plan's pathspec commits.
 - Curator child-store readiness is **ok** (`curator_ping`): regulation store, memory, and memory readability are all true.
 - `curator_status` is **partial**, loop reading **homeostatic**, no critical alerts, zero new-cycle alerts, memory store ok, 12 Algedonic review cards not Done, and algedonic log 4/200. Overall variety deficit is **2**. `tool_reliability` and `context_server_health` have no data, so MCP health closure must not be inferred from the homeostatic reading.
 - Validation run after the rebuild/restart: `cargo fmt --all -- --check` rc 0; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five underscore-named panels rc 0; `bash kask/scripts/test` rc 0 (4,213 passed, five skipped); panel suite rc 0 (326 passed).
 - **Open baseline defect:** `bash kask/scripts/check-duplication-ratchet.sh` remains rc 1, 3,805 clusters against 3,798, reproduced on re-scan. This is not caused by plan D and is not silently refreshed.
 
-Execution next step is D-X3, blocked on Q4. D1–D11, D-X1, and D-X2 are complete; Q1, Q2, Q3, Q6, and Q9 are resolved. D-X3 waits for Q4, D-X4 waits for Q8, and D-X5 waits for Q5. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
+Execution next step is D-X4, blocked on Q8. D1–D11 and D-X1–D-X3 are complete; Q1–Q4, Q6, and Q9 are resolved. D-X4 waits for Q8, and D-X5 waits for Q5. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
 
 ### 1.2 Corrections made while combining the plans
 
@@ -179,7 +179,7 @@ Cybernetic discipline: every consolidation keeps its existing regulator and sign
 | C-N7 steer wiring | **Narrowed to D11.** Only the byte-identical scenarios `project_clause` is extracted. One shared `hkask_steer::ensure_steer` already exists; panel wrappers stay. |
 | C-N8 64-hex validators | **Selected D7.** Add both `is_lower_hex_64` and `is_ascii_hex_64`; wallet keeps case-insensitive acceptance. `hkask-won` and interop copies stay untouched. |
 | C-N9 passphrase generator | **Deferred.** No neutral home without adding `rand`/`zeroize`/`hex` to `hkask-types` or coupling wallet-core to the keychain crate. Re-open only with an approved dependency home. |
-| C-N10 request digest | **Included D-X3 after Q4.** `preserve_order` is enabled at `Cargo.toml:917`; experimentation hashes insertion order at `server.rs:212-217`, while kata-kanban sorts keys at `idempotency.rs:24-48`. |
+| C-N10 request digest | **Done D-X3 after Q4-B.** The digest is server-issued and insertion-ordered, not a portable canonical-JSON contract. No production hashing change; construction-order tests pin the existing envelope and outstanding approvals/receipts remain valid. |
 | C-N11 tool-invoker tests | **Separate test-debt task, not in D's refactor ledger.** The taxonomy is load-bearing and untested, but adding tests alone is add-only work under this plan's constraint. Do not unify the action-specific not-wired messages. |
 | C-N12 scenarios DTO re-declaration | **Not re-proposed.** No new defect evidence; M6 landed. |
 | C-N13 dispatch prefix case | **Selected D8** as an intentional, separately tested behavior change using `strip_prefix_ascii_ci`; `hkask-mcp-experimentation` already depends on `hkask-inference`. |
@@ -407,7 +407,7 @@ They use fresh entities/windows per call. Viewer/transcript/media state construc
 | CP9 | D10 media setup | Existing assertions and debug bounds across attach/resize/attach-without-resize and reordered runs | Fresh entities/windows only |
 | CP10 | D11 prompts | Literal full/compact prompt strings before and after extraction | Existing prompt tests plus exact-clause assertions |
 
-For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. D1's executed mutation checks are in §12.3; D2–D11, D-X1, and the two D-X2 behavior changes used pre-fix red runs and green post-change suites; all D-X3–D-X5 checks remain **not run**.
+For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. D1's executed mutation checks are in §12.3; D2–D11, D-X1, and the two D-X2 behavior changes used pre-fix red runs and green post-change suites; D-X3 is a no-behavior-change contract pin; all D-X4–D-X5 checks remain **not run**.
 
 ### 6.2 Stale tests and harness changes
 
@@ -455,12 +455,12 @@ No test may derive its expected value from the extracted implementation. No test
 | D11 | Scenario prompt clause (can run immediately after D2; listed separately to keep commits surgical) | `bash kask/scripts/test -p scenarios_panel`; `./script/clippy -p scenarios_panel`; fmt | Revert on any non-byte-identical prompt change |
 | D-X1 | Included graph interaction kernel after Q1 | `bash kask/scripts/test -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel`; `./script/clippy -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel`; `cargo fmt --all -- --check` | Revert extraction; stop on any fit/zoom/hit-test/radius policy difference |
 | D-X2 | Included Nostr host/secret predicate reconciliation after Q2 | `bash kask/scripts/test -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client`; `./script/clippy -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client`; `cargo fmt --all -- --check` | Revert per predicate; stop on any host-set disagreement or redaction-contract change |
-| D-X3 | Included request digest canonicalization after Q4 | `bash kask/scripts/test -p hkask-mcp-experimentation -p hkask-kata-kanban`; `./script/clippy -p hkask-mcp-experimentation -p hkask-kata-kanban`; `cargo fmt --all -- --check` | Revert to the prior construction; stop on any digest difference not authorized by Q4 |
+| D-X3 | Server-issued request digest contract after Q4-B; no canonicalization | `bash kask/scripts/test -p hkask-mcp-experimentation`; `./script/clippy -p hkask-mcp-experimentation`; `cargo fmt --all -- --check` | Revert the comments/tests if the server-issued contract changes; any future key sorting is a new ruling |
 | D-X4 | Included NIP-34 coordinate predicate after Q8 | `bash kask/scripts/test -p hkask-git-nostr`; `./script/clippy -p hkask-git-nostr`; `cargo fmt --all -- --check` | Revert on any gate/error difference; never substitute stricter `validate_repo_address` |
 | D-X5 | Included scenario mutation generation guard after Q5 and D3 | `bash kask/scripts/test -p scenarios_panel`; `./script/clippy -p scenarios_panel`; `cargo fmt --all -- --check` | Revert to D2 behavior; stop if a stale response can still mutate current state or a current response is rejected |
 | Closeout | Full validation and actual numstat ledger | `bash kask/scripts/test`; `bash kask/scripts/check-clippy.sh`; `./script/clippy -p kanban_panel -p media_panel -p nostr_panel -p scenarios_panel -p composition_panel`; `cargo fmt --all -- --check` | Stop at last green phase; report duplication gate separately |
 
-D1–D11, D-X1, and D-X2 have executed; their exact commands, results, hashes, and ledger variance are in §12.3. Every D-X3–D-X5 command remains **not run**. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
+D1–D11 and D-X1–D-X3 have executed; their exact commands, results, hashes, and ledger variance are in §12.3. Every D-X4–D-X5 command remains **not run**. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
 
 ---
 
@@ -514,8 +514,9 @@ Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697
 | D11 prompt clause | 15 | 8 | -7 | 0 | 18 | +18 | **+11** | `03077200e3` |
 | D-X1 graph interaction kernel | 172 | 305 | +133 | 2 | 192 | +190 | **+323** | `070533c35f` |
 | D-X2 Nostr host/secret predicates | 31 | 35 | +4 | 16 | 84 | +68 | **+72** | `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a` |
+| D-X3 request digest contract | 1 | 8 | +7 | 1 | 58 | +57 | **+64** | `d752848ae5` |
 
-D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 estimate, D5 exceeded its +15 estimate, and D8 exceeded its +12 estimate: the safety nets were larger than planned. D2's production result (-124 versus -140) is close to the estimate; its test harness is the variance. D4's +203 combines the trimmed-helper correction and child-process env/warning coverage, not a production abstraction expansion. D5's +120 combines production -129 with a 249-line action/outcome matrix. D6's +17 and D7's +13 are below their estimates. D8's +69 includes a 56-line literal routing/socket matrix. D9's -34 and D10's -60 are test-only removals; D11's +11 is a byte-identical extraction with literal coverage. D-X1's +323 adds the neutral GPUI kernel and its 5-test differential matrix plus both widget policy pins; it had no planning estimate, so the measured actual is now the baseline. D-X2's +72 is production net +4 and safety-net net +68: the shared detector replaces the relay-local implementation (-15 production lines in that file), the client deletes its local detector, and literal/boundary coverage dominates the addition. The variance stop was applied at each phase: no further D2/D4/D5/D8 test expansion without an operator-approved need; remaining D-X items are re-ranked by production change amplification, not by claiming test-line savings. D-X3–D-X5 estimates must be appended here after their ruling and a measured pre-change census; no number is invented now, and none may begin as an unestimated add-only change.
+D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 estimate, D5 exceeded its +15 estimate, and D8 exceeded its +12 estimate: the safety nets were larger than planned. D2's production result (-124 versus -140) is close to the estimate; its test harness is the variance. D4's +203 combines the trimmed-helper correction and child-process env/warning coverage, not a production abstraction expansion. D5's +120 combines production -129 with a 249-line action/outcome matrix. D6's +17 and D7's +13 are below their estimates. D8's +69 includes a 56-line literal routing/socket matrix. D9's -34 and D10's -60 are test-only removals; D11's +11 is a byte-identical extraction with literal coverage. D-X1's +323 adds the neutral GPUI kernel and its 5-test differential matrix plus both widget policy pins; it had no planning estimate, so the measured actual is now the baseline. D-X2's +72 is production net +4 and safety-net net +68: the shared detector replaces the relay-local implementation (-15 production lines in that file), the client deletes its local detector, and literal/boundary coverage dominates the addition. D-X3's +64 is comment/test only (production net +7, test net +57) because Q4-B rejected canonicalization: the construction-order pin replaces the proposed production transformation and preserves every existing approval and receipt. The variance stop was applied at each phase: no further D2/D4/D5/D8 test expansion without an operator-approved need; remaining D-X items are re-ranked by production change amplification, not by claiming test-line savings. D-X4–D-X5 estimates must be appended here after their ruling and a measured pre-change census; no number is invented now, and none may begin as an unestimated add-only change.
 
 ---
 
@@ -524,7 +525,7 @@ D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 
 1. **Q1 — Graph kernel home (resolved A).** D-X1 uses the new GPUI-only `hkask-graph-core`; `hkask-viz-core` remains an invalid home because it already depends on `hkask-graph-widget`. Caller-owned fit/zoom/hit policies are preserved.
 2. **Q2 — Nostr host/secret semantics (resolved B/B).** Q2a: relay sync validation uses `is_public_fqdn`, so single-label names are refused. Q2b: both servers use the conservative `hkask-nostr-core::is_secret_key_like`; recognition includes case, copy whitespace, `nostr:`, and embedded markers, while parsers stay strict and caller messages stay local. Research run `d064c553c49d974c` anchored the recommendation in NIP-19, NIP-21, RFC 3986, OWASP, Saltzer–Schroeder, Fowler, and Ousterhout.
 3. **Q3 — Env malformed/bool contract (resolved A/A).** Q3a: malformed wallet caps warn through `parse_env_warn_trimmed` and use documented defaults; absent and valid values, including whitespace-wrapped values, stay unchanged. Q3b: wallet mainnet accepts only case-insensitive `true`; every other present value warns and leaves mainnet disabled. Relay `parse_bool` vocabulary and warning contract stay unchanged. Trimmed/ranged/context-specific curator and corpus parsers are explicitly out of scope.
-4. **Q4 — Request digest canonicalization (blocks included D-X3).** State whether experimentation digests ever cross process/machine boundaries. If yes, adopt key-sorted canonical form; if no, pin construction order with a test/comment.
+4. **Q4 — Request digest canonicalization (resolved B).** The digest is a server-issued approval/replay fingerprint, not a portable canonical-JSON contract. Keep insertion-order hashing and fixed server construction; callers return the dry-run digest rather than recomputing it. D-X3 changes no production logic. A future external digest producer would reopen the decision.
 5. **Q5 — Scenario mutation generation guard (included D-X5 after D2/D3).** Decide whether `dispatch_mutation` should reject stale responses using `RequestGeneration`, as fetch paths already do. This is a behavior change with its own failing test, never mixed into D2.
 6. **Q6 — Duplication baseline (resolved C now, A at closeout).** Leave the baseline at 3,798 and carry the red gate while the security tree and D-X changes settle. At closeout: (1) record the red baseline; (2) finish all work and let security settle; (3) run the ratchet twice on the stable tree and preserve reports; (4) attribute each delta to a clone class and remove only unjustified harmful additions; (5) if the increase remains justified, refresh to the reproduced count in the same commit with the justification; otherwise tighten or leave unchanged.
 7. **Q7 — Vocabulary.** `code reuse`, `adapter pattern`, and `test seam` resolve coarsely. Rule on derived definitions or leave them coarse; no private definitions.
@@ -542,7 +543,7 @@ D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 
 |---|---|---|---|---|
 | D-X1 | Shared graph interaction kernel | Q1 home/dependency ruling | Home has no cycle; differential fit/zoom/hit-test matrix; caller-owned radius policy is preserved | **Done** — `070533c35f`; 117 tests passed |
 | D-X2 | Nostr host/secret predicate reconciliation | Q2 host and redaction semantics | Host-set agreement tests including single-label names; redaction contract is unchanged or intentionally changed | **Done** — `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a`; 169 tests passed |
-| D-X3 | Request digest canonicalization | Q4 cross-process intent | Key-permutation or construction-order tests; no unauthorized digest change | Not started |
+| D-X3 | Request digest canonicalization | Q4 cross-process intent | Key-permutation or construction-order tests; no unauthorized digest change | **Done B** — `d752848ae5`; 58 tests passed; no production logic change |
 | D-X4 | NIP-34 coordinate predicate | Q8 trust-boundary ruling | Differential construction/signing gate and error tests; stricter `validate_repo_address` is not substituted | Not started |
 | D-X5 | Scenario mutation generation guard | Q5 stale-response behavior | Failing stale-response test first, then current-response and stale-response tests after the guard; D2 behavior is restored if Q5 is rejected | Not started |
 
@@ -584,7 +585,7 @@ Each remaining row also needs its net-line estimate appended to §9.1 after the 
 
 ### 12.2 Not run
 
-All D-X3–D-X5 validation commands, post-change clone scans, and numstat reconciliations not listed in §12.3 remain **not run**. Baseline green results are not evidence that an unexecuted refactor compiles or preserves behavior. D1–D11, D-X1, and D-X2 exceptions are listed explicitly below.
+All D-X4–D-X5 validation commands, post-change clone scans, and numstat reconciliations not listed in §12.3 remain **not run**. Baseline green results are not evidence that an unexecuted refactor compiles or preserves behavior. D1–D11 and D-X1–D-X3 exceptions are listed explicitly below.
 
 ### 12.3 Executed after approval
 
@@ -648,6 +649,10 @@ All D-X3–D-X5 validation commands, post-change clone scans, and numstat reconc
 | D-X2 | `./script/clippy -p hkask-nostr-core -p hkask-mcp-nostr-relay`; `./script/clippy -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client` | Both `cargo clippy --all-targets --all-features -- --deny warnings` phases passed. Wrapper exit 1 at the same unrelated `cargo machete` findings (`hkask-storage`/`sqlite-vec`, `won-regtest`/`zeroize`) |
 | D-X2 | `cargo fmt --all -- --check` | exit 0 after all three D-X2 commits; scoped package format checks also passed |
 | D-X2 | Commits | `c91b42dd75` shared recognition (net +61), `85a5a18d52` client copied-secret recognition (net -2), `9cc0d76a6a` public sync FQDNs (net +13); combined actual net +72 (production +4, tests +68) |
+| D-X3 | `bash kask/scripts/test -p hkask-mcp-experimentation` | 58 passed, 0 skipped; the existing approval/replay integration test plus the new construction-order pin pass. Q4-B changes no hashing logic |
+| D-X3 | `./script/clippy -p hkask-mcp-experimentation` | The `cargo clippy --all-targets --all-features -- --deny warnings` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings (`hkask-storage`/`sqlite-vec`, `won-regtest`/`zeroize`) |
+| D-X3 | `cargo fmt --all -- --check` | exit 0 after the D-X3 code commit; the scoped package format check also passed |
+| D-X3 | Commit | `d752848ae5`; actual net +64 (production +7, tests +57), all comments/test; no production behavior change and no canonicalization |
 
 ### 12.4 Acceptance checklist
 
@@ -655,11 +660,11 @@ All D-X3–D-X5 validation commands, post-change clone scans, and numstat reconc
 |---|---|
 | Scope counts, classes, and exclusions explicit; `wa-read` and the two benchmark crates included | **Pass** — §2 |
 | Findings cite `file:line` and anchors; empirical findings cite their oracle | **Pass for the plan** — §3–§5 and the correction evidence in §1.2 |
-| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass as plan; D1–D11, D-X1, and D-X2 run; D-X3–D-X5 not run** — §5, §7, §12.3 |
+| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass as plan; D1–D11 and D-X1–D-X3 run; D-X4–D-X5 not run** — §5, §7, §12.3 |
 | Every change names what it replaces/deletes; no add-only production proposal | **Pass as plan** — §5 target map, §9, and D9's explicit test deletion |
-| Removal ledger arithmetically balances and requires measured reconciliation | **Pass as estimate plus measured completed actuals** — planning 697 removed / 688 added / net -9; D-X1 +323 and D-X2 +72 actual; D-X3–D-X5 estimates are gated before implementation |
+| Removal ledger arithmetically balances and requires measured reconciliation | **Pass as estimate plus measured completed actuals** — planning 697 removed / 688 added / net -9; D-X1 +323, D-X2 +72, and D-X3 +64 actual; D-X4–D-X5 estimates are gated before implementation |
 | Test evolution and stale tests are explicit | **Pass as plan** — §6 and D9's named deletions |
-| Each phase has a stop condition; structure and behavior are separated | **Pass as plan and executed phases** — §7; D4/D8/D-X5 and both D-X2 behavior changes are explicit; D-X2 structural extraction was committed separately |
+| Each phase has a stop condition; structure and behavior are separated | **Pass as plan and executed phases** — §7; D4/D8/D-X5 and both D-X2 behavior changes are explicit; D-X2 structural extraction was committed separately, and D-X3 deliberately changes no behavior |
 | Honest run/not-run separation | **Pass** — §12.1–§12.4 |
 | Operator decisions surfaced, not silently chosen | **Pass as plan** — §10 Q1–Q10 |
 
@@ -681,7 +686,7 @@ Every active package has one alignment entry; the three named exclusions are lis
 | K — GPUI/widget, no selected change | `hkask-viz-core`, `hkask-media-widget`, `hkask-kanban-widget`, `hkask-scenarios-widget`, `composition_panel`, `hkask-steer` (all under `crates/`) |
 | D-X1 — included graph kernel after Q1 | `hkask-graph-core`, `hkask-graph-widget`, `hkask-composition-graph-widget` (`crates/*`); neutral kernel home approved, no action before Q1 |
 | D-X2 — Nostr host/secret predicates, executed | `hkask-mcp-nostr-relay`, `hkask-mcp-nostr-client`; additional alignments of already-counted packages, not new scope units |
-| D-X3 — included request digest after Q4 | `hkask-mcp-experimentation`, `hkask-kata-kanban`; additional alignments, not new scope units |
+| D-X3 — request digest contract, executed with no production logic change | `hkask-mcp-experimentation`; `hkask-kata-kanban` was inspected as the contrasting sorted-key implementation and remains unchanged |
 | D-X4 — included NIP-34 predicate after Q8 | `hkask-git-nostr`; additional alignment, not a new scope unit |
 | D-X5 — included scenario generation guard after Q5 | `scenarios_panel`; additional alignment, not a new scope unit |
 | K — dispatch support, test debt separate | `hkask-tool-invoker` (`crates/hkask-tool-invoker`); Q10 decides a standalone test-hardening task |
@@ -690,4 +695,4 @@ Every active package has one alignment entry; the three named exclusions are lis
 
 Coverage check: 28 top-level library packages (21 K + 2 D1 + 1 D4 + 4 D6/D7/D9) + 11 MCP packages (1 D4 + 2 D6/D7/D9 + 1 D8 + 7 K) + 17 GPUI packages (6 K + 5 panel/UI + 3 D-X1 + 1 tool-invoker + 2 S) + 3 named exclusions = 59. A package appearing in more than one functional row (for example `nostr_panel` in D3 and D5) is one inventory unit, not an extra package.
 
-*End of plan D. D1–D11, D-X1, and D-X2 are executed; Q1, Q2, Q3, Q6, and Q9 are resolved. D-X3–D-X5 remain included but require Q4, Q8, and Q5 respectively before implementation.*
+*End of plan D. D1–D11 and D-X1–D-X3 are executed; Q1–Q4, Q6, and Q9 are resolved. D-X4–D-X5 remain included but require Q8 and Q5 respectively before implementation.*
