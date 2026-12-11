@@ -183,24 +183,49 @@ pub struct NostrNutzapWire {
     pub content: String,
 }
 
+/// Failures when independently summing Cashu proof amounts for a nutzap
+/// approval. A wire crate keeps its dependency surface minimal, so this is
+/// a plain enum with a manual `Display` (the `hkask-types` error pattern)
+/// rather than a `thiserror` dependency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NutzapProofError {
+    Empty,
+    InvalidJson,
+    MissingAmount,
+    Overflow,
+}
+
+impl std::fmt::Display for NutzapProofError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "nutzap must include at least one Cashu proof",
+            Self::InvalidJson => "nutzap proof entry is not valid JSON",
+            Self::MissingAmount => "nutzap proof is missing a u64 amount",
+            Self::Overflow => "nutzap proof amount overflows u64",
+        })
+    }
+}
+
+impl std::error::Error for NutzapProofError {}
+
 /// Sum the `amount` field of each Cashu proof JSON object with checked
 /// arithmetic. The editor uses this independently of the child-asserted
 /// total so the approval modal shows the value actually being signed.
-pub fn sum_nutzap_proof_amounts(proofs_json: &[String]) -> Result<u64, String> {
+pub fn sum_nutzap_proof_amounts(proofs_json: &[String]) -> Result<u64, NutzapProofError> {
     if proofs_json.is_empty() {
-        return Err("nutzap must include at least one Cashu proof".to_string());
+        return Err(NutzapProofError::Empty);
     }
     let mut total = 0u64;
     for proof in proofs_json {
-        let value: serde_json::Value = serde_json::from_str(proof)
-            .map_err(|_| "nutzap proof entry is not valid JSON".to_string())?;
+        let value: serde_json::Value =
+            serde_json::from_str(proof).map_err(|_| NutzapProofError::InvalidJson)?;
         let amount = value
             .get("amount")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| "nutzap proof is missing a u64 amount".to_string())?;
+            .ok_or(NutzapProofError::MissingAmount)?;
         total = total
             .checked_add(amount)
-            .ok_or_else(|| "nutzap proof amount overflows u64".to_string())?;
+            .ok_or(NutzapProofError::Overflow)?;
     }
     Ok(total)
 }

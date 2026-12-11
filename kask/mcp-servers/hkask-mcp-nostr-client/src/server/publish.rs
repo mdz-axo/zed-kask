@@ -920,7 +920,7 @@ impl NostrClientServer {
                 .unwrap_or(0);
             let amount_sats =
                 hkask_ipc_wire::nostr_wire::sum_nutzap_proof_amounts(&request.proofs_json)
-                    .map_err(McpToolError::invalid_argument)?;
+                    .map_err(|error| McpToolError::invalid_argument(error.to_string()))?;
             let nutzap_wire = hkask_ipc_wire::nostr_wire::NostrNutzapWire {
                 created_at: now_secs,
                 recipient_pubkey_hex: recipient_hex.clone(),

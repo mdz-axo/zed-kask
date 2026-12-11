@@ -83,13 +83,20 @@ pub enum GuardedTransportError {
     WebSocket(String),
 }
 
+/// A cached TLS client configuration that failed to build. The error is
+/// kept structured in the `OnceLock` so a repeated `tls_config` call
+/// replays the failure without rebuilding it.
+#[derive(Debug, thiserror::Error)]
+#[error("TLS configuration failed: {0}")]
+struct TlsConfigError(#[from] tokio_rustls::rustls::Error);
+
 /// A `nostr-sdk` WebSocket transport that binds DNS validation to the actual
 /// connection.
 #[derive(Clone)]
 pub struct GuardedWebsocketTransport {
     resolver: Arc<dyn HostResolver>,
     allow_loopback: bool,
-    tls: Arc<OnceLock<Result<Arc<tokio_rustls::rustls::ClientConfig>, String>>>,
+    tls: Arc<OnceLock<Result<Arc<tokio_rustls::rustls::ClientConfig>, TlsConfigError>>>,
 }
 
 impl fmt::Debug for GuardedWebsocketTransport {
@@ -141,13 +148,14 @@ impl GuardedWebsocketTransport {
                     Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
                 let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
-                    .map_err(|error| error.to_string())?
+                    .map_err(TlsConfigError)?
                     .with_root_certificates(roots)
                     .with_no_client_auth();
                 Ok(Arc::new(config))
             })
-            .clone()
-            .map_err(GuardedTransportError::TlsConfig)
+            .as_ref()
+            .map(Arc::clone)
+            .map_err(|error| GuardedTransportError::TlsConfig(error.to_string()))
     }
 
     async fn resolve_and_validate(

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! GPUI-only interaction kernel shared by the graph widgets.
 //!
 //! It owns the fit/zoom/pan coordinate math and a parameterized hit test.
