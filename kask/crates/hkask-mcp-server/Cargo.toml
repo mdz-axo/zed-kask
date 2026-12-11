@@ -25,6 +25,7 @@ reqwest = { workspace = true, optional = true }
 tempfile.workspace = true
 [dev-dependencies]
 hkask-storage.workspace = true
+regex.workspace = true
 
 [features]
 default = []

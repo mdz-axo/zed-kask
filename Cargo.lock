@@ -8249,6 +8249,7 @@ dependencies = [
  "hkask-memory",
  "hkask-storage",
  "hkask-types",
+ "regex",
  "rmcp",
  "serde",
  "serde_json",

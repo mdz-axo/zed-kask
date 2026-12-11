@@ -1,6 +1,6 @@
 # Security Review & Improvement Plan — zed-kask
 
-**Status:** Review executed — passes 1–5 complete in bounded form; P2.1–P2.8 fixes implemented and verified; P2.9/P2.10 remain gated
+**Status:** Review executed — passes 1–5 complete in bounded form; P2.1–P2.9 fixes implemented and verified; P2.10 remains gated
 **Date:** 2026-12-10
 **Author:** Curator, for the operator (principal investigator)
 **Review snapshot:** `8369fe54065bd992f375134fa621391327a8f0a1`; working tree inspected separately (§6.5)
@@ -12,7 +12,7 @@
 ## 0. How to read this document
 
 - **Executed now (passes 1–5):** orientation and inventory (§2.1), threat model (§1), reference grounding (§2.3), a bounded multi-perspective review (§2.4), and synthesis (§2.5). The operator authorized execution and later fixes on 2026-12-10; fixes remain behind the finding-level approval gate in §4.3.
-- **Findings are now present.** The register contains 17 source-verified or source-inferred findings (§3.5). One was rated High/blocker, nine Medium/should-fix, six Low/nit, and one Note/FYI using the OWASP matrix. No exploit was executed; dynamic exploitability is not established. The earlier candidate observations remain as provenance and are dispositioned in §3.6. **P2.1–P2.8 are now implemented:** SR-2026-001 through SR-2026-017 have code fixes and passing regression tests (§3.8); the CI ratchet and residual decisions remain gated.
+- **Findings are now present.** The register contains 17 source-verified or source-inferred findings (§3.5). One was rated High/blocker, nine Medium/should-fix, six Low/nit, and one Note/FYI using the OWASP matrix. No exploit was executed; dynamic exploitability is not established. The earlier candidate observations remain as provenance and are dispositioned in §3.6. **P2.1–P2.9 are now implemented:** SR-2026-001 through SR-2026-017 have code fixes and passing regression tests (§3.8); the CI ratchet is wired and its selftests pass, while P2.10 residual decisions remain gated.
 - **“Verified” in the register** means the cited mechanism was re-read in source and, where stated, an existing test or deterministic gate was run. It does not mean a runtime exploit, fuzz run, or production behavior was observed. `inferred` means the source evidence supports the claim but a parser/browser/OS/dependency precondition was not exercised.
 
 ---
@@ -263,7 +263,7 @@ Bounded effort: the 58-crate inventory was not expanded. Full 81-tool media beha
 
 ### 2.5 Pass 5 — Synthesis (EXECUTED)
 
-The four tracks and harness leads were merged, deduplicated, and re-adjudicated. Duplicate wallet reports were consolidated; documented residuals (Nostr WSS DNS rebinding, `video_fetch`'s child-process window, and the relay's native-local-process limit) were not presented as new discoveries. Severity uses the complete OWASP matrix in §3.1. Seventeen findings resulted. Every roadmap item in §4.3 cites at least one finding or control gap. The security-audit report template measured **1 blocker, 9 should-fix, 6 nit, 1 FYI; 9 surfaces checked, 1 not checked; verdict `fail`** because a blocker is present. Ratchet proposals are in §4.4 and remain pending operator ratification.
+The four tracks and harness leads were merged, deduplicated, and re-adjudicated. Duplicate wallet reports were consolidated; documented residuals (Nostr WSS DNS rebinding, `video_fetch`'s child-process window, and the relay's native-local-process limit) were not presented as new discoveries. Severity uses the complete OWASP matrix in §3.1. Seventeen findings resulted. Every roadmap item in §4.3 cites at least one finding or control gap. The security-audit report template measured **1 blocker, 9 should-fix, 6 nit, 1 FYI; 9 surfaces checked, 1 not checked; verdict `fail`** because a blocker is present. Ratchet proposals are in §4.4 and were ratified and implemented in P2.9.
 
 ---
 
@@ -412,7 +412,13 @@ The operator chose **editor-only seed** for SR-2026-001. The wallet engine, proo
 | SR-2026-016 | Playback GET/HEAD keeps wildcard CORS; list/management responses have no allow-origin, management preflights lack it, and Origin-bearing list/management requests are refused. | `management_and_list_responses_are_not_cross_origin_readable`; existing playback/range/list tests pass. |
 | SR-2026-017 | IFC append returns create/write errors and `record_observe` logs them; wallet cancellation failures warn; corpus cleanup failures are added to the conversion failure report. | `durable_observe_log_create_and_write_failures_are_returned`; wallet and corpus suites pass. |
 
-All 17 findings now have source fixes and targeted regression evidence. Dynamic exploitability remains unverified. **P2.9 (CI ratchet/build-code review) and P2.10 (residual decisions) remain gated**: the former needs ratcheting/CI approval, the latter operator policy decisions.
+#### P2.9
+
+| Control gap | Fix implemented | Verification |
+|---|---|---|
+| CG-5 / CG-10 | Added ten §4.4 ratchets plus `check-build-codegen.sh`; each check has a valid-fixture selftest and a planted-violation/over-broad mutation. Wired all eleven checks into the `check` job; the existing `gate-selftests` job discovers every `check-*-selftest.sh`. Reviewed all 11 server `build.rs` files: they delegate to the shared `tool_names.rs` scanner, which uses deterministic `BTreeSet` ordering and `OUT_DIR`, and added scanner regression tests. | All 11 checks pass on the real tree; all 11 selftests pass; `cargo test -p hkask-mcp-server --test tool_codegen` → 3 passed; CI YAML wiring inspected. |
+
+All 17 findings now have source fixes and targeted regression evidence, and the approved P2.9 ratchets are in place. Dynamic exploitability remains unverified. **P2.10 (residual decisions) remains gated** for operator policy decisions.
 
 ---
 
@@ -424,12 +430,12 @@ All 17 findings now have source fixes and targeted regression evidence. Dynamic 
 - **CG-2** — No dependency-advisory scan (out of scope default; residual risk accepted unless the operator opts in).
 - **CG-3** — No external compliance mapping (SSDF/ASVS) claimed; attachment points noted in §5.4 only.
 - **CG-4** — No dynamic testing (fuzzing, pentest, fault injection); design/code review only.
-- **CG-5** — No CI security regression gate that keeps fixed findings fixed.
+- **CG-5** — CI security regression gate added in P2.9: 10 finding ratchets + build-codegen check wired into `check`, with selftests in `gate-selftests`. GitHub Actions execution is `not_checked`.
 - **CG-6** — The per-tool capability/authorization model is not formally verified across the 11 MCP servers.
 - **CG-7** — Secrets lifecycle is not systematically audited across all 58 crates (keychain → env → child → logs).
 - **CG-8** — Tool-output prompt-injection labeling is inconsistent; upstream agent mediation was not reviewed (S1 evidence gathered, CG-8 remains open).
 - **CG-9** — Loopback admission was source-reviewed; dynamic browser/PNA behavior and local-process policy remain unverified (TB-6).
-- **CG-10** — Server `build.rs` tool-name codegen is not reviewed for integrity or drift.
+- **CG-10** — Server `build.rs` tool-name codegen reviewed in P2.9: all 11 delegate to the shared scanner; `check-build-codegen.sh` and scanner unit tests pin the behavior.
 
 ### 4.1 Phases
 
@@ -440,14 +446,14 @@ Effort figures are **uncalibrated planning estimates in person-days**, not commi
 | P0 | Adopt this plan; confirm scope, path, OWASP rubric, and pin policy | CG-1, CG-3 | 0.5 | operator | Done for review authorization; pins/compliance defaults still open |
 | P1 | Execute pass 4 (4.1–4.9) over the 58-crate inventory; populate the register | CG-1, CG-6…CG-10, CO-1…CO-10 | 8–12 | operator + Curator | Done, bounded; residual gaps in §5.3 |
 | P1 | Execute pass 5 synthesis; deduplicate root causes; assign OWASP matrix severity | CG-1 | 1–2 | Curator | Done; 17 findings in §3.5 |
-| P2 | Remediate the approved findings in §4.3; each fix re-runs the failing check and carries regression evidence | SR-2026-001…017 | 5–15 | operator + executor named at gate | **P2.1–P2.8 implemented and verified; P2.9/P2.10 remain gated** |
+| P2 | Remediate the approved findings in §4.3; each fix re-runs the failing check and carries regression evidence | SR-2026-001…017 | 5–15 | operator + executor named at gate | **P2.1–P2.9 implemented and verified; P2.10 remains gated** |
 | P2 | Build the MCP tool→capability→enforcement matrix; verify or repair gaps | CG-6, CG-8 | 3–5 | operator + executor | Pending |
 | P2 | Finish secrets lifecycle audit: child→logs, zeroization, redaction, restart/rotation | CG-7; assets A1/A2 | 2–3 | operator + executor | Partly done (SR-001/002/011/012/015/017) |
 | P2 | Verify remaining outbound-client SSRF coverage and redirect policy | CG-6, SR-2026-013 | 1–2 | executor | Raw-fetch and several clients verified; SDK/CDK/provider paths remain |
 | P3 | Verify loopback sidecar admission dynamically and document residual local-process risk | CG-9, SR-2026-016 | 1–2 | operator | Static pass done; browser/PNA test pending |
-| P3 | Review `build.rs` tool-name codegen integrity and drift checks | CG-10 | 1 | executor | Pending |
+| P3 | Review `build.rs` tool-name codegen integrity and drift checks | CG-10 | 1 | executor | Done in P2.9: shared scanner reviewed; codegen check + scanner tests |
 | P3 | Deepen the full media tool surface and remaining harness groups | CG-1, CG-4 | 2–4 | executor | Pending; bounded review recorded |
-| P4 | Add the CI security regression gate; add `cargo audit` only if the operator opts into CG-2 | CG-5, CG-2 | 1–3 | operator | Pending |
+| P4 | Add the CI security regression gate; add `cargo audit` only if the operator opts into CG-2 | CG-5, CG-2 | 1–3 | operator | CI gate wired in P2.9; cargo-audit remains out of scope |
 | P4 | Residual-risk sign-off, register archival, and review cadence (per release or quarterly) | CG-1, CG-4 | 0.5 | operator | Pending |
 
 **Sequencing:** P0 → P1 (done) → **fix gate** → P2 → P3 → P4. P2 items may start per-finding when the operator approves the corresponding SR row. P3/P4 may be reordered after P1 evidence exists.
@@ -459,9 +465,9 @@ Effort figures are **uncalibrated planning estimates in person-days**, not commi
 - Dynamic testing/fuzzing/pentest (CG-4).
 - Rust fix code was not composed during the review phase. It is now explicitly in scope only after the §4.3 approval; the original deferral is superseded for that later phase, not for this review record.
 
-### 4.3 Fix packages (P2.1–P2.8 implemented; P2.9/P2.10 remain gated)
+### 4.3 Fix packages (P2.1–P2.9 implemented; P2.10 remains gated)
 
-Each package is independently approvable. The operator authorized the P2.1–P2.8 source fixes. P2.9 still requires explicit ratchet/CI approval, and P2.10 requires the named operator policy decisions. Estimates are person-days and assume one executor; every package ends with a scoped test run and a self-audit against `coding-guidelines`/`idiomatic-rust`. “Delete the old path” is part of each fix: no parallel compatibility shims.
+Each package is independently approvable. The operator authorized the P2.1–P2.9 source fixes and CI ratchet. P2.10 still requires the named operator policy decisions. Estimates are person-days and assume one executor; every package ends with a scoped test run and a self-audit against `coding-guidelines`/`idiomatic-rust`. “Delete the old path” is part of each fix: no parallel compatibility shims.
 
 | Package | Findings | Scope and success criteria | Effort (pd) |
 |---|---|---|---|
@@ -473,10 +479,10 @@ Each package is independently approvable. The operator authorized the P2.1–P2.
 | P2.6 Blossom integrity/privacy | SR-2026-014/016 | **Implemented.** Durable delete tombstone/retry and separate CORS/origin policy for list/management. Success: unlink failure is not reported as deleted; Origin-bearing list requests are refused or CORS-restricted; normal playback GET/HEAD and signed delete still work. | 1–1.5 |
 | P2.7 Nutzap approval transparency | SR-2026-015 | **Implemented.** Typed proof amount and P2PK target shown/bound at approval. Success: amount/target mismatch is refused; normal nutzap approval still works. | 0.5–1 |
 | P2.8 Failure surfacing | SR-2026-017 (+ grouped cleanup paths) | **Implemented.** Replace silent `let _` cleanup/observe writes with logged/typed outcomes. Success: read-only log/cleanup paths surface failure; primary success paths remain unchanged. | 0.5 |
-| P2.9 CI ratchet and build-code review | CG-5, CG-10 | Implement the ratified §4.4 checks and selftests, wire the scoped gate, and review `build.rs` tool-name codegen. Success: each check fails on its planted fixture and passes on the legitimate workload; CI gate runs only after this review’s fixes. | 1–2 |
+| P2.9 CI ratchet and build-code review | CG-5, CG-10 | **Implemented.** Ten ratified §4.4 checks plus `check-build-codegen.sh`, each with a valid-fixture selftest and a planted/over-broad mutation; wired into the `check` job, with selftests auto-discovered by `gate-selftests`. All 11 server `build.rs` files delegate to the shared scanner; scanner parsing is pinned by `tests/tool_codegen.rs`. | 1–2 |
 | P2.10 Residual decisions | CG-2, CG-6, CG-8, CG-9 | Decide whether to harden Nostr WSS/CDK/provider redirect resolution, `video_fetch` child egress, tool-output trust labels, and browser/PNA behavior; decide whether to add a dependency-advisory phase. No code unless the corresponding decision is approved. | 1–2 |
 
-### 4.4 Ratchet proposals (pending operator ratification)
+### 4.4 Ratchet proposals (ratified and implemented in P2.9)
 
 One proposal per blocker/should-fix finding, per `security-audit`. Each `check-*.sh` needs a selftest with a planted violation. `rules_trap` is `null` for every row because the code-first check and test pin enforce the behavior; adding a rule would duplicate machinery. The legitimate-work check must fail when a mutation over-broadens the control, proving it does not block legitimate work.
 
@@ -504,7 +510,7 @@ One proposal per blocker/should-fix finding, per `security-audit`. Each `check-*
 - A checked reference base: corpus presence/absence is reported per query, and the severity-matrix source was fetched and read (§2.3, §3.1, §6.5).
 - A bounded multi-perspective review with a machine-validated probe floor: 18 harness runs, version 1.0, 13 probes per run, zero unvalidated probe rows; SA-1 `done`, SA-2 `floor_met`. The report template measured 1 blocker, 9 should-fix, 6 nit, 1 FYI, 9 surfaces checked, 1 not checked, verdict `fail` (blocker present).
 - Seventeen source-traced findings with falsifiers and remediation sketches (§3.5), plus a traceability-complete fix roadmap and ratchet proposals (§4.3–§4.4).
-- **P2.1–P2.8 fixes implemented and verified (§3.8):** editor-hosted wallet custody, destination/cap/receipt controls, bounded corpus/media/provider inputs, sqlite-vec/keychain correctness, Blossom tombstone/CORS controls, nutzap value/lock approval, and failure surfacing. Tests include `kask_bridge` 434, `hkask-mcp-wallet` 44 across unit/integration targets, `hkask-wallet-core` 24, `hkask-types` 121, `hkask-mcp-corpus` 307+2 integration, `hkask-mcp-media` 429+153 schema, `hkask-media-widget` 89, `hkask-storage` 85+27 integration, `hkask-keystore` 29, `hkask-mcp-research` 199+85, `hkask-inference` 85, `hkask-mcp-nostr-client` 43+40 integration, `hkask-mcp-nostr-blossom` 23+7, the settings-UI wallet grant test, and `cargo check --workspace`.
+- **P2.1–P2.9 fixes implemented and verified (§3.8):** editor-hosted wallet custody, destination/cap/receipt controls, bounded corpus/media/provider inputs, sqlite-vec/keychain correctness, Blossom tombstone/CORS controls, nutzap value/lock approval, failure surfacing, and the CI security ratchet. Tests include `kask_bridge` 434, `hkask-mcp-wallet` 44 across unit/integration targets, `hkask-wallet-core` 24, `hkask-types` 121, `hkask-mcp-corpus` 307+2 integration, `hkask-mcp-media` 429+153 schema, `hkask-media-widget` 89, `hkask-storage` 85+27 integration, `hkask-keystore` 29, `hkask-mcp-research` 199+85, `hkask-inference` 85, `hkask-mcp-nostr-client` 43+40 integration, `hkask-mcp-nostr-blossom` 23+7, `hkask-mcp-server` codegen 3, the settings-UI wallet grant test, 11 security ratchets with 11 selftests, and `cargo check --workspace`.
 - A separately examined narrowing of the highest-stakes claims: wallet custody is conditional on AT-3/AT-4 and the operator’s trust model; target-page and FFI dynamic effects remain unproven.
 
 ### 5.2 What this review will NOT establish
@@ -519,9 +525,9 @@ One proposal per blocker/should-fix finding, per `security-audit`. Each `check-*
 
 ### 5.3 Explicit `not_checked` list (as of this document)
 
-Dynamic exploit execution, fuzzing, fault injection, live services, and browser/PNA probes; wallet CDK fund movement and a live editor-to-child wallet round trip; upstream agent mediation of untrusted tool output; third-party SDK/CDK/parser/browser internals; the full `hkask-mcp-media` 81-tool surface in depth; every corpus/media subprocess call site; outbound-client coverage of every SDK/CDK connector; `build.rs` codegen integrity (CG-10); interop-harness shipping status; dependency advisories (CG-2); CI security gates (CG-5); any external compliance mapping (CG-3); and the dynamic consequences of the fixed findings (the regression tests are source/unit evidence, not exploit proof).
+Dynamic exploit execution, fuzzing, fault injection, live services, and browser/PNA probes; wallet CDK fund movement and a live editor-to-child wallet round trip; upstream agent mediation of untrusted tool output; third-party SDK/CDK/parser/browser internals; the full `hkask-mcp-media` 81-tool surface in depth; every corpus/media subprocess call site; outbound-client coverage of every SDK/CDK connector; interop-harness shipping status; dependency advisories (CG-2); any external compliance mapping (CG-3); actual GitHub Actions execution of the new CI gate; and the dynamic consequences of the fixed findings (the regression tests are source/unit evidence, not exploit proof).
 
-The P2.1–P2.8 fix passes ran the suites enumerated in §5.1 and §6.5, plus `cargo check --workspace` and the five repository checks named in §6.5. No application or live-service probe was run. Targeted `clippy --no-deps -- -D warnings` over the affected crates and `rustfmt --check` over the touched files passed. The 628 production-classified harness matches were not all hand-adjudicated; high-risk groups were covered and the remainder is a recorded coverage limit.
+The P2.1–P2.9 fix passes ran the suites enumerated in §5.1 and §6.5, plus `cargo check --workspace`, the five repository checks named in §6.5, and the 11 security ratchet scripts/selftests. No application or live-service probe was run. Targeted `clippy --no-deps -- -D warnings` over the affected crates and `rustfmt --check` over the touched files passed. The 628 production-classified harness matches were not all hand-adjudicated; high-risk groups were covered and the remainder is a recorded coverage limit.
 
 ### 5.4 Where a compliance mapping would attach (not claimed)
 
@@ -565,8 +571,8 @@ No CVE numbers, advisory IDs, or corpus entity refs have been invented. “Not f
 
 ### 6.2 Named assumptions
 
-1. **Code composition deferred only until the fix gate.** The original request's “compose idiomatic rust code following the coding guidelines” was reinterpreted as the quality bar during the review. The operator subsequently authorized fixes; P2.1–P2.8 are implemented and tested. P2.9/P2.10 remain gated. This is a named assumption, not a silent drop.
-2. **Review executed; fixes gated by package.** Passes 4–5 ran in bounded form after the operator chose “continue through fixes.” The 17 findings in §3.5 are source-traced; P2.1–P2.8 are implemented, while P2.9 and P2.10 remain gated for CI/ratchet approval and operator decisions respectively.
+1. **Code composition deferred only until the fix gate.** The original request's “compose idiomatic rust code following the coding guidelines” was reinterpreted as the quality bar during the review. The operator subsequently authorized fixes; P2.1–P2.9 are implemented and tested. P2.10 remains gated. This is a named assumption, not a silent drop.
+2. **Review executed; fixes gated by package.** Passes 4–5 ran in bounded form after the operator chose “continue through fixes.” The 17 findings in §3.5 are source-traced; P2.1–P2.9 are implemented, while P2.10 remains gated for operator decisions.
 3. **OWASP risk rating**, not CVSS (open question 2 default), using the complete matrix in §3.1.
 4. **No dependency-advisory scan** (open question 3 default); dependency risk is limited to the inventory note N-4.
 5. **No compliance mapping claimed** (open question 4 default); §5.4 notes attachment points only.
@@ -578,7 +584,7 @@ No CVE numbers, advisory IDs, or corpus entity refs have been invented. “Not f
 
 ### 6.3 Open questions for the operator (defaults bind if unanswered)
 
-1. Plan only, or plan + execution in one session? Does “compose idiomatic rust code” mean writing fix code now? **Answered 2026-12-10: continue through fixes.** Passes 4–5 are complete; P2.1–P2.8 are implemented. P2.9 needs ratchet/CI approval and P2.10 needs the named residual decisions.
+1. Plan only, or plan + execution in one session? Does “compose idiomatic rust code” mean writing fix code now? **Answered 2026-12-10: continue through fixes.** Passes 4–5 are complete; P2.1–P2.9 are implemented. P2.10 needs the named residual decisions.
 2. Severity rubric: CVSS 3.1/4.0 or OWASP risk rating? *(Default: OWASP risk rating matrix.)*
 3. Add a dependency-advisory phase (`cargo audit`/`cargo deny`)? *(Default: no; CG-2 stands.)*
 4. Compliance target (SSDF / ASVS level)? *(Default: none; §5.4 attachment points only.)*
@@ -588,9 +594,9 @@ No CVE numbers, advisory IDs, or corpus entity refs have been invented. “Not f
 
 ### 6.4 What was not checked (summary)
 
-Everything in §5.3. The P2.1–P2.8 passes ran the targeted and full crate suites listed in §5.1/§6.5; no application run, dynamic exploit, or live-service probe was performed. Targeted clippy and rustfmt checks passed. No network fetch was made for ATLAS, SP 800-218A, ASVS, the Code Review Guide, Shostack, or SP 800-154; only the OWASP Risk Rating Methodology was fetched. No file outside the in-scope crates was used as security evidence except root `Cargo.toml`, `DIVERGENCE.md` orientation, the kask docs tree, the pinned `sqlite-vec` source/SQLite headers, and the review run artifacts under `/tmp/security-review-2026-12-10/`.
+Everything in §5.3. The P2.1–P2.9 passes ran the targeted and full crate suites listed in §5.1/§6.5; no application run, dynamic exploit, or live-service probe was performed. Targeted clippy and rustfmt checks passed. No network fetch was made for ATLAS, SP 800-218A, ASVS, the Code Review Guide, Shostack, or SP 800-154; only the OWASP Risk Rating Methodology was fetched. No file outside the in-scope crates was used as security evidence except root `Cargo.toml`, `DIVERGENCE.md` orientation, the kask docs tree, the pinned `sqlite-vec` source/SQLite headers, and the review run artifacts under `/tmp/security-review-2026-12-10/`.
 
-### 6.5 Verification ledger — checks actually run during review and the P2.1–P2.8 fixes
+### 6.5 Verification ledger — checks actually run during review and the P2.1–P2.9 fixes
 
 | Check | Command/tool and result |
 |---|---|
@@ -605,10 +611,12 @@ Everything in §5.3. The P2.1–P2.8 passes ran the targeted and full crate suit
 | Skill adjudication | `security-audit/report` measured 1 blocker, 9 should-fix, 6 nit, 1 FYI, 9 checked surfaces, 1 not checked, verdict `fail`. Separate `grill-me` examiner graded A1 Solid, A2 Solid-as-narrowed, A3 Partial, A4 Partial; corrections are in §2.4/§3.5. `patterns` refused the security-failure classification rather than force-fitting its closed set |
 | Existing targeted test | `bash kask/scripts/cargo-test-nonzero.sh -p kask_bridge missing_window_and_policy_refusals_never_touch_keychain` → 1 passed, 0 failed, 428 filtered out. This confirmed the old no-window DbUnlock keychain path before that path was removed; the final P2.1 suite replaces it with `missing_window_refusal_never_touches_keychain` and editor-hosted custody tests |
 | P2.1 regression suites | `bash kask/scripts/cargo-test-nonzero.sh -p hkask-mcp-wallet` → 42 passed across 8 result lines. `bash kask/scripts/cargo-test-nonzero.sh -p hkask-mcp-wallet --test proxy` → 1 passed (typed proxy, no key-material fields). `bash kask/scripts/cargo-test-nonzero.sh -p kask_bridge` → 434 passed. `bash kask/scripts/cargo-test-nonzero.sh -p hkask-wallet-core` → 24 passed. `bash kask/scripts/cargo-test-nonzero.sh -p settings_ui wallet_grants_toggle` → 1 passed |
-| Workspace/checks | `cargo check --workspace` → pass after P2.8. `cargo check --workspace --all-targets` was run during P2.1 and is blocked only by the pre-existing `crates/workspace/src/notifications.rs:2279` test-only `agent_server_store` error; it was not rerun after P2.2–P2.8. `check-no-default-passphrase.sh` (642 files), `check-mcp-config-env.sh`, `check-mcp-servers.sh`, `check-mcp-registration.sh`, and `check-hkask-no-zed-deps.sh` all exited 0 in the P2.1 pass |
+| Workspace/checks | `cargo check --workspace` → pass after P2.9. `cargo check --workspace --all-targets` was run during P2.1 and is blocked only by the pre-existing `crates/workspace/src/notifications.rs:2279` test-only `agent_server_store` error; it was not rerun after P2.2–P2.9. `check-no-default-passphrase.sh` (642 files), `check-mcp-config-env.sh`, `check-mcp-servers.sh`, `check-mcp-registration.sh`, and `check-hkask-no-zed-deps.sh` all exited 0 in the P2.1 pass |
 | P2.2–P2.8 regression suites | `cargo test -p hkask-mcp-corpus` → 307 unit + 2 integration; `cargo test -p hkask-mcp-media` → 429 unit (2 ignored) + 153 schema; `cargo test -p hkask-media-widget` → 89 (1 ignored); `cargo test -p hkask-storage` → 85 + 27 integration; `cargo test -p hkask-keystore` → 29; `cargo test -p hkask-mcp-research -p hkask-inference` → research 199 unit + 85 behavior, inference 85; `cargo test -p hkask-mcp-wallet -p hkask-mcp-corpus` → wallet 44 across unit/integration, corpus as above; `cargo test -p kask_bridge -p hkask-types -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom` → bridge 434, types 121 + 1 doctest, Nostr client 43 + 40 integration, Blossom 23 + 7 behavior |
+| P2.9 ratchet/selftest runs | `bash kask/scripts/check-wallet-grant-custody.sh`, `check-wallet-destination-binding.sh`, `check-wallet-policy-coverage.sh`, `check-wallet-cap-persistence.sh`, `check-bounded-target-pages.sh`, `check-archive-expansion-budget.sh`, `check-media-input-budget.sh`, `check-video-dimension-budget.sh`, `check-passphrase-provisioning.sh`, `check-http-response-bounds.sh`, `check-build-codegen.sh` → all 11 exit 0 on the real tree. Each corresponding `check-*-selftest.sh` passes a valid fixture and rejects its planted/over-broad mutation. `cargo test -p hkask-mcp-server --test tool_codegen` → 3 passed. |
+| CI wiring | `.github/workflows/kask-invariants.yml` adds the 11 ratchets to the non-masking `check` job; the existing `gate-selftests` loop auto-discovers all new `check-*-selftest.sh`. Actual GitHub Actions execution remains `not_checked`. |
 | Static checks | `cargo clippy -p hkask-mcp-corpus -p hkask-mcp-media -p hkask-media-widget -p hkask-mcp-nostr-blossom -p hkask-mcp-nostr-client -p kask_bridge -p hkask-types -p hkask-keystore -p hkask-storage -p hkask-mcp-wallet -p hkask-mcp-research -p hkask-inference --tests --no-deps -- -D warnings` → pass. `rustfmt --edition 2024 --check` on every touched Rust file → pass |
-| Source-tree safety | P2.1–P2.8 intentionally modified the source and tests listed in §3.8 and related docs. `git --no-optional-locks status --short` is the change inventory; no commit was created. Unrelated untracked files from other sessions were left untouched |
+| Source-tree safety | P2.1–P2.9 intentionally modified the source and tests listed in §3.8 and related docs. The concurrent Blossom refactor commit `7ced330ad5` also carried the `nostr_wire.rs`/Blossom HTTP hunks present in the shared tree; P2.1–P2.8 were committed as `56dac04835`. P2.9 is included in the operator-requested follow-up commit; the final session report records its hash. Unrelated uncommitted work (`kask/docs/research/refactor-architecture-plan-2026-12-10-d.md`, `kask/docs/reference/mcp-servers/nostr-client.md`, `.agents/skills/code-review/SKILL.md`, `kask/registry/templates/code-review/code-review-external-intake.j2`) was left untouched |
 
 ---
 
@@ -622,4 +630,4 @@ Everything in §5.3. The P2.1–P2.8 passes ran the targeted and full crate suit
 | Every improvement-plan item traces to ≥1 finding or named control gap | §4.1: every row cites SR-*/CO-*/CG-*; §4.3–§4.4 give the approved-fix candidates and ratchet traces |
 | External references have resolvable sources; unverifiable claims labeled | §2.3 and §6.1: corpus refs or canonical URLs, with `verified`/`unverified` status; absence phrased as query-scoped |
 | Document states explicitly what was not checked | §5.3 and §6.4 |
-| No `.rs` file created or modified during review; fixes wait for the fix gate | The review phase wrote only Markdown. After the operator chose editor-only seed, P2.1 modified the wallet/editor source and tests listed in §3.8; the subsequent “continue through fixes” authorization added P2.2–P2.8 source and tests. P2.9/P2.10 remain gated. §6.5 records the checks and the change inventory |
+| No `.rs` file created or modified during review; fixes wait for the fix gate | The review phase wrote only Markdown. After the operator chose editor-only seed, P2.1 modified the wallet/editor source and tests listed in §3.8; the subsequent “continue through fixes” authorization added P2.2–P2.8 source and tests. P2.9 added the ratchet scripts and codegen tests. P2.10 remains gated. §6.5 records the checks and the change inventory |
