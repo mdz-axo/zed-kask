@@ -207,6 +207,9 @@ pub struct ScenariosPanel {
     /// changes so async detail/linked-board responses captured under an older
     /// selection are dropped instead of overwriting the current project.
     selection_generation: hkask_panel_ui::RequestGeneration,
+    /// Monotonic mutation generation. Bumped on every dispatch so only the
+    /// newest mutation's response can change panel state.
+    mutation_generation: hkask_panel_ui::RequestGeneration,
     detail: Option<ProjectDetail>,
     linked_tasks: Vec<LinkedKanbanTask>,
     drifts: Vec<DriftKind>,
@@ -261,6 +264,7 @@ impl ScenariosPanel {
                 projects: Vec::new(),
                 selected_project_id: None,
                 selection_generation: hkask_panel_ui::RequestGeneration::new(),
+                mutation_generation: hkask_panel_ui::RequestGeneration::new(),
                 detail: None,
                 linked_tasks: Vec::new(),
                 drifts: Vec::new(),
@@ -759,12 +763,16 @@ impl ScenariosPanel {
         let Some(invoker) = shared_tool_invoker() else {
             return;
         };
+        let mutation_generation = self.mutation_generation.bump();
         self.submitting = true;
         self.mutation_error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = invoker.invoke_tool(SCENARIOS_SERVER, tool, args).await;
             let _ = this.update(cx, |panel, cx| {
+                if !panel.mutation_generation.is_current(mutation_generation) {
+                    return;
+                }
                 panel.submitting = false;
                 match result {
                     Ok(raw) => {
@@ -2316,6 +2324,31 @@ mod tests {
         }
     }
 
+    struct QueuedInvoker {
+        responses: Arc<
+            std::sync::Mutex<
+                std::collections::VecDeque<Result<String, hkask_tool_invoker::InvokeError>>,
+            >,
+        >,
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for QueuedInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: serde_json::Value,
+        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
+            let response = self
+                .responses
+                .lock()
+                .expect("responses")
+                .pop_front()
+                .expect("one queued response per invocation");
+            Task::ready(response)
+        }
+    }
+
     fn test_panel(cx: &mut Context<ScenariosPanel>) -> ScenariosPanel {
         let weak = cx.weak_entity();
         let thread_picker = hkask_steer::steering_thread_picker(&weak, cx);
@@ -2323,6 +2356,7 @@ mod tests {
             projects: Vec::new(),
             selected_project_id: None,
             selection_generation: hkask_panel_ui::RequestGeneration::new(),
+            mutation_generation: hkask_panel_ui::RequestGeneration::new(),
             detail: None,
             linked_tasks: Vec::new(),
             drifts: Vec::new(),
@@ -2360,7 +2394,9 @@ mod tests {
         (panel, cx)
     }
 
-    fn install_invoker(invoker: FakeInvoker) -> std::sync::MutexGuard<'static, ()> {
+    fn install_invoker(
+        invoker: impl hkask_tool_invoker::ToolInvoker + 'static,
+    ) -> std::sync::MutexGuard<'static, ()> {
         let guard = INVOKER_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2619,6 +2655,83 @@ mod tests {
             assert!(!panel.submitting);
             assert_eq!(panel.mutation_error.as_deref(), Some("Test failed: down"));
             assert_eq!(panel.status_notice, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_ignores_a_stale_error_response(cx: &mut gpui::TestAppContext) {
+        let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Err(hkask_tool_invoker::InvokeError::Unavailable("down".into())),
+            Ok(serde_json::json!({"content": {}}).to_string()),
+        ])));
+        let _guard = install_invoker(QueuedInvoker { responses });
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P1"}),
+                "First failed",
+                |panel, _cx| {
+                    panel.last_changes = Some(1);
+                },
+            );
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P2"}),
+                "Second failed",
+                |panel, _cx| {
+                    panel.status_notice = Some("second".into());
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.status_notice.as_deref(), Some("second"));
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.last_changes, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_ignores_a_stale_success_response(cx: &mut gpui::TestAppContext) {
+        let responses = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Ok(serde_json::json!({"content": {}}).to_string()),
+            Ok(serde_json::json!({"content": {}}).to_string()),
+        ])));
+        let _guard = install_invoker(QueuedInvoker { responses });
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P1"}),
+                "First failed",
+                |panel, _cx| {
+                    panel.last_changes = Some(1);
+                    panel.status_notice = Some("first".into());
+                },
+            );
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P2"}),
+                "Second failed",
+                |panel, _cx| {
+                    panel.status_notice = Some("second".into());
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.status_notice.as_deref(), Some("second"));
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.last_changes, None);
         });
     }
 
