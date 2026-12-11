@@ -2,10 +2,11 @@
 //! `nevent` and `naddr`, with or without a `nostr:` prefix, and bare
 //! 64-character hex.
 //!
-//! Nothing here contacts a relay. A secret key (`nsec`, `ncryptsec`) is
-//! recognized by its prefix and refused before it is decoded: this process
+//! Nothing here contacts a relay. Secret-key material (`nsec`, `ncryptsec`) is
+//! recognized conservatively and refused before it is decoded: this process
 //! never holds a key, and no message repeats what was given.
 
+use hkask_nostr_core::is_secret_key_like;
 use nostr_sdk::prelude::*;
 use serde_json::{Value, json};
 
@@ -38,12 +39,6 @@ impl IdentifierRefusal {
     }
 }
 
-/// Whether `text` is a secret key in either of its bech32 forms.
-pub fn is_secret_key(text: &str) -> bool {
-    let text = strip_uri(text).to_ascii_lowercase();
-    text.starts_with("nsec1") || text.starts_with("ncryptsec1")
-}
-
 fn strip_uri(text: &str) -> &str {
     let text = text.trim();
     match text.get(..6) {
@@ -72,7 +67,7 @@ fn event_id_fields(id: &EventId) -> (String, String) {
 
 /// Read one identifier and say what it names.
 pub fn decode(text: &str) -> Result<Value, IdentifierRefusal> {
-    if is_secret_key(text) {
+    if is_secret_key_like(text) {
         return Err(IdentifierRefusal::SecretKey);
     }
     let text = strip_uri(text);
@@ -148,7 +143,7 @@ pub fn decode(text: &str) -> Result<Value, IdentifierRefusal> {
 
 /// Read a public key given as an `npub`, an `nprofile` or 64-character hex.
 pub fn parse_public_key(text: &str) -> Result<PublicKey, IdentifierRefusal> {
-    if is_secret_key(text) {
+    if is_secret_key_like(text) {
         return Err(IdentifierRefusal::SecretKey);
     }
     PublicKey::parse(text.trim()).map_err(|_| IdentifierRefusal::NotAnIdentifier)
@@ -156,7 +151,7 @@ pub fn parse_public_key(text: &str) -> Result<PublicKey, IdentifierRefusal> {
 
 /// Read an event id given as a `note`, an `nevent` or 64-character hex.
 pub fn parse_event_id(text: &str) -> Result<EventId, IdentifierRefusal> {
-    if is_secret_key(text) {
+    if is_secret_key_like(text) {
         return Err(IdentifierRefusal::SecretKey);
     }
     EventId::parse(text.trim()).map_err(|_| IdentifierRefusal::NotAnIdentifier)
@@ -263,7 +258,10 @@ mod tests {
                 secret.clone(),
                 secret.to_uppercase(),
                 format!("nostr:{secret}"),
+                format!("nostr: {secret}"),
+                format!("NOSTR:\t{secret}"),
                 format!(" {secret} "),
+                format!("prefix {secret} suffix"),
             ] {
                 assert_eq!(decode(&text), Err(IdentifierRefusal::SecretKey));
                 assert_eq!(parse_public_key(&text), Err(IdentifierRefusal::SecretKey));
