@@ -18,7 +18,7 @@
 - Planning-time validation after the rebuild/restart: `cargo fmt --all -- --check` rc 0; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five underscore-named panels rc 0; `bash kask/scripts/test` rc 0 (4,213 passed, five skipped); panel suite rc 0 (326 passed).
 - Closeout validation: `bash kask/scripts/test` first hit the known media timing flake (4,275 passed, one failed, five skipped), then passed on rerun (**4,277 passed, five skipped**) after the isolated test passed; panel suite **337 passed**; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five panels passed its Rust phase and exited 1 only at the two pre-existing `cargo machete` findings; `cargo fmt --all -- --check` rc 0.
 - Fresh `cargo metadata --no-deps --offline --format-version 1` census: **297 workspace members**, including **28 top-level kask crates, 11 MCP servers, 17 named GPUI surfaces, and the 3 named interop exclusions** = **56 active scoped packages, 59 including exclusions**.
-- **Open baseline defect:** at the last Q6 scan, `bash kask/scripts/check-duplication-ratchet.sh` was rc 1, 3,805 clusters against 3,798, reproduced on re-scan. This is not caused by plan D and is not silently refreshed; the post-change scan awaits a stable shared tree.
+- **Open baseline defect:** at the last pre-closeout Q6 scan, `bash kask/scripts/check-duplication-ratchet.sh` was rc 1, 3,805 clusters against 3,798, reproduced on re-scan. Two provisional closeout invocations both read **3,783** (each with the script's own internal re-scan), so the count is below baseline but not yet a refresh: the security tree is still changing. The baseline remains 3,798 and no security-owned clone is removed.
 
 Implementation and canonical closeout validation are complete. The remaining step is the Q6 duplication procedure once the shared tree is stable: record the red baseline, scan twice, attribute clone classes, remove only unjustified harmful additions, and refresh only with justification. Q1–Q6, Q8, and Q9 are resolved; Q7 remains a vocabulary ruling outside the code path. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
 
@@ -591,7 +591,7 @@ Each remaining row also needs its net-line estimate appended to §9.1 after the 
 
 ### 12.2 Not run
 
-The post-change Q6 duplication scans and any baseline refresh remain **not run**, because the shared tree is still changing under the concurrent security review. All canonical closeout validation and the refactor-commit numstat reconciliation are listed in §12.3. The first full test run's media timing failure is recorded rather than hidden; the isolated test and full rerun passed.
+Post-change Q6 baseline attribution and the refresh/tighten decision remain **not run** because the shared tree is still changing under the concurrent security review. Two provisional closeout invocations of `bash kask/scripts/check-duplication-ratchet.sh` are recorded in §12.3; each internally reproduced its below-baseline reading. They are evidence for a later tightening decision, not authority to modify a moving baseline. All canonical closeout validation and the refactor-commit numstat reconciliation are listed in §12.3. The first full test run's media timing failure is recorded rather than hidden; the isolated test and full rerun passed.
 
 ### 12.3 Executed after approval
 
@@ -676,6 +676,7 @@ The post-change Q6 duplication scans and any baseline refresh remain **not run**
 | Closeout | `cargo fmt --all -- --check` | exit 0 |
 | Closeout | `cargo metadata --no-deps --offline --format-version 1` census | 297 workspace members; 28 top-level kask crates + 11 MCP servers + 17 named GPUI surfaces = 56 active; 3 named interop exclusions; 59 including exclusions |
 | Closeout | Refactor commit numstat reconciliation (`git show --numstat --no-renames` over the 22 code commits) | **2,562 added, 1,127 removed, net +1,435**; phase ledger reconciles to production net -38 and test net +1,473. Plan-only commits and security commits are excluded |
+| Q6 provisional | `bash kask/scripts/check-duplication-ratchet.sh` (two invocations; the script internally re-scans each below-baseline reading) | Both invocations read **3,783 clusters**, baseline 3,798: four equal readings. Baseline unchanged; clone-class attribution and refresh wait for the security tree to settle |
 
 ### 12.4 Acceptance checklist
 
@@ -688,7 +689,7 @@ The post-change Q6 duplication scans and any baseline refresh remain **not run**
 | Removal ledger arithmetically balances and requires measured reconciliation | **Pass and reconciled** — 2,562 added / 1,127 removed / **net +1,435** across the 22 code commits; production net -38, test net +1,473; D4's split is corrected from actual numstat. Plan-only and security commits are excluded |
 | Test evolution and stale tests are explicit | **Pass as plan** — §6 and D9's named deletions |
 | Each phase has a stop condition; structure and behavior are separated | **Pass as plan and executed phases** — §7; D4/D8/D-X5 and both D-X2 behavior changes are explicit; D-X2 structural extraction was committed separately, D-X3 deliberately changes no behavior, and D-X4 preserves both gate/error contracts |
-| Honest run/not-run separation | **Pass** — §12.1–§12.4; only Q6 post-change scans/refresh remain not run |
+| Honest run/not-run separation | **Pass** — §12.1–§12.4; only Q6 clone attribution and the baseline refresh/tighten decision remain not run |
 | Operator decisions surfaced, not silently chosen | **Pass as plan** — §10 Q1–Q10 |
 
 ## Appendix A. Scope-unit alignment register
@@ -718,4 +719,4 @@ Every active package has one alignment entry; the three named exclusions are lis
 
 Coverage check: 28 top-level library packages (21 K + 2 D1 + 1 D4 + 4 D6/D7/D9) + 11 MCP packages (1 D4 + 2 D6/D7/D9 + 1 D8 + 7 K) + 17 GPUI packages (6 K + 5 panel/UI + 3 D-X1 + 1 tool-invoker + 2 S) + 3 named exclusions = 59. A package appearing in more than one functional row (for example `nostr_panel` in D3 and D5) is one inventory unit, not an extra package.
 
-*End of plan D. D1–D11 and D-X1–D-X5 are executed; Q1–Q6, Q8, and Q9 are resolved, with Q7 outside the code path. Canonical closeout validation and the fresh scope census passed; only the Q6 duplication procedure remains, gated on a stable shared tree.*
+*End of plan D. D1–D11 and D-X1–D-X5 are executed; Q1–Q6, Q8, and Q9 are resolved, with Q7 outside the code path. Canonical closeout validation and the fresh scope census passed; two provisional Q6 scans reproduce 3,783 clusters, but clone attribution and the baseline decision wait for a stable shared tree.*
