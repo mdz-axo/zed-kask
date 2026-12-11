@@ -1,10 +1,10 @@
 # zed-kask refactoring and optimization plan D — 2026-12-10
 
-**Status:** execution-successor plan. This is the only file written for plan D; no source, test, or config edit and no commit was made. It combines the supplied Plan C (`refactor-architecture-plan-2026-12-10-c.md`) with the concurrent plan in `refactor-architecture-plan-2026-12-10.md` (called "Input A" below), resolves their disagreements, and supersedes both for execution. Plan C's references to earlier, deleted Plans A/B are historical; Input A is the separate artifact supplied with this request.
+**Status:** execution-successor plan. This is the only file written for plan D's planning phase; no source, test, or config edit and no commit was made during planning. It combines the supplied Plan C (`refactor-architecture-plan-2026-12-10-c.md`) with the concurrent plan in `refactor-architecture-plan-2026-12-10.md` (called "Input A" below), resolves their disagreements, and supersedes both for execution. Plan C's references to earlier, deleted Plans A/B are historical; Input A is the separate artifact supplied with this request.
 
-**Baseline:** `8369fe5406`. Plan B's M1–M6 changes are landed ancestors and are not reopened. The tree was rebuilt/restarted during the session; the final validation results below were run after that restart.
+**Baseline:** `8369fe5406`. Plan B's M1–M6 changes are landed ancestors and are not reopened. The tree was rebuilt/restarted during the planning session; the final validation results below were run after that restart.
 
-**Execution authority:** operator selection is still required. Plan D ranks work, names exact contracts, and marks every proposed check **not run**. It does not convert OUGHT recommendations into IS facts or authorize a commit by itself.
+**Execution authority:** the operator approved D1–D11 and also ruled that the five previously conditional items must be included: D-X1 graph interaction kernel, D-X2 Nostr host/secret predicates, D-X3 request digest canonicalization, D-X4 NIP-34 coordinate predicate, and D-X5 scenario mutation generation guard. Their implementation remains gated by Q1, Q2, Q4, Q8, and Q5 respectively; inclusion does not authorize a silent semantic choice. Q3, Q9, and Q6 are asked one at a time when reached.
 
 ---
 
@@ -12,19 +12,19 @@
 
 ### 1.1 Current system and repository status
 
-- `HEAD` is `8369fe5406`; no source commit was created by this session. The two input plans and `kask/docs/security/` remain untracked and untouched.
+- Planning baseline was `8369fe5406`. Execution is now underway; D1–D11, D-X1, and D-X2 are committed, with exact hashes and validation in §12.3. The concurrent security review remains outside this plan's pathspec commits.
 - Curator child-store readiness is **ok** (`curator_ping`): regulation store, memory, and memory readability are all true.
 - `curator_status` is **partial**, loop reading **homeostatic**, no critical alerts, zero new-cycle alerts, memory store ok, 12 Algedonic review cards not Done, and algedonic log 4/200. Overall variety deficit is **2**. `tool_reliability` and `context_server_health` have no data, so MCP health closure must not be inferred from the homeostatic reading.
 - Validation run after the rebuild/restart: `cargo fmt --all -- --check` rc 0; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five underscore-named panels rc 0; `bash kask/scripts/test` rc 0 (4,213 passed, five skipped); panel suite rc 0 (326 passed).
 - **Open baseline defect:** `bash kask/scripts/check-duplication-ratchet.sh` remains rc 1, 3,805 clusters against 3,798, reproduced on re-scan. This is not caused by plan D and is not silently refreshed.
 
-Recommended next steps: approve the decision points in §10 that affect selected work, triage the duplication baseline separately, and execute one phase at a time from §7. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
+Execution next step is D-X3, blocked on Q4. D1–D11, D-X1, and D-X2 are complete; Q1, Q2, Q3, Q6, and Q9 are resolved. D-X3 waits for Q4, D-X4 waits for Q8, and D-X5 waits for Q5. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
 
 ### 1.2 Corrections made while combining the plans
 
 | Issue | Resolution in plan D |
 |---|---|
-| Input C counts 27 top-level `kask/crates/*`; Input A counts 28 | **28 is correct.** `kask/crates/wa-read` is a top-level workspace member at `Cargo.toml:290` and belongs to the canonical `hkask-*`/explicit test sets. Active scope is 28 + 11 + 16 = **55 packages**, not 54. |
+| Input C counts 27 top-level `kask/crates/*`; Input A counts 28 | **28 is correct.** `kask/crates/wa-read` is a top-level workspace member at `Cargo.toml:290` and belongs to the canonical `hkask-*`/explicit test sets. Planning-time active scope was 28 + 11 + 16 = **55 packages**; D-X1 adds `hkask-graph-core`, making current active scope **56**. |
 | The three WoN interop members were in scope in Input A and excluded in C | **Named exclusions from the refactor backlog**, with reasons, but retained in the inventory and compile checks when their dependencies change. They are not silently dropped from T1 accounting. |
 | C excludes the two benchmark crates although the mission names them | They remain in the GPUI inventory as benchmark/supporting packages; no refactor action and no expectation of unit tests. |
 | C proposes the shared graph kernel in `hkask-viz-core` | **Not valid for `hkask-graph-widget`.** `crates/hkask-viz-core/Cargo.toml:15-18` already depends on `hkask-graph-widget`; making the graph widget depend back is a cycle. A neutral new `hkask-graph-core` or a cross-widget dependency is the actual choice; D1/Q1 below decides. |
@@ -33,8 +33,8 @@ Recommended next steps: approve the decision points in §10 that affect selected
 | C proposes one `generate_passphrase` | **Deferred.** `hkask-keystore::generate_passphrase` and `hkask-wallet-core::generate_db_passphrase_hex` are identical CSPRNG wrappers, but `hkask-types` lacks `rand`/`zeroize`/`hex`, and making wallet-core depend on the keychain crate weakens isolation. No neutral existing home is worth the dependency change. |
 | C proposes unifying not-wired messages and testing `hkask-tool-invoker` | The many panel messages are intentionally action-specific; no production unification. The taxonomy tests are valuable but are a **separate add-only test-hardening task**, excluded from this no-add-only refactor ledger. |
 | C treats `parse_env_warn` as having only two call sites | The tree shows six existing call sites in corpus OCR config and research alone, plus more elsewhere. The helper is adopted but under-adopted; D4 uses a fresh call-site census at execution. |
-| Input A deferred the graph work; C ranks it | Plan D keeps it **conditional**, not in the critical path, and corrects the home decision before any work is authorized. |
-| Input A deferred NIP-34 canonicalization | It remains deferred for the same trust-boundary reason; C's N1 host/secret predicates and N8 hex validators are separate issues and are not conflated with it. |
+| Input A deferred the graph work; C ranks it | Plan D **includes D-X1 after Q1**, outside the critical path but not deferred; `hkask-viz-core` is not a legal home for the event-graph widget. |
+| Input A deferred NIP-34 canonicalization | **Included as D-X4 after Q8.** The independent construction/signing gates and a canonical syntax predicate are the explicit tradeoff; C's N1 host/secret predicates and N8 hex validators remain separate issues. |
 
 ### 1.3 Selected work and rank
 
@@ -54,7 +54,7 @@ Recommended next steps: approve the decision points in §10 that affect selected
 
 **Estimated combined ledger:** 697 lines removed, 688 added, net **-9**. This is an estimate, not acceptance evidence. The arithmetic is in §9; actual `git diff --numstat` reconciliation is mandatory per phase, with the >2× variance stop rule.
 
-Conditional/deferred items (graph kernel, Nostr host semantics, request digest, passphrase generator, NIP-34 predicate, tool-invoker test hardening, panel tabs/annotation editors) are in §11 and are not silently in the selected set.
+**Included after D1–D11:** D-X1 (Q1), D-X2 (Q2), D-X3 (Q4), D-X4 (Q8), and D-X5 scenario mutation generation guard (Q5). They are in the execution set but not silently in scope for implementation before their rulings; §7.2 names their validation and rollback. Passphrase-generator consolidation, tool-invoker taxonomy tests, panel tabs/annotation editors, and the other rejected items remain in §11.2.
 
 ---
 
@@ -71,7 +71,7 @@ Conditional/deferred items (graph kernel, Nostr host semantics, request digest, 
 | Named verification exclusions: WoN interop `client-a`, `client-b`, `regtest` | 3 | 14 | 4,368 | 54 |
 | **Total including named exclusions** | **58** | **715** | **438,211** | **4,598** |
 
-The active test count reconciles as 4,598 discovered − 54 nested-interop tests − five skipped = **4,539 executed** across the canonical kask run (4,213) and panel run (326). Nested packages are compiled only when their dependencies change. `hkask-media-benchmarks` and `hkask-scenarios-benchmarks` have zero unit tests by design.
+**Scope update after D-X1:** `crates/hkask-graph-core` is a new GPUI-only package, so current scope is **56 active packages** (28 + 11 + 17) and **59 including the three named interop exclusions**. The table's file/LOC/test counts are the planning baseline at `8369fe5406`; closeout performs a fresh census.
 
 **Interop exclusion reasons:**
 
@@ -170,16 +170,16 @@ Cybernetic discipline: every consolidation keeps its existing regulator and sign
 
 | Input finding | Plan D disposition |
 |---|---|
-| C-N1 Nostr host/secret predicates | **Deferred to Q2.** The relay (`is_public_hostname`) and client (`is_public_fqdn`) semantics are real and SSRF-adjacent; no mechanical merge before the ruling. `is_secret_key_like` remains a distinct redaction-oriented contract unless ruled otherwise. |
+| C-N1 Nostr host/secret predicates | **Done D-X2 after Q2.** Q2a standardizes on `is_public_fqdn`; Q2b shares the relay's conservative secret-key recognition in `hkask-nostr-core` while leaving parsing strict and messages caller-specific. SSRF-adjacent host and redaction semantics were ruled explicitly, never mechanically merged. |
 | C-N2 PRAGMA key copies | **Selected D1.** Confirmed at `connection.rs:805-807`, `:896-898`, `:964-965`, `rotation.rs:612-622`, and `kask_bridge/src/nostr_dm.rs:107-124`. NUL guard at `connection.rs:453-460`; centralization also covers rotation and DM paths. |
 | C-N3 env parsers | **Narrowed to D4.** Only the three silent wallet-cap fallbacks use `parse_env_warn`. Trimmed/ranged/context-specific parsers stay local: `parse_env_warn` does not trim and cannot express >0 or 0..1 constraints. Bool semantics remains Q3. C's call-site count was stale; the tree was re-read. |
 | C-N4 test duplication | **Narrowed to D9.** Only the two redundant strict-schema tests are deleted. Behavior-specific embedding stubs, wire-list tests, and live dual-axis tests remain local. |
-| C-N5 graph interaction kernel | **Conditional D-X1 / Q1.** Home corrected: `hkask-viz-core` would cycle for the event-graph widget. |
-| C-N6 stale-response guards | **Selected D3**, with the scenarios mutation generation guard separated as optional behavior change Q5. Media keeps its `ResourceState` superset and delegates only epoch arithmetic. |
+| C-N5 graph interaction kernel | **Included D-X1 after Q1.** Home corrected: `hkask-viz-core` would cycle for the event-graph widget. |
+| C-N6 stale-response guards | **Selected D3**, with the scenarios mutation generation guard **included as D-X5 after Q5**. Media keeps its `ResourceState` superset and delegates only epoch arithmetic. |
 | C-N7 steer wiring | **Narrowed to D11.** Only the byte-identical scenarios `project_clause` is extracted. One shared `hkask_steer::ensure_steer` already exists; panel wrappers stay. |
 | C-N8 64-hex validators | **Selected D7.** Add both `is_lower_hex_64` and `is_ascii_hex_64`; wallet keeps case-insensitive acceptance. `hkask-won` and interop copies stay untouched. |
 | C-N9 passphrase generator | **Deferred.** No neutral home without adding `rand`/`zeroize`/`hex` to `hkask-types` or coupling wallet-core to the keychain crate. Re-open only with an approved dependency home. |
-| C-N10 request digest | **Deferred to Q4.** `preserve_order` is enabled at `Cargo.toml:917`; experimentation hashes insertion order at `server.rs:212-217`, while kata-kanban sorts keys at `idempotency.rs:24-48`. |
+| C-N10 request digest | **Included D-X3 after Q4.** `preserve_order` is enabled at `Cargo.toml:917`; experimentation hashes insertion order at `server.rs:212-217`, while kata-kanban sorts keys at `idempotency.rs:24-48`. |
 | C-N11 tool-invoker tests | **Separate test-debt task, not in D's refactor ledger.** The taxonomy is load-bearing and untested, but adding tests alone is add-only work under this plan's constraint. Do not unify the action-specific not-wired messages. |
 | C-N12 scenarios DTO re-declaration | **Not re-proposed.** No new defect evidence; M6 landed. |
 | C-N13 dispatch prefix case | **Selected D8** as an intentional, separately tested behavior change using `strip_prefix_ascii_ci`; `hkask-mcp-experimentation` already depends on `hkask-inference`. |
@@ -187,8 +187,8 @@ Cybernetic discipline: every consolidation keeps its existing regulator and sign
 | Input A F2 Nostr publish feedback | **Selected D5**, including `request_delete`, excluding `redeem_nutzap` and `NostrRelayView`. |
 | Input A F3 media test setup | **Selected D10**, mechanical setup only. |
 | Input A F4 Blossom MIME mapping | **Selected D6**, exact mapping only; no admission-policy unification. |
-| Input A F5 graph extraction | **Conditional D-X1**, same home correction as C-N5. |
-| Input A F6 NIP-34 predicate | **Deferred to Q8.** Independent construction/signing gates are deliberate; do not reuse the stricter `validate_repo_address`. |
+| Input A F5 graph extraction | **Included D-X1 after Q1**, same home correction as C-N5. |
+| Input A F6 NIP-34 predicate | **Included D-X4 after Q8.** Independent construction/signing gates are deliberate; do not reuse the stricter `validate_repo_address`. |
 | Input A F7 crate count | **Resolved:** 28 including `wa-read`; active scope 55. |
 | Input A F8 interop | **Resolved:** named exclusions from refactor work, retained in inventory. |
 | Input A F9 intermittent panel test | Current rerun passed; the earlier keychain-stack-overflow incident remains a separate `diagnose` recommendation, not evidence of a source defect. |
@@ -250,12 +250,12 @@ hkask-types::hashing
 
 ### 5.1 D1 — SQLCipher key PRAGMA constructor
 
-**Target:** `hkask_storage::pragma_key_sql(&str) -> Result<String, &'static str>` in `core/connection.rs`, re-exported from `hkask-storage/src/hkask_storage.rs` beside `Database`/`DatabaseError`.
+**Target:** `hkask_storage::pragma_key_sql(&str) -> Result<String, &'static str>` in `kask/crates/hkask-storage/src/core/connection.rs:1319-1323`, re-exported from `kask/crates/hkask-storage/src/hkask_storage.rs:37-40` beside `Database`/`DatabaseError`.
 
 - Escaping: single quotes doubled. NUL: `Err("Passphrase cannot contain NUL bytes")`; no SQL is built.
 - `connection.rs` uses it for read-only pool, passphrase probe, and file pool; `open_impl` maps its NUL result to the existing `DatabaseError::KeyDerivation("Passphrase cannot contain NUL bytes")` message.
 - `rotation.rs` maps the same error to `RotationError::InvalidNewPassphrase`; this intentionally closes the NUL path in rotation/export.
-- `kask_bridge/src/nostr_dm.rs` maps it into its existing `String` error; the multiline WAL/schema batch is preserved.
+- `kask_bridge/src/nostr_dm.rs:80-110` maps it into its existing `String` error before any directory or database creation; the multiline WAL/schema batch is preserved.
 
 **Behavior preserved:** every valid passphrase, including quote-containing passphrases, produces the same effective SQL. **Intentionally changed:** NUL-containing passphrases are rejected uniformly instead of reaching some construction sites. No exploitability claim is made.
 
@@ -267,12 +267,12 @@ The exact contract from Input A is retained: caller-side `submitting` guards rem
 
 | Call site | Preserved effect |
 |---|---|
-| Delete project `935-981` | Clear form; `Deleted scenario project '<id>'.`; `last_changes=None`; `fetch_projects` |
-| Final-event clear tree `1345-1384` | Clear form; `Deleted final event '<id>'.`; `fetch_project_detail`; **no** `last_changes=None` |
-| Quantify `1390-1431` | Clear form; supplied notice; `last_changes=None`; `fetch_projects` |
-| Indicators `1740-1787` | Conditionally clear form; `Signposts updated.`; `fetch_project_detail` |
-| Link board `1799-1849` | Clear form; `Linked Kanban board updated.`; `fetch_project_detail` |
-| Unlink board `1851-1892` | Clear form; `Kanban board unlinked.`; `fetch_project_detail` |
+| Delete project `935-957` | Clear form; `Deleted scenario project '<id>'.`; `last_changes=None`; `fetch_projects` |
+| Final-event clear tree `1321-1336` | Clear form; `Deleted final event '<id>'.`; `fetch_project_detail`; **no** `last_changes=None` |
+| Quantify `1342-1360` | Clear form; supplied notice; `last_changes=None`; `fetch_projects` |
+| Indicators `1669-1696` | Conditionally clear form; `Signposts updated.`; `fetch_project_detail` |
+| Link board `1708-1739` | Clear form; `Linked Kanban board updated.`; `fetch_project_detail` |
+| Unlink board `1741-1763` | Clear form; `Kanban board unlinked.`; `fetch_project_detail` |
 
 `commit_graph_evidence` is excluded. Exact error prefixes remain. The generation-guard behavior change is Q5, not part of D2.
 
@@ -303,7 +303,7 @@ C's broad adoption list was rejected after reading the implementations. `parse_e
 
 - `parse_u64_value` (`hkask-mcp-curator/src/distillation.rs:199-207`) and `parse_days_value` (`forgetting.rs:92-103`) trim and warn; tests at `distillation.rs:3226-3243` and `forgetting.rs:1120-1124` pin whitespace acceptance. Keep them local.
 - `consolidation_floor` (`hkask_mcp_curator.rs:559-570`) requires 0.0..=1.0; `max_concurrency` (`hkask_mcp_corpus.rs:173-179`) and `chunk_max_tokens` (`settings.rs:199-211`) require >0; `ocr_timeout_hint_secs` (`ocr/llm_ocr.rs:76-84`) has its own target/message. Keep them local rather than inventing a generic predicate/logging framework.
-- The three wallet caps at `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:73-84` are the selected cases: they currently use `.ok().and_then(parse().ok()).unwrap_or(default)` with no trim and no warning. Replace only these with `parse_env_warn` (u64). Absent and valid values are unchanged; **malformed values intentionally warn instead of silently defaulting**. Q3 approves that behavior and the shared warning contract.
+- The three wallet caps at `kask/mcp-servers/hkask-mcp-wallet/src/config.rs:71-84` were the selected cases. Execution inspection found they **did trim before parsing**, contrary to the planning note. `hkask_mcp_server::parse_env_warn_trimmed` therefore preserves whitespace-wrapped valid values while warning on malformed values; absent/valid values are unchanged. The helper lives beside `parse_env_warn` in `hkask/crates/hkask-mcp-server/src/server/credentials.rs`.
 - `HKASK_WALLET_MAINNET_ENABLED` and relay `parse_bool` are separate Q3 vocabulary/error-contract decisions. Collect-and-report configuration (blossom/relay `RefusedEntry`) remains a distinct named contract.
 
 **Falsifier:** a wallet cap changes for an absent/valid value, a malformed cap falls back silently instead of emitting the shared warning, or any trimmed/ranged/context-specific parser is changed without a separate behavior ruling.
@@ -356,8 +356,15 @@ Their checks are already emitted by `tool_surface_pin!` in the same modules: exa
 Only two helpers are allowed in `viewer_layout_tests.rs`:
 
 ```rust
-fn attach_narrow_viewer(cx: &mut TestAppContext, viewer: Entity<MediaViewer>);
-fn resize_and_park(cx: &mut TestAppContext, width: f32, height: f32);
+fn attach_narrow_viewer(
+    cx: &mut TestAppContext,
+    viewer: Entity<MediaViewer>,
+) -> &mut gpui::VisualTestContext;
+fn resize_and_park(
+    cx: &mut gpui::VisualTestContext,
+    width: impl Into<gpui::Pixels>,
+    height: impl Into<gpui::Pixels>,
+);
 ```
 
 They use fresh entities/windows per call. Viewer/transcript/media state construction and assertions stay explicit. The attach-without-resize case at `viewer_layout_tests.rs:2729-2732` remains. Test names and the 149-test count stay unchanged.
@@ -369,6 +376,17 @@ They use fresh entities/windows per call. Viewer/transcript/media state construc
 `crates/scenarios_panel/src/scenarios_panel.rs:127-138` and `:212-223` build the same `project_clause`. Extract one private `active_project_clause(project_id, focal_question) -> String` in that file and call it from both prompt functions. No cross-panel steer skeleton and no `ensure_steer` change. Kanban's full/compact board clauses have different suffixes and stay local.
 
 **Falsifier:** the full and compact prompt strings are not byte-identical to their pre-change forms, sanitization changes, or either prompt-token test loses coverage.
+
+### 5.11 D-X1 — shared graph interaction kernel
+
+`hkask-graph-core` is the GPUI-only home approved by Q1. It replaces the two widgets' separate `transform`/`fit_scale` implementations and their scroll-anchor math with one kernel while keeping caller-owned policy:
+
+- `FitPolicy::Uncapped` for `hkask-graph-widget`; `FitPolicy::CapAtOne` for `hkask-composition-graph-widget`.
+- `ZoomPolicy { min, max, scroll_factor }`: event 0.1/4.0/0.01; composition 0.2/4.0/0.01. Composition keeps its separate `ZOOM_STEP` for buttons.
+- `HitPolicy { radius, order, inclusive }`: event uses 1.6× node radius, forward order, strict boundary; composition uses its 1.8× `HIT_RADIUS`, reverse order, inclusive boundary.
+- The widgets keep their layout, rendering, evidence semantics, and `node_at` result types (index versus cloned id); only the shared math is removed from each.
+
+**Behavior preserved:** the differential tests pin both legacy transform formulas, fit cap/zero handling, cursor-anchored zoom, hit order, radius, and inclusive boundary. **Falsifier:** either legacy formula differs, a policy constant changes, hit ordering changes, or a widget starts depending on the other widget instead of the neutral kernel.
 
 ---
 
@@ -389,7 +407,7 @@ They use fresh entities/windows per call. Viewer/transcript/media state construc
 | CP9 | D10 media setup | Existing assertions and debug bounds across attach/resize/attach-without-resize and reordered runs | Fresh entities/windows only |
 | CP10 | D11 prompts | Literal full/compact prompt strings before and after extraction | Existing prompt tests plus exact-clause assertions |
 
-For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. These checks are **not run**.
+For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. D1's executed mutation checks are in §12.3; D2–D11, D-X1, and the two D-X2 behavior changes used pre-fix red runs and green post-change suites; all D-X3–D-X5 checks remain **not run**.
 
 ### 6.2 Stale tests and harness changes
 
@@ -414,14 +432,14 @@ No test may derive its expected value from the extracted implementation. No test
 
 ### 7.1 Shared rules
 
-- One domain per pathspec commit; structure and behavior never share a commit. D4 (warning behavior), D8 (case behavior), and optional Q5 (generation guard) are explicitly behavior-changing.
+- One domain per pathspec commit; structure and behavior never share a commit. D4 (warning behavior), D8 (case behavior), and D-X5 (generation guard) are explicitly behavior-changing.
 - Record the actual commit SHA as the rollback point. Use `git revert --no-edit <sha>` or a pathspec restore from the named pre-phase commit. No bare stash, `restore .`, `reset --hard`, or mutating `cargo fmt --all`.
 - A red test between commits means revert to the last green commit. At most two re-verifications per phase; a third failure stops with evidence.
 - Preserve other sessions' untracked plans and `kask/docs/security/`. Stage only the exact paths in the phase.
 
 ### 7.2 Execution order and stop conditions
 
-| Phase | Work | Validation (all **not run**) | Rollback / stop |
+| Phase | Work | Validation (status in §12) | Rollback / stop |
 |---|---|---|---|
 | D0 | Attribute duplication-baseline delta; run CP1–CP10 safety nets as each phase approaches. No production refactor. | Canonical scoped commands below; RA-SN-1 per change point | Stop the affected candidate on an unkillable mutant or absent seam |
 | D1 | SQLCipher key PRAGMA constructor, one construction site per commit: connection, rotation, DM | `bash kask/scripts/test -p hkask-storage -p kask_bridge`; `./script/clippy -p hkask-storage -p kask_bridge`; `cargo fmt --all -- --check` | Revert per file; stop on any valid-passphrase or error-contract difference |
@@ -435,9 +453,14 @@ No test may derive its expected value from the extracted implementation. No test
 | D9 | Delete the two redundant strict-schema tests | `bash kask/scripts/test -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom`; `./script/clippy` over both; fmt | Revert if macro-generated coverage is absent or a distinct assertion was lost |
 | D10 | Media test setup helpers | `bash kask/scripts/test -p media_panel`; `./script/clippy -p media_panel`; fmt | Revert per test group; stop on any assertion, bounds, or test-count change |
 | D11 | Scenario prompt clause (can run immediately after D2; listed separately to keep commits surgical) | `bash kask/scripts/test -p scenarios_panel`; `./script/clippy -p scenarios_panel`; fmt | Revert on any non-byte-identical prompt change |
+| D-X1 | Included graph interaction kernel after Q1 | `bash kask/scripts/test -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel`; `./script/clippy -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel`; `cargo fmt --all -- --check` | Revert extraction; stop on any fit/zoom/hit-test/radius policy difference |
+| D-X2 | Included Nostr host/secret predicate reconciliation after Q2 | `bash kask/scripts/test -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client`; `./script/clippy -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client`; `cargo fmt --all -- --check` | Revert per predicate; stop on any host-set disagreement or redaction-contract change |
+| D-X3 | Included request digest canonicalization after Q4 | `bash kask/scripts/test -p hkask-mcp-experimentation -p hkask-kata-kanban`; `./script/clippy -p hkask-mcp-experimentation -p hkask-kata-kanban`; `cargo fmt --all -- --check` | Revert to the prior construction; stop on any digest difference not authorized by Q4 |
+| D-X4 | Included NIP-34 coordinate predicate after Q8 | `bash kask/scripts/test -p hkask-git-nostr`; `./script/clippy -p hkask-git-nostr`; `cargo fmt --all -- --check` | Revert on any gate/error difference; never substitute stricter `validate_repo_address` |
+| D-X5 | Included scenario mutation generation guard after Q5 and D3 | `bash kask/scripts/test -p scenarios_panel`; `./script/clippy -p scenarios_panel`; `cargo fmt --all -- --check` | Revert to D2 behavior; stop if a stale response can still mutate current state or a current response is rejected |
 | Closeout | Full validation and actual numstat ledger | `bash kask/scripts/test`; `bash kask/scripts/check-clippy.sh`; `./script/clippy -p kanban_panel -p media_panel -p nostr_panel -p scenarios_panel -p composition_panel`; `cargo fmt --all -- --check` | Stop at last green phase; report duplication gate separately |
 
-Every command in the table is **not run** for the post-change tree. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
+D1–D11, D-X1, and D-X2 have executed; their exact commands, results, hashes, and ledger variance are in §12.3. Every D-X3–D-X5 command remains **not run**. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
 
 ---
 
@@ -473,31 +496,62 @@ These are planning estimates, not claims of measured savings. `net = added - rem
 
 Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697 = **-9**. Every production-bearing phase deletes implementation; D9 and D10 are explicitly test-only and delete test duplication. Test-heavy phases are permitted only because they replace real test duplication or buy behavior coverage.
 
+### 9.1 Measured actuals for completed phases
+
+| Phase | Production removed | Production added | Production net | Test removed | Test added | Test net | Total net | Commits |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| D1 key PRAGMA | 16 | 36 | +20 | 0 | 134 | +134 | **+154** | `5795b21f56`, `cc0bb6ccbd`, `189ad6ca93` |
+| D2 scenario mutation | 202 | 78 | -124 | 0 | 410 | +410 | **+286** | `91c12f158c` |
+| D3 response generation | 55 | 35 | -20 | 15 | 24 | +9 | **-11** | `9bed0db2d8` |
+| D4 numeric caps | 33 | 62 | +29 | 0 | 136 | +136 | **+165** | `8d2b31d914` |
+| D4 mainnet bool | 3 | 14 | +11 | 7 | 32 | +25 | **+38** | `b08a3d87f2` |
+| D5 publish feedback | 296 | 167 | -129 | 0 | 249 | +249 | **+120** | `70d36ce746` |
+| D6 MIME mapping | 35 | 29 | -6 | 0 | 23 | +23 | **+17** | `0c9cd3d012` |
+| D7 64-hex validators | 26 | 20 | -6 | 1 | 20 | +19 | **+13** | `b5a060b092` |
+| D8 dispatch case | 8 | 21 | +13 | 0 | 56 | +56 | **+69** | `137063f35f` |
+| D9 schema-test deletion | 0 | 0 | 0 | 34 | 0 | -34 | **-34** | `1ef19f90bc` |
+| D10 media setup | 0 | 0 | 0 | 128 | 68 | -60 | **-60** | `c22661cda1` |
+| D11 prompt clause | 15 | 8 | -7 | 0 | 18 | +18 | **+11** | `03077200e3` |
+| D-X1 graph interaction kernel | 172 | 305 | +133 | 2 | 192 | +190 | **+323** | `070533c35f` |
+| D-X2 Nostr host/secret predicates | 31 | 35 | +4 | 16 | 84 | +68 | **+72** | `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a` |
+
+D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 estimate, D5 exceeded its +15 estimate, and D8 exceeded its +12 estimate: the safety nets were larger than planned. D2's production result (-124 versus -140) is close to the estimate; its test harness is the variance. D4's +203 combines the trimmed-helper correction and child-process env/warning coverage, not a production abstraction expansion. D5's +120 combines production -129 with a 249-line action/outcome matrix. D6's +17 and D7's +13 are below their estimates. D8's +69 includes a 56-line literal routing/socket matrix. D9's -34 and D10's -60 are test-only removals; D11's +11 is a byte-identical extraction with literal coverage. D-X1's +323 adds the neutral GPUI kernel and its 5-test differential matrix plus both widget policy pins; it had no planning estimate, so the measured actual is now the baseline. D-X2's +72 is production net +4 and safety-net net +68: the shared detector replaces the relay-local implementation (-15 production lines in that file), the client deletes its local detector, and literal/boundary coverage dominates the addition. The variance stop was applied at each phase: no further D2/D4/D5/D8 test expansion without an operator-approved need; remaining D-X items are re-ranked by production change amplification, not by claiming test-line savings. D-X3–D-X5 estimates must be appended here after their ruling and a measured pre-change census; no number is invented now, and none may begin as an unestimated add-only change.
+
 ---
 
 ## 10. Operator decision points
 
-1. **Q1 — Graph kernel home (blocks optional D-X1).** `hkask-viz-core` is not a legal home for `hkask-graph-widget` because it already depends on that widget. Choose: defer (recommended until a third consumer/observed drift), approve a new GPUI-only `hkask-graph-core`, or accept composition → graph-widget coupling. Any extraction must preserve fit capping, zoom minima, hit-test order/inclusive bounds, and radius as caller-owned policy.
-2. **Q2 — Nostr host/secret semantics (blocks D-X2).** Choose relay `is_public_hostname` (accepts single-label names) or client `is_public_fqdn` (rejects them), and decide whether `is_secret_key_like` remains a redaction superset. No blind merge.
-3. **Q3 — Env malformed/bool contract (blocks D4).** Approve the shared `hkask.mcp.env` warning for malformed wallet caps, and choose the bool vocabulary/error contract for wallet mainnet and relay parsing. D4's three numeric sites proceed only after the warning-behavior approval; bool sites remain untouched until the vocabulary ruling. Trimmed/ranged/context-specific curator and corpus parsers are explicitly out of scope.
-4. **Q4 — Request digest canonicalization (blocks D-X3).** State whether experimentation digests ever cross process/machine boundaries. If yes, adopt key-sorted canonical form; if no, pin construction order with a test/comment.
-5. **Q5 — Scenario mutation generation guard (optional behavior after D2/D3).** Decide whether `dispatch_mutation` should reject stale responses using `RequestGeneration`, as fetch paths already do. This is a behavior change with its own failing test, never mixed into D2.
-6. **Q6 — Duplication baseline.** Attribute 3,805 versus 3,798 before refreshing or claiming the refactor improved the gate. Options: owner-led baseline refresh with justification, remove the offending additions, or carry the red baseline explicitly.
+1. **Q1 — Graph kernel home (resolved A).** D-X1 uses the new GPUI-only `hkask-graph-core`; `hkask-viz-core` remains an invalid home because it already depends on `hkask-graph-widget`. Caller-owned fit/zoom/hit policies are preserved.
+2. **Q2 — Nostr host/secret semantics (resolved B/B).** Q2a: relay sync validation uses `is_public_fqdn`, so single-label names are refused. Q2b: both servers use the conservative `hkask-nostr-core::is_secret_key_like`; recognition includes case, copy whitespace, `nostr:`, and embedded markers, while parsers stay strict and caller messages stay local. Research run `d064c553c49d974c` anchored the recommendation in NIP-19, NIP-21, RFC 3986, OWASP, Saltzer–Schroeder, Fowler, and Ousterhout.
+3. **Q3 — Env malformed/bool contract (resolved A/A).** Q3a: malformed wallet caps warn through `parse_env_warn_trimmed` and use documented defaults; absent and valid values, including whitespace-wrapped values, stay unchanged. Q3b: wallet mainnet accepts only case-insensitive `true`; every other present value warns and leaves mainnet disabled. Relay `parse_bool` vocabulary and warning contract stay unchanged. Trimmed/ranged/context-specific curator and corpus parsers are explicitly out of scope.
+4. **Q4 — Request digest canonicalization (blocks included D-X3).** State whether experimentation digests ever cross process/machine boundaries. If yes, adopt key-sorted canonical form; if no, pin construction order with a test/comment.
+5. **Q5 — Scenario mutation generation guard (included D-X5 after D2/D3).** Decide whether `dispatch_mutation` should reject stale responses using `RequestGeneration`, as fetch paths already do. This is a behavior change with its own failing test, never mixed into D2.
+6. **Q6 — Duplication baseline (resolved C now, A at closeout).** Leave the baseline at 3,798 and carry the red gate while the security tree and D-X changes settle. At closeout: (1) record the red baseline; (2) finish all work and let security settle; (3) run the ratchet twice on the stable tree and preserve reports; (4) attribute each delta to a clone class and remove only unjustified harmful additions; (5) if the increase remains justified, refresh to the reproduced count in the same commit with the justification; otherwise tighten or leave unchanged.
 7. **Q7 — Vocabulary.** `code reuse`, `adapter pattern`, and `test seam` resolve coarsely. Rule on derived definitions or leave them coarse; no private definitions.
-8. **Q8 — NIP-34 predicate (blocks D-X4).** Choose independent construction/signing checks or one canonical syntax predicate with common-mode coupling. Do not reuse the stricter `validate_repo_address`.
-9. **Q9 — Case-insensitive experiment dispatch (blocks D8).** Approve case-insensitive `OpenRouter/`, `ollama/`, and `RunPod/` routing or retain exact-prefix behavior.
+8. **Q8 — NIP-34 predicate (blocks included D-X4).** Choose independent construction/signing checks or one canonical syntax predicate with common-mode coupling. Do not reuse the stricter `validate_repo_address`.
+9. **Q9 — Case-insensitive experiment dispatch (resolved A).** `OpenRouter/`, `ollama/`, and `RunPod/` are ASCII-case-insensitive through `strip_prefix_ascii_ci`; socket precedence and unknown-prefix fallback are unchanged.
 10. **Q10 — Separate test debt.** Decide whether to run `hkask-tool-invoker` taxonomy tests as a standalone test-hardening task. They are intentionally outside this no-add-only refactor ledger.
 
 ---
 
-## 11. Conditional and rejected backlog
+## 11. Included ruling-gated work and rejected backlog
 
-| ID | Item | Reason not in the selected critical path | Re-entry condition |
+### 11.1 Included in the execution set
+
+| ID | Item | Ruling gate | Required evidence before implementation | Status |
+|---|---|---|---|---|
+| D-X1 | Shared graph interaction kernel | Q1 home/dependency ruling | Home has no cycle; differential fit/zoom/hit-test matrix; caller-owned radius policy is preserved | **Done** — `070533c35f`; 117 tests passed |
+| D-X2 | Nostr host/secret predicate reconciliation | Q2 host and redaction semantics | Host-set agreement tests including single-label names; redaction contract is unchanged or intentionally changed | **Done** — `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a`; 169 tests passed |
+| D-X3 | Request digest canonicalization | Q4 cross-process intent | Key-permutation or construction-order tests; no unauthorized digest change | Not started |
+| D-X4 | NIP-34 coordinate predicate | Q8 trust-boundary ruling | Differential construction/signing gate and error tests; stricter `validate_repo_address` is not substituted | Not started |
+| D-X5 | Scenario mutation generation guard | Q5 stale-response behavior | Failing stale-response test first, then current-response and stale-response tests after the guard; D2 behavior is restored if Q5 is rejected | Not started |
+
+Each remaining row also needs its net-line estimate appended to §9.1 after the ruling and before any edit. Validation commands and rollback points are in §7.2.
+
+### 11.2 Rejected or separately deferred
+
+| ID | Item | Reason | Re-entry condition |
 |---|---|---|---|
-| D-X1 | Shared graph interaction kernel | Home/cycle decision and policy divergence; C's `hkask-viz-core` suggestion is invalid for the event-graph widget | Q1 approval plus a differential fit/zoom/hit-test matrix |
-| D-X2 | Nostr host/secret predicate reconciliation | SSRF-adjacent semantics require Q2 | Q2 ruling and host-set agreement tests |
-| D-X3 | Request digest canonicalization | Cross-process intent unknown | Q4 ruling and key-permutation or construction-order tests |
-| D-X4 | NIP-34 coordinate predicate | Independent trust-boundary gates; only ten duplicated lines | Q8 approval and differential gate/error tests |
 | — | Passphrase generator consolidation | No neutral home; would add CSPRNG deps to `hkask-types` or couple wallet-core to keystore | Approved dependency home and security review |
 | — | `hkask-tool-invoker` taxonomy tests | Add-only test work; excluded from this refactor ledger | Separate operator-approved test-hardening task |
 | — | Panel tabs / annotation editors | Low-value generic abstraction for four call sites | A concrete repeated behavior/theme change |
@@ -510,7 +564,7 @@ Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697
 
 ## 12. Verification log and acceptance checklist
 
-### 12.1 Run in this session
+### 12.1 Run during planning (baseline at `8369fe5406`)
 
 | Check | Result |
 |---|---|
@@ -530,25 +584,88 @@ Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697
 
 ### 12.2 Not run
 
-Every safety-net pin and mutation check, every per-phase validation command in §7, all post-change clone scans and numstat reconciliations, and every conditional backlog item is **not run**. Baseline green results are not evidence that a proposed refactor compiles or preserves behavior.
+All D-X3–D-X5 validation commands, post-change clone scans, and numstat reconciliations not listed in §12.3 remain **not run**. Baseline green results are not evidence that an unexecuted refactor compiles or preserves behavior. D1–D11, D-X1, and D-X2 exceptions are listed explicitly below.
 
-### 12.3 Acceptance checklist
+### 12.3 Executed after approval
+
+| Phase | Check | Result |
+|---|---|---|
+| D1 | `bash kask/scripts/test -p hkask-storage` (before DM work) | 111 passed |
+| D1 | `bash kask/scripts/test -p kask_bridge -- dm_store_rejects_nul_passphrase_before_creating_database` | 1 passed; the test was red before the guard because the old error echoed the passphrase, and green after the pre-open guard |
+| D1 | `bash kask/scripts/test -p hkask-storage -p kask_bridge` | 545 passed, 0 skipped |
+| D1 | `./script/clippy -p hkask-storage -p kask_bridge` | The `cargo clippy` phase passed. Wrapper exit 1 at `cargo machete`: security-owned `won-regtest` has unused `zeroize`; not modified by this refactor |
+| D1 | Transient characterization mutants for quote escaping and NUL wording | Both killed; both mutations reverted |
+| D1 | `cargo fmt --all -- --check` | exit 0 |
+| D1 | Commits | `5795b21f56` storage structure, `cc0bb6ccbd` storage NUL behavior, `189ad6ca93` DM pre-open NUL guard; actual net +154 |
+| D2 | `bash kask/scripts/test -p scenarios_panel` | 21 passed, 0 skipped |
+| D2 | `./script/clippy -p scenarios_panel` | exit 0, including `--deny warnings`, `cargo machete`, unused-dep, and proto checks |
+| D2 | `cargo fmt --all -- --check` | exit 0 |
+| D2 | Commit | `91c12f158c`; actual net +286 (production -124, tests +410) |
+| D3 | `bash kask/scripts/test -p hkask-panel-ui -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel` | 299 passed, 0 skipped |
+| D3 | `./script/clippy -p hkask-panel-ui -p kanban_panel -p scenarios_panel -p media_panel -p nostr_panel` | The `cargo clippy` phase passed. Wrapper exit 1 at `cargo machete`: security-owned `won-regtest` has unused `zeroize`; not modified by this refactor |
+| D3 | `cargo fmt --all -- --check` | exit 0 |
+| D3 | Commit | `9bed0db2d8`; actual net -11 (production -20, tests +9) |
+| D4 | `bash kask/scripts/test -p hkask-mcp-server -p hkask-mcp-wallet` | 99 passed, 0 skipped, including the child-process env contract test |
+| D4 | `bash kask/scripts/test -p kask_bridge -- all_mcp_servers_allowlists_match_source_env_reads` | 1 passed; the allowlist oracle recognizes `parse_env_warn_trimmed` |
+| D4 | `./script/clippy -p hkask-mcp-server -p hkask-mcp-wallet` | The `cargo clippy` phase passed. Wrapper exit 1 at `cargo machete`: `hkask-storage` has unused `sqlite-vec` and security-owned `won-regtest` has unused `zeroize`; neither is modified by this refactor |
+| D4 | `cargo fmt --all -- --check` | exit 0 |
+| D4 | Commits | `8d2b31d914` numeric caps (net +165), `b08a3d87f2` strict mainnet bool (net +38); combined net +203 |
+| D5 | `bash kask/scripts/test -p nostr_panel` | 84 passed, 0 skipped; accepted, zero-relay, malformed, transport, immediate, and re-entrancy cases covered |
+| D5 | `./script/clippy -p nostr_panel` | The `cargo clippy` phase passed after one redundant-clone fix. Wrapper exit 1 at `cargo machete`: `hkask-storage` has unused `sqlite-vec` and security-owned `won-regtest` has unused `zeroize` |
+| D5 | `cargo fmt --all -- --check` | exit 0 |
+| D5 | Commit | `70d36ce746`; actual net +120 (production -129, tests +249) |
+| D6 | `bash kask/scripts/test -p hkask-ipc-wire -p hkask-mcp-nostr-blossom -p hkask-mcp-nostr-client` | 125 passed, 0 skipped |
+| D6 | `./script/clippy -p hkask-ipc-wire -p hkask-mcp-nostr-blossom -p hkask-mcp-nostr-client` | The `cargo clippy` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D6 | `cargo fmt --all -- --check` | exit 0 |
+| D6 | Commit | `0c9cd3d012`; actual net +17 (production -6, tests +23). An earlier draft accidentally included staged security hunks; D6 and the security commit were rebuilt with an identical final tree (`7db244d944…`) so D6 contains only the mapping and security changes remain in security commit `99dd75ee57` |
+| D7 | `bash kask/scripts/test -p hkask-types -p hkask-nostr-signer -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom -p hkask-wallet-core` | 297 passed, 0 skipped |
+| D7 | `./script/clippy -p hkask-types -p hkask-nostr-signer -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom -p hkask-wallet-core -p won-interop-a -p won-interop-b -p won-regtest` | The `cargo clippy` phase passed, including all three interop packages. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D7 | `cargo fmt --all -- --check` | exit 0 |
+| D7 | Commit | `b5a060b092`; actual net +13 (production -6, tests +19) |
+| D8 | `bash kask/scripts/test -p hkask-mcp-experimentation` | 57 passed, 0 skipped |
+| D8 | `./script/clippy -p hkask-mcp-experimentation` | The `cargo clippy` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D8 | `cargo fmt --all -- --check` | exit 0 |
+| D8 | Commit | `137063f35f`; actual net +69 (production +13, tests +56) |
+| D9 | `bash kask/scripts/test -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom` | 111 passed, 0 skipped; the macro-generated count and boolean-position tests pass |
+| D9 | `./script/clippy -p hkask-mcp-nostr-client -p hkask-mcp-nostr-blossom` | The `cargo clippy` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D9 | `cargo fmt --all -- --check` | exit 0 |
+| D9 | Commit | `1ef19f90bc`; actual net -34 (test removal only) |
+| D10 | `bash kask/scripts/test -p media_panel` | 149 passed, 0 skipped; test names and assertions preserved |
+| D10 | `./script/clippy -p media_panel` | The `cargo clippy` phase passed after one lifetime cleanup. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D10 | `cargo fmt --all -- --check` | exit 0 |
+| D10 | Commit | `c22661cda1`; actual net -60 (test-only) |
+| D11 | `bash kask/scripts/test -p scenarios_panel` | 22 passed, 0 skipped |
+| D11 | `./script/clippy -p scenarios_panel` | The `cargo clippy` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D11 | `cargo fmt --all -- --check` | exit 0 |
+| D11 | Commit | `03077200e3`; actual net +11 (production -7, tests +18) |
+| D-X1 | `bash kask/scripts/test -p hkask-graph-core -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel` | 117 passed, 0 skipped, including 5 kernel differential tests and both widgets' policy pins |
+| D-X1 | `./script/clippy -p hkask-graph-core -p hkask-graph-widget -p hkask-composition-graph-widget -p scenarios_panel -p composition_panel` | The `cargo clippy` phase passed. Wrapper exit 1 at the same unrelated `cargo machete` findings |
+| D-X1 | `cargo fmt --all -- --check` | exit 0 |
+| D-X1 | Commit | `070533c35f`; actual net +323 (production +133, tests +190); adds the 56th active package, `hkask-graph-core` |
+| D-X2 | `bash kask/scripts/test -p hkask-nostr-core -p hkask-mcp-nostr-relay` (structural extraction) | 111 passed, 0 skipped; relay behavior unchanged while its local detector was deleted |
+| D-X2 | Pre-fix red runs for both intentional behavior changes | Client `a_secret_key_is_refused_without_being_decoded_or_repeated` failed `NotAnIdentifier` versus `SecretKey` before shared recognition, then passed; relay `a_single_label_sync_relay_domain_is_refused` failed with `Ok(wss://intranet)` before `is_public_fqdn`, then passed |
+| D-X2 | `bash kask/scripts/test -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client` (final) | 169 passed, 0 skipped; Q2b's intermediate client suite was 168 passed before Q2a added one relay test |
+| D-X2 | `./script/clippy -p hkask-nostr-core -p hkask-mcp-nostr-relay`; `./script/clippy -p hkask-mcp-nostr-relay -p hkask-mcp-nostr-client` | Both `cargo clippy --all-targets --all-features -- --deny warnings` phases passed. Wrapper exit 1 at the same unrelated `cargo machete` findings (`hkask-storage`/`sqlite-vec`, `won-regtest`/`zeroize`) |
+| D-X2 | `cargo fmt --all -- --check` | exit 0 after all three D-X2 commits; scoped package format checks also passed |
+| D-X2 | Commits | `c91b42dd75` shared recognition (net +61), `85a5a18d52` client copied-secret recognition (net -2), `9cc0d76a6a` public sync FQDNs (net +13); combined actual net +72 (production +4, tests +68) |
+
+### 12.4 Acceptance checklist
 
 | Criterion | Status |
 |---|---|
 | Scope counts, classes, and exclusions explicit; `wa-read` and the two benchmark crates included | **Pass** — §2 |
 | Findings cite `file:line` and anchors; empirical findings cite their oracle | **Pass for the plan** — §3–§5 and the correction evidence in §1.2 |
-| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass as plan; not run** — §5 and §7 |
+| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass as plan; D1–D11, D-X1, and D-X2 run; D-X3–D-X5 not run** — §5, §7, §12.3 |
 | Every change names what it replaces/deletes; no add-only production proposal | **Pass as plan** — §5 target map, §9, and D9's explicit test deletion |
-| Removal ledger arithmetically balances and requires measured reconciliation | **Pass as estimate** — §9: 780 removed, 730 added, net -50 |
+| Removal ledger arithmetically balances and requires measured reconciliation | **Pass as estimate plus measured completed actuals** — planning 697 removed / 688 added / net -9; D-X1 +323 and D-X2 +72 actual; D-X3–D-X5 estimates are gated before implementation |
 | Test evolution and stale tests are explicit | **Pass as plan** — §6 and D9's named deletions |
-| Each phase has a stop condition; structure and behavior are separated | **Pass as plan** — §7; D4/D8/Q5 are explicit behavior changes |
-| Honest run/not-run separation | **Pass** — §12.1 and §12.2 |
+| Each phase has a stop condition; structure and behavior are separated | **Pass as plan and executed phases** — §7; D4/D8/D-X5 and both D-X2 behavior changes are explicit; D-X2 structural extraction was committed separately |
+| Honest run/not-run separation | **Pass** — §12.1–§12.4 |
 | Operator decisions surfaced, not silently chosen | **Pass as plan** — §10 Q1–Q10 |
 
 ## Appendix A. Scope-unit alignment register
 
-Every active package has one alignment entry; the three named exclusions are listed separately. `K` means "keep: no candidate survived the bounded clone/dependency/depth probes" — it is not a proof of optimal design or a full code review. `S` means supporting Criterion harness; zero unit tests is expected. `D#` points to the selected plan-D phase; `D-X#` points to the conditional backlog. Inspection oracle: root `Cargo.toml:259-322` (kask/MCP), `:292-306` (GPUI), the package paths below, the filesystem census, and nextest discovery.
+Every active package has one alignment entry; the three named exclusions are listed separately. `K` means "keep: no candidate survived the bounded clone/dependency/depth probes" — it is not a proof of optimal design or a full code review. `S` means supporting Criterion harness; zero unit tests is expected. `D#` points to the selected plan-D phase; `D-X#` points to included ruling-gated work. Inspection oracle: root `Cargo.toml:259-322` (kask/MCP), `:292-306` (GPUI), the package paths below, the filesystem census, and nextest discovery.
 
 | Alignment | Packages and inspected paths |
 |---|---|
@@ -562,11 +679,15 @@ Every active package has one alignment entry; the three named exclusions are lis
 | D10 — media test setup | `media_panel` (`crates/media_panel`) |
 | K — MCP/service, no selected change | `hkask-mcp-corpus`, `hkask-mcp-curator`, `hkask-mcp-kata-kanban`, `hkask-mcp-media`, `hkask-mcp-nostr-relay`, `hkask-mcp-research`, `hkask-mcp-scenarios` (all under `kask/mcp-servers/`) |
 | K — GPUI/widget, no selected change | `hkask-viz-core`, `hkask-media-widget`, `hkask-kanban-widget`, `hkask-scenarios-widget`, `composition_panel`, `hkask-steer` (all under `crates/`) |
-| D-X1 — conditional graph kernel | `hkask-graph-widget`, `hkask-composition-graph-widget` (`crates/*`); no action before Q1 |
+| D-X1 — included graph kernel after Q1 | `hkask-graph-core`, `hkask-graph-widget`, `hkask-composition-graph-widget` (`crates/*`); neutral kernel home approved, no action before Q1 |
+| D-X2 — Nostr host/secret predicates, executed | `hkask-mcp-nostr-relay`, `hkask-mcp-nostr-client`; additional alignments of already-counted packages, not new scope units |
+| D-X3 — included request digest after Q4 | `hkask-mcp-experimentation`, `hkask-kata-kanban`; additional alignments, not new scope units |
+| D-X4 — included NIP-34 predicate after Q8 | `hkask-git-nostr`; additional alignment, not a new scope unit |
+| D-X5 — included scenario generation guard after Q5 | `scenarios_panel`; additional alignment, not a new scope unit |
 | K — dispatch support, test debt separate | `hkask-tool-invoker` (`crates/hkask-tool-invoker`); Q10 decides a standalone test-hardening task |
 | S — Criterion supporting harnesses | `hkask-media-benchmarks`, `hkask-scenarios-benchmarks` (`crates/*`) |
 | Named exclusions — independent verification | `won-interop-a`, `won-interop-b`, `won-regtest` (`kask/crates/hkask-won/interop/*`); no production dedup, compile checks only when dependencies change |
 
-Coverage check: 28 top-level library packages (21 K + 2 D1 + 1 D4 + 4 D6/D7/D9) + 11 MCP packages (1 D4 + 2 D6/D7/D9 + 1 D8 + 7 K) + 16 GPUI packages (6 K + 5 panel/UI + 2 D-X1 + 1 tool-invoker + 2 S) + 3 named exclusions = 58. A package appearing in more than one functional row (for example `nostr_panel` in D3 and D5) is one inventory unit, not an extra package.
+Coverage check: 28 top-level library packages (21 K + 2 D1 + 1 D4 + 4 D6/D7/D9) + 11 MCP packages (1 D4 + 2 D6/D7/D9 + 1 D8 + 7 K) + 17 GPUI packages (6 K + 5 panel/UI + 3 D-X1 + 1 tool-invoker + 2 S) + 3 named exclusions = 59. A package appearing in more than one functional row (for example `nostr_panel` in D3 and D5) is one inventory unit, not an extra package.
 
-*End of plan D. Execution requires operator selection, the Q3/Q9 rulings for the affected behavior phases, safety nets, and pathspec commits.*
+*End of plan D. D1–D11, D-X1, and D-X2 are executed; Q1, Q2, Q3, Q6, and Q9 are resolved. D-X3–D-X5 remain included but require Q4, Q8, and Q5 respectively before implementation.*
