@@ -5,6 +5,7 @@
 //! staging temp file under `<store_dir>/tmp/` before atomic rename.
 
 use std::collections::hash_map::RandomState;
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -89,6 +90,48 @@ impl StorageError {
 pub struct BlobStore {
     root: PathBuf,
     conn: Mutex<Connection>,
+}
+
+/// Cross-process mutation lock for one store directory. Advisory and
+/// cooperative: every mutating path in this module takes it before changing
+/// blobs, owners, or tombstones, so an upload cannot interleave with a
+/// last-owner delete's tombstone/unlink/finalize sequence.
+struct StoreLock {
+    file: File,
+}
+
+impl StoreLock {
+    fn acquire(root: &Path) -> Result<Self, StorageError> {
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(root.join("store.lock"))
+            .map_err(StorageError::io("failed to open store lock"))?;
+        file.lock()
+            .map_err(StorageError::io("failed to lock store"))?;
+        Ok(Self { file })
+    }
+
+    #[cfg(test)]
+    fn try_acquire(root: &Path) -> Result<Self, StorageError> {
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(root.join("store.lock"))
+            .map_err(StorageError::io("failed to open store lock"))?;
+        file.try_lock().map_err(|error| {
+            StorageError::io("failed to lock store")(std::io::Error::other(error))
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 /// Per-process random key and counter for staging names. `RandomState` is
@@ -383,6 +426,7 @@ impl BlobStore {
         pubkey_hex: &str,
         max_bytes: u64,
     ) -> Result<CommitOutcome, StorageError> {
+        let _store_lock = StoreLock::acquire(&self.root)?;
         // A tombstoned blob is logically gone. Finish its cleanup before a
         // same-hash upload can reuse the path, otherwise the pending unlink
         // could delete the newly uploaded bytes.
@@ -491,6 +535,7 @@ impl BlobStore {
         sha256: &str,
         pubkey_hex: &str,
     ) -> Result<DeleteOutcome, StorageError> {
+        let _store_lock = StoreLock::acquire(&self.root)?;
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let tx = conn
             .unchecked_transaction()
@@ -593,6 +638,7 @@ impl BlobStore {
     /// Retry every tombstone. The first failure is returned after all entries
     /// have been attempted; successful entries are finalized and removed.
     pub fn retry_pending_deletions(&self) -> Result<(), StorageError> {
+        let _store_lock = StoreLock::acquire(&self.root)?;
         let mut first_error = None;
         for sha256 in self.pending_deletion_hashes()? {
             if let Err(error) = self.retry_pending_deletion(&sha256) {
@@ -776,6 +822,78 @@ mod deletion_tests {
         let reopened = BlobStore::open(directory.path().join("store")).expect("reopen store");
         assert_eq!(reopened.pending_deletion_count().expect("pending"), 0);
         assert!(reopened.get_blob(&sha256).expect("get").is_none());
+    }
+
+    #[test]
+    fn store_lock_excludes_a_second_handle() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let first = StoreLock::acquire(directory.path()).expect("first lock");
+        assert!(
+            StoreLock::try_acquire(directory.path()).is_err(),
+            "a second handle must not acquire the store lock"
+        );
+        drop(first);
+        assert!(
+            StoreLock::try_acquire(directory.path()).is_ok(),
+            "releasing the first lock must admit the next handle"
+        );
+    }
+
+    #[test]
+    fn concurrent_upload_and_last_owner_delete_preserve_successful_upload() {
+        let (directory, store_a, sha256, owner_a) = store_with_blob();
+        let store_b = BlobStore::open(directory.path().join("store")).expect("open store B");
+        let bytes = b"tombstone test payload";
+        let (staged_b, mut file) = store_b.create_staged_file().expect("stage B");
+        file.write_all(bytes).expect("write B");
+        drop(file);
+        let owner_b = "b".repeat(64);
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+
+        let delete_thread = {
+            let barrier = barrier.clone();
+            let sha256 = sha256.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                let result = store_a.delete_owner(&sha256, &owner_a);
+                (store_a, result)
+            })
+        };
+        let upload_thread = {
+            let barrier = barrier.clone();
+            let sha256 = sha256.clone();
+            let owner_b = owner_b.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                let result = store_b.commit_blob(
+                    &staged_b,
+                    &sha256,
+                    "application/octet-stream",
+                    bytes.len() as u64,
+                    &owner_b,
+                    0,
+                );
+                (store_b, result)
+            })
+        };
+
+        let (_store_a, delete_result) = delete_thread.join().expect("delete thread");
+        let (_store_b, upload_result) = upload_thread.join().expect("upload thread");
+        assert!(delete_result.is_ok(), "delete failed: {delete_result:?}");
+        assert!(upload_result.is_ok(), "upload failed: {upload_result:?}");
+
+        let store = BlobStore::open(directory.path().join("store")).expect("reopen store");
+        let owned = store
+            .list_by_owner_in_range(Some(&owner_b), None, None, 10)
+            .expect("list B's blobs");
+        assert!(
+            owned.iter().any(|record| record.sha256 == sha256),
+            "a successful upload must remain owned and readable"
+        );
+        assert!(
+            store.blob_path(&sha256).exists(),
+            "a successful upload's bytes must remain"
+        );
     }
 }
 

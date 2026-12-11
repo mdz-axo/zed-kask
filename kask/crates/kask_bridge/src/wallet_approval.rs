@@ -1142,14 +1142,17 @@ async fn finalize_after_approval(
             .reserve(policy, intent, now_secs)
             .map_err(policy_refusal_to_ipc)?
     };
-    if let Err(error) = persist_spend_ledger(&ledger.lock().unwrap_or_else(|p| p.into_inner())) {
-        if let Ok(mut guard) = ledger.lock() {
-            guard.release(&intent.intent_id);
+    {
+        let mut ledger_guard = ledger
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Err(error) = persist_spend_ledger(&ledger_guard) {
+            ledger_guard.release(&intent.intent_id);
+            return Err(refusal(
+                "Unavailable",
+                format!("wallet spend ledger could not be persisted: {error}"),
+            ));
         }
-        return Err(refusal(
-            "Unavailable",
-            format!("wallet spend ledger could not be persisted: {error}"),
-        ));
     }
 
     let approval_id = uuid::Uuid::new_v4().to_string();
@@ -1788,6 +1791,27 @@ mod tests {
         );
 
         revoke_delegation_grant(&server);
+    }
+
+    #[test]
+    fn spend_ledger_persist_does_not_hold_guard_across_error_branch() {
+        let source = include_str!("wallet_approval.rs");
+        let start = source
+            .find("async fn finalize_after_approval")
+            .expect("finalize_after_approval exists");
+        let end = source[start..]
+            .find("async fn finalize_won_after_approval")
+            .map(|offset| start + offset)
+            .expect("next finalizer exists");
+        let body = &source[start..end];
+        assert!(
+            !body.contains("persist_spend_ledger(&ledger.lock()"),
+            "the persist call must not hold a temporary guard into the error branch"
+        );
+        assert!(
+            body.contains("let mut ledger_guard = ledger"),
+            "the persist path must use a named guard"
+        );
     }
 
     #[gpui::test]

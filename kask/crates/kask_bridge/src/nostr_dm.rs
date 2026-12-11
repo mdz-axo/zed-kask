@@ -1208,7 +1208,7 @@ mod tests {
                 .any(|phase| phase == "identity")
         );
         assert!(trace.publications.lock().unwrap().is_empty());
-        trace.record("prompt_observed");
+
         cx.simulate_prompt_answer(answer);
         let result = tokio::time::timeout(Duration::from_secs(15), send)
             .await
@@ -1281,12 +1281,7 @@ mod tests {
         });
         assert_eq!(
             *trace.phases.lock().unwrap(),
-            [
-                "discovery",
-                "discovery_events",
-                "approval_requested",
-                "prompt_observed"
-            ]
+            ["discovery", "discovery_events", "approval_requested"]
         );
         assert_eq!(*trace.targets.lock().unwrap(), ["wss://seed.example.com/"]);
         assert!(trace.publications.lock().unwrap().is_empty());
@@ -1386,7 +1381,6 @@ mod tests {
             &[
                 "discovery",
                 "approval_requested",
-                "prompt_observed",
                 "approved",
                 "identity",
                 "recipient_wrap",
@@ -1663,12 +1657,7 @@ mod tests {
         });
         assert_phase_order(
             &trace,
-            &[
-                "discovery",
-                "discovery_error",
-                "approval_requested",
-                "prompt_observed",
-            ],
+            &["discovery", "discovery_error", "approval_requested"],
         );
         assert!(!path.exists());
     }

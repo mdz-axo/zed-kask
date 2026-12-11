@@ -38,10 +38,7 @@ impl ArchiveBudget {
 
 /// Read a compressed Office file without allowing a race past the cap.
 pub(super) fn read_compressed(path: &str) -> Result<Vec<u8>, BackendError> {
-    read_compressed_with_budget(path, ArchiveBudget::DEFAULT)
-}
-
-fn read_compressed_with_budget(path: &str, budget: ArchiveBudget) -> Result<Vec<u8>, BackendError> {
+    let budget = ArchiveBudget::DEFAULT;
     let file = std::fs::File::open(path).map_err(|source| BackendError::Read {
         path: path.to_string(),
         source,
@@ -67,14 +64,7 @@ fn read_compressed_with_budget(path: &str, budget: ArchiveBudget) -> Result<Vec<
 
 /// Preflight an archive at `path` using the production budget.
 pub(super) fn preflight_path(path: &str, format: &'static str) -> Result<(), BackendError> {
-    preflight_path_with_budget(path, format, ArchiveBudget::DEFAULT)
-}
-
-fn preflight_path_with_budget(
-    path: &str,
-    format: &'static str,
-    budget: ArchiveBudget,
-) -> Result<(), BackendError> {
+    let budget = ArchiveBudget::DEFAULT;
     let file = std::fs::File::open(path).map_err(|source| BackendError::Read {
         path: path.to_string(),
         source,

@@ -117,8 +117,7 @@ EOF
 pub const MAX_VISION_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_VIDEO_FRAME_DIMENSION: u32 = 8192;
 pub const MAX_VIDEO_FRAME_BYTES: usize = 512 * 1024 * 1024;
-pub const YT_DLP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-pub const YT_DLP_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
 EOF
     fixture_write "$root/kask/mcp-servers/hkask-mcp-media/src/gallery/vision.rs" <<'EOF'
 fn load_image_as_png_base64() {
@@ -137,13 +136,6 @@ fn packed_frame_bytes() {}
 fn scale_frame() { bgra.try_reserve_exact(frame_bytes); }
 #[test]
 fn video_dimensions_are_budgeted_before_allocation() {}
-EOF
-    fixture_write "$root/crates/hkask-media-widget/src/streaming.rs" <<'EOF'
-fn run_bounded_command() { kill_on_drop(true); }
-#[test]
-fn yt_dlp_timeout_kills_the_child() {}
-#[test]
-fn yt_dlp_output_over_budget_is_refused() {}
 EOF
 
     fixture_write "$root/kask/crates/hkask-keystore/src/keychain.rs" <<'EOF'

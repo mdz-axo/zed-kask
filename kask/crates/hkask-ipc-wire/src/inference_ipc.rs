@@ -252,9 +252,11 @@ pub enum InferenceMethod {
     WalletNwcQuery,
 
     /// Execute one wallet tool against the editor-hosted wallet engine.
-    /// Uses `wallet_tool_name` and `wallet_tool_args` from `InferenceParams`,
-    /// gated by [`WALLET_DB_UNLOCK_GRANT`]. The editor owns the seed and
-    /// SQLCipher passphrase; the child never receives either.
+    /// Uses `wallet_tool_name` and `wallet_tool_args` from `InferenceParams`.
+    /// Read-only wallet tools are gated by [`WALLET_DB_UNLOCK_GRANT`];
+    /// spend-bearing tools additionally require [`WALLET_SPEND_APPROVE_GRANT`].
+    /// The editor owns the seed and SQLCipher passphrase; the child never
+    /// receives either.
     WalletToolCall,
 }
 

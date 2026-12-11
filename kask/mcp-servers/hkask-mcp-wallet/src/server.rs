@@ -265,10 +265,11 @@ impl WalletServer {
                 "wallet remote is not configured",
             ));
         };
-        client
+        let result = client
             .wallet_tool_call(tool_name, arguments)
             .await
-            .map_err(Self::remote_call_error)
+            .map_err(Self::remote_call_error)?;
+        Ok(hkask_types::tool_response::unwrap_tool_envelope(result))
     }
 }
 

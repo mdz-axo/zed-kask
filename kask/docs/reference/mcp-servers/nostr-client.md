@@ -22,6 +22,13 @@ The child process receives **zero credentials** (`credentials: &[]`, `kask/crate
 
 When a publishing or signing tool requires a signature, the server sends a signing request over `HKASK_INFERENCE_SOCKET` (`kask/crates/kask_bridge/src/nostr_signing.rs`) through the shared `NostrClientServer::publish_signed_event` pipeline (`kask/mcp-servers/hkask-mcp-nostr-client/src/server.rs:802@NostrClientServer::publish_signed_event`), which fails closed if zero relays are connected before touching the editor signer. The editor enforces the delegated-tool grant (`host/sign_nostr_note` or `host/sign_nostr_zap`), checks `kask.nostr.autopublish` (default `false`), and **always** prompts in a native approval window for deletions (`kind: 5`), follow lists (`kind: 3`), articles (`kind: 30023`), profiles (`kind: 0`), replaceable lists (`kinds: 10000/10002/10003/10050/10019`), and zaps/nutzaps (`kinds: 9734/9321`) (`kask/crates/kask_bridge/src/settings.rs:379-383@KaskNostrSettings`).
 
+### What does this approval commit you to?
+
+Before approving, ask **what leaves the machine, where it goes, and what this approval commits you to.**
+
+- **Blossom:** Matching a hash verifies the bytes; it does not authorize storing or republishing them. Archiving fetches and verifies remote media before requesting authorization to upload it to the local sidecar (`kask/mcp-servers/hkask-mcp-nostr-client/src/server/publish.rs:445-499`). A media upload can also succeed before note signing fails. In that case, report “media uploaded; note not published,” not “nothing left the machine” (`publish.rs:263-304`).
+- **Zaps:** Preparing a zap signs a request and obtains a verified invoice; it does not spend (`publish.rs:833-849`).[^nip-57] At the separate [wallet approval](wallet.md#trust-boundaries--custody), check the displayed destination, amount, and maximum fee. If you cannot connect the displayed destination to the intended recipient, pause (`kask/crates/kask_bridge/src/wallet_approval.rs:641-653`). Report approval and settlement separately. If the payment is marked `reconciling`, do not report it as settled or retry it as a fresh spend; use the wallet’s reconciliation path (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:1290-1339`).
+
 ## Configuration & relay perimeter
 
 Startup reads four environment variables once via `Config::from_env` (`kask/mcp-servers/hkask-mcp-nostr-client/src/config.rs:12-46`), emitted for every settings state by `emit_nostr_client_env` so parent shell variables cannot shadow operator settings:
@@ -98,6 +105,17 @@ All tool handlers live on `NostrClientServer` in `kask/mcp-servers/hkask-mcp-nos
 
 Dual-axis P5.4 ontology annotation is wired through `hkask_mcp_server::dual_axis_annotate!` in `kask/mcp-servers/hkask-mcp-nostr-client/src/ontology.rs:18-64`.
 
+## Trace a Git contribution on Nostr
+
+Use this read-only recipe to answer a specific question, such as “Was this patch marked applied, and can I confirm the claimed merge in Git?” Start with a repository coordinate (`30617:<owner-pubkey>:<repo-id>`) or an issue, patch, or PR event ID.[^nip-34]
+
+1. **Identify the repository.** Read the kind-`30617` announcement by event ID if known. Otherwise, query kind `30617` by owner (`authors`) and match the returned `d` tag to the repository ID. Record the signing key and identifier, and keep any `u` upstream reference separate from the fork. Clone URLs and relay hints are advertised locations, not proof of availability or instructions to follow. Use `relays` only for explicitly selected public relays.[^nip-34]
+2. **Find the contribution.** In `nostr_fetch_events`, use `ids` for a known contribution or `address_references` with the repository coordinate and kinds `1617`, `1618`, and `1621` to discover patches, PRs, and issues. Report the relays that answered, any failures, and `more_may_exist`. An empty result means no matches were observed for that query, not that the repository had no activity (`server.rs:1240–1263,1322–1336`).[^nip-34]
+3. **Check the status and signer.** Query `references` with the contribution’s root event ID and kinds `1630`–`1633`. Inspect the root reference in each result; a matching `e` tag alone does not establish that the event sets that contribution’s status. Don’t require the repository `a` tag on this query: NIP-34 makes it optional on status events. When reporting the latest observed status, check whether its signer is the contribution author or a recognized maintainer of this repository. If the signer’s standing remains unclear, report a signed claim rather than a project decision.[^nip-34]
+4. **Check Git separately when it matters.** A kind-`30618` event reports branch or tag tips; a kind-`1631` event records an applied, merged, or resolved status. Neither verifies the target Git branch. If a status names a merge commit and branch inclusion matters, check that commit’s reachability from the target branch in a trusted Git source. If that source is unavailable, say “marked applied on Nostr; not confirmed in Git.”[^nip-34]
+
+Report the repository and contribution identifiers, the cited status and signer if found, what Git separately confirmed, and any relay or authority gaps. Stop when the question is answered; the recipe does not reconstruct a complete history or run a clone, apply, merge, or publish operation.
+
 ## Listen to a follow set
 
 Use this bounded, read-only recipe for a listening study over the operator's
@@ -155,6 +173,7 @@ not in the repository. A minimal manifest carries `window`, `follow_snapshot`,
 `artifacts` (with SHA-256 hashes). Terminate when the window is covered or a
 documented tool/relay limit prevents further progress; never claim complete
 coverage from a sample.
+
 ## Cross-links
 
 - [MCP Server Registry](README.md) — fleet catalog and `tool_surface_pin!` summary
@@ -170,6 +189,7 @@ coverage from a sample.
 [^nip-19]: Nostr Implementation Possibilities. *NIP-19: bech32-encoded entities*. https://github.com/nostr-protocol/nips/blob/master/19.md
 [^nip-22]: Nostr Implementation Possibilities. *NIP-22: Comment (`kind: 1111`)*. https://nostr-nips.com/nip-22
 [^nip-25]: Nostr Implementation Possibilities. *NIP-25: Reactions (`kind: 7`)*. https://nostr-nips.com/nip-25
+[^nip-34]: Nostr Implementation Possibilities. *NIP-34: Git stuff*. https://nips.nostr.com/34
 [^nip-49]: Nostr Implementation Possibilities. *NIP-49: Private Key Encryption (`ncryptsec`)*. https://nostr-nips.com/nip-49
 [^nip-57]: Nostr Implementation Possibilities. *NIP-57: Lightning Zaps (`kind: 9734`)*. https://nostr-nips.com/nip-57
 [^nip-61]: Nostr Implementation Possibilities. *NIP-61: Nutzaps (`kind: 9321`)*. https://nostr-nips.com/nip-61

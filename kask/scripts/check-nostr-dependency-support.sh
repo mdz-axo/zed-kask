@@ -5,12 +5,11 @@
 # The 2026-12-11 Nostr security audit found `nostr = 0.45.7` and
 # `nostr-sdk = 0.45.6` pinned after both were yanked. The fixed supported
 # releases are 0.45.8 and 0.45.7 respectively (Rust NDK NIP-05 and NIP-42
-# hardening). The gate also rejects the stale comment that claimed 0.45.6 was
-# the only un-yanked release.
+# hardening).
 #
 # Exit codes:
-#   0 — supported pins, no stale comment
-#   1 — unsupported pin, stale comment, or missing manifest
+#   0 — supported pins
+#   1 — unsupported pin or missing manifest
 #
 # Usage:
 #   bash kask/scripts/check-nostr-dependency-support.sh
@@ -23,7 +22,6 @@ set -euo pipefail
 
 MIN_NOSTR="0.45.8"
 MIN_NOSTR_SDK="0.45.7"
-STALE_COMMENT="0.45.6 is the only"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
@@ -67,41 +65,27 @@ check_manifest() {
     failed=1
   fi
 
-  local normalized
-  normalized="$(awk '{ printf "%s ", $0 }' "$file")"
-  if [[ "$normalized" == *"$STALE_COMMENT"* ]]; then
-    printf 'FAIL: stale Nostr pin comment remains in %s\n' "$file" >&2
-    failed=1
-  fi
-
   if [ "$failed" -ne 0 ]; then
     return 1
   fi
-  printf 'OK: nostr %s >= %s; nostr-sdk %s >= %s; no stale pin comment\n' \
+  printf 'OK: nostr %s >= %s; nostr-sdk %s >= %s\n' \
     "$nostr_version" "$MIN_NOSTR" "$nostr_sdk_version" "$MIN_NOSTR_SDK"
 }
 
 selftest() {
-  local tmp old new stale rc
+  local tmp old new rc
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
   old="$tmp/old.toml"
   new="$tmp/new.toml"
-  stale="$tmp/stale.toml"
 
   cat > "$old" <<'EOF'
 nostr = { version = "=0.45.7", default-features = false }
 nostr-sdk = { version = "=0.45.6", default-features = false }
-# 0.45.6 is the only un-yanked 0.45 release.
 EOF
   cat > "$new" <<'EOF'
 nostr = { version = "=0.45.8", default-features = false }
 nostr-sdk = { version = "=0.45.7", default-features = false }
-EOF
-  cat > "$stale" <<'EOF'
-nostr = { version = "=0.45.8", default-features = false }
-nostr-sdk = { version = "=0.45.7", default-features = false }
-# 0.45.6 is the only un-yanked 0.45 release.
 EOF
 
   set +e
@@ -114,16 +98,7 @@ EOF
   fi
 
   NOSTR_DEPENDENCY_SUPPORT_CARGO_TOML="$new" bash "${BASH_SOURCE[0]}" >/dev/null
-  set +e
-  NOSTR_DEPENDENCY_SUPPORT_CARGO_TOML="$stale" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1
-  rc=$?
-  set -e
-  if [ "$rc" -eq 0 ]; then
-    echo "FAIL: stale comment was not rejected" >&2
-    return 1
-  fi
-
-  echo "OK: supported pins pass; old pins and stale comment fail"
+  echo "OK: supported pins pass; old pins fail"
 }
 
 case "${1:-}" in

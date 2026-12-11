@@ -32,6 +32,42 @@ static WALLET_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WALLET_TOOL_TX: std::sync::Mutex<Option<mpsc::Sender<WalletToolRequest>>> =
     std::sync::Mutex::new(None);
 
+/// Editor-only grant key. Keeping it distinct from the child's `wallet` grant
+/// prevents the runtime from replacing the child's delegated authority.
+const EDITOR_WALLET_RUNTIME_GRANT: &str = "editor-wallet-runtime";
+
+fn editor_runtime_grant() -> Option<String> {
+    crate::delegation_grants::grant_for_server(
+        EDITOR_WALLET_RUNTIME_GRANT,
+        &[
+            crate::delegation_grants::WALLET_DB_UNLOCK.to_string(),
+            crate::delegation_grants::WALLET_SPEND_APPROVE.to_string(),
+        ],
+    )
+}
+
+fn required_wallet_authority(tool_name: &str) -> Option<&'static str> {
+    match tool_name {
+        "wallet_status"
+        | "wallet_balance"
+        | "wallet_transactions"
+        | "wallet_decode_payment"
+        | "wallet_reconcile"
+        | "wallet_create_invoice"
+        | "wallet_receive_ecash" => Some(crate::delegation_grants::WALLET_DB_UNLOCK),
+        "wallet_pay_invoice"
+        | "wallet_send_ecash"
+        | "wallet_restore_from_seed"
+        | "wallet_won_settle" => Some(crate::delegation_grants::WALLET_SPEND_APPROVE),
+        _ => None,
+    }
+}
+
+fn wallet_tool_authorized(tool_grant: Option<&str>, tool_name: &str) -> bool {
+    required_wallet_authority(tool_name)
+        .is_some_and(|authority| crate::delegation_grants::grant_holds(tool_grant, authority))
+}
+
 /// Invalidate the editor-hosted wallet engine after a seed/passphrase change.
 pub fn invalidate_wallet_runtime() {
     WALLET_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -135,14 +171,7 @@ pub(crate) struct WalletRuntime {
 
 impl WalletRuntime {
     pub(crate) fn new(wallet_approval_tx: mpsc::Sender<WalletApprovalRequest>) -> Self {
-        let grant = crate::delegation_grants::grant_for_server(
-            "wallet",
-            &[
-                crate::delegation_grants::WALLET_DB_UNLOCK.to_string(),
-                crate::delegation_grants::WALLET_SPEND_APPROVE.to_string(),
-            ],
-        )
-        .unwrap_or_default();
+        let grant = editor_runtime_grant().unwrap_or_default();
         Self {
             server: None,
             config: KaskWalletSettings::default(),
@@ -173,15 +202,9 @@ impl WalletRuntime {
         let generation = WALLET_GENERATION.load(Ordering::SeqCst);
         let wallet_settings = cx.update(|cx| KaskSettings::get_global(cx).wallet.clone());
         // Refresh the editor-side approval grant in case settings changed
-        // since this runtime was constructed.
-        let grant = crate::delegation_grants::grant_for_server(
-            "wallet",
-            &[
-                crate::delegation_grants::WALLET_DB_UNLOCK.to_string(),
-                crate::delegation_grants::WALLET_SPEND_APPROVE.to_string(),
-            ],
-        )
-        .unwrap_or_default();
+        // since this runtime was constructed. This is the runtime's own
+        // authority, not the child's delegated grant.
+        let grant = editor_runtime_grant().unwrap_or_default();
         if grant != self.grant {
             self.grant = grant;
             self.server = None;
@@ -341,15 +364,15 @@ pub(crate) async fn dispatch_over_ipc(
     tool_name: String,
     arguments: Value,
 ) -> InferenceOutcome {
-    if !crate::delegation_grants::grant_holds(
-        tool_grant.as_deref(),
-        crate::delegation_grants::WALLET_DB_UNLOCK,
-    ) {
-        return InferenceOutcome::Error {
-            error: approval_error(
-                "Auth",
-                "wallet tool calls require the parent-granted host/wallet_db_unlock authority",
+    if !wallet_tool_authorized(tool_grant.as_deref(), &tool_name) {
+        let detail = match required_wallet_authority(&tool_name) {
+            Some(authority) => format!(
+                "wallet tool `{tool_name}` requires the parent-granted {authority} authority"
             ),
+            None => format!("unknown wallet tool `{tool_name}`"),
+        };
+        return InferenceOutcome::Error {
+            error: approval_error("Auth", detail),
         };
     }
     let sender = WALLET_TOOL_TX.lock().ok().and_then(|slot| slot.clone());
@@ -390,6 +413,77 @@ mod tests {
             InferenceOutcome::Error { error } => assert_eq!(error.code, "Auth"),
             other => panic!("expected Auth refusal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn spend_tools_require_spend_authority_not_db_unlock() {
+        let suffix = uuid::Uuid::new_v4();
+        let read_only = crate::delegation_grants::grant_for_server(
+            &format!("wallet-read-only-{suffix}"),
+            &[crate::delegation_grants::WALLET_DB_UNLOCK.to_string()],
+        )
+        .expect("read-only grant");
+        for tool in [
+            "wallet_status",
+            "wallet_balance",
+            "wallet_transactions",
+            "wallet_decode_payment",
+            "wallet_reconcile",
+            "wallet_create_invoice",
+            "wallet_receive_ecash",
+        ] {
+            assert!(
+                wallet_tool_authorized(Some(&read_only), tool),
+                "{tool} should be readable with the DB-unlock grant"
+            );
+        }
+        for tool in [
+            "wallet_pay_invoice",
+            "wallet_send_ecash",
+            "wallet_restore_from_seed",
+            "wallet_won_settle",
+        ] {
+            assert!(
+                !wallet_tool_authorized(Some(&read_only), tool),
+                "{tool} must not be reachable with only the DB-unlock grant"
+            );
+        }
+        assert!(!wallet_tool_authorized(
+            Some(&read_only),
+            "wallet_future_tool"
+        ));
+
+        let spender = crate::delegation_grants::grant_for_server(
+            &format!("wallet-spender-{suffix}"),
+            &[
+                crate::delegation_grants::WALLET_DB_UNLOCK.to_string(),
+                crate::delegation_grants::WALLET_SPEND_APPROVE.to_string(),
+            ],
+        )
+        .expect("spender grant");
+        assert!(wallet_tool_authorized(Some(&spender), "wallet_send_ecash"));
+    }
+
+    #[test]
+    fn editor_runtime_grant_does_not_replace_child_wallet_grant() {
+        let child = crate::delegation_grants::grant_for_server(
+            "wallet",
+            &[crate::delegation_grants::WALLET_DB_UNLOCK.to_string()],
+        )
+        .expect("child grant");
+        let runtime = editor_runtime_grant().expect("runtime grant");
+        assert!(crate::delegation_grants::grant_holds(
+            Some(&child),
+            crate::delegation_grants::WALLET_DB_UNLOCK
+        ));
+        assert!(!crate::delegation_grants::grant_holds(
+            Some(&child),
+            crate::delegation_grants::WALLET_SPEND_APPROVE
+        ));
+        assert!(crate::delegation_grants::grant_holds(
+            Some(&runtime),
+            crate::delegation_grants::WALLET_SPEND_APPROVE
+        ));
     }
 
     #[test]
