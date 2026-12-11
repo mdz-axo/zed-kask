@@ -77,9 +77,9 @@ pub const TOOL_GRANT_ENV: &str = "HKASK_TOOL_GRANT";
 /// settings grant it to no server.
 pub const NOSTR_SIGN_GRANT: &str = "host/sign_nostr_note";
 
-/// The host effect a grant must name for `InferenceMethod::WalletDbUnlock`
-/// to be admitted (D110). Allows `hkask-mcp-wallet` to request its SQLCipher
-/// DB passphrase once over the authenticated editor IPC socket.
+/// The host effect a grant must name for `InferenceMethod::WalletToolCall`
+/// to be admitted (D110). The editor owns the seed and SQLCipher passphrase;
+/// the child never receives either.
 pub const WALLET_DB_UNLOCK_GRANT: &str = "host/wallet_db_unlock";
 
 /// The host effect a grant must name for `InferenceMethod::WalletSpendApprove`
@@ -237,11 +237,6 @@ pub enum InferenceMethod {
     /// always requires native operator confirmation.
     SignNostrList,
 
-    /// Unlock `hkask-mcp-wallet`'s SQLCipher database by requesting the
-    /// keychain-held passphrase over the authenticated IPC socket (D110).
-    /// Gated by [`WALLET_DB_UNLOCK_GRANT`]. Returns `InferenceOutcome::WalletDbKey`.
-    WalletDbUnlock,
-
     /// Request mandatory native GPUI operator approval, cap validation, and
     /// budget reservation (plus optional editor-side NWC execution) for one
     /// bounded payment intent (D110). Uses `wallet_spend_request` from
@@ -255,6 +250,12 @@ pub enum InferenceMethod {
     /// [`WALLET_DB_UNLOCK_GRANT`]. Never moves funds; paying invoices requires
     /// `WalletSpendApprove`. Returns `InferenceOutcome::WalletNwcResult`.
     WalletNwcQuery,
+
+    /// Execute one wallet tool against the editor-hosted wallet engine.
+    /// Uses `wallet_tool_name` and `wallet_tool_args` from `InferenceParams`,
+    /// gated by [`WALLET_DB_UNLOCK_GRANT`]. The editor owns the seed and
+    /// SQLCipher passphrase; the child never receives either.
+    WalletToolCall,
 }
 
 /// Parameters for an inference request.
@@ -363,6 +364,13 @@ pub struct InferenceParams {
     /// Non-spending NWC query for `InferenceMethod::WalletNwcQuery` (D110 Phase 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wallet_nwc_query: Option<crate::wallet_wire::WalletNwcOperationWire>,
+    /// Wallet tool name for `InferenceMethod::WalletToolCall`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_tool_name: Option<String>,
+    /// Wallet tool arguments for `InferenceMethod::WalletToolCall`. The
+    /// editor revalidates them against the tool's typed parameter struct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet_tool_args: Option<serde_json::Value>,
     /// NIP-57 zap request payload for `InferenceMethod::SignNostrZapRequest` (D110 Phase 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nostr_zap_request: Option<crate::nostr_wire::NostrZapRequestWire>,
@@ -476,16 +484,6 @@ pub enum InferenceOutcome {
         #[serde(rename = "nostr_event")]
         event: serde_json::Value,
     },
-    /// Keychain-held SQLCipher passphrase and editor-derived 64-byte BIP-39 /
-    /// NUT-13 seed hex returned to `hkask-mcp-wallet` on
-    /// `InferenceMethod::WalletDbUnlock` (D110). The raw BIP-39 mnemonic never
-    /// leaves the editor keychain. Never logged.
-    WalletDbKey {
-        #[serde(rename = "wallet_db_passphrase")]
-        passphrase: String,
-        #[serde(rename = "wallet_nut13_seed_hex")]
-        seed_hex: String,
-    },
     /// Editor-approved spend receipt from `InferenceMethod::WalletSpendApprove` (D110).
     WalletSpendApproved {
         #[serde(rename = "wallet_spend_approval")]
@@ -495,6 +493,11 @@ pub enum InferenceOutcome {
     WalletNwcResult {
         #[serde(rename = "wallet_nwc_result")]
         result: crate::wallet_wire::WalletNwcResultWire,
+    },
+    /// Outcome of an editor-hosted wallet tool call (`InferenceMethod::WalletToolCall`).
+    WalletToolResult {
+        #[serde(rename = "wallet_tool_result")]
+        result: serde_json::Value,
     },
     /// Error from the inference port.
     Error {

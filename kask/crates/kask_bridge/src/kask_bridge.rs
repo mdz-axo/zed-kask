@@ -67,6 +67,8 @@ mod settings;
 #[cfg(test)]
 mod test_support;
 mod wallet_approval;
+mod wallet_runtime;
+pub use wallet_runtime::invalidate_wallet_runtime;
 
 pub use condenser_bridge::BridgeThreadCondenser;
 pub use context_injector::BridgeContextInjector;

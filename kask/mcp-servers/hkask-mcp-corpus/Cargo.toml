@@ -26,6 +26,7 @@ base64.workspace = true
 # Office format backends (S2: backend/pipeline separation)
 # docx-rs: DOCX reader (paragraphs, tables, lists, headings)
 docx-rs.workspace = true
+zip.workspace = true
 # calamine: XLSX/XLS/ODS reader (pure Rust, MIT)
 calamine.workspace = true
 # pptx-to-md: PPTX/ODP reader (extracts slide text to markdown)

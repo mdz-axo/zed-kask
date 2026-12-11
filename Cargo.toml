@@ -985,6 +985,7 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["std", "zero
 # instead of `cdk-sqlite` (`rusqlite@0.31`) to avoid a duplicate `links = "sqlite3"`
 # conflict across the workspace.
 cdk = { version = "=0.18.3", default-features = false, features = ["wallet"] }
+cashu = { version = "=0.18.3", default-features = false }
 cdk-common = { version = "=0.18.3", default-features = false, features = ["wallet"] }
 cdk-sql-common = { version = "=0.18.3", default-features = false, features = ["wallet"] }
 cdk-fake-wallet = "=0.18.3"
@@ -1131,6 +1132,7 @@ rusqlite = { version = "0.32", features = ["bundled-sqlcipher", "blob", "backup"
 # Single-source-of-truth for kask-only third-party crates consumed by hKask crates.
 sqlite-vec = "0.1"
 docx-rs = "0.4"
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 calamine = "0.39"
 pptx-to-md = "0.1"
 pdf-extract = "0.12"

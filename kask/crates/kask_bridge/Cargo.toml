@@ -27,6 +27,10 @@ hkask-kata-kanban.workspace = true
 hkask-kanban-nostr.workspace = true
 hkask-media.workspace = true
 
+# Editor-hosted wallet engine (editor-only seed custody): the wallet MCP
+# server is a thin IPC proxy; the engine, proof store, and secrets stay here.
+hkask-mcp-wallet = { path = "../../mcp-servers/hkask-mcp-wallet" }
+
 hkask-inference.workspace = true
 hkask-keystore.workspace = true
 # The editor signs Nostr notes for the client server (D106); the signer
@@ -35,6 +39,7 @@ hkask-nostr-core.workspace = true
 hkask-nostr-signer.workspace = true
 hkask-won.workspace = true
 hkask-wallet-core.workspace = true
+cashu.workspace = true
 nostr.workspace = true
 nostr-sdk = { workspace = true, features = ["aws_lc_rs", "rustls-tls-webpki-roots"] }
 nwc.workspace = true

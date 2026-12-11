@@ -10,7 +10,6 @@ use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
 use thiserror::Error;
-use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ApprovalError {
@@ -42,12 +41,6 @@ pub enum ApprovalError {
 
 #[async_trait]
 pub trait ApprovalPort: Send + Sync {
-    /// Request the SQLCipher database passphrase and editor-derived 64-byte
-    /// NUT-13 seed hex from the editor keychain.
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError>;
-
     /// Request mandatory native GPUI operator approval for one bounded spend
     /// (and editor-side NWC execution when `request.rail == "nwc"`).
     async fn request_spend_approval(
@@ -176,20 +169,6 @@ mod tests {
 
 #[async_trait]
 impl ApprovalPort for IpcApprovalPort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        let (passphrase, seed_hex) = self.client.wallet_db_unlock().await.map_err(map_ipc_err)?;
-        let seed_hex = Zeroizing::new(seed_hex);
-        let decoded = Zeroizing::new(hex::decode(seed_hex.as_str()).map_err(|_| {
-            ApprovalError::Transport("editor returned malformed NUT-13 seed hex".to_string())
-        })?);
-        let seed_arr: [u8; 64] = decoded.as_slice().try_into().map_err(|_| {
-            ApprovalError::Transport("editor returned wrong-length NUT-13 seed".to_string())
-        })?;
-        Ok((Zeroizing::new(passphrase), Zeroizing::new(seed_arr)))
-    }
-
     async fn request_spend_approval(
         &self,
         request: WalletSpendRequestWire,
@@ -216,12 +195,6 @@ pub struct UnavailableApprovalPort;
 
 #[async_trait]
 impl ApprovalPort for UnavailableApprovalPort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
     async fn request_spend_approval(
         &self,
         _request: WalletSpendRequestWire,

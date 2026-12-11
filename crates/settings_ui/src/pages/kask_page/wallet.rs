@@ -52,8 +52,9 @@ fn wallet_content(
         .get_or_insert_default()
 }
 
-/// Add or remove the D110 parent-owned grants (`host/wallet_db_unlock` and
-/// `host/wallet_spend_approve`) for the `wallet` MCP server.
+/// Add or remove the D110 parent-owned grants (`host/wallet_db_unlock` proxy
+/// access and `host/wallet_spend_approve`) for the `wallet` MCP server. The
+/// wallet child receives no seed or DB passphrase; the editor hosts the engine.
 fn set_wallet_grants(settings: &mut settings::SettingsContent, enabled: bool) {
     let mcp = settings
         .kask
@@ -184,6 +185,7 @@ fn save_seed(mnemonic_editor: Entity<Editor>, window: &mut Window, cx: &mut App)
                         set_wallet_grants(settings, true);
                     },
                 );
+                kask_bridge::invalidate_wallet_runtime();
                 mnemonic_editor.update(cx, |editor, cx| editor.set_text("", window, cx));
                 let state = cx.global_mut::<WalletSecretState>();
                 state.saving_seed = false;
@@ -219,6 +221,7 @@ fn reset_seed(cx: &mut App) {
                     set_wallet_grants(settings, false);
                 },
             );
+            kask_bridge::invalidate_wallet_runtime();
             let state = cx.global_mut::<WalletSecretState>();
             let nwc = state.presence.map(|(_, _, nwc)| nwc).unwrap_or(false);
             state.presence = Some((false, false, nwc));
@@ -268,6 +271,7 @@ fn save_nwc(nwc_editor: Entity<Editor>, window: &mut Window, cx: &mut App) {
                         wallet_content(settings).nwc_label = Some(label);
                     },
                 );
+                kask_bridge::invalidate_wallet_runtime();
                 nwc_editor.update(cx, |editor, cx| editor.set_text("", window, cx));
                 let state = cx.global_mut::<WalletSecretState>();
                 state.saving_nwc = false;

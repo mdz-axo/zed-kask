@@ -41,7 +41,6 @@ use hkask_won::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use zeroize::Zeroizing;
 
 const ESCROW_TOTAL: u64 = 1_000_000;
 const AMOUNT: u64 = 250_000;
@@ -538,12 +537,6 @@ struct DeclinePort;
 
 #[async_trait]
 impl ApprovalPort for DeclinePort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
     async fn request_spend_approval(
         &self,
         _request: WalletSpendRequestWire,

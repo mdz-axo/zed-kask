@@ -436,10 +436,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
         id: "wallet",
         binary: "hkask-mcp-wallet",
         description: "Cashu + Lightning wallet (D110) — SQLCipher proof store, NUT-04/05/07/08/09/11/12/13/19, BOLT11 validation, and editor-gated spend approval",
-        // No credentials via launch env, by design: SQLCipher DB passphrase
-        // is retrieved over the authenticated HKASK_INFERENCE_SOCKET handshake
-        // (`host/wallet_db_unlock`), while the BIP-39 seed and NWC URI never
-        // leave the editor keychain.
+        // No credentials via launch env, by design: the editor-hosted
+        // wallet engine owns the SQLCipher passphrase and spend-capable seed.
+        // The child is a thin IPC proxy and receives neither.
         credentials: &[],
         config_env: &[
             "HKASK_DATA_DIR",

@@ -918,10 +918,15 @@ impl NostrClientServer {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let amount_sats =
+                hkask_ipc_wire::nostr_wire::sum_nutzap_proof_amounts(&request.proofs_json)
+                    .map_err(McpToolError::invalid_argument)?;
             let nutzap_wire = hkask_ipc_wire::nostr_wire::NostrNutzapWire {
                 created_at: now_secs,
                 recipient_pubkey_hex: recipient_hex.clone(),
                 mint_url: mint_url.clone(),
+                p2pk_pubkey_hex: p2pk.clone(),
+                amount_sats,
                 proofs_json: request.proofs_json,
                 event_id_hex,
                 content: request.comment.unwrap_or_default(),
@@ -944,6 +949,7 @@ impl NostrClientServer {
                 "recipient_pubkey": recipient_hex,
                 "recipient_p2pk_pubkey": p2pk,
                 "mint_url": mint_url,
+                "amount_sats": amount_sats,
                 "relays": relays,
             }))
         })

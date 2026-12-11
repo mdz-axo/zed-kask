@@ -170,11 +170,39 @@ pub struct NostrNutzapWire {
     pub created_at: u64,
     pub recipient_pubkey_hex: String,
     pub mint_url: String,
+    /// The Cashu P2PK lock the editor must display and verify against every
+    /// proof before signing.
+    pub p2pk_pubkey_hex: String,
+    /// The operator-visible proof total in satoshis. The editor recomputes it
+    /// from `proofs_json` and refuses a mismatch.
+    pub amount_sats: u64,
     pub proofs_json: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_id_hex: Option<String>,
     #[serde(default)]
     pub content: String,
+}
+
+/// Sum the `amount` field of each Cashu proof JSON object with checked
+/// arithmetic. The editor uses this independently of the child-asserted
+/// total so the approval modal shows the value actually being signed.
+pub fn sum_nutzap_proof_amounts(proofs_json: &[String]) -> Result<u64, String> {
+    if proofs_json.is_empty() {
+        return Err("nutzap must include at least one Cashu proof".to_string());
+    }
+    let mut total = 0u64;
+    for proof in proofs_json {
+        let value: serde_json::Value = serde_json::from_str(proof)
+            .map_err(|_| "nutzap proof entry is not valid JSON".to_string())?;
+        let amount = value
+            .get("amount")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "nutzap proof is missing a u64 amount".to_string())?;
+        total = total
+            .checked_add(amount)
+            .ok_or_else(|| "nutzap proof amount overflows u64".to_string())?;
+    }
+    Ok(total)
 }
 
 /// Wire payload for requesting an editor-signed NIP-25 `kind: 7` reaction

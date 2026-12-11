@@ -112,6 +112,7 @@ pub fn approval_request(
         destination_hash: proposal.destination_hash.clone(),
         bolt11: None,
         is_ecash_send: false,
+        p2pk_pubkey: None,
         created_at,
         is_restore: false,
         won_tx_hex: Some(proposal.tx_hex.clone()),

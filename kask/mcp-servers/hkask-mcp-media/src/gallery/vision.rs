@@ -19,6 +19,7 @@ use minijinja::Environment;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::io::AsyncReadExt;
 
 const MODEL_OUTPUT_EXCERPT_BYTES: usize = 200;
 
@@ -50,29 +51,78 @@ pub(crate) async fn load_image_as_png_base64(
     image_source: &str,
 ) -> Result<String, crate::MediaError> {
     const MAX_DIMENSION: u32 = 2048;
+    let max_bytes = hkask_media::media_limits::MAX_VISION_IMAGE_BYTES;
+    let max_encoded_bytes = max_bytes.div_ceil(3) * 4;
 
     let bytes: Vec<u8> = if let Some(payload) = image_source
         .strip_prefix("data:")
         .and_then(|rest| rest.split_once(";base64,").map(|(_, payload)| payload))
     {
+        // Check the encoded length before allocating the decoded buffer.
+        if payload.len() > max_encoded_bytes {
+            return Err(image_budget_error(
+                "base64 image payload",
+                payload.len() as u64,
+            ));
+        }
         // Pre-built data URI: decode the payload — passing the URI whole
-        // would make the bridge double-wrap it into undeclarable garbage.
-        base64::engine::general_purpose::STANDARD
+        // would make the bridge double-wrap into undeclarable garbage.
+        let decoded = base64::engine::general_purpose::STANDARD
             .decode(payload)
             .map_err(|e| {
                 crate::MediaError::VisionApi(format!("Invalid base64 image payload: {e}"))
-            })?
+            })?;
+        if decoded.len() > max_bytes {
+            return Err(image_budget_error(
+                "decoded image payload",
+                decoded.len() as u64,
+            ));
+        }
+        decoded
     } else if image_source.starts_with("http://") || image_source.starts_with("https://") {
-        const MAX_VISION_IMAGE_BYTES: usize = 20 * 1024 * 1024;
-        crate::assets::download_asset_with_limit(image_source, MAX_VISION_IMAGE_BYTES, false)
+        crate::assets::download_asset_with_limit(image_source, max_bytes, false)
             .await?
             .bytes
     } else {
         let path = image_source.strip_prefix("file://").unwrap_or(image_source);
-        tokio::fs::read(path).await.map_err(|e| {
+        let metadata = tokio::fs::metadata(path).await.map_err(|e| {
+            crate::MediaError::VisionApi(format!("Failed to inspect image file '{path}': {e}"))
+        })?;
+        if !metadata.is_file() {
+            return Err(crate::MediaError::VisionApi(format!(
+                "Image source '{path}' is not a regular file"
+            )));
+        }
+        if metadata.len() > max_bytes as u64 {
+            return Err(image_budget_error(
+                &format!("image file '{path}'"),
+                metadata.len(),
+            ));
+        }
+        // Metadata is advisory; the bounded reader is authoritative if the
+        // file grows between stat and read.
+        let file = tokio::fs::File::open(path).await.map_err(|e| {
             crate::MediaError::VisionApi(format!("Failed to read image file '{path}': {e}"))
-        })?
+        })?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(max_bytes as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|e| {
+                crate::MediaError::VisionApi(format!("Failed to read image file '{path}': {e}"))
+            })?;
+        if bytes.len() > max_bytes {
+            return Err(image_budget_error(
+                &format!("image file '{path}'"),
+                bytes.len() as u64,
+            ));
+        }
+        bytes
     };
+
+    if bytes.len() > max_bytes {
+        return Err(image_budget_error("image source", bytes.len() as u64));
+    }
 
     let mut img = image::load_from_memory(&bytes)
         .map_err(|e| crate::MediaError::VisionApi(format!("Failed to decode image: {e}")))?;
@@ -86,6 +136,13 @@ pub(crate) async fn load_image_as_png_base64(
     )
     .map_err(|e| crate::MediaError::VisionApi(format!("Failed to re-encode image as PNG: {e}")))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(png_bytes))
+}
+
+fn image_budget_error(source: &str, observed: u64) -> crate::MediaError {
+    crate::MediaError::VisionApi(format!(
+        "{source} exceeds image byte budget of {} bytes (observed {observed})",
+        hkask_media::media_limits::MAX_VISION_IMAGE_BYTES
+    ))
 }
 
 /// Result of face reference validation.
@@ -534,6 +591,36 @@ mod tests {
             .expect("local file loads");
         assert_raw_png_base64(&b64);
         std::fs::remove_file(&path).expect("fixture cleanup");
+    }
+
+    #[tokio::test]
+    async fn oversized_local_file_is_refused_by_byte_budget() {
+        let path = std::env::temp_dir().join(format!(
+            "vision-oversize-test-{}-{}.png",
+            std::process::id(),
+            line!()
+        ));
+        let file = std::fs::File::create(&path).expect("fixture create");
+        file.set_len(hkask_media::media_limits::MAX_VISION_IMAGE_BYTES as u64 + 1)
+            .expect("sparse fixture length");
+        let error = load_image_as_png_base64(&path.to_string_lossy())
+            .await
+            .expect_err("over-budget file must fail before decode");
+        assert!(error.to_string().contains("image byte budget"), "{error}");
+        std::fs::remove_file(&path).expect("fixture cleanup");
+    }
+
+    #[tokio::test]
+    async fn oversized_data_uri_is_refused_before_base64_decode() {
+        let max_encoded = hkask_media::media_limits::MAX_VISION_IMAGE_BYTES.div_ceil(3) * 4;
+        let data_uri = format!(
+            "data:image/png;base64,{}",
+            "A".repeat(max_encoded.saturating_add(1))
+        );
+        let error = load_image_as_png_base64(&data_uri)
+            .await
+            .expect_err("over-budget data URI must fail before decode");
+        assert!(error.to_string().contains("image byte budget"), "{error}");
     }
 
     /// Pre-built data URIs must be UNWRAPPED — passing them whole would make

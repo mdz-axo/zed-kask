@@ -40,6 +40,12 @@ pub(crate) enum TriageError {
     },
     #[error("invalid target-pages spec: {0}")]
     InvalidPageSpec(String),
+    #[error("target-pages {dimension} {requested} exceeds limit {limit}")]
+    PageBudgetExceeded {
+        dimension: &'static str,
+        requested: usize,
+        limit: usize,
+    },
 }
 
 /// Per-page image signal parsed from `pdfimages -list`.
@@ -120,17 +126,69 @@ pub(crate) fn ocr_page_indices(verdicts: &[TriageVerdict]) -> Vec<usize> {
         .collect()
 }
 
-/// Parse a page-range spec like `"1-5,10,15-20"` into a sorted, deduplicated
-/// list of 1-based page numbers. Empty/whitespace input yields an empty vec.
+/// Maximum number of distinct pages a caller may select in one request.
+///
+/// A target selection drives OCR/render work, so it is bounded before any
+/// page vector or subprocess range is constructed. 512 pages is far above a
+/// targeted research extraction while keeping accidental full-book selections
+/// on an explicit, reviewable path.
+pub(crate) const MAX_TARGET_PAGES: usize = 512;
+
+/// Maximum width of one explicit `lo-hi` range.
+///
+/// Sparse singleton pages are not expanded into a span; they are rendered as
+/// individual contiguous runs, so a request such as `1,1000000` stays cheap.
+pub(crate) const MAX_TARGET_PAGE_RANGE_SPAN: usize = 512;
+
+/// Bound on the raw selector text before splitting it into ranges.
+const MAX_TARGET_PAGE_SPEC_BYTES: usize = 16 * 1024;
+
+/// A validated, bounded target-page selection.
+///
+/// `ranges` are sorted, disjoint, 1-based inclusive runs after merging
+/// overlapping and adjacent input ranges. `pages` is the expanded unique
+/// 1-based page list. Keeping both makes membership checks cheap while the
+/// renderer can process sparse selections without a first-to-last expansion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PageSelection {
+    ranges: Vec<(usize, usize)>,
+    pages: Vec<usize>,
+}
+
+impl PageSelection {
+    pub(crate) fn ranges(&self) -> &[(usize, usize)] {
+        &self.ranges
+    }
+
+    pub(crate) fn contains(&self, page: usize) -> bool {
+        self.pages.binary_search(&page).is_ok()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+}
+
+/// Parse a page-range spec like `"1-5,10,15-20"` into a bounded
+/// [`PageSelection`]. Empty/whitespace input yields an empty selection.
 ///
 /// Mirrors LiteParse's `--target-pages` CLI grammar. Errors on malformed
-/// ranges (non-numeric, inverted `5-2`, zero page).
-pub(crate) fn parse_target_pages(spec: &str) -> Result<Vec<usize>, TriageError> {
+/// ranges (non-numeric, inverted `5-2`, zero page), an over-wide individual
+/// range, too many distinct pages, or an over-long selector string. All
+/// budget checks happen before the page vector is allocated.
+pub(crate) fn parse_target_page_selection(spec: &str) -> Result<PageSelection, TriageError> {
     let spec = spec.trim();
     if spec.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PageSelection::default());
     }
-    let mut pages: Vec<usize> = Vec::new();
+    if spec.len() > MAX_TARGET_PAGE_SPEC_BYTES {
+        return Err(TriageError::InvalidPageSpec(format!(
+            "selector is {} bytes; limit is {MAX_TARGET_PAGE_SPEC_BYTES}",
+            spec.len()
+        )));
+    }
+
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
     for part in spec.split(',') {
         let part = part.trim();
         if part.is_empty() {
@@ -153,22 +211,76 @@ pub(crate) fn parse_target_pages(spec: &str) -> Result<Vec<usize>, TriageError> 
                     "inverted target_pages range {lo}-{hi}"
                 )));
             }
-            pages.extend(lo..=hi);
+            let span = hi
+                .checked_sub(lo)
+                .and_then(|delta| delta.checked_add(1))
+                .ok_or(TriageError::PageBudgetExceeded {
+                    dimension: "range span",
+                    requested: usize::MAX,
+                    limit: MAX_TARGET_PAGE_RANGE_SPAN,
+                })?;
+            if span > MAX_TARGET_PAGE_RANGE_SPAN {
+                return Err(TriageError::PageBudgetExceeded {
+                    dimension: "range span",
+                    requested: span,
+                    limit: MAX_TARGET_PAGE_RANGE_SPAN,
+                });
+            }
+            ranges.push((lo, hi));
         } else {
-            let p: usize = part
+            let page: usize = part
                 .parse()
                 .map_err(|_| TriageError::InvalidPageSpec(format!("invalid page '{}'", part)))?;
-            if p == 0 {
+            if page == 0 {
                 return Err(TriageError::InvalidPageSpec(
                     "target_pages are 1-based; page 0 is invalid".into(),
                 ));
             }
-            pages.push(p);
+            ranges.push((page, page));
         }
     }
-    pages.sort();
-    pages.dedup();
-    Ok(pages)
+
+    // Merge before counting or expanding: overlapping selectors do not
+    // consume the budget twice, and `1,1000000` remains two singleton runs.
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (lo, hi) in ranges {
+        if let Some(last) = merged.last_mut()
+            && lo <= last.1.saturating_add(1)
+        {
+            last.1 = last.1.max(hi);
+            continue;
+        }
+        merged.push((lo, hi));
+    }
+
+    let mut page_count = 0usize;
+    for &(lo, hi) in &merged {
+        let len = hi - lo + 1;
+        page_count = page_count
+            .checked_add(len)
+            .ok_or(TriageError::PageBudgetExceeded {
+                dimension: "page count",
+                requested: usize::MAX,
+                limit: MAX_TARGET_PAGES,
+            })?;
+        if page_count > MAX_TARGET_PAGES {
+            return Err(TriageError::PageBudgetExceeded {
+                dimension: "page count",
+                requested: page_count,
+                limit: MAX_TARGET_PAGES,
+            });
+        }
+    }
+
+    let mut pages = Vec::with_capacity(page_count);
+    for &(lo, hi) in &merged {
+        pages.extend(lo..=hi);
+    }
+    Ok(PageSelection {
+        ranges: merged,
+        pages,
+    })
 }
 
 /// Classify a single page from its word count and image signal.
@@ -336,5 +448,53 @@ mod tests {
         assert!(parse_image_row(&thirteen_columns, &config).is_none());
         let fourteen_columns = "1 17 image 100 200 rgb 3 8 jpeg no 17 0 72 72".to_string();
         assert!(parse_image_row(&fourteen_columns, &config).is_some());
+    }
+
+    #[test]
+    fn target_page_ranges_are_merged_and_budgeted_before_expansion() {
+        let selection = parse_target_page_selection("1-3,5,3-4,10").expect("valid selection");
+        assert_eq!(selection.ranges(), [(1, 5), (10, 10)]);
+        assert!(
+            [1, 2, 3, 4, 5, 10]
+                .into_iter()
+                .all(|page| selection.contains(page))
+        );
+        assert!(!selection.contains(6));
+    }
+
+    #[test]
+    fn target_page_count_and_range_span_fail_before_allocation() {
+        let too_wide = format!("1-{}", MAX_TARGET_PAGE_RANGE_SPAN + 1);
+        assert!(matches!(
+            parse_target_page_selection(&too_wide),
+            Err(TriageError::PageBudgetExceeded {
+                dimension: "range span",
+                ..
+            })
+        ));
+
+        let mut many_ranges = String::new();
+        for start in (1..=MAX_TARGET_PAGES + 1).step_by(2) {
+            if !many_ranges.is_empty() {
+                many_ranges.push(',');
+            }
+            many_ranges.push_str(&format!("{start}-{}", start + 1));
+        }
+        assert!(matches!(
+            parse_target_page_selection(&many_ranges),
+            Err(TriageError::PageBudgetExceeded {
+                dimension: "page count",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn sparse_target_pages_do_not_expand_their_intervening_span() {
+        let selection =
+            parse_target_page_selection("1,1000000").expect("sparse singleton pages stay bounded");
+        assert!(selection.contains(1));
+        assert!(selection.contains(1_000_000));
+        assert_eq!(selection.ranges(), [(1, 1), (1_000_000, 1_000_000)]);
     }
 }

@@ -247,12 +247,6 @@ impl TestApprovalPort {
 
 #[async_trait]
 impl ApprovalPort for TestApprovalPort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Ok((Zeroizing::new("a".repeat(64)), Zeroizing::new([1u8; 64])))
-    }
-
     async fn request_spend_approval(
         &self,
         request: WalletSpendRequestWire,
@@ -314,12 +308,6 @@ impl BlockingApprovalPort {
 
 #[async_trait]
 impl ApprovalPort for BlockingApprovalPort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Ok((Zeroizing::new("a".repeat(64)), Zeroizing::new([1u8; 64])))
-    }
-
     async fn request_spend_approval(
         &self,
         _request: WalletSpendRequestWire,

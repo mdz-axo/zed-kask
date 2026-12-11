@@ -27,13 +27,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
-/// Parse a target-pages spec ("1-5,10") into the page-number set — shared by
-/// `corpus_is_complex` and `corpus_chunk`'s file path arm.
-fn parse_target_page_set(spec: &str) -> Result<std::collections::HashSet<usize>, McpToolError> {
-    Ok(crate::ocr::triage::parse_target_pages(spec)
-        .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
-        .into_iter()
-        .collect())
+/// Parse a target-pages spec ("1-5,10") into the bounded page selection —
+/// shared by `corpus_is_complex` and `corpus_chunk`'s file path arm.
+fn parse_target_page_set(spec: &str) -> Result<crate::ocr::triage::PageSelection, McpToolError> {
+    crate::ocr::triage::parse_target_page_selection(spec)
+        .map_err(|e| McpToolError::invalid_argument(e.to_string()))
 }
 
 /// Run the whole-document OCR pipeline for `file_path`, returning the OCR
@@ -347,7 +345,7 @@ impl CorpusServer {
 
             if let Some(spec) = target_pages.as_deref().filter(|s| !s.trim().is_empty()) {
                 let target = parse_target_page_set(spec)?;
-                verdicts.retain(|v| target.contains(&v.page_number));
+                verdicts.retain(|v| target.contains(v.page_number));
             }
 
             let needs_ocr = verdicts.iter().any(|v| v.needs_ocr);
@@ -1052,8 +1050,19 @@ impl CorpusServer {
                     }
                     // A stale accepted .txt for this source is known-incomplete
                     // now; remove it so downstream consumers cannot treat it
-                    // as a complete extraction.
-                    let _ = std::fs::remove_file(&output_path);
+                    // as a complete extraction. A failed cleanup is an
+                    // operator-visible failure, not a silent residual.
+                    if let Err(e) = std::fs::remove_file(&output_path)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        failures.push(json!({
+                            "path": source,
+                            "error": format!(
+                                "Failed to remove stale incomplete output '{}': {e}",
+                                output_path.display()
+                            ),
+                        }));
+                    }
                     incomplete += 1;
                     ocr_pages_skipped_total =
                         ocr_pages_skipped_total.saturating_add(ocr_pages_skipped);
@@ -1134,7 +1143,17 @@ impl CorpusServer {
                         } else {
                             // A complete extraction supersedes any earlier
                             // incomplete marker for this source.
-                            let _ = std::fs::remove_file(&incomplete_marker);
+                            if let Err(e) = std::fs::remove_file(&incomplete_marker)
+                                && e.kind() != std::io::ErrorKind::NotFound
+                            {
+                                failures.push(json!({
+                                    "path": source,
+                                    "error": format!(
+                                        "Failed to remove incomplete-extraction marker '{}': {e}",
+                                        incomplete_marker.display()
+                                    ),
+                                }));
+                            }
                             if is_ocr_sourced {
                                 let report_candidate =
                                     destination.with_file_name(format!("{file_name}.report.json"));

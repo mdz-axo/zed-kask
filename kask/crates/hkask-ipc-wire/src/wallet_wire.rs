@@ -63,6 +63,11 @@ pub struct WalletSpendRequestWire {
     /// the engine must reject a restore approval in its place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_ecash_send: bool,
+    /// Optional NUT-11 P2PK lock target for a direct ecash send. The editor
+    /// derives the authoritative destination summary/hash from this field
+    /// and the mint instead of trusting the child's free-form display text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p2pk_pubkey: Option<String>,
     /// Creation timestamp (Unix seconds).
     pub created_at: u64,
     /// When `true`, marks a non-spending NUT-09/NUT-13 seed restore confirmation
@@ -256,6 +261,7 @@ mod tests {
             created_at: 1_700_000_000,
             is_restore: false,
             is_ecash_send: false,
+            p2pk_pubkey: None,
             won_tx_hex: None,
             won_psbt: None,
             won_condition_id: None,

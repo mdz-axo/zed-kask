@@ -7,7 +7,7 @@ use hkask_mcp_server::server::{McpToolError, execute_tool};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_handler, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::approval::ApprovalPort;
@@ -19,19 +19,22 @@ hkask_mcp_server::mcp_server!(
         pub engine: Option<Arc<WalletEngine>>,
         pub locked_reason: Option<String>,
         pub approval: Arc<dyn ApprovalPort>,
+        /// When set, every custody-bearing tool is proxied to the
+        /// editor-hosted engine over IPC. The child never holds key material.
+        pub remote: Option<Arc<hkask_inference::InferenceIpcClient>>,
     } = crate::ontology::annotate
 );
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletStatusParams {}
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletBalanceParams {}
 
 /// Closed-set payment rail parameter for `hkask-mcp-wallet` tools.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RailParam {
     Cashu,
@@ -47,7 +50,7 @@ impl RailParam {
     }
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletTransactionsParams {
     /// Optional rail filter: `"cashu"` or `"nwc"`.
@@ -67,18 +70,18 @@ pub struct WalletTransactionsParams {
     pub offset: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletDecodePaymentParams {
     /// BOLT11 invoice, Lightning Address (`user@domain`), or Cashu token (`cashuA`/`cashuB`).
     pub input: String,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletReconcileParams {}
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletCreateInvoiceParams {
     /// Receive rail: `"cashu"` or `"nwc"`.
@@ -93,7 +96,7 @@ pub struct WalletCreateInvoiceParams {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletReceiveEcashParams {
     /// Encoded Cashu token (`cashuA...` or `cashuB...`). Mutually exclusive with `mint_url` + `proofs_json`.
@@ -110,7 +113,7 @@ pub struct WalletReceiveEcashParams {
     pub nostr_event_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletWonSettleParams {
     /// WoN Condition of Work content JSON (the content object, not the event).
@@ -135,7 +138,7 @@ pub struct WalletWonSettleParams {
     pub idempotency_key: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletPayInvoiceParams {
     /// Caller-supplied idempotency key preventing duplicate payments on retry (T8).
@@ -150,7 +153,7 @@ pub struct WalletPayInvoiceParams {
     pub mint_url: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletSendEcashParams {
     /// Caller-supplied idempotency key preventing duplicate sends on retry (T8).
@@ -168,7 +171,7 @@ pub struct WalletSendEcashParams {
     pub memo: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WalletRestoreFromSeedParams {
     /// Optional allowlisted mint URL to restore; omit to restore all allowlisted mints.
@@ -211,12 +214,61 @@ fn map_approval_err(err: crate::approval::ApprovalError) -> McpToolError {
 }
 
 impl WalletServer {
+    /// Build a proxy server whose custody-bearing tools execute in the
+    /// editor process. `approval` remains the child-local IPC port for the
+    /// one non-custodial tool that needs it (`wallet_won_settle`).
+    pub fn new_remote(
+        webid: hkask_types::WebID,
+        client: hkask_inference::InferenceIpcClient,
+        approval: Arc<dyn ApprovalPort>,
+    ) -> Self {
+        Self {
+            webid,
+            engine: None,
+            locked_reason: None,
+            approval,
+            remote: Some(Arc::new(client)),
+        }
+    }
+
     fn require_engine(&self) -> Result<&Arc<WalletEngine>, McpToolError> {
         self.engine.as_ref().ok_or_else(|| {
             McpToolError::failed_precondition(self.locked_reason.clone().unwrap_or_else(|| {
                 "wallet is locked; configure in Settings > Kask > Wallet".to_string()
             }))
         })
+    }
+
+    fn remote_call_error(error: hkask_types::InferenceError) -> McpToolError {
+        match error {
+            hkask_types::InferenceError::Auth(message) => McpToolError::permission_denied(message),
+            hkask_types::InferenceError::NotConfigured(message) => {
+                McpToolError::failed_precondition(message)
+            }
+            hkask_types::InferenceError::Timeout(message) => {
+                McpToolError::new(hkask_types::McpErrorKind::Unavailable, message)
+            }
+            other => McpToolError::new(hkask_types::McpErrorKind::Unavailable, other.to_string()),
+        }
+    }
+
+    /// Proxy a custody-bearing tool to the editor-hosted wallet engine.
+    /// The child supplies only the typed tool name and JSON arguments; the
+    /// editor revalidates both and owns the seed, passphrase, and proofs.
+    async fn remote_call(
+        &self,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, McpToolError> {
+        let Some(client) = self.remote.as_ref() else {
+            return Err(McpToolError::failed_precondition(
+                "wallet remote is not configured",
+            ));
+        };
+        client
+            .wallet_tool_call(tool_name, arguments)
+            .await
+            .map_err(Self::remote_call_error)
     }
 }
 
@@ -230,6 +282,9 @@ impl WalletServer {
         Parameters(_params): Parameters<WalletStatusParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_status", async {
+            if self.remote.is_some() {
+                return self.remote_call("wallet_status", json!({})).await;
+            }
             let report = match &self.engine {
                 Some(engine) => engine.status().map_err(map_wallet_err)?,
                 None => {
@@ -263,6 +318,9 @@ impl WalletServer {
         Parameters(_params): Parameters<WalletBalanceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_balance", async {
+            if self.remote.is_some() {
+                return self.remote_call("wallet_balance", json!({})).await;
+            }
             let engine = self.require_engine()?;
             let report = engine.balance().await.map_err(map_wallet_err)?;
             serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
@@ -278,6 +336,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletTransactionsParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_transactions", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_transactions", args).await;
+            }
             let engine = self.require_engine()?;
             let rows = engine
                 .transactions(
@@ -316,6 +379,9 @@ impl WalletServer {
         Parameters(_params): Parameters<WalletReconcileParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_reconcile", async {
+            if self.remote.is_some() {
+                return self.remote_call("wallet_reconcile", json!({})).await;
+            }
             let engine = self.require_engine()?;
             let report = engine.reconcile().await.map_err(map_wallet_err)?;
             serde_json::to_value(report).map_err(|e| McpToolError::internal(e.to_string()))
@@ -331,6 +397,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletCreateInvoiceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_create_invoice", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_create_invoice", args).await;
+            }
             let engine = self.require_engine()?;
             let report = engine
                 .create_invoice(
@@ -354,6 +425,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletReceiveEcashParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_receive_ecash", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_receive_ecash", args).await;
+            }
             let engine = self.require_engine()?;
             let report = match (params.token, params.mint_url, params.proofs_json) {
                 (Some(token), None, None) => {
@@ -386,6 +462,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletPayInvoiceParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_pay_invoice", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_pay_invoice", args).await;
+            }
             let engine = self.require_engine()?;
             let report = engine
                 .pay_invoice(
@@ -409,6 +490,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletSendEcashParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_send_ecash", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_send_ecash", args).await;
+            }
             let engine = self.require_engine()?;
             let report = engine
                 .send_ecash(
@@ -433,6 +519,11 @@ impl WalletServer {
         Parameters(params): Parameters<WalletRestoreFromSeedParams>,
     ) -> Result<String, McpToolError> {
         execute_tool(self, "wallet_restore_from_seed", async {
+            if self.remote.is_some() {
+                let args = serde_json::to_value(&params)
+                    .map_err(|e| McpToolError::internal(e.to_string()))?;
+                return self.remote_call("wallet_restore_from_seed", args).await;
+            }
             let engine = self.require_engine()?;
             let report = engine
                 .restore_from_seed(params.mint_url.as_deref())
@@ -491,6 +582,90 @@ impl WalletServer {
             serde_json::to_value(approval).map_err(|e| McpToolError::internal(e.to_string()))
         })
         .await
+    }
+}
+
+fn decode_tool_params<T: serde::de::DeserializeOwned>(
+    arguments: serde_json::Value,
+) -> Result<T, McpToolError> {
+    serde_json::from_value(arguments)
+        .map_err(|error| McpToolError::invalid_argument(format!("wallet tool arguments: {error}")))
+}
+
+fn tool_json(result: String) -> Result<serde_json::Value, McpToolError> {
+    serde_json::from_str(&result)
+        .map_err(|error| McpToolError::internal(format!("wallet tool result: {error}")))
+}
+
+/// Dispatch one typed wallet tool against an editor-hosted local server.
+///
+/// This is the only entry point the editor's wallet runtime uses; the MCP
+/// child's remote handlers reach the same function through IPC. Arguments are
+/// revalidated into the tool's typed parameter struct before execution.
+pub async fn dispatch_wallet_tool(
+    server: &WalletServer,
+    tool_name: &str,
+    arguments: serde_json::Value,
+) -> Result<serde_json::Value, McpToolError> {
+    match tool_name {
+        "wallet_status" => tool_json(
+            server
+                .wallet_status(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_balance" => tool_json(
+            server
+                .wallet_balance(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_transactions" => tool_json(
+            server
+                .wallet_transactions(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_decode_payment" => tool_json(
+            server
+                .wallet_decode_payment(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_reconcile" => tool_json(
+            server
+                .wallet_reconcile(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_create_invoice" => tool_json(
+            server
+                .wallet_create_invoice(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_receive_ecash" => tool_json(
+            server
+                .wallet_receive_ecash(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_pay_invoice" => tool_json(
+            server
+                .wallet_pay_invoice(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_send_ecash" => tool_json(
+            server
+                .wallet_send_ecash(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_restore_from_seed" => tool_json(
+            server
+                .wallet_restore_from_seed(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        "wallet_won_settle" => tool_json(
+            server
+                .wallet_won_settle(Parameters(decode_tool_params(arguments)?))
+                .await?,
+        ),
+        other => Err(McpToolError::invalid_argument(format!(
+            "unknown wallet tool '{other}'"
+        ))),
     }
 }
 

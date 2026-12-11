@@ -35,7 +35,7 @@ use crate::ocr::PipelineOutcome;
 use crate::ocr::decimation;
 use crate::ocr::llm_ocr::LlmOcrExecutor;
 use crate::ocr::pipeline::{self, OcrError, OcrExecutor};
-use crate::ocr::triage::parse_target_pages;
+use crate::ocr::triage::{PageSelection, parse_target_page_selection};
 use crate::path_safety::{contain_for_read, contain_for_write};
 use crate::text::source_component;
 use crate::{
@@ -148,12 +148,16 @@ fn join_page_text<'a>(pages: impl IntoIterator<Item = &'a str>) -> String {
 /// decimation-failure semantics, which interleave with this differently.
 async fn render_whole_doc_pages(
     resolved: &std::path::Path,
-    target_set: Option<&std::collections::HashSet<usize>>,
+    target: Option<&PageSelection>,
 ) -> Result<Vec<image::DynamicImage>, crate::ocr::PipelineError> {
-    if let Some(ts) = target_set {
-        // 0-based page indices for decimation, derived from the 1-based set.
-        let mut indices: Vec<usize> = ts.iter().map(|p| p - 1).collect();
-        indices.sort();
+    if let Some(target) = target {
+        // Expand only validated contiguous runs. A sparse selection such as
+        // `1,1000000` never becomes a first-to-last render interval.
+        let indices: Vec<usize> = target
+            .ranges()
+            .iter()
+            .flat_map(|&(first, last)| (first - 1)..=(last - 1))
+            .collect();
         decimation::pdf_to_images_for_pages(resolved, crate::ocr::OCR_IMAGE_LONG_EDGE, &indices)
             .await
     } else {
@@ -637,20 +641,17 @@ impl<'a> ConvertService<'a> {
 
         let (format, _, _) = detect_format(&path);
 
-        // Parse target_pages (PDF only) into a 1-based page set. Parsed once
-        // here so both the force_ocr and text-extraction paths can use it.
-        let target_set: Option<std::collections::HashSet<usize>> = if format == "pdf" {
+        // Parse target_pages (PDF only) into a bounded 1-based page selection.
+        // Parsed once here so both the force_ocr and text-extraction paths can
+        // use it. Over-budget selectors fail before page expansion.
+        let target_selection: Option<PageSelection> = if format == "pdf" {
             target_pages
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .map(
-                    |s| -> Result<std::collections::HashSet<usize>, McpToolError> {
-                        Ok(parse_target_pages(s)
-                            .map_err(|e| McpToolError::invalid_argument(e.to_string()))?
-                            .into_iter()
-                            .collect())
-                    },
-                )
+                .map(|s| {
+                    parse_target_page_selection(s)
+                        .map_err(|e| McpToolError::invalid_argument(e.to_string()))
+                })
                 .transpose()?
         } else {
             None
@@ -703,7 +704,7 @@ impl<'a> ConvertService<'a> {
 
             // Not an image — render PDF pages for the vision pipeline
             if format == "pdf" {
-                let imgs_res = render_whole_doc_pages(&resolved, target_set.as_ref()).await;
+                let imgs_res = render_whole_doc_pages(&resolved, target_selection.as_ref()).await;
                 match imgs_res {
                     Ok(page_images) => {
                         let model = match self.resolve_ocr_model(None).await {
@@ -762,8 +763,8 @@ impl<'a> ConvertService<'a> {
         let mut pdf_extract_result: Option<ExtractOutcome> = None;
         if format == "pdf" {
             let mut quick_result = extract_text_with_order(&path, pdf_text_order).await?;
-            if let Some(ref ts) = target_set {
-                quick_result = filter_outcome_to_pages(quick_result, ts);
+            if let Some(ref target) = target_selection {
+                quick_result = filter_outcome_to_pages(quick_result, target);
             }
             let quick_result = quick_result;
             if let ExtractOutcome::Success {
@@ -874,8 +875,9 @@ impl<'a> ConvertService<'a> {
             if self.has_ocr()
                 && let Ok(model) = self.resolve_ocr_model(None).await
             {
-                let native_pages = native_pages_for_whole_doc(&quick_result, target_set.as_ref());
-                let imgs_res = render_whole_doc_pages(&resolved, target_set.as_ref()).await;
+                let native_pages =
+                    native_pages_for_whole_doc(&quick_result, target_selection.as_ref());
+                let imgs_res = render_whole_doc_pages(&resolved, target_selection.as_ref()).await;
                 match imgs_res {
                     Ok(page_images) => {
                         let (expected, outcome, text, word_count, block_count, structure_value) =
@@ -1483,13 +1485,13 @@ pub(crate) async fn extract_text_with_order(
 /// has no per-page structure, so its raw pdftotext text is filtered here.
 fn native_pages_for_whole_doc(
     outcome: &ExtractOutcome,
-    target: Option<&std::collections::HashSet<usize>>,
+    target: Option<&PageSelection>,
 ) -> Option<Vec<String>> {
     let select = |pages: Vec<String>| match target {
         Some(target) if !target.is_empty() => pages
             .into_iter()
             .enumerate()
-            .filter(|(index, _)| target.contains(&(index + 1)))
+            .filter(|(index, _)| target.contains(index + 1))
             .map(|(_, page)| page)
             .collect(),
         _ => pages,
@@ -1565,7 +1567,7 @@ fn apply_selective_ocr_results(
 /// decimation path handles page selection separately).
 pub(crate) fn filter_outcome_to_pages(
     outcome: ExtractOutcome,
-    target: &std::collections::HashSet<usize>,
+    target: &PageSelection,
 ) -> ExtractOutcome {
     if target.is_empty() {
         return outcome;
@@ -1577,7 +1579,7 @@ pub(crate) fn filter_outcome_to_pages(
             let kept: Vec<String> = crate::ocr::split_pdftotext_pages(&text)
                 .into_iter()
                 .enumerate()
-                .filter(|(i, _)| target.contains(&(i + 1)))
+                .filter(|(i, _)| target.contains(i + 1))
                 .map(|(_, p)| p)
                 .collect();
             let joined = kept.join("\n\u{000c}");
@@ -1596,7 +1598,7 @@ pub(crate) fn filter_outcome_to_pages(
             let selected_source_indices: Vec<usize> = page_texts
                 .iter()
                 .enumerate()
-                .filter(|(index, _)| target.contains(&(index + 1)))
+                .filter(|(index, _)| target.contains(index + 1))
                 .map(|(index, _)| index)
                 .collect();
             let filtered_texts: Vec<String> = selected_source_indices
@@ -1609,7 +1611,7 @@ pub(crate) fn filter_outcome_to_pages(
                 OcrPagePlan::filtered(&ocr_plan.source_indices(), &selected_source_indices);
             let filtered_verdicts: Vec<crate::ocr::TriageVerdict> = verdicts
                 .into_iter()
-                .filter(|v| target.contains(&v.page_number))
+                .filter(|v| target.contains(v.page_number))
                 .collect();
             let wc = filtered_texts
                 .iter()
@@ -1801,7 +1803,10 @@ mod ocr_guards {
             ocr_plan: OcrPagePlan::identity(vec![2, 3]),
             verdicts: Vec::new(),
         };
-        let filtered = filter_outcome_to_pages(outcome, &std::collections::HashSet::from([3, 4]));
+        let filtered = filter_outcome_to_pages(
+            outcome,
+            &parse_target_page_selection("3-4").expect("target selection"),
+        );
         let ExtractOutcome::PartialOcr {
             page_texts,
             ocr_plan,
@@ -1819,7 +1824,7 @@ mod ocr_guards {
     /// expect: whole-document native fallback follows target-page selection.
     #[test]
     fn whole_doc_native_pages_follow_target_selection() {
-        let target = std::collections::HashSet::from([3, 4]);
+        let target = parse_target_page_selection("3-4").expect("target selection");
         let needs_ocr = ExtractOutcome::NeedsOcr {
             partial_text: "p1\u{000c}p2\u{000c}p3\u{000c}p4".into(),
             word_count: 4,

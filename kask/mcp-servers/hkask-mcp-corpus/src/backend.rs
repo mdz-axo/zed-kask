@@ -10,6 +10,7 @@
 //! - `DocStructure` is the single output type — downstream tools don't care
 //!   which backend produced it.
 
+pub(crate) mod archive;
 pub(crate) mod docx;
 pub(crate) mod pptx;
 pub(crate) mod xlsx;

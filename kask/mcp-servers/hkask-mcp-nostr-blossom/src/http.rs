@@ -19,7 +19,7 @@ use hyper::header::{
     ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ALLOW, AUTHORIZATION,
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, ETAG, HOST, HeaderValue, IF_NONE_MATCH, RANGE, X_CONTENT_TYPE_OPTIONS,
+    CONTENT_TYPE, ETAG, HOST, HeaderValue, IF_NONE_MATCH, ORIGIN, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::server::conn::http1;
 use hyper::service::Service;
@@ -106,7 +106,7 @@ impl Body for BlossomBody {
     }
 }
 
-fn add_cors_headers(resp: &mut Response<BlossomBody>) {
+fn add_playback_cors_headers(resp: &mut Response<BlossomBody>) {
     let h = resp.headers_mut();
     h.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
     h.insert(
@@ -125,12 +125,25 @@ fn add_cors_headers(resp: &mut Response<BlossomBody>) {
     );
 }
 
+fn add_management_preflight_headers(resp: &mut Response<BlossomBody>) {
+    let h = resp.headers_mut();
+    h.insert(
+        ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, PUT, DELETE, OPTIONS"),
+    );
+    h.insert(
+        ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static(
+            "Authorization, Content-Type, Range, X-SHA-256, X-Content-Length, X-Content-Type",
+        ),
+    );
+}
+
 fn json_response(status: StatusCode, body: serde_json::Value) -> Response<BlossomBody> {
     let mut resp = Response::new(BlossomBody::from_bytes(body.to_string()));
     *resp.status_mut() = status;
     resp.headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    add_cors_headers(&mut resp);
     resp
 }
 
@@ -144,7 +157,6 @@ fn error_response(status: StatusCode, reason: &str) -> Response<BlossomBody> {
     if let Ok(val) = HeaderValue::from_str(reason) {
         resp.headers_mut().insert("x-reason", val);
     }
-    add_cors_headers(&mut resp);
     resp
 }
 
@@ -207,7 +219,6 @@ fn is_passive_media_mime(mime: &str) -> bool {
             | "audio/webm"
     )
 }
-
 
 fn blob_descriptor_json(record: &BlobRecord, base_url: &str) -> serde_json::Value {
     let ext =
@@ -293,13 +304,27 @@ async fn handle_request(
     req: Request<Incoming>,
 ) -> Response<BlossomBody> {
     if req.method() == Method::OPTIONS {
+        let path = req.uri().path();
+        let requested_method = req
+            .headers()
+            .get("access-control-request-method")
+            .and_then(|value| value.to_str().ok());
+        let playback_preflight = matches!(requested_method, Some("GET" | "HEAD"))
+            && extract_sha256_segment(path).is_some();
         let mut resp = Response::new(BlossomBody::empty());
         *resp.status_mut() = StatusCode::NO_CONTENT;
         resp.headers_mut().insert(
             ALLOW,
             HeaderValue::from_static("GET, HEAD, PUT, DELETE, OPTIONS"),
         );
-        add_cors_headers(&mut resp);
+        if playback_preflight {
+            add_playback_cors_headers(&mut resp);
+        } else {
+            // A management preflight gets method metadata for native clients,
+            // but no Access-Control-Allow-Origin, so a browser cannot make the
+            // cross-origin request.
+            add_management_preflight_headers(&mut resp);
+        }
         return resp;
     }
 
@@ -323,6 +348,19 @@ async fn handle_request(
 
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+
+    // Blob reads are intentionally public for cross-origin media playback.
+    // Every other route (list, upload, delete, discovery) is a native-client
+    // surface; a browser Origin cannot read it, and an Origin-bearing request
+    // is refused outright rather than relying on CORS alone.
+    let is_playback_read =
+        matches!(method, Method::GET | Method::HEAD) && extract_sha256_segment(&path).is_some();
+    if !is_playback_read && req.headers().contains_key(ORIGIN) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "cross-origin browser access is not allowed for this endpoint",
+        );
+    }
 
     if method == Method::HEAD && path == "/upload" {
         return handle_head_upload(&state, &req, &admitted_refs);
@@ -473,7 +511,6 @@ fn handle_head_upload(
 
     let mut resp = Response::new(BlossomBody::empty());
     *resp.status_mut() = StatusCode::OK;
-    add_cors_headers(&mut resp);
     resp
 }
 
@@ -837,7 +874,7 @@ async fn handle_get_or_head(
             CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=31536000, immutable"),
         );
-        add_cors_headers(&mut resp);
+        add_playback_cors_headers(&mut resp);
         return resp;
     }
 
@@ -922,7 +959,7 @@ async fn handle_get_or_head(
     {
         headers.insert(CONTENT_RANGE, val);
     }
-    add_cors_headers(&mut resp);
+    add_playback_cors_headers(&mut resp);
     resp
 }
 
@@ -1006,6 +1043,25 @@ fn handle_delete(
             json_response(
                 StatusCode::OK,
                 json!({ "deleted": sha256, "blob_unlinked": true, "remaining_owners": 0 }),
+            )
+        }
+        Ok(DeleteOutcome::BlobDeletePending { reason }) => {
+            state.record_decision(
+                "delete",
+                Some(sha256.to_string()),
+                Some(auth.pubkey_hex),
+                false,
+                format!("blob_deletion_pending: {reason}"),
+            );
+            json_response(
+                StatusCode::ACCEPTED,
+                json!({
+                    "deleted": sha256,
+                    "blob_unlinked": false,
+                    "deletion_pending": true,
+                    "remaining_owners": 0,
+                    "reason": reason,
+                }),
             )
         }
         Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),

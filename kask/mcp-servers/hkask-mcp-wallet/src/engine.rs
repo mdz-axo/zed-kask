@@ -30,8 +30,8 @@ use hkask_ipc_wire::wallet_wire::{
     WalletNwcOperationWire, WalletNwcResultWire, WalletSpendApprovalWire, WalletSpendRequestWire,
 };
 use hkask_wallet_core::{
-    Satoshis, WalletNetwork, decode_bolt11, sha256_hex, validate_bolt11_for_payment,
-    verify_preimage_matches_payment_hash,
+    PaymentRail, Satoshis, WalletNetwork, decode_bolt11, sha256_hex, validate_bolt11_for_payment,
+    verify_approval_receipt, verify_preimage_matches_payment_hash,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -130,10 +130,12 @@ fn now_unix_secs() -> u64 {
 
 /// Bind an editor approval to the exact spend this engine requested.
 ///
-/// The editor is the authority, but a compromised wallet child must not be
+/// The editor is the authority, but the engine must not be
 /// able to substitute a different approval (for example the zero-value
 /// restore confirmation) for a real send. Every field the operator approved
-/// is checked against the request the engine made.
+/// is checked against the request the engine made. When an editor-held HMAC
+/// key is configured, the receipt MAC, expiry, and one-time use are also
+/// enforced.
 fn ensure_approval_matches(
     approval: &WalletSpendApprovalWire,
     intent_id: &str,
@@ -161,6 +163,68 @@ fn ensure_approval_matches(
 }
 
 impl WalletEngine {
+    fn verify_approval_keyed(
+        &self,
+        approval: &WalletSpendApprovalWire,
+        intent_id: &str,
+        amount_sats: u64,
+        max_fee_sats: u64,
+        network: WalletNetwork,
+        rail: &str,
+        destination_hash: &str,
+    ) -> Result<(), WalletError> {
+        let Some(key) = self.approval_hmac_key else {
+            return Ok(());
+        };
+        let mut consumed = self
+            .consumed_approvals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if consumed.contains(&approval.approval_id) {
+            return Err(WalletError::Approval(ApprovalError::InvalidResponse(
+                "editor approval receipt was already used".to_string(),
+            )));
+        }
+        let rail = match rail {
+            "cashu" => PaymentRail::Cashu,
+            "nwc" => PaymentRail::Nwc,
+            "won-2-of-3-presigned-v1" => PaymentRail::Won,
+            _ => {
+                return Err(WalletError::Approval(ApprovalError::InvalidResponse(
+                    "editor approval has an unknown rail".to_string(),
+                )));
+            }
+        };
+        let receipt = hkask_wallet_core::ApprovalReceipt {
+            approval_id: approval.approval_id.clone(),
+            intent_id: intent_id.to_string(),
+            amount_sats,
+            max_fee_sats,
+            destination_hash: destination_hash.to_ascii_lowercase(),
+            network,
+            rail,
+            expires_at: approval.expires_at,
+            mac_hex: approval.mac_hex.clone(),
+        };
+        let intent = hkask_wallet_core::SpendIntent {
+            intent_id: intent_id.to_string(),
+            idempotency_key: String::new(),
+            rail,
+            network,
+            amount: Satoshis::new(amount_sats),
+            max_fee: Satoshis::new(max_fee_sats),
+            mint_url: None,
+            destination_summary: String::new(),
+            destination_hash: destination_hash.to_string(),
+            bolt11: None,
+            created_at: 0,
+        };
+        verify_approval_receipt(&key, &receipt, &intent, now_unix_secs()).map_err(|error| {
+            WalletError::Approval(ApprovalError::InvalidResponse(error.to_string()))
+        })?;
+        consumed.insert(approval.approval_id.clone());
+        Ok(())
+    }
     /// Record the outcome of cancelling a prepared Cashu send.
     ///
     /// Cancellation releases the reserved proofs; if it fails, the row stays
@@ -343,6 +407,11 @@ pub struct WalletEngine {
     p2pk_signing_keys: Vec<SecretKey>,
     wallets: RwLock<HashMap<String, Arc<Wallet>>>,
     db_unlocked: bool,
+    /// Editor-only HMAC key for approval receipts. `None` in tests that do
+    /// not exercise the editor-hosted custody path.
+    approval_hmac_key: Option<[u8; 32]>,
+    /// Receipt IDs already consumed by a completed approval check.
+    consumed_approvals: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Serializes fund-moving operations with `wallet_reconcile`. Recovery
     /// must never compensate a saga while its approval is still in flight.
     operation_lock: Arc<Mutex<()>>,
@@ -356,6 +425,18 @@ fn warn_ledger_err(op: &'static str, row_id: &str, res: Result<(), LedgerError>)
             row_id,
             %err,
             "wallet audit ledger write failed"
+        );
+    }
+}
+
+fn warn_cancel_err<E: std::fmt::Display>(op: &'static str, intent_id: &str, res: Result<(), E>) {
+    if let Err(error) = res {
+        tracing::warn!(
+            target: "hkask.wallet",
+            op,
+            intent_id,
+            %error,
+            "prepared wallet operation cancellation failed; reconciliation may be required"
         );
     }
 }
@@ -415,6 +496,8 @@ impl WalletEngine {
             p2pk_signing_keys: vec![default_p2pk],
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
+            approval_hmac_key: None,
+            consumed_approvals: std::sync::Mutex::new(std::collections::HashSet::new()),
             operation_lock: Arc::new(Mutex::new(())),
         })
     }
@@ -441,8 +524,17 @@ impl WalletEngine {
             p2pk_signing_keys: vec![default_p2pk],
             wallets: RwLock::new(HashMap::new()),
             db_unlocked: true,
+            approval_hmac_key: None,
+            consumed_approvals: std::sync::Mutex::new(std::collections::HashSet::new()),
             operation_lock: Arc::new(Mutex::new(())),
         })
+    }
+
+    /// Enable editor-held receipt verification for this engine. The key is
+    /// generated in the editor process and never enters the MCP child.
+    pub fn with_approval_key(mut self, key: [u8; 32]) -> Self {
+        self.approval_hmac_key = Some(key);
+        self
     }
 
     /// Test-only ledger insertion for legacy NWC rows. Production NWC payments
@@ -1086,6 +1178,7 @@ impl WalletEngine {
                     created_at: now,
                     is_restore: false,
                     is_ecash_send: false,
+                    p2pk_pubkey: None,
                     won_tx_hex: None,
                     won_psbt: None,
                     won_condition_id: None,
@@ -1101,7 +1194,18 @@ impl WalletEngine {
                             self.config.network,
                             "cashu",
                             &sha256_hex(bolt11.trim().as_bytes()),
-                        ) {
+                        )
+                        .and_then(|()| {
+                            self.verify_approval_keyed(
+                                &appr,
+                                &intent_id,
+                                amount_sats.as_u64(),
+                                max_fee_sats,
+                                self.config.network,
+                                "cashu",
+                                &sha256_hex(bolt11.trim().as_bytes()),
+                            )
+                        }) {
                             // The quote may have been paid outside this engine;
                             // keep it reconcilable rather than releasing the
                             // payment hash and inviting a second attempt.
@@ -1175,7 +1279,13 @@ impl WalletEngine {
                 ) {
                     // Never confirm a payment whose recovery mapping could
                     // not be made durable.
-                    let _ = prepared.cancel().await;
+                    let cancel_result = prepared.cancel().await;
+                    self.record_cancelled_send(
+                        "pay_cashu_recovery_ref_failed",
+                        &intent_id,
+                        "failed",
+                        cancel_result,
+                    );
                     return Err(WalletError::Ledger(error));
                 }
 
@@ -1318,7 +1428,8 @@ impl WalletEngine {
             .map_err(|e| WalletError::Cashu(format!("prepare_send failed: {e}")))?;
         let fee_sats = u64::from(prepared.fee());
         if Satoshis::new(fee_sats) > policy.max_fee_sats {
-            let _ = prepared.cancel().await;
+            let cancel_result = prepared.cancel().await;
+            warn_cancel_err("send_ecash_fee_cap_exceeded", idem, cancel_result);
             return Err(WalletError::PolicyDenied(format!(
                 "send fee ({fee_sats} sats) exceeds configured max_fee_sats ({})",
                 policy.max_fee_sats
@@ -1327,7 +1438,8 @@ impl WalletEngine {
 
         let now = now_unix_secs();
         let intent_id = uuid::Uuid::new_v4().to_string();
-        let target_summary = match p2pk_pubkey.map(str::trim).filter(|s| !s.is_empty()) {
+        let p2pk_pubkey = p2pk_pubkey.map(str::trim).filter(|s| !s.is_empty());
+        let target_summary = match p2pk_pubkey {
             Some(pk) => format!("Cashu P2PK send to {}…", &pk[..pk.len().min(16)]),
             None => format!("Cashu bearer ecash send ({resolved_mint})"),
         };
@@ -1355,7 +1467,8 @@ impl WalletEngine {
             preimage: None,
         };
         if let Err(error) = self.ledger.insert(&ledger_row) {
-            let _ = prepared.cancel().await;
+            let cancel_result = prepared.cancel().await;
+            warn_cancel_err("send_ecash_ledger_insert_failed", &intent_id, cancel_result);
             return Err(match error {
                 LedgerError::Duplicate(k) => WalletError::Duplicate(format!(
                     "duplicate send idempotency_key or active payment_hash ({k}); inspect wallet_transactions or run wallet_reconcile"
@@ -1385,6 +1498,7 @@ impl WalletEngine {
             created_at: now,
             is_restore: false,
             is_ecash_send: true,
+            p2pk_pubkey: p2pk_pubkey.map(str::to_string),
             won_tx_hex: None,
             won_psbt: None,
             won_condition_id: None,
@@ -1401,7 +1515,18 @@ impl WalletEngine {
                     self.config.network,
                     "cashu",
                     &dest_hash,
-                ) {
+                )
+                .and_then(|()| {
+                    self.verify_approval_keyed(
+                        &appr,
+                        &intent_id,
+                        amount_sats,
+                        fee_sats,
+                        self.config.network,
+                        "cashu",
+                        &dest_hash,
+                    )
+                }) {
                     let cancel_result = prepared.cancel().await;
                     self.record_cancelled_send(
                         "send_ecash_approval_mismatch",
@@ -1572,6 +1697,7 @@ impl WalletEngine {
             created_at: now,
             is_restore: true,
             is_ecash_send: false,
+            p2pk_pubkey: None,
             won_tx_hex: None,
             won_psbt: None,
             won_condition_id: None,
@@ -1710,4 +1836,124 @@ pub fn decode_payment_input(input: &str) -> Result<DecodedPaymentReport, WalletE
         proof_count: None,
         p2pk_locked: None,
     })
+}
+
+#[cfg(test)]
+mod custody_tests {
+    use super::*;
+    use crate::test_support::ApprovePort;
+
+    fn test_config() -> WalletConfig {
+        WalletConfig {
+            network: WalletNetwork::Regtest,
+            mainnet_enabled: false,
+            per_tx_cap_sats: 10_000,
+            daily_cap_sats: 50_000,
+            max_fee_sats: 100,
+            allowed_mints: vec![],
+            default_mint: String::new(),
+            nwc_label: String::new(),
+            db_path: std::env::temp_dir().join(format!(
+                "hkask-wallet-custody-test-{}.db",
+                uuid::Uuid::new_v4()
+            )),
+        }
+    }
+
+    #[tokio::test]
+    async fn keyed_approval_requires_mac_expiry_and_single_use() {
+        let key = [7u8; 32];
+        let approval_port = Arc::new(ApprovePort::new("approval-1", false));
+        let engine = WalletEngine::open_in_memory(
+            test_config(),
+            Zeroizing::new([1u8; 64]),
+            approval_port,
+            Arc::new(HttpConnectorFactory::new(true)),
+        )
+        .await
+        .expect("engine")
+        .with_approval_key(key);
+
+        let intent = hkask_wallet_core::SpendIntent {
+            intent_id: "intent-1".to_string(),
+            idempotency_key: "idem-1".to_string(),
+            rail: PaymentRail::Cashu,
+            network: WalletNetwork::Regtest,
+            amount: Satoshis::new(500),
+            max_fee: Satoshis::new(2),
+            mint_url: Some("http://127.0.0.1:3338".to_string()),
+            destination_summary: "test".to_string(),
+            destination_hash: "ab".repeat(32),
+            bolt11: None,
+            created_at: 1,
+        };
+        let receipt = hkask_wallet_core::mint_approval_receipt(
+            &key,
+            "approval-1".to_string(),
+            &intent,
+            now_unix_secs() + 60,
+        )
+        .expect("receipt");
+        let wire = WalletSpendApprovalWire {
+            approval_id: receipt.approval_id,
+            intent_id: receipt.intent_id,
+            amount_sats: receipt.amount_sats,
+            max_fee_sats: receipt.max_fee_sats,
+            destination_hash: receipt.destination_hash,
+            network: receipt.network.as_str().to_string(),
+            rail: receipt.rail.as_str().to_string(),
+            expires_at: receipt.expires_at,
+            mac_hex: receipt.mac_hex,
+            remaining_daily_cap_sats: 0,
+            nwc_preimage: None,
+            nwc_fee_paid_sats: None,
+            nwc_payment_hash: None,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
+        };
+        engine
+            .verify_approval_keyed(
+                &wire,
+                "intent-1",
+                500,
+                2,
+                WalletNetwork::Regtest,
+                "cashu",
+                &"ab".repeat(32),
+            )
+            .expect("first use verifies");
+        let replay = engine
+            .verify_approval_keyed(
+                &wire,
+                "intent-1",
+                500,
+                2,
+                WalletNetwork::Regtest,
+                "cashu",
+                &"ab".repeat(32),
+            )
+            .expect_err("replay must fail");
+        assert!(replay.to_string().contains("already used"));
+
+        let mut tampered = wire;
+        tampered.approval_id = "approval-2".to_string();
+        tampered.mac_hex = "00".repeat(32);
+        let error = engine
+            .verify_approval_keyed(
+                &tampered,
+                "intent-1",
+                500,
+                2,
+                WalletNetwork::Regtest,
+                "cashu",
+                &"ab".repeat(32),
+            )
+            .expect_err("tampered mac must fail");
+        assert!(matches!(
+            error,
+            WalletError::Approval(ApprovalError::InvalidResponse(_))
+        ));
+    }
 }

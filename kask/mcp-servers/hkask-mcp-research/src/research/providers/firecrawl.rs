@@ -145,9 +145,7 @@ impl WebSearchProvider for FirecrawlProvider {
             })?;
 
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| {
-            WebError::ProviderUnavailable(format!("Firecrawl body read failed: {e}"))
-        })?;
+        let body = super::read_provider_response_text(resp, "Firecrawl").await?;
         if !status.is_success() {
             return Err(match status.as_u16() {
                 401 | 403 => {
@@ -201,9 +199,7 @@ impl WebExtractProvider for FirecrawlProvider {
             })?;
 
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| {
-            WebError::ProviderUnavailable(format!("Firecrawl body read failed: {e}"))
-        })?;
+        let body = super::read_provider_response_text(resp, "Firecrawl").await?;
         if !status.is_success() {
             return Err(WebError::ProviderError(format!(
                 "Firecrawl extract error {status}: {}",

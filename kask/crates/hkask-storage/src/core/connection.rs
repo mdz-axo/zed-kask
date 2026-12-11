@@ -241,6 +241,14 @@ pub fn embedding_dim() -> usize {
     }
 }
 
+/// The C extension-init signature shared by the real symbol and the test
+/// failure injector.
+type Sqlite3ExtInitFn = unsafe extern "C" fn(
+    *mut rusqlite::ffi::sqlite3,
+    *mut *mut std::os::raw::c_char,
+    *const rusqlite::ffi::sqlite3_api_routines,
+) -> std::os::raw::c_int;
+
 /// Load the sqlite-vec extension into a single connection.
 ///
 /// Per-connection loading avoids `sqlite3_auto_extension`, whose
@@ -253,28 +261,64 @@ pub fn embedding_dim() -> usize {
 ///
 /// SAFETY: `sqlite3_vec_init` is the canonical C entry point
 /// `int sqlite3_vec_init(sqlite3*, char**, const sqlite3_api_routines*)`.
-/// The `sqlite_vec` crate declares it with no Rust args, so we transmute to
-/// the real 3-arg signature and pass a live `sqlite3*` handle from the
-/// connection. The two pointer args are NULL (no error message out-param,
-/// no custom API routines) — the documented static-link invocation.
+/// The `sqlite_vec` crate declares it with no Rust args, so the C symbol is
+/// declared here with its real typed signature instead of transmuting a
+/// zero-arg function pointer. The error out-parameter is caller-owned and
+/// initialized to NULL as SQLite's extension contract requires; any returned
+/// message is copied and released with `sqlite3_free`.
 #[allow(unsafe_code)]
 pub(crate) fn init_sqlite_vec_on(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-    type Sqlite3ExtInitFn = unsafe extern "C" fn(
-        *mut rusqlite::ffi::sqlite3,
-        *mut *mut std::os::raw::c_char,
-        *const rusqlite::ffi::sqlite3_api_routines,
-    ) -> std::os::raw::c_int;
-    // SAFETY: transmuting the zero-arg Rust import to the real 3-arg C entry
-    // point is the documented sqlite-vec static-link pattern. The handle is
-    // live for the duration of the call; the two pointer args are NULL.
-    let init_fn: Sqlite3ExtInitFn = unsafe {
-        std::mem::transmute::<_, Sqlite3ExtInitFn>(sqlite_vec::sqlite3_vec_init as *const ())
+    #[link(name = "sqlite_vec0")]
+    unsafe extern "C" {
+        #[link_name = "sqlite3_vec_init"]
+        fn sqlite3_vec_init_typed(
+            db: *mut rusqlite::ffi::sqlite3,
+            error_message: *mut *mut std::os::raw::c_char,
+            api: *const rusqlite::ffi::sqlite3_api_routines,
+        ) -> std::os::raw::c_int;
+    }
+
+    // SAFETY: the connection is live for the duration of the call.
+    let db = unsafe { conn.handle() };
+    call_sqlite_vec_init(sqlite3_vec_init_typed, db)
+}
+
+/// Invoke an extension initializer with a valid error out-parameter. Kept
+/// separate so a controlled failing initializer can exercise the error path.
+#[allow(unsafe_code)]
+fn call_sqlite_vec_init(
+    init_fn: Sqlite3ExtInitFn,
+    db: *mut rusqlite::ffi::sqlite3,
+) -> rusqlite::Result<()> {
+    use std::ffi::CStr;
+
+    let mut error_message: *mut std::os::raw::c_char = std::ptr::null_mut();
+    // SAFETY: `db` is a live connection handle owned by the caller. The
+    // out-parameter points at a writable local initialized to NULL, and the
+    // API-routines argument is NULL for the static-link invocation.
+    let rc = unsafe { init_fn(db, &mut error_message, std::ptr::null()) };
+    let message = if error_message.is_null() {
+        None
+    } else {
+        // SAFETY: SQLite's extension contract returns a NUL-terminated string
+        // allocated by sqlite3_malloc. Copy before releasing it below.
+        let copied = unsafe { CStr::from_ptr(error_message) }
+            .to_string_lossy()
+            .into_owned();
+        // SAFETY: `error_message` is the non-null sqlite3_malloc allocation
+        // returned through the out-parameter, released exactly once.
+        unsafe { rusqlite::ffi::sqlite3_free(error_message.cast()) };
+        Some(copied)
     };
-    let rc = unsafe { init_fn(conn.handle(), std::ptr::null_mut(), std::ptr::null()) };
+
     if rc != rusqlite::ffi::SQLITE_OK {
+        let detail = message
+            .filter(|message| !message.is_empty())
+            .map(|message| format!(": {message}"))
+            .unwrap_or_default();
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rc),
-            Some(format!("sqlite3_vec_init failed (rc={rc})")),
+            Some(format!("sqlite3_vec_init failed (rc={rc}){detail}")),
         ));
     }
     Ok(())
@@ -1325,6 +1369,40 @@ pub fn pragma_key_sql(passphrase: &str) -> Result<String, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failing C initializer may return a sqlite3_malloc-owned message. The
+    /// Rust wrapper must copy and free it, then surface the diagnostic.
+    #[test]
+    #[allow(unsafe_code)]
+    fn sqlite_vec_failure_uses_and_frees_error_out_parameter() {
+        unsafe extern "C" fn failing_init(
+            _db: *mut rusqlite::ffi::sqlite3,
+            error_message: *mut *mut std::os::raw::c_char,
+            _api: *const rusqlite::ffi::sqlite3_api_routines,
+        ) -> std::os::raw::c_int {
+            let message = b"injected sqlite-vec failure\0";
+            // SAFETY: the allocation uses SQLite's own allocator so the
+            // production wrapper can release it with sqlite3_free.
+            let allocation =
+                unsafe { rusqlite::ffi::sqlite3_malloc(message.len() as i32) }.cast::<u8>();
+            assert!(!allocation.is_null(), "sqlite3_malloc failed");
+            // SAFETY: `allocation` has `message.len()` writable bytes and
+            // `message` is readable for the same length.
+            unsafe {
+                std::ptr::copy_nonoverlapping(message.as_ptr(), allocation, message.len());
+                *error_message = allocation.cast();
+            }
+            rusqlite::ffi::SQLITE_ERROR
+        }
+
+        let error = call_sqlite_vec_init(failing_init, std::ptr::null_mut())
+            .expect_err("failing initializer must return Err");
+        let message = error.to_string();
+        assert!(
+            message.contains("injected sqlite-vec failure"),
+            "missing injected diagnostic: {message}"
+        );
+    }
 
     /// Regression: a second `Database` pool in one process must not let a
     /// different process's routine open/close unlink the live WAL.

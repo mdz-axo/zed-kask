@@ -10,6 +10,7 @@ pub(crate) struct XlsxBackend;
 
 impl DocumentBackend for XlsxBackend {
     fn parse(&self, path: &str) -> Result<DocStructure, BackendError> {
+        super::archive::preflight_path_if_zip(path, "xlsx")?;
         let mut workbook = open_workbook_auto(path).map_err(|e| BackendError::Parse {
             format: "xlsx",
             path: path.to_string(),

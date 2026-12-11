@@ -376,6 +376,84 @@ mod integration_tests {
     }
 
     #[tokio::test]
+    async fn management_and_list_responses_are_not_cross_origin_readable() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let running = start_with(
+            Config::default(),
+            tmp.path().join("blossom"),
+            tmp.path().join("listener.json"),
+        )
+        .await
+        .expect("server starts");
+        let addr = match &running.state.listener {
+            ListenerState::Listening(addr) => *addr,
+            ListenerState::Down(reason) => panic!("listener down: {reason}"),
+        };
+        let client = reqwest::Client::new();
+        let pubkey = "a".repeat(64);
+
+        // Native (no Origin) list access still works.
+        let native = client
+            .get(format!("http://{addr}/list/{pubkey}"))
+            .send()
+            .await
+            .expect("native list");
+        assert_eq!(native.status(), reqwest::StatusCode::OK);
+        assert!(
+            native
+                .headers()
+                .get("access-control-allow-origin")
+                .is_none(),
+            "list responses must not carry wildcard CORS"
+        );
+
+        // A browser Origin is refused outright on the management/list surface.
+        let cross_origin = client
+            .get(format!("http://{addr}/list/{pubkey}"))
+            .header("Origin", "https://evil.example")
+            .send()
+            .await
+            .expect("cross-origin list");
+        assert_eq!(cross_origin.status(), reqwest::StatusCode::FORBIDDEN);
+        assert!(
+            cross_origin
+                .headers()
+                .get("access-control-allow-origin")
+                .is_none()
+        );
+
+        // A management preflight gets method metadata but no allow-origin.
+        let preflight = client
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("http://{addr}/list/{pubkey}"),
+            )
+            .header("Origin", "https://evil.example")
+            .header("Access-Control-Request-Method", "GET")
+            .send()
+            .await
+            .expect("management preflight");
+        assert_eq!(preflight.status(), reqwest::StatusCode::NO_CONTENT);
+        assert!(
+            preflight
+                .headers()
+                .get("access-control-allow-origin")
+                .is_none()
+        );
+        assert!(
+            preflight
+                .headers()
+                .get("access-control-allow-methods")
+                .is_some()
+        );
+
+        drop(running.announcement);
+        if let Some(task) = running.task {
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
     async fn announcement_guard_preserves_live_other_instance() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let store_a = tmp.path().join("a");

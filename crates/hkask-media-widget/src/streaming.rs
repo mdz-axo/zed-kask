@@ -21,8 +21,11 @@
 //! stream. DASH pairs are returned separately so the playback worker can
 //! open both inputs.
 
-use smol::process::Command;
+use futures::io::{AsyncRead, AsyncReadExt};
+use smol::future::FutureExt;
+use smol::process::{Command, Stdio};
 use std::net::ToSocketAddrs as _;
+use std::time::Duration;
 
 /// File extensions that FFmpeg can stream directly over http/https.
 /// If a URL ends with one of these, no yt-dlp resolution is needed.
@@ -86,6 +89,15 @@ pub enum StreamError {
     /// The yt-dlp subprocess could not be launched.
     #[error("failed to run yt-dlp: {0}")]
     YtDlpSpawn(#[source] std::io::Error),
+    /// Reading the child's pipes failed.
+    #[error("failed to read yt-dlp output: {0}")]
+    YtDlpIo(#[source] std::io::Error),
+    /// The child exceeded its wall-clock budget and was killed.
+    #[error("yt-dlp exceeded its {0:?} execution budget")]
+    YtDlpTimeout(Duration),
+    /// The child exceeded the retained stdout/stderr byte budget.
+    #[error("yt-dlp output exceeded the {limit}-byte limit")]
+    YtDlpOutputLimit { limit: usize },
     /// yt-dlp ran and failed; the classified issue carries the actionable
     /// message (the same classification the warning path uses).
     #[error("{}", .0.actionable_message())]
@@ -237,8 +249,25 @@ async fn newest_yt_dlp_binary() -> Option<String> {
 
     let mut best: Option<(String, Vec<u64>)> = None;
     for candidate in candidates {
-        let output = Command::new(&candidate).arg("--version").output().await;
-        let Ok(output) = output else { continue };
+        let mut command = Command::new(&candidate);
+        command.arg("--version");
+        let output = match run_bounded_command(
+            command,
+            hkask_media::media_limits::YT_DLP_TIMEOUT,
+            hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
+        )
+        .await
+        {
+            Ok(output) => output,
+            Err(StreamError::YtDlpSpawn(io)) if io.kind() == std::io::ErrorKind::NotFound => {
+                log::debug!("hkask-media-widget: yt-dlp candidate {candidate} is absent");
+                continue;
+            }
+            Err(error) => {
+                log::warn!("hkask-media-widget: yt-dlp candidate {candidate} failed: {error}");
+                continue;
+            }
+        };
         if !output.status.success() {
             continue;
         }
@@ -255,6 +284,88 @@ async fn newest_yt_dlp_binary() -> Option<String> {
         }
     }
     best.map(|(path, _)| path)
+}
+
+struct BoundedProcessOutput {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+async fn read_capped<R: AsyncRead + Unpin>(
+    reader: Option<R>,
+    limit: usize,
+) -> Result<Vec<u8>, StreamError> {
+    let mut bytes = Vec::new();
+    if let Some(reader) = reader {
+        let read_limit = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        reader
+            .take(read_limit)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(StreamError::YtDlpIo)?;
+    }
+    if bytes.len() > limit {
+        return Err(StreamError::YtDlpOutputLimit { limit });
+    }
+    Ok(bytes)
+}
+
+/// Run a child with an explicit wall-clock and output budget. On timeout the
+/// child is killed and reaped; on output overflow it is killed by
+/// `kill_on_drop` when the returning future drops the handle.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "real subprocess timeout; the GPUI test timer is not available in this async path"
+)]
+async fn run_bounded_command(
+    mut command: Command,
+    timeout: Duration,
+    output_limit: usize,
+) -> Result<BoundedProcessOutput, StreamError> {
+    enum Outcome {
+        Done(Result<BoundedProcessOutput, StreamError>),
+        TimedOut,
+    }
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(StreamError::YtDlpSpawn)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let wait = async {
+        let status = async { child.status().await.map_err(StreamError::YtDlpIo) };
+        let output = futures::future::try_join3(
+            read_capped(stdout, output_limit),
+            read_capped(stderr, output_limit),
+            status,
+        )
+        .await
+        .map(|(stdout, stderr, status)| BoundedProcessOutput {
+            status,
+            stdout,
+            stderr,
+        });
+        Outcome::Done(output)
+    };
+    let expire = async {
+        async_io::Timer::after(timeout).await;
+        Outcome::TimedOut
+    };
+
+    match wait.or(expire).await {
+        Outcome::Done(output) => output,
+        Outcome::TimedOut => {
+            let _ = child.kill();
+            let _ = child.status().await;
+            Err(StreamError::YtDlpTimeout(timeout))
+        }
+    }
 }
 
 /// Run `yt-dlp -g` to resolve the direct stream URL(s) for a video page.
@@ -278,20 +389,35 @@ async fn resolve_with_yt_dlp_binary_at_height(
     ytdlp: &str,
     max_height: u32,
 ) -> Result<StreamUrls, StreamError> {
+    resolve_with_yt_dlp_binary_budget(
+        url,
+        ytdlp,
+        max_height,
+        hkask_media::media_limits::YT_DLP_TIMEOUT,
+        hkask_media::media_limits::YT_DLP_MAX_OUTPUT_BYTES,
+    )
+    .await
+}
+
+async fn resolve_with_yt_dlp_binary_budget(
+    url: &str,
+    ytdlp: &str,
+    max_height: u32,
+    timeout: Duration,
+    output_limit: usize,
+) -> Result<StreamUrls, StreamError> {
     let canonical = canonical_network_url(url)?;
     let selector = format_selector(max_height);
-    let output = Command::new(ytdlp)
-        .args([
-            "-g",
-            "-f",
-            &selector,
-            "--no-playlist",
-            "--no-update",
-            &canonical,
-        ])
-        .output()
-        .await
-        .map_err(StreamError::YtDlpSpawn)?;
+    let mut command = Command::new(ytdlp);
+    command.args([
+        "-g",
+        "-f",
+        &selector,
+        "--no-playlist",
+        "--no-update",
+        &canonical,
+    ]);
+    let output = run_bounded_command(command, timeout, output_limit).await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -479,6 +605,55 @@ mod tests {
                 .warning
                 .as_deref()
                 .is_some_and(|warning| warning.contains("JavaScript runtime"))
+        );
+        Ok(())
+    }
+
+    /// A timed-out yt-dlp child is killed, not left running to finish its
+    /// script after the caller has returned.
+    #[cfg(unix)]
+    #[test]
+    fn yt_dlp_timeout_kills_the_child() -> anyhow::Result<()> {
+        let marker_dir = tempfile::tempdir()?;
+        let marker = marker_dir.path().join("child-survived");
+        let (_directory, binary) = fake_ytdlp(&format!(
+            "sleep 1; printf survived > '{}'",
+            marker.display()
+        ))?;
+        let started = std::time::Instant::now();
+        let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
+            "https://example.com/watch",
+            &binary,
+            DEFAULT_STREAM_MAX_HEIGHT,
+            Duration::from_millis(100),
+            1024,
+        ))
+        .expect_err("the sleeping child must time out");
+        assert!(matches!(error, StreamError::YtDlpTimeout(_)), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(1_200));
+        assert!(
+            !marker.exists(),
+            "killed child continued and wrote its marker"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn yt_dlp_output_over_budget_is_refused() -> anyhow::Result<()> {
+        let (_directory, binary) = fake_ytdlp("head -c 8192 /dev/zero")?;
+        let error = smol::block_on(resolve_with_yt_dlp_binary_budget(
+            "https://example.com/watch",
+            &binary,
+            DEFAULT_STREAM_MAX_HEIGHT,
+            Duration::from_secs(5),
+            1024,
+        ))
+        .expect_err("oversized stdout must fail");
+        assert!(
+            matches!(error, StreamError::YtDlpOutputLimit { limit: 1024 }),
+            "{error}"
         );
         Ok(())
     }

@@ -8,7 +8,6 @@ use hkask_mcp_wallet::won_settlement::{
     WonSettlementProposal, approval_request, request_settlement_approval,
 };
 use hkask_won::SettlementRow;
-use zeroize::Zeroizing;
 
 fn proposal(row: SettlementRow) -> WonSettlementProposal {
     WonSettlementProposal {
@@ -27,12 +26,6 @@ struct DeclinePort;
 
 #[async_trait]
 impl ApprovalPort for DeclinePort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
     async fn request_spend_approval(
         &self,
         _request: WalletSpendRequestWire,

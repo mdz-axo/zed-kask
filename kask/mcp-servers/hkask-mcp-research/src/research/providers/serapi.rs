@@ -181,9 +181,7 @@ impl SerapiProvider {
                 ))
             })?;
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| {
-            WebError::ProviderUnavailable(format!("Serapi body read failed: {}", e.without_url()))
-        })?;
+        let body = super::read_provider_response_text(resp, "SerpAPI").await?;
         if !status.is_success() {
             return Err(match status.as_u16() {
                 401 | 403 => WebError::ProviderUnavailable(format!("SerpAPI auth error: {status}")),

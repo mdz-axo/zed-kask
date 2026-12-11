@@ -11,6 +11,7 @@ pub(crate) struct PptxBackend;
 
 impl DocumentBackend for PptxBackend {
     fn parse(&self, path: &str) -> Result<DocStructure, BackendError> {
+        super::archive::preflight_path(path, "pptx")?;
         let mut container =
             PptxContainer::open(std::path::Path::new(path)).map_err(|e| BackendError::Parse {
                 format: "pptx",

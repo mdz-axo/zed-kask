@@ -77,6 +77,7 @@ async fn wallet_won_settle_does_not_require_an_unlocked_wallet() {
         None,
         Some("keychain locked".to_string()),
         approve_port(),
+        None,
     );
     let response = server
         .wallet_won_settle(Parameters(params))
