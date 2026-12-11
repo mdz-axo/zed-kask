@@ -100,8 +100,8 @@ pub fn init(cx: &mut App) {
     );
 }
 
-fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
-    let project_clause = match (project_id, focal_question) {
+fn active_project_clause(project_id: Option<&str>, focal_question: Option<&str>) -> String {
+    match (project_id, focal_question) {
         (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
             "\nThe active scenario project is `{}` — focal question: \"{}\".",
             hkask_steer::sanitize_for_prompt(id),
@@ -112,7 +112,11 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
             hkask_steer::sanitize_for_prompt(id)
         ),
         _ => String::new(),
-    };
+    }
+}
+
+fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
+    let project_clause = active_project_clause(project_id, focal_question);
     let tool_section = hkask_steer::render_grouped_tool_advertisement(
         hkask_ipc_wire::scenarios_wire::SCENARIOS_TOOL_NAMES,
         &[
@@ -186,18 +190,7 @@ fn steer_system_prompt(project_id: Option<&str>, focal_question: Option<&str>) -
 /// Compact-profile panel context: scenario tools are unavailable on the
 /// 6-tool compact surface, so the full-surface claim is not made.
 fn steer_compact_prompt(project_id: Option<&str>, focal_question: Option<&str>) -> SharedString {
-    let project_clause = match (project_id, focal_question) {
-        (Some(id), Some(fq)) if !fq.trim().is_empty() => format!(
-            "\nThe active scenario project is `{}` — focal question: \"{}\".",
-            hkask_steer::sanitize_for_prompt(id),
-            hkask_steer::sanitize_for_prompt(fq),
-        ),
-        (Some(id), _) => format!(
-            "\nThe active scenario project is `{}`.",
-            hkask_steer::sanitize_for_prompt(id)
-        ),
-        _ => String::new(),
-    };
+    let project_clause = active_project_clause(project_id, focal_question);
     format!(
         "## Scenarios Panel — Steer Mode\n\
          You are in the Scenarios panel's Steer mode. This compact profile exposes\n\
@@ -2456,6 +2449,24 @@ mod tests {
         assert!(
             source.contains("register_serializable_item::<ScenariosPanel>(cx)"),
             "scenarios_panel::init must register the serializable item — dock persistence depends on it"
+        );
+    }
+
+    #[test]
+    fn active_project_clause_is_byte_identical() {
+        assert_eq!(active_project_clause(None, None), "");
+        assert_eq!(active_project_clause(None, Some("ignored")), "");
+        assert_eq!(
+            active_project_clause(Some("ACME"), None),
+            "\nThe active scenario project is `ACME`."
+        );
+        assert_eq!(
+            active_project_clause(Some("ACME"), Some("   ")),
+            "\nThe active scenario project is `ACME`."
+        );
+        assert_eq!(
+            active_project_clause(Some("ACME"), Some("Will ACME ship v2?")),
+            "\nThe active scenario project is `ACME` — focal question: \"Will ACME ship v2?\"."
         );
     }
 
