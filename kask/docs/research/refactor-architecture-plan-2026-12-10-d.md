@@ -12,13 +12,15 @@
 
 ### 1.1 Current system and repository status
 
-- Planning baseline was `8369fe5406`. Execution is now underway; D1–D11 and D-X1–D-X4 are committed, with exact hashes and validation in §12.3. The concurrent security review remains outside this plan's pathspec commits.
+- Planning baseline was `8369fe5406`. Execution is complete; D1–D11 and D-X1–D-X5 are committed, with exact hashes and validation in §12.3. The concurrent security review remains outside this plan's pathspec commits.
 - Curator child-store readiness is **ok** (`curator_ping`): regulation store, memory, and memory readability are all true.
 - `curator_status` is **partial**, loop reading **homeostatic**, no critical alerts, zero new-cycle alerts, memory store ok, 12 Algedonic review cards not Done, and algedonic log 4/200. Overall variety deficit is **2**. `tool_reliability` and `context_server_health` have no data, so MCP health closure must not be inferred from the homeostatic reading.
-- Validation run after the rebuild/restart: `cargo fmt --all -- --check` rc 0; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five underscore-named panels rc 0; `bash kask/scripts/test` rc 0 (4,213 passed, five skipped); panel suite rc 0 (326 passed).
-- **Open baseline defect:** `bash kask/scripts/check-duplication-ratchet.sh` remains rc 1, 3,805 clusters against 3,798, reproduced on re-scan. This is not caused by plan D and is not silently refreshed.
+- Planning-time validation after the rebuild/restart: `cargo fmt --all -- --check` rc 0; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five underscore-named panels rc 0; `bash kask/scripts/test` rc 0 (4,213 passed, five skipped); panel suite rc 0 (326 passed).
+- Closeout validation: `bash kask/scripts/test` first hit the known media timing flake (4,275 passed, one failed, five skipped), then passed on rerun (**4,277 passed, five skipped**) after the isolated test passed; panel suite **337 passed**; `bash kask/scripts/check-clippy.sh` rc 0; `./script/clippy` over the five panels passed its Rust phase and exited 1 only at the two pre-existing `cargo machete` findings; `cargo fmt --all -- --check` rc 0.
+- Fresh `cargo metadata --no-deps --offline --format-version 1` census: **297 workspace members**, including **28 top-level kask crates, 11 MCP servers, 17 named GPUI surfaces, and the 3 named interop exclusions** = **56 active scoped packages, 59 including exclusions**.
+- **Open baseline defect:** at the last Q6 scan, `bash kask/scripts/check-duplication-ratchet.sh` was rc 1, 3,805 clusters against 3,798, reproduced on re-scan. This is not caused by plan D and is not silently refreshed; the post-change scan awaits a stable shared tree.
 
-Execution next step is D-X5, blocked on Q5. D1–D11 and D-X1–D-X4 are complete; Q1–Q4 and Q6–Q9 are resolved except Q7, which remains a vocabulary ruling outside the code path. D-X5 waits for Q5. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
+Implementation and canonical closeout validation are complete. The remaining step is the Q6 duplication procedure once the shared tree is stable: record the red baseline, scan twice, attribute clone classes, remove only unjustified harmful additions, and refresh only with justification. Q1–Q6, Q8, and Q9 are resolved; Q7 remains a vocabulary ruling outside the code path. `algedonic-review` is advisable for the 12 open review cards; there is no log-cap pressure and no reason to clear the log.
 
 ### 1.2 Corrections made while combining the plans
 
@@ -175,7 +177,7 @@ Cybernetic discipline: every consolidation keeps its existing regulator and sign
 | C-N3 env parsers | **Narrowed to D4.** Only the three silent wallet-cap fallbacks use `parse_env_warn`. Trimmed/ranged/context-specific parsers stay local: `parse_env_warn` does not trim and cannot express >0 or 0..1 constraints. Bool semantics remains Q3. C's call-site count was stale; the tree was re-read. |
 | C-N4 test duplication | **Narrowed to D9.** Only the two redundant strict-schema tests are deleted. Behavior-specific embedding stubs, wire-list tests, and live dual-axis tests remain local. |
 | C-N5 graph interaction kernel | **Included D-X1 after Q1.** Home corrected: `hkask-viz-core` would cycle for the event-graph widget. |
-| C-N6 stale-response guards | **Selected D3**, with the scenarios mutation generation guard **included as D-X5 after Q5**. Media keeps its `ResourceState` superset and delegates only epoch arithmetic. |
+| C-N6 stale-response guards | **Selected D3; D-X5 done after Q5-A.** Media keeps its `ResourceState` superset and delegates only epoch arithmetic. Scenario mutations now carry their own generation, so only the newest overlapping mutation can apply its response. |
 | C-N7 steer wiring | **Narrowed to D11.** Only the byte-identical scenarios `project_clause` is extracted. One shared `hkask_steer::ensure_steer` already exists; panel wrappers stay. |
 | C-N8 64-hex validators | **Selected D7.** Add both `is_lower_hex_64` and `is_ascii_hex_64`; wallet keeps case-insensitive acceptance. `hkask-won` and interop copies stay untouched. |
 | C-N9 passphrase generator | **Deferred.** No neutral home without adding `rand`/`zeroize`/`hex` to `hkask-types` or coupling wallet-core to the keychain crate. Re-open only with an approved dependency home. |
@@ -407,7 +409,7 @@ They use fresh entities/windows per call. Viewer/transcript/media state construc
 | CP9 | D10 media setup | Existing assertions and debug bounds across attach/resize/attach-without-resize and reordered runs | Fresh entities/windows only |
 | CP10 | D11 prompts | Literal full/compact prompt strings before and after extraction | Existing prompt tests plus exact-clause assertions |
 
-For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. D1's executed mutation checks are in §12.3; D2–D11, D-X1, and the two D-X2 behavior changes used pre-fix red runs and green post-change suites; D-X3 is a no-behavior-change contract pin; D-X4 is behavior-preserving consolidation with shared classifier and gate matrices; all D-X5 checks remain **not run**.
+For every pin, apply one transient mutation, confirm the test fails, revert the mutation, and record the killed mutant. At most two strengthening attempts per change point; production remains unchanged during the safety-net step. RA-SN-1 must be true before the corresponding production phase. D1's executed mutation checks are in §12.3; D2–D11, D-X1, the two D-X2 behavior changes, and both D-X5 stale-response tests used pre-fix red runs and green post-change suites; D-X3 is a no-behavior-change contract pin; D-X4 is behavior-preserving consolidation with shared classifier and gate matrices. All selected phases have run; only closeout commands remain **not run**.
 
 ### 6.2 Stale tests and harness changes
 
@@ -460,7 +462,7 @@ No test may derive its expected value from the extracted implementation. No test
 | D-X5 | Included scenario mutation generation guard after Q5 and D3 | `bash kask/scripts/test -p scenarios_panel`; `./script/clippy -p scenarios_panel`; `cargo fmt --all -- --check` | Revert to D2 behavior; stop if a stale response can still mutate current state or a current response is rejected |
 | Closeout | Full validation and actual numstat ledger | `bash kask/scripts/test`; `bash kask/scripts/check-clippy.sh`; `./script/clippy -p kanban_panel -p media_panel -p nostr_panel -p scenarios_panel -p composition_panel`; `cargo fmt --all -- --check` | Stop at last green phase; report duplication gate separately |
 
-D1–D11 and D-X1–D-X4 have executed; their exact commands, results, hashes, and ledger variance are in §12.3. Every D-X5 command remains **not run**. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
+D1–D11 and D-X1–D-X5 have executed; their exact commands, results, hashes, and ledger variance are in §12.3. Only closeout commands and the Q6 duplication procedure remain **not run**. The closeout also re-runs the scoped clone scan as supplementary evidence and compares actual `git diff --numstat --no-renames -- <pathspec>` against §9.
 
 ---
 
@@ -504,7 +506,7 @@ Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697
 | D2 scenario mutation | 202 | 78 | -124 | 0 | 410 | +410 | **+286** | `91c12f158c` |
 | D3 response generation | 55 | 35 | -20 | 15 | 24 | +9 | **-11** | `9bed0db2d8` |
 | D4 numeric caps | 33 | 62 | +29 | 0 | 136 | +136 | **+165** | `8d2b31d914` |
-| D4 mainnet bool | 3 | 14 | +11 | 7 | 32 | +25 | **+38** | `b08a3d87f2` |
+| D4 mainnet bool | 3 | 17 | +14 | 8 | 32 | +24 | **+38** | `b08a3d87f2` |
 | D5 publish feedback | 296 | 167 | -129 | 0 | 249 | +249 | **+120** | `70d36ce746` |
 | D6 MIME mapping | 35 | 29 | -6 | 0 | 23 | +23 | **+17** | `0c9cd3d012` |
 | D7 64-hex validators | 26 | 20 | -6 | 1 | 20 | +19 | **+13** | `b5a060b092` |
@@ -516,8 +518,11 @@ Balance: removed = 587 + 110 = **697**; added = 293 + 395 = **688**; 688 − 697
 | D-X2 Nostr host/secret predicates | 31 | 35 | +4 | 16 | 84 | +68 | **+72** | `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a` |
 | D-X3 request digest contract | 1 | 8 | +7 | 1 | 58 | +57 | **+64** | `d752848ae5` |
 | D-X4 NIP-34 coordinate predicate | 20 | 46 | +26 | 9 | 78 | +69 | **+95** | `0e14a8a218` |
+| D-X5 scenario mutation generation guard | 0 | 8 | +8 | 1 | 106 | +105 | **+113** | `67892a013b` |
 
-D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 estimate, D5 exceeded its +15 estimate, and D8 exceeded its +12 estimate: the safety nets were larger than planned. D2's production result (-124 versus -140) is close to the estimate; its test harness is the variance. D4's +203 combines the trimmed-helper correction and child-process env/warning coverage, not a production abstraction expansion. D5's +120 combines production -129 with a 249-line action/outcome matrix. D6's +17 and D7's +13 are below their estimates. D8's +69 includes a 56-line literal routing/socket matrix. D9's -34 and D10's -60 are test-only removals; D11's +11 is a byte-identical extraction with literal coverage. D-X1's +323 adds the neutral GPUI kernel and its 5-test differential matrix plus both widget policy pins; it had no planning estimate, so the measured actual is now the baseline. D-X2's +72 is production net +4 and safety-net net +68: the shared detector replaces the relay-local implementation (-15 production lines in that file), the client deletes its local detector, and literal/boundary coverage dominates the addition. D-X3's +64 is comment/test only (production net +7, test net +57) because Q4-B rejected canonicalization: the construction-order pin replaces the proposed production transformation and preserves every existing approval and receipt. D-X4's +95 is production net +26 and safety-net net +69: one permissive classifier replaces two copied coordinate parsers while both enforcement gates and error mappings remain. The variance stop was applied at each phase: no further D2/D4/D5/D8 test expansion without an operator-approved need; remaining D-X items are re-ranked by production change amplification, not by claiming test-line savings. D-X5's estimate must be appended here after its ruling and a measured pre-change census; no number is invented now, and it may not begin as an unestimated add-only change.
+D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 estimate, D5 exceeded its +15 estimate, and D8 exceeded its +12 estimate: the safety nets were larger than planned. D2's production result (-124 versus -140) is close to the estimate; its test harness is the variance. D4's +203 combines the trimmed-helper correction and child-process env/warning coverage, not a production abstraction expansion. D5's +120 combines production -129 with a 249-line action/outcome matrix. D6's +17 and D7's +13 are below their estimates. D8's +69 includes a 56-line literal routing/socket matrix. D9's -34 and D10's -60 are test-only removals; D11's +11 is a byte-identical extraction with literal coverage. D-X1's +323 adds the neutral GPUI kernel and its 5-test differential matrix plus both widget policy pins; it had no planning estimate, so the measured actual is now the baseline. D-X2's +72 is production net +4 and safety-net net +68: the shared detector replaces the relay-local implementation (-15 production lines in that file), the client deletes its local detector, and literal/boundary coverage dominates the addition. D-X3's +64 is comment/test only (production net +7, test net +57) because Q4-B rejected canonicalization: the construction-order pin replaces the proposed production transformation and preserves every existing approval and receipt. D-X4's +95 is production net +26 and safety-net net +69: one permissive classifier replaces two copied coordinate parsers while both enforcement gates and error mappings remain. D-X5's +113 is production net +8 and safety-net net +105: one generation field and one response guard, with two red-first stale-response interleavings plus the queued-invoker harness. The variance stop was applied at each phase: no further D2/D4/D5/D8 test expansion without an operator-approved need. All selected phases now have measured actuals; closeout re-ranks the remaining duplication work rather than claiming test-line savings.
+
+**Closeout ledger reconciliation:** the 22 code commits total **2,562 added, 1,127 removed, net +1,435**. The corrected phase split is production net **-38** and test net **+1,473**; D4 mainnet-bool is production +14 / tests +24 (total +38), not the earlier +11 / +25 split. Plan-only and security commits are excluded.
 
 ---
 
@@ -527,7 +532,7 @@ D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 
 2. **Q2 — Nostr host/secret semantics (resolved B/B).** Q2a: relay sync validation uses `is_public_fqdn`, so single-label names are refused. Q2b: both servers use the conservative `hkask-nostr-core::is_secret_key_like`; recognition includes case, copy whitespace, `nostr:`, and embedded markers, while parsers stay strict and caller messages stay local. Research run `d064c553c49d974c` anchored the recommendation in NIP-19, NIP-21, RFC 3986, OWASP, Saltzer–Schroeder, Fowler, and Ousterhout.
 3. **Q3 — Env malformed/bool contract (resolved A/A).** Q3a: malformed wallet caps warn through `parse_env_warn_trimmed` and use documented defaults; absent and valid values, including whitespace-wrapped values, stay unchanged. Q3b: wallet mainnet accepts only case-insensitive `true`; every other present value warns and leaves mainnet disabled. Relay `parse_bool` vocabulary and warning contract stay unchanged. Trimmed/ranged/context-specific curator and corpus parsers are explicitly out of scope.
 4. **Q4 — Request digest canonicalization (resolved B).** The digest is a server-issued approval/replay fingerprint, not a portable canonical-JSON contract. Keep insertion-order hashing and fixed server construction; callers return the dry-run digest rather than recomputing it. D-X3 changes no production logic. A future external digest producer would reopen the decision.
-5. **Q5 — Scenario mutation generation guard (included D-X5 after D2/D3).** Decide whether `dispatch_mutation` should reject stale responses using `RequestGeneration`, as fetch paths already do. This is a behavior change with its own failing test, never mixed into D2.
+5. **Q5 — Scenario mutation generation guard (resolved A).** Every dispatched mutation captures a bumped generation. A response arriving after a newer mutation has started is ignored: it cannot clear the current form, replace current messages, run its success closure, or clear `submitting`. Only the newest mutation reports its outcome.
 6. **Q6 — Duplication baseline (resolved C now, A at closeout).** Leave the baseline at 3,798 and carry the red gate while the security tree and D-X changes settle. At closeout: (1) record the red baseline; (2) finish all work and let security settle; (3) run the ratchet twice on the stable tree and preserve reports; (4) attribute each delta to a clone class and remove only unjustified harmful additions; (5) if the increase remains justified, refresh to the reproduced count in the same commit with the justification; otherwise tighten or leave unchanged.
 7. **Q7 — Vocabulary.** `code reuse`, `adapter pattern`, and `test seam` resolve coarsely. Rule on derived definitions or leave them coarse; no private definitions.
 8. **Q8 — NIP-34 predicate (resolved B).** Construction and signing keep independent enforcement gates and error mapping, but share `hkask_git_nostr::classify_upstream_fork_coordinate` as the permissive `30617:<64-lowercase-hex>:<d-tag>` syntax predicate. The stricter `validate_repo_address` remains local.
@@ -546,7 +551,7 @@ D1 exceeded its +15 estimate, D2 reversed its -40 estimate, D4 exceeded its +11 
 | D-X2 | Nostr host/secret predicate reconciliation | Q2 host and redaction semantics | Host-set agreement tests including single-label names; redaction contract is unchanged or intentionally changed | **Done** — `c91b42dd75`, `85a5a18d52`, `9cc0d76a6a`; 169 tests passed |
 | D-X3 | Request digest canonicalization | Q4 cross-process intent | Key-permutation or construction-order tests; no unauthorized digest change | **Done B** — `d752848ae5`; 58 tests passed; no production logic change |
 | D-X4 | NIP-34 coordinate predicate | Q8 trust-boundary ruling | Differential construction/signing gate and error tests; stricter `validate_repo_address` is not substituted | **Done B** — `0e14a8a218`; 445 tests passed |
-| D-X5 | Scenario mutation generation guard | Q5 stale-response behavior | Failing stale-response test first, then current-response and stale-response tests after the guard; D2 behavior is restored if Q5 is rejected | Not started |
+| D-X5 | Scenario mutation generation guard | Q5 stale-response behavior | Failing stale-response test first, then current-response and stale-response tests after the guard; D2 behavior is restored if Q5 is rejected | **Done A** — `67892a013b`; 24 tests passed |
 
 Each remaining row also needs its net-line estimate appended to §9.1 after the ruling and before any edit. Validation commands and rollback points are in §7.2.
 
@@ -586,7 +591,7 @@ Each remaining row also needs its net-line estimate appended to §9.1 after the 
 
 ### 12.2 Not run
 
-All D-X5 validation commands, post-change clone scans, and numstat reconciliations not listed in §12.3 remain **not run**. Baseline green results are not evidence that an unexecuted refactor compiles or preserves behavior. D1–D11 and D-X1–D-X4 exceptions are listed explicitly below.
+The post-change Q6 duplication scans and any baseline refresh remain **not run**, because the shared tree is still changing under the concurrent security review. All canonical closeout validation and the refactor-commit numstat reconciliation are listed in §12.3. The first full test run's media timing failure is recorded rather than hidden; the isolated test and full rerun passed.
 
 ### 12.3 Executed after approval
 
@@ -658,19 +663,32 @@ All D-X5 validation commands, post-change clone scans, and numstat reconciliatio
 | D-X4 | `./script/clippy -p hkask-git-nostr -p kask_bridge` | The `cargo clippy --all-targets --all-features -- --deny warnings` phase passed. Wrapper exit 1 at `cargo machete`: `hkask-mcp-server`/`rustls`, `hkask-storage`/`sqlite-vec`, and `won-regtest`/`zeroize`; all are outside the D-X4 pathspec |
 | D-X4 | `cargo fmt --all -- --check` | exit 0 after the D-X4 code commit; scoped package format checks also passed |
 | D-X4 | Commit | `0e14a8a218`; actual net +95 (production +26, tests +69); two copied coordinate parsers replaced by one permissive classifier, with both gates and error mappings preserved |
+| D-X5 | Pre-fix red `bash kask/scripts/test -p scenarios_panel dispatch_mutation_ignores` | 2 run, 2 failed: stale success left `last_changes=Some(1)` and stale error left `mutation_error=Some("First failed: down")`. After the guard, the same command passed 2/2 |
+| D-X5 | `bash kask/scripts/test -p scenarios_panel` | 24 passed, 0 skipped, including both stale-response interleavings and the existing current-response suite |
+| D-X5 | `./script/clippy -p scenarios_panel` | The `cargo clippy --all-targets --all-features -- --deny warnings` phase passed. Wrapper exit 1 at the same `cargo machete` findings (`hkask-mcp-server`/`rustls`, `hkask-storage`/`sqlite-vec`, `won-regtest`/`zeroize`); none is in the D-X5 pathspec |
+| D-X5 | `cargo fmt --all -- --check` | exit 0 after the D-X5 code commit; scoped package format checks also passed |
+| D-X5 | Commit | `67892a013b`; actual net +113 (production +8, tests +105); generation field/guard plus queued-invoker harness and two stale-response tests |
+| Closeout | `bash kask/scripts/test` (first run) | 4,276 run: 4,275 passed (1 leaky), 1 failed, 5 skipped. The failure was `hkask-media-widget audio_player::tests::audio_load_defers_the_output_device` at 100.000001 ms versus 100 ms; isolated rerun passed. No refactor path touches that file |
+| Closeout | `bash kask/scripts/test` (rerun) | **4,277 passed (1 leaky), 0 failed, 5 skipped** |
+| Closeout | `bash kask/scripts/test -p kanban_panel -p media_panel -p nostr_panel -p scenarios_panel -p composition_panel` | **337 passed, 0 skipped** |
+| Closeout | `bash kask/scripts/check-clippy.sh` | exit 0: workspace lint profile holds over every kask crate (11 MCP servers, hkask-*, kask_bridge, dme-harness, wa-read) |
+| Closeout | `./script/clippy -p kanban_panel -p media_panel -p nostr_panel -p scenarios_panel -p composition_panel` | The `cargo clippy --all-targets --all-features -- --deny warnings` phase passed. Wrapper exit 1 at the two pre-existing `cargo machete` findings (`hkask-storage`/`sqlite-vec`, `won-regtest`/`zeroize`) |
+| Closeout | `cargo fmt --all -- --check` | exit 0 |
+| Closeout | `cargo metadata --no-deps --offline --format-version 1` census | 297 workspace members; 28 top-level kask crates + 11 MCP servers + 17 named GPUI surfaces = 56 active; 3 named interop exclusions; 59 including exclusions |
+| Closeout | Refactor commit numstat reconciliation (`git show --numstat --no-renames` over the 22 code commits) | **2,562 added, 1,127 removed, net +1,435**; phase ledger reconciles to production net -38 and test net +1,473. Plan-only commits and security commits are excluded |
 
 ### 12.4 Acceptance checklist
 
 | Criterion | Status |
 |---|---|
-| Scope counts, classes, and exclusions explicit; `wa-read` and the two benchmark crates included | **Pass** — §2 |
+| Scope counts, classes, and exclusions explicit; `wa-read` and the two benchmark crates included | **Pass** — §2; fresh closeout census: 28 + 11 + 17 = 56 active, 59 with the three named exclusions |
 | Findings cite `file:line` and anchors; empirical findings cite their oracle | **Pass for the plan** — §3–§5 and the correction evidence in §1.2 |
-| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass as plan; D1–D11 and D-X1–D-X4 run; D-X5 not run** — §5, §7, §12.3 |
+| Every selected change states behavior preserved/changed, falsifier, and canonical validation command | **Pass; D1–D11, D-X1–D-X5, and canonical closeout run** — §5, §7, §12.3; only the Q6 duplication procedure remains |
 | Every change names what it replaces/deletes; no add-only production proposal | **Pass as plan** — §5 target map, §9, and D9's explicit test deletion |
-| Removal ledger arithmetically balances and requires measured reconciliation | **Pass as estimate plus measured completed actuals** — planning 697 removed / 688 added / net -9; D-X1 +323, D-X2 +72, D-X3 +64, and D-X4 +95 actual; D-X5's estimate is gated before implementation |
+| Removal ledger arithmetically balances and requires measured reconciliation | **Pass and reconciled** — 2,562 added / 1,127 removed / **net +1,435** across the 22 code commits; production net -38, test net +1,473; D4's split is corrected from actual numstat. Plan-only and security commits are excluded |
 | Test evolution and stale tests are explicit | **Pass as plan** — §6 and D9's named deletions |
 | Each phase has a stop condition; structure and behavior are separated | **Pass as plan and executed phases** — §7; D4/D8/D-X5 and both D-X2 behavior changes are explicit; D-X2 structural extraction was committed separately, D-X3 deliberately changes no behavior, and D-X4 preserves both gate/error contracts |
-| Honest run/not-run separation | **Pass** — §12.1–§12.4 |
+| Honest run/not-run separation | **Pass** — §12.1–§12.4; only Q6 post-change scans/refresh remain not run |
 | Operator decisions surfaced, not silently chosen | **Pass as plan** — §10 Q1–Q10 |
 
 ## Appendix A. Scope-unit alignment register
@@ -693,11 +711,11 @@ Every active package has one alignment entry; the three named exclusions are lis
 | D-X2 — Nostr host/secret predicates, executed | `hkask-mcp-nostr-relay`, `hkask-mcp-nostr-client`; additional alignments of already-counted packages, not new scope units |
 | D-X3 — request digest contract, executed with no production logic change | `hkask-mcp-experimentation`; `hkask-kata-kanban` was inspected as the contrasting sorted-key implementation and remains unchanged |
 | D-X4 — NIP-34 coordinate predicate, executed | `hkask-git-nostr`, `kask_bridge`; additional alignment of already-counted packages, not a new scope unit |
-| D-X5 — included scenario generation guard after Q5 | `scenarios_panel`; additional alignment, not a new scope unit |
+| D-X5 — scenario mutation generation guard, executed | `scenarios_panel`; additional alignment of an already-counted package, not a new scope unit |
 | K — dispatch support, test debt separate | `hkask-tool-invoker` (`crates/hkask-tool-invoker`); Q10 decides a standalone test-hardening task |
 | S — Criterion supporting harnesses | `hkask-media-benchmarks`, `hkask-scenarios-benchmarks` (`crates/*`) |
 | Named exclusions — independent verification | `won-interop-a`, `won-interop-b`, `won-regtest` (`kask/crates/hkask-won/interop/*`); no production dedup, compile checks only when dependencies change |
 
 Coverage check: 28 top-level library packages (21 K + 2 D1 + 1 D4 + 4 D6/D7/D9) + 11 MCP packages (1 D4 + 2 D6/D7/D9 + 1 D8 + 7 K) + 17 GPUI packages (6 K + 5 panel/UI + 3 D-X1 + 1 tool-invoker + 2 S) + 3 named exclusions = 59. A package appearing in more than one functional row (for example `nostr_panel` in D3 and D5) is one inventory unit, not an extra package.
 
-*End of plan D. D1–D11 and D-X1–D-X4 are executed; Q1–Q4 and Q6–Q9 are resolved except Q7, which remains outside the code path. D-X5 remains included but requires Q5 before implementation.*
+*End of plan D. D1–D11 and D-X1–D-X5 are executed; Q1–Q6, Q8, and Q9 are resolved, with Q7 outside the code path. Canonical closeout validation and the fresh scope census passed; only the Q6 duplication procedure remains, gated on a stable shared tree.*
