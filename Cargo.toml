@@ -293,6 +293,7 @@ members = [
     "crates/hkask-viz-core",
     "crates/hkask-graph-widget",
     "crates/hkask-composition-graph-widget",
+    "crates/hkask-graph-core",
     "crates/hkask-kanban-widget",
     "crates/hkask-steer",
 
@@ -383,6 +384,7 @@ hkask_tool_invoker = { path = "crates/hkask-tool-invoker", package = "hkask-tool
 hkask_viz_core = { path = "crates/hkask-viz-core", package = "hkask-viz-core" }
 hkask_graph_widget = { path = "crates/hkask-graph-widget", package = "hkask-graph-widget" }
 hkask_composition_graph_widget = { path = "crates/hkask-composition-graph-widget", package = "hkask-composition-graph-widget" }
+hkask_graph_core = { path = "crates/hkask-graph-core", package = "hkask-graph-core" }
 hkask_kanban_widget = { path = "crates/hkask-kanban-widget", package = "hkask-kanban-widget" }
 hkask_steer = { path = "crates/hkask-steer", package = "hkask-steer" }
 

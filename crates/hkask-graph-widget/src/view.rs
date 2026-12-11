@@ -25,6 +25,10 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render, Rgba, ScrollEvent,
     StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::*, px, rgb,
 };
+use hkask_graph_core::{
+    FitPolicy, HitOrder, HitPolicy, ZoomPolicy, hit_test as graph_hit_test,
+    screen_to_graph as graph_screen_to_graph, transform as graph_transform, zoom_about_cursor,
+};
 use theme::ActiveTheme;
 
 use crate::block::{EvidenceKind, GraphBlockBody};
@@ -32,17 +36,16 @@ use crate::layout::LayeredLayout;
 use crate::propagate;
 
 const NODE_RADIUS: f32 = 12.0;
-/// Hit radius (in graph-space px) is a bit larger than the drawn node so small
-/// nodes are still grabbable when zoomed out.
-const HIT_RADIUS: f32 = NODE_RADIUS * 1.6;
 /// Maximum conditional-table rows rendered per dependency.
 const CONDITIONAL_TABLE_MAX_ROWS: usize = 16;
-/// Scroll-delta to zoom-factor coefficient.
-const ZOOM_SCROLL_FACTOR: f32 = 0.01;
-/// Minimum zoom scale.
-const ZOOM_MIN: f32 = 0.1;
-/// Maximum zoom scale.
-const ZOOM_MAX: f32 = 4.0;
+/// Scroll-delta to zoom-factor coefficient and zoom bounds.
+const ZOOM_POLICY: ZoomPolicy = ZoomPolicy::new(0.1, 4.0, 0.01);
+const FIT_POLICY: FitPolicy = FitPolicy::Uncapped;
+const HIT_POLICY: HitPolicy = HitPolicy {
+    radius: NODE_RADIUS * 1.6,
+    order: HitOrder::Forward,
+    inclusive: false,
+};
 
 fn probability_label(value: Option<f64>) -> String {
     value.map_or_else(
@@ -423,37 +426,24 @@ impl GraphWidget {
         screen: Point<Pixels>,
         bounds: Bounds<Pixels>,
     ) -> Option<Point<Pixels>> {
-        let (scale, ox, oy) = transform(
+        graph_screen_to_graph(
+            screen,
             bounds,
             self.layout.width,
             self.layout.height,
             self.pan,
             self.zoom,
-        );
-        if scale <= 0.0 {
-            return None;
-        }
-        Some(point(
-            px((screen.x.as_f32() - ox) / scale),
-            px((screen.y.as_f32() - oy) / scale),
-        ))
+            FIT_POLICY,
+        )
     }
 
     /// Find the node (if any) under a graph-space point.
     fn node_at(&self, graph: Point<Pixels>) -> Option<usize> {
-        let gx = graph.x.as_f32();
-        let gy = graph.y.as_f32();
-        let r = HIT_RADIUS;
-        self.layout
-            .nodes
-            .iter()
-            .enumerate()
-            .find(|(_, node)| {
-                let dx = node.position.x.as_f32() - gx;
-                let dy = node.position.y.as_f32() - gy;
-                dx * dx + dy * dy < r * r
-            })
-            .map(|(i, _)| i)
+        graph_hit_test(
+            self.layout.nodes.iter().map(|node| node.position),
+            graph,
+            HIT_POLICY,
+        )
     }
 
     fn handle_mouse_down(
@@ -513,43 +503,22 @@ impl GraphWidget {
         let Some(bounds) = self.last_bounds.get() else {
             return;
         };
-        let gw = self.layout.width.as_f32();
-        let gh = self.layout.height.as_f32();
-        // Zoom factor from vertical scroll delta.
         let delta_y = event.delta.pixel_delta(window.line_height()).y.as_f32();
-        let factor = 1.0 - delta_y * ZOOM_SCROLL_FACTOR;
-        let new_zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
-        if (new_zoom - self.zoom).abs() < 1e-4 {
-            return;
-        }
-        // Anchor the zoom at the cursor: keep the graph point under the cursor
-        // fixed by adjusting pan.
-        let (scale_old, ox_old, oy_old) = transform(
+        let Some((new_zoom, new_pan)) = zoom_about_cursor(
             bounds,
             self.layout.width,
             self.layout.height,
             self.pan,
             self.zoom,
-        );
-        if scale_old <= 0.0 {
+            event.position,
+            delta_y,
+            ZOOM_POLICY,
+            FIT_POLICY,
+        ) else {
             return;
-        }
-        let graph_x = (event.position.x.as_f32() - ox_old) / scale_old;
-        let graph_y = (event.position.y.as_f32() - oy_old) / scale_old;
-        let fit = (bounds.size.width.as_f32() / gw).min(bounds.size.height.as_f32() / gh);
-        let new_scale = fit * new_zoom;
-        let center_offset_x = (bounds.size.width.as_f32() - gw * new_scale) / 2.0;
-        let center_offset_y = (bounds.size.height.as_f32() - gh * new_scale) / 2.0;
-        let new_pan_x = event.position.x.as_f32()
-            - bounds.origin.x.as_f32()
-            - center_offset_x
-            - graph_x * new_scale;
-        let new_pan_y = event.position.y.as_f32()
-            - bounds.origin.y.as_f32()
-            - center_offset_y
-            - graph_y * new_scale;
+        };
         self.zoom = new_zoom;
-        self.pan = point(px(new_pan_x), px(new_pan_y));
+        self.pan = new_pan;
         cx.notify();
     }
 
@@ -652,12 +621,13 @@ impl Render for GraphWidget {
             move |_, _, _| {},
             move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
                 let was_none = last_bounds.replace(Some(bounds)).is_none();
-                let (scale, ox, oy) = transform(
+                let (scale, ox, oy) = graph_transform(
                     bounds,
                     draw_layout.width,
                     draw_layout.height,
                     draw_pan,
                     draw_zoom,
+                    FIT_POLICY,
                 );
                 draw_graph(
                     &draw_layout,
@@ -683,12 +653,13 @@ impl Render for GraphWidget {
         // cached bounds + transform (container-relative coords).
         let mut overlays: Vec<AnyElement> = Vec::new();
         if let Some(bounds) = bounds {
-            let (scale, ox, oy) = transform(
+            let (scale, ox, oy) = graph_transform(
                 bounds,
                 self.layout.width,
                 self.layout.height,
                 self.pan,
                 self.zoom,
+                FIT_POLICY,
             );
             let bx = bounds.origin.x.as_f32();
             let by = bounds.origin.y.as_f32();
@@ -1029,29 +1000,6 @@ impl Render for GraphWidget {
     }
 }
 
-/// The fit+zoom+pan map: graph-space → screen-space.
-/// Returns `(scale, origin_x, origin_y)` in raw f32 (pixels).
-fn transform(
-    bounds: Bounds<Pixels>,
-    graph_w: Pixels,
-    graph_h: Pixels,
-    pan: Point<Pixels>,
-    zoom: f32,
-) -> (f32, f32, f32) {
-    let bw = bounds.size.width.as_f32();
-    let bh = bounds.size.height.as_f32();
-    let gw = graph_w.as_f32();
-    let gh = graph_h.as_f32();
-    if gw <= 0.0 || gh <= 0.0 {
-        return (1.0, bounds.origin.x.as_f32(), bounds.origin.y.as_f32());
-    }
-    let fit = (bw / gw).min(bh / gh);
-    let scale = fit * zoom;
-    let ox = bounds.origin.x.as_f32() + (bw - gw * scale) / 2.0 + pan.x.as_f32();
-    let oy = bounds.origin.y.as_f32() + (bh - gh * scale) / 2.0 + pan.y.as_f32();
-    (scale, ox, oy)
-}
-
 /// Draw edges + node circles (and a highlight ring for hovered/selected) in
 /// screen-space, given the transform origin and scale.
 fn draw_graph(
@@ -1383,5 +1331,15 @@ mod tests {
         assert_eq!(widget.read_with(cx, |w, _| w.branches.len()), 0);
         assert_eq!(widget.read_with(cx, |w, _| w.compare_branch), None);
         assert!(widget.read_with(cx, |w, _| w.evidence.is_empty()));
+    }
+
+    #[test]
+    fn interaction_policy_matches_the_legacy_widget() {
+        assert_eq!(FIT_POLICY, FitPolicy::Uncapped);
+        assert_eq!(ZOOM_POLICY.min, 0.1);
+        assert_eq!(ZOOM_POLICY.max, 4.0);
+        assert_eq!(HIT_POLICY.radius, NODE_RADIUS * 1.6);
+        assert_eq!(HIT_POLICY.order, HitOrder::Forward);
+        assert!(!HIT_POLICY.inclusive);
     }
 }

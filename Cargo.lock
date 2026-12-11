@@ -7724,6 +7724,7 @@ version = "0.42.1"
 dependencies = [
  "gpui",
  "hkask-bridge-ontology",
+ "hkask-graph-core",
  "settings",
  "theme",
  "theme_settings",
@@ -7786,12 +7787,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkask-graph-core"
+version = "0.42.1"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "hkask-graph-widget"
 version = "0.42.1"
 dependencies = [
  "anyhow",
  "gpui",
  "hkask-forecast",
+ "hkask-graph-core",
  "log",
  "serde",
  "serde_json",
