@@ -993,15 +993,9 @@ pub(crate) fn admit_won(
 /// refuse anything else before it is signed into a public event.
 fn validate_public_upstream_fork_tag(raw: &str) -> Result<(), InferenceErrorPayload> {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("30617:") {
-        let mut parts = rest.splitn(2, ':');
-        let pubkey = parts.next().unwrap_or_default();
-        let d_tag = parts.next().unwrap_or_default();
-        let valid_pubkey = pubkey.len() == 64
-            && pubkey
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if !valid_pubkey || d_tag.is_empty() {
+    match hkask_git_nostr::classify_upstream_fork_coordinate(trimmed) {
+        hkask_git_nostr::UpstreamForkCoordinate::Valid => return Ok(()),
+        hkask_git_nostr::UpstreamForkCoordinate::Malformed => {
             return Err(refusal(
                 "PermissionDenied",
                 format!(
@@ -1009,7 +1003,7 @@ fn validate_public_upstream_fork_tag(raw: &str) -> Result<(), InferenceErrorPayl
                 ),
             ));
         }
-        return Ok(());
+        hkask_git_nostr::UpstreamForkCoordinate::NotCoordinate => {}
     }
     let parsed = url::Url::parse(trimmed).map_err(|err| {
         refusal(
@@ -3072,11 +3066,30 @@ mod tests {
         let error = validate_nip34_git_payload(&payload, &[]).expect_err("loopback u tag");
         assert_eq!(error.code, "PermissionDenied");
 
-        payload.tags[2] = vec!["u".into(), format!("30617:{}:upstream", "a".repeat(64))];
-        assert!(
-            validate_nip34_git_payload(&payload, &[]).is_ok(),
-            "a public coordinate u tag is admitted"
-        );
+        let pubkey = "a".repeat(64);
+        for coordinate in [
+            format!("30617:{pubkey}:upstream"),
+            format!(" 30617:{pubkey}:upstream:repo\n"),
+            format!("30617:{pubkey}:upstream repo"),
+        ] {
+            payload.tags[2] = vec!["u".into(), coordinate];
+            assert!(
+                validate_nip34_git_payload(&payload, &[]).is_ok(),
+                "a public coordinate u tag is admitted"
+            );
+        }
+
+        for coordinate in [
+            "30617:abc:upstream".to_string(),
+            format!("30617:{}:upstream", "A".repeat(64)),
+            format!("30617:{pubkey}:"),
+        ] {
+            payload.tags[2] = vec!["u".into(), coordinate];
+            let error = validate_nip34_git_payload(&payload, &[])
+                .expect_err("malformed public coordinate must be refused");
+            assert_eq!(error.code, "PermissionDenied");
+            assert!(error.message.contains("coordinate"), "{error:?}");
+        }
     }
 
     #[test]

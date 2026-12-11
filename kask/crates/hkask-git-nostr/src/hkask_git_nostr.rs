@@ -15,6 +15,8 @@
 mod nip34;
 mod url_parse;
 
+pub use nip34::{UpstreamForkCoordinate, classify_upstream_fork_coordinate};
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -462,16 +464,28 @@ mod tests {
             .expect("a public coordinate is a valid upstream fork");
         assert!(event.tags.contains(&vec!["u".to_string(), coordinate]));
 
+        for coordinate in [
+            format!("  30617:{SAMPLE_PUBKEY}:upstream:repo\n"),
+            format!("30617:{SAMPLE_PUBKEY}:upstream repo"),
+        ] {
+            let expected = coordinate.trim().to_string();
+            let event = build_repo_announcement(base(Some(coordinate)), &cfg)
+                .expect("the permissive coordinate form is preserved");
+            assert!(event.tags.contains(&vec!["u".to_string(), expected]));
+        }
+
         let url = "https://github.com/org/upstream".to_string();
         let event = build_repo_announcement(base(Some(url.clone())), &cfg)
             .expect("a public https upstream is valid");
         assert!(event.tags.contains(&vec!["u".to_string(), url]));
 
         for bad in [
-            "http://127.0.0.1/upstream",
-            "https://intranet/upstream",
-            "file:///tmp/upstream",
-            "30617:abc:upstream",
+            "http://127.0.0.1/upstream".to_string(),
+            "https://intranet/upstream".to_string(),
+            "file:///tmp/upstream".to_string(),
+            "30617:abc:upstream".to_string(),
+            format!("30617:{}:upstream", "A".repeat(64)),
+            format!("30617:{SAMPLE_PUBKEY}:"),
         ] {
             assert!(
                 matches!(
@@ -480,6 +494,44 @@ mod tests {
                         | Err(GitNostrError::InvalidCloneUrl(_))
                 ),
                 "{bad} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn upstream_fork_coordinate_syntax_is_permissive_and_shared() {
+        let pubkey = "a".repeat(64);
+        for raw in [
+            format!("30617:{pubkey}:upstream"),
+            format!("  30617:{pubkey}:upstream:repo\n"),
+            format!("30617:{pubkey}:upstream repo"),
+        ] {
+            assert_eq!(
+                classify_upstream_fork_coordinate(&raw),
+                UpstreamForkCoordinate::Valid,
+                "{raw:?}"
+            );
+        }
+
+        for raw in [
+            format!("30617:{pubkey}"),
+            format!("30617:{pubkey}:"),
+            format!("30617:{}:upstream", "A".repeat(64)),
+            format!("30617:{}:upstream", "g".repeat(64)),
+            "30617:abc:upstream".to_string(),
+        ] {
+            assert_eq!(
+                classify_upstream_fork_coordinate(&raw),
+                UpstreamForkCoordinate::Malformed,
+                "{raw:?}"
+            );
+        }
+
+        for raw in ["https://github.com/org/repo", "30617", ""] {
+            assert_eq!(
+                classify_upstream_fork_coordinate(raw),
+                UpstreamForkCoordinate::NotCoordinate,
+                "{raw:?}"
             );
         }
     }
