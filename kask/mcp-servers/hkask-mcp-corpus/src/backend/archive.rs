@@ -13,22 +13,21 @@ use super::BackendError;
 /// Compressed input ceiling, matching the corpus read cap.
 const MAX_COMPRESSED_BYTES: u64 = crate::path_safety::MAX_READ_BYTES;
 /// Number of ZIP entries accepted before parsing.
-pub(super) const MAX_ARCHIVE_ENTRIES: usize = 4_096;
+const MAX_ARCHIVE_ENTRIES: usize = 4_096;
 /// Maximum actual expanded bytes for one entry.
-pub(super) const MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum actual expanded bytes across the whole archive.
-pub(super) const MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES: u64 = 128 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ArchiveBudget {
-    pub(super) max_compressed_bytes: u64,
-    pub(super) max_entries: usize,
-    pub(super) max_entry_uncompressed_bytes: u64,
-    pub(super) max_total_uncompressed_bytes: u64,
+struct ArchiveBudget {
+    max_compressed_bytes: u64,
+    max_entries: usize,
+    max_entry_uncompressed_bytes: u64,
+    max_total_uncompressed_bytes: u64,
 }
 
 impl ArchiveBudget {
-    pub(super) const DEFAULT: Self = Self {
+    const DEFAULT: Self = Self {
         max_compressed_bytes: MAX_COMPRESSED_BYTES,
         max_entries: MAX_ARCHIVE_ENTRIES,
         max_entry_uncompressed_bytes: MAX_ARCHIVE_ENTRY_UNCOMPRESSED_BYTES,

@@ -29,8 +29,7 @@ pub const DEFAULT_STREAM_MAX_HEIGHT: u32 = 720;
 pub const MAX_VISION_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// Maximum source video dimension accepted before scaler/frame allocation.
 pub const MAX_VIDEO_FRAME_DIMENSION: u32 = 8192;
-/// Maximum packed BGRA bytes for one decoded video frame.
-pub const MAX_VIDEO_FRAME_BYTES: usize = 512 * 1024 * 1024;
+
 /// Wall-clock budget for one yt-dlp resolution or version probe.
 pub const YT_DLP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Maximum stdout or stderr bytes retained from one yt-dlp invocation.

@@ -112,6 +112,22 @@ struct Slot {
     link: Result<Relay, ProbeOutcome>,
 }
 
+impl Slot {
+    async fn connect(role: Role, url: RelayUrl, policy: AddressPolicy) -> Self {
+        let relay = Relay::builder(url.clone())
+            .websocket_transport(policy.transport())
+            .build();
+        let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
+            Ok(()) => Ok(relay),
+            Err(error) => {
+                relay.shutdown();
+                Err(classify_failure(&error))
+            }
+        };
+        Self { role, url, link }
+    }
+}
+
 /// Connections to every relay this server reads from, for one tool call.
 pub struct Session {
     slots: Vec<Slot>,
@@ -146,16 +162,6 @@ impl Session {
     /// Connect to the local relay, if it is announced, and to the first
     /// [`MAX_SEED_RELAYS`] seed relays `policy` admits.
     pub async fn open(config: &Config, policy: AddressPolicy) -> Self {
-        Self::open_with_extra_relays(config, policy, &[]).await
-    }
-
-    /// Connect to the local relay, configured seed relays, and an explicit list
-    /// of pre-validated NIP-65 outbox relays (capped by the caller).
-    pub async fn open_with_extra_relays(
-        config: &Config,
-        policy: AddressPolicy,
-        extra_relays: &[RelayUrl],
-    ) -> Self {
         let local = read_local_relay(config.local_relay_announcement.as_deref());
         let mut targets: Vec<(Role, RelayUrl)> = Vec::new();
         if let LocalRelay::Announced(url) = &local {
@@ -178,27 +184,11 @@ impl Session {
                 })),
             }
         }
-        for url in extra_relays {
-            if !targets.iter().any(|(_, seen)| seen == url) {
-                targets.push((Role::Outbox, url.clone()));
-            }
-        }
-        let slots = futures::future::join_all(targets.into_iter().map(|(role, url)| {
-            let transport = policy.transport();
-            async move {
-                let relay = Relay::builder(url.clone())
-                    .websocket_transport(transport)
-                    .build();
-                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                    Ok(()) => Ok(relay),
-                    Err(error) => {
-                        relay.shutdown();
-                        Err(classify_failure(&error))
-                    }
-                };
-                Slot { role, url, link }
-            }
-        }))
+        let slots = futures::future::join_all(
+            targets
+                .into_iter()
+                .map(|(role, url)| Slot::connect(role, url, policy)),
+        )
         .await;
         Self {
             slots,
@@ -217,26 +207,11 @@ impl Session {
                 unique.push(url.clone());
             }
         }
-        let slots = futures::future::join_all(unique.into_iter().map(|url| {
-            let transport = BUILD_ADDRESS_POLICY.transport();
-            async move {
-                let relay = Relay::builder(url.clone())
-                    .websocket_transport(transport)
-                    .build();
-                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                    Ok(()) => Ok(relay),
-                    Err(error) => {
-                        relay.shutdown();
-                        Err(classify_failure(&error))
-                    }
-                };
-                Slot {
-                    role: Role::Scoped,
-                    url,
-                    link,
-                }
-            }
-        }))
+        let slots = futures::future::join_all(
+            unique
+                .into_iter()
+                .map(|url| Slot::connect(Role::Scoped, url, BUILD_ADDRESS_POLICY)),
+        )
         .await;
         Self {
             slots,
@@ -266,22 +241,11 @@ impl Session {
             return Vec::new();
         }
         let added_addresses: Vec<String> = to_add.iter().map(ToString::to_string).collect();
-        let new_slots = futures::future::join_all(to_add.into_iter().map(|url| {
-            let transport = BUILD_ADDRESS_POLICY.transport();
-            async move {
-                let relay = Relay::builder(url.clone())
-                    .websocket_transport(transport)
-                    .build();
-                let link = match relay.try_connect().timeout(PROBE_TIMEOUT).await {
-                    Ok(()) => Ok(relay),
-                    Err(error) => {
-                        relay.shutdown();
-                        Err(classify_failure(&error))
-                    }
-                };
-                Slot { role, url, link }
-            }
-        }))
+        let new_slots = futures::future::join_all(
+            to_add
+                .into_iter()
+                .map(|url| Slot::connect(role, url, BUILD_ADDRESS_POLICY)),
+        )
         .await;
         self.slots.extend(new_slots);
         added_addresses

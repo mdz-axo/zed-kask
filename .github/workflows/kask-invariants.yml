@@ -97,19 +97,9 @@ jobs:
           run_gate "Duplication scan-base pin — current with upstream base" bash kask/scripts/check-duplication-pin.sh
           run_gate "Agent image URL policy — https/public-literal + byte cap" bash kask/scripts/check-agent-image-url-policy.sh
           run_gate "No source-shipped DB passphrase" bash kask/scripts/check-no-default-passphrase.sh
-                    run_gate "Security ratchet — wallet custody" bash kask/scripts/check-wallet-grant-custody.sh
-          run_gate "Security ratchet — wallet destination binding" bash kask/scripts/check-wallet-destination-binding.sh
-          run_gate "Security ratchet — WoN policy coverage" bash kask/scripts/check-wallet-policy-coverage.sh
-          run_gate "Security ratchet — wallet cap persistence" bash kask/scripts/check-wallet-cap-persistence.sh
-          run_gate "Security ratchet — bounded target pages" bash kask/scripts/check-bounded-target-pages.sh
-          run_gate "Security ratchet — archive expansion budget" bash kask/scripts/check-archive-expansion-budget.sh
-          run_gate "Security ratchet — media input budget" bash kask/scripts/check-media-input-budget.sh
-          run_gate "Security ratchet — video dimension budget" bash kask/scripts/check-video-dimension-budget.sh
-          run_gate "Security ratchet — passphrase provisioning" bash kask/scripts/check-passphrase-provisioning.sh
-          run_gate "Security ratchet — HTTP response bounds" bash kask/scripts/check-http-response-bounds.sh
+          run_gate "Security boundaries — unique P2.9 source seams" bash kask/scripts/check-security-boundaries.sh
           run_gate "Security ratchet — Nostr relay guarded transport (R-01)" bash kask/scripts/check-nostr-relay-connect-guard.sh
           run_gate "Security ratchet — Nostr supported dependency pair (R-02)" bash kask/scripts/check-nostr-dependency-support.sh
-          run_gate "Build codegen — shared tool-name generation" bash kask/scripts/check-build-codegen.sh
           run_gate "Curator prune scope — no full-store MCP prune" bash kask/scripts/check-curator-prune-scope.sh
           run_gate "CI actions — every uses: is SHA-pinned" bash kask/scripts/check-actions-pinned.sh
           run_gate "zstd-safe floor — RUSTSEC-2026-0395..0406 stay patched (R6)" bash kask/scripts/check-zstd-safe-version.sh

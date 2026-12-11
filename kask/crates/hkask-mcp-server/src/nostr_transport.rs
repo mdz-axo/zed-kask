@@ -27,6 +27,7 @@ use futures::{Sink, StreamExt};
 use nostr_sdk::error::Error;
 use nostr_sdk::transport::websocket::{WebSocketSink, WebSocketStream, WebSocketTransport};
 use tokio::net::TcpStream;
+use tokio_rustls::rustls;
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -42,8 +43,8 @@ pub trait HostResolver: fmt::Debug + Send + Sync {
 }
 
 /// The system resolver used by production callers.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemResolver;
+#[derive(Debug)]
+struct SystemResolver;
 
 impl HostResolver for SystemResolver {
     fn resolve<'a>(
@@ -83,20 +84,13 @@ pub enum GuardedTransportError {
     WebSocket(String),
 }
 
-/// A cached TLS client configuration that failed to build. The error is
-/// kept structured in the `OnceLock` so a repeated `tls_config` call
-/// replays the failure without rebuilding it.
-#[derive(Debug, thiserror::Error)]
-#[error("TLS configuration failed: {0}")]
-struct TlsConfigError(#[from] tokio_rustls::rustls::Error);
-
 /// A `nostr-sdk` WebSocket transport that binds DNS validation to the actual
 /// connection.
 #[derive(Clone)]
 pub struct GuardedWebsocketTransport {
     resolver: Arc<dyn HostResolver>,
     allow_loopback: bool,
-    tls: Arc<OnceLock<Result<Arc<tokio_rustls::rustls::ClientConfig>, TlsConfigError>>>,
+    tls: Arc<OnceLock<Result<Arc<rustls::ClientConfig>, rustls::Error>>>,
 }
 
 impl fmt::Debug for GuardedWebsocketTransport {
@@ -128,7 +122,7 @@ impl GuardedWebsocketTransport {
     fn with_tls_config(
         resolver: Arc<dyn HostResolver>,
         allow_loopback: bool,
-        tls: Arc<tokio_rustls::rustls::ClientConfig>,
+        tls: Arc<rustls::ClientConfig>,
     ) -> Self {
         let cell = OnceLock::new();
         let _ = cell.set(Ok(tls));
@@ -139,16 +133,14 @@ impl GuardedWebsocketTransport {
         }
     }
 
-    fn tls_config(&self) -> Result<Arc<tokio_rustls::rustls::ClientConfig>, GuardedTransportError> {
+    fn tls_config(&self) -> Result<Arc<rustls::ClientConfig>, GuardedTransportError> {
         self.tls
             .get_or_init(|| {
-                let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+                let mut roots = rustls::RootCertStore::empty();
                 roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                let provider =
-                    Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
-                let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
-                    .with_safe_default_protocol_versions()
-                    .map_err(TlsConfigError)?
+                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+                let config = rustls::ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()?
                     .with_root_certificates(roots)
                     .with_no_client_auth();
                 Ok(Arc::new(config))
