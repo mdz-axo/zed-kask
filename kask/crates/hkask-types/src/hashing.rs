@@ -21,6 +21,21 @@ use sha2::{Digest, Sha256};
 /// copies ranged 64 KiB–8 MiB with identical output.
 const FILE_BUFFER_BYTES: usize = 1024 * 1024;
 
+/// True for exactly 64 lowercase hex characters (`0-9`, `a-f`).
+#[must_use]
+pub fn is_lower_hex_64(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// True for exactly 64 ASCII hex characters, in either case.
+#[must_use]
+pub fn is_ascii_hex_64(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Streaming SHA-256 of a file, hex-encoded (64 lowercase chars).
 ///
 /// Reads are streamed through a 1 MiB buffer, so arbitrarily large files
@@ -50,8 +65,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hex_64_predicates_preserve_case_contracts() {
+        let lower = "a".repeat(64);
+        let upper = "A".repeat(64);
+        let digits = "0".repeat(64);
+        assert!(is_lower_hex_64(&lower));
+        assert!(is_ascii_hex_64(&lower));
+        assert!(is_ascii_hex_64(&upper));
+        assert!(is_ascii_hex_64(&digits));
+        assert!(!is_lower_hex_64(&upper));
+        for invalid in [
+            "a".repeat(63),
+            "a".repeat(65),
+            format!("{}g", "a".repeat(63)),
+        ] {
+            assert!(!is_lower_hex_64(&invalid));
+            assert!(!is_ascii_hex_64(&invalid));
+        }
+    }
+
+    #[test]
     fn known_vectors() {
-        // FIPS 180-4 test vectors — the empty string and "abc".
         assert_eq!(
             sha256_bytes(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

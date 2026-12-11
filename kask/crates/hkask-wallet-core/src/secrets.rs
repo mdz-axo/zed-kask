@@ -2,6 +2,7 @@
 //!
 //! Error variants never echo raw mnemonics, passphrases, or NWC secrets.
 
+use hkask_types::hashing::is_ascii_hex_64 as is_64_hex;
 use rand::TryRngCore as _;
 use thiserror::Error;
 use url::Url;
@@ -98,10 +99,6 @@ pub fn generate_db_passphrase_hex() -> Result<Zeroizing<String>, SecretValidatio
         .try_fill_bytes(bytes.as_mut())
         .map_err(|_| SecretValidationError::RngUnavailable)?;
     Ok(Zeroizing::new(hex::encode(&bytes[..])))
-}
-
-fn is_64_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Validate a NIP-47 `nostr+walletconnect://<pubkey>?relay=...&secret=<hex>` URI

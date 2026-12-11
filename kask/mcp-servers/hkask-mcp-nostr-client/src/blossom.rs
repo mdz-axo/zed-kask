@@ -17,6 +17,7 @@ use hkask_ipc_wire::nostr_wire::{
     NostrMediaAttachment, truncate_chars,
 };
 use hkask_mcp_server::server::McpToolError;
+use hkask_types::hashing::is_lower_hex_64 as is_lower_sha256_hex;
 use nostr_sdk::prelude::Event;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1389,12 +1390,6 @@ pub struct ImetaCandidate {
     pub url: String,
     pub sha256: String,
     pub mime_type: String,
-}
-
-fn is_lower_sha256_hex(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Extract `imeta` entries carrying both `url` and a 64-char hex `x` digest.

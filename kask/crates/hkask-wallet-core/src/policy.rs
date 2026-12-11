@@ -58,9 +58,7 @@ impl SpendIntent {
         if self.destination_summary.trim().is_empty() {
             return Err(PolicyRefusal::InvalidIntent("destination_summary is empty"));
         }
-        if self.destination_hash.len() != 64
-            || !self.destination_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !hkask_types::hashing::is_ascii_hex_64(&self.destination_hash) {
             return Err(PolicyRefusal::InvalidIntent(
                 "destination_hash must be 64 hex characters",
             ));
