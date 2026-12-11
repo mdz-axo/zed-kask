@@ -69,29 +69,6 @@ const KANBAN_TASK_CREATE_TOOL: &str = "kanban_task_create";
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Whether an async project-detail response still belongs to the current
-/// selection. Both the requested project id and the selection generation
-/// must match.
-fn project_response_is_current(
-    requested_project_id: &str,
-    requested_generation: u64,
-    selected_project_id: Option<&str>,
-    current_generation: u64,
-) -> bool {
-    selected_project_id == Some(requested_project_id) && requested_generation == current_generation
-}
-
-/// Whether an async linked-board task response still belongs to the current
-/// project selection and linked board.
-fn linked_board_response_is_current(
-    requested_board_id: &str,
-    requested_generation: u64,
-    current_generation: u64,
-    current_linked_board: Option<&str>,
-) -> bool {
-    requested_generation == current_generation && current_linked_board == Some(requested_board_id)
-}
-
 actions!(
     scenarios_panel,
     [
@@ -449,8 +426,8 @@ impl ScenariosPanel {
             let _ = this.update(cx, |panel, cx| {
                 // Drop a response captured under a previous project
                 // selection; applying it would show another project's tree.
-                if !project_response_is_current(
-                    &project_id,
+                if !hkask_panel_ui::response_is_current(
+                    project_id.as_str(),
                     generation,
                     panel.selected_project_id.as_deref(),
                     panel.selection_generation.get(),
@@ -538,14 +515,14 @@ impl ScenariosPanel {
             let _ = this.update(cx, |panel, cx| {
                 // Drop a response for a previously selected project or a
                 // board that is no longer linked to the current project.
-                if !linked_board_response_is_current(
-                    &board_id,
+                if !hkask_panel_ui::response_is_current(
+                    board_id.as_str(),
                     generation,
-                    panel.selection_generation.get(),
                     panel
                         .detail
                         .as_ref()
                         .and_then(|d| d.linked_board_id.as_deref()),
+                    panel.selection_generation.get(),
                 ) {
                     return;
                 }
@@ -2530,15 +2507,15 @@ mod tests {
     /// matches the request.
     #[test]
     fn async_response_guards_reject_stale_selection_and_board() {
-        assert!(project_response_is_current("P1", 2, Some("P1"), 2));
-        assert!(!project_response_is_current("P1", 2, Some("P2"), 2));
-        assert!(!project_response_is_current("P1", 2, Some("P1"), 3));
-        assert!(!project_response_is_current("P1", 2, None, 2));
+        assert!(hkask_panel_ui::response_is_current("P1", 2, Some("P1"), 2));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, Some("P2"), 2));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, Some("P1"), 3));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, None, 2));
 
-        assert!(linked_board_response_is_current("b1", 2, 2, Some("b1")));
-        assert!(!linked_board_response_is_current("b1", 2, 3, Some("b1")));
-        assert!(!linked_board_response_is_current("b1", 2, 2, Some("b2")));
-        assert!(!linked_board_response_is_current("b1", 2, 2, None));
+        assert!(hkask_panel_ui::response_is_current("b1", 2, Some("b1"), 2));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b1"), 3));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b2"), 2));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, None, 2));
     }
 
     #[gpui::test]

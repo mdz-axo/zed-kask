@@ -1009,7 +1009,7 @@ fn activity_polling_arms_on_any_live_job_and_stops_only_at_quiescence(
             cx,
         );
         assert!(viewer.queue_poll_task.is_some());
-        let superseded_epoch = viewer.jobs_request.epoch;
+        let superseded_epoch = viewer.jobs_request.generation.get();
         let error_epoch = viewer
             .jobs_request
             .begin(RequestOwner::Jobs)

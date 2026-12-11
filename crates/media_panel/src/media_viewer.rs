@@ -46,6 +46,7 @@ use hkask_media::{
     jobs_contract::{JobListPayload, JobRecord},
     wire::MEDIA_SERVER,
 };
+use hkask_panel_ui::RequestGeneration;
 use serde_json::Value;
 use settings::{Settings as _, SettingsStore};
 use ui::{Icon, IconName, Label, LabelSize, prelude::*};
@@ -551,7 +552,7 @@ struct TranscriptExportSummary {
 }
 
 struct RequestLifecycle {
-    epoch: u64,
+    generation: RequestGeneration,
     owner: Option<RequestOwner>,
     state: ResourceState,
 }
@@ -559,7 +560,7 @@ struct RequestLifecycle {
 impl RequestLifecycle {
     fn new() -> Self {
         Self {
-            epoch: 0,
+            generation: RequestGeneration::new(),
             owner: None,
             state: ResourceState::Idle,
         }
@@ -573,14 +574,14 @@ impl RequestLifecycle {
         if self.state == ResourceState::Loading && self.owner.as_ref() == Some(&owner) {
             return None;
         }
-        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.generation.bump();
         self.owner = Some(owner);
         self.state = ResourceState::Loading;
-        Some(self.epoch)
+        Some(epoch)
     }
 
     fn owns(&self, epoch: u64) -> bool {
-        self.epoch == epoch && self.state == ResourceState::Loading
+        self.generation.is_current(epoch) && self.state == ResourceState::Loading
     }
 
     fn complete(&mut self, epoch: u64, result: Result<(), String>) -> bool {
@@ -596,7 +597,7 @@ impl RequestLifecycle {
     }
 
     fn invalidate(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
+        self.generation.bump();
         self.owner = None;
         self.state = ResourceState::Idle;
     }
