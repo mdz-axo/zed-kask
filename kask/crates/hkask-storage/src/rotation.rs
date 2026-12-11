@@ -610,13 +610,14 @@ fn copy_all_tables(
     // pools use — so the export below ATTACHes an existing keyed empty
     // destination instead of creating one.
     {
-        let escaped_key = new_passphrase.replace('\'', "''");
+        let key_pragma = crate::pragma_key_sql(new_passphrase)
+            .map_err(|message| RotationError::InvalidNewPassphrase(message.to_string()))?;
         let stub = rusqlite::Connection::open(new_path).map_err(|error| RotationError::Sql {
             path: new_path.to_string(),
             error,
         })?;
         stub.execute_batch(&format!(
-            "PRAGMA key = '{escaped_key}';
+            "{key_pragma}
              CREATE TABLE _salt_stub(x);
              DROP TABLE _salt_stub;"
         ))
