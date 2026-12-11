@@ -156,17 +156,30 @@ fn require_runs(runs: &[String], run_count: u64) -> Result<(), McpToolError> {
 /// The exact destination a dispatch will use: the editor IPC socket when
 /// configured, otherwise the provider route for the requested model.
 fn dispatch_destination(model: &str) -> String {
-    if let Ok(path) = std::env::var("HKASK_INFERENCE_SOCKET") {
-        if !path.trim().is_empty() {
-            return format!("ipc://{path}");
-        }
-    }
+    let socket = std::env::var("HKASK_INFERENCE_SOCKET").ok();
     let config = hkask_inference::InferenceConfig::from_env();
-    let base = if model.starts_with("OpenRouter/") {
+    dispatch_destination_with(model, socket.as_deref(), &config)
+}
+
+fn dispatch_destination_with(
+    model: &str,
+    socket: Option<&str>,
+    config: &hkask_inference::InferenceConfig,
+) -> String {
+    if let Some(path) = socket.filter(|path| !path.trim().is_empty()) {
+        return format!("ipc://{path}");
+    }
+    provider_destination(model, config)
+}
+
+fn provider_destination(model: &str, config: &hkask_inference::InferenceConfig) -> String {
+    use hkask_inference::openai_compat::strip_prefix_ascii_ci;
+
+    let base = if strip_prefix_ascii_ci(model, "OpenRouter/").is_some() {
         &config.openrouter_base_url
-    } else if model.starts_with("ollama/") {
+    } else if strip_prefix_ascii_ci(model, "ollama/").is_some() {
         &config.ollama_base_url
-    } else if model.starts_with("RunPod/") {
+    } else if strip_prefix_ascii_ci(model, "RunPod/").is_some() {
         return format!("runpod://{model}");
     } else {
         match config.default_provider {
@@ -1175,4 +1188,60 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
         credential_requirements(),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dispatch_destination_with, provider_destination};
+    use hkask_inference::InferenceConfig;
+
+    #[test]
+    fn provider_prefixes_are_ascii_case_insensitive() {
+        let config = InferenceConfig::default();
+        let openrouter = format!("{}/chat/completions", config.openrouter_base_url);
+        for model in [
+            "OpenRouter/test",
+            "openrouter/test",
+            "OPENROUTER/test",
+            "OpEnRoUtEr/test",
+        ] {
+            assert_eq!(provider_destination(model, &config), openrouter);
+        }
+
+        let ollama = format!("{}/chat/completions", config.ollama_base_url);
+        for model in ["ollama/test", "OLLAMA/test", "Ollama/test"] {
+            assert_eq!(provider_destination(model, &config), ollama);
+        }
+
+        for model in ["RunPod/test", "runpod/test", "RUNPOD/test"] {
+            assert_eq!(
+                provider_destination(model, &config),
+                format!("runpod://{model}")
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_prefixes_and_socket_precedence_are_unchanged() {
+        let mut config = InferenceConfig::default();
+        assert_eq!(
+            provider_destination("unknown/test", &config),
+            format!("{}/chat/completions", config.openrouter_base_url)
+        );
+
+        config.default_provider = hkask_inference::ProviderId::Runpod;
+        assert_eq!(
+            provider_destination("unknown/test", &config),
+            "runpod://unknown/test"
+        );
+
+        assert_eq!(
+            dispatch_destination_with("ollama/test", Some("/tmp/inference.sock"), &config),
+            "ipc:///tmp/inference.sock"
+        );
+        assert_eq!(
+            dispatch_destination_with("ollama/test", Some("   "), &config),
+            format!("{}/chat/completions", config.ollama_base_url)
+        );
+    }
 }
