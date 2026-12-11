@@ -453,11 +453,8 @@ impl Database {
         // STO-6: a NUL byte would be interpolated into `PRAGMA key` and
         // reflected in the SQL parse error, leaking the passphrase into
         // logs. Refuse it before any SQL is built.
-        if passphrase.contains('\0') {
-            return Err(DatabaseError::KeyDerivation(
-                "Passphrase cannot contain NUL bytes".to_string(),
-            ));
-        }
+        validate_passphrase_sql(passphrase)
+            .map_err(|message| DatabaseError::KeyDerivation(message.to_string()))?;
         if passphrase.len() < 8 {
             return Err(DatabaseError::KeyDerivation(
                 "Passphrase must be at least 8 characters".to_string(),
@@ -803,8 +800,8 @@ impl Database {
     }
 
     fn read_only_file_pool(&self) -> Result<r2d2::Pool<SqliteConnectionManager>, DatabaseError> {
-        let escaped = self.passphrase.replace('\'', "''");
-        let key_pragma = format!("PRAGMA key = '{escaped}';");
+        let key_pragma = pragma_key_sql(&self.passphrase)
+            .map_err(|message| DatabaseError::KeyDerivation(message.to_string()))?;
         let live = self.access == DatabaseAccess::ReadOnlyLive;
         let flags = if live {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -894,8 +891,8 @@ impl Database {
     /// Verify this handle's passphrase against the file with a standalone
     /// SQLite connection, used when the registry already holds the pool.
     fn verify_passphrase_probe(&self) -> Result<(), DatabaseError> {
-        let escaped = self.passphrase.replace('\'', "''");
-        let key_pragma = format!("PRAGMA key = '{escaped}';");
+        let key_pragma = pragma_key_sql(&self.passphrase)
+            .map_err(|message| DatabaseError::KeyDerivation(message.to_string()))?;
         let probe = rusqlite::Connection::open(&self.path)
             .map_err(|error| DatabaseError::SqlCipher(format!("probe open: {error}")))?;
         probe.execute_batch(&key_pragma)?;
@@ -961,8 +958,8 @@ impl Database {
         // SQL string literal (single quotes doubled) — SQLCipher derives
         // the page key via PBKDF2 internally and stores the salt in the DB
         // header. No external key material exists to lose.
-        let escaped = self.passphrase.replace('\'', "''");
-        let key_pragma = format!("PRAGMA key = '{escaped}';");
+        let key_pragma = pragma_key_sql(&self.passphrase)
+            .map_err(|message| DatabaseError::KeyDerivation(message.to_string()))?;
 
         // Verify the passphrase with a standalone connection BEFORE creating
         // the pool. A wrong key leaves SQLCipher's native codec in a corrupted
@@ -1303,6 +1300,26 @@ pub fn open_database_with_registry(
     let db = Database::open(path, passphrase)?.with_registry(registry.clone());
     db.sqlite_pool()?;
     Ok(db)
+}
+
+/// Validate the passphrase before it is interpolated into a SQLCipher
+/// `PRAGMA key` string. NUL would otherwise reach SQLite's parser and can be
+/// reflected in logs.
+fn validate_passphrase_sql(passphrase: &str) -> Result<(), &'static str> {
+    if passphrase.contains('\0') {
+        return Err("Passphrase cannot contain NUL bytes");
+    }
+    Ok(())
+}
+
+/// Build the SQLCipher key pragma for a passphrase.
+///
+/// Single quotes are doubled; NUL is rejected before any SQL is built. The
+/// returned string is a complete `PRAGMA key = '...';` statement.
+pub fn pragma_key_sql(passphrase: &str) -> Result<String, &'static str> {
+    validate_passphrase_sql(passphrase)?;
+    let escaped = passphrase.replace('\'', "''");
+    Ok(format!("PRAGMA key = '{escaped}';"))
 }
 
 #[cfg(test)]
