@@ -13,8 +13,12 @@ use hkask_mcp_kata_kanban::KanbanServer;
 use hkask_mcp_kata_kanban::types::*;
 use rmcp::handler::server::wrapper::Parameters;
 
-use hkask_mcp_kata_kanban::test_support::{create_board, create_task, make_server, move_task};
+use hkask_mcp_kata_kanban::test_support::make_server;
 use hkask_mcp_test_support::parse_envelope as parse;
+
+#[path = "common/tool_fixtures.rs"]
+mod tool_fixtures;
+use tool_fixtures::{create_board_with_columns, create_task, move_task};
 
 async fn comment_task(server: &KanbanServer, task_id: &str, body: &str) {
     let out = server
@@ -82,7 +86,7 @@ async fn full_status_counts(server: &KanbanServer, board_id: &str) -> serde_json
 #[tokio::test]
 async fn gate_summary_matches_the_full_listing_and_flags_activity() {
     let server = make_server();
-    let board_id = create_board(&server, "Gate Board").await;
+    let board_id = create_board_with_columns(&server, "Gate Board", None).await;
 
     let _backlog = create_task(&server, &board_id, "backlog task").await;
     let ready = create_task(&server, &board_id, "ready task").await;
@@ -143,7 +147,7 @@ async fn gate_summary_matches_the_full_listing_and_flags_activity() {
 #[tokio::test]
 async fn gate_summary_counts_reserved_tasks_unlike_the_compact_view() {
     let server = make_server();
-    let board_id = create_board(&server, "Reserved Board").await;
+    let board_id = create_board_with_columns(&server, "Reserved Board", None).await;
     let reserved = create_task(&server, &board_id, "operator's own").await;
     set_reserved(&server, &reserved).await;
 
@@ -158,14 +162,9 @@ async fn gate_summary_counts_reserved_tasks_unlike_the_compact_view() {
         .expect("compact list ok");
     let compact = parse(&out);
     assert_eq!(compact["reserved_not_shown"], 1);
-    // Empty `compact_tasks` is omitted on the wire (skip_serializing_if),
-    // so absence reads as zero.
-    assert_eq!(
-        compact
-            .get("compact_tasks")
-            .and_then(|tasks| tasks.as_array())
-            .map_or(0, Vec::len),
-        0
+    assert!(
+        compact.get("compact_tasks").is_none(),
+        "an empty compact task list is omitted on the wire: {compact}"
     );
 
     // The gate summary counts it: ALG-3 reads full-view semantics, where a

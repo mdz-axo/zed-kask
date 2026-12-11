@@ -86,9 +86,7 @@ impl OpenAlexProvider {
             WebError::ProviderUnavailable(format!("OpenAlex request failed: {error}"))
         })?;
         let status = response.status();
-        let body = response.text().await.map_err(|error| {
-            WebError::ProviderUnavailable(format!("OpenAlex body read failed: {error}"))
-        })?;
+        let body = super::read_provider_response_text(response, "OpenAlex").await?;
         Ok((status, body))
     }
 

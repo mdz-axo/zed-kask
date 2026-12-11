@@ -6,6 +6,7 @@
 
 use chacha20poly1305::aead::Generate;
 use hkask_nostr_core::{Event, event_id};
+use hkask_types::hashing::is_lower_hex_64 as is_lower_sha256_hex;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -183,13 +184,6 @@ pub enum SignError {
     /// panics and nothing unverified is returned.
     #[error("signing failed")]
     Signature,
-}
-
-fn is_lower_sha256_hex(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn is_clean_http_url(url: &str) -> bool {

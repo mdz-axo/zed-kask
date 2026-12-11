@@ -477,6 +477,9 @@ fn materialized_spec(
         source_id: SOURCE_ID.to_string(),
         display_name: "Fixture research library".to_string(),
         run_id: run_id.to_string(),
+        // Legacy-shaped fixture: no per-run release tag. Admission must keep
+        // accepting manifests written before per-run tags.
+        release_tag: None,
         expected_dimensions,
         expected_passage_count,
         database_sha256: Some(sha256_file(receipt_database_path)?),
@@ -536,6 +539,52 @@ fn materialized_provenance_admits_without_the_sealed_byte_digest() -> anyhow::Re
     let source = ReadOnlyPassageSource::open(&spec, PASSPHRASE)?;
     assert_eq!(source.identity().source_id, SOURCE_ID);
     search_fixture(&source)?;
+    Ok(())
+}
+
+/// expect: "A bundle manifest may pin its per-run release tag; an unsafe or
+/// empty tag fails closed, and a manifest without one stays valid (the
+/// pre-versioning shape)." [P8]
+#[test]
+fn bundle_release_tag_is_optional_and_validated() -> anyhow::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("bundle.json");
+    let base = serde_json::json!({
+        "schema_version": 1,
+        "source_id": SOURCE_ID,
+        "display_name": "Fixture research library",
+        "run_id": "a".repeat(64),
+        "expected_dimensions": hkask_storage::embedding_dim(),
+        "expected_passage_count": 1,
+        "bundle_key": PASSPHRASE,
+        "assets": [{"name": "zk-ref-open-part-000", "sha256": "a".repeat(64)}],
+    });
+
+    // Legacy shape: no release_tag.
+    std::fs::write(&path, serde_json::to_vec_pretty(&base)?)?;
+    assert_eq!(BundleManifest::load(&path)?.release_tag, None);
+
+    // Per-run tag round-trips.
+    let tag = format!("corpus-{SOURCE_ID}-{}", "a".repeat(64));
+    let mut tagged = base.clone();
+    tagged["release_tag"] = serde_json::json!(tag);
+    std::fs::write(&path, serde_json::to_vec_pretty(&tagged)?)?;
+    assert_eq!(
+        BundleManifest::load(&path)?.release_tag.as_deref(),
+        Some(tag.as_str())
+    );
+
+    // Unsafe, over-long, or empty tags fail closed.
+    let over_long = "a".repeat(101);
+    for bad in ["", "corpus-x/y", "has space", over_long.as_str()] {
+        let mut invalid = base.clone();
+        invalid["release_tag"] = serde_json::json!(bad);
+        std::fs::write(&path, serde_json::to_vec_pretty(&invalid)?)?;
+        assert!(
+            BundleManifest::load(&path).is_err(),
+            "tag {bad:?} must be refused"
+        );
+    }
     Ok(())
 }
 

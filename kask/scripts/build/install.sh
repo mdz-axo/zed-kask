@@ -979,7 +979,9 @@ Environment Variables:
     HKASK_REMOVE_CONFIG   Remove config and data on uninstall (default: false)
     HKASK_CORPUS_URL_BASE Release URL base for corpus bundles
                           (default: the zed-kask GitHub releases; each corpus
-                          reads from its corpus-<id> release tag)
+                          reads the release_tag pinned by its bundle.json —
+                          corpus-<id>-<run_id>; legacy manifests fall back to
+                          the frozen rolling corpus-<id> tag)
 
 Runtime tools for full media/PDF functionality (not installed automatically):
     ffmpeg ffprobe pdftotext pdftoppm pdfimages

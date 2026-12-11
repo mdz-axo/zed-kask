@@ -1122,6 +1122,36 @@ fn run_video_worker(
 #[cfg(feature = "video")]
 mod ffmpeg_impl {
     use super::{DecodeOutcome, DecodedFrame, media_elapsed};
+
+    fn packed_frame_bytes(width: u32, height: u32) -> anyhow::Result<usize> {
+        let bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| anyhow::anyhow!("video frame size overflows: {width}x{height}"))?;
+        let limit = hkask_media::media_limits::MAX_VIDEO_FRAME_BYTES as u64;
+        if bytes > limit {
+            return Err(anyhow::anyhow!(
+                "video frame {width}x{height} needs {bytes} BGRA bytes; limit is {limit}"
+            ));
+        }
+        usize::try_from(bytes)
+            .map_err(|_| anyhow::anyhow!("video frame size does not fit in memory: {bytes} bytes"))
+    }
+
+    pub(super) fn validate_video_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
+        if width == 0 || height == 0 {
+            return Err(anyhow::anyhow!(
+                "video frame has zero dimension: {width}x{height}"
+            ));
+        }
+        let max_dimension = hkask_media::media_limits::MAX_VIDEO_FRAME_DIMENSION;
+        if width > max_dimension || height > max_dimension {
+            return Err(anyhow::anyhow!(
+                "video frame dimension {width}x{height} exceeds limit {max_dimension}"
+            ));
+        }
+        packed_frame_bytes(width, height).map(|_| ())
+    }
     use std::path::Path;
     use std::time::Duration;
 
@@ -1319,6 +1349,7 @@ mod ffmpeg_impl {
 
             let width = decoder.width();
             let height = decoder.height();
+            validate_video_dimensions(width, height)?;
 
             // BGRA, not RGBA: GPUI's RenderImage upload path expects BGRA (its
             // own asset loader converts RGBA→BGRA before building frames —
@@ -1599,12 +1630,31 @@ mod ffmpeg_impl {
 
             let width = bgra_frame.width();
             let height = bgra_frame.height();
+            validate_video_dimensions(width, height)?;
             let stride = bgra_frame.stride(0);
-            let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+            let frame_bytes = packed_frame_bytes(width, height)?;
+            let width_bytes = usize::try_from(width)
+                .ok()
+                .and_then(|width| width.checked_mul(4))
+                .ok_or_else(|| anyhow::anyhow!("video row size overflows: {width}x{height}"))?;
+            let mut bgra = Vec::new();
+            bgra.try_reserve_exact(frame_bytes).map_err(|error| {
+                anyhow::anyhow!("failed to reserve {frame_bytes} video-frame bytes: {error}")
+            })?;
             for row in 0..height as usize {
-                let start = row * stride;
-                let end = start + (width as usize * 4);
-                bgra.extend_from_slice(&bgra_frame.data(0)[start..end]);
+                let start = row
+                    .checked_mul(stride)
+                    .ok_or_else(|| anyhow::anyhow!("video row offset overflows"))?;
+                let end = start
+                    .checked_add(width_bytes)
+                    .ok_or_else(|| anyhow::anyhow!("video row end overflows"))?;
+                let source = bgra_frame.data(0).get(start..end).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "scaled video frame is shorter than its declared geometry: \
+                         row={row} stride={stride} width={width} height={height}"
+                    )
+                })?;
+                bgra.extend_from_slice(source);
             }
             Ok(DecodedFrame {
                 width,
@@ -1915,6 +1965,16 @@ mod tests {
 
     fn nonzero_pts_fixture() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/playback-nonzero-pts.mp4")
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn video_dimensions_are_budgeted_before_allocation() {
+        let max = hkask_media::media_limits::MAX_VIDEO_FRAME_DIMENSION;
+        assert!(ffmpeg_impl::validate_video_dimensions(max, max).is_ok());
+        assert!(ffmpeg_impl::validate_video_dimensions(max + 1, 1).is_err());
+        assert!(ffmpeg_impl::validate_video_dimensions(1, max + 1).is_err());
+        assert!(ffmpeg_impl::validate_video_dimensions(0, 1).is_err());
     }
 
     /// Serve `fixture` over loopback HTTP: `/redirect` answers 302 to

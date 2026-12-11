@@ -390,6 +390,44 @@ pub struct GalleryListAssetsRequest {
     pub limit: usize,
 }
 
+/// One asset row in `gallery_list_assets`.
+///
+/// `index` is the gallery's positional `image_index` (`offset + i`). `id` is
+/// the stable asset identity; it is optional on the wire so a malformed row
+/// is rejected by the panel's non-empty check rather than by serde, matching
+/// the panel's prior manual parse. The remaining fields default so older or
+/// minimal rows stay readable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryAssetWireRow {
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub missing: bool,
+    #[serde(default)]
+    pub metadata_stale: bool,
+    pub path: String,
+    pub media_type: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub added_at: String,
+}
+
+/// Shared response DTO for `gallery_list_assets`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GalleryListAssetsResponse {
+    pub gallery_id: String,
+    pub total: u64,
+    pub offset: usize,
+    pub limit: usize,
+    pub assets: Vec<GalleryAssetWireRow>,
+}
+
 /// Request to get complete details for a gallery asset — record, tags,
 /// lineage, and face associations in a single call.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

@@ -368,7 +368,7 @@ impl EmbeddingStore {
         vector: &[f32],
         model: &str,
         passage: &str,
-        passage_for_value: impl Fn(&str, &serde_json::Value) -> Option<String>,
+        passage_for_value: impl Fn(&str, &serde_json::Value, crate::Provenance) -> Option<String>,
     ) -> Result<(), crate::HMemError> {
         let storage_error = |error: EmbeddingError| {
             crate::HMemError::Infra(InfrastructureError::database(error.to_string()))
@@ -405,20 +405,31 @@ impl EmbeddingStore {
             // writer lock so another publisher cannot race the reference check.
             let rows = {
                 let mut statement = transaction
-                    .prepare("SELECT attribute, value FROM hmems WHERE entity = ?1")
+                    .prepare("SELECT attribute, value, provenance FROM hmems WHERE entity = ?1")
                     .map_err(database_error)?;
                 statement
                     .query_map(rusqlite::params![h_mem.entity], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
                     })
                     .map_err(database_error)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(database_error)?
             };
             let mut shared = false;
-            for (attribute, value) in rows {
+            for (attribute, value, provenance) in rows {
                 let value = serde_json::from_str(&value)?;
-                if passage_for_value(&attribute, &value).as_deref() == Some(previous_passage) {
+                if passage_for_value(
+                    &attribute,
+                    &value,
+                    crate::Provenance::parse_stored(&provenance),
+                )
+                .as_deref()
+                    == Some(previous_passage)
+                {
                     shared = true;
                     break;
                 }

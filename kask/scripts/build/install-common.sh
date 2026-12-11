@@ -10,7 +10,8 @@
 #   - add_to_path (symlink-then-shell-config strategy)
 #   - print_banner
 #   - corpus bundle stage (install_corpus_bundle(s)): idempotent by run
-#     identity, resumable part downloads, atomic database assembly
+#     identity, per-run release tags with legacy rolling-tag fallback,
+#     resumable part downloads, atomic database assembly
 #
 # The runtime canonical registry is BUILT_IN_MCP_SERVERS in
 # kask/crates/kask_bridge/src/mcp_servers.rs; mcp-servers.txt is the
@@ -843,6 +844,14 @@ print_banner() {
 # requires) — so installation needs no per-machine rekey and passphrase
 # rotation can never orphan a shipped corpus.
 #
+# Assets download from the release tag the manifest pins
+# (`release_tag`, `corpus-<source_id>-<run_id>`): a published corpus run is
+# immutable, so an editor release's pinned manifest keeps resolving to its
+# own assets after later corpus runs publish. A manifest written before
+# per-run tags has no release_tag and falls back to the legacy rolling
+# `corpus-<source_id>` tag, which stays frozen at the last pre-versioning
+# run for exactly those old installers.
+#
 # A corpus install failure is loud but not fatal to the product install:
 # the editor and MCP servers are already in place; re-running the installer
 # retries (verified assets are not re-downloaded, interrupted parts resume).
@@ -889,16 +898,30 @@ install_corpus_bundle() {
         return 1
     }
 
-    local source_id display_name bundle_key bundle_run_id
+    local source_id display_name bundle_key bundle_run_id release_tag
     source_id="$(jq -r '.source_id' "$bundle_json")"
     display_name="$(jq -r '.display_name' "$bundle_json")"
     bundle_key="$(jq -r '.bundle_key' "$bundle_json")"
     bundle_run_id="$(jq -r '.run_id' "$bundle_json")"
+    release_tag="$(jq -r '.release_tag // empty' "$bundle_json")"
     if [ -z "$source_id" ] || [ "$source_id" = "null" ] \
         || [ -z "$display_name" ] || [ "$display_name" = "null" ] \
         || [ -z "$bundle_key" ] || [ "$bundle_key" = "null" ] \
         || [ -z "$bundle_run_id" ] || [ "$bundle_run_id" = "null" ]; then
         log_error "corpus '$corpus_id': bundle.json is missing source_id, display_name, bundle_key, or run_id"
+        return 1
+    fi
+    if [ "$(jq -c '.release_tag' "$bundle_json")" = "null" ]; then
+        # Pre-versioning manifest (absent or null): the legacy rolling tag,
+        # frozen at the last pre-versioning run for exactly these old
+        # installers. A present non-string, empty, or unsafe tag is malformed
+        # and fails closed rather than silently taking the legacy path.
+        release_tag="corpus-$corpus_id"
+    elif ! jq -e '.release_tag | type == "string"' "$bundle_json" >/dev/null \
+        || [ -z "$release_tag" ] \
+        || [ "${#release_tag}" -gt 100 ] \
+        || ! printf '%s' "$release_tag" | grep -qE '^[A-Za-z0-9._-]+$'; then
+        log_error "corpus '$corpus_id': bundle.json release_tag must be a non-empty safe tag name of at most 100 characters"
         return 1
     fi
 
@@ -929,7 +952,7 @@ install_corpus_bundle() {
     local staging="$home/.staging"
     mkdir -p "$staging"
 
-    local url_base="${HKASK_CORPUS_URL_BASE:-$CORPUS_URL_BASE_DEFAULT}/corpus-$corpus_id"
+    local url_base="${HKASK_CORPUS_URL_BASE:-$CORPUS_URL_BASE_DEFAULT}/$release_tag"
     local name hash actual curl_rc
     while IFS=$'\t' read -r name hash; do
         [ -n "$name" ] || continue

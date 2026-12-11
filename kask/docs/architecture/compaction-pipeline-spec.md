@@ -1,8 +1,8 @@
 ---
 title: "Compaction Pipeline Specification"
 audience: [developers, architects, agents]
-last_updated: 2026-12-09
-version: "1.2.3"
+last_updated: 2026-12-10
+version: "1.2.4"
 status: "Active"
 domain: "Core"
 mds_categories: [domain, trust, lifecycle]
@@ -221,6 +221,14 @@ stored original is the ground truth.
   cut returns Single again and surfaces the original error; an
   already-segmented plan never retries. The retry is bounded to one attempt
   and commits nothing on failure.
+- **Proposed extension — verification-anchored preferred cuts
+  (2026-12-10):** [`kask/docs/research/verification-anchored-compaction.md`](../research/verification-anchored-compaction.md)
+  proposes marking safe cuts that follow verification-class tool results as
+  preferred and letting the existing balanced segmenter prefer them within
+  budget. Source: Sage-A1.5 (arXiv:2610.28578) §2.1.2, which uses
+  intermediate verification points as compression boundaries. The proposal
+  keeps the harness's deterministic planning; it does not adopt the paper's
+  model-initiated compression. Design only — no implementation.
 
 ### Stage 4 — Dispatch and merge (native lifecycle, `thread.rs`)
 
@@ -359,6 +367,14 @@ its analytical basis:
   the data movement between them. This anchors the map-reduce staging and
   the marker's "the full text remains in the thread history" provenance
   contract.
+- **Verification-point compression (Sage-A1.5 Team, Shanghai Artificial
+  Intelligence Laboratory, *Sage-A1.5: From Long-Horizon Execution to
+  Scientific Exploration with Capability Composition*, arXiv:2610.28578,
+  2026)** — §2.1.2 proposes intermediate verification points as natural
+  boundaries for consolidating exploration history. The design note adapts
+  the boundary idea to the harness's preferred-cut policy; the paper's
+  in-weights verification and model-initiated stage records are explicitly
+  not adopted.
 - **Extractive-before-abstractive staging** — the deterministic passes are
   lossy-extractive (they select what the summarizer will see); the LLM
   pass is abstractive (it writes the summary). The staging principle —

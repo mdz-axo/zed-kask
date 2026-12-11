@@ -1,9 +1,8 @@
 //! Production-shaped GPUI benchmarks for `scenarios_panel` CRUD projections
 //! and `GraphWidget` event-tree frame rendering at 10, 50, and 200 events.
 //!
-//! Isolated from `test-support` (verified by `GPB-1`). On Linux without a
-//! Metal headless GPU renderer, `bench_renderer` measures CPU layout/prepaint/
-//! paint and discards present — state this limitation when interpreting numbers.
+//! Keep `test-support` out of the benchmark feature graph. Report GPU
+//! submission only when the run provides headless-renderer evidence.
 
 use chrono::{NaiveDate, Utc};
 use gpui::{BenchAppContext, Context, Entity, IntoElement, Render, Window};
@@ -180,6 +179,7 @@ impl GraphBenchView {
         self.step += 1;
         self.graph.update(cx, |graph, cx| {
             graph.select_event(&target, cx);
+            assert_eq!(graph.selected_event_id(), Some(target.as_str()));
         });
         cx.notify();
     }

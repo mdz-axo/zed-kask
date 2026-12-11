@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString};
 use hkask_ipc_wire::nostr_wire::WireEvent;
+use hkask_panel_ui::RequestGeneration;
 use image::Frame;
 use serde::Deserialize;
 use serde_json::Value;
@@ -1523,32 +1524,32 @@ pub(crate) enum Load {
     Failed(SharedString),
 }
 
-/// One resource's request state. A result is applied only if it answers the
-/// latest request, so a slow answer cannot overwrite a newer one.
+/// One resource's request state. `finish` updates the load state only for
+/// the latest request. Callers decide whether to run completion effects.
 #[derive(Debug)]
 pub(crate) struct Request {
-    pub(crate) epoch: u64,
+    generation: RequestGeneration,
     pub(crate) state: Load,
 }
 
 impl Request {
     pub(crate) fn new() -> Self {
         Self {
-            epoch: 0,
+            generation: RequestGeneration::new(),
             state: Load::Idle,
         }
     }
 
     pub(crate) fn begin(&mut self) -> u64 {
-        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.generation.bump();
         self.state = Load::Loading;
-        self.epoch
+        epoch
     }
 
     /// Record the outcome of request `epoch`; false if a newer request has
     /// been made since.
     pub(crate) fn finish(&mut self, epoch: u64, error: Option<String>) -> bool {
-        if self.epoch != epoch {
+        if !self.generation.is_current(epoch) {
             return false;
         }
         self.state = match error {

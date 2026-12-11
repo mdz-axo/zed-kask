@@ -265,7 +265,7 @@ fn direction_receipt(spec: &DirectionSpec, dir: &[f32]) -> DirectionReceipt {
             DirectionSpec::File { .. } => "file".into(),
         },
         dim: dir.len(),
-        sha256: gguf_writer::sha256_bytes(&bytes),
+        sha256: hkask_types::hashing::sha256_bytes(&bytes),
         mean,
     }
 }
@@ -323,7 +323,7 @@ pub(crate) fn read_columns_file(
     count: usize,
 ) -> Result<Vec<usize>> {
     let bytes = std::fs::read(path).with_context(|| format!("read columns file {path}"))?;
-    let actual = gguf_writer::sha256_bytes(&bytes);
+    let actual = hkask_types::hashing::sha256_bytes(&bytes);
     anyhow::ensure!(
         actual == sha256,
         "columns file {path} sha256 {actual} != the spec's binding {sha256}"
@@ -1122,7 +1122,10 @@ mod tests {
         let td = &targeted["direction"];
         assert_eq!(td["source"], "file");
         assert_eq!(td["dim"], 1024);
-        assert_eq!(td["sha256"].as_str().expect("sha string").len(), 64);
+        assert_eq!(
+            td["sha256"],
+            "6979a427e0b4e69ba0042dce051b1c12312fe88fb0af183a47541c4b5803f744"
+        );
         assert!(td["mean"].as_f64().expect("mean number").is_finite());
         let cd = &control["direction"];
         assert_eq!(cd["source"], "seeded");

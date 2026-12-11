@@ -443,7 +443,7 @@ impl HMemStore {
 
     /// The hmems high-water rowid — `SELECT COALESCE(MAX(rowid), 0)`, the
     /// O(log n) rightmost seek of the table's b-tree. Every insert moves
-    /// it, and every update is delete-plus-reinsert, so it moves there too;
+    /// it; confidence-changing updates also advance it;
     /// the consolidation gate reads this to skip no-op passes (hang-audit
     /// Pr4 over F5: 0-row sweeps on every observed tick, ~2s each). A pure
     /// delete can lower it, which only re-arms the gate — never skips one.
@@ -1360,6 +1360,26 @@ impl HMemStore {
             &[DbValue::Text(id.to_string())],
         )?;
         Ok(results.into_iter().next())
+    }
+
+    /// Compare and set confidence without replacing a cited observation.
+    /// Advance the internal rowid so the consolidation sweep sees the write.
+    pub fn set_observed_confidence(
+        &self,
+        id: &HMemId,
+        previous: Confidence,
+        next: Confidence,
+    ) -> Result<bool, HMemError> {
+        self.exec(
+            "UPDATE hmems SET confidence = ?1, rowid = (SELECT MAX(rowid) + 1 FROM hmems) \
+             WHERE id = ?2 AND provenance = 'tool_observed' AND confidence = ?3",
+            &[
+                DbValue::Real(next.value()),
+                DbValue::Text(id.to_string()),
+                DbValue::Real(previous.value()),
+            ],
+        )
+        .map(|count| count == 1)
     }
 
     /// Touch a h_mem's recalled_at timestamp to now — resets the decay clock.

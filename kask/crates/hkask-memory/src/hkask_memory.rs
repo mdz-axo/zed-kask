@@ -30,6 +30,7 @@ pub mod consolidation_service; // Memory consolidator (confidence-floor cleanup)
 pub mod curator_store; // Sovereign Curator SQLCipher store opening and self-healing
 pub mod federated_recall; // Identity-bound read-only external passage retrieval
 pub mod lexical; // Rare-term inverted index — the lexical leg of hybrid retrieval
+pub mod maintenance; // Admission-aware age prune and normalized-value dedup
 pub mod memory_store; // Unified store (ontology-discriminated)
 pub mod ranking; // Deterministic recall ordering policy
 pub mod recall_dedup;
@@ -56,6 +57,9 @@ pub use federated_recall::{
 };
 
 pub use hkask_types::similarity::cosine_distance;
+pub use maintenance::{
+    DedupReport, MaintenanceScope, PruneReport, RowAdmission, scan_hmems_by_prefix_uncapped,
+};
 pub use memory_store::{
     MemoryStore, MemoryStoreError, is_canonical_entity_key, semantic_passage_for_h_mem,
 };

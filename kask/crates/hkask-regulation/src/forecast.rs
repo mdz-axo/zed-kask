@@ -22,7 +22,7 @@ use crate::sensor_provider::{Sensor, SensorOutcome};
 /// calibrated constants.
 pub(crate) const DEFAULT_ALPHA: f64 = 0.3;
 pub(crate) const DEFAULT_MIN_SAMPLES: u64 = 5;
-pub(crate) const DEFAULT_HORIZON_SECS: u64 = 60;
+pub const DEFAULT_HORIZON_SECS: u64 = 60;
 
 /// Bound on the trailing event history. The default 60 s horizon at the 10 s
 /// cybernetics tick needs about six entries; the cap only guards a

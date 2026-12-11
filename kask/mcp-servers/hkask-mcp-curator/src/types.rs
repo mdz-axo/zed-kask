@@ -425,11 +425,12 @@ pub struct MemoryUpdateRequest {
     /// Optional: a new value to replace the existing one. Missing recall text
     /// is derived automatically and the canonical passage is re-embedded.
     /// The old row and replacement plus vector change in one transaction;
-    /// failure preserves the old memory. Use the returned replacement h_mem_id
-    /// for subsequent updates.
+    /// failure preserves the old memory. Use the returned h_mem_id for subsequent
+    /// updates. Confidence edits on tool observations retain their existing ID.
     ///
     /// Supply complete JSON text for the replacement value. Omit this field
     /// to change confidence only; JSON text `"null"` represents a null value.
+    /// A `tool_observed` memory accepts only an unchanged value.
     pub new_value: Option<AnyJsonValue>,
     /// Optional: reason for the confidence update (e.g. "Brier score 0.12 on
     /// resolved forecast", "contradicted by newer observation").

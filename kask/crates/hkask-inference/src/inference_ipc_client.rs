@@ -284,9 +284,9 @@ fn outcome_variant_name(outcome: &InferenceOutcome) -> &'static str {
         InferenceOutcome::RerankScores { .. } => "RerankScores",
         InferenceOutcome::DecisionAnswers { .. } => "DecisionAnswers",
         InferenceOutcome::NostrSignedEvent { .. } => "NostrSignedEvent",
-        InferenceOutcome::WalletDbKey { .. } => "WalletDbKey",
         InferenceOutcome::WalletSpendApproved { .. } => "WalletSpendApproved",
         InferenceOutcome::WalletNwcResult { .. } => "WalletNwcResult",
+        InferenceOutcome::WalletToolResult { .. } => "WalletToolResult",
     }
 }
 
@@ -712,25 +712,6 @@ impl InferenceIpcClient {
         }
     }
 
-    /// Request the keychain-held SQLCipher DB passphrase and editor-derived
-    /// 64-byte NUT-13 seed hex for `hkask-mcp-wallet` over the authenticated
-    /// editor IPC socket (D110).
-    pub async fn wallet_db_unlock(&self) -> Result<(String, String), InferenceError> {
-        let method = InferenceMethod::WalletDbUnlock;
-        let params = InferenceParams {
-            tool_grant: std::env::var(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV).ok(),
-            ..Default::default()
-        };
-        let response = self.ipc_roundtrip(&method, params).await?;
-        match response.outcome {
-            InferenceOutcome::WalletDbKey {
-                passphrase,
-                seed_hex,
-            } => Ok((passphrase, seed_hex)),
-            other => Err(unexpected_outcome_error(&method, other)),
-        }
-    }
-
     /// Request mandatory native GPUI spend approval, cap validation, and budget
     /// reservation for one bounded payment intent (D110).
     pub async fn wallet_spend_approve(
@@ -766,6 +747,28 @@ impl InferenceIpcClient {
         let response = self.ipc_roundtrip(&method, params).await?;
         match response.outcome {
             InferenceOutcome::WalletNwcResult { result } => Ok(result),
+            other => Err(unexpected_outcome_error(&method, other)),
+        }
+    }
+
+    /// Execute one wallet tool against the editor-hosted wallet engine (D110).
+    /// The child sends only the typed tool name and JSON arguments; the seed
+    /// and SQLCipher passphrase never leave the editor.
+    pub async fn wallet_tool_call(
+        &self,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, InferenceError> {
+        let method = InferenceMethod::WalletToolCall;
+        let params = InferenceParams {
+            tool_grant: std::env::var(hkask_ipc_wire::inference_ipc::TOOL_GRANT_ENV).ok(),
+            wallet_tool_name: Some(tool_name.to_string()),
+            wallet_tool_args: Some(arguments),
+            ..Default::default()
+        };
+        let response = self.ipc_roundtrip(&method, params).await?;
+        match response.outcome {
+            InferenceOutcome::WalletToolResult { result } => Ok(result),
             other => Err(unexpected_outcome_error(&method, other)),
         }
     }

@@ -17,10 +17,8 @@ pub(crate) struct DocxBackend;
 
 impl DocumentBackend for DocxBackend {
     fn parse(&self, path: &str) -> Result<DocStructure, BackendError> {
-        let bytes = std::fs::read(path).map_err(|source| BackendError::Read {
-            path: path.to_string(),
-            source,
-        })?;
+        let bytes = super::archive::read_compressed(path)?;
+        super::archive::preflight_bytes(&bytes, path, "docx")?;
         let docx = read_docx(&bytes).map_err(|e| BackendError::Parse {
             format: "docx",
             path: path.to_string(),

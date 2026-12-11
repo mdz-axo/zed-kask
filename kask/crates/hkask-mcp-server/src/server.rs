@@ -44,7 +44,7 @@ pub use call_provenance::{
     ProvenanceScopedService, current_call_provenance, request_meta_provenance, with_call_provenance,
 };
 pub use context::{CredentialRequirement, ServerContext};
-pub use credentials::parse_env_warn;
+pub use credentials::{parse_env_warn, parse_env_warn_trimmed};
 #[cfg(feature = "keystore")]
 pub use credentials::{resolve_credential, resolve_db_passphrase};
 pub use error::{McpError, McpToolError};

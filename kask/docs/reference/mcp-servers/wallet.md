@@ -19,12 +19,14 @@ mds_categories: [domain, composition, trust, security]
 ## Trust Boundaries & Custody
 
 - **Zero launch credentials (`credentials: &[]`):** No secret enters `hkask-mcp-wallet`'s launch environment.
+- **Editor-hosted engine:** the CDK engine, proof store, SQLCipher passphrase, and spend-capable NUT-13 seed live in the editor process (`kask_bridge::wallet_runtime`). The MCP server is a thin proxy for custody-bearing tools over `HKASK_INFERENCE_SOCKET`; it never opens the wallet DB and never receives either secret. The former `WalletDbUnlock` IPC and seed-export path are removed.
 - **OS Keychain slots (editor-only, `kask_bridge::credentials`):**
-  - `kask://credentials/wallet_seed_mnemonic` — BIP-39 12/24-word mnemonic (never leaves the editor; editor derives the 64-byte NUT-13 seed on `WalletDbUnlock`).
-  - `kask://credentials/wallet_db_passphrase` — 32-byte hex SQLCipher key delivered once over authenticated `HKASK_INFERENCE_SOCKET` (`host/wallet_db_unlock`).
+  - `kask://credentials/wallet_seed_mnemonic` — BIP-39 12/24-word mnemonic; the editor derives the 64-byte NUT-13 seed and passes it to the editor-hosted engine.
+  - `kask://credentials/wallet_db_passphrase` — 32-byte hex SQLCipher key used by the editor-hosted engine.
   - `kask://credentials/wallet_nwc_uri` — NIP-47 `nostr+walletconnect://` URI read exclusively by `kask_bridge::nwc_rail` (`hkask-mcp-wallet` does not link `nwc`).
   - `kask://credentials/wallet_mainnet_consent` — Keychain-backed mainnet consent belt (T10) written by Settings → Kask → Wallet.
-- **Mandatory native GPUI spend approval:** Every spend (`wallet_pay_invoice`, `wallet_send_ecash`, `wallet_restore_from_seed`, `wallet_won_settle`) crosses `HKASK_INFERENCE_SOCKET` into `kask_bridge::wallet_approval` (`host/wallet_spend_approve`) for a native modal showing rail, network, exact sats, max fee, destination, and remaining 24h cap. **No `autopublish` bypass exists.** No active window = refusal with zero keychain reads.
+- **Mandatory native GPUI spend approval:** every spend crosses into `kask_bridge::wallet_approval` for a native modal showing rail, network, exact sats, max fee, destination, and remaining 24h cap. **No `autopublish` bypass exists.** No active window = refusal with zero keychain reads. Approval receipts are HMAC-bound and single-use; the rolling 24h reservation ledger persists under the wallet data dir.
+- **Proxy authorization:** the child may call the editor-hosted wallet tools only with the parent-granted `host/wallet_db_unlock` proxy authority; the editor revalidates the typed tool name and arguments. `wallet_decode_payment` and `wallet_won_settle` remain child-local because they need no wallet keys.
 - **D100 Private-Thread Perimeter:** `"wallet"` is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS`.
 
 ## Storage (D28)
@@ -39,9 +41,9 @@ Pinned by `tool_surface_pin!` against `hkask_types::wallet_wire::WALLET_TOOL_NAM
 
 | Tool | Class | PKO / DC-BIBO | Purpose |
 |------|-------|---------------|---------|
-| `wallet_status` | Read-only | `pko:ProcedureExecution` / `bibo:Report` | Network, `mainnet_enabled`, caps, allowlisted mints, NWC label, DB unlock state, pending reconciliation count |
-| `wallet_balance` | Read-only | `pko:ProcedureExecution` / `bibo:Report` | Per-mint Cashu balances (confirmed/pending/reserved) and editor-queried NWC balance |
-| `wallet_transactions` | Read-only | `pko:ProcedureExecution` / `dcterms:Dataset` | Paginated `wallet_ledger` query (never emits raw tokens or secrets) |
+| `wallet_status` | Read-only (proxied to editor engine) | `pko:ProcedureExecution` / `bibo:Report` | Network, `mainnet_enabled`, caps, allowlisted mints, NWC label, DB unlock state, pending reconciliation count |
+| `wallet_balance` | Read-only (proxied) | `pko:ProcedureExecution` / `bibo:Report` | Per-mint Cashu balances (confirmed/pending/reserved) and editor-queried NWC balance |
+| `wallet_transactions` | Read-only (proxied) | `pko:ProcedureExecution` / `dcterms:Dataset` | Paginated `wallet_ledger` query (never emits raw tokens or secrets) |
 | `wallet_decode_payment` | Read-only (local) | `pko:ProcedureExecution` / `bibo:Report` | Pure-local decode of BOLT11, Lightning Address, or Cashu `cashuA`/`cashuB` token |
 | `wallet_reconcile` | Repair (non-spending) | `pko:StepExecution` / `bibo:Report` | CDK incomplete saga recovery, NUT-07 pending proof check, paid NUT-04 mint issuance, and NWC `lookup_invoice` reconciliation over `pending`, `reconciling`, and `awaiting_approval` rows. Serialized with every fund-moving operation by the engine's `operation_lock`, so recovery cannot compensate a saga while its approval is in flight (`kask/mcp-servers/hkask-mcp-wallet/src/engine.rs:348`, `:608-612`). For a quote-bearing row whose saga id was not persisted, the effective saga id is resolved through the quote index **before** the still-incomplete guard; a stale local `Unpaid` quote therefore cannot release a payment hash while the mint-side melt is unresolved (`kask/mcp-servers/hkask-mcp-wallet/src/engine/recovery.rs:81-150`). |
 | `wallet_create_invoice` | Receive (non-spending) | `pko:StepExecution` / `dcterms:Dataset` | Create BOLT11 receive invoice via Cashu NUT-04 mint quote or editor-side NWC `make_invoice` |

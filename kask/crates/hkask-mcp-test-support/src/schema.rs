@@ -25,6 +25,45 @@ pub fn assert_closed_schemas(tools: &[rmcp::model::Tool], except: &[&str]) {
     }
 }
 
+/// Assert every object schema with `properties` also sets
+/// `additionalProperties: false`, at every nesting level.
+///
+/// `assert_closed_schemas` checks only the top level. This recursive form
+/// catches a nested object that would silently accept undeclared arguments.
+pub fn assert_closed_schemas_at_every_level(tools: &[rmcp::model::Tool]) {
+    fn open_objects(path: &str, schema: &serde_json::Value, open: &mut Vec<String>) {
+        match schema {
+            serde_json::Value::Object(object) => {
+                if object.contains_key("properties")
+                    && object.get("additionalProperties") != Some(&serde_json::Value::Bool(false))
+                {
+                    open.push(path.to_string());
+                }
+                for (key, value) in object {
+                    open_objects(&format!("{path}/{key}"), value, open);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                for (index, value) in values.iter().enumerate() {
+                    open_objects(&format!("{path}/{index}"), value, open);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut open = Vec::new();
+    for tool in tools {
+        let schema =
+            serde_json::to_value(&tool.input_schema).expect("tool input schema serializes");
+        open_objects(&tool.name, &schema, &mut open);
+    }
+    assert!(
+        open.is_empty(),
+        "schemas that accept undeclared arguments: {open:?}"
+    );
+}
+
 /// Navigate `path` within a tool's schema, following `$ref` pointers into
 /// the schema's own `$defs` at every step (top level and inside `anyOf`
 /// arms), and return the `enum` values carried there as strings.
@@ -77,4 +116,47 @@ pub fn enum_values(tools: &[rmcp::model::Tool], tool: &str, path: &[&str]) -> Ve
         .iter()
         .map(|value| value.as_str().expect("enum value is a string").to_string())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tool_with_input_schema(schema: serde_json::Value) -> rmcp::model::Tool {
+        let schema = schema.as_object().expect("schema object").clone();
+        rmcp::model::Tool::new("nested_schema_probe", "nested schema probe", schema)
+    }
+
+    #[test]
+    fn recursive_closed_schema_check_accepts_nested_closed_objects() {
+        let tool = tool_with_input_schema(json!({
+            "type": "object",
+            "properties": {
+                "outer": {
+                    "type": "object",
+                    "properties": {"inner": {"type": "string"}},
+                    "additionalProperties": false
+                }
+            },
+            "additionalProperties": false
+        }));
+        assert_closed_schemas_at_every_level(&[tool]);
+    }
+
+    #[test]
+    #[should_panic(expected = "schemas that accept undeclared arguments")]
+    fn recursive_closed_schema_check_rejects_a_nested_open_object() {
+        let tool = tool_with_input_schema(json!({
+            "type": "object",
+            "properties": {
+                "outer": {
+                    "type": "object",
+                    "properties": {"inner": {"type": "string"}}
+                }
+            },
+            "additionalProperties": false
+        }));
+        assert_closed_schemas_at_every_level(&[tool]);
+    }
 }

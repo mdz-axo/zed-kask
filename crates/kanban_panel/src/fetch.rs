@@ -8,6 +8,7 @@
 
 use gpui::Context;
 use gpui_util::ResultExt;
+use hkask_panel_ui::response_is_current;
 use hkask_types::tool_response::{parse_tool_error, parse_tool_response};
 use serde_json::json;
 
@@ -16,7 +17,6 @@ use crate::REFRESH_INTERVAL;
 use crate::{
     BOARD_LIST_TOOL, KANBAN_SERVER, TASK_LIST_TOOL, classify_kanban_fetch_error,
     pending_board_to_select, refresh_target, selected_identity_from_boards, selection_is_stale,
-    task_response_is_current,
 };
 use crate::{BoardListResponse, CommentsResponse, TaskListResponse};
 use crate::{RefreshTarget, tasks_should_refetch};
@@ -218,8 +218,8 @@ impl KanbanPanel {
                     this.update(cx, |this, cx| {
                         // A response for a board that is no longer selected
                         // must not clear or overwrite the current selection.
-                        if !task_response_is_current(
-                            &board_id,
+                        if !response_is_current(
+                            board_id.as_str(),
                             generation,
                             this.selected_board_id.as_deref(),
                             this.selection_generation.get(),
@@ -252,8 +252,8 @@ impl KanbanPanel {
                 this.update(cx, |this, cx| {
                     // Drop a response captured under a previous selection
                     // (or a previous incarnation of the same board id).
-                    if !task_response_is_current(
-                        &board_id,
+                    if !response_is_current(
+                        board_id.as_str(),
                         generation,
                         this.selected_board_id.as_deref(),
                         this.selection_generation.get(),
@@ -279,8 +279,8 @@ impl KanbanPanel {
             }
             Err(error) => {
                 this.update(cx, |this, cx| {
-                    if !task_response_is_current(
-                        &board_id,
+                    if !response_is_current(
+                        board_id.as_str(),
                         generation,
                         this.selected_board_id.as_deref(),
                         this.selection_generation.get(),

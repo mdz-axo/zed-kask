@@ -18,11 +18,12 @@
 #      registry integrity (every committed bundle.json is well-formed).
 #   B. Behavioral corpus suite — exercises the REAL install_corpus_bundle
 #      (install-common.sh) against a file:// fixture release: fresh
-#      install, idempotent same-run skip, different-run re-download,
-#      partial resume (curl -C - observed through a recording wrapper),
-#      corrupt-partial recovery, transport failure (partial kept, the
-#      working registration preserved), and atomic assembly (an injected
-#      cat failure preserves the registered database).
+#      install, idempotent same-run skip, different-run re-download from
+#      its own per-run release tag, partial resume (curl -C - observed
+#      through a recording wrapper), corrupt-partial recovery, transport
+#      failure (partial kept, the working registration preserved), atomic
+#      assembly (an injected cat failure preserves the registered
+#      database), legacy rolling-tag fallback, and malformed-tag refusal.
 #
 # Overrides for the selftest (check-install-best-practices-selftest.sh):
 #   IBP_SCRIPTS_DIR       scripts dir under test (default: this dir)
@@ -137,16 +138,21 @@ if ! grep -q 'sha256sum -c "$archive_name.sha256"' "$IBP_SCRIPTS_DIR/install.sh"
 fi
 
 # A7. Registry integrity: every committed bundle.json is well-formed —
-# required fields, safe asset names, 64-hex sha256 pins, at least one
-# database part, and exactly one of each metadata asset. The installer
-# trusts these manifests enough to fetch gigabytes against them.
+# required fields, a safe per-run release_tag, safe asset names, 64-hex
+# sha256 pins, at least one database part, and exactly one of each metadata
+# asset. The installer trusts these manifests enough to fetch gigabytes
+# against them.
 for bundle in "$IBP_REPO_ROOT"/kask/registry/*/bundle.json; do
     [ -f "$bundle" ] || continue
-    for field in source_id display_name bundle_key run_id; do
+    for field in source_id display_name bundle_key run_id release_tag; do
         if [ -z "$(jq -r ".$field // empty" "$bundle" 2>/dev/null)" ]; then
             fail "$bundle: missing/empty $field"
         fi
     done
+    if ! jq -e '(.release_tag | length) <= 100 and (.release_tag | test("^[A-Za-z0-9._-]+$"))' \
+        "$bundle" >/dev/null 2>&1; then
+        fail "$bundle: release_tag must be a safe tag name of at most 100 characters"
+    fi
     sid="$(jq -r '.source_id' "$bundle" 2>/dev/null || true)"
     if [ "$(jq '.assets | length' "$bundle" 2>/dev/null || echo 0)" -eq 0 ]; then
         fail "$bundle: no assets"
@@ -203,30 +209,47 @@ RUN_A="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 RUN_B="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 RUN_C="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-release="$sandbox/release/corpus-$CID"
+release_root="$sandbox/release"
 repo="$sandbox/repo"
-mkdir -p "$release" "$repo/kask/registry/$CID"
+mkdir -p "$release_root" "$repo/kask/registry/$CID"
 
-part0="$release/$SID.db.part-000"
-part1="$release/$SID.db.part-001"
+# Per-run release tags: each run's assets live in their own immutable
+# directory, exactly as each published run lives on its own GitHub release.
+part0="$sandbox/part0"
+part1="$sandbox/part1"
 head -c 262144 /dev/urandom > "$part0"
 head -c 262144 /dev/urandom > "$part1"
 cp "$part0" "$sandbox/part0.pristine"
 h0="$(sha256sum "$part0" | cut -d' ' -f1)"
 h1="$(sha256sum "$part1" | cut -d' ' -f1)"
-printf '{"run_id":"%s"}\n' "$RUN_A" > "$release/run-identity.json"
-printf '{"schema_version":1,"index":"fine"}\n' > "$release/representations-manifest.json"
+
+release_dir_for() { # <run-id> — the run's per-run release directory
+    echo "$release_root/corpus-$CID-$1"
+}
+stage_run() { # <run-id> — publish the fixture assets under the run's tag
+    local run="$1" dir
+    dir="$(release_dir_for "$run")"
+    mkdir -p "$dir"
+    cp "$part0" "$dir/$SID.db.part-000"
+    cp "$part1" "$dir/$SID.db.part-001"
+    printf '{"run_id":"%s"}\n' "$run" > "$dir/run-identity.json"
+    printf '{"schema_version":1,"index":"fine"}\n' > "$dir/representations-manifest.json"
+}
+stage_run "$RUN_A"
+stage_run "$RUN_B"
+stage_run "$RUN_C"
 
 bundle="$repo/kask/registry/$CID/bundle.json"
 write_bundle_run() { # <run-id> — (re)write the fixture bundle for a run
-    local run="$1"
-    printf '{"run_id":"%s"}\n' "$run" > "$release/run-identity.json"
+    local run="$1" dir
+    dir="$(release_dir_for "$run")"
     local hi hr
-    hi="$(sha256sum "$release/run-identity.json" | cut -d' ' -f1)"
-    hr="$(sha256sum "$release/representations-manifest.json" | cut -d' ' -f1)"
-    jq -n --arg sid "$SID" --arg run "$run" --arg h0 "$h0" --arg h1 "$h1" \
-        --arg hi "$hi" --arg hr "$hr" \
+    hi="$(sha256sum "$dir/run-identity.json" | cut -d' ' -f1)"
+    hr="$(sha256sum "$dir/representations-manifest.json" | cut -d' ' -f1)"
+    jq -n --arg sid "$SID" --arg run "$run" --arg tag "corpus-$CID-$run" \
+        --arg h0 "$h0" --arg h1 "$h1" --arg hi "$hi" --arg hr "$hr" \
         '{source_id: $sid, display_name: "IBP fixture", bundle_key: "ibp-fixture-key", run_id: $run,
+          release_tag: $tag,
           assets: [
             {name: ($sid + ".db.part-000"), sha256: $h0},
             {name: ($sid + ".db.part-001"), sha256: $h1},
@@ -324,6 +347,11 @@ reg_run="$(registered_run_of "$SID")"
 if [ "$reg_run" != "$RUN_B" ]; then
     fail "B3: registration not updated to the new run"
 fi
+# Per-run tags are immutable: installing the new run must not disturb the
+# prior run's published assets.
+if [ ! -f "$(release_dir_for "$RUN_A")/$SID.db.part-000" ]; then
+    fail "B3: the prior run's release assets were disturbed"
+fi
 
 # --- B4. Resume: a partial part continues via curl -C - --------------------
 # (Removing the DB also pins the presence half of the gate: a registration
@@ -380,7 +408,7 @@ fi
 
 # --- B6. Transport failure: partial kept, working registration preserved ---
 write_bundle_run "$RUN_C"
-rm -f "$release/$SID.db.part-000" # the remote part goes missing
+rm -f "$(release_dir_for "$RUN_C")/$SID.db.part-000" # the remote part goes missing
 mkdir -p "$staging"
 head -c 1000 "$sandbox/part0.pristine" > "$staging/$SID.db.part-000"
 rm -f "$staging/$SID.db.part-001" "$staging/run-identity.json" "$staging/representations-manifest.json"
@@ -408,7 +436,7 @@ if [ "$reg_run" != "$RUN_B" ]; then
 fi
 
 # --- B7. Atomic assembly: an injected cat failure preserves the DB -------
-cp "$sandbox/part0.pristine" "$part0" # restore the remote
+cp "$sandbox/part0.pristine" "$(release_dir_for "$RUN_C")/$SID.db.part-000" # restore the remote
 cat_fail_part="$staging/$SID.db.part-001"
 # shellcheck disable=SC2329
 cat() {
@@ -434,6 +462,64 @@ if [ "$(sha256sum "$db" | cut -d' ' -f1)" != "$good_hash" ]; then
 fi
 if [ -e "$db.assembling" ]; then
     fail "B7: the .assembling temp was left behind"
+fi
+
+# --- B8. Legacy manifest (no release_tag) → rolling corpus-<id> tag -------
+legacy_release="$release_root/corpus-$CID"
+mkdir -p "$legacy_release"
+cp "$part0" "$legacy_release/$SID.db.part-000"
+cp "$part1" "$legacy_release/$SID.db.part-001"
+printf '{"run_id":"%s"}\n' "$RUN_A" > "$legacy_release/run-identity.json"
+printf '{"schema_version":1,"index":"fine"}\n' > "$legacy_release/representations-manifest.json"
+legacy_hi="$(sha256sum "$legacy_release/run-identity.json" | cut -d' ' -f1)"
+legacy_hr="$(sha256sum "$legacy_release/representations-manifest.json" | cut -d' ' -f1)"
+jq -n --arg sid "$SID" --arg run "$RUN_A" --arg h0 "$h0" --arg h1 "$h1" \
+    --arg hi "$legacy_hi" --arg hr "$legacy_hr" \
+    '{source_id: $sid, display_name: "IBP fixture", bundle_key: "ibp-fixture-key", run_id: $run,
+      assets: [
+        {name: ($sid + ".db.part-000"), sha256: $h0},
+        {name: ($sid + ".db.part-001"), sha256: $h1},
+        {name: "run-identity.json", sha256: $hi},
+        {name: "representations-manifest.json", sha256: $hr}
+      ]}' > "$bundle"
+rm -f "$db"
+rm -rf "$staging"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -ne 0 ]; then
+    fail "B8 legacy-manifest install: rc=$rc"
+    printf '%s\n' "$out" | tail -5 >&2
+fi
+if ! cmp -s "$db" "$sandbox/expected.db"; then
+    fail "B8: legacy rolling-tag install did not materialize the expected database"
+fi
+
+# --- B9. Malformed release_tag fails closed, never a silent legacy fallback
+jq '.release_tag = ""' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+rm -f "$db"
+rm -rf "$staging"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B9: an empty release_tag was accepted"
+fi
+if ! grep -q "release_tag must be a non-empty safe tag name" <<<"$out"; then
+    fail "B9: the malformed release_tag did not produce its named error"
+fi
+jq '.release_tag = ("a" * 101)' "$bundle" > "$bundle.tmp" && mv "$bundle.tmp" "$bundle"
+set +e
+out="$(install_corpus_bundle "$CID" "$bundle" 2>&1)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ]; then
+    fail "B9: an over-long release_tag was accepted"
+fi
+if ! grep -q "release_tag must be a non-empty safe tag name" <<<"$out"; then
+    fail "B9: the over-long release_tag did not produce its named error"
 fi
 
 if [ "$errors" -gt 0 ]; then

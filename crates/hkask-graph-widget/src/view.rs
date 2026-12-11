@@ -59,7 +59,7 @@ struct WhatIfBranch {
     evidence: HashMap<usize, EvidenceKind>,
 }
 
-/// One evidence override exported when the user clicks "Commit Update".
+/// One evidence entry exported when the user clicks "Save root evidence".
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvidenceCommitItem {
     pub event_id: String,
@@ -240,7 +240,7 @@ impl GraphWidget {
         }
     }
 
-    /// Register a host callback invoked when the user clicks "Commit Update".
+    /// Register a host callback invoked when the user clicks "Save root evidence".
     pub fn set_on_commit_evidence(&mut self, callback: CommitEvidenceCallback) {
         self.on_commit_evidence = Some(callback);
     }
@@ -249,6 +249,14 @@ impl GraphWidget {
     pub fn select_event(&mut self, event_id: &str, cx: &mut Context<Self>) {
         self.selected = self.body.nodes.iter().position(|n| n.id == event_id);
         cx.notify();
+    }
+
+    /// Read the applied selection for the rendering benchmark's correctness check.
+    #[cfg(feature = "bench-support")]
+    pub fn selected_event_id(&self) -> Option<&str> {
+        self.selected
+            .and_then(|index| self.body.nodes.get(index))
+            .map(|node| node.id.as_str())
     }
 
     /// Collect the current evidence overrides in deterministic node order.
@@ -550,25 +558,12 @@ impl GraphWidget {
         self.body.subject.clone().unwrap_or_default()
     }
 
-    /// A labeled probability for the header. When no evidence is set, this is the
-    /// server-provided `body.joint_probability`. When evidence is set, the cached
-    /// value is stale. The marginal product is only an independence estimate,
-    /// not the posterior joint of dependent events; keep that limitation in
-    /// the returned label. Failed inference has no numeric header value.
+    /// The server's joint is for the base model. The preview computes only marginals.
     fn header_probability(&self) -> Option<(&'static str, f64)> {
-        if self.inference_error.is_some() {
+        if self.inference_error.is_some() || !self.evidence.is_empty() {
             return None;
         }
-        if self.evidence.is_empty() {
-            return self.body.joint_probability.map(|p| ("joint", p));
-        }
-        let product = self
-            .layout
-            .nodes
-            .iter()
-            .filter_map(|n| n.marginal_probability)
-            .fold(1.0_f64, |acc, p| acc * p.clamp(0.0, 1.0));
-        Some(("independence estimate", product))
+        self.body.joint_probability.map(|p| ("joint", p))
     }
 
     fn comparison_rows(
@@ -791,7 +786,7 @@ impl Render for GraphWidget {
                                         this.set_evidence(idx, 0.9, cx);
                                         cx.stop_propagation();
                                     }))
-                                    .child("Set P≈90%"),
+                                    .child("Constrain P to 90%"),
                             )
                             .child(
                                 div()
@@ -802,7 +797,29 @@ impl Render for GraphWidget {
                                         this.set_evidence(idx, 0.1, cx);
                                         cx.stop_propagation();
                                     }))
-                                    .child("Set P≈10%"),
+                                    .child("Constrain P to 10%"),
+                            )
+                            .children(
+                                [(false, "Observe false"), (true, "Observe true")]
+                                    .into_iter()
+                                    .map(|(occurred, label)| {
+                                        div()
+                                            .id((
+                                                if occurred { "ev-true" } else { "ev-false" },
+                                                idx,
+                                            ))
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.set_evidence(
+                                                    idx,
+                                                    if occurred { 1.0 } else { 0.0 },
+                                                    cx,
+                                                );
+                                                cx.stop_propagation();
+                                            }))
+                                            .child(label)
+                                    }),
                             )
                             .child(
                                 div()
@@ -817,7 +834,7 @@ impl Render for GraphWidget {
                                         this.set_soft_evidence(idx, 3.0, cx);
                                         cx.stop_propagation();
                                     }))
-                                    .child("Observe (LR 3:1)"),
+                                    .child("Assume LR 3:1"),
                             )
                             .when(is_evidence, |t| {
                                 t.child(
@@ -897,7 +914,14 @@ impl Render for GraphWidget {
         }
         let can_commit = !self.evidence.is_empty()
             && self.on_commit_evidence.is_some()
-            && self.inference_error.is_none();
+            && self.backward_inference_available
+            && self.inference_error.is_none()
+            && self.evidence.keys().all(|&index| {
+                self.body
+                    .nodes
+                    .get(index)
+                    .is_some_and(|node| node.parent_ids().is_empty())
+            });
         let controls = div()
             .flex()
             .flex_wrap()
@@ -916,8 +940,11 @@ impl Render for GraphWidget {
                             }
                             cx.stop_propagation();
                         }))
-                        .child("Commit Update"),
+                        .child("Save root evidence"),
                 )
+            })
+            .when(!can_commit && !self.evidence.is_empty() && self.on_commit_evidence.is_some() && self.inference_error.is_none(), |t| {
+                t.child(div().child("Preview only — saving requires a singly connected graph and evidence on roots only."))
             })
             .when(!self.evidence.is_empty(), |t| {
                 t.child(
@@ -1210,7 +1237,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn header_distinguishes_joint_from_independence_estimate(cx: &mut gpui::TestAppContext) {
+    async fn header_withholds_joint_during_evidence_preview(cx: &mut gpui::TestAppContext) {
         let mut body = make_body();
         body.joint_probability = Some(0.999);
         let widget = cx.new(|cx| GraphWidget::new(body, cx));
@@ -1219,11 +1246,7 @@ mod tests {
             Some(("joint", 0.999))
         );
         widget.update(cx, |w, cx| w.set_evidence(0, 0.9, cx));
-        let (label, value) = widget
-            .read_with(cx, |w, _| w.header_probability())
-            .expect("supported inference");
-        assert_eq!(label, "independence estimate");
-        assert!((value - 0.495).abs() < 1e-9, "got {value}");
+        assert_eq!(widget.read_with(cx, |w, _| w.header_probability()), None);
         widget.update(cx, |w, cx| w.revert_to_base(cx));
         assert_eq!(
             widget.read_with(cx, |w, _| w.header_probability()),

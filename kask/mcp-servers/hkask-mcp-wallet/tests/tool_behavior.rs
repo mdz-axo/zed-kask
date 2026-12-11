@@ -132,6 +132,7 @@ async fn locked_wallet_server_reports_locked_status_and_refuses_balance() {
         None,
         Some("keychain locked".to_string()),
         Arc::new(UnavailableApprovalPort),
+        None,
     );
     let status_json = server
         .wallet_status(Parameters(WalletStatusParams {}))
@@ -319,6 +320,7 @@ async fn wallet_receive_ecash_enforces_mutual_exclusivity_mint_allowlist_and_loc
         None,
         Some("keychain locked".to_string()),
         Arc::new(UnavailableApprovalPort),
+        None,
     );
     let locked_err = locked
         .wallet_receive_ecash(Parameters(WalletReceiveEcashParams {
@@ -342,6 +344,7 @@ async fn wallet_restore_from_seed_fails_closed_when_locked_unallowlisted_or_unap
         None,
         Some("keychain locked".to_string()),
         Arc::new(UnavailableApprovalPort),
+        None,
     );
     let locked_err = locked
         .wallet_restore_from_seed(Parameters(WalletRestoreFromSeedParams { mint_url: None }))
@@ -396,6 +399,7 @@ async fn wallet_spend_tools_enforce_mainnet_gate_and_nonblank_idempotency_key() 
         Some(Arc::new(mainnet_engine)),
         None,
         Arc::new(UnavailableApprovalPort),
+        None,
     );
 
     let send_mainnet = mainnet_server

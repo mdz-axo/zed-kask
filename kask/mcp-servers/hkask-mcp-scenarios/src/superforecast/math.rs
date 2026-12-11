@@ -135,6 +135,11 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
 
     // Topological sort by Kahn's algorithm
     let toposort = topological_sort(events)?;
+    if !parents_are_independent(events) {
+        return Err(ScenarioError::InvalidInput(
+            "multiply-connected dependency graph: this engine requires a polytree to compute coherent probabilities".into(),
+        ));
+    }
 
     // Identify root nodes (no dependencies)
     let root_ids: Vec<String> = events
@@ -199,10 +204,8 @@ pub(crate) fn build_event_tree(events: &[ScenarioEvent]) -> Result<EventTree, Sc
 /// Probability that every event occurs, from resolved nodes in topological
 /// order: each root contributes its marginal, and each dependent node
 /// contributes its all-parents-true conditional (groups combined by the same
-/// noisy-OR rule as the marginal computation). Shared by tree construction
-/// and by posterior recomputation, which must refresh the joint after
-/// updating node marginals.
-pub(crate) fn joint_probability(nodes: &[EventTreeNode]) -> f64 {
+/// noisy-OR rule as the marginal computation).
+fn joint_probability(nodes: &[EventTreeNode]) -> f64 {
     nodes
         .iter()
         .map(|node| {
@@ -292,9 +295,9 @@ fn topological_sort(events: &[ScenarioEvent]) -> Result<Vec<String>, ScenarioErr
 }
 
 /// Whether every node's parents are independent of one another, which is
-/// what the marginalization assumes: the underlying undirected graph has no
-/// cycle. When false, a node whose parents share an ancestor gets an
-/// approximate marginal.
+/// conservatively guaranteed for the supported model when the underlying
+/// undirected graph has no cycle. Used both for admission and for flagging
+/// pre-existing project trees that were quantified with the old approximation.
 pub(crate) fn parents_are_independent(events: &[ScenarioEvent]) -> bool {
     let index: HashMap<&str, usize> = events
         .iter()

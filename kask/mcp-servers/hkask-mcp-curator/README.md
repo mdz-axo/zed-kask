@@ -19,7 +19,7 @@ MCP server exposing Regulation history, memory search and child-store readiness 
 | `curator_list_skill_use_issues` | List stored skill-use issue reports, newest first; filter by `skill`, `since`, `failure_origin`, `status`. Read-only; private rows excluded with the count surfaced. |
 | `curator_resolve_skill_use_issue` | Close a skill-use incident: records `resolution` (`fixed`/`not_a_defect`/`wont_fix`/`superseded` + what fixed it) on the incident h_mem. |
 | `memory_insert` | Insert an evidence-cited semantic memory; returns its id. |
-| `memory_update` | Bayesian-combine a new confidence into a memory, optionally replacing its value. |
+| `memory_update` | Bayesian-combine a new confidence into a memory; optionally replace the value unless it is `tool_observed`. |
 | `memory_resolve_contradiction` | Resolve contradictory memories by forgetting one or setting its confidence. |
 | `curator_memory_prune` | Delete h_mems older than a given age; turn storage by default, wider only by explicit scope. |
 | `curator_memory_dedup` | Deterministically deduplicate normalized string memories among the newest `limit` rows. |

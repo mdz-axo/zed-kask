@@ -124,6 +124,7 @@ async fn declare(server: &ScenariosServer, forecast_id: &str, events: Vec<Scenar
     server
         .scenario_declare(Parameters(DeclareRequest {
             forecast_id: forecast_id.into(),
+            reviewed_marginals: None,
             resolution_at: cutoffs(&events),
             events,
             resolver: "test-source".into(),
@@ -397,6 +398,7 @@ async fn journal_failure_is_surfaced_before_memory_changes()
     let result = server
         .scenario_declare(Parameters(DeclareRequest {
             forecast_id: "persistence-regression".into(),
+            reviewed_marginals: None,
             resolution_at: cutoffs(&[independent_event("event", "durable event", 0.9)]),
             events: vec![independent_event("event", "durable event", 0.9)],
             resolver: "test-source".into(),
@@ -823,9 +825,7 @@ async fn scenario_calibrate_withholds_unsupported_historical_correction() {
                 estimate: 0.8,
                 confidence: 0.9,
             }],
-            reference_class: None,
-            base_rate: None,
-            reference_count: None,
+            outside_view: None,
         }
     );
     assert!(
@@ -837,9 +837,12 @@ async fn scenario_calibrate_withholds_unsupported_historical_correction() {
     assert!(body.get("isotonic_calibrated_probability").is_none());
     assert!(body.get("calibration_adjusted_probability").is_none());
     assert_eq!(
-        body["calibrated_probability"], 0.8,
+        body["fermi_estimate"], 0.8,
         "history does not correct the estimate"
     );
+    assert!(body["outside_view"].is_null());
+    assert!(body.get("calibrated_probability").is_none());
+    assert!(body.get("confidence").is_none());
 }
 
 // ── scenario_assess unreported-metrics contract ─────────────────────────────
@@ -1007,38 +1010,95 @@ async fn scenario_recompute_posteriors_matches_finite_bayes() {
 /// F092: recompute updates node marginals; the persisted joint is derived
 /// state and must be recomputed from those updated nodes, not left stale.
 #[tokio::test]
-async fn scenario_recompute_posteriors_recomputes_the_persisted_joint() {
+async fn scenario_recompute_posteriors_saves_a_coherent_tree_to_the_named_project() {
     let server = make_server();
+    for project_id in ["selected", "sibling"] {
+        invoke_tool!(
+            server,
+            scenario_frame_document,
+            FrameDocumentRequest {
+                subject: "ACME".into(),
+                project_id: Some(project_id.into()),
+                answers: serde_json::from_value(serde_json::json!({})).expect("valid framing"),
+            }
+        );
+    }
     let event = independent_event("evt-a", "root event", 0.5);
-    let parsed = invoke_tool!(
-        server,
-        scenario_recompute_posteriors,
-        PosteriorsRequest {
-            events: vec![event],
-            evidence: vec![PosteriorEvidenceEntry {
-                event_id: "evt-a".to_owned(),
-                occurred: Some(true),
-                observed_probability: None,
-                likelihood_ratio: None,
-            }],
-            persist: Some(true),
-            project_id: None,
-        }
-    );
+    let mut child = independent_event("evt-b", "child event", 0.5);
+    child.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["evt-a".into()],
+        conditionals: vec![0.25, 0.75],
+    }];
+    let events = vec![event, child];
+    let request = |persist| PosteriorsRequest {
+        events: events.clone(),
+        evidence: vec![PosteriorEvidenceEntry {
+            event_id: "evt-a".to_owned(),
+            occurred: Some(true),
+            observed_probability: None,
+            likelihood_ratio: None,
+        }],
+        persist: Some(persist),
+        project_id: Some("selected".into()),
+    };
+    let preview = invoke_tool!(server, scenario_recompute_posteriors, request(false));
+    let parsed = invoke_tool!(server, scenario_recompute_posteriors, request(true));
+    assert_eq!(preview["nodes"], parsed["nodes"]);
     assert_eq!(parsed["nodes"][0]["posterior_probability"], 1.0);
 
     let project = invoke_tool!(
         server,
         scenario_project_get,
         ProjectGetRequest {
-            project_id: "ACME".into(),
+            project_id: "selected".into(),
         }
     );
-    assert_eq!(project["last_tree"]["joint_probability"], 1.0, "{project}");
+    let sibling = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "sibling".into()
+        }
+    );
+    assert!(sibling["last_tree"].is_null());
+    assert_eq!(parsed["nodes"][1]["posterior_probability"], 0.75);
+    assert_eq!(project["last_tree"]["joint_probability"], 0.75, "{project}");
     assert_eq!(
         project["last_tree"]["nodes"][0]["marginal_probability"], 1.0,
         "{project}"
     );
+}
+
+#[tokio::test]
+async fn dependent_evidence_is_inspectable_but_cannot_replace_a_project_tree() {
+    let server = make_server();
+    let root = independent_event("root", "root event", 0.5);
+    let mut leaf = independent_event("leaf", "leaf event", 0.5);
+    leaf.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["root".into()],
+        conditionals: vec![0.2, 0.8],
+    }];
+    let events = vec![root, leaf];
+    let request = |persist| PosteriorsRequest {
+        events: events.clone(),
+        evidence: vec![PosteriorEvidenceEntry {
+            event_id: "leaf".into(),
+            occurred: Some(true),
+            observed_probability: None,
+            likelihood_ratio: None,
+        }],
+        persist: Some(persist),
+        project_id: None,
+    };
+    let result = invoke_tool!(server, scenario_recompute_posteriors, request(false));
+    assert_eq!(result["nodes"][1]["posterior_probability"], 1.0);
+    let error = server
+        .scenario_recompute_posteriors(Parameters(request(true)))
+        .await
+        .expect_err("dependent evidence cannot replace the model");
+    assert!(error.message.contains("persist=false"));
+    let status = invoke_tool!(server, scenario_status, StatusRequest {});
+    assert!(status["event_tree"].is_null());
 }
 
 #[tokio::test]
@@ -1120,10 +1180,8 @@ async fn scenario_recompute_posteriors_updates_ancestors_on_leaf_evidence() {
     }
 }
 
-/// PR-08: a multiply-connected DAG (diamond) degrades to forward-only
-/// marginalization with a note naming the limitation — never silently.
 #[tokio::test]
-async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
+async fn posterior_and_declaration_refuse_multiply_connected_graphs() {
     let server = make_server();
     let a = independent_event("evt-a", "root event", 0.5);
     let mut b = independent_event("evt-b", "left event", 0.0);
@@ -1147,33 +1205,30 @@ async fn scenario_recompute_posteriors_degrades_on_non_polytree_with_note() {
             conditionals: vec![0.2, 0.7],
         },
     ];
-    let parsed = invoke_tool!(
-        server,
-        scenario_recompute_posteriors,
-        PosteriorsRequest {
-            events: vec![a, b, c, d],
+    let events = vec![a, b, c, d];
+    let error = server
+        .scenario_recompute_posteriors(Parameters(PosteriorsRequest {
+            events: events.clone(),
             evidence: vec![PosteriorEvidenceEntry {
                 event_id: "evt-d".to_string(),
                 occurred: Some(true),
                 observed_probability: None,
                 likelihood_ratio: None,
             }],
-            persist: None,
+            persist: Some(true),
             project_id: None,
-        }
-    );
-    assert_eq!(
-        parsed["method"].as_str(),
-        Some("forward_marginalization_only"),
-        "a diamond is not a polytree — forward only, got: {parsed}"
-    );
-    assert_eq!(parsed["polytree"].as_bool(), Some(false));
-    assert!(
-        parsed["note"]
-            .as_str()
-            .is_some_and(|n| n.contains("multiply-connected")),
-        "the degradation is surfaced with a note, got: {parsed}"
-    );
+        }))
+        .await
+        .expect_err("refuse the multiply-connected graph");
+    assert!(error.message.contains("multiply-connected"));
+    set_clock(&server, before_cutoff);
+    let error = server
+        .scenario_declare(Parameters(declaration_request("diamond", events)))
+        .await
+        .expect_err("never freeze the incoherent marginals");
+    assert!(error.message.contains("multiply-connected"));
+    let status = invoke_tool!(server, scenario_status, StatusRequest {});
+    assert_eq!(status["pipeline"]["forecast_count"], 0);
 }
 
 // ── Slice 4 marginal-scoring pin (PR-02) ─────────
@@ -1442,6 +1497,7 @@ async fn scenario_declaration_rejects_late_scaffolds_and_early_outcomes() {
         server
             .scenario_declare(Parameters(DeclareRequest {
                 forecast_id: "late".into(),
+                reviewed_marginals: None,
                 resolution_at: cutoffs(&[event.clone()]),
                 events: vec![event.clone()],
                 resolver: "source".into()
@@ -1455,6 +1511,7 @@ async fn scenario_declaration_rejects_late_scaffolds_and_early_outcomes() {
         server
             .scenario_declare(Parameters(DeclareRequest {
                 forecast_id: "scaffold".into(),
+                reviewed_marginals: None,
                 resolution_at: cutoffs(&[event.clone()]),
                 events: vec![event.clone()],
                 resolver: "source".into()
@@ -1626,10 +1683,59 @@ fn immediately_after_cutoff() -> chrono::DateTime<chrono::Utc> {
 fn declaration_request(id: &str, events: Vec<ScenarioEvent>) -> DeclareRequest {
     DeclareRequest {
         forecast_id: id.into(),
+        reviewed_marginals: None,
         resolution_at: cutoffs(&events),
         events,
         resolver: "test-source".into(),
     }
+}
+
+#[tokio::test]
+async fn declaration_requires_reviewed_marginals_to_match_before_writing() {
+    let directory = tempfile::tempdir().expect("temp directory");
+    let snapshot = directory.path().join("forecasts.json");
+    let server = file_backed_server(&snapshot);
+    set_clock(&server, before_cutoff);
+    let mut leaf = independent_event("leaf", "dependent event", 0.5);
+    leaf.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["event".into()],
+        conditionals: vec![0.0, 1.0],
+    }];
+    let events = vec![independent_event("event", "root event", 0.75), leaf];
+    for reviewed in [vec![("event", 0.75), ("leaf", 1.0)], vec![("event", 0.75)]] {
+        let mut request = declaration_request("persistence-regression", events.clone());
+        request.reviewed_marginals =
+            Some(reviewed.into_iter().map(|(id, p)| (id.into(), p)).collect());
+        let error = server
+            .scenario_declare(Parameters(request))
+            .await
+            .expect_err("must refuse to replace probabilities the researcher reviewed");
+        assert!(error.message.contains("reviewed_marginals"));
+        let status = invoke_tool!(server, scenario_status, StatusRequest {});
+        assert_eq!(status["pipeline"]["forecast_count"], 0);
+        assert!(!snapshot.exists());
+        assert!(!snapshot.with_extension("json.journal").exists());
+    }
+    let mut request = declaration_request("persistence-regression", events);
+    request.reviewed_marginals = Some([("event".into(), 0.75), ("leaf".into(), 0.75)].into());
+    server
+        .scenario_declare(Parameters(request))
+        .await
+        .expect("matching reviewed marginals");
+    set_clock(&server, at_cutoff);
+    let score = invoke_tool!(
+        server,
+        scenario_score,
+        ScoreRequest {
+            forecast_id: "persistence-regression".into(),
+            outcomes: vec![OutcomeEntry {
+                event_id: "leaf".into(),
+                occurred: true
+            }],
+        }
+    );
+    assert_eq!(score["per_event"][0]["forecast_probability"], 0.75);
+    assert_eq!(score["per_event"][0]["brier_score"], 0.0625);
 }
 
 #[tokio::test]
@@ -2816,6 +2922,437 @@ async fn slice1_project_list_get_update_forecast_list_and_history() {
         missing_del.kind,
         hkask_types::McpErrorKind::NotFound
     ));
+}
+
+/// Sorted object keys — the literal shape oracle for the project list/get
+/// wire contract. The expected key sets below come from the documented
+/// `scenario_project_list` / `scenario_project_get` JSON shapes, not from the
+/// serializer, so a renamed or dropped field fails before and after the M6
+/// DTO refactor.
+fn sorted_keys(value: &serde_json::Value) -> Vec<String> {
+    let mut keys: Vec<String> = value
+        .as_object()
+        .unwrap_or_else(|| panic!("expected JSON object, got: {value}"))
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn assert_key_set(value: &serde_json::Value, expected: &[&str]) {
+    assert_eq!(sorted_keys(value), expected, "unexpected shape: {value}");
+}
+
+#[tokio::test]
+async fn project_list_and_get_match_the_literal_wire_shape() {
+    let server = make_server();
+
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: None,
+            answers: serde_json::from_value(serde_json::json!({
+                "focal_question": "Will ACME ship v2 by Q4?",
+                "decision_at_stake": "Expand manufacturing capacity",
+                "time_horizon": "tactical",
+                "action_deadline": "2027-06-01",
+                "in_scope": ["supply chain"],
+                "out_of_scope": ["M&A"],
+                "stakeholders": ["board"],
+                "use_case": "investment_thesis",
+                "success_criteria": ["clear decision"],
+                "constraints": ["budget"],
+                "surfaced_assumptions": ["stable demand"],
+                "exploration_prompts": ["what breaks it?"]
+            }))
+            .expect("valid framing answers"),
+        }
+    );
+
+    let mut e1 = independent_event("e1", "Supplier ready", 0.6);
+    e1.basis = Some("technical_feasibility".into());
+    e1.base_rate = Some(0.5);
+    e1.reference_class = Some("comparable suppliers".into());
+    e1.sub_questions = vec![SubQuestion {
+        question: "Can the supplier retool in time?".into(),
+        estimate: 0.6,
+        confidence: 0.7,
+    }];
+    e1.update_count = 2;
+    let mut e2 = independent_event("e2", "v2 ships on time", 0.5);
+    e2.depends_on = vec![EventDependency {
+        parent_event_ids: vec!["e1".into()],
+        conditionals: vec![0.2, 0.8],
+    }];
+
+    let _ = invoke_tool!(
+        server,
+        scenario_quantify,
+        QuantifyRequest {
+            events: vec![e1.clone(), e2.clone()],
+            project_id: None,
+        }
+    );
+    let _ = invoke_tool!(
+        server,
+        scenario_project_update,
+        ProjectUpdateRequest {
+            project_id: "ACME".into(),
+            linked_board_id: Some("board-acme".into()),
+            clear_linked_board: None,
+            linked_goal_id: Some("goal-acme".into()),
+            clear_linked_goal: None,
+            indicators: Some(vec![EarlyWarningIndicator {
+                id: "ind-1".into(),
+                label: "Lead time > 16 weeks".into(),
+                target_event_id: Some("e1".into()),
+                status: IndicatorStatus::Watching,
+                note: Some("Check monthly supplier report".into()),
+            }]),
+            clear_tree: None,
+        }
+    );
+    let _ = invoke_tool!(
+        server,
+        scenario_recompute_posteriors,
+        PosteriorsRequest {
+            events: vec![e1.clone(), e2.clone()],
+            evidence: vec![PosteriorEvidenceEntry {
+                event_id: "e1".into(),
+                observed_probability: Some(0.9),
+                occurred: None,
+                likelihood_ratio: None,
+            }],
+            persist: Some(true),
+            project_id: Some("ACME".into()),
+        }
+    );
+    declare(&server, "fc-shape", vec![e1, e2]).await;
+    let _ = invoke_tool!(
+        server,
+        scenario_score,
+        ScoreRequest {
+            forecast_id: "fc-shape".into(),
+            outcomes: vec![
+                OutcomeEntry {
+                    event_id: "e1".into(),
+                    occurred: true,
+                },
+                OutcomeEntry {
+                    event_id: "e2".into(),
+                    occurred: false,
+                },
+            ],
+        }
+    );
+
+    let listed = invoke_tool!(server, scenario_project_list, ProjectListRequest {});
+    assert_key_set(
+        &listed,
+        &[
+            "changes",
+            "count",
+            "ontology",
+            "projects",
+            "provenance",
+            "store_errors",
+        ],
+    );
+    assert_eq!(listed["count"], 1);
+    assert!(listed["changes"].is_u64());
+    assert_eq!(listed["store_errors"], serde_json::json!([]));
+    assert_key_set(&listed["provenance"], &["server", "tool", "version"]);
+    assert_eq!(listed["provenance"]["tool"], "scenario_project_list");
+    assert_eq!(listed["provenance"]["server"], "hkask-mcp-scenarios");
+    assert_eq!(listed["provenance"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_key_set(&listed["ontology"], &["dc_type", "pko_procedure"]);
+    assert_eq!(
+        listed["ontology"]["pko_procedure"],
+        "pko:ProcedureExecution"
+    );
+    assert_eq!(listed["ontology"]["dc_type"], "bibo:Report");
+
+    let summary = &listed["projects"][0];
+    assert_key_set(
+        summary,
+        &[
+            "action_deadline",
+            "created_at",
+            "event_count",
+            "focal_question",
+            "has_framing",
+            "indicator_count",
+            "joint_probability",
+            "last_tree_at",
+            "linked_board_id",
+            "linked_goal_id",
+            "overdue_forecasts",
+            "pending_forecasts",
+            "project_id",
+            "resolved_forecasts",
+            "scenario_type",
+            "subject",
+            "time_horizon",
+            "updated_at",
+        ],
+    );
+    assert_eq!(summary["project_id"], "ACME");
+    assert_eq!(summary["subject"], "ACME");
+    assert_eq!(summary["has_framing"], true);
+    assert_eq!(summary["focal_question"], "Will ACME ship v2 by Q4?");
+    assert_eq!(summary["action_deadline"], "2027-06-01");
+    assert_eq!(summary["time_horizon"], "tactical");
+    assert_eq!(summary["scenario_type"], "company_analysis");
+    assert_eq!(summary["event_count"], 2);
+    assert!(summary["joint_probability"].is_f64());
+    assert_eq!(summary["linked_board_id"], "board-acme");
+    assert_eq!(summary["linked_goal_id"], "goal-acme");
+    assert_eq!(summary["indicator_count"], 1);
+    assert_eq!(summary["pending_forecasts"], 0);
+    assert_eq!(summary["overdue_forecasts"], 0);
+    assert_eq!(summary["resolved_forecasts"], 2);
+    assert!(summary["created_at"].is_string());
+    assert!(summary["updated_at"].is_string());
+    assert!(summary["last_tree_at"].is_string());
+
+    let detail = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "ACME".into(),
+        }
+    );
+    assert_key_set(
+        &detail,
+        &[
+            "calibration",
+            "changes",
+            "created_at",
+            "forecasts",
+            "framing_document",
+            "indicators",
+            "last_tree",
+            "last_tree_at",
+            "linked_board_id",
+            "linked_goal_id",
+            "ontology",
+            "project_id",
+            "provenance",
+            "subject",
+            "update_history",
+            "updated_at",
+        ],
+    );
+    assert_eq!(detail["project_id"], "ACME");
+    assert_eq!(detail["subject"], "ACME");
+    assert_eq!(detail["linked_board_id"], "board-acme");
+    assert_eq!(detail["linked_goal_id"], "goal-acme");
+    assert!(detail["created_at"].is_string());
+    assert!(detail["updated_at"].is_string());
+    assert!(detail["last_tree_at"].is_string());
+    assert!(detail["changes"].is_u64());
+    assert_key_set(&detail["provenance"], &["server", "tool", "version"]);
+    assert_eq!(detail["provenance"]["tool"], "scenario_project_get");
+    assert_key_set(&detail["ontology"], &["dc_type", "pko_procedure"]);
+
+    assert_key_set(
+        &detail["framing_document"],
+        &[
+            "action_deadline",
+            "constraints",
+            "decision_at_stake",
+            "exploration_prompts",
+            "focal_question",
+            "in_scope",
+            "out_of_scope",
+            "stakeholders",
+            "success_criteria",
+            "surfaced_assumptions",
+            "time_horizon",
+            "use_case",
+        ],
+    );
+    assert_eq!(
+        detail["framing_document"]["focal_question"],
+        "Will ACME ship v2 by Q4?"
+    );
+    assert_eq!(detail["framing_document"]["time_horizon"], "tactical");
+    assert_eq!(detail["framing_document"]["use_case"], "investment_thesis");
+    assert_key_set(
+        &detail["framing_document"]["stakeholders"][0],
+        &[
+            "include_as_persona",
+            "likely_blind_spots",
+            "primary_concern",
+            "role",
+        ],
+    );
+
+    let tree = &detail["last_tree"];
+    assert_key_set(
+        tree,
+        &[
+            "approximation_note",
+            "event_count",
+            "joint_probability",
+            "nodes",
+            "root_ids",
+            "scenario_type",
+            "subject",
+            "time_horizon",
+            "topo_order",
+        ],
+    );
+    assert_eq!(tree["subject"], "ACME");
+    assert_eq!(tree["time_horizon"], "strategic");
+    assert_eq!(tree["scenario_type"], "company_analysis");
+    assert_eq!(tree["event_count"], 2);
+    assert!(tree["joint_probability"].is_f64());
+    assert!(tree["root_ids"].is_array());
+    assert!(tree["topo_order"].is_array());
+    assert!(tree["approximation_note"].is_null());
+    let node = &tree["nodes"][0];
+    assert_key_set(
+        node,
+        &[
+            "base_rate",
+            "basis",
+            "certainty_distance",
+            "certainty_tier",
+            "deadline",
+            "depends_on",
+            "id",
+            "marginal_probability",
+            "name",
+            "probability",
+            "question",
+            "reference_class",
+            "scenario_type",
+            "sub_questions",
+            "subject",
+            "time_horizon",
+            "update_count",
+        ],
+    );
+    assert_eq!(node["id"], "e1");
+    assert_eq!(node["name"], "Supplier ready");
+    assert!(node["question"].is_string());
+    assert!(node["deadline"].is_string());
+    assert_eq!(node["time_horizon"], "strategic");
+    assert_eq!(node["scenario_type"], "company_analysis");
+    assert_eq!(node["subject"], "ACME");
+    assert!(node["probability"].is_f64());
+    assert!(node["marginal_probability"].is_f64());
+    assert!(node["certainty_distance"].is_f64());
+    assert!(node["certainty_tier"].is_string());
+    assert_eq!(node["basis"], "technical_feasibility");
+    assert_eq!(node["base_rate"], 0.5);
+    assert_eq!(node["reference_class"], "comparable suppliers");
+    assert!(node["update_count"].is_u64());
+    assert_key_set(
+        &node["sub_questions"][0],
+        &["confidence", "estimate", "question"],
+    );
+    let dependent = tree["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|node| node["id"] == "e2")
+        .expect("e2 node");
+    assert_key_set(
+        &dependent["depends_on"][0],
+        &["conditionals", "parent_event_ids"],
+    );
+
+    let indicator = &detail["indicators"][0];
+    assert_key_set(
+        indicator,
+        &["id", "label", "note", "status", "target_event_id"],
+    );
+    assert_eq!(indicator["id"], "ind-1");
+    assert_eq!(indicator["status"], "watching");
+    assert!(
+        !detail["update_history"]
+            .as_array()
+            .expect("history")
+            .is_empty()
+    );
+    assert_key_set(
+        &detail["update_history"][0],
+        &[
+            "event_id",
+            "method",
+            "note",
+            "posterior",
+            "prior",
+            "timestamp",
+        ],
+    );
+
+    let forecasts = detail["forecasts"].as_array().expect("forecasts");
+    assert_eq!(forecasts.len(), 2);
+    for forecast in forecasts {
+        assert_key_set(
+            forecast,
+            &[
+                "deadline",
+                "declared_at",
+                "event_id",
+                "event_name",
+                "forecast_id",
+                "is_overdue",
+                "is_prospective",
+                "outcome",
+                "probability",
+                "resolution_at",
+                "resolved_at",
+                "resolver",
+                "subject",
+            ],
+        );
+        assert_eq!(forecast["forecast_id"], "fc-shape");
+        assert_eq!(forecast["subject"], "ACME");
+        assert!(forecast["probability"].is_f64());
+        assert!(forecast["deadline"].is_string());
+        assert!(forecast["declared_at"].is_string());
+        assert!(forecast["resolution_at"].is_string());
+        assert_eq!(forecast["resolver"], "test-source");
+        assert!(forecast["outcome"].is_boolean());
+        assert!(forecast["resolved_at"].is_string());
+        assert_eq!(forecast["is_prospective"], true);
+        assert_eq!(forecast["is_overdue"], false);
+    }
+
+    let calibration = &detail["calibration"];
+    assert_key_set(
+        calibration,
+        &[
+            "evidence_status",
+            "overall_brier",
+            "resolved_forecasts",
+            "signed_probability_error",
+            "signed_probability_error_bin_min_count",
+            "signed_probability_error_qualifying_bins",
+            "signed_probability_error_sample_count",
+            "total_forecasts",
+            "unscored_resolved_forecasts",
+        ],
+    );
+    assert_eq!(calibration["total_forecasts"], 2);
+    assert_eq!(calibration["resolved_forecasts"], 2);
+    assert_eq!(calibration["unscored_resolved_forecasts"], 0);
+    assert!(calibration["overall_brier"].is_f64());
+    assert!(calibration["signed_probability_error"].is_null());
+    assert_eq!(calibration["signed_probability_error_sample_count"], 0);
+    assert_eq!(
+        calibration["signed_probability_error_qualifying_bins"],
+        serde_json::json!([])
+    );
+    assert_eq!(calibration["signed_probability_error_bin_min_count"], 5);
+    assert_eq!(calibration["evidence_status"], "insufficient");
 }
 
 #[tokio::test]

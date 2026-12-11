@@ -54,6 +54,34 @@ pub(super) fn provider_http_client() -> Result<reqwest::Client, WebError> {
         .map_err(|e| WebError::ProviderError(format!("failed to build HTTP client: {e}")))
 }
 
+/// Read a provider response body under the server-wide read ceiling.
+///
+/// Provider JSON is still post-validated by the caller; this bound prevents a
+/// compromised or broken provider from forcing an unbounded allocation before
+/// parsing starts. The configured cap is resolved per call so tests and
+/// operators keep the documented `HKASK_MCP_MAX_READ_BYTES` behavior.
+pub(super) async fn read_provider_response_text(
+    response: reqwest::Response,
+    provider: &str,
+) -> Result<String, WebError> {
+    let max_bytes =
+        usize::try_from(hkask_mcp_server::server::resolve_max_read_bytes()).unwrap_or(usize::MAX);
+    read_provider_response_text_with_limit(response, provider, max_bytes).await
+}
+
+pub(super) async fn read_provider_response_text_with_limit(
+    response: reqwest::Response,
+    provider: &str,
+    max_bytes: usize,
+) -> Result<String, WebError> {
+    let bytes = hkask_mcp_server::http_guard::read_response_bytes_bounded(response, max_bytes)
+        .await
+        .map_err(|error| {
+            WebError::ProviderUnavailable(format!("{provider} body read failed: {error}"))
+        })?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Render a reqwest error with its full cause chain. reqwest's `Display` shows
 /// only the kind ("builder error", "error sending request") and drops the
 /// cause — which made provider failures undiagnosable (a header-parse failure,
@@ -1395,6 +1423,24 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[tokio::test]
+    async fn provider_response_reader_bounds_the_body_before_parsing() {
+        let body = "x".repeat(2_048);
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, _hits) = crate::test_support::http_fixture(Arc::new(raw.into_bytes())).await;
+        let response = reqwest::get(&url).await.expect("fixture response");
+        let error = read_provider_response_text_with_limit(response, "fixture", 1_024)
+            .await
+            .expect_err("body over the explicit cap must fail");
+        assert!(
+            error.to_string().contains("1024-byte limit"),
+            "unexpected error: {error}"
+        );
+    }
 
     /// Stub provider for testing the quick pick and pool-surface pins.
     /// Returns a fixed kind and keyword capability — enough for the scorer

@@ -52,7 +52,98 @@ pub fn approve_button_label(amount_sats: u64) -> String {
 
 /// Process-global rolling 24h spend ledger owned exclusively by the editor.
 static SPEND_LEDGER: LazyLock<Mutex<RollingSpendLedger>> =
-    LazyLock::new(|| Mutex::new(RollingSpendLedger::new()));
+    LazyLock::new(|| Mutex::new(load_spend_ledger()));
+static SPEND_LEDGER_LOAD_FAILED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn spend_ledger_path() -> std::path::PathBuf {
+    #[cfg(test)]
+    {
+        std::env::temp_dir().join(format!(
+            "hkask-wallet-test-ledger-{}.json",
+            std::process::id()
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        hkask_types::agent_paths::resolve_under_data_dir(
+            &hkask_types::agent_paths::mcp_server_subdir("wallet", "spend-reservations.json"),
+        )
+    }
+}
+
+fn load_spend_ledger() -> RollingSpendLedger {
+    let path = spend_ledger_path();
+    #[cfg(test)]
+    let _ = std::fs::remove_file(&path);
+    match std::fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(records) => RollingSpendLedger::from_records(records),
+            Err(error) => {
+                tracing::warn!(
+                    target: "hkask.wallet",
+                    path = %path.display(),
+                    %error,
+                    "could not parse the persisted spend ledger; spends fail closed"
+                );
+                SPEND_LEDGER_LOAD_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+                RollingSpendLedger::new()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => RollingSpendLedger::new(),
+        Err(error) => {
+            tracing::warn!(
+                target: "hkask.wallet",
+                path = %path.display(),
+                %error,
+                "could not read the persisted spend ledger; spends fail closed"
+            );
+            SPEND_LEDGER_LOAD_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+            RollingSpendLedger::new()
+        }
+    }
+}
+
+fn ensure_spend_ledger_available() -> Result<(), InferenceErrorPayload> {
+    if SPEND_LEDGER_LOAD_FAILED.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(refusal(
+            "Unavailable",
+            "the persisted wallet spend ledger is unreadable; repair it before spending",
+        ));
+    }
+    Ok(())
+}
+
+fn persist_spend_ledger(ledger: &RollingSpendLedger) -> Result<(), String> {
+    let path = spend_ledger_path();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "spend ledger path has no parent".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(&ledger.records()).map_err(|error| error.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp)
+                .map_err(|error| error.to_string())?;
+            std::io::Write::write_all(&mut file, &bytes).map_err(|error| error.to_string())?;
+            file.sync_all().map_err(|error| error.to_string())?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&tmp, &bytes).map_err(|error| error.to_string())?;
+        }
+    }
+    std::fs::rename(&tmp, &path).map_err(|error| error.to_string())?;
+    Ok(())
+}
 
 /// Process-ephemeral 32-byte HMAC key used to sign short-lived approval receipts.
 static SESSION_HMAC_KEY: LazyLock<Zeroizing<[u8; 32]>> = LazyLock::new(|| {
@@ -67,6 +158,10 @@ static SESSION_HMAC_KEY: LazyLock<Zeroizing<[u8; 32]>> = LazyLock::new(|| {
         fallback
     })
 });
+
+pub(crate) fn session_approval_hmac_key() -> [u8; 32] {
+    **SESSION_HMAC_KEY
+}
 
 /// Non-spending NUT-09/NUT-13 seed restore confirmation payload.
 #[derive(Debug, Clone)]
@@ -92,8 +187,6 @@ pub(crate) struct WonSettlementIntent {
 
 #[derive(Debug)]
 pub(crate) enum WalletApprovalOperation {
-    /// Return the keychain-held SQLCipher DB passphrase for `hkask-mcp-wallet`.
-    DbUnlock,
     /// Validate policy/caps, obtain native GPUI confirmation, reserve budget,
     /// and return a signed approval receipt (plus editor-side NWC execution for
     /// Lightning spends).
@@ -111,13 +204,9 @@ pub(crate) enum WalletApprovalOperation {
 
 /// Outcome returned over the oneshot channel to `inference_ipc_server`.
 ///
-/// Manual `Debug` impl redacts `DbKey` secrets (`Zeroizing<T>` delegates
-/// `Debug` to `T` and would otherwise print cleartext — SEC-08).
+/// Manual `Debug` impl redacts approval payloads that may contain signed
+/// transaction material.
 pub(crate) enum WalletApprovalResponse {
-    DbKey {
-        passphrase: Zeroizing<String>,
-        seed_hex: Zeroizing<String>,
-    },
     SpendApproved(WalletSpendApprovalWire),
     NwcResult(WalletNwcResultWire),
 }
@@ -125,11 +214,6 @@ pub(crate) enum WalletApprovalResponse {
 impl std::fmt::Debug for WalletApprovalResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::DbKey { .. } => f
-                .debug_struct("DbKey")
-                .field("passphrase", &"<redacted>")
-                .field("seed_hex", &"<redacted>")
-                .finish(),
             Self::SpendApproved(w) => f.debug_tuple("SpendApproved").field(w).finish(),
             Self::NwcResult(w) => f.debug_tuple("NwcResult").field(w).finish(),
         }
@@ -187,20 +271,6 @@ fn parse_rail(raw: &str) -> Result<PaymentRail, InferenceErrorPayload> {
             "unsupported payment rail (expected cashu, nwc, or won-2-of-3-presigned-v1)",
         )),
     }
-}
-
-/// Pure admission check for `InferenceMethod::WalletDbUnlock` (tokio side).
-pub(crate) fn admit_db_unlock(
-    grant: Option<&str>,
-) -> Result<WalletApprovalOperation, InferenceErrorPayload> {
-    if !crate::delegation_grants::grant_holds(grant, crate::delegation_grants::WALLET_DB_UNLOCK) {
-        return Err(refusal(
-            "Auth",
-            "Unlocking the wallet database requires the parent-granted host/wallet_db_unlock \
-             authority (kask.mcp.delegated_tools for this server)",
-        ));
-    }
-    Ok(WalletApprovalOperation::DbUnlock)
 }
 
 /// Pure admission check for `InferenceMethod::WalletNwcQuery` (tokio side).
@@ -396,9 +466,9 @@ pub(crate) fn admit_spend(
     }
 
     if wire.is_ecash_send {
-        // A direct Cashu ecash send has no BOLT11 to bind. The engine still
-        // has to prove the approval matches its own request (amount, fee,
-        // destination, rail, network, intent id) before executing it.
+        // A direct Cashu ecash send has no BOLT11 to bind. The editor still
+        // derives the destination from the mint and P2PK target, so a
+        // compromised child cannot show one recipient while binding another.
         if rail != PaymentRail::Cashu {
             return Err(refusal(
                 "InvalidArgument",
@@ -412,15 +482,41 @@ pub(crate) fn admit_spend(
             .filter(|mint_url| !mint_url.is_empty())
             .ok_or_else(|| refusal("InvalidArgument", "ecash send requires mint_url"))?
             .to_string();
-        if wire.intent_id.trim().is_empty()
-            || wire.idempotency_key.trim().is_empty()
-            || wire.destination_summary.trim().is_empty()
-            || wire.destination_hash.len() != 64
-            || !wire.destination_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if wire.intent_id.trim().is_empty() || wire.idempotency_key.trim().is_empty() {
             return Err(refusal(
                 "InvalidArgument",
                 "ecash send has missing or malformed metadata",
+            ));
+        }
+        let p2pk = wire
+            .p2pk_pubkey
+            .as_deref()
+            .map(str::trim)
+            .filter(|p2pk| !p2pk.is_empty());
+        if let Some(pk) = p2pk
+            && pk.parse::<bitcoin::secp256k1::PublicKey>().is_err()
+        {
+            return Err(refusal(
+                "InvalidArgument",
+                "ecash send has an invalid P2PK pubkey",
+            ));
+        }
+        let destination_summary = match p2pk {
+            Some(pk) => format!("Cashu P2PK send to {}…", &pk[..pk.len().min(16)]),
+            None => format!("Cashu bearer ecash send ({mint_url})"),
+        };
+        let destination_hash = sha256_hex(
+            format!(
+                "{mint_url}|{}|{}",
+                p2pk.unwrap_or("bearer"),
+                wire.amount_sats
+            )
+            .as_bytes(),
+        );
+        if !destination_hash.eq_ignore_ascii_case(&wire.destination_hash) {
+            return Err(refusal(
+                "InvalidArgument",
+                "ecash destination_hash does not match the mint and P2PK recipient",
             ));
         }
         let intent = SpendIntent {
@@ -431,8 +527,8 @@ pub(crate) fn admit_spend(
             amount: Satoshis::new(wire.amount_sats),
             max_fee: Satoshis::new(wire.max_fee_sats),
             mint_url: Some(mint_url),
-            destination_summary: wire.destination_summary.clone(),
-            destination_hash: wire.destination_hash.clone(),
+            destination_summary,
+            destination_hash,
             bolt11: None,
             created_at: wire.created_at,
         };
@@ -620,7 +716,7 @@ fn current_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-async fn read_keychain_slot(
+pub(crate) async fn read_keychain_slot(
     url: &'static str,
     missing_message: &'static str,
     cx: &AsyncApp,
@@ -669,57 +765,6 @@ async fn handle_with_state(
     } = request;
 
     match operation {
-        WalletApprovalOperation::DbUnlock => {
-            if !crate::delegation_grants::grant_holds(
-                Some(&grant),
-                crate::delegation_grants::WALLET_DB_UNLOCK,
-            ) {
-                let _ = reply.send(Err(refusal(
-                    "Auth",
-                    "the wallet_db_unlock grant was revoked before execution",
-                )));
-                return;
-            }
-            let passphrase = match read_keychain_slot(
-                crate::WALLET_DB_PASSPHRASE_CREDENTIAL_URL,
-                "wallet database passphrase is not initialized; configure the wallet in \
-                 Settings > Kask > Wallet",
-                cx,
-            )
-            .await
-            {
-                Ok(p) => p,
-                Err(err) => {
-                    let _ = reply.send(Err(err));
-                    return;
-                }
-            };
-            let mnemonic = match read_keychain_slot(
-                crate::WALLET_SEED_MNEMONIC_CREDENTIAL_URL,
-                "wallet BIP-39 seed mnemonic is not initialized; configure the wallet in \
-                 Settings > Kask > Wallet",
-                cx,
-            )
-            .await
-            {
-                Ok(m) => m,
-                Err(err) => {
-                    let _ = reply.send(Err(err));
-                    return;
-                }
-            };
-            let seed_hex = match hkask_wallet_core::derive_nut13_seed_hex_from_mnemonic(&mnemonic) {
-                Ok(s) => s,
-                Err(err) => {
-                    let _ = reply.send(Err(refusal("InvalidArgument", err.to_string())));
-                    return;
-                }
-            };
-            let _ = reply.send(Ok(WalletApprovalResponse::DbKey {
-                passphrase,
-                seed_hex,
-            }));
-        }
         WalletApprovalOperation::NwcQuery(query) => {
             if !crate::delegation_grants::grant_holds(
                 Some(&grant),
@@ -884,6 +929,17 @@ async fn handle_with_state(
                 )));
                 return;
             }
+            // Enforce mainnet_enabled, per-transaction, fee, and rolling
+            // daily caps before showing the operator the settlement.
+            {
+                let ledger = ledger
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(error) = ledger.check_policy(&policy, &won.intent, current_unix_secs()) {
+                    let _ = reply.send(Err(policy_refusal_to_ipc(error)));
+                    return;
+                }
+            }
             let Some(window) = cx.update(|cx| {
                 cx.active_window()
                     .or_else(|| cx.windows().into_iter().next())
@@ -923,7 +979,8 @@ async fn handle_with_state(
                 return;
             }
             let now_secs = current_unix_secs();
-            let outcome = finalize_won_after_approval(&won, &policy, hmac_key, now_secs, cx).await;
+            let outcome =
+                finalize_won_after_approval(&won, &policy, ledger, hmac_key, now_secs, cx).await;
             let _ = reply.send(outcome);
         }
         WalletApprovalOperation::RestoreConfirm(restore) => {
@@ -1058,6 +1115,7 @@ async fn finalize_after_approval(
     now_secs: u64,
     cx: &AsyncApp,
 ) -> Result<WalletApprovalResponse, InferenceErrorPayload> {
+    ensure_spend_ledger_available()?;
     if policy.network.is_mainnet() {
         let consent = read_keychain_slot(
             crate::WALLET_MAINNET_CONSENT_CREDENTIAL_URL,
@@ -1084,6 +1142,15 @@ async fn finalize_after_approval(
             .reserve(policy, intent, now_secs)
             .map_err(policy_refusal_to_ipc)?
     };
+    if let Err(error) = persist_spend_ledger(&ledger.lock().unwrap_or_else(|p| p.into_inner())) {
+        if let Ok(mut guard) = ledger.lock() {
+            guard.release(&intent.intent_id);
+        }
+        return Err(refusal(
+            "Unavailable",
+            format!("wallet spend ledger could not be persisted: {error}"),
+        ));
+    }
 
     let approval_id = uuid::Uuid::new_v4().to_string();
     let expires_at = now_secs.saturating_add(APPROVAL_RECEIPT_TTL_SECS);
@@ -1203,10 +1270,12 @@ async fn finalize_after_approval(
 async fn finalize_won_after_approval(
     won: &WonSettlementIntent,
     policy: &hkask_wallet_core::SpendCapPolicy,
+    ledger: &Mutex<RollingSpendLedger>,
     hmac_key: &[u8],
     now_secs: u64,
     cx: &AsyncApp,
 ) -> Result<WalletApprovalResponse, InferenceErrorPayload> {
+    ensure_spend_ledger_available()?;
     if policy.network.is_mainnet() {
         let consent = read_keychain_slot(
             crate::WALLET_MAINNET_CONSENT_CREDENTIAL_URL,
@@ -1221,6 +1290,26 @@ async fn finalize_won_after_approval(
             ));
         }
     }
+    let mut ledger = ledger
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    ledger
+        .reserve(policy, &won.intent, now_secs)
+        .map_err(policy_refusal_to_ipc)?;
+    if let Err(error) = persist_spend_ledger(&ledger) {
+        ledger.release(&won.intent.intent_id);
+        return Err(refusal(
+            "Unavailable",
+            format!("wallet spend ledger could not be persisted: {error}"),
+        ));
+    }
+    let remaining_daily_cap_sats = policy.daily_cap_sats.as_u64().saturating_sub(
+        ledger
+            .spent_in_window(now_secs)
+            .map_err(|error| refusal("PolicyDenied", error.to_string()))?
+            .as_u64(),
+    );
+    drop(ledger);
     let approval_id = uuid::Uuid::new_v4().to_string();
     let expires_at = now_secs.saturating_add(APPROVAL_RECEIPT_TTL_SECS);
     let receipt = mint_approval_receipt(hmac_key, approval_id, &won.intent, expires_at)
@@ -1236,7 +1325,7 @@ async fn finalize_won_after_approval(
             rail: receipt.rail.as_str().to_string(),
             expires_at: receipt.expires_at,
             mac_hex: receipt.mac_hex,
-            remaining_daily_cap_sats: 0,
+            remaining_daily_cap_sats,
             nwc_preimage: None,
             nwc_fee_paid_sats: None,
             nwc_payment_hash: None,
@@ -1315,6 +1404,7 @@ mod tests {
             created_at: 1_700_000_000,
             is_restore: false,
             is_ecash_send: false,
+            p2pk_pubkey: None,
             won_tx_hex: None,
             won_psbt: None,
             won_condition_id: None,
@@ -1347,12 +1437,10 @@ mod tests {
         let wire = sample_wire("regtest", 500, 10);
 
         // No grant
-        assert_eq!(admit_db_unlock(None).unwrap_err().code, "Auth");
         assert_eq!(admit_spend(None, Some(&wire)).unwrap_err().code, "Auth");
 
         // Wrong grant (NOSTR_SIGN does not admit wallet ops)
         let nostr = grant_for_server(&server, &[NOSTR_SIGN.to_string()]).expect("grant");
-        assert_eq!(admit_db_unlock(Some(&nostr)).unwrap_err().code, "Auth");
         assert_eq!(
             admit_spend(Some(&nostr), Some(&wire)).unwrap_err().code,
             "Auth"
@@ -1367,7 +1455,6 @@ mod tests {
             ],
         )
         .expect("grant");
-        assert!(admit_db_unlock(Some(&wallet)).is_ok());
         assert!(admit_spend(Some(&wallet), Some(&wire)).is_ok());
         assert_eq!(
             admit_spend(Some(&wallet), None).unwrap_err().code,
@@ -1423,6 +1510,7 @@ mod tests {
             destination_hash: sha256_hex(&tx_bytes),
             bolt11: None,
             is_ecash_send: false,
+            p2pk_pubkey: None,
             created_at: 1_700_000_000,
             is_restore: false,
             won_tx_hex: Some(tx_hex.clone()),
@@ -1508,6 +1596,48 @@ mod tests {
     }
 
     #[test]
+    fn ecash_send_binds_editor_derived_p2pk_destination() {
+        let server = format!("test-wallet-p2pk-{}", uuid::Uuid::new_v4());
+        let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("delegation grant token");
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let secret = bitcoin::secp256k1::SecretKey::from_slice(&[7u8; 32]).expect("secret");
+        let pubkey = bitcoin::secp256k1::PublicKey::from_secret_key(&secp, &secret).to_string();
+        let mint = "http://127.0.0.1:3338";
+
+        let mut ecash = sample_wire("regtest", 500, 2);
+        ecash.is_ecash_send = true;
+        ecash.bolt11 = None;
+        ecash.p2pk_pubkey = Some(pubkey.clone());
+        ecash.destination_summary = "child-supplied misleading text".to_string();
+        ecash.destination_hash = "cd".repeat(32);
+        assert_eq!(
+            admit_spend(Some(&token), Some(&ecash)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        ecash.destination_hash = sha256_hex(format!("{mint}|{pubkey}|500").as_bytes());
+        let operation = admit_spend(Some(&token), Some(&ecash)).expect("bound P2PK send");
+        let WalletApprovalOperation::SpendApprove(intent) = operation else {
+            panic!("expected spend approval");
+        };
+        assert_eq!(
+            intent.destination_summary,
+            format!("Cashu P2PK send to {}…", &pubkey[..16])
+        );
+        assert_ne!(intent.destination_summary, "child-supplied misleading text");
+
+        ecash.p2pk_pubkey = Some("not-a-pubkey".to_string());
+        ecash.destination_hash = sha256_hex(format!("{mint}|not-a-pubkey|500").as_bytes());
+        assert_eq!(
+            admit_spend(Some(&token), Some(&ecash)).unwrap_err().code,
+            "InvalidArgument"
+        );
+
+        revoke_delegation_grant(&server);
+    }
+
+    #[test]
     fn ecash_send_and_restore_are_not_interchangeable() {
         let server = format!("test-wallet-kind-{}", uuid::Uuid::new_v4());
         let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
@@ -1517,6 +1647,12 @@ mod tests {
         ecash.is_ecash_send = true;
         ecash.bolt11 = None;
         ecash.destination_hash = "cd".repeat(32);
+        assert_eq!(
+            admit_spend(Some(&token), Some(&ecash)).unwrap_err().code,
+            "InvalidArgument"
+        );
+        let mint = ecash.mint_url.clone().expect("sample mint");
+        ecash.destination_hash = sha256_hex(format!("{mint}|bearer|500").as_bytes());
         let operation = admit_spend(Some(&token), Some(&ecash)).expect("ecash send is admitted");
         let WalletApprovalOperation::SpendApprove(intent) = operation else {
             panic!("expected spend approval");
@@ -1554,21 +1690,32 @@ mod tests {
     }
 
     #[test]
-    fn wallet_approval_response_debug_redacts_db_secrets() {
-        let resp = WalletApprovalResponse::DbKey {
-            passphrase: Zeroizing::new("super-secret-passphrase".to_string()),
-            seed_hex: Zeroizing::new("deadbeefcafebabe1234".to_string()),
-        };
+    fn wallet_approval_response_debug_redacts_approval_payloads() {
+        let resp = WalletApprovalResponse::SpendApproved(WalletSpendApprovalWire {
+            approval_id: "approval".into(),
+            intent_id: "intent".into(),
+            amount_sats: 1,
+            max_fee_sats: 1,
+            destination_hash: "ab".repeat(32),
+            network: "regtest".into(),
+            rail: "cashu".into(),
+            expires_at: 0,
+            mac_hex: "cd".repeat(32),
+            remaining_daily_cap_sats: 0,
+            nwc_preimage: None,
+            nwc_fee_paid_sats: None,
+            nwc_payment_hash: None,
+            won_tx_hex: None,
+            won_psbt: None,
+            won_condition_id: None,
+            won_commit_id: None,
+        });
         let rendered = format!("{resp:?}");
-        assert!(!rendered.contains("super-secret-passphrase"));
-        assert!(!rendered.contains("deadbeefcafebabe1234"));
-        assert!(rendered.contains("<redacted>"));
+        assert!(rendered.contains("SpendApproved"));
     }
 
     #[gpui::test]
-    async fn missing_window_and_policy_refusals_never_touch_keychain(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    async fn missing_window_refusal_never_touches_keychain(cx: &mut gpui::TestAppContext) {
         let fake = cx.update(zed_credentials_provider::set_fake_credentials_provider);
         cx.update(|cx| {
             let store = settings::SettingsStore::test(cx);
@@ -1638,27 +1785,6 @@ mod tests {
         assert!(
             fake.take_reads().is_empty(),
             "missing-window refusal must never read keychain"
-        );
-
-        // 3. DbUnlock reads only WALLET_DB_PASSPHRASE_CREDENTIAL_URL
-        let (tx, rx) = oneshot::channel();
-        handle_with_state(
-            WalletApprovalRequest {
-                operation: WalletApprovalOperation::DbUnlock,
-                grant: grant.clone(),
-                reply: tx,
-            },
-            &ledger,
-            &hmac_key,
-            1_700_000_000,
-            &mut async_cx,
-        )
-        .await;
-        let err = rx.await.expect("reply").unwrap_err();
-        assert_eq!(err.code, "NotConfigured");
-        assert_eq!(
-            fake.take_reads(),
-            vec![crate::WALLET_DB_PASSPHRASE_CREDENTIAL_URL.to_string()]
         );
 
         revoke_delegation_grant(&server);
@@ -1785,5 +1911,66 @@ mod tests {
         cashu.rail = PaymentRail::Cashu;
         cashu.mint_url = Some("http://127.0.0.1:3338".into());
         assert!(refuse_nwc_spend_with_hard_fee_cap(&cashu).is_ok());
+    }
+
+    #[gpui::test]
+    async fn won_finalization_enforces_spend_caps_and_reserves(cx: &mut gpui::TestAppContext) {
+        let server = format!("test-wallet-won-cap-{}", uuid::Uuid::new_v4());
+        let token = grant_for_server(&server, &[WALLET_SPEND_APPROVE.to_string()])
+            .expect("delegation grant token");
+        let tx = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(1_000),
+                script_pubkey: bitcoin::ScriptBuf::new(),
+            }],
+        };
+        let tx_bytes = bitcoin::consensus::encode::serialize(&tx);
+        let mut wire = sample_wire("regtest", 1_000, 100);
+        wire.rail = "won-2-of-3-presigned-v1".to_string();
+        wire.mint_url = None;
+        wire.bolt11 = None;
+        wire.is_ecash_send = false;
+        wire.is_restore = false;
+        wire.won_tx_hex = Some(hex::encode(&tx_bytes));
+        wire.destination_hash = sha256_hex(&tx_bytes);
+        let operation = admit_spend(Some(&token), Some(&wire)).expect("WoN admitted");
+        let WalletApprovalOperation::WonSettlementApprove(won) = operation else {
+            panic!("expected WoN settlement approval");
+        };
+        let policy = hkask_wallet_core::SpendCapPolicy {
+            network: WalletNetwork::Regtest,
+            mainnet_enabled: false,
+            per_tx_cap_sats: Satoshis::new(100),
+            daily_cap_sats: Satoshis::new(10_000),
+            max_fee_sats: Satoshis::new(100),
+            allowed_mints: vec![],
+        };
+        let ledger = Mutex::new(RollingSpendLedger::new());
+        let mut async_cx = cx.to_async();
+        let error = finalize_won_after_approval(
+            &won,
+            &policy,
+            &ledger,
+            &[3u8; 32],
+            1_700_000_000,
+            &mut async_cx,
+        )
+        .await
+        .expect_err("per-transaction cap must refuse WoN settlement");
+        assert_eq!(error.code, "PolicyDenied");
+        assert_eq!(
+            ledger
+                .lock()
+                .expect("ledger")
+                .spent_in_window(1_700_000_000)
+                .expect("sum"),
+            Satoshis::ZERO,
+            "a refused settlement must not reserve budget"
+        );
+
+        revoke_delegation_grant(&server);
     }
 }

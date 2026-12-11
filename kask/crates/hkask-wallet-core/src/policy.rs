@@ -58,9 +58,7 @@ impl SpendIntent {
         if self.destination_summary.trim().is_empty() {
             return Err(PolicyRefusal::InvalidIntent("destination_summary is empty"));
         }
-        if self.destination_hash.len() != 64
-            || !self.destination_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !hkask_types::hashing::is_ascii_hex_64(&self.destination_hash) {
             return Err(PolicyRefusal::InvalidIntent(
                 "destination_hash must be 64 hex characters",
             ));
@@ -143,11 +141,11 @@ pub enum PolicyRefusal {
     ReceiptInvalid,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SpendReservation {
-    intent_id: String,
-    total_sats: Satoshis,
-    timestamp_secs: u64,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SpendReservation {
+    pub intent_id: String,
+    pub total_sats: Satoshis,
+    pub timestamp_secs: u64,
 }
 
 /// Editor-owned rolling 24-hour spend ledger used to enforce `daily_cap_sats`.
@@ -159,6 +157,18 @@ pub struct RollingSpendLedger {
 impl RollingSpendLedger {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Snapshot the reservations for durable persistence.
+    pub fn records(&self) -> Vec<SpendReservation> {
+        self.reservations.clone()
+    }
+
+    /// Restore a ledger from persisted reservations.
+    pub fn from_records(records: Vec<SpendReservation>) -> Self {
+        Self {
+            reservations: records,
+        }
     }
 
     /// Drop reservations older than 24 hours relative to `now_secs`.
@@ -416,6 +426,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn spend_ledger_snapshot_round_trips_and_preserves_window() {
+        let now = 1_700_000_000;
+        let records = vec![
+            SpendReservation {
+                intent_id: "recent".to_string(),
+                total_sats: Satoshis::new(1_234),
+                timestamp_secs: now - 60,
+            },
+            SpendReservation {
+                intent_id: "expired".to_string(),
+                total_sats: Satoshis::new(9_999),
+                timestamp_secs: now - ROLLING_WINDOW_SECS - 1,
+            },
+        ];
+        let restored = RollingSpendLedger::from_records(records.clone());
+        assert_eq!(restored.records(), records);
+        assert_eq!(
+            restored.spent_in_window(now).expect("sum"),
+            Satoshis::new(1_234),
+            "expired reservations stay out of the window"
+        );
+    }
     #[test]
     fn mainnet_disabled_fails_closed() {
         let ledger = RollingSpendLedger::new();

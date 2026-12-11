@@ -8466,6 +8466,7 @@ async fn test_spawn_agent_tool_forwards_explicit_model(cx: &mut TestAppContext) 
                     model: Some("fake-corp/cheap-model".to_string()),
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
                     isolate_memory: false,
+                    report_contract: false,
                 }),
                 event_stream,
                 cx,
@@ -8501,6 +8502,7 @@ async fn test_spawn_agent_tool_rejects_model_when_resuming(cx: &mut TestAppConte
                     model: Some("fake-corp/other-model".to_string()),
                     prompt_variant: crate::harness_profile::PromptVariant::Full,
                     isolate_memory: false,
+                    report_contract: false,
                 }),
                 event_stream,
                 cx,
@@ -8573,6 +8575,7 @@ async fn test_subagent_tool_call_end_to_end(cx: &mut TestAppContext) {
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8724,6 +8727,7 @@ async fn test_subagent_tool_output_does_not_include_thinking(cx: &mut TestAppCon
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -8885,6 +8889,7 @@ async fn test_subagent_tool_call_cancellation_during_task_prompt(cx: &mut TestAp
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9025,6 +9030,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -9099,6 +9105,7 @@ async fn test_subagent_tool_resume_session(cx: &mut TestAppContext) {
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -10095,6 +10102,7 @@ async fn test_subagent_context_window_warning(cx: &mut TestAppContext) {
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -10240,6 +10248,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),
@@ -10322,6 +10331,7 @@ async fn test_subagent_no_context_window_warning_when_already_at_warning(cx: &mu
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let resume_tool_use = LanguageModelToolUse {
         id: "subagent_2".into(),
@@ -10868,6 +10878,7 @@ async fn test_subagent_error_propagation(cx: &mut TestAppContext) {
         model: None,
         prompt_variant: crate::harness_profile::PromptVariant::Full,
         isolate_memory: false,
+        report_contract: false,
     };
     let subagent_tool_use = LanguageModelToolUse {
         id: "subagent_1".into(),

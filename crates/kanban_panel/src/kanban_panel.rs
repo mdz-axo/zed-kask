@@ -640,19 +640,6 @@ pub(crate) fn selection_is_stale(selected: Option<&str>, boards: &[BoardInfo]) -
     selected.is_some_and(|id| !boards.iter().any(|board| board.board_id == id))
 }
 
-/// Whether an async task-list response still belongs to the current
-/// selection. Both the requested board and the selection generation must
-/// match: the id catches a board switch, and the generation catches a
-/// clear/reselect that lands back on the same id.
-pub(crate) fn task_response_is_current(
-    requested_board_id: &str,
-    requested_generation: u64,
-    selected_board_id: Option<&str>,
-    current_generation: u64,
-) -> bool {
-    selected_board_id == Some(requested_board_id) && requested_generation == current_generation
-}
-
 // ── Panel ───────────────────────────────────────────────────────────────────
 
 /// A persistent, auto-refreshing kanban board panel.
@@ -1785,8 +1772,9 @@ mod tests {
         attach_idempotency_key, board_name_cap_error, classify_kanban_fetch_error,
         is_idempotent_tool, mutation_retry_delay, panel_tab_title, pending_board_to_select,
         refresh_target, selected_identity_from_boards, selection_is_stale, steer_compact_prompt,
-        steer_system_prompt, task_response_is_current, tasks_should_refetch,
+        steer_system_prompt, tasks_should_refetch,
     };
+    use hkask_panel_ui::response_is_current;
     use hkask_tool_invoker::InvokeError;
     use std::time::Duration;
 
@@ -2441,17 +2429,17 @@ mod tests {
     /// must be dropped.
     #[test]
     fn task_response_guard_rejects_stale_board_and_generation() {
-        assert!(task_response_is_current("board-a", 3, Some("board-a"), 3));
+        assert!(response_is_current("board-a", 3, Some("board-a"), 3));
         assert!(
-            !task_response_is_current("board-a", 3, Some("board-b"), 3),
+            !response_is_current("board-a", 3, Some("board-b"), 3),
             "a response for board A must not apply after switching to board B"
         );
         assert!(
-            !task_response_is_current("board-a", 3, Some("board-a"), 4),
+            !response_is_current("board-a", 3, Some("board-a"), 4),
             "a response captured before a clear/reselect of the same id is stale"
         );
         assert!(
-            !task_response_is_current("board-a", 3, None, 3),
+            !response_is_current("board-a", 3, None, 3),
             "a response must not apply after the selection is cleared"
         );
     }

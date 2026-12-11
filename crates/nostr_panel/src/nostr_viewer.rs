@@ -64,8 +64,8 @@ use std::sync::Arc;
 
 use crate::nostr_composer::{
     AutoZapTracker, HighlightContext, PUBLISH_DELETION_TOOL, PUBLISH_FOLLOWS_TOOL,
-    PUBLISH_LIST_TOOL, PUBLISH_REACTION_TOOL, PUBLISH_REPOST_TOOL, QUICK_REACTIONS, QuoteContext,
-    ReplyContext, WALLET_RECEIVE_ECASH_TOOL, sanitize_untrusted_text,
+    PUBLISH_LIST_TOOL, PUBLISH_REACTION_TOOL, PUBLISH_REPOST_TOOL, PublishOutcome, QUICK_REACTIONS,
+    QuoteContext, ReplyContext, WALLET_RECEIVE_ECASH_TOOL, sanitize_untrusted_text,
 };
 use crate::nostr_composer_view::{NostrComposerView, NotePublished};
 use crate::nostr_dm_view::NostrDmView;
@@ -1939,6 +1939,54 @@ impl NostrViewer {
         }
     }
 
+    fn dispatch_publish_feedback(
+        &mut self,
+        feedback_target: String,
+        task: Result<Task<Result<String, InvokeError>>, String>,
+        no_relay_message: String,
+        on_accepted: impl FnOnce(&mut Self, &PublishOutcome, &mut Context<Self>) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let task = match task {
+            Ok(task) => task,
+            Err(err) => {
+                self.reaction_in_flight = None;
+                self.reaction_feedback = Some((feedback_target, false, err));
+                cx.notify();
+                return;
+            }
+        };
+        self._reaction_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.reaction_in_flight = None;
+                match result {
+                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
+                        Ok(outcome) if outcome.any_accepted() => {
+                            on_accepted(this, &outcome, cx);
+                        }
+                        Ok(_) => {
+                            this.reaction_feedback =
+                                Some((feedback_target, false, no_relay_message));
+                        }
+                        Err(err) => {
+                            this.reaction_feedback = Some((feedback_target, false, err));
+                        }
+                    },
+                    Err(err) => {
+                        this.reaction_feedback = Some((
+                            feedback_target,
+                            false,
+                            sanitize_untrusted_text(&err.to_string()),
+                        ));
+                    }
+                }
+                cx.notify();
+            })
+            .log_err();
+        }));
+    }
+
     /// Dispatch a NIP-25 `kind: 7` reaction (`nostr_publish_reaction`), or
     /// unreact via NIP-09 `kind: 5` deletion if the operator already published
     /// this reaction on `event_id`.
@@ -1971,61 +2019,32 @@ impl NostrViewer {
             "target_pubkey": author,
             "content": content,
         });
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_REACTION_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((event_id, false, err));
-                cx.notify();
-                return;
-            }
-        };
-
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            let accepted = outcome.receipt().accepted.len();
-                            *this
-                                .reactions
-                                .entry(event_id.clone())
-                                .or_default()
-                                .entry(emoji.clone())
-                                .or_insert(0) += 1;
-                            if let Some(published_id) = outcome.receipt().event_id.clone() {
-                                this.own_reactions
-                                    .insert((event_id.clone(), emoji.clone()), published_id);
-                            }
-                            this.reaction_feedback = Some((
-                                event_id.clone(),
-                                true,
-                                format!("Reacted {emoji} (NIP-25 · {accepted} relay(s))"),
-                            ));
-                            this.refresh_active_view(cx);
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                event_id,
-                                false,
-                                format!("Reaction {emoji} failed: no relay accepted the event."),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((event_id, false, err));
-                        }
-                    },
-                    Err(err) => {
-                        this.reaction_feedback =
-                            Some((event_id, false, sanitize_untrusted_text(&err.to_string())));
-                    }
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_REACTION_TOOL, args);
+        self.dispatch_publish_feedback(
+            event_id.clone(),
+            task,
+            format!("Reaction {emoji} failed: no relay accepted the event."),
+            move |this, outcome, cx| {
+                let accepted = outcome.receipt().accepted.len();
+                *this
+                    .reactions
+                    .entry(event_id.clone())
+                    .or_default()
+                    .entry(emoji.clone())
+                    .or_insert(0) += 1;
+                if let Some(published_id) = outcome.receipt().event_id.clone() {
+                    this.own_reactions
+                        .insert((event_id.clone(), emoji.clone()), published_id);
                 }
-                cx.notify();
-            })
-            .log_err();
-        }));
+                this.reaction_feedback = Some((
+                    event_id.clone(),
+                    true,
+                    format!("Reacted {emoji} (NIP-25 · {accepted} relay(s))"),
+                ));
+                this.refresh_active_view(cx);
+            },
+            cx,
+        );
     }
 
     /// Dispatch a NIP-18 repost (`nostr_publish_repost`, `kind: 6` or `kind: 16`).
@@ -2048,51 +2067,22 @@ impl NostrViewer {
             "target_pubkey": author,
             "target_kind": target_kind,
         });
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_REPOST_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((event_id, false, err));
-                cx.notify();
-                return;
-            }
-        };
-
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            let accepted = outcome.receipt().accepted.len();
-                            this.reaction_feedback = Some((
-                                event_id.clone(),
-                                true,
-                                format!("Reposted (NIP-18 · {accepted} relay(s))"),
-                            ));
-                            this.refresh_active_view(cx);
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                event_id,
-                                false,
-                                "Repost failed: no relay accepted the event.".to_string(),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((event_id, false, err));
-                        }
-                    },
-                    Err(err) => {
-                        this.reaction_feedback =
-                            Some((event_id, false, sanitize_untrusted_text(&err.to_string())));
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_REPOST_TOOL, args);
+        self.dispatch_publish_feedback(
+            event_id.clone(),
+            task,
+            "Repost failed: no relay accepted the event.".to_string(),
+            move |this, outcome, cx| {
+                let accepted = outcome.receipt().accepted.len();
+                this.reaction_feedback = Some((
+                    event_id,
+                    true,
+                    format!("Reposted (NIP-18 · {accepted} relay(s))"),
+                ));
+                this.refresh_active_view(cx);
+            },
+            cx,
+        );
     }
 
     /// Follow or unfollow an author by publishing an updated NIP-02 `kind: 3`
@@ -2126,61 +2116,28 @@ impl NostrViewer {
         cx.notify();
 
         let args = json!({ "followed_pubkeys": updated });
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_FOLLOWS_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((feedback_target, false, err));
-                cx.notify();
-                return;
-            }
-        };
-
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            let accepted = outcome.receipt().accepted.len();
-                            let verb = if was_followed {
-                                "Unfollowed"
-                            } else {
-                                "Followed"
-                            };
-                            this.reaction_feedback = Some((
-                                feedback_target,
-                                true,
-                                format!("{verb} (NIP-02 kind:3 · {accepted} relay(s))"),
-                            ));
-                            this.load_follows(cx);
-                            this.refresh_active_view(cx);
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                feedback_target,
-                                false,
-                                "Follow list update failed: no relay accepted the kind:3 event."
-                                    .to_string(),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((feedback_target, false, err));
-                        }
-                    },
-                    Err(err) => {
-                        this.reaction_feedback = Some((
-                            feedback_target,
-                            false,
-                            sanitize_untrusted_text(&err.to_string()),
-                        ));
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_FOLLOWS_TOOL, args);
+        self.dispatch_publish_feedback(
+            feedback_target.clone(),
+            task,
+            "Follow list update failed: no relay accepted the kind:3 event.".to_string(),
+            move |this, outcome, cx| {
+                let accepted = outcome.receipt().accepted.len();
+                let verb = if was_followed {
+                    "Unfollowed"
+                } else {
+                    "Followed"
+                };
+                this.reaction_feedback = Some((
+                    feedback_target,
+                    true,
+                    format!("{verb} (NIP-02 kind:3 · {accepted} relay(s))"),
+                ));
+                this.load_follows(cx);
+                this.refresh_active_view(cx);
+            },
+            cx,
+        );
     }
 
     /// Dispatch a NIP-09 `kind: 5` deletion request (`nostr_publish_deletion`)
@@ -2197,55 +2154,25 @@ impl NostrViewer {
             "event_ids": [event_id],
             "target_kind": target_kind,
         });
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_DELETION_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((event_id, false, err));
-                cx.notify();
-                return;
-            }
-        };
-
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            let accepted = outcome.receipt().accepted.len();
-                            this.reaction_feedback = Some((
-                                event_id.clone(),
-                                true,
-                                format!("Deletion requested (NIP-09 · {accepted} relay(s))"),
-                            ));
-                            if target_kind == 7 {
-                                this.own_reactions.retain(|_, own_id| own_id != &event_id);
-                            }
-                            this.refresh_active_view(cx);
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                event_id,
-                                false,
-                                "Deletion request failed: no relay accepted the kind:5 event."
-                                    .to_string(),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((event_id, false, err));
-                        }
-                    },
-                    Err(err) => {
-                        this.reaction_feedback =
-                            Some((event_id, false, sanitize_untrusted_text(&err.to_string())));
-                    }
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_DELETION_TOOL, args);
+        self.dispatch_publish_feedback(
+            event_id.clone(),
+            task,
+            "Deletion request failed: no relay accepted the kind:5 event.".to_string(),
+            move |this, outcome, cx| {
+                let accepted = outcome.receipt().accepted.len();
+                this.reaction_feedback = Some((
+                    event_id.clone(),
+                    true,
+                    format!("Deletion requested (NIP-09 · {accepted} relay(s))"),
+                ));
+                if target_kind == 7 {
+                    this.own_reactions.retain(|_, own_id| own_id != &event_id);
                 }
-                cx.notify();
-            })
-            .log_err();
-        }));
+                this.refresh_active_view(cx);
+            },
+            cx,
+        );
     }
 
     fn collect_known_author_names(&self) -> BTreeMap<String, String> {

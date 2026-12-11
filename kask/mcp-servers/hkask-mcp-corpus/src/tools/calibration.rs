@@ -244,7 +244,7 @@ impl CorpusServer {
     /// assets, and bundle.json naming every asset hash plus the content
     /// pins and the public bundle key.
     #[tool(
-        description = "Export one sealed calibration run as a shippable corpus bundle: verify the run's seal (database and representations digests against run-identity.json), copy and rekey the database from this machine's passphrase to the caller-named PUBLIC bundle key, measure the content pins (model, dimensions, passage count), split into hash-pinned 1 GiB parts, and write bundle.json — the git-pinned manifest federated admission consumes. The sealed run is never modified. Fails closed on seal mismatch, missing artifacts, an existing bundle.json, or a bundle key under 8 characters."
+        description = "Export one sealed calibration run as a shippable corpus bundle: verify the run's seal (database and representations digests against run-identity.json), copy and rekey the database from this machine's passphrase to the caller-named PUBLIC bundle key, measure the content pins (model, dimensions, passage count), split into hash-pinned 1 GiB parts, and write bundle.json — the git-pinned manifest federated admission consumes. The manifest pins its per-run release_tag (corpus-<source_id>-<run_id>) so a published corpus is immutable across later runs. The sealed run is never modified. Fails closed on seal mismatch, missing artifacts, an existing bundle.json, or a bundle key under 8 characters."
     )]
     pub async fn corpus_export_bundle(
         &self,
@@ -415,6 +415,27 @@ fn export_bundle(request: ExportBundleRequest) -> Result<serde_json::Value, McpT
                 "{field} must not start with '.'"
             )));
         }
+    }
+    // The derived per-run release tag must be publishable: git/GitHub tag
+    // names cannot carry ':' (which validate_identifier allows for other
+    // identifier uses) or non-ASCII, and GitHub caps a tag at 100
+    // characters. Fail at the input boundary rather than emitting a
+    // manifest whose release cannot be created.
+    if !request
+        .source_id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(McpToolError::invalid_argument(format!(
+            "source_id '{}' cannot appear in a release tag (allowed: ASCII alphanumerics, '.', '_' or '-')",
+            request.source_id
+        )));
+    }
+    if request.source_id.len() + "corpus-".len() + 1 + 64 > 100 {
+        return Err(McpToolError::invalid_argument(format!(
+            "source_id '{}' is too long for a per-run release tag (corpus-<source_id>-<run_id> must be at most 100 characters)",
+            request.source_id
+        )));
     }
     // The sealed run is read; an absent run_dir inside the roots is not_found
     // below, one outside them is refused here.
@@ -630,11 +651,17 @@ fn export_bundle_staged(
     // installation, so admission needs a digest of the assembled rekeyed
     // database to bind the live file to this git-pinned manifest.
     let database_sha256 = sha256_file(&work_database)?;
+    // Per-run release tag: a published corpus is immutable, so an editor
+    // release's pinned manifest keeps resolving to its own assets after
+    // later corpus runs publish. The tag is derived, never caller-named —
+    // the same sealed run always publishes under the same tag.
+    let release_tag = format!("corpus-{}-{}", request.source_id, run_id);
     let bundle = BundleManifest {
         schema_version: 1,
         source_id: request.source_id.clone(),
         display_name: request.display_name.clone(),
         run_id: run_id.to_string(),
+        release_tag: Some(release_tag.clone()),
         expected_dimensions: dimensions,
         expected_passage_count: passage_count,
         database_sha256: Some(database_sha256),
@@ -653,6 +680,7 @@ fn export_bundle_staged(
         ))
     })?;
     if reloaded.bundle_key != request.bundle_key
+        || reloaded.release_tag.as_deref() != Some(release_tag.as_str())
         || reloaded.expected_dimensions != dimensions
         || reloaded.expected_passage_count != passage_count
         || reloaded.assets.len() != part_count + 2
@@ -676,6 +704,7 @@ fn export_bundle_staged(
         "source_id": request.source_id,
         "display_name": request.display_name,
         "run_id": run_id,
+        "release_tag": release_tag,
         "database_parts": part_count,
         "assets": reloaded.assets.len(),
         "expected_dimensions": dimensions,
@@ -1880,6 +1909,10 @@ mod tests {
         let bundle = BundleManifest::load(&output_dir.join("bundle.json"))?;
         assert_eq!(bundle.bundle_key, "test-bundle-key-1234");
         assert_eq!(bundle.source_id, "test-corpus");
+        assert_eq!(
+            bundle.release_tag.as_deref(),
+            Some(format!("corpus-test-corpus-{}", "a".repeat(64)).as_str())
+        );
         assert_eq!(bundle.assets.len(), 3);
         assert_eq!(bundle.assets[0].name, "test-corpus.db.part-000");
 
@@ -1902,6 +1935,29 @@ mod tests {
         // The sealed run is untouched and no work residue remains.
         assert_eq!(sha256_of(&run_dir.join("fine.db"))?, sealed_digest);
         assert!(!output_dir.join(".export-work").exists());
+        Ok(())
+    }
+
+    /// expect: "A source_id that cannot appear in a publishable release tag is
+    /// refused at the input boundary, before any export work." [P8]
+    #[tokio::test]
+    async fn export_bundle_rejects_an_unpublishable_source_id() -> anyhow::Result<()> {
+        let directory = export_fixture()?;
+        let run_dir = sealed_run(directory.path())?;
+        let output_dir = directory.path().join("package");
+        let long_source_id = "a".repeat(29);
+        for bad in ["bad:source", long_source_id.as_str()] {
+            let mut request = export_request(&run_dir, &output_dir);
+            request.source_id = bad.to_string();
+            let error = server()
+                .corpus_export_bundle(Parameters(request))
+                .await
+                .expect_err("an unpublishable source_id must be refused");
+            assert!(
+                error.to_string().contains("release tag"),
+                "{bad:?}: {error}"
+            );
+        }
         Ok(())
     }
 

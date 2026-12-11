@@ -684,7 +684,7 @@ impl MediaServer {
     /// post: the durable output, gallery row, lineage, result id, and media-block id agree.
     /// [P1] Constraining: any publication failure removes the output and coupled rows.
     #[tool(
-        description = "Trim media to specified start/end times using local ffmpeg — a recording with a video stream clips through a keyframe-aligned segment plan (boundary spans re-encode for a frame-exact cut; interior keyframe-aligned GOPs stream-copy) into an MP4; a recording without one is cut on the sample into a PCM WAV in its own sample format. The route follows the streams the file holds, not its name. A range that starts at or past the end of the recording is refused; one that runs past the end is cut at the end, and end_sec and duration_sec report what was cut."
+        description = "Trim media to specified start/end times using local ffmpeg — a recording with a video stream clips through a keyframe-aligned segment plan (boundary spans re-encode for a frame-exact cut; interior keyframe-aligned GOPs stream-copy) into an MP4. If the segmented output misses the requested duration, retry as one audio/video encode; a recording without one is cut on the sample into a PCM WAV in its own sample format. The route follows the streams the file holds, not its name. A range that starts at or past the end of the recording is refused; one that runs past the end is cut at the end, and end_sec and duration_sec report what was cut."
     )]
     pub async fn video_clip(
         &self,
@@ -886,7 +886,7 @@ impl MediaServer {
     }
 
     #[tool(
-        description = "Join 2 to 64 video clips end to end, in order, using local ffmpeg and publish the result as an MP4. The clips are joined without re-encoding, so they must agree: each holds a video stream in the same codec, and either all or none hold audio, in the same codec. Clips that differ are refused naming the clip and the difference."
+        description = "Join 2 to 64 video clips end to end, in order, using local ffmpeg and publish the result as an MP4. The clips are joined without re-encoding, so they must agree: each holds a video stream in the same codec, and either all or none hold audio, in the same codec. Corresponding track time bases must match. Incompatible clips are refused by name and the joined duration is checked before publication."
     )]
     pub async fn video_concat(
         &self,
@@ -914,7 +914,7 @@ impl MediaServer {
             };
             let output = self
                 .ffmpeg
-                .concat_clips(&input_paths)
+                .concat(&input_paths)
                 .await
                 .map_err(map_media_error)?;
             let effective_params = LocalVideoEffectiveParams::Concat(params);

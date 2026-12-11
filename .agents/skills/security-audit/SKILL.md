@@ -220,7 +220,7 @@ SA-2 false → the run is INVALID: re-run the harness for the missing surface cl
 
 1. Call `render_template`:
    - template_ref: `"security-audit/report"`
-   - context: `{ "task": "<task>", "surface_map": <step 1 output>, "adjudicated": <step 3 output> }`
+   - context: `{ "task": "<task>", "surface_map": <step 1 output>, "adjudicated": <step 3 output> }` — the contract validates the nested `surface_map.target`, `surface_map.priority_surfaces`, `adjudicated.findings`, and `adjudicated.surfaces` fields, so a partial step-1/step-3 object fails with a named field instead of an opaque Jinja undefined error
 2. Produce the report: verdict driven by blocker presence, findings grouped by
    severity, coverage honesty (`checked` / `not_checked` / `residual_risk` —
    never a bare clean bill), defense-layer coverage verdicts, and one ratchet

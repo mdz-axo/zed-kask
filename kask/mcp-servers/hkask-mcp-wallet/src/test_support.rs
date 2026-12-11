@@ -67,17 +67,11 @@ pub async fn test_server(approval: Arc<dyn ApprovalPort>) -> WalletServer {
     )
     .await
     .expect("in-memory engine");
-    WalletServer::new(WebID::new(), Some(Arc::new(engine)), None, approval)
+    WalletServer::new(WebID::new(), Some(Arc::new(engine)), None, approval, None)
 }
 
 #[async_trait]
 impl ApprovalPort for ApprovePort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Err(ApprovalError::IpcUnavailable)
-    }
-
     async fn request_spend_approval(
         &self,
         request: WalletSpendRequestWire,

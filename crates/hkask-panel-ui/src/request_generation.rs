@@ -35,6 +35,21 @@ impl RequestGeneration {
     }
 }
 
+/// Whether an async response still belongs to the currently selected identity.
+///
+/// Both the identity and the generation must match. The identity check drops a
+/// response for a previously selected item; the generation check also drops a
+/// response captured before a clear/reselect of the same identity.
+#[must_use]
+pub fn response_is_current<T: PartialEq + ?Sized>(
+    requested_id: &T,
+    requested_generation: u64,
+    selected_id: Option<&T>,
+    current_generation: u64,
+) -> bool {
+    selected_id == Some(requested_id) && requested_generation == current_generation
+}
+
 #[cfg(test)]
 mod tests {
     use super::RequestGeneration;
@@ -48,5 +63,13 @@ mod tests {
         assert_ne!(first, second);
         assert!(!generation.is_current(first));
         assert!(generation.is_current(second));
+    }
+
+    #[test]
+    fn response_requires_the_same_identity_and_generation() {
+        assert!(super::response_is_current("P1", 2, Some("P1"), 2));
+        assert!(!super::response_is_current("P1", 2, Some("P2"), 2));
+        assert!(!super::response_is_current("P1", 2, Some("P1"), 3));
+        assert!(!super::response_is_current("P1", 2, None, 2));
     }
 }

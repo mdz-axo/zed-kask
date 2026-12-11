@@ -150,11 +150,11 @@ full derivation is in git history — see the Redesign record):
 
 | Tool | Description | Key params |
 |------|-------------|------------|
-| `scenario_quantify` | Quantify an event tree: topological sort, marginal probabilities via conditional propagation under parent independence, joint probability, per-event certainty distance, sensitivity ranking; rejects cycles, blank or repeated event ids, missing parents and more than 20 parents in one group. `approximation_note` is set when an event's parents share an ancestor. Stores the tree in the project record. | `events` JSON |
+| `scenario_quantify` | Quantify an event tree: topological sort, marginal probabilities via conditional propagation under parent independence, joint probability, per-event certainty distance, sensitivity ranking; rejects cycles, blank or repeated event ids, missing parents and more than 20 parents in one group. Multiply-connected graphs are refused instead of returning approximate marginals alongside an incompatible joint. Stores the tree in the project record. | `events` JSON |
 | `scenario_propagate` | Update one root event's prior and propagate through the tree: descendant marginals and joint probability recomputed; returns the updated tree plus a per-node before/after propagation journal (tâtonnement record). An event with parents has no prior and is refused. CPTs untouched. | `events`, `event_id`, `new_prior` |
-| `scenario_recompute_posteriors` | Condition binary polytrees using edge-excluding factor messages in the shared `hkask_forecast::posterior` engine; the graph widget uses the same implementation. Boolean observations and likelihood ratios are applied once. Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible, numerically unresolved or unsatisfied evidence returns an error, never an estimate. Multiply-connected DAGs retain the forward-only path with an explicit limitation note. When `persist: true`, updates the project's `last_tree` and appends timestamped `update_history` entries. | `events`, `evidence` (one of `observed_probability` / `occurred` / `likelihood_ratio` per entry; at most one entry per event), optional `persist` |
-| `scenario_calibrate` | Fermi decomposition → outside view → inside view, without automatic historical-bias adjustment; returns the estimate, a confidence and the certainty tier. The outside view needs `base_rate` in [0, 1] and `reference_count` together. | Fermi sub-questions, `base_rate` + `reference_count` |
-| `scenario_update` | Bayesian update: P(H\|E) = P(E\|H) × P(H) / P(E), exact and unclamped; inputs with P(E\|H) × P(H) > P(E) are refused. Returns posterior and update magnitude; stores nothing. | `prior_probability`, `evidence_likelihood`, `evidence_base_rate` |
+| `scenario_recompute_posteriors` | Condition binary polytrees using edge-excluding factor messages in the shared `hkask_forecast::posterior` engine; the graph widget uses the same implementation. Boolean observations and likelihood ratios are applied once. Fractional observed probabilities are fixed marginal constraints fitted within 1e-12; incompatible, numerically unresolved or unsatisfied evidence returns an error, never an estimate. The server refuses multiply-connected graphs. With `persist: true`, evidence must target roots: the server rebuilds the tree from updated root priors and unchanged conditional tables, then appends `update_history`. Inspect dependent-event evidence with `persist: false`; those posteriors cannot replace the project's model. | `events`, `evidence` (one of `observed_probability` / `occurred` / `likelihood_ratio` per entry; at most one entry per event), optional `persist` |
+| `scenario_calibrate` | Reports the Fermi summary and historical frequency separately. A historical frequency is `outcome_count / sample_size`; the tool checks bounds and requires a source, but does not verify it or assess comparability. Missing outside view is `null`. No blend, automatic prior, posterior, confidence score, or calibration. | `question`, `sub_questions`, optional `outside_view` (`reference_class`, `source`, `outcome_count`, `sample_size`) |
+| `scenario_update` | Bayesian update: P(H\|E) = P(E\|H) × P(H) / P(E), with a joint distribution over H and its complement. [Bayes' rule and total probability](https://www.probabilitycourse.com/chapter1/1_4_3_bayes_rule.php) require `P(E and H) ≤ P(E) ≤ P(E and H) + P(not H)` and `P(E) > 0`. The helper allows four machine epsilons relative to the violated bound for roundoff (a certain prior requires `P(E) = P(E given H)`). Returns posterior and update magnitude; stores nothing. | `prior_probability`, `evidence_likelihood`, `evidence_base_rate` |
 
 ### Aggregation (2)
 
@@ -167,7 +167,7 @@ full derivation is in git history — see the Redesign record):
 
 | Tool | Description | Key params |
 |------|-------------|------------|
-| `scenario_declare` | Freeze full events/marginals, exact event-ID → RFC 3339 UTC cutoff map and caller-reported resolver. Keys exactly match events; cutoff UTC dates match descriptive deadlines; declared_at is strictly before cutoff. Whole manifest journals atomically; identical same-ID retries are idempotent even after cutoff, changed declarations conflict. Withheld-market scaffolds are ineligible. | `forecast_id`, `events`, `resolution_at`, `resolver` |
+| `scenario_declare` | Freeze full events/marginals, exact event-ID → RFC 3339 UTC cutoff map and caller-reported resolver. Keys exactly match events; cutoff UTC dates match descriptive deadlines; declared_at is strictly before cutoff. Whole manifest journals atomically; identical same-ID retries are idempotent even after cutoff, changed declarations conflict. Withheld-market scaffolds are ineligible. A reviewed tree must supply its marginals; any mismatch refuses declaration. | `forecast_id`, `events`, `resolution_at`, `resolver`, `reviewed_marginals` (for reviewed trees) |
 | `scenario_score` | Resolve a stored timestamped prospective declaration at/after its frozen cutoff by `forecast_id`; the declaration (events, resolver, cutoffs) is read from the store, not resent. Score stored marginals. Duplicate/conflicting outcomes fail; unmatched outcomes are listed and ignored. Old date-only/undeclared history is unscored. Raw loss has no quality bands. | `forecast_id`, `outcomes` |
 | `scenario_calibration` | Calibration curve from stored forecasts (10 probability bins, actual hit rate vs mean forecast), optionally filtered by subject. | `subject` |
 
@@ -211,7 +211,12 @@ eligibility/source limits, not score labels.
 `resolution_at: { event_id: RFC3339_UTC_timestamp }`. Keys exactly match event IDs;
 each cutoff's UTC date matches its descriptive `deadline`. Admission requires
 `declared_at < cutoff`; scoring requires `now >= cutoff`. A resolver name records
-a caller-reported source rule, not authenticated evidence.
+a caller-reported source rule, not authenticated evidence. When declaring from a
+reviewed tree, pass `reviewed_marginals` keyed by every event ID, as the Scenarios
+panel does. The server refuses mismatches before writing; the values are a check,
+not an override. Evidence-updated marginals that the event definitions cannot
+reproduce are inspectable but not declarable. Direct declarations from event
+definitions without a reviewed tree omit `reviewed_marginals`.
 
 `ForecastStore` (`src/superforecast/store.rs`) writes the complete declaration
 manifest as ONE synced journal batch before publishing any member. Identical

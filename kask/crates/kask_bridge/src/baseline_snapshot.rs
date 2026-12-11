@@ -7,12 +7,12 @@
 //! or set `ForecastBasis::calibrated`.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Utc};
 use hkask_regulation::{
-    BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary, InferenceCircuitState,
-    InferenceSnapshot,
+    BaselineClimatology, BaselineSnapshotError, BaselineSnapshotSink, BaselineWindowSummary,
+    DEFAULT_HORIZON_SECS, InferenceCircuitState, InferenceSnapshot,
 };
 use hkask_storage::database::driver::DatabaseDriver;
 use hkask_storage::database::sqlite::SqliteDriver;
@@ -178,6 +178,115 @@ impl BaselineSnapshotStore {
     }
 }
 
+/// The status readback's source states: `pending`, a readable window
+/// (rendered `empty` or `collecting`), or configured-but-unavailable with
+/// its cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BaselineSummaryRead {
+    Pending,
+    Ready(BaselineWindowSummary),
+    Unavailable(String),
+}
+
+/// The on-demand climatology read. Kept separate from the cheap summary so
+/// routine session-state snapshots do not scan the full baseline table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BaselineClimatologyRead {
+    Pending,
+    Ready(BaselineClimatology),
+    Unavailable(String),
+}
+
+#[derive(Clone, Default)]
+enum BaselineSummaryState {
+    #[default]
+    Pending,
+    Ready(Arc<BaselineSnapshotStore>),
+    Unavailable(String),
+}
+
+/// Shared handoff from the editor's baseline-store opener to the Curator
+/// status provider. The store is opened once; each read calls its summary on
+/// that same instance, so the reported window stays current without a second
+/// database open.
+#[derive(Default)]
+pub struct BaselineSummarySlot {
+    state: RwLock<BaselineSummaryState>,
+}
+
+impl BaselineSummarySlot {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_store(&self, store: Arc<BaselineSnapshotStore>) {
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *state = BaselineSummaryState::Ready(store);
+    }
+
+    pub fn set_error(&self, error: impl Into<String>) {
+        let mut state = self
+            .state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *state = BaselineSummaryState::Unavailable(error.into());
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> BaselineSummaryRead {
+        match self.with_source(|store| BaselineSnapshotSink::summary(store)) {
+            Ok(Some(summary)) => BaselineSummaryRead::Ready(summary),
+            Ok(None) => BaselineSummaryRead::Pending,
+            Err(error) => BaselineSummaryRead::Unavailable(error),
+        }
+    }
+
+    #[must_use]
+    pub fn climatology(&self) -> BaselineClimatologyRead {
+        match self.with_source(|store| store.climatology(DEFAULT_HORIZON_SECS)) {
+            Ok(Some(climatology)) => BaselineClimatologyRead::Ready(climatology),
+            Ok(None) => BaselineClimatologyRead::Pending,
+            Err(error) => BaselineClimatologyRead::Unavailable(error),
+        }
+    }
+
+    fn with_source<T>(
+        &self,
+        read: impl FnOnce(&BaselineSnapshotStore) -> Result<T, BaselineSnapshotError>,
+    ) -> Result<Option<T>, String> {
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match state {
+            BaselineSummaryState::Pending => Ok(None),
+            BaselineSummaryState::Unavailable(error) => Err(error),
+            BaselineSummaryState::Ready(store) => read(store.as_ref())
+                .map(Some)
+                .map_err(|error| error.to_string()),
+        }
+    }
+}
+
+impl BaselineSnapshotStore {
+    /// Compute the provisional baseline climatology over the stored window.
+    pub fn climatology(
+        &self,
+        horizon_secs: u64,
+    ) -> Result<BaselineClimatology, BaselineSnapshotError> {
+        let snapshots = BaselineSnapshotSink::snapshots(self)?;
+        Ok(hkask_regulation::baseline_climatology(
+            &snapshots,
+            horizon_secs,
+        ))
+    }
+}
+
 impl BaselineSnapshotSink for BaselineSnapshotStore {
     fn append(&self, snapshot: &InferenceSnapshot) -> Result<(), BaselineSnapshotError> {
         self.driver
@@ -330,6 +439,65 @@ mod tests {
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].observed_at, snapshot(2, 0, 1).observed_at);
         assert_eq!(stored[1].observed_at, snapshot(3, 0, 1).observed_at);
+    }
+
+    #[test]
+    fn summary_slot_distinguishes_pending_empty_populated_and_unavailable() {
+        let slot = BaselineSummarySlot::new();
+        assert_eq!(slot.summary(), BaselineSummaryRead::Pending);
+        assert_eq!(slot.climatology(), BaselineClimatologyRead::Pending);
+
+        let store = Arc::new(BaselineSnapshotStore::with_driver(
+            SqliteDriver::in_memory_driver(),
+            100,
+        ));
+        slot.set_store(store.clone());
+        let BaselineSummaryRead::Ready(empty) = slot.summary() else {
+            panic!("a readable store must produce a summary");
+        };
+        assert_eq!(empty.snapshot_count, 0);
+        let BaselineClimatologyRead::Ready(empty_climatology) = slot.climatology() else {
+            panic!("a readable store must produce climatology");
+        };
+        assert_eq!(empty_climatology.scored_windows, 0);
+        assert_eq!(empty_climatology.timeout.event_rate, None);
+
+        store.append(&snapshot(1, 0, 1)).expect("first");
+        store.append(&snapshot(2, 1, 10)).expect("second");
+        let BaselineSummaryRead::Ready(summary) = slot.summary() else {
+            panic!("a readable store must produce a summary");
+        };
+        assert_eq!(summary.snapshot_count, 2);
+        assert_eq!(
+            summary.first_observed_at,
+            Some(snapshot(1, 0, 1).observed_at)
+        );
+        assert_eq!(
+            summary.last_observed_at,
+            Some(snapshot(2, 1, 10).observed_at)
+        );
+        let BaselineClimatologyRead::Ready(climatology) = slot.climatology() else {
+            panic!("a readable store must produce climatology");
+        };
+        assert_eq!(climatology.timeout_transition_count, 1);
+        assert_eq!(climatology.saturation_snapshot_count, 1);
+        assert_eq!(climatology.largest_observation_gap_secs, Some(1));
+        assert_eq!(climatology.scored_windows, 1);
+        assert_eq!(climatology.missing_windows, 1);
+        assert_eq!(climatology.timeout.event_rate, Some(1.0));
+        assert_eq!(climatology.timeout.brier_reference, Some(0.0));
+
+        slot.set_error("baseline snapshot recorder unavailable");
+        assert_eq!(
+            slot.summary(),
+            BaselineSummaryRead::Unavailable("baseline snapshot recorder unavailable".to_string())
+        );
+        assert_eq!(
+            slot.climatology(),
+            BaselineClimatologyRead::Unavailable(
+                "baseline snapshot recorder unavailable".to_string()
+            )
+        );
     }
 
     #[test]

@@ -39,8 +39,8 @@ pub const WALLET_SEED_MNEMONIC_CREDENTIAL_URL: &str = "kask://credentials/wallet
 
 /// The keychain slot for `hkask-mcp-wallet`'s 32-byte hex SQLCipher database
 /// passphrase (D110). Delivered only over the authenticated
-/// `HKASK_INFERENCE_SOCKET` unlock handshake (`host/wallet_db_unlock`); never
-/// via CLI args, env vars, `settings.json`, or `credential_urls_for_mcp()`.
+/// Editor-only wallet key slots. The editor-hosted wallet engine reads them
+/// directly; they never enter MCP child env, settings, or credential URLs.
 pub const WALLET_DB_PASSPHRASE_CREDENTIAL_URL: &str = "kask://credentials/wallet_db_passphrase";
 
 /// The keychain slot for the operator's NIP-47 `nostr+walletconnect://...`

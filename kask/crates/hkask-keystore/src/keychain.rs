@@ -305,8 +305,9 @@ fn poison_keyring_epoch() {}
 
 #[cfg(test)]
 std::thread_local! {
-    static TEST_KEYRING: std::sync::Arc<async_std::sync::RwLock<Option<oo7::file::Keyring>>> =
-        std::sync::Arc::new(async_std::sync::RwLock::new(None));
+    static TEST_KEYRING: std::cell::RefCell<
+        std::sync::Arc<async_std::sync::RwLock<Option<oo7::file::Keyring>>>,
+    > = std::cell::RefCell::new(std::sync::Arc::new(async_std::sync::RwLock::new(None)));
     static TEST_ENVIRONMENT: std::cell::RefCell<std::collections::HashMap<String, String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Test-only: set on the calling thread to make the keychain worker's
@@ -324,7 +325,7 @@ fn open_keyring()
 -> impl std::future::Future<Output = Result<std::sync::Arc<oo7::Keyring>, KeychainError>> + Send {
     // Capture the test thread's backend before block_on moves to its I/O thread.
     // The temporary oo7 backend has no path and never consults Secret Service.
-    let backend = TEST_KEYRING.with(Clone::clone);
+    let backend = TEST_KEYRING.with(|cell| cell.borrow().clone());
     let fail_label_reads = TEST_LABEL_READ_FAILURE.with(std::cell::Cell::get);
     async move {
         TEST_WORKER_LABEL_READ_FAILURE.with(|flag| flag.set(fail_label_reads));
@@ -527,6 +528,23 @@ impl Keychain {
     /// non-UTF-8 entry measured live in this machine's keyring; a lossy
     /// text rewrite corrupted exactly this class).
     pub fn store_by_key(&self, key: &str, secret: &[u8]) -> Result<(), KeychainError> {
+        self.store_by_key_with_replace(key, secret, true)
+    }
+
+    /// Store a secret without replacing an existing entry with the same
+    /// attributes. The backend's `replace=false` flag is not a compare-and-swap
+    /// on every keychain implementation, so first-run callers must still read
+    /// back the authoritative value.
+    pub fn store_new_by_key(&self, key: &str, secret: &[u8]) -> Result<(), KeychainError> {
+        self.store_by_key_with_replace(key, secret, false)
+    }
+
+    fn store_by_key_with_replace(
+        &self,
+        key: &str,
+        secret: &[u8],
+        replace: bool,
+    ) -> Result<(), KeychainError> {
         let url = credential_url(key);
         let key = key.to_string();
         let call_key = key.clone();
@@ -536,15 +554,37 @@ impl Keychain {
             async move {
                 let keyring = keyring.await?;
                 keyring.unlock().await?;
+                if !replace {
+                    let items = keyring.search_items(&[("url", url.as_str())]).await?;
+                    let existing = Self::find_labeled_item(items, |item| {
+                        Box::pin(Self::read_item_label(item))
+                    })
+                    .await?;
+                    if existing.is_some() {
+                        info!(
+                            target: "reg.keystore",
+                            operation = "store_new_by_key",
+                            key = %key,
+                            outcome = "already_exists",
+                            "REG"
+                        );
+                        return Ok(());
+                    }
+                }
                 keyring
                     .create_item(
                         KEYRING_LABEL,
                         &[("url", url.as_str()), ("username", "kask")],
                         secret.as_slice(),
-                        true,
+                        replace,
                     )
                     .await?;
-                info!(target: "reg.keystore", operation = "store_by_key", key = %key, "REG");
+                info!(
+                    target: "reg.keystore",
+                    operation = if replace { "store_by_key" } else { "store_new_by_key" },
+                    key = %key,
+                    "REG"
+                );
                 Ok::<_, KeychainError>(())
             },
             call_key,
@@ -878,22 +918,59 @@ pub fn resolve_db_passphrase_string() -> Result<Zeroizing<String>, KeychainError
 /// The bridge's agent provisioning and the MCP launch path both route
 /// through here — one chain keeps the rotation-ordering invariant (rotate
 /// every DB before the keychain write) anchored to a single resolution path.
+/// Serialize first-run passphrase provisioning within this process. The
+/// second resolution after acquiring the lock is the actual single-flight
+/// gate; the backend's `replace=false` flag is not a cross-process CAS.
+static DB_PASSPHRASE_PROVISION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn provision_db_passphrase_string() -> Result<Zeroizing<String>, KeychainError> {
+    // Fast path: an already-configured passphrase needs no lock.
     match resolve_db_passphrase_string() {
-        Ok(passphrase) => Ok(passphrase),
-        Err(KeychainError::NotFound(_)) => {
-            let passphrase = generate_passphrase().map_err(|error| {
-                KeychainError::Platform(format!("failed to generate DB passphrase: {error}"))
-            })?;
-            Keychain.store_by_key(KEY_DB_PASSPHRASE, passphrase.as_bytes())?;
-            info!(
-                "Provisioned a random per-install DB passphrase and stored it in the \
-                 keychain. Change it via the settings UI (Security page) or the \
-                 HKASK_DB_PASSPHRASE env var."
-            );
-            Ok(passphrase)
+        Ok(passphrase) => return Ok(passphrase),
+        Err(KeychainError::NotFound(_)) => {}
+        Err(error) => return Err(error),
+    }
+
+    let _guard = DB_PASSPHRASE_PROVISION_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    // Another caller may have provisioned while this one waited. Recheck
+    // under the lock before generating or writing anything.
+    match resolve_db_passphrase_string() {
+        Ok(passphrase) => return Ok(passphrase),
+        Err(KeychainError::NotFound(_)) => {}
+        Err(error) => return Err(error),
+    }
+
+    let passphrase = generate_passphrase().map_err(|error| {
+        KeychainError::Platform(format!("failed to generate DB passphrase: {error}"))
+    })?;
+    Keychain.store_new_by_key(KEY_DB_PASSPHRASE, passphrase.as_bytes())?;
+
+    // The keychain is the source of truth. If another writer won, return the
+    // value that a subsequent resolution will actually read rather than the
+    // value this caller happened to generate.
+    match resolve_db_passphrase_string() {
+        Ok(stored) => {
+            if stored.as_str() != passphrase.as_str() {
+                warn!(
+                    "A concurrent DB passphrase writer won first-run provisioning; \
+                     using the stored value"
+                );
+            } else {
+                info!(
+                    "Provisioned a random per-install DB passphrase and stored it in the \
+                     keychain. Change it via the settings UI (Security page) or the \
+                     HKASK_DB_PASSPHRASE env var."
+                );
+            }
+            Ok(stored)
         }
-        Err(e) => Err(e),
+        Err(KeychainError::NotFound(_)) => Err(KeychainError::Platform(
+            "DB passphrase store reported success but read-back found no entry".to_string(),
+        )),
+        Err(error) => Err(error),
     }
 }
 
@@ -1216,7 +1293,8 @@ mod integration_tests {
     fn every_keychain_operation_runs_inside_the_lane() {
         let source = include_str!("keychain.rs");
         for (method, runner) in [
-            ("store_by_key", "bounded_keychain_call("),
+            ("store_by_key", "store_by_key_with_replace("),
+            ("store_new_by_key", "store_by_key_with_replace("),
             ("retrieve_by_key", "block_on_laned_with_timeout("),
             ("delete_by_key", "bounded_keychain_call("),
             ("store_by_url_async", "laned_async("),
@@ -1237,6 +1315,7 @@ mod integration_tests {
         }
         // The runners themselves carry the lane.
         for (runner, lane_taker) in [
+            ("store_by_key_with_replace", "bounded_keychain_call("),
             ("bounded_keychain_call", "block_on_laned_with_timeout("),
             ("block_on_laned_with_timeout", "acquire_hold("),
             ("laned_async", "acquire_hold("),
@@ -1427,6 +1506,65 @@ mod integration_tests {
             first.as_str(),
             "provisioning must be idempotent — the stored entry wins on the second call"
         );
+    }
+
+    #[test]
+    fn store_new_by_key_preserves_an_existing_secret() -> Result<(), KeychainError> {
+        let keychain = Keychain;
+        keychain.delete_by_key(KEY_DB_PASSPHRASE)?;
+        keychain.store_by_key(KEY_DB_PASSPHRASE, TEST_VALUE.as_bytes())?;
+        keychain.store_new_by_key(KEY_DB_PASSPHRASE, b"replacement-attempt")?;
+        assert_eq!(
+            keychain.retrieve_by_key(KEY_DB_PASSPHRASE)?.as_slice(),
+            TEST_VALUE.as_bytes(),
+            "store_new must leave the existing entry authoritative"
+        );
+        keychain.delete_by_key(KEY_DB_PASSPHRASE)?;
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_first_run_provisioning_elects_one_stored_value() -> Result<(), KeychainError> {
+        let keychain = Keychain;
+        keychain.delete_by_key(KEY_DB_PASSPHRASE)?;
+        let backend = TEST_KEYRING.with(|cell| cell.borrow().clone());
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut callers = Vec::new();
+        for _ in 0..2 {
+            let backend = std::sync::Arc::clone(&backend);
+            let barrier = std::sync::Arc::clone(&barrier);
+            callers.push(std::thread::spawn(
+                move || -> Result<Zeroizing<String>, KeychainError> {
+                    TEST_KEYRING.with(|slot| {
+                        *slot.borrow_mut() = backend;
+                    });
+                    barrier.wait();
+                    provision_db_passphrase_string()
+                },
+            ));
+        }
+        let first = callers
+            .pop()
+            .expect("first caller")
+            .join()
+            .expect("first caller thread")?;
+        let second = callers
+            .pop()
+            .expect("second caller")
+            .join()
+            .expect("second caller thread")?;
+        assert_eq!(
+            first.as_str(),
+            second.as_str(),
+            "both callers must receive the one elected value"
+        );
+        assert_eq!(
+            keychain.retrieve_by_key(KEY_DB_PASSPHRASE)?.as_slice(),
+            first.as_bytes(),
+            "the returned value must be the value a later read resolves"
+        );
+        keychain.delete_by_key(KEY_DB_PASSPHRASE)?;
+        Ok(())
     }
 
     #[test]

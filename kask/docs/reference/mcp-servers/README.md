@@ -86,8 +86,8 @@ The scenarios server implements three methodologies as an integrated pipeline:
 
 - **Tetlock — forecast accuracy** (Tetlock & Gardner, 2015): the calibration engine —
   triage (well_specified/goldilocks/needs_refinement specification-quality
-  classification), Fermi decomposition, outside-view base rates
-  with a shrinkage estimator, Bayesian updating, dragonfly-eye synthesis
+  classification), Fermi decomposition alongside sourced historical frequencies,
+  Bayesian updating, dragonfly-eye synthesis
   (explicit equal weights; unmatched raw loss is not reliability), Brier scoring, calibration tracking.
 - **Schwartz — scenario imagination** (Schwartz, 1991): the construction approach —
   focal question, STEEP driving forces, 2×2 axis matrix, implications. In the scenarios

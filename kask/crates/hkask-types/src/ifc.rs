@@ -641,7 +641,14 @@ pub fn record_observe(record: IfcObserveRecord) {
         "S1 observe: sensitive sink reached from a tainted context (allowed)"
     );
     if let Some(path) = observe_log_path() {
-        append_observe_jsonl(&path, &entry);
+        if let Err(error) = append_observe_jsonl(&path, &entry) {
+            tracing::warn!(
+                target: "hkask.ifc.observe",
+                %error,
+                path = %path.display(),
+                "failed to append durable IFC observe log"
+            );
+        }
     }
     if let Ok(mut log) = OBSERVE_LOG.write() {
         if log.len() >= OBSERVE_LOG_CAP {
@@ -667,32 +674,19 @@ pub fn observe_log_path() -> Option<PathBuf> {
     OBSERVE_LOG_PATH.read().ok().and_then(|slot| slot.clone())
 }
 
-fn append_observe_jsonl(path: &Path, entry: &IfcObserveLogEntry) {
+fn append_observe_jsonl(path: &Path, entry: &IfcObserveLogEntry) -> std::io::Result<()> {
     use std::io::Write as _;
 
-    let Ok(line) = serde_json::to_string(entry) else {
-        return;
-    };
+    let line = serde_json::to_string(entry).map_err(std::io::Error::other)?;
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    match std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)
-    {
-        Ok(mut file) => {
-            let _ = writeln!(file, "{line}");
-        }
-        Err(error) => {
-            tracing::warn!(
-                target: "hkask.ifc.observe",
-                %error,
-                path = %path.display(),
-                "failed to append durable IFC observe log"
-            );
-        }
-    }
+        .open(path)?;
+    writeln!(file, "{line}")?;
+    Ok(())
 }
 
 /// Read a durable JSONL observe log in file order. Blank lines, legacy
@@ -1301,6 +1295,47 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         reset_observe_globals();
+    }
+
+    #[test]
+    fn durable_observe_log_create_and_write_failures_are_returned() {
+        let _guard = OBSERVE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let root = std::env::temp_dir().join(format!(
+            "hkask-ifc-observe-failure-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("fixture root");
+        let record = IfcObserveRecord::for_decision(
+            IfcEnforcementPoint::ThreadDispatch,
+            "durable-observe-failure",
+            "turn-1",
+            "terminal",
+            SensitiveSink::TerminalOrSubprocess,
+            TrustLabel::UntrustedExternal,
+            vec![TaintSource::fetched_document("fetch")],
+        )
+        .expect("tainted sink records");
+        let entry = IfcObserveLogEntry::new(record);
+
+        // The parent is a regular file, so creating the log directory fails.
+        let parent_file = root.join("not-a-directory");
+        std::fs::write(&parent_file, b"file").expect("fixture parent file");
+        let create_error = append_observe_jsonl(&parent_file.join("observe.jsonl"), &entry)
+            .expect_err("create_dir_all failure must be returned");
+        assert!(!create_error.to_string().is_empty());
+
+        // The log path itself is a directory, so the append open fails.
+        let directory_path = root.join("observe-as-directory");
+        std::fs::create_dir(&directory_path).expect("fixture log directory");
+        let write_error = append_observe_jsonl(&directory_path, &entry)
+            .expect_err("open failure must be returned");
+        assert!(!write_error.to_string().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

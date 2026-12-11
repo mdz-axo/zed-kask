@@ -97,9 +97,8 @@ impl MediaViewer {
             .and_then(|ix| self.assets.get(ix))
             .map(|asset| asset.src.clone());
         for record in &listing.assets {
-            if let Some(path) = record.get("path").and_then(Value::as_str)
-                && let Err(error) =
-                    hkask_media_widget::approve_gallery_media_path(std::path::Path::new(path))
+            if let Err(error) =
+                hkask_media_widget::approve_gallery_media_path(std::path::Path::new(&record.path))
             {
                 log::warn!("failed to approve listed gallery media path: {error}");
             }

@@ -9,7 +9,8 @@ pub(crate) const WORKTREE_SPAWN: &str = "host/create_worktree_thread";
 /// The host effect that admits a Nostr sign request (D106). Same registry,
 /// same token; named in `hkask-types` so the wire and the editor agree.
 pub(crate) const NOSTR_SIGN: &str = hkask_ipc_wire::inference_ipc::NOSTR_SIGN_GRANT;
-/// Host effect admitting `InferenceMethod::WalletDbUnlock` (D110).
+/// Host effect admitting editor-hosted wallet tool calls (D110). The child
+/// gets no key material; this grant only authorizes the proxy request.
 pub(crate) const WALLET_DB_UNLOCK: &str = hkask_ipc_wire::inference_ipc::WALLET_DB_UNLOCK_GRANT;
 /// Host effect admitting `InferenceMethod::WalletSpendApprove` (D110).
 pub(crate) const WALLET_SPEND_APPROVE: &str =

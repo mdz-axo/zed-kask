@@ -532,7 +532,7 @@ fn scaffolding_for_state(body: &ScenariosBlockBody) -> ScaffoldingPrompt {
         return ScaffoldingPrompt {
             stage: "Calibrate",
             prompt: format!(
-                "You have {} pending forecast(s). Run scenario_quantify to resolve probabilities, then scenario_calibrate to apply Fermi decomposition and base-rate shrinkage.",
+                "You have {} pending forecast(s). Use scenario_quantify to compute model probabilities. Use scenario_calibrate to compare the Fermi summary with a separate, sourced historical frequency.",
                 p.pending_count
             ),
             tool_hint: "scenario_quantify".to_string(),
@@ -591,7 +591,7 @@ const PIPELINE_STAGES: &[(&str, &str, &str)] = &[
     (
         "5. Calibrate",
         "scenario_calibrate",
-        "Fermi decomposition + outside/inside estimate; no automatic correction",
+        "Fermi summary and sourced historical frequency, reported separately",
     ),
     (
         "6. Declare",

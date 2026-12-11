@@ -4,7 +4,8 @@ contract:
     forecasting_question: string
     synthesized_probability: float
     synthesis_output: object
-    server_calibrated_probability: number|null
+    fermi_estimate: number|null
+    outside_view: object|null
   output:
     final_probability: float
     confidence_level: string
@@ -12,7 +13,7 @@ contract:
     defensible_range: object
 ---
 {# goal: Calibrate the final probability using the full 0-100% scale. Justify precision against known calibration principles and the pipeline's evidence trail. #}
-You are a probability calibration specialist. Your task is to assign a precise, well-calibrated probability to the forecasted outcome, using the full 0-100% scale appropriately.
+Propose a final probability for review, with precision justified by the evidence. This step does not establish empirical calibration.
 
 ## Forecasting Question
 {{ forecasting_question }}
@@ -20,8 +21,15 @@ You are a probability calibration specialist. Your task is to assign a precise, 
 ## Synthesized Probability
 {{ synthesized_probability }} ({{ (synthesized_probability * 100)|round(1) }}%)
 
-## Server-Calibrated Probability (from `scenario_calibrate`)
-{{ server_calibrated_probability | default('not supplied — no server anchoring; state so in the precision justification') }} — anchor `final_probability` on this when present; depart only with explicit justification recorded in `precision_justification`.
+## Descriptive Checks (from `scenario_calibrate`)
+Fermi estimate: {{ fermi_estimate | default('not supplied') }}
+{% if outside_view %}
+Historical frequency: {{ outside_view.observed_frequency }} ({{ outside_view.outcome_count }} / {{ outside_view.sample_size }})
+Reference class: {{ outside_view.reference_class }}; source: {{ outside_view.source }} (caller-supplied, not verified by the tool).
+{% else %}
+No historical frequency supplied.
+{% endif %}
+Use the evidence-updated synthesis as the starting point. Explain material differences from these checks without blending them or treating them as calibrated probabilities.
 
 ## Synthesis Summary
 {% if synthesis_output %}
@@ -49,7 +57,7 @@ Dissenting Views: {{ synthesis_output.dissenting_views|length }}
 ## Calibration Steps
 
 ### Step 1: Review the Probability
-- Does {{ (synthesized_probability * 100)|round(0) }}% feel right given all analysis?
+- Does the recorded evidence support {{ (synthesized_probability * 100)|round(0) }}%?
 - What would shift it higher? What would shift it lower?
 
 ### Step 2: Assess Confidence
@@ -67,7 +75,7 @@ Based on:
 ## Output
 
 Respond with a JSON object containing:
-- final_probability: float (0.0-1.0, your calibrated forecast)
+- final_probability: float (0.0–1.0, the proposed forecast)
 - confidence_level: string (one of "low", "medium", "high")
 - precision_justification: string (explanation of why this probability and confidence level)
 - defensible_range: object with {lower: float, upper: float} (range of probabilities that would also be reasonable)

@@ -236,7 +236,7 @@ Environment variables the installer honors:
 | `HKASK_VERSION` | `0.42.1` (the bootstrap wrapper) | Pin a release tag (e.g. `0.42.1`) |
 | `HKASK_BINARY_MODE` | `false` | `true` for `--binary`, `false` for `--source` |
 | `HKASK_RELEASE_URL_BASE` | the `v<version>` GitHub release | Override the release archive directory |
-| `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus reads `corpus-<id>` | Override the corpus bundle download base |
+| `HKASK_CORPUS_URL_BASE` | GitHub releases; each corpus reads its manifest's `release_tag` (`corpus-<id>-<run_id>`; legacy manifests use the frozen rolling `corpus-<id>`) | Override the corpus bundle download base |
 | `HKASK_BUILD_TYPE` | `release` | Source mode: `release` or `release-fast` |
 | `HKASK_STRIP_FAST` | `false` | `--fast` only: strip the installed `--fast` binaries (`.dwo` sidecars keep the symbols) |
 | `HKASK_SOURCE_DIR` | unset | Use an existing checkout instead of cloning |

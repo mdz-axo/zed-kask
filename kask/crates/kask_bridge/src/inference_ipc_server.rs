@@ -578,6 +578,19 @@ impl InferenceIpcServer {
         .detach();
         let wallet_approval_tx = Arc::new(wallet_approval_tx);
 
+        // Editor-hosted wallet runtime — the child is a thin proxy, so this
+        // task owns the engine, proof store, seed, and DB passphrase.
+        let (wallet_tool_tx, mut wallet_tool_rx) = crate::wallet_runtime::wallet_tool_channel();
+        let mut wallet_runtime =
+            crate::wallet_runtime::WalletRuntime::new(wallet_approval_tx.as_ref().clone());
+        cx.spawn(async move |cx| {
+            while let Some(request) = wallet_tool_rx.recv().await {
+                wallet_runtime.handle(request, cx).await;
+            }
+        })
+        .detach();
+        crate::wallet_runtime::set_wallet_tool_sender(wallet_tool_tx);
+
         // Batch credential channel — same pattern as `list_models_tx`. The
         // GPUI-side task reads API keys from zed's `CredentialsProvider`
         // keychain and returns them via the oneshot reply channel. The tokio-
@@ -1196,11 +1209,7 @@ async fn dispatch(
             dispatch_nostr_sign(nostr_sign_tx, params.tool_grant, admitted).await
         }
 
-        // ── Wallet DB unlock, spend approval & NWC queries (D110) ───────
-        InferenceMethod::WalletDbUnlock => {
-            let admitted = crate::wallet_approval::admit_db_unlock(params.tool_grant.as_deref());
-            dispatch_wallet_approval(wallet_approval_tx, params.tool_grant, admitted).await
-        }
+        // ── Wallet spend approval & NWC queries (D110) ───────
         InferenceMethod::WalletSpendApprove => {
             let admitted = crate::wallet_approval::admit_spend(
                 params.tool_grant.as_deref(),
@@ -1214,6 +1223,19 @@ async fn dispatch(
                 params.wallet_nwc_query.as_ref(),
             );
             dispatch_wallet_approval(wallet_approval_tx, params.tool_grant, admitted).await
+        }
+        InferenceMethod::WalletToolCall => {
+            let tool_name = params.wallet_tool_name.clone().unwrap_or_default();
+            let arguments = params
+                .wallet_tool_args
+                .clone()
+                .unwrap_or_else(|| serde_json::json!({}));
+            crate::wallet_runtime::dispatch_over_ipc(
+                params.tool_grant.clone(),
+                tool_name,
+                arguments,
+            )
+            .await
         }
 
         // ── Embeddings, model listing, worktree spawn, rerank, decisions ─
@@ -1342,13 +1364,6 @@ async fn dispatch_wallet_approval(
         );
     }
     match rx_reply.await {
-        Ok(Ok(WalletApprovalResponse::DbKey {
-            passphrase,
-            seed_hex,
-        })) => InferenceOutcome::WalletDbKey {
-            passphrase: passphrase.to_string(),
-            seed_hex: seed_hex.to_string(),
-        },
         Ok(Ok(WalletApprovalResponse::SpendApproved(approval))) => {
             InferenceOutcome::WalletSpendApproved { approval }
         }

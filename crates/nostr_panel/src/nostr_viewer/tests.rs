@@ -1998,3 +1998,252 @@ fn embedded_video_marks_the_retained_widget_visible(cx: &mut TestAppContext) {
         "the embedding path re-marked the widget visible"
     );
 }
+
+static PUBLISH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Clone)]
+struct FakePublishInvoker {
+    response: std::sync::Arc<std::sync::Mutex<Result<String, InvokeError>>>,
+    calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl hkask_tool_invoker::ToolInvoker for FakePublishInvoker {
+    fn invoke_tool(
+        &self,
+        _server: &str,
+        tool: &str,
+        _args: serde_json::Value,
+    ) -> Task<Result<String, InvokeError>> {
+        self.calls.lock().expect("calls").push(tool.to_string());
+        Task::ready(self.response.lock().expect("response").clone())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PublishAction {
+    Reaction,
+    Repost,
+    Follow,
+    Delete,
+    Bookmark,
+    Mute,
+}
+
+impl PublishAction {
+    fn all() -> [Self; 6] {
+        [
+            Self::Reaction,
+            Self::Repost,
+            Self::Follow,
+            Self::Delete,
+            Self::Bookmark,
+            Self::Mute,
+        ]
+    }
+
+    fn target(self) -> &'static str {
+        match self {
+            Self::Follow => "author",
+            _ => "e1",
+        }
+    }
+
+    fn accepted_message(self) -> String {
+        match self {
+            Self::Reaction => "Reacted 👍 (NIP-25 · 1 relay(s))".into(),
+            Self::Repost => "Reposted (NIP-18 · 1 relay(s))".into(),
+            Self::Follow => "Followed (NIP-02 kind:3 · 1 relay(s))".into(),
+            Self::Delete => "Deletion requested (NIP-09 · 1 relay(s))".into(),
+            Self::Bookmark => "Bookmarked (NIP-51 kind:10003)".into(),
+            Self::Mute => "Muted author (NIP-51 kind:10000)".into(),
+        }
+    }
+
+    fn all_failed_message(self) -> String {
+        match self {
+            Self::Reaction => "Reaction 👍 failed: no relay accepted the event.".into(),
+            Self::Repost => "Repost failed: no relay accepted the event.".into(),
+            Self::Follow => "Follow list update failed: no relay accepted the kind:3 event.".into(),
+            Self::Delete => "Deletion request failed: no relay accepted the kind:5 event.".into(),
+            Self::Bookmark => "Bookmark update failed: no relay accepted.".into(),
+            Self::Mute => "Mute list update failed: no relay accepted.".into(),
+        }
+    }
+}
+
+fn publish_receipt(accepted: bool) -> String {
+    if accepted {
+        json!({
+            "published": {"id": "published-1"},
+            "relays": [{"address": "wss://relay.example", "role": "seed", "state": "accepted"}],
+            "read_back": {"found": true}
+        })
+        .to_string()
+    } else {
+        json!({
+            "published": {"id": "published-1"},
+            "relays": [{
+                "address": "wss://relay.example",
+                "role": "seed",
+                "state": "refused",
+                "reason": "down"
+            }],
+            "read_back": {"found": false}
+        })
+        .to_string()
+    }
+}
+
+fn run_publish_action(cx: &mut TestAppContext, action: PublishAction) -> (String, bool, String) {
+    let viewer = cx.new(|_| {
+        let mut viewer = NostrViewer::new();
+        viewer.follows_state = ReplaceableListState::ConfirmedEmpty;
+        viewer.bookmarks_state = ReplaceableListState::ConfirmedEmpty;
+        viewer.mutes_state = ReplaceableListState::ConfirmedEmpty;
+        viewer
+    });
+    viewer.update(cx, |viewer, cx| match action {
+        PublishAction::Reaction => {
+            viewer.send_reaction("e1".into(), "author".into(), "👍".into(), cx)
+        }
+        PublishAction::Repost => viewer.send_repost("e1".into(), "author".into(), 1, cx),
+        PublishAction::Follow => viewer.toggle_follow("author".into(), cx),
+        PublishAction::Delete => viewer.request_delete("e1".into(), 1, cx),
+        PublishAction::Bookmark => viewer.toggle_bookmark("e1".into(), cx),
+        PublishAction::Mute => viewer.toggle_mute("e1".into(), "author".into(), cx),
+    });
+    cx.run_until_parked();
+    viewer.read_with(cx, |viewer, _| {
+        assert!(viewer.reaction_in_flight.is_none());
+        viewer.reaction_feedback.clone().expect("feedback")
+    })
+}
+
+#[gpui::test]
+fn publish_feedback_preserves_each_action_message(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        if !cx.has_global::<settings::SettingsStore>() {
+            settings::init(cx);
+        }
+    });
+    let _guard = PUBLISH_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let response = std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true))));
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
+        response: response.clone(),
+        calls,
+    })));
+
+    for action in PublishAction::all() {
+        *response.lock().expect("response") = Ok(publish_receipt(true));
+        let (target, ok, message) = run_publish_action(cx, action);
+        assert_eq!(target, action.target());
+        assert!(ok);
+        assert_eq!(message, action.accepted_message());
+    }
+
+    for action in PublishAction::all() {
+        *response.lock().expect("response") = Ok(publish_receipt(false));
+        let (target, ok, message) = run_publish_action(cx, action);
+        assert_eq!(target, action.target());
+        assert!(!ok);
+        assert_eq!(message, action.all_failed_message());
+    }
+}
+
+#[gpui::test]
+fn publish_feedback_helper_preserves_error_classes(cx: &mut TestAppContext) {
+    let _guard = PUBLISH_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let viewer = cx.new(|_| NostrViewer::new());
+
+    viewer.update(cx, |viewer, cx| {
+        viewer.dispatch_publish_feedback(
+            "e1".into(),
+            Ok(Task::ready(Ok("not json".into()))),
+            "no relay".into(),
+            |_, _, _| panic!("malformed receipt must not reach the accepted closure"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    viewer.read_with(cx, |viewer, _| {
+        assert!(viewer.reaction_in_flight.is_none());
+        let (_, ok, message) = viewer.reaction_feedback.clone().expect("feedback");
+        assert!(!ok);
+        assert!(message.contains("publish response was not valid JSON"));
+    });
+
+    viewer.update(cx, |viewer, cx| {
+        viewer.dispatch_publish_feedback(
+            "e1".into(),
+            Ok(Task::ready(Err(InvokeError::Unavailable(
+                "bad\u{7}news".into(),
+            )))),
+            "no relay".into(),
+            |_, _, _| panic!("transport failure must not reach the accepted closure"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    viewer.read_with(cx, |viewer, _| {
+        let (_, ok, message) = viewer.reaction_feedback.clone().expect("feedback");
+        assert!(!ok);
+        assert!(!message.contains('\u{7}'), "transport error is sanitized");
+    });
+
+    viewer.update(cx, |viewer, cx| {
+        viewer.dispatch_publish_feedback(
+            "e1".into(),
+            Err("immediate failure".into()),
+            "no relay".into(),
+            |_, _, _| panic!("immediate failure must not reach the accepted closure"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    viewer.read_with(cx, |viewer, _| {
+        assert!(viewer.reaction_in_flight.is_none());
+        assert_eq!(
+            viewer.reaction_feedback,
+            Some(("e1".into(), false, "immediate failure".into()))
+        );
+    });
+}
+
+#[gpui::test]
+fn publish_actions_keep_the_reentrancy_guard(cx: &mut TestAppContext) {
+    let _guard = PUBLISH_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    hkask_tool_invoker::set_tool_invoker(Some(std::sync::Arc::new(FakePublishInvoker {
+        response: std::sync::Arc::new(std::sync::Mutex::new(Ok(publish_receipt(true)))),
+        calls: calls.clone(),
+    })));
+    let viewer = cx.new(|_| NostrViewer::new());
+    for action in PublishAction::all() {
+        viewer.update(cx, |viewer, cx| {
+            viewer.reaction_in_flight = Some("busy".into());
+            match action {
+                PublishAction::Reaction => {
+                    viewer.send_reaction("e1".into(), "author".into(), "👍".into(), cx)
+                }
+                PublishAction::Repost => viewer.send_repost("e1".into(), "author".into(), 1, cx),
+                PublishAction::Follow => viewer.toggle_follow("author".into(), cx),
+                PublishAction::Delete => viewer.request_delete("e1".into(), 1, cx),
+                PublishAction::Bookmark => viewer.toggle_bookmark("e1".into(), cx),
+                PublishAction::Mute => viewer.toggle_mute("e1".into(), "author".into(), cx),
+            }
+        });
+    }
+    cx.run_until_parked();
+    assert!(calls.lock().expect("calls").is_empty());
+    viewer.read_with(cx, |viewer, _| {
+        assert_eq!(viewer.reaction_in_flight.as_deref(), Some("busy"));
+        assert!(viewer.reaction_feedback.is_none());
+    });
+}

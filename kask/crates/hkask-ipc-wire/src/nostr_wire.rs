@@ -170,11 +170,39 @@ pub struct NostrNutzapWire {
     pub created_at: u64,
     pub recipient_pubkey_hex: String,
     pub mint_url: String,
+    /// The Cashu P2PK lock the editor must display and verify against every
+    /// proof before signing.
+    pub p2pk_pubkey_hex: String,
+    /// The operator-visible proof total in satoshis. The editor recomputes it
+    /// from `proofs_json` and refuses a mismatch.
+    pub amount_sats: u64,
     pub proofs_json: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_id_hex: Option<String>,
     #[serde(default)]
     pub content: String,
+}
+
+/// Sum the `amount` field of each Cashu proof JSON object with checked
+/// arithmetic. The editor uses this independently of the child-asserted
+/// total so the approval modal shows the value actually being signed.
+pub fn sum_nutzap_proof_amounts(proofs_json: &[String]) -> Result<u64, String> {
+    if proofs_json.is_empty() {
+        return Err("nutzap must include at least one Cashu proof".to_string());
+    }
+    let mut total = 0u64;
+    for proof in proofs_json {
+        let value: serde_json::Value = serde_json::from_str(proof)
+            .map_err(|_| "nutzap proof entry is not valid JSON".to_string())?;
+        let amount = value
+            .get("amount")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| "nutzap proof is missing a u64 amount".to_string())?;
+        total = total
+            .checked_add(amount)
+            .ok_or_else(|| "nutzap proof amount overflows u64".to_string())?;
+    }
+    Ok(total)
 }
 
 /// Wire payload for requesting an editor-signed NIP-25 `kind: 7` reaction
@@ -653,12 +681,59 @@ pub struct NostrPublishResponseWire {
     pub read_back: Option<NostrPublishReadBackWire>,
 }
 
+/// The Blossom URL extension for a MIME type.
+///
+/// The mapping is exact after trimming and ASCII-lowercasing: parameterized
+/// MIME values (for example `video/mp4; codecs=...`) are not stripped and
+/// return `None`. Callers that append the extension directly use
+/// `unwrap_or("")`, preserving the historical empty suffix.
+#[must_use]
+pub fn blossom_extension_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "video/mp4" => Some(".mp4"),
+        "video/quicktime" => Some(".mov"),
+        "video/webm" => Some(".webm"),
+        "image/jpeg" => Some(".jpg"),
+        "image/png" => Some(".png"),
+        "image/gif" => Some(".gif"),
+        "image/webp" => Some(".webp"),
+        "audio/mpeg" => Some(".mp3"),
+        "audio/wav" => Some(".wav"),
+        "audio/ogg" => Some(".ogg"),
+        "audio/mp4" => Some(".m4a"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn tag(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| (*part).to_string()).collect()
+    }
+
+    #[test]
+    fn blossom_extension_preserves_the_exact_mime_mapping() {
+        let cases = [
+            ("video/mp4", ".mp4"),
+            ("video/quicktime", ".mov"),
+            ("video/webm", ".webm"),
+            ("image/jpeg", ".jpg"),
+            ("image/png", ".png"),
+            ("image/gif", ".gif"),
+            ("image/webp", ".webp"),
+            ("audio/mpeg", ".mp3"),
+            ("audio/wav", ".wav"),
+            ("audio/ogg", ".ogg"),
+            ("audio/mp4", ".m4a"),
+        ];
+        for (mime, extension) in cases {
+            assert_eq!(blossom_extension_for_mime(mime), Some(extension));
+        }
+        assert_eq!(blossom_extension_for_mime("  Video/MP4\t"), Some(".mp4"));
+        assert_eq!(blossom_extension_for_mime("video/mp4; codecs=avc1"), None);
+        assert_eq!(blossom_extension_for_mime("application/octet-stream"), None);
     }
 
     /// expect: an event within the bounds is carried whole and marked uncut.

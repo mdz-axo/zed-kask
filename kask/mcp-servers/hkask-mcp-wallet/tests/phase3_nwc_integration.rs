@@ -56,12 +56,6 @@ impl MockNwcApprovalPort {
 
 #[async_trait]
 impl ApprovalPort for MockNwcApprovalPort {
-    async fn request_db_unlock(
-        &self,
-    ) -> Result<(Zeroizing<String>, Zeroizing<[u8; 64]>), ApprovalError> {
-        Ok((Zeroizing::new("e".repeat(64)), Zeroizing::new([3u8; 64])))
-    }
-
     async fn request_spend_approval(
         &self,
         request: WalletSpendRequestWire,

@@ -32,13 +32,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use hkask_mcp_kata_kanban::test_support::{
-    UnavailableWorktreeSpawn, make_server_shared_idempotency, make_server_with_shared_driver,
+    UnavailableWorktreeSpawn, make_server, make_server_shared_idempotency,
+    make_server_with_shared_driver,
 };
 use hkask_mcp_test_support::parse_envelope as parse;
-
-fn make_server() -> KanbanServer {
-    make_server_with_shared_driver().0
-}
 
 async fn create_board(server: &KanbanServer, name: &str, key: Option<&str>) -> serde_json::Value {
     let out = server

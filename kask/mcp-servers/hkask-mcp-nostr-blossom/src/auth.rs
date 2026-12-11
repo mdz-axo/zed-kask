@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use base64::Engine as _;
 use hkask_nostr_core::Event;
+pub use hkask_types::hashing::is_lower_hex_64 as is_valid_sha256_hex;
 
 /// Maximum clock skew allowed for `created_at` in the future (60 seconds).
 pub const CLOCK_SKEW_SECS: u64 = 60;
@@ -81,12 +82,6 @@ fn decode_base64_any(encoded: &str) -> Option<Vec<u8>> {
         .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(trimmed))
         .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(trimmed))
         .ok()
-}
-
-pub fn is_valid_sha256_hex(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub fn normalize_server_domain(raw: &str) -> String {

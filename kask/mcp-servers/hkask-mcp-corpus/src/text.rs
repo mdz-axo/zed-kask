@@ -14,9 +14,3 @@ pub(crate) fn source_component(source: &str) -> String {
     }
     encoded
 }
-
-/// Strip Project Gutenberg headers and footers from text.
-/// Delegates to the pure free function in `hkask_memory::text_chunking`.
-pub(crate) fn strip_gutenberg_headers(text: &str) -> String {
-    hkask_memory::strip_gutenberg_headers(text)
-}

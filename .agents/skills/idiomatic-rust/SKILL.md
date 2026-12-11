@@ -348,7 +348,15 @@ the skill folder.
 ### idiomatic-rust-challenge
 
 1. **Apply the proposal to the crate** with `edit_file`, so the compiler can see it. Applying edits the working tree: do it when the request is to make the change. When the request is for a design only, do not apply — `IR-2` then returns `undetermined`, and the design is delivered as unverified with the offer to apply it.
-2. If preflight found the LSP tools unavailable, do not run this step and do not claim convergence: report `lsp_tools_unavailable` / `unverified` with `reference_results: []`. Otherwise issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the `unsafe` grep. Then run Miri if `unsafe.txt` is not empty, and run the **Compiler facts** filter. Never substitute grep output for `find_references` output.
+2. If preflight found the LSP tools unavailable, do not run this step and do not claim convergence: report `lsp_tools_unavailable` / `unverified` with `reference_results: []`. Otherwise issue together, since none reads another's result: the clippy capture into `proposed.jsonl`, **`find_references`** on each type being changed (pass each output as returned in `reference_results`), and the `unsafe` grep. Then, if `unsafe.txt` is not empty, run Miri under both memory models and record both:
+
+   - `cargo +nightly miri test -p <crate>` (Stacked Borrows, default)
+   - `MIRIFLAGS="-Zmiri-tree-borrows" cargo +nightly miri test -p <crate>`
+
+   For allocation-free unsafe cores, add a bounded Kani harness. For FFI-heavy
+   code, consider `cargo-careful`. A single Miri configuration is not sufficient
+   evidence for an `unsafe` design. Then run the **Compiler facts** filter.
+   Never substitute grep output for `find_references` output.
 3. Render `idiomatic-rust/idiomatic-rust-challenge` with the new `facts.json` and execute it: find the gaps where the design fails the original problem, misses scenarios or leaves state transitions unhandled, citing specific types or functions and the diagnostic codes that confirm them; test edge cases for each type (empty inputs, maximum values, concurrent access, errors at each step, mid-operation shutdown); challenge the proposal's claims of correctness, performance and safety with counterexamples; connect the design to std types, popular crates, RFCs and API guidelines; produce a refinement directive for each gap or edge case.
 4. Run `IR-2`, then append the experiment record.
 5. If the run ends on anything but `converged` with `compile_errors` among the reasons, the tree must not be left broken: undo your own edits with `edit_file` and say so in the report.
@@ -356,24 +364,29 @@ the skill folder.
 ## Curated external idiom annex
 
 Six rules from leonardomso/rust-skills (MIT), pinned to upstream commit
-`fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9` (master as of 2026-06-14; 265 rules,
-"current for Rust 1.96 / 2024 edition" per the upstream README). Selected from
+`0e94a9e517cb2539bfd30694f5d785f610c27374` (master as of 2026-11-26; 268 rules,
+"current for Rust 1.100 / 2024 edition" per the upstream README). Selected from
 categories clippy does not lint — the gap the codified-lint oracle cannot
 close. Every entry is intrinsic guidance (P) until verified against the
 compiler/clippy oracles: cite the rule, then check the code.
 
 **Refresh trigger:** refresh this annex when the local toolchain's minor
-version advances past the pinned Rust version (the workspace is on 1.98.1), or
-when upstream changes a pinned rule. Last refreshed 2026-11-09. The pinned
+version advances past the pinned Rust version (the workspace is on 1.100.0), or
+when upstream changes a pinned rule. Last refreshed 2026-12-04. The pinned
 commit is what the links below resolve against; update the pin and the links
 together.
 
-- [serde-enum-representation](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/serde-enum-representation.md) — choose enum tagging deliberately: externally, internally, adjacently tagged, or untagged.
-- [serde-try-from-validate](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/serde-try-from-validate.md) — validate while deserializing with `#[serde(try_from = "Raw")]`.
-- [mem-drop-order](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/mem-drop-order.md) — struct fields drop top-to-bottom, locals in reverse declaration order; control drop order deliberately.
-- [unsafe-extern-block](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/unsafe-extern-block.md) — Rust 2024: wrap `extern` blocks in `unsafe extern { }` and annotate each item `safe` or `unsafe`.
-- [unsafe-no-mangle-unsafe](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/unsafe-no-mangle-unsafe.md) — Rust 2024: `#[unsafe(no_mangle)]`, `#[unsafe(export_name = "...")]`, `#[unsafe(link_section = "...")]` — not the bare attribute forms.
-- [async-cancel-safety](https://raw.githubusercontent.com/leonardomso/rust-skills/fd2a861ab0406a4ac536a55274d14ea6fd1ca9c9/rules/async-cancel-safety.md) — futures used in `tokio::select!` branches must be cancellation-safe.
+- [serde-enum-representation](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/serde-enum-representation.md) — choose enum tagging deliberately: externally, internally, adjacently tagged, or untagged.
+- [serde-try-from-validate](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/serde-try-from-validate.md) — validate while deserializing with `#[serde(try_from = "Raw")]`.
+- [mem-drop-order](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/mem-drop-order.md) — struct fields drop top-to-bottom, locals in reverse declaration order; control drop order deliberately.
+- [unsafe-extern-block](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/unsafe-extern-block.md) — Rust 2024: wrap `extern` blocks in `unsafe extern { }` and annotate each item `safe` or `unsafe`.
+- [unsafe-no-mangle-unsafe](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/unsafe-no-mangle-unsafe.md) — Rust 2024: `#[unsafe(no_mangle)]`, `#[unsafe(export_name = "...")]`, `#[unsafe(link_section = "...")]` — not the bare attribute forms.
+- [async-cancel-safety](https://raw.githubusercontent.com/leonardomso/rust-skills/0e94a9e517cb2539bfd30694f5d785f610c27374/rules/async-cancel-safety.md) — futures used in `tokio::select!` branches must be cancellation-safe.
+
+Do not enable `clippy::pedantic` wholesale as a gate. On `hkask-types`
+(2026-12-04) it produced 623 warnings, dominated by `doc_markdown` (296) and
+`must_use_candidate` (200). Prefer a small named lint set with a baseline
+ratchet; treat `pedantic` as an audit signal, not a merge gate.
 
 ## Reference-model retrieval for the Rust guides
 

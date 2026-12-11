@@ -201,7 +201,7 @@ vocabulary: `implements`, `constrained-by`, `derived-from`.
 | DIAG-MEDIA-PANEL-001 | panel/viewer/request-lifecycle structure | `crates/media_panel/src/media_panel.rs:97-118` | code-only — no published reference model cited | — |
 | DIAG-MEDIA-PANEL-002 | request epoch state machine | `crates/media_panel/src/media_viewer/gallery.rs:16-120` | code-only — no published reference model cited | — |
 | DIAG-MEM-ARCH | editor/bridge/memory/storage lanes | `kask/crates/kask_bridge/src/memory.rs:86-119` | SQLCIPHER, SQLITE_VEC, DATA_SYSTEMS, WOZNIAK_MEMORY | constrained-by |
-| DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1081` | PKO | constrained-by |
+| DIAG-MEM-THERAPY-TOOLS | therapy tools → curator.db | `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:924` | PKO | constrained-by |
 | DIAG-MEM-WHO | public/private memory access boundaries | `kask/crates/kask_bridge/src/memory/ingest.rs:211-555` | SQLCIPHER | constrained-by |
 | DIAG-ONT-001 | bridge crate and dependent set | `kask/crates/hkask-bridge-ontology/src/hkask_bridge_ontology.rs:91-110` | DATACUBE, PKO | constrained-by |
 | DIAG-ONT-002 | dual-axis/domain-supplement dispatch | `kask/crates/hkask-bridge-ontology/src/axis.rs:203-381` | DATACUBE, PKO | constrained-by |

@@ -213,6 +213,16 @@ pub struct BundleManifest {
     /// rides it.
     pub display_name: String,
     pub run_id: String,
+    /// The GitHub release tag this bundle's assets are published under
+    /// (`corpus-<source_id>-<run_id>`). Per-run tags make a published
+    /// corpus immutable: an editor release's pinned manifest keeps resolving
+    /// to its own assets after later corpus runs publish. Absent on manifests
+    /// written before per-run tags; the installer then falls back to the
+    /// legacy rolling `corpus-<source_id>` tag, so an already-installed
+    /// manifest keeps admitting and a pre-versioning editor release keeps
+    /// installing its pinned corpus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_tag: Option<String>,
     pub expected_dimensions: usize,
     pub expected_passage_count: usize,
     /// SHA-256 of the assembled, rekeyed database.
@@ -258,6 +268,18 @@ impl BundleManifest {
         {
             return Err(FederatedRecallError::InvalidManifest(
                 "bundle manifest requires a non-empty source id, display name, run id, bundle key, positive dimensions and passage count, and at least one asset"
+                    .to_string(),
+            ));
+        }
+        if let Some(tag) = &manifest.release_tag
+            && (tag.trim().is_empty()
+                || tag.len() > 100
+                || !tag
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+        {
+            return Err(FederatedRecallError::InvalidManifest(
+                "bundle release_tag must be a non-empty safe tag name of at most 100 characters (ASCII alphanumerics, '.', '_' or '-')"
                     .to_string(),
             ));
         }

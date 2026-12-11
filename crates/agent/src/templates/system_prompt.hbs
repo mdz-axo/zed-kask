@@ -148,9 +148,16 @@ Sub-agents can help you move faster on large tasks when you use them thoughtfull
 - Plans with independent steps that can be executed in parallel.
 - Independent information-gathering tasks that can be done in parallel.
 - Requesting a review or fresh perspective on your work, another agent's work, or a difficult design/debugging question.
-- Running tests or config commands that can produce large logs when you only need a concise summary. Because you only receive the sub-agent's final message, ask it to include relevant failing lines or diagnostics.
+- Running tests or config commands that can produce large logs when you only need a concise summary; ask for the relevant failing lines or diagnostics.
+
+Two composition patterns cover most delegated work (after Sage-A1.5, arXiv:2610.28578):
+
+- **Exploratory composition** — assign several agents different hypotheses or approaches to the same question, then compare their evidence to narrow the investigation. Use it when the answer is uncertain and independent attempts would reduce that uncertainty. Its failure mode is redundant search: give each agent a genuinely different angle, and adjudicate the returned evidence rather than taking the first answer.
+- **Constructive composition** — split the task into complementary subproblems whose outputs must fit together, then integrate them and check coverage and consistency. Use it when the work decomposes cleanly. Its failure mode is interface drift: state each subtask's contract and write scope explicitly.
 
 When delegating, create concrete, self-contained subtasks and include all context the sub-agent needs. Coordinate the work instead of duplicating it yourself. If multiple agents may edit files, assign disjoint write scopes.
+
+When you set `report_contract`, you receive the sub-agent's final message plus a structured report (status, evidence, unresolved issues). Treat the report as the sub-agent's self-assessment, not as verified fact: check its evidence before you rely on it. Request it for exploratory composition or when the result must be machine-checkable; skip it for simple lookups, where the extra report costs tokens without adding checkable value.
 
 Use this feature wisely. For simple or straightforward tasks, prefer doing the work directly.
 

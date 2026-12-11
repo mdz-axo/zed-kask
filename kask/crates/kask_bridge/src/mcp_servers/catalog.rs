@@ -95,6 +95,11 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // provisioning, so the curator MCP server reads from the same
             // `agents/curator/curator.db` the agent writes curator copies to.
             "HKASK_CURATOR_DB",
+            // Private curator DB path override. The child resolves the same
+            // `HKASK_CURATOR_PRIVATE_DB` override as the editor; without this
+            // allowlist entry the governed child would silently open the
+            // default private path while the editor honors the override.
+            "HKASK_CURATOR_PRIVATE_DB",
             // The mapped `HKASK_WEBID` — `mcp_env()` injects this from
             // `HKASK_CURATOR_WEBID` (consumed in the parent process). Must be
             // in the allowlist so the per-server filter passes it through to
@@ -348,6 +353,11 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
             // (the same non-secret DB-path pattern as HKASK_KANBAN_DB and
             // HKASK_RESEARCH_DB).
             "HKASK_EXPERIMENTATION_DB",
+            // IPC bridge socket — `dispatch_destination` routes the
+            // experiment-dispatch inference call through zed's
+            // LanguageModelRegistry when this is set (the same non-secret
+            // socket path scenarios/media carry in config_env).
+            "HKASK_INFERENCE_SOCKET",
             // Evaluator-reliability rule settings (no-headroom threshold
             // ratified 2026-12-08; budget runs per variant provisional).
             "HKASK_EXPERIMENTATION_RELIABILITY_NO_HEADROOM_BASELINE_PASS_RATE",
@@ -426,10 +436,9 @@ pub const BUILT_IN_MCP_SERVERS: &[BuiltinMcpServer] = &[
         id: "wallet",
         binary: "hkask-mcp-wallet",
         description: "Cashu + Lightning wallet (D110) — SQLCipher proof store, NUT-04/05/07/08/09/11/12/13/19, BOLT11 validation, and editor-gated spend approval",
-        // No credentials via launch env, by design: SQLCipher DB passphrase
-        // is retrieved over the authenticated HKASK_INFERENCE_SOCKET handshake
-        // (`host/wallet_db_unlock`), while the BIP-39 seed and NWC URI never
-        // leave the editor keychain.
+        // No credentials via launch env, by design: the editor-hosted
+        // wallet engine owns the SQLCipher passphrase and spend-capable seed.
+        // The child is a thin IPC proxy and receives neither.
         credentials: &[],
         config_env: &[
             "HKASK_DATA_DIR",

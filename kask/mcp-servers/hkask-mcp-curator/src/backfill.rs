@@ -24,42 +24,6 @@ fn model_is_mismatched(stored: Option<&str>, requested: &str, actual: Option<&st
     }
 }
 
-/// Paginate `h_mems_by_prefix_since` from `0001-01-01T00:00:00Z` so scans never
-/// silently truncate at the 100,000-row per-page cap.
-pub(crate) fn scan_hmems_by_prefix_uncapped(
-    memory: &hkask_memory::MemoryStore,
-    prefix: &str,
-) -> Result<Vec<hkask_storage::HMem>, hkask_memory::MemoryStoreError> {
-    const PAGE_CAP: usize = 100_000;
-    let mut cursor = chrono::DateTime::from_timestamp(-62_135_596_800, 0).unwrap_or_default();
-    let mut seen_ids = std::collections::HashSet::new();
-    let mut all = Vec::new();
-    loop {
-        let page = memory.h_mems_by_prefix_since(prefix, cursor)?;
-        let page_len = page.len();
-        let mut max_ts = cursor;
-        let mut added = 0usize;
-        for row in page {
-            if row.observed_at > max_ts {
-                max_ts = row.observed_at;
-            }
-            if seen_ids.insert(row.id) {
-                all.push(row);
-                added += 1;
-            }
-        }
-        if page_len < PAGE_CAP {
-            break;
-        }
-        cursor = if added == 0 {
-            max_ts + chrono::Duration::nanoseconds(1)
-        } else {
-            max_ts
-        };
-    }
-    Ok(all)
-}
-
 /// Missing-passage backfill: h_mems whose exact canonical passage has no
 /// embedding row.
 pub(crate) async fn backfill_missing_passages(
@@ -67,7 +31,7 @@ pub(crate) async fn backfill_missing_passages(
     memory: &hkask_memory::MemoryStore,
     dry_run: bool,
 ) -> Result<serde_json::Value, McpToolError> {
-    let mut active = scan_hmems_by_prefix_uncapped(memory, "")
+    let mut active = hkask_memory::scan_hmems_by_prefix_uncapped(memory, "")
         .map_err(|e| map_memory_store_error(e, "Failed to scan active h_mems"))?;
     active.sort_by_key(|row| std::cmp::Reverse(row.observed_at));
 

@@ -44,6 +44,12 @@ pub enum DeleteOutcome {
     },
     /// Removed the last owner and unlinked the blob file.
     BlobDeleted,
+    /// Removed the last owner, but the file could not be unlinked (or the
+    /// metadata finalize failed). A tombstone remains and startup retries the
+    /// cleanup; this is never reported as a completed delete.
+    BlobDeletePending {
+        reason: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -123,13 +129,28 @@ impl BlobStore {
                  pubkey_hex TEXT NOT NULL,
                  PRIMARY KEY (sha256, pubkey_hex)
              );
-             CREATE INDEX IF NOT EXISTS idx_owners_pubkey ON owners(pubkey_hex);",
+             CREATE INDEX IF NOT EXISTS idx_owners_pubkey ON owners(pubkey_hex);
+             CREATE TABLE IF NOT EXISTS pending_deletions (
+                 sha256 TEXT PRIMARY KEY REFERENCES blobs(sha256) ON DELETE CASCADE,
+                 requested_at INTEGER NOT NULL
+             );",
         )
         .map_err(StorageError::db("failed to initialize Blossom schema"))?;
-        Ok(Self {
+        let store = Self {
             root,
             conn: Mutex::new(conn),
-        })
+        };
+        // Retry tombstones from a prior process. Failure stays visible in the
+        // log and in `pending_deletions`; it is not reported as a successful
+        // delete.
+        if let Err(error) = store.retry_pending_deletions() {
+            tracing::warn!(
+                target: "hkask.mcp.blossom",
+                %error,
+                "startup could not finish all pending blob deletions"
+            );
+        }
+        Ok(store)
     }
 
     pub fn root(&self) -> &Path {
@@ -193,7 +214,10 @@ impl BlobStore {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let (count, total): (i64, i64) = conn
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs",
+                "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM blobs b
+                                 WHERE NOT EXISTS (
+                                     SELECT 1 FROM pending_deletions p WHERE p.sha256 = b.sha256
+                                 )",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -207,7 +231,11 @@ impl BlobStore {
     pub fn get_blob(&self, sha256: &str) -> Result<Option<BlobRecord>, StorageError> {
         let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         conn.query_row(
-            "SELECT sha256, mime_type, size, uploaded_at FROM blobs WHERE sha256 = ?1",
+            "SELECT sha256, mime_type, size, uploaded_at FROM blobs b
+             WHERE b.sha256 = ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM pending_deletions p WHERE p.sha256 = b.sha256
+               )",
             params![sha256],
             |row| {
                 Ok(BlobRecord {
@@ -250,6 +278,9 @@ impl BlobStore {
                      WHERE o.pubkey_hex = ?1
                        AND (?2 IS NULL OR b.uploaded_at >= ?2)
                        AND (?3 IS NULL OR b.uploaded_at <= ?3)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pending_deletions p WHERE p.sha256 = b.sha256
+                       )
                      ORDER BY b.uploaded_at DESC, b.sha256 ASC
                      LIMIT ?4",
                 )
@@ -271,9 +302,12 @@ impl BlobStore {
             let mut stmt = conn
                 .prepare(
                     "SELECT sha256, mime_type, size, uploaded_at
-                     FROM blobs
+                     FROM blobs b
                      WHERE (?1 IS NULL OR uploaded_at >= ?1)
                        AND (?2 IS NULL OR uploaded_at <= ?2)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pending_deletions p WHERE p.sha256 = b.sha256
+                       )
                      ORDER BY uploaded_at DESC, sha256 ASC
                      LIMIT ?3",
                 )
@@ -349,6 +383,12 @@ impl BlobStore {
         pubkey_hex: &str,
         max_bytes: u64,
     ) -> Result<CommitOutcome, StorageError> {
+        // A tombstoned blob is logically gone. Finish its cleanup before a
+        // same-hash upload can reuse the path, otherwise the pending unlink
+        // could delete the newly uploaded bytes.
+        if self.pending_deletion_exists(sha256)? {
+            self.retry_pending_deletion(sha256)?;
+        }
         let dest = self.blob_path(sha256);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
@@ -440,8 +480,12 @@ impl BlobStore {
         })
     }
 
-    /// Remove `pubkey_hex`'s ownership of `sha256`. Unlinks the blob file and
-    /// deletes the `blobs` row only when zero owners remain.
+    /// Remove `pubkey_hex`'s ownership of `sha256`.
+    ///
+    /// The last owner transitions the blob into a durable tombstone first.
+    /// The file is then unlinked and the metadata finalized. An unlink or
+    /// finalize failure is reported as `BlobDeletePending`; the tombstone is
+    /// retried at startup and excluded from reads/stats until cleanup finishes.
     pub fn delete_owner(
         &self,
         sha256: &str,
@@ -478,15 +522,32 @@ impl BlobStore {
             )
             .map_err(StorageError::db("remaining owners query failed"))?;
         if remaining == 0 {
-            tx.execute("DELETE FROM blobs WHERE sha256 = ?1", params![sha256])
-                .map_err(StorageError::db("delete blob row failed"))?;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            tx.execute(
+                "INSERT OR IGNORE INTO pending_deletions (sha256, requested_at) VALUES (?1, ?2)",
+                params![sha256, now as i64],
+            )
+            .map_err(StorageError::db("failed to record deletion tombstone"))?;
             tx.commit()
                 .map_err(StorageError::db("failed to commit blob deletion"))?;
-            let path = self.blob_path(sha256);
-            if path.exists() {
-                let _ = std::fs::remove_file(&path);
+            drop(conn);
+
+            match self.retry_pending_deletion(sha256) {
+                Ok(()) => Ok(DeleteOutcome::BlobDeleted),
+                Err(error) => {
+                    let reason = error.to_string();
+                    tracing::warn!(
+                        target: "hkask.mcp.blossom",
+                        sha256,
+                        %reason,
+                        "blob file deletion is pending"
+                    );
+                    Ok(DeleteOutcome::BlobDeletePending { reason })
+                }
             }
-            Ok(DeleteOutcome::BlobDeleted)
         } else {
             tx.commit()
                 .map_err(StorageError::db("failed to commit owner removal"))?;
@@ -494,6 +555,85 @@ impl BlobStore {
                 remaining_owners: remaining as u64,
             })
         }
+    }
+
+    /// Number of blobs whose file cleanup is still pending.
+    pub fn pending_deletion_count(&self) -> Result<u64, StorageError> {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pending_deletions", [], |row| {
+                row.get(0)
+            })
+            .map_err(StorageError::db("pending deletion count failed"))?;
+        Ok(count.max(0) as u64)
+    }
+
+    fn pending_deletion_exists(&self, sha256: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pending_deletions WHERE sha256 = ?1)",
+            params![sha256],
+            |row| row.get(0),
+        )
+        .map_err(StorageError::db("pending deletion lookup failed"))
+    }
+
+    fn pending_deletion_hashes(&self) -> Result<Vec<String>, StorageError> {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stmt = conn
+            .prepare("SELECT sha256 FROM pending_deletions ORDER BY requested_at, sha256")
+            .map_err(StorageError::db("pending deletion list prepare failed"))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(StorageError::db("pending deletion list failed"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::db("pending deletion row decode failed"))
+    }
+
+    /// Retry every tombstone. The first failure is returned after all entries
+    /// have been attempted; successful entries are finalized and removed.
+    pub fn retry_pending_deletions(&self) -> Result<(), StorageError> {
+        let mut first_error = None;
+        for sha256 in self.pending_deletion_hashes()? {
+            if let Err(error) = self.retry_pending_deletion(&sha256) {
+                tracing::warn!(
+                    target: "hkask.mcp.blossom",
+                    sha256 = %sha256,
+                    %error,
+                    "pending blob deletion still blocked"
+                );
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn retry_pending_deletion(&self, sha256: &str) -> Result<(), StorageError> {
+        let path = self.blob_path(sha256);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(StorageError::io("failed to unlink tombstoned blob")(error));
+            }
+        }
+        self.finalize_deletion(sha256)
+    }
+
+    fn finalize_deletion(&self, sha256: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(StorageError::db("failed to begin deletion finalize"))?;
+        tx.execute("DELETE FROM blobs WHERE sha256 = ?1", params![sha256])
+            .map_err(StorageError::db("failed to finalize blob row deletion"))?;
+        tx.commit()
+            .map_err(StorageError::db("failed to commit deletion finalize"))
     }
 }
 
@@ -562,6 +702,80 @@ mod staging_tests {
                 .as_slice(),
             bytes_b.as_slice()
         );
+    }
+}
+
+#[cfg(test)]
+mod deletion_tests {
+    use super::*;
+    use sha2::{Digest as _, Sha256};
+    use std::io::Write as _;
+
+    fn store_with_blob() -> (tempfile::TempDir, BlobStore, String, String) {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let store = BlobStore::open(directory.path().join("store")).expect("open store");
+        let bytes = b"tombstone test payload";
+        let sha256 = hex::encode(Sha256::digest(bytes));
+        let owner = "a".repeat(64);
+        let (staged, mut file) = store.create_staged_file().expect("stage");
+        file.write_all(bytes).expect("write staged");
+        drop(file);
+        store
+            .commit_blob(
+                &staged,
+                &sha256,
+                "application/octet-stream",
+                bytes.len() as u64,
+                &owner,
+                0,
+            )
+            .expect("commit blob");
+        (directory, store, sha256, owner)
+    }
+
+    #[test]
+    fn last_owner_delete_unlinks_file_then_finalizes() {
+        let (_directory, store, sha256, owner) = store_with_blob();
+        let path = store.blob_path(&sha256);
+        assert!(matches!(
+            store.delete_owner(&sha256, &owner).expect("delete"),
+            DeleteOutcome::BlobDeleted
+        ));
+        assert!(!path.exists(), "blob file must be gone");
+        assert!(store.get_blob(&sha256).expect("get").is_none());
+        assert_eq!(store.pending_deletion_count().expect("pending"), 0);
+    }
+
+    #[test]
+    fn unlink_failure_leaves_a_retryable_tombstone_not_a_false_success() {
+        let (directory, store, sha256, owner) = store_with_blob();
+        let path = store.blob_path(&sha256);
+        std::fs::remove_file(&path).expect("remove fixture file");
+        std::fs::create_dir(&path).expect("directory makes unlink fail deterministically");
+
+        let outcome = store.delete_owner(&sha256, &owner).expect("delete");
+        assert!(
+            matches!(outcome, DeleteOutcome::BlobDeletePending { .. }),
+            "unlink failure must not be reported as deleted: {outcome:?}"
+        );
+        assert!(path.exists(), "failed unlink must leave the path in place");
+        assert_eq!(store.pending_deletion_count().expect("pending"), 1);
+        assert!(
+            store.get_blob(&sha256).expect("get").is_none(),
+            "tombstoned blobs must be invisible to reads"
+        );
+        assert_eq!(
+            store.stats().expect("stats").blob_count,
+            0,
+            "tombstoned blobs must not consume quota or appear in stats"
+        );
+
+        // Startup retry finalizes once the blocking path is gone.
+        std::fs::remove_dir(&path).expect("remove blocking directory");
+        drop(store);
+        let reopened = BlobStore::open(directory.path().join("store")).expect("reopen store");
+        assert_eq!(reopened.pending_deletion_count().expect("pending"), 0);
+        assert!(reopened.get_blob(&sha256).expect("get").is_none());
     }
 }
 

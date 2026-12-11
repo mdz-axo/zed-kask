@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # CI gate: cargo clippy over the canonical kask package set — the same
 # enumeration kask/scripts/test uses (every hkask-* crate, kask_bridge,
-# dme-harness, plus the MCP servers from build/mcp-servers.txt), so the
-# lint scope can never drift from the test scope.
+# dme-harness, wa-read, plus the MCP servers from build/mcp-servers.txt),
+# so the lint scope can never drift from the test scope.
 #
 # The gate enforces the WORKSPACE LINT PROFILE and nothing more: the
 # deny-level lints pinned in the root [workspace.lints] (redundant_clone,
@@ -31,7 +31,7 @@ cd "$REPO_ROOT"
 # belt-and-braces (every server package already matches hkask-*).
 mapfile -t MCP_SERVERS < <(grep -vE '^\s*(#|$)' "$SCRIPT_DIR/build/mcp-servers.txt")
 
-PACKAGES=(-p 'hkask-*' -p kask_bridge -p dme-harness)
+PACKAGES=(-p 'hkask-*' -p kask_bridge -p dme-harness -p wa-read)
 for server in "${MCP_SERVERS[@]}"; do
   PACKAGES+=(-p "$server")
 done
@@ -41,4 +41,4 @@ if ! cargo clippy --locked "${PACKAGES[@]}"; then
   echo "FAIL: cargo clippy red over the kask package set — a workspace deny lint fired or the build failed (see the diagnostics above)." >&2
   exit 1
 fi
-echo "OK: the workspace lint profile holds over every kask crate (${#MCP_SERVERS[@]} MCP servers, hkask-*, kask_bridge, dme-harness)."
+echo "OK: the workspace lint profile holds over every kask crate (${#MCP_SERVERS[@]} MCP servers, hkask-*, kask_bridge, dme-harness, wa-read)."

@@ -220,15 +220,26 @@ neither the evidence/authority obligations nor the target draft-pack contract.
 Confirmation/stop: stop if there is no accountable expert, no real artifact,
 no evidence source, or the scope is unbounded.
 
-### Step 1: Ontology anchors and reference class
+### Step 1: Ontology anchors, domain ontologies, and reference class
 
-Ask: Which domain terms are load-bearing? What comparable artifacts or
-standards exist? Are they genuinely comparable?
+Ask: Which domain terms are load-bearing? Which established or published
+ontologies govern this domain (e.g., FIBO for financial analysis, the
+FASB/IFRS XBRL taxonomies for financial reporting, SNOMED CT for clinical)?
+Are those ontologies pinned in the `onto_anchor` ladder? What comparable
+artifacts or standards exist? Are they genuinely comparable?
 
-Call `onto_anchor` for each load-bearing term. Record the returned `term`,
-`rung`, and `source` in the profile's `anchors`; coarse or unresolved anchors
-remain visible. Select source-bound reference classes with `name`, `source`,
-and `comparability`.
+Record each named domain ontology in the profile's `domain_ontologies` with
+`name`, `authority`, `locator`, `coverage`, and `pinned`. Call `onto_anchor`
+for each load-bearing term. Record the returned `term`, `rung`, and `source`
+in the profile's `anchors`; coarse or unresolved anchors remain visible.
+Before leaving a load-bearing term coarse, check it against the named domain
+ontologies: where the named ontology defines the term, record its concept
+IRI and definition as an expert-supplied citation; where no named ontology
+covers it, it stays coarse and the expert decides whether to request a
+ladder-pinning ruling, a derived-registry ruling, or leave it coarse.
+
+Select source-bound reference classes with `name`, `source`, and
+`comparability`.
 
 Confirmation/stop: do not invent definitions. No comparable reference class
 means an evidence gap, never a synthetic prior. Record how each reference
@@ -799,6 +810,14 @@ normalized-identical descriptor pairs.
 - No board creation and no activation without separate explicit approval.
 - Do not invent criteria, anchors, weights, evidence rules, or rationale
   guidance from the model's own knowledge.
+- When criteria derive from a task request (a benchmark or eval set), run
+  `experimental-design`'s `RUBRIC-LEAK-1` answerability screen before
+  sealing: a criterion naming an identifier absent from the request is
+  implementation-form and must be disclosed as such (`named_human`
+  authority) or rewritten in the request's terms. Expert-authored criteria
+  are not exempt from disclosure — an undisclosed implementation-form
+  criterion measures the rubric author's choices, not the stated
+  requirement.
 - Do not rewrite expert criteria into longer model-written prose.
 - Do not present ResearchRubrics axes, EQM markers, Fermi branches, or any
   other framework as a universal domain taxonomy.

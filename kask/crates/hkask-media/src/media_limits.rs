@@ -25,3 +25,13 @@ pub const MAX_LAYERS_TRANSCRIPT_LIMIT: u32 = 1000;
 /// The media/nostr panels read `kask.media.stream_max_height` and pass it to
 /// the widget's yt-dlp format selector; this is the shared default.
 pub const DEFAULT_STREAM_MAX_HEIGHT: u32 = 720;
+/// Maximum encoded image bytes accepted by the vision loader.
+pub const MAX_VISION_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Maximum source video dimension accepted before scaler/frame allocation.
+pub const MAX_VIDEO_FRAME_DIMENSION: u32 = 8192;
+/// Maximum packed BGRA bytes for one decoded video frame.
+pub const MAX_VIDEO_FRAME_BYTES: usize = 512 * 1024 * 1024;
+/// Wall-clock budget for one yt-dlp resolution or version probe.
+pub const YT_DLP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Maximum stdout or stderr bytes retained from one yt-dlp invocation.
+pub const YT_DLP_MAX_OUTPUT_BYTES: usize = 1024 * 1024;

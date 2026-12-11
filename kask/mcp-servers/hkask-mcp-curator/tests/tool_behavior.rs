@@ -3288,6 +3288,112 @@ async fn memory_update_reports_its_embedding_call_in_usage() {
 }
 
 #[tokio::test]
+async fn memory_update_preserves_tool_observed_value() {
+    let (server, memory) = make_server_with_embeddings();
+    let entity = "revision:observation";
+    let observed = serde_json::json!({"reading": 17});
+    let row = hkask_storage::HMem::new(entity, "result", observed.clone(), WebID::new())
+        .with_confidence(hkask_types::Confidence::new(0.5))
+        .with_provenance(hkask_storage::Provenance::ToolObserved);
+    let id = row.id;
+    let passage = hkask_memory::semantic_passage_for_h_mem(&row).expect("observation passage");
+    memory.store(row).expect("seed observation");
+    memory
+        .store_embedding(entity, &unit_vector(), "test-model", Some(&passage))
+        .expect("seed observation embedding");
+
+    let refusal = server
+        .memory_update(Parameters(MemoryUpdateRequest {
+            h_mem_id: id.to_string(),
+            new_confidence: 0.6,
+            new_value: Some(serde_json::json!({"reading": 18}).into()),
+            reason: None,
+        }))
+        .await
+        .expect_err("a changed value cannot replace a tool observation");
+    assert!(refusal.message.contains("tool_observed"));
+    let original = memory
+        .get_by_id(&id)
+        .expect("lookup succeeds")
+        .expect("observation remains");
+    assert_eq!(original.value, observed);
+    assert_eq!(original.provenance, hkask_storage::Provenance::ToolObserved);
+
+    let interpretation = invoke_tool!(
+        server,
+        memory_insert,
+        MemoryInsertRequest {
+            entity: "revision:interpretation".into(),
+            attribute: "finding".into(),
+            value: serde_json::json!("Check instrument calibration").into(),
+            evidence_h_mem_id: id.to_string(),
+            note: None,
+        }
+    );
+    assert_eq!(interpretation["evidence_h_mem_id"], id.to_string());
+    for new_value in [None, Some(observed.clone().into())] {
+        let high_water = memory.max_h_mem_rowid().expect("read high-water rowid");
+        let response = invoke_tool!(
+            server,
+            memory_update,
+            MemoryUpdateRequest {
+                h_mem_id: id.to_string(),
+                new_confidence: 0.6,
+                new_value,
+                reason: None,
+            }
+        );
+        assert_eq!(response["h_mem_id"], id.to_string());
+        assert_eq!(response["semantic_recall"], "unchanged");
+        assert!(memory.max_h_mem_rowid().expect("read high-water rowid") > high_water);
+        let rows = memory
+            .query_deduped_untouched(entity)
+            .expect("read current revision");
+        assert_eq!(rows.len(), 1);
+        let current = &rows[0];
+        assert_eq!(current.value, observed);
+        assert_eq!(current.id, id);
+        assert_eq!(current.observed_at, original.observed_at);
+        assert_eq!(current.provenance, hkask_storage::Provenance::ToolObserved);
+        assert!(current.confidence.value() > original.confidence.value());
+    }
+    let resolution = invoke_tool!(
+        server,
+        memory_resolve_contradiction,
+        MemoryResolveContradictionRequest {
+            h_mem_ids: vec![
+                id.to_string(),
+                interpretation["h_mem_id"]
+                    .as_str()
+                    .expect("interpretation ID")
+                    .to_owned()
+            ],
+            strategy: "update_confidence".into(),
+            target_h_mem_id: id.to_string(),
+            new_confidence: Some(0.4),
+            reason: "Interpretation calls the reading into question".into(),
+        }
+    );
+    assert_eq!(resolution["target_h_mem_id"], id.to_string());
+    let rows = memory
+        .query_deduped_untouched("revision:interpretation")
+        .expect("read interpretation");
+    assert_eq!(rows[0].value["evidence"][0], id.to_string());
+    let source = memory
+        .get_by_id(&id)
+        .expect("lookup succeeds")
+        .expect("resolve evidence ID");
+    assert_eq!(source.observed_at, original.observed_at);
+    assert_eq!(source.value, observed);
+    assert_eq!(source.confidence.value(), 0.4);
+    assert!(
+        memory
+            .has_embedding_for_passage(entity, &passage)
+            .expect("inspect retained passage")
+    );
+}
+
+#[tokio::test]
 async fn memory_update_derives_and_embeds_revised_object() {
     let (server, memory) = make_server_with_embeddings();
     let id = seed_h_mem(&memory, "revision-target", "policy", "old passage".into());

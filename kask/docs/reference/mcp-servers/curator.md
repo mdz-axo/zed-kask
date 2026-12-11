@@ -20,7 +20,27 @@ health is a separate reading, `curator_status.editor_store_degraded`; neither
 probe substitutes for the other. The same `curator_status` readback carries
 per-metric sensor coverage (`measured`, `no_data`, `unavailable`) from the
 metacognition snapshot, so a legitimately quiet sensor is never reported as an
-unreadable one and cannot mask a live defect.
+unreadable one and cannot mask a live defect. The same readback carries the
+E4 baseline observation window (`baseline_window`): snapshot count and
+first/last `observed_at`, with explicit `pending`, `empty`, `collecting`, and
+`unavailable` states. The read uses the editor-owned baseline store through a
+shared summary slot; it does not open a second database or enable forecasting.
+The same readback also carries on-demand E4 baseline coverage and
+climatology (`baseline_coverage`, `baseline_climatology`,
+`baseline_analysis_error`): raw timeout-transition and saturation-snapshot
+counts, the largest observation gap, scored vs missing forward-horizon
+windows (60 s, overlapping; the issuing snapshot counts for timeout
+transitions but not saturation; a window with no future snapshot is missing,
+never a non-event), per-event rates, and the in-sample constant-rate Brier
+reference `p(1-p)`. That analysis is deliberately separate from the routine
+metacognition health snapshot — session-state reads carry only the cheap
+`baseline_window` summary and never scan the full baseline table; the scan
+runs only because `curator_status` itself asks for it. The numbers are
+provisional, in-sample evidence for the operator's outcome-definition seal
+gate: not a shadow score, no `calibrated` flag, no efficacy or
+environmental-impact claim, and the forecast sensor stays off. A malformed
+analysis payload surfaces as `baseline_analysis_error` rather than silently
+reading as healthy or empty.
 
 The curator server is the **Curator's sovereign memory and regulation-readback
 surface**: the durable h_mem store the whole platform learns through, the
@@ -39,10 +59,10 @@ The server reads from the same `agents/curator/curator.db` the editor writes
 turn chunks to — one store, two processes, no sync
 (`kask/crates/kask_bridge/src/mcp_servers/catalog.rs:98-102`). `HKASK_WEBID` is mapped to
 this server only, so its writes carry the curator's identity
-(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2047-2076@run`), and the path
+(`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1843@run`), and the path
 resolution finds the same root the editor uses (`resolve_curator_db_path`,
 `kask/crates/hkask-memory/src/curator_store.rs:63`; `open_curator_stores`,
-`kask/mcp-servers/hkask-mcp-curator/src/db.rs:219`).
+`kask/mcp-servers/hkask-mcp-curator/src/db.rs:345`).
 
 ## Request contract (all 18 tools)
 
@@ -141,8 +161,10 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
     caller-supplied `evidence` key is refused as reserved. A `note` is kept
     by storing `{"value": ..., "_note": ...}`.
   - `memory_update` combines the given confidence with the stored one by
-    log-odds pooling (0.5 leaves it unchanged) and replaces the row; the
-    response carries the replacement id.
+    log-odds pooling (0.5 leaves it unchanged). An observed value cannot be
+    replaced; its confidence update retains the ID, observation time, and
+    embedding and requires the original inference route. Other revisions
+    return the replacement ID.
   - A confidence written at or below `kask.memory.confidence_floor`
     (default 0.3), by `memory_update` or by `update_confidence`, is a
     deferred delete: the editor's consolidation pass removes the row on
@@ -170,17 +192,21 @@ Line numbers are for `kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.r
     2026-11-14): a report filed from a private thread lands private-marked,
     embeds through the private leg's LOCAL model and never recalls into a
     public context; a public call is unchanged.
-- **Maintenance** — `curator_memory_prune` (`:655`, age-gated;
+- **Maintenance** — `curator_memory_prune` (`:711`, age-gated;
   default scope is turn storage; `prefixes` may narrow it to the
   allowlisted episodic namespaces `curator:thread:` and `skill_use_issue:`;
   `all_layers=true` is refused at the tool boundary so a model caller can
-  never delete knowledge-layer rows),
-  `curator_memory_dedup` (`:790`, scans the newest `limit` rows
-  and says `limit_reached` when older rows may remain),
-  `curator_memory_backfill_embeddings` (`:872`),
-  `curator_memory_extract` (`:924`, lists one thread's turns by
+  never delete knowledge-layer rows; public calls exclude private-marked
+  rows and report `excluded_private_rows`),
+  `curator_memory_dedup` (`:855`, scans the newest `limit` raw rows,
+  applies the call's admission filter, then groups within
+  `(entity, attribute, normalized value, inference provenance)` so private
+  and public lanes never delete each other; says `limit_reached` when older
+  rows may remain),
+  `curator_memory_backfill_embeddings` (`:950`),
+  `curator_memory_extract` (`:1002`, lists one thread's turns by
   its complete id; read-only),
-  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1014@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
+  `curator_citation_staleness_sweep` (`kask/mcp-servers/hkask-mcp-curator/src/tools_write.rs:1074@CuratorServer::curator_citation_staleness_sweep`, therapy category g;
   read-only — flags knowledge-layer h_mems whose code citations no
   longer resolve against the live workspace tree at `repo_root`: missing
   files, out-of-bounds `file:line`, `D<N>` seams retired from
@@ -259,7 +285,7 @@ binary after the change, 51–125 ms (5 passes) against 1.2–3.1 s before, with
   the 90-day default, and a malformed value warns naming the value rather
   than silently falling back.
 - **Credentials**: `HKASK_DB_PASSPHRASE` is declared **required**: when it
-  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2047@run`; the canonical
+  does not resolve, startup fails (`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:1843@run`; the canonical
   2-tier chain at `kask/crates/hkask-mcp-server/src/server/credentials.rs:76`).
   A passphrase that resolves but does not fit the database does not stop
   startup: the server runs with both stores down, re-attempts the open on
@@ -273,7 +299,7 @@ their requests from JSON, as a caller's arguments are. Two surface pins read
 the live `tools/list`: the forwarded sentence of every description is
 complete and carries the tool's load-bearing fact
 (`forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact`,
-`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2258@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
+`kask/mcp-servers/hkask-mcp-curator/src/hkask_mcp_curator.rs:2054@forwarded_descriptions_are_complete_and_carry_the_load_bearing_fact` — the editor forwards a description only to
 its first sentence within 200 bytes), and no nullable property is listed as
 required (the `tool_surface_pin!`-emitted pin,
 `kask/crates/hkask-mcp-server/src/hkask_mcp_server.rs:129`, shared by every

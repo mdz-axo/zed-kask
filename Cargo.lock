@@ -7807,6 +7807,7 @@ dependencies = [
  "futures-util",
  "hkask-ipc-wire",
  "hkask-types",
+ "http",
  "minijinja",
  "serde",
  "serde_json",
@@ -7964,6 +7965,7 @@ dependencies = [
  "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
+ "zip 8.6.0",
 ]
 
 [[package]]
@@ -7998,6 +8000,7 @@ dependencies = [
  "chrono",
  "hkask-bridge-ontology",
  "hkask-experimentation",
+ "hkask-inference",
  "hkask-mcp-server",
  "hkask-mcp-test-support",
  "hkask-storage",
@@ -8007,6 +8010,7 @@ dependencies = [
  "schemars 1.0.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]
@@ -8340,6 +8344,7 @@ name = "hkask-media-widget"
 version = "0.42.1"
 dependencies = [
  "anyhow",
+ "async-io",
  "base64 0.22.1",
  "ffmpeg-next",
  "futures 0.3.34",
@@ -9831,6 +9836,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bitcoin",
+ "cashu",
  "chrono",
  "collections",
  "credentials_provider",
@@ -9851,6 +9857,7 @@ dependencies = [
  "hkask-mcp-curator",
  "hkask-mcp-kata-kanban",
  "hkask-mcp-server",
+ "hkask-mcp-wallet",
  "hkask-media",
  "hkask-memory",
  "hkask-nostr-core",
@@ -16730,6 +16737,7 @@ version = "0.42.1"
 dependencies = [
  "anyhow",
  "chrono",
+ "db",
  "editor",
  "fs",
  "fuzzy",
@@ -16745,6 +16753,9 @@ dependencies = [
  "project",
  "serde",
  "serde_json",
+ "settings",
+ "theme",
+ "theme_settings",
  "ui",
  "uuid",
  "workspace",
@@ -20613,6 +20624,10 @@ dependencies = [
  "memchr",
  "serde",
 ]
+
+[[package]]
+name = "wa-read"
+version = "0.42.1"
 
 [[package]]
 name = "wait-timeout"

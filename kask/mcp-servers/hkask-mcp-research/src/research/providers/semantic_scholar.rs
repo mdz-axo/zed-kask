@@ -96,9 +96,7 @@ impl WebSearchProvider for SemanticScholarProvider {
                     WebError::ProviderUnavailable(format!("Semantic Scholar request failed: {e}"))
                 })?;
                 let status = resp.status();
-                let body = resp.text().await.map_err(|e| {
-                    WebError::ProviderUnavailable(format!("Semantic Scholar body read failed: {e}"))
-                })?;
+                let body = super::read_provider_response_text(resp, "Semantic Scholar").await?;
                 if status.as_u16() == 429 && attempt < MAX_429_RETRIES {
                     attempt += 1;
                     let backoff_secs = u64::from(attempt);

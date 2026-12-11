@@ -61,7 +61,7 @@ queued or running work and releases capacity.
 
 Toggle which of the built-in kask MCP servers are loaded.[^mcp-spec-settings]
 The 11 servers (`BUILT_IN_MCP_SERVERS` registry in `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:26-443@BUILT_IN_MCP_SERVERS`,
-IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:451@builtin_mcp_server_ids`):
+IDs via `builtin_mcp_server_ids()` at `kask/crates/kask_bridge/src/mcp_servers/catalog.rs:461@builtin_mcp_server_ids`):
 `corpus`, `curator`, `experimentation`, `kata-kanban`, `media`, `nostr-blossom`, `nostr-client`,
 `nostr-relay`, `research`, `scenarios`, `wallet`. The crates live under
 `kask/mcp-servers/` (11 `hkask-mcp-*` crates).
@@ -392,7 +392,7 @@ Public spending policy for `hkask-mcp-wallet` (`kask.wallet.*` in `settings.json
 | `default_mint` | `String` | `""` | `HKASK_WALLET_DEFAULT_MINT` | Default Cashu mint URL (must be in `allowed_mints`) |
 | `nwc_label` | `String` | `""` | `HKASK_WALLET_NWC_LABEL` | Public display label (e.g. relay URL) — never the NWC secret URI |
 
-Saving a seed in Settings → Kask → Wallet grants `host/wallet_db_unlock` and `host/wallet_spend_approve` to `"wallet"` in `kask.mcp.delegated_tools`; Reset withdraws both. NIP-57/NIP-61 Nostr zaps use the separate `host/sign_nostr_zap` grant, which is never bypassed by `kask.nostr.autopublish`. `"wallet"` is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (D100).
+Saving a seed in Settings → Kask → Wallet grants `host/wallet_db_unlock` (editor-hosted wallet tool proxy access; the historical name is retained for settings compatibility) and `host/wallet_spend_approve` to `"wallet"` in `kask.mcp.delegated_tools`; Reset withdraws both. The wallet child never receives the seed or SQLCipher passphrase; the editor-hosted engine owns both. NIP-57/NIP-61 Nostr zaps use the separate `host/sign_nostr_zap` grant, which is never bypassed by `kask.nostr.autopublish`. `"wallet"` is in `DEFAULT_PRIVATE_THREAD_DISABLED_SERVERS` (D100).
 
 ## Media (`KaskMediaSettings`)
 

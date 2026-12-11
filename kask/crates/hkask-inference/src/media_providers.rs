@@ -26,6 +26,44 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+/// Maximum provider JSON response body retained before parsing. Provider
+/// responses are JSON control data, not media payloads; 8 MiB leaves ample
+/// room for verbose transcription segments while bounding hostile/broken
+/// providers.
+const MAX_MEDIA_PROVIDER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Read a media-provider response with the same Content-Length and streamed
+/// byte ceilings as the MCP HTTP guard, without taking a dependency on the
+/// MCP server crate.
+async fn read_response_text_bounded(
+    mut response: reqwest::Response,
+    label: &str,
+    max_bytes: usize,
+) -> Result<String, InferenceError> {
+    if let Some(content_length) = response.content_length()
+        && content_length > max_bytes as u64
+    {
+        return Err(InferenceError::Connection(format!(
+            "{label} response Content-Length {content_length} exceeds {max_bytes}-byte limit"
+        )));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        InferenceError::Connection(format!(
+            "{label} response body read failed: {}",
+            format_error_chain(&error)
+        ))
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(InferenceError::Connection(format!(
+                "{label} response body exceeded {max_bytes}-byte limit"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Classify a non-success HTTP response from a media provider. A 401/403
 /// means the credential is present but rejected (invalid, expired, or
 /// unauthorized for the resource) — an authorization failure (`Auth`),
@@ -269,12 +307,8 @@ impl OpenRouterMediaProvider {
                 InferenceError::Connection(format!("{label} failed: {}", format_error_chain(&e)))
             })?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| {
-            InferenceError::Connection(format!(
-                "response body read failed: {}",
-                format_error_chain(&e)
-            ))
-        })?;
+        let text =
+            read_response_text_bounded(resp, label, MAX_MEDIA_PROVIDER_RESPONSE_BYTES).await?;
         Ok((status, text))
     }
 
@@ -758,6 +792,22 @@ mod tests {
             ),
             InferenceError::Connection(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn provider_response_reader_rejects_an_oversized_body() {
+        let response: reqwest::Response = http::Response::builder()
+            .status(200)
+            .body(vec![b'x'; 4_096])
+            .expect("response fixture")
+            .into();
+        let error = read_response_text_bounded(response, "fixture", 2_048)
+            .await
+            .expect_err("body over the cap must fail");
+        assert!(
+            error.to_string().contains("2048-byte limit"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

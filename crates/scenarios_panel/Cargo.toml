@@ -33,4 +33,9 @@ uuid.workspace = true
 workspace.workspace = true
 
 [dev-dependencies]
+db = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
 hkask-kata-kanban.workspace = true
+settings.workspace = true
+theme.workspace = true
+theme_settings.workspace = true

@@ -2,8 +2,8 @@
 //!
 //! Promoted from `hkask-graph-widget::propagate` (scenario-server redesign
 //! PR-08) so the MCP surface (`hkask-mcp-scenarios::scenario_recompute_posteriors`)
-//! and the interactive widget run ONE implementation and cannot drift. The
-//! forward-only path delegates to [`crate::marginalize`] and
+//! and the interactive widget share the exact polytree implementation. The
+//! widget-only forward preview delegates to [`crate::marginalize`] and
 //! [`crate::combine_independent_channels`]. Posterior factor messages carry
 //! both binary masses directly, including the same noisy-OR group model,
 //! to avoid cancellation on rare positive events. The widget and MCP tool
@@ -12,8 +12,8 @@
 //! On polytrees, two-pass factor messages exclude the receiving edge, so
 //! evidence is never recycled as a fresh prior. Fractional hard observations
 //! remain fixed marginal constraints; incompatible or unsatisfied evidence
-//! returns an error. Multiply-connected callers retain the explicitly
-//! limited [`forward_marginals`] path.
+//! returns an error. The scenarios server refuses multiply-connected models;
+//! the widget may use [`forward_marginals`] for an approximate preview only.
 
 use std::collections::HashMap;
 
@@ -502,7 +502,7 @@ impl<'a> Polytree<'a> {
 /// Each adjustment rescales the current joint by target/current probability,
 /// rather than feeding posterior beliefs back as fresh observations.
 /// Impossible evidence or unsatisfied constraints return an explicit error.
-/// Multiply-connected callers must retain the surfaced forward-only path.
+/// Multiply-connected graphs are outside this exact inference method.
 pub fn recompute_posteriors(
     nodes: &[PosteriorNode],
     topo_order: &[usize],

@@ -7,7 +7,7 @@
 //!   clock-driven Live Monitoring / Due / Resolved bands + linked board drift)
 //! - View 2: Event-Tree DAG (embeds `hkask-graph-widget::GraphWidget` with
 //!   before-and-after probability deltas, plain-language If-Then rules, and
-//!   one-click Commit Update to `scenario_propagate` / `scenario_recompute_posteriors`)
+//!   one-click evidence commit to `scenario_recompute_posteriors`)
 //! - View 3: Chronological Timeline (horizon lanes, Today + decision deadline,
 //!   overdue alerts, early-warning signposts, and belief-update history rail)
 //!
@@ -60,7 +60,7 @@ const PROJECT_UPDATE_TOOL: &str = "scenario_project_update";
 const PROJECT_DELETE_TOOL: &str = "scenario_project_delete";
 const FRAME_DOCUMENT_TOOL: &str = "scenario_frame_document";
 const QUANTIFY_TOOL: &str = "scenario_quantify";
-const PROPAGATE_TOOL: &str = "scenario_propagate";
+
 const RECOMPUTE_POSTERIORS_TOOL: &str = "scenario_recompute_posteriors";
 const DECLARE_TOOL: &str = "scenario_declare";
 const SCORE_TOOL: &str = "scenario_score";
@@ -68,29 +68,6 @@ const KANBAN_TASK_LIST_TOOL: &str = "kanban_task_list";
 const KANBAN_TASK_CREATE_TOOL: &str = "kanban_task_create";
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
-
-/// Whether an async project-detail response still belongs to the current
-/// selection. Both the requested project id and the selection generation
-/// must match.
-fn project_response_is_current(
-    requested_project_id: &str,
-    requested_generation: u64,
-    selected_project_id: Option<&str>,
-    current_generation: u64,
-) -> bool {
-    selected_project_id == Some(requested_project_id) && requested_generation == current_generation
-}
-
-/// Whether an async linked-board task response still belongs to the current
-/// project selection and linked board.
-fn linked_board_response_is_current(
-    requested_board_id: &str,
-    requested_generation: u64,
-    current_generation: u64,
-    current_linked_board: Option<&str>,
-) -> bool {
-    requested_generation == current_generation && current_linked_board == Some(requested_board_id)
-}
 
 actions!(
     scenarios_panel,
@@ -449,8 +426,8 @@ impl ScenariosPanel {
             let _ = this.update(cx, |panel, cx| {
                 // Drop a response captured under a previous project
                 // selection; applying it would show another project's tree.
-                if !project_response_is_current(
-                    &project_id,
+                if !hkask_panel_ui::response_is_current(
+                    project_id.as_str(),
                     generation,
                     panel.selected_project_id.as_deref(),
                     panel.selection_generation.get(),
@@ -538,14 +515,14 @@ impl ScenariosPanel {
             let _ = this.update(cx, |panel, cx| {
                 // Drop a response for a previously selected project or a
                 // board that is no longer linked to the current project.
-                if !linked_board_response_is_current(
-                    &board_id,
+                if !hkask_panel_ui::response_is_current(
+                    board_id.as_str(),
                     generation,
-                    panel.selection_generation.get(),
                     panel
                         .detail
                         .as_ref()
                         .and_then(|d| d.linked_board_id.as_deref()),
+                    panel.selection_generation.get(),
                 ) {
                     return;
                 }
@@ -573,11 +550,12 @@ impl ScenariosPanel {
         let body = event_tree_to_graph_body(tree);
         let weak_panel = cx.entity().downgrade();
         let selected_id = self.selected_event_id.clone();
+        let project_id = detail.project_id.clone();
         let widget = cx.new(|cx| {
             let mut graph = GraphWidget::new(body, cx);
             graph.set_on_commit_evidence(Arc::new(move |items, _window, cx| {
                 let _ = weak_panel.update(cx, |panel, cx| {
-                    panel.commit_graph_evidence(items, cx);
+                    panel.commit_graph_evidence(&project_id, items, cx);
                 });
             }));
             if let Some(eid) = selected_id.as_deref() {
@@ -590,17 +568,35 @@ impl ScenariosPanel {
 
     /// Commit interactive what-if overrides from `GraphWidget` back to
     /// `hkask-mcp-scenarios` (Slice 5).
-    /// - A single hard override on a root node calls `scenario_propagate`
-    ///   (preserving CPTs and producing the propagation journal).
-    /// - Any other evidence set (soft LR, leaf/non-root, or multiple overrides)
-    ///   calls `scenario_recompute_posteriors` with `persist: true`.
-    fn commit_graph_evidence(&mut self, items: Vec<EvidenceCommitItem>, cx: &mut Context<Self>) {
-        if items.is_empty() {
+    /// Evidence is conditioned just as in preview. Setting a new prior is a
+    /// separate modeling operation (`scenario_propagate`), not an observation.
+    fn commit_graph_evidence(
+        &mut self,
+        project_id: &str,
+        items: Vec<EvidenceCommitItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() || self.selected_project_id.as_deref() != Some(project_id) {
             return;
         }
-        let Some(tree) = self.detail.as_ref().and_then(|d| d.last_tree.as_ref()) else {
+        let Some(tree) = self
+            .detail
+            .as_ref()
+            .filter(|detail| detail.project_id == project_id)
+            .and_then(|detail| detail.last_tree.as_ref())
+        else {
             return;
         };
+        if items.iter().any(|item| {
+            tree.nodes
+                .iter()
+                .any(|node| node.id == item.event_id && !node.depends_on.is_empty())
+        }) {
+            self.mutation_error = Some("Evidence on a dependent event is preview-only. Saving it would require new conditional tables.".into());
+            self.status_notice = None;
+            cx.notify();
+            return;
+        }
         let Some(invoker) = shared_tool_invoker() else {
             self.mutation_error = Some("MCP tool invoker unavailable".into());
             cx.notify();
@@ -613,66 +609,48 @@ impl ScenariosPanel {
             .map(|n| n.to_scenario_event_json())
             .collect();
 
-        let single_root_hard = if items.len() == 1 {
-            if let EvidenceKind::Hard(new_prior) = items[0].kind {
-                tree.nodes
-                    .iter()
-                    .find(|n| n.id == items[0].event_id && n.depends_on.is_empty())
-                    .map(|_| (items[0].event_id.clone(), new_prior))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        let (tool_name, args) = if let Some((event_id, new_prior)) = single_root_hard {
-            (
-                PROPAGATE_TOOL,
-                serde_json::json!({
-                    "events": events_json,
-                    "event_id": event_id,
-                    "new_prior": new_prior,
-                }),
-            )
-        } else {
-            let evidence: Vec<serde_json::Value> = items
-                .iter()
-                .map(|item| match item.kind {
-                    EvidenceKind::Hard(p) => serde_json::json!({
-                        "event_id": item.event_id,
-                        "observed_probability": p,
-                    }),
-                    EvidenceKind::Soft(lr) => serde_json::json!({
-                        "event_id": item.event_id,
-                        "likelihood_ratio": lr,
-                    }),
-                })
-                .collect();
-            (
-                RECOMPUTE_POSTERIORS_TOOL,
-                serde_json::json!({
-                    "events": events_json,
-                    "evidence": evidence,
-                    "persist": true,
-                }),
-            )
-        };
+        let project_id = project_id.to_owned();
+        let evidence: Vec<_> = items
+            .iter()
+            .map(|item| match item.kind {
+                EvidenceKind::Hard(0.0) => {
+                    serde_json::json!({"event_id": item.event_id, "occurred": false})
+                }
+                EvidenceKind::Hard(1.0) => {
+                    serde_json::json!({"event_id": item.event_id, "occurred": true})
+                }
+                EvidenceKind::Hard(p) => {
+                    serde_json::json!({"event_id": item.event_id, "observed_probability": p})
+                }
+                EvidenceKind::Soft(lr) => {
+                    serde_json::json!({"event_id": item.event_id, "likelihood_ratio": lr})
+                }
+            })
+            .collect();
+        let args = serde_json::json!({
+            "project_id": project_id,
+            "events": events_json,
+            "evidence": evidence,
+            "persist": true,
+        });
 
         self.mutation_error = None;
         self.status_notice = Some("Saving probability update…".into());
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = invoker.invoke_tool(SCENARIOS_SERVER, tool_name, args).await;
+            let result = invoker
+                .invoke_tool(SCENARIOS_SERVER, RECOMPUTE_POSTERIORS_TOOL, args)
+                .await;
             let _ = this.update(cx, |panel, cx| match result {
+                _ if panel.selected_project_id.as_deref() != Some(project_id.as_str()) => {}
                 Ok(raw) => {
                     if let Some(err) = parse_tool_error(&raw) {
                         panel.mutation_error = Some(err.message.into());
                         panel.status_notice = None;
                     } else {
                         panel.mutation_error = None;
-                        panel.status_notice = Some(format!("Update saved via {tool_name}.").into());
+                        panel.status_notice = Some("Evidence update saved.".into());
                         panel.fetch_project_detail(cx);
                     }
                     cx.notify();
@@ -940,43 +918,19 @@ impl ScenariosPanel {
             return;
         };
         let project_id = project_id.clone();
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(
-                    SCENARIOS_SERVER,
-                    PROJECT_DELETE_TOOL,
-                    serde_json::json!({ "project_id": project_id }),
-                )
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice =
-                                Some(format!("Deleted scenario project '{project_id}'.").into());
-                            panel.last_changes = None;
-                            panel.fetch_projects(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Delete failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(
+            cx,
+            PROJECT_DELETE_TOOL,
+            serde_json::json!({ "project_id": project_id.clone() }),
+            "Delete failed",
+            move |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice =
+                    Some(format!("Deleted scenario project '{project_id}'.").into());
+                panel.last_changes = None;
+                panel.fetch_projects(cx);
+            },
+        );
     }
 
     // ── Event CRUD forms & submitters ──────────────────────────────────────
@@ -1342,45 +1296,21 @@ impl ScenariosPanel {
         };
         let remaining = remove_event_and_clean_dependents(tree, &event_id);
         if remaining.is_empty() {
-            let Some(invoker) = shared_tool_invoker() else {
-                return;
-            };
             let project_id = detail.project_id.clone();
-            self.submitting = true;
-            self.mutation_error = None;
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                let result = invoker
-                    .invoke_tool(
-                        SCENARIOS_SERVER,
-                        PROJECT_UPDATE_TOOL,
-                        serde_json::json!({
-                            "project_id": project_id,
-                            "clear_tree": true,
-                        }),
-                    )
-                    .await;
-                let _ = this.update(cx, |panel, cx| {
-                    panel.submitting = false;
-                    match result {
-                        Ok(raw) => {
-                            if let Some(err) = parse_tool_error(&raw) {
-                                panel.mutation_error = Some(err.message.into());
-                            } else {
-                                panel.active_form = None;
-                                panel.status_notice =
-                                    Some(format!("Deleted final event '{event_id}'.").into());
-                                panel.fetch_project_detail(cx);
-                            }
-                        }
-                        Err(err) => {
-                            panel.mutation_error = Some(format!("Clear tree failed: {err}").into());
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            self.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({
+                    "project_id": project_id,
+                    "clear_tree": true,
+                }),
+                "Clear tree failed",
+                move |panel, cx| {
+                    panel.active_form = None;
+                    panel.status_notice = Some(format!("Deleted final event '{event_id}'.").into());
+                    panel.fetch_project_detail(cx);
+                },
+            );
         } else {
             self.quantify_events(remaining, format!("Deleted event '{event_id}'."), cx);
         }
@@ -1392,41 +1322,18 @@ impl ScenariosPanel {
         success_notice: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(
-                    SCENARIOS_SERVER,
-                    QUANTIFY_TOOL,
-                    serde_json::json!({ "events": events_json }),
-                )
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some(success_notice.into());
-                            panel.last_changes = None;
-                            panel.fetch_projects(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Quantify failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(
+            cx,
+            QUANTIFY_TOOL,
+            serde_json::json!({ "events": events_json }),
+            "Quantify failed",
+            move |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice = Some(success_notice.into());
+                panel.last_changes = None;
+                panel.fetch_projects(cx);
+            },
+        );
     }
 
     // ── Form openers & submitters (Declare, Resolve, Signposts, Link Board) ─
@@ -1485,6 +1392,11 @@ impl ScenariosPanel {
             .iter()
             .map(|n| n.to_scenario_event_json())
             .collect();
+        let reviewed_marginals: std::collections::BTreeMap<_, _> = tree
+            .nodes
+            .iter()
+            .map(|node| (&node.id, node.marginal_probability))
+            .collect();
         let mut resolution_at = serde_json::Map::new();
         for node in &tree.nodes {
             resolution_at.insert(
@@ -1495,6 +1407,7 @@ impl ScenariosPanel {
         let args = serde_json::json!({
             "forecast_id": forecast_id,
             "events": events_json,
+            "reviewed_marginals": reviewed_marginals,
             "resolution_at": resolution_at,
             "resolver": resolver,
         });
@@ -1740,43 +1653,23 @@ impl ScenariosPanel {
         if self.submitting {
             return;
         }
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let args = serde_json::json!({
             "project_id": project_id,
             "indicators": indicators,
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            if close_form_on_success {
-                                panel.active_form = None;
-                            }
-                            panel.status_notice = Some("Signposts updated.".into());
-                            panel.fetch_project_detail(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error =
-                            Some(format!("Signpost update failed: {err}").into());
-                    }
+        self.dispatch_mutation(
+            cx,
+            PROJECT_UPDATE_TOOL,
+            args,
+            "Signpost update failed",
+            move |panel, cx| {
+                if close_form_on_success {
+                    panel.active_form = None;
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                panel.status_notice = Some("Signposts updated.".into());
+                panel.fetch_project_detail(cx);
+            },
+        );
     }
 
     pub(crate) fn open_link_board_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1805,40 +1698,21 @@ impl ScenariosPanel {
         let Some(project_id) = self.selected_project_id.clone() else {
             return;
         };
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let args = serde_json::json!({
             "project_id": project_id,
             "linked_board_id": board_id,
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some("Linked Kanban board updated.".into());
-                            panel.fetch_project_detail(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Link board failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(
+            cx,
+            PROJECT_UPDATE_TOOL,
+            args,
+            "Link board failed",
+            |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice = Some("Linked Kanban board updated.".into());
+                panel.fetch_project_detail(cx);
+            },
+        );
     }
 
     pub(crate) fn clear_linked_board(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1848,40 +1722,21 @@ impl ScenariosPanel {
         let Some(project_id) = self.selected_project_id.clone() else {
             return;
         };
-        let Some(invoker) = shared_tool_invoker() else {
-            return;
-        };
         let args = serde_json::json!({
             "project_id": project_id,
             "clear_linked_board": true,
         });
-        self.submitting = true;
-        self.mutation_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = invoker
-                .invoke_tool(SCENARIOS_SERVER, PROJECT_UPDATE_TOOL, args)
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                panel.submitting = false;
-                match result {
-                    Ok(raw) => {
-                        if let Some(err) = parse_tool_error(&raw) {
-                            panel.mutation_error = Some(err.message.into());
-                        } else {
-                            panel.active_form = None;
-                            panel.status_notice = Some("Kanban board unlinked.".into());
-                            panel.fetch_project_detail(cx);
-                        }
-                    }
-                    Err(err) => {
-                        panel.mutation_error = Some(format!("Unlink failed: {err}").into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.dispatch_mutation(
+            cx,
+            PROJECT_UPDATE_TOOL,
+            args,
+            "Unlink failed",
+            |panel, cx| {
+                panel.active_form = None;
+                panel.status_notice = Some("Kanban board unlinked.".into());
+                panel.fetch_project_detail(cx);
+            },
+        );
     }
 
     pub(crate) fn create_linked_kanban_task(
@@ -2413,7 +2268,182 @@ hkask_steer::center_pane_panel_impls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{EventNodeView, EventTreeView};
     use workspace::item::SerializableItem;
+
+    static INVOKER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[derive(Clone)]
+    struct FakeInvoker {
+        calls: Arc<std::sync::Mutex<Vec<(String, String, serde_json::Value)>>>,
+        response: Arc<std::sync::Mutex<Result<String, hkask_tool_invoker::InvokeError>>>,
+        fail_followups: bool,
+    }
+
+    impl FakeInvoker {
+        fn new(response: Result<String, hkask_tool_invoker::InvokeError>) -> Self {
+            Self {
+                calls: Arc::new(std::sync::Mutex::new(Vec::new())),
+                response: Arc::new(std::sync::Mutex::new(response)),
+                fail_followups: false,
+            }
+        }
+
+        fn success() -> Self {
+            Self::new(Ok(serde_json::json!({"content": {}}).to_string()))
+        }
+
+        fn success_with_failed_followups() -> Self {
+            Self {
+                fail_followups: true,
+                ..Self::success()
+            }
+        }
+    }
+
+    impl hkask_tool_invoker::ToolInvoker for FakeInvoker {
+        fn invoke_tool(
+            &self,
+            server: &str,
+            tool: &str,
+            args: serde_json::Value,
+        ) -> Task<Result<String, hkask_tool_invoker::InvokeError>> {
+            self.calls
+                .lock()
+                .expect("calls")
+                .push((server.to_string(), tool.to_string(), args));
+            if self.fail_followups && (tool == PROJECT_LIST_TOOL || tool == PROJECT_GET_TOOL) {
+                return Task::ready(Ok(serde_json::json!({
+                    "error": "follow-up refresh disabled in closure test",
+                    "kind": "unavailable"
+                })
+                .to_string()));
+            }
+            Task::ready(self.response.lock().expect("response").clone())
+        }
+    }
+
+    fn test_panel(cx: &mut Context<ScenariosPanel>) -> ScenariosPanel {
+        let weak = cx.weak_entity();
+        let thread_picker = hkask_steer::steering_thread_picker(&weak, cx);
+        ScenariosPanel {
+            projects: Vec::new(),
+            selected_project_id: None,
+            selection_generation: hkask_panel_ui::RequestGeneration::new(),
+            detail: None,
+            linked_tasks: Vec::new(),
+            drifts: Vec::new(),
+            last_changes: None,
+            store_errors: Vec::new(),
+            fetch_error: None,
+            mutation_error: None,
+            status_notice: None,
+            active_view: ScenarioViewKind::EventTree,
+            selected_event_id: None,
+            graph_widget: None,
+            last_tree_fingerprint: None,
+            active_form: None,
+            submitting: false,
+            charter_expanded: true,
+            project_picker_handle: PopoverMenuHandle::default(),
+            steer: SteerSurface::new(),
+            thread_picker,
+            split: hkask_steer::VerticalSplitState::default(),
+            project: None,
+            fs: None,
+            workspace_handle: None,
+            focus_handle: cx.focus_handle(),
+            _refresh_task: Task::ready(()),
+        }
+    }
+
+    fn add_test_panel(
+        cx: &mut gpui::TestAppContext,
+    ) -> (Entity<ScenariosPanel>, &mut gpui::VisualTestContext) {
+        init_test_globals(cx);
+        let window = cx.add_window(|_, _| gpui::EmptyView);
+        let cx = gpui::VisualTestContext::from_window(*window, cx).into_mut();
+        let panel = cx.new(|cx| test_panel(cx));
+        (panel, cx)
+    }
+
+    fn install_invoker(invoker: FakeInvoker) -> std::sync::MutexGuard<'static, ()> {
+        let guard = INVOKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        hkask_tool_invoker::set_tool_invoker(Some(Arc::new(invoker)));
+        guard
+    }
+
+    fn init_test_globals(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            if !cx.has_global::<settings::SettingsStore>() {
+                settings::init(cx);
+            }
+            cx.set_global(db::AppDatabase::test_new());
+            if !cx.has_global::<theme::GlobalTheme>() {
+                theme_settings::init(theme::LoadThemes::JustBase, cx);
+            }
+            editor::init(cx);
+        });
+    }
+
+    fn sample_indicator() -> IndicatorView {
+        IndicatorView {
+            id: "indicator-1".into(),
+            label: "Signpost".into(),
+            target_event_id: None,
+            status: "watching".into(),
+            note: None,
+        }
+    }
+
+    fn sample_detail() -> ProjectDetail {
+        ProjectDetail {
+            project_id: "P1".into(),
+            subject: "Subject".into(),
+            framing_document: None,
+            last_tree: Some(EventTreeView {
+                subject: "Subject".into(),
+                time_horizon: "strategic".into(),
+                scenario_type: "company_analysis".into(),
+                event_count: 1,
+                joint_probability: 0.5,
+                root_ids: vec!["e1".into()],
+                topo_order: vec!["e1".into()],
+                approximation_note: None,
+                nodes: vec![EventNodeView {
+                    id: "e1".into(),
+                    name: "Event".into(),
+                    question: "Question?".into(),
+                    deadline: "2027-01-01".into(),
+                    time_horizon: "strategic".into(),
+                    scenario_type: "company_analysis".into(),
+                    subject: "Subject".into(),
+                    probability: 0.5,
+                    marginal_probability: 0.5,
+                    certainty_distance: 0.0,
+                    certainty_tier: "proximate".into(),
+                    basis: None,
+                    depends_on: Vec::new(),
+                    sub_questions: Vec::new(),
+                    base_rate: None,
+                    reference_class: None,
+                    update_count: 0,
+                }],
+            }),
+            last_tree_at: None,
+            linked_board_id: None,
+            linked_goal_id: None,
+            indicators: vec![sample_indicator()],
+            update_history: Vec::new(),
+            forecasts: Vec::new(),
+            calibration: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            changes: 0,
+        }
+    }
 
     #[test]
     fn serializable_item_registration_is_pinned() {
@@ -2477,15 +2507,250 @@ mod tests {
     /// matches the request.
     #[test]
     fn async_response_guards_reject_stale_selection_and_board() {
-        assert!(project_response_is_current("P1", 2, Some("P1"), 2));
-        assert!(!project_response_is_current("P1", 2, Some("P2"), 2));
-        assert!(!project_response_is_current("P1", 2, Some("P1"), 3));
-        assert!(!project_response_is_current("P1", 2, None, 2));
+        assert!(hkask_panel_ui::response_is_current("P1", 2, Some("P1"), 2));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, Some("P2"), 2));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, Some("P1"), 3));
+        assert!(!hkask_panel_ui::response_is_current("P1", 2, None, 2));
 
-        assert!(linked_board_response_is_current("b1", 2, 2, Some("b1")));
-        assert!(!linked_board_response_is_current("b1", 2, 3, Some("b1")));
-        assert!(!linked_board_response_is_current("b1", 2, 2, Some("b2")));
-        assert!(!linked_board_response_is_current("b1", 2, 2, None));
+        assert!(hkask_panel_ui::response_is_current("b1", 2, Some("b1"), 2));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b1"), 3));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, Some("b2"), 2));
+        assert!(!hkask_panel_ui::response_is_current("b1", 2, None, 2));
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_success_applies_closure_and_clears_submitting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = FakeInvoker::success();
+        let calls = Arc::clone(&fake.calls);
+        let _guard = install_invoker(fake);
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.submitting = true;
+            panel.mutation_error = Some("old".into());
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({"project_id": "P1"}),
+                "Test failed",
+                |panel, _cx| {
+                    panel.status_notice = Some("done".into());
+                    panel.active_form = None;
+                    panel.last_changes = None;
+                },
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.status_notice.as_deref(), Some("done"));
+            assert!(panel.active_form.is_none());
+            assert_eq!(panel.last_changes, None);
+        });
+        let calls = calls.lock().expect("calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, SCENARIOS_SERVER);
+        assert_eq!(calls[0].1, PROJECT_UPDATE_TOOL);
+        assert_eq!(calls[0].2["project_id"], "P1");
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_tool_error_uses_typed_message(cx: &mut gpui::TestAppContext) {
+        let fake = FakeInvoker::new(Ok(serde_json::json!({
+            "error": "boom",
+            "kind": "unavailable"
+        })
+        .to_string()));
+        let _guard = install_invoker(fake);
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.submitting = true;
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({}),
+                "Test failed",
+                |panel, _cx| panel.status_notice = Some("must not run".into()),
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.mutation_error.as_deref(), Some("boom"));
+            assert_eq!(panel.status_notice, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_transport_error_uses_prefix(cx: &mut gpui::TestAppContext) {
+        let fake = FakeInvoker::new(Err(hkask_tool_invoker::InvokeError::Unavailable(
+            "down".into(),
+        )));
+        let _guard = install_invoker(fake);
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.submitting = true;
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({}),
+                "Test failed",
+                |panel, _cx| panel.status_notice = Some("must not run".into()),
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.mutation_error.as_deref(), Some("Test failed: down"));
+            assert_eq!(panel.status_notice, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn dispatch_mutation_without_invoker_is_a_noop(cx: &mut gpui::TestAppContext) {
+        let _guard = install_invoker(FakeInvoker::success());
+        hkask_tool_invoker::set_tool_invoker(None);
+        let (panel, cx) = add_test_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.dispatch_mutation(
+                cx,
+                PROJECT_UPDATE_TOOL,
+                serde_json::json!({}),
+                "Test failed",
+                |panel, _cx| panel.status_notice = Some("must not run".into()),
+            );
+        });
+        cx.run_until_parked();
+
+        panel.read_with(cx, |panel, _| {
+            assert!(!panel.submitting);
+            assert_eq!(panel.mutation_error, None);
+            assert_eq!(panel.status_notice, None);
+        });
+    }
+
+    #[gpui::test]
+    async fn mutation_success_closures_keep_their_distinct_effects(cx: &mut gpui::TestAppContext) {
+        let _guard = install_invoker(FakeInvoker::success_with_failed_followups());
+        let (panel, cx) = add_test_panel(cx);
+
+        // delete project: clears last_changes and names the project.
+        panel.update(cx, |panel, _cx| {
+            panel.last_changes = Some(7);
+            panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteProject {
+                project_id: "P1".into(),
+                subject: "Subject".into(),
+                forecast_count: 0,
+            });
+        });
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.submit_delete_project(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.active_form.is_none());
+            assert_eq!(panel.last_changes, None);
+            assert_eq!(
+                panel.status_notice.as_deref(),
+                Some("Deleted scenario project 'P1'.")
+            );
+        });
+
+        // quantify: clears last_changes and uses the supplied notice.
+        panel.update(cx, |panel, cx| {
+            panel.last_changes = Some(8);
+            panel.quantify_events(Vec::new(), "Quantified.".into(), cx);
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.last_changes, None);
+            assert_eq!(panel.status_notice.as_deref(), Some("Quantified."));
+        });
+
+        // final-event clear tree: intentionally does not touch last_changes.
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.detail = Some(sample_detail());
+                panel.last_changes = Some(9);
+                panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteEvent {
+                    event_id: "e1".into(),
+                    event_name: "Event".into(),
+                    dependent_children: Vec::new(),
+                    is_last_event: true,
+                });
+                panel.submit_delete_event(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.active_form.is_none());
+            assert_eq!(panel.last_changes, Some(9));
+            assert_eq!(
+                panel.status_notice.as_deref(),
+                Some("Deleted final event 'e1'.")
+            );
+        });
+
+        // indicators: conditional form close and detail refresh.
+        panel.update(cx, |panel, cx| {
+            panel.active_form = Some(ActiveScenarioForm::ConfirmDeleteProject {
+                project_id: "P1".into(),
+                subject: "Subject".into(),
+                forecast_count: 0,
+            });
+            panel.persist_indicators("P1".into(), vec![sample_indicator()], true, cx);
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.active_form.is_none());
+            assert_eq!(panel.status_notice.as_deref(), Some("Signposts updated."));
+        });
+
+        // link board: exact notice and form close.
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.selected_project_id = Some("P1".into());
+                panel.active_form = Some(ActiveScenarioForm::LinkBoard {
+                    board_id_editor: single_line_editor("board", Some("B1"), window, cx),
+                });
+            });
+        });
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.submit_link_board_form(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.active_form.is_none());
+            assert_eq!(
+                panel.status_notice.as_deref(),
+                Some("Linked Kanban board updated.")
+            );
+        });
+
+        // unlink board: exact notice.
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.selected_project_id = Some("P1".into());
+                panel.clear_linked_board(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.active_form.is_none());
+            assert_eq!(
+                panel.status_notice.as_deref(),
+                Some("Kanban board unlinked.")
+            );
+        });
     }
 
     #[test]
@@ -2500,7 +2765,6 @@ mod tests {
             PROJECT_DELETE_TOOL,
             FRAME_DOCUMENT_TOOL,
             QUANTIFY_TOOL,
-            PROPAGATE_TOOL,
             RECOMPUTE_POSTERIORS_TOOL,
             DECLARE_TOOL,
             SCORE_TOOL,

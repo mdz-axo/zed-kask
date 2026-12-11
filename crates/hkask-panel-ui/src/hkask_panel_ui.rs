@@ -15,7 +15,7 @@ mod panel_button;
 mod request_generation;
 
 pub use panel_button::PanelToggleButton;
-pub use request_generation::RequestGeneration;
+pub use request_generation::{RequestGeneration, response_is_current};
 
 use gpui::{Action, App, Context, Entity, Focusable, Window};
 use workspace::{Workspace, item::Item};

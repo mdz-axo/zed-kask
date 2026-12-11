@@ -13,6 +13,7 @@ use hkask_experimentation::types::{
     RubricVerification,
 };
 use hkask_mcp_experimentation::server::{
+    DispatchMessage, DispatchReceiptReadRequest, ExperimentDispatchRequest,
     ExperimentProposeRequest, ExperimentSealRequest, ExperimentationServer,
     FinalEvaluationRecordRequest, FitnessRecordRequest, LineageReadRequest, PopulationQueryRequest,
     SelectionRecordRequest, VariantRegisterRequest,
@@ -2773,4 +2774,102 @@ async fn non_affirmative_selection_with_named_human_disqualifier_stays_open() {
         }
     );
     assert_eq!(resolved["status"], "resolved");
+}
+
+#[tokio::test]
+async fn dispatch_preview_binds_digest_and_scripted_replay_spends_once() {
+    let server = make_server();
+    let proposed = propose(&server, "skill").await;
+    let experiment_id = proposed["experiment"]["id"]
+        .as_str()
+        .expect("experiment id")
+        .to_string();
+    let baseline =
+        register_variant_with_role(&server, &experiment_id, "baseline", None, Some("baseline"))
+            .await;
+    let variant_id = baseline["variant"]["id"]
+        .as_str()
+        .expect("variant id")
+        .to_string();
+
+    let request = |dry_run: bool, approved_digest: Option<String>| ExperimentDispatchRequest {
+        experiment_id: experiment_id.clone(),
+        variant_id: variant_id.clone(),
+        step_id: "step-1".to_string(),
+        model: "OpenRouter/test-model".to_string(),
+        messages: vec![DispatchMessage {
+            role: "user".to_string(),
+            content: "Reply with A".to_string(),
+        }],
+        temperature: None,
+        top_p: None,
+        run_count: Some(1),
+        dry_run,
+        approved_digest,
+        scripted_reply: None,
+    };
+
+    let preview = invoke_tool!(server, experiment_dispatch, request(true, None));
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["dispatch_allowed"], true);
+    assert_eq!(preview["budget"]["used_runs"], 0);
+    let digest = preview["request_digest"]
+        .as_str()
+        .expect("digest")
+        .to_string();
+    // The approved envelope carries exactly the explicit inputs — no
+    // workspace, memory, tools, or answer-key fields.
+    let body = preview["body"].as_object().expect("body object");
+    let mut keys = body.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "destination",
+            "messages",
+            "model",
+            "parameters",
+            "run_count"
+        ]
+    );
+    assert_eq!(preview["body"]["model"], "OpenRouter/test-model");
+    assert_eq!(preview["body"]["messages"][0]["role"], "user");
+    assert_eq!(preview["body"]["messages"][0]["content"], "Reply with A");
+    let parameters = &preview["body"]["parameters"];
+    assert!(
+        (parameters["temperature"].as_f64().expect("temperature") - 0.6).abs() < 1e-6,
+        "default temperature is the inference default: {parameters}"
+    );
+    assert!(
+        (parameters["top_p"].as_f64().expect("top_p") - 0.85).abs() < 1e-6,
+        "default top_p is the inference default: {parameters}"
+    );
+
+    let mut execute = request(false, Some(digest.clone()));
+    execute.scripted_reply = Some("A".to_string());
+    let dispatched = invoke_tool!(server, experiment_dispatch, execute);
+    assert_eq!(dispatched["replayed"], false);
+    assert_eq!(dispatched["receipt"]["status"], "success");
+    assert_eq!(dispatched["receipt"]["mode"], "scripted");
+    assert_eq!(dispatched["receipt"]["result_text"], "A");
+    assert_eq!(dispatched["receipt"]["request_digest"], digest);
+
+    // Replaying the same step returns the existing receipt without a second spend.
+    let mut replay = request(false, Some(digest.clone()));
+    replay.scripted_reply = Some("A".to_string());
+    let replayed = invoke_tool!(server, experiment_dispatch, replay);
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["receipt"]["id"], dispatched["receipt"]["id"]);
+
+    let read = invoke_tool!(
+        server,
+        experiment_dispatch_receipt,
+        DispatchReceiptReadRequest {
+            experiment_id,
+            variant_id,
+            step_id: "step-1".to_string(),
+        }
+    );
+    assert_eq!(read["receipt"]["id"], dispatched["receipt"]["id"]);
+    assert_eq!(read["receipt"]["run_count"], 1);
 }

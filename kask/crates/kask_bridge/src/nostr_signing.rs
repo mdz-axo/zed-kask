@@ -425,6 +425,77 @@ pub(crate) fn admit_zap_request(
     Ok(NostrSignOperation::ZapRequest(payload.clone()))
 }
 
+/// Verify the child-asserted nutzap value against the proofs themselves and
+/// require every proof to be P2PK-locked to the displayed target. The approval
+/// prompt and the signed proofs therefore refer to the same value and lock.
+fn verify_nutzap_value_and_lock(payload: &NostrNutzapWire) -> Result<(), InferenceErrorPayload> {
+    use cashu::nuts::SpendingConditions;
+    use cashu::secret::Secret;
+
+    let p2pk =
+        hkask_nostr_core::validate_nip61_p2pk_pubkey(&payload.p2pk_pubkey_hex).map_err(|_| {
+            refusal(
+                "InvalidArgument",
+                "nutzap P2PK pubkey must be a 02-prefixed compressed public key",
+            )
+        })?;
+    let proof_total = hkask_ipc_wire::nostr_wire::sum_nutzap_proof_amounts(&payload.proofs_json)
+        .map_err(|error| refusal("InvalidArgument", format!("invalid nutzap proofs: {error}")))?;
+    if proof_total == 0 {
+        return Err(refusal(
+            "InvalidArgument",
+            "nutzap proof amount must be greater than zero",
+        ));
+    }
+    if payload.amount_sats != proof_total {
+        return Err(refusal(
+            "InvalidArgument",
+            format!(
+                "nutzap amount mismatch: child asserted {} sats, proofs total {proof_total} sats",
+                payload.amount_sats
+            ),
+        ));
+    }
+
+    for proof in &payload.proofs_json {
+        let value: serde_json::Value = serde_json::from_str(proof)
+            .map_err(|_| refusal("InvalidArgument", "nutzap proof entry is not valid JSON"))?;
+        let secret_value = value
+            .get("secret")
+            .cloned()
+            .ok_or_else(|| refusal("InvalidArgument", "nutzap proof is missing its secret"))?;
+        let secret: Secret = serde_json::from_value(secret_value).map_err(|_| {
+            refusal(
+                "InvalidArgument",
+                "nutzap proof secret is not a valid Cashu secret",
+            )
+        })?;
+        let conditions = SpendingConditions::try_from(&secret).map_err(|_| {
+            refusal(
+                "InvalidArgument",
+                "nutzap proof secret does not carry P2PK spending conditions",
+            )
+        })?;
+        let SpendingConditions::P2PKConditions { data, conditions } = conditions else {
+            return Err(refusal(
+                "InvalidArgument",
+                "nutzap proofs must be P2PK-locked",
+            ));
+        };
+        let mut lock_keys = vec![data.to_hex()];
+        if let Some(extra) = conditions.and_then(|conditions| conditions.pubkeys) {
+            lock_keys.extend(extra.iter().map(|key| key.to_hex()));
+        }
+        if !lock_keys.iter().any(|key| key.eq_ignore_ascii_case(&p2pk)) {
+            return Err(refusal(
+                "InvalidArgument",
+                "nutzap proof P2PK lock does not match the approved target",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Admit a NIP-61 `kind: 9321` nutzap (requires `host/sign_nostr_zap`).
 pub(crate) fn admit_nutzap(
     grant: Option<&str>,
@@ -443,6 +514,7 @@ pub(crate) fn admit_nutzap(
             "nutzap must include at least one Cashu proof",
         ));
     }
+    verify_nutzap_value_and_lock(payload)?;
     Ok(NostrSignOperation::Nutzap(payload.clone()))
 }
 
@@ -1706,11 +1778,14 @@ pub(crate) async fn handle(request: NostrSignRequest, cx: &mut AsyncApp) {
             ),
             NostrSignOperation::Nutzap(nz) => (
                 format!(
-                    "Approve publishing NIP-61 Nutzap ({} proof(s))?",
+                    "Approve publishing NIP-61 Nutzap ({} sats, {} proof(s))?",
+                    nz.amount_sats,
                     nz.proofs_json.len()
                 ),
                 format!(
-                    "Recipient: {}\nMint: {}\nEvent: {}\nMessage: {}",
+                    "Amount: {} sats\nP2PK lock: {}\nRecipient: {}\nMint: {}\nEvent: {}\nMessage: {}",
+                    nz.amount_sats,
+                    nz.p2pk_pubkey_hex,
                     nz.recipient_pubkey_hex,
                     nz.mint_url,
                     nz.event_id_hex.as_deref().unwrap_or("<profile nutzap>"),
@@ -2813,11 +2888,22 @@ mod tests {
             event_id_hex: None,
             content: "great post".to_string(),
         };
+        let p2pk = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let p2pk_secret = format!(r#"["P2PK",{{"nonce":"001122","data":"{p2pk}","tags":[]}}]"#);
+        let proof = serde_json::json!({
+            "amount": 100,
+            "id": "00ad",
+            "secret": p2pk_secret,
+            "C": "02...",
+        })
+        .to_string();
         let nutzap_wire = NostrNutzapWire {
             created_at: 1_700_000_000,
             recipient_pubkey_hex: "bb".repeat(32),
             mint_url: "https://mint.example.com".to_string(),
-            proofs_json: vec![r#"{"amount":100,"id":"00ad","secret":"s","C":"02..."}"#.to_string()],
+            p2pk_pubkey_hex: p2pk.to_string(),
+            amount_sats: 100,
+            proofs_json: vec![proof],
             event_id_hex: None,
             content: "nutzap".to_string(),
         };
@@ -2842,6 +2928,26 @@ mod tests {
         .expect("zap grant");
         let zap_op = admit_zap_request(Some(&zap_grant), Some(&zap_wire)).expect("admit zap");
         let nutzap_op = admit_nutzap(Some(&zap_grant), Some(&nutzap_wire)).expect("admit nutzap");
+
+        let mut wrong_amount = nutzap_wire.clone();
+        wrong_amount.amount_sats += 1;
+        let error = admit_nutzap(Some(&zap_grant), Some(&wrong_amount))
+            .expect_err("child-asserted amount must match the proofs");
+        assert_eq!(error.code, "InvalidArgument");
+        assert!(error.message.contains("amount mismatch"), "{error:?}");
+
+        let mut wrong_target = nutzap_wire;
+        wrong_target.p2pk_pubkey_hex =
+            std::iter::repeat_with(|| cashu::nuts::SecretKey::generate().public_key().to_hex())
+                .find(|key| key.starts_with("02"))
+                .expect("an even-Y test public key");
+        let error = admit_nutzap(Some(&zap_grant), Some(&wrong_target))
+            .expect_err("proofs must be locked to the displayed target");
+        assert_eq!(error.code, "InvalidArgument");
+        assert!(
+            error.message.contains("does not match"),
+            "unexpected error: {error:?}"
+        );
 
         let enc = encrypted_example("correct horse");
         let signed_zap = sign_operation_with_slots(&enc, "correct horse", EXAMPLE_NPUB, &zap_op)

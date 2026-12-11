@@ -225,15 +225,18 @@ pub(crate) fn record_usage(result: &hkask_types::ports::InferenceResult) {
 }
 
 /// Classify a `TriageError` from the PDF triage pipeline into the appropriate
-/// `McpToolError` kind: an invalid page spec is caller input
-/// (`invalid_argument`); `pdftotext`/`pdfimages` failures include spawn
-/// failures (binary missing — operator-fixable, `unavailable`); a page-count
-/// mismatch between the two tools is an internal inconsistency (`internal`).
+/// `McpToolError` kind: an invalid page spec or an over-budget selection is
+/// caller input (`invalid_argument`); `pdftotext`/`pdfimages` failures include
+/// spawn failures (binary missing — operator-fixable, `unavailable`); a
+/// page-count mismatch between the two tools is an internal inconsistency
+/// (`internal`).
 pub(crate) fn map_triage_error(error: crate::ocr::triage::TriageError) -> McpToolError {
     use crate::ocr::triage::TriageError;
     let message = format!("triage failed: {error}");
     match error {
-        TriageError::InvalidPageSpec(_) => McpToolError::invalid_argument(message),
+        TriageError::InvalidPageSpec(_) | TriageError::PageBudgetExceeded { .. } => {
+            McpToolError::invalid_argument(message)
+        }
         TriageError::PdftotextFailed(_) | TriageError::PdfimagesFailed(_) => {
             McpToolError::unavailable(message)
         }

@@ -17,6 +17,7 @@ use hkask_ipc_wire::nostr_wire::{
     NostrMediaAttachment, truncate_chars,
 };
 use hkask_mcp_server::server::McpToolError;
+use hkask_types::hashing::is_lower_hex_64 as is_lower_sha256_hex;
 use nostr_sdk::prelude::Event;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1070,23 +1071,6 @@ pub fn resolve_blossom_plan(
     })
 }
 
-fn ext_for_mime(mime: &str) -> &'static str {
-    match mime.trim().to_ascii_lowercase().as_str() {
-        "video/mp4" => ".mp4",
-        "video/quicktime" => ".mov",
-        "video/webm" => ".webm",
-        "image/jpeg" => ".jpg",
-        "image/png" => ".png",
-        "image/gif" => ".gif",
-        "image/webp" => ".webp",
-        "audio/mpeg" => ".mp3",
-        "audio/wav" => ".wav",
-        "audio/ogg" => ".ogg",
-        "audio/mp4" => ".m4a",
-        _ => "",
-    }
-}
-
 /// BUD-06 `HEAD /upload` preflight check before transmitting blob bytes.
 ///
 /// Returns `None` when the server accepts the preflight (`200`/`204`) or does
@@ -1310,7 +1294,9 @@ pub async fn upload_prepared_media_with_plan(
             {
                 local_url = Some(u.to_string());
                 if let Some(ref pub_base) = plan.public_base_url {
-                    let ext = ext_for_mime(&file.mime_type);
+                    let ext =
+                        hkask_ipc_wire::nostr_wire::blossom_extension_for_mime(&file.mime_type)
+                            .unwrap_or("");
                     let pub_url = format!("{}/{}{ext}", pub_base.base_url, file.sha256);
                     if !public_urls.contains(&pub_url) {
                         public_urls.push(pub_url);
@@ -1404,12 +1390,6 @@ pub struct ImetaCandidate {
     pub url: String,
     pub sha256: String,
     pub mime_type: String,
-}
-
-fn is_lower_sha256_hex(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Extract `imeta` entries carrying both `url` and a 64-char hex `x` digest.

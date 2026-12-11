@@ -97,7 +97,7 @@ Plan:   Step 1 — Census & Delta Scan         → Diff codebase citations vs zk
 Plan:   Step 2 — Operator & D10 License Gate → Operator approves scope & D10 class; zk-ref-license-gate.sh PASS
 Do:     Step 3 — Snapshot & Source Prep      → Pre-copy snapshots; convert/pin raw & canonical SHA-256s
 Do:     Step 4 — Rebuild, Purge & Re-embed   → Rebuild representations; purge modified/contracted refs; embed delta
-Do:     Step 5 — Seal, Export & Register     → Interim bind → corpus_export_bundle → final re-bind → bundle.json & release
+Do:     Step 5 — Seal, Export & Register     → Interim bind → corpus_export_bundle → final re-bind → bundle.json; release upload or local materialization
 Check:  Step 6 — Verify & Live Recall Probe  → License gate, fine.db inventory, verify-published-bundle, live recall probes
 Act:    Step 7 — Converge (ZRS-1) & Report   → lisp_eval ZRS-1 routes done / reenter-step-{2,4,5} / stop-and-report (max 2 re-entries)
 ```
@@ -195,8 +195,9 @@ re-enter per the gate — never silently bypass a failed tool.
      `~/Documents/zk-data/zk-reference-open/commentary/` carrying the
      `Reference model origin` + `Stands in for` provenance header
      (`operator_owned`).
-   - Whether this revision uploads to the `corpus-zk-ref-open` GitHub release
-     now or defers upload (`release_in_scope`: true/false).
+   - Whether this revision publishes to its per-run
+     `corpus-zk-ref-open-<run_id>` GitHub release now or defers upload
+     (`release_in_scope`: true/false).
 2. Update `license-map-zkref-open.tsv`, the active revision's census file
    (`census-zkref-open-sha256.<count>-with-manifest-<revision>.txt`), and
    `ACQUISITIONS.tsv` for the approved delta (removing map entries for
@@ -274,13 +275,37 @@ re-enter per the gate — never silently bypass a failed tool.
      `bash kask/scripts/audit/seal-single-index-run.sh <run-dir> fine <confirmed-model> <revision-label> final`
      Record both interim and final `run_id`s and the measured `expected_passage_count`.
 2. Update `kask/registry/zk-ref-open/bundle.json` with the new `run_id`,
+   `release_tag` (`corpus-zk-ref-open-<run_id>`, derived by the exporter),
    `expected_passage_count`, and the three exported asset SHA-256s
    (`zk-ref-open.db.part-000`, `run-identity.json`,
    `representations-manifest.json`). Commit pathspec-only after checking the
    staged index (`git --no-optional-locks status`) when operator-authorized.
-3. If `release_in_scope` is true, upload the exported assets to the
-   `corpus-zk-ref-open` GitHub release (retryable last step — never gates local
-   state, and never leaves stale parts behind).
+3. If `release_in_scope` is true, create the per-run
+   `corpus-zk-ref-open-<run_id>` GitHub release if absent and upload the
+   exported assets plus the `bundle.json` convenience copy (retryable last
+   step — never gates local state). Per-run tags are immutable: never clobber
+   a published run's assets, and leave the legacy rolling
+   `corpus-zk-ref-open` tag frozen at the last pre-versioning run for old
+   installers.
+4. If `release_in_scope` is false, materialize the new bundle into the
+   curator's data directory before any recall probe. **The registry update
+   alone is not enough:** the running curator serves the materialized copy
+   under `~/.local/share/zed-kask/agents/curator/zk-ref-open/`, and a rebuild
+   or restart re-reads that copy, not `kask/registry/zk-ref-open/bundle.json`.
+   Use the installer's own function against a local release layout:
+   - Stage the exported assets under
+     `<tmp>/corpus-zk-ref-open-<run_id>/` — the manifest's `release_tag`,
+     which the installer appends to `HKASK_CORPUS_URL_BASE` (the names in
+     `bundle.json`: the `zk-ref-open.db.part-*` files, `run-identity.json`,
+     and `representations-manifest.json`).
+   - Materialize and register:
+     `HKASK_CORPUS_URL_BASE=file://<tmp> bash -c 'source kask/scripts/build/install-common.sh; install_corpus_bundle zk-ref-open kask/registry/zk-ref-open/bundle.json'`
+     Capture the exit code before any pipe. The function verifies every asset
+     against the committed hashes, writes the receipt, and replaces the
+     `zk-ref-open` entry in `federated-sources.json`. A running curator
+     re-admits the updated bundle; when it does not, restart the curator
+     server (the installer's own message says the corpus appears after the
+     next curator-server launch).
 
 ### Step 6 — Verify & Live Recall Probe (Check)
 
@@ -294,11 +319,15 @@ Run every applicable oracle and capture its raw exit code before piping:
    `mismatched == 0`, `stale == 0`); when deferred locally, set `bundle_ok` to
    `1` only after verifying local `bundle.json` SHA-256s match the exported
    files and explicitly recording `release_status: "deferred"`.
-4. **Live recall probes (P + D):** after clearing warm index / re-materializing
-   the updated registration, run `curator_federated_search` queries for at
-   least one added/modified reference model (must retrieve with the new
-   `run_id` and expected source) and one contracted model if any (must NOT
-   retrieve from `zk-ref-open`) → `recall_ok` (`1` or `0`).
+4. **Live recall probes (P + D):** after the updated registration is
+   materialized into the curator data directory (Step 5.4 for a deferred
+   release; the installer for a published one) and the curator has
+   re-admitted it, run `curator_federated_search` queries for at least one
+   added/modified reference model (must retrieve with the new `run_id` and
+   expected source) and one contracted model if any (must NOT retrieve from
+   `zk-ref-open`) → `recall_ok` (`1` or `0`). A probe that still returns the
+   prior `run_id` means the materialized copy was not updated — return to
+   Step 5.4; never report `recall_ok = 1` from a stale materialization.
 
 ### Step 7 — Converge (`ZRS-1`) & Report (Act)
 
@@ -402,6 +431,10 @@ To render a template, call `render_template` with the ref:
   definitional commentary (`Reference model origin` + `Stands in for`).
 - **Preserve dual-purpose sources:** never contract a source solely because one
   capability was removed without checking other live consumers.
+- **The registry file is not the materialized corpus:** the curator serves
+  `~/.local/share/zed-kask/agents/curator/zk-ref-open/`. A deferred release
+  must be installed there through `install_corpus_bundle` (Step 5.4) before
+  recall probes; a rebuild or restart alone re-reads the old materialization.
 - **Never touch `vec_embeddings` with raw SQLite deletes:** use
   `corpus_purge_qa` and `purge-orphaned-vectors` (`hkask-storage`).
 - **Always re-bind after export:** `corpus_export_bundle` opens `fine.db`
