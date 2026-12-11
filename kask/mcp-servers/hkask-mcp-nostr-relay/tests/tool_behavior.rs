@@ -260,22 +260,28 @@ async fn status_and_query_redact_nsec_secret_material_and_reject_url_credentials
         "nostr_relay_status must substitute <redacted nsec>: {raw_status}"
     );
 
-    let query_err = server
-        .nostr_relay_query(Parameters(QueryRequest {
-            authors: Some(vec![secret_nsec.to_string()]),
-            ..QueryRequest::default()
-        }))
-        .await
-        .expect_err("nsec in query authors must be rejected");
-    let err_msg = query_err.to_string();
-    assert!(
-        !err_msg.contains("s3cr3tnseckeymaterial") && !err_msg.contains("nsec1"),
-        "nostr_relay_query error leaked nsec: {err_msg}"
-    );
-    assert!(
-        err_msg.contains("<redacted nsec>"),
-        "nostr_relay_query error must substitute <redacted nsec>: {err_msg}"
-    );
+    for author in [
+        secret_nsec.to_string(),
+        format!("nostr: {secret_nsec}"),
+        format!("prefix {secret_nsec}"),
+    ] {
+        let query_err = server
+            .nostr_relay_query(Parameters(QueryRequest {
+                authors: Some(vec![author]),
+                ..QueryRequest::default()
+            }))
+            .await
+            .expect_err("nsec in query authors must be rejected");
+        let err_msg = query_err.to_string();
+        assert!(
+            !err_msg.contains("s3cr3tnseckeymaterial") && !err_msg.contains("nsec1"),
+            "nostr_relay_query error leaked nsec: {err_msg}"
+        );
+        assert!(
+            err_msg.contains("<redacted nsec>"),
+            "nostr_relay_query error must substitute <redacted nsec>: {err_msg}"
+        );
+    }
 }
 
 // ── The accept layer, over a real socket ────────────────────────────

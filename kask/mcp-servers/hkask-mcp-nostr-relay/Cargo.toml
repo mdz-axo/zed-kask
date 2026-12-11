@@ -18,6 +18,9 @@ hkask-bridge-ontology.workspace = true
 hkask-mcp-server.workspace = true
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
+# Public Nostr input-safety predicate shared with the client. The relay
+# depends on public operations only, never on `hkask-nostr-signer`.
+hkask-nostr-core.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
 serde.workspace = true
@@ -46,7 +49,6 @@ regex.workspace = true
 
 [dev-dependencies]
 hkask-mcp-test-support.workspace = true
-hkask-nostr-core.workspace = true
 hkask-won.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

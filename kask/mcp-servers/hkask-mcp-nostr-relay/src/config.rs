@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use hkask_nostr_core::is_secret_key_like;
 use nostr_sdk::prelude::{PublicKey, RelayUrl, RelayUrlScheme};
 use url::Host;
 
@@ -38,21 +39,6 @@ pub enum RelayAddressError {
     NotPublic,
     #[error("the address carries a user name or password")]
     HasCredentials,
-}
-
-/// Whether `raw` looks like a bech32 Nostr secret key (`nsec1` or `ncryptsec1`,
-/// with or without a `nostr:` URI prefix, case-insensitive).
-pub fn is_secret_key_like(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    let stripped = match trimmed.get(..6) {
-        Some(prefix) if prefix.eq_ignore_ascii_case("nostr:") => trimmed[6..].trim(),
-        _ => trimmed,
-    };
-    let lower = stripped.to_ascii_lowercase();
-    lower.starts_with("nsec1")
-        || lower.starts_with("ncryptsec1")
-        || lower.contains("nsec1")
-        || lower.contains("ncryptsec1")
 }
 
 /// Scrub secret-key material (`nsec1...` / `ncryptsec1...`) and URL userinfo
