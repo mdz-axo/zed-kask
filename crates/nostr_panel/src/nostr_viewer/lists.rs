@@ -265,53 +265,25 @@ impl NostrViewer {
         if let Some(content) = &self.bookmarks_preserved.1 {
             args["preserved_content"] = json!(content);
         }
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_LIST_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((event_id, false, err));
-                cx.notify();
-                return;
-            }
-        };
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            this.bookmarks_state = ReplaceableListState::Confirmed(next);
-                            this.reaction_feedback = Some((
-                                event_id,
-                                true,
-                                if adding {
-                                    "Bookmarked (NIP-51 kind:10003)".to_string()
-                                } else {
-                                    "Removed bookmark (NIP-51 kind:10003)".to_string()
-                                },
-                            ));
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                event_id,
-                                false,
-                                "Bookmark update failed: no relay accepted.".to_string(),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((event_id, false, err));
-                        }
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_LIST_TOOL, args);
+        self.dispatch_publish_feedback(
+            event_id.clone(),
+            task,
+            "Bookmark update failed: no relay accepted.".to_string(),
+            move |this, _outcome, _cx| {
+                this.bookmarks_state = ReplaceableListState::Confirmed(next);
+                this.reaction_feedback = Some((
+                    event_id,
+                    true,
+                    if adding {
+                        "Bookmarked (NIP-51 kind:10003)".to_string()
+                    } else {
+                        "Removed bookmark (NIP-51 kind:10003)".to_string()
                     },
-                    Err(err) => {
-                        this.reaction_feedback =
-                            Some((event_id, false, sanitize_untrusted_text(&err.to_string())));
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
+                ));
+            },
+            cx,
+        );
     }
 
     pub(super) fn toggle_mute(
@@ -352,52 +324,24 @@ impl NostrViewer {
         if let Some(content) = &self.mutes_preserved.1 {
             args["preserved_content"] = json!(content);
         }
-        let task = match invoke(NOSTR_CLIENT_SERVER, PUBLISH_LIST_TOOL, args) {
-            Ok(task) => task,
-            Err(err) => {
-                self.reaction_in_flight = None;
-                self.reaction_feedback = Some((event_id, false, err));
-                cx.notify();
-                return;
-            }
-        };
-        self._reaction_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.reaction_in_flight = None;
-                match result {
-                    Ok(raw) => match crate::nostr_composer::parse_publish_receipt(&raw) {
-                        Ok(outcome) if outcome.any_accepted() => {
-                            this.mutes_state = ReplaceableListState::Confirmed(next);
-                            this.reaction_feedback = Some((
-                                event_id,
-                                true,
-                                if muting {
-                                    "Muted author (NIP-51 kind:10000)".to_string()
-                                } else {
-                                    "Unmuted author (NIP-51 kind:10000)".to_string()
-                                },
-                            ));
-                        }
-                        Ok(_) => {
-                            this.reaction_feedback = Some((
-                                event_id,
-                                false,
-                                "Mute list update failed: no relay accepted.".to_string(),
-                            ));
-                        }
-                        Err(err) => {
-                            this.reaction_feedback = Some((event_id, false, err));
-                        }
+        let task = invoke(NOSTR_CLIENT_SERVER, PUBLISH_LIST_TOOL, args);
+        self.dispatch_publish_feedback(
+            event_id.clone(),
+            task,
+            "Mute list update failed: no relay accepted.".to_string(),
+            move |this, _outcome, _cx| {
+                this.mutes_state = ReplaceableListState::Confirmed(next);
+                this.reaction_feedback = Some((
+                    event_id,
+                    true,
+                    if muting {
+                        "Muted author (NIP-51 kind:10000)".to_string()
+                    } else {
+                        "Unmuted author (NIP-51 kind:10000)".to_string()
                     },
-                    Err(err) => {
-                        this.reaction_feedback =
-                            Some((event_id, false, sanitize_untrusted_text(&err.to_string())));
-                    }
-                }
-                cx.notify();
-            })
-            .log_err();
-        }));
+                ));
+            },
+            cx,
+        );
     }
 }
