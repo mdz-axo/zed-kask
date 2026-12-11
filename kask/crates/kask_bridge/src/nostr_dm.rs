@@ -81,6 +81,8 @@ impl DmStore {
         if passphrase.is_empty() {
             return Err("DM store passphrase cannot be empty".to_string());
         }
+        let key_pragma =
+            hkask_storage::pragma_key_sql(passphrase).map_err(|message| message.to_string())?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("failed to create DM store directory: {err}"))?;
@@ -104,9 +106,8 @@ impl DmStore {
                 tracing::warn!(%err, "failed to set 0600 permissions on DM SQLCipher database");
             }
         }
-        let escaped = passphrase.replace('\'', "''");
         conn.execute_batch(&format!(
-            "PRAGMA key = '{escaped}';
+            "{key_pragma}
              {}
              CREATE TABLE IF NOT EXISTS dm_messages (
                  rumor_id TEXT PRIMARY KEY,
@@ -1112,5 +1113,24 @@ mod tests {
             fake.take_reads().is_empty(),
             "denial must not touch the keychain or sign anything"
         );
+    }
+
+    #[test]
+    fn dm_store_rejects_nul_passphrase_before_creating_database() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("dm.db");
+        let synthetic_passphrase = "bad\0passphrase";
+
+        let error = match DmStore::open(&path, synthetic_passphrase) {
+            Ok(_) => panic!("NUL passphrase must be refused"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("NUL"), "the refusal names the NUL problem");
+        assert!(
+            !error.contains(synthetic_passphrase),
+            "the refusal must not echo the passphrase"
+        );
+        assert!(!path.exists(), "refusal must not create the database file");
     }
 }
