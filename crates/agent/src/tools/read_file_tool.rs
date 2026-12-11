@@ -12,90 +12,10 @@ use serde::{Deserialize, Serialize};
 use settings::Settings;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
 use util::markdown::MarkdownCodeBlock;
-
-use super::tool_observation::{ReadObservation, ReadOutcome, ReadPathKind, ReadResponseKind};
 
 fn tool_content_err(e: impl std::fmt::Display) -> LanguageModelToolResultContent {
     LanguageModelToolResultContent::from(e.to_string())
-}
-
-struct ReadObservationGuard {
-    event_stream: ToolCallEventStream,
-    observation: ReadObservation,
-    started_at: Instant,
-}
-
-impl ReadObservationGuard {
-    fn new(input: &ReadFileToolInput, event_stream: &ToolCallEventStream) -> Self {
-        Self {
-            event_stream: event_stream.clone(),
-            observation: ReadObservation::new(
-                event_stream.tool_use_id().clone(),
-                &input.path,
-                input.start_line,
-                input.end_line,
-                input.start_byte,
-                input.end_byte,
-                event_stream.context_epoch(),
-            ),
-            started_at: Instant::now(),
-        }
-    }
-
-    fn set_path_kind(&mut self, path_kind: ReadPathKind) {
-        self.observation.path_kind = path_kind;
-    }
-
-    fn timings_mut(&mut self) -> &mut super::tool_observation::ReadTimings {
-        &mut self.observation.timings
-    }
-
-    fn set_source(&mut self, path: &Path, mtime: Option<fs::MTime>) {
-        self.observation.set_source(path.to_path_buf(), mtime);
-    }
-
-    fn succeed_text(
-        &mut self,
-        response_kind: ReadResponseKind,
-        raw_bytes: Option<u64>,
-        text: &str,
-    ) {
-        let truncated_lines = text.matches(LINE_TRUNCATION_MARKER).count() as u32;
-        self.observation
-            .succeed(response_kind, raw_bytes, text, truncated_lines);
-    }
-
-    fn succeed_image(&mut self, raw_bytes: Option<u64>) {
-        self.observation.succeed_image(raw_bytes);
-    }
-}
-
-impl Drop for ReadObservationGuard {
-    fn drop(&mut self) {
-        self.observation.timings.total = self.started_at.elapsed();
-        if self.observation.outcome != ReadOutcome::Success {
-            self.observation.outcome = if self.event_stream.was_cancelled_by_user() {
-                ReadOutcome::Cancelled
-            } else {
-                ReadOutcome::Error
-            };
-        }
-        self.event_stream
-            .record_read_observation(self.observation.clone());
-    }
-}
-
-fn observe_text_result(
-    guard: &mut ReadObservationGuard,
-    result: &Result<LanguageModelToolResultContent, LanguageModelToolResultContent>,
-    response_kind: ReadResponseKind,
-    raw_bytes: Option<u64>,
-) {
-    if let Ok(LanguageModelToolResultContent::Text(text)) = result {
-        guard.succeed_text(response_kind, raw_bytes, text);
-    }
 }
 
 /// Resolves the optional `start_line` / `end_line` inputs from the tool schema
@@ -538,7 +458,6 @@ impl AgentTool for ReadFileTool {
                 .recv()
                 .await
                 .map_err(tool_content_err)?;
-            let mut observation = ReadObservationGuard::new(&input, &event_stream);
             if crate::tool_input_validation::is_unsupported_binary_read_path(&input.path) {
                 return Err(tool_content_err(format!(
                     "Cannot read binary/media file `{}` as text with `read_file`.",
@@ -546,15 +465,7 @@ impl AgentTool for ReadFileTool {
                 )));
             }
             if hkask_condenser::spillover::is_spillover_uri(&input.path) {
-                observation.set_path_kind(ReadPathKind::Spillover);
-                let result = read_spillover_slice(&input, &event_stream);
-                observe_text_result(
-                    &mut observation,
-                    &result,
-                    ReadResponseKind::Spillover,
-                    None,
-                );
-                return result;
+                return read_spillover_slice(&input, &event_stream);
             }
             if input.start_byte.is_some() || input.end_byte.is_some() {
                 return Err(tool_content_err(
@@ -571,17 +482,11 @@ impl AgentTool for ReadFileTool {
                 .resolve(Path::new(&input.path), cx)
                 .await
             {
-                observation.set_path_kind(ReadPathKind::GlobalSkill);
-                observation.set_source(&skill_path, None);
-                let load_start = Instant::now();
                 let content = global_skill_files
                     .load(&skill_path, cx)
                     .await
                     .map_err(tool_content_err)?;
-                observation.timings_mut().load = load_start.elapsed();
-                let raw_bytes = content.len() as u64;
-                let format_start = Instant::now();
-                let result = read_global_skill_file(
+                return read_global_skill_file(
                     &skill_path,
                     content,
                     input.start_line,
@@ -589,18 +494,6 @@ impl AgentTool for ReadFileTool {
                     &input.path,
                     &event_stream,
                 );
-                observation.timings_mut().format = format_start.elapsed();
-                observe_text_result(
-                    &mut observation,
-                    &result,
-                    if input.start_line.is_some() || input.end_line.is_some() {
-                        ReadResponseKind::Range
-                    } else {
-                        ReadResponseKind::Full
-                    },
-                    Some(raw_bytes),
-                );
-                return result;
             }
             // zed-kask: D28 — Kask visible artifacts directory read path.
             if let Some(kask_path) =
@@ -612,14 +505,8 @@ impl AgentTool for ReadFileTool {
                         input.path
                     )));
                 }
-                let load_start = Instant::now();
                 let content = fs.load(&kask_path).await.map_err(tool_content_err)?;
-                observation.timings_mut().load = load_start.elapsed();
-                observation.set_path_kind(ReadPathKind::KaskArtifact);
-                observation.set_source(&kask_path, None);
-                let raw_bytes = content.len() as u64;
-                let format_start = Instant::now();
-                let result = read_global_skill_file(
+                return read_global_skill_file(
                     &kask_path,
                     content,
                     input.start_line,
@@ -627,18 +514,6 @@ impl AgentTool for ReadFileTool {
                     &input.path,
                     &event_stream,
                 );
-                observation.timings_mut().format = format_start.elapsed();
-                observe_text_result(
-                    &mut observation,
-                    &result,
-                    if input.start_line.is_some() || input.end_line.is_some() {
-                        ReadResponseKind::Range
-                    } else {
-                        ReadResponseKind::Full
-                    },
-                    Some(raw_bytes),
-                );
-                return result;
             }
 
             let canonical_roots = canonicalize_worktree_roots(&project, &fs, cx).await;
@@ -663,8 +538,6 @@ impl AgentTool for ReadFileTool {
                 .ok_or_else(|| {
                     anyhow!("Failed to convert {} to absolute path", input.path)
                 }).map_err(tool_content_err)?;
-            observation.set_path_kind(ReadPathKind::Project);
-            observation.set_source(&abs_path, None);
 
             // Check settings exclusions synchronously
             project.read_with(cx, |_project, cx| {
@@ -759,24 +632,20 @@ impl AgentTool for ReadFileTool {
                     ))
                     .into(),
                 ]));
-                observation.succeed_image(None);
 
                 return Ok(language_model_image.into());
             }
 
-            let open_start = Instant::now();
             let open_buffer_task = project.update(cx, |project, cx| {
                 project.open_buffer(project_path.clone(), cx)
             });
 
-            let buffer_result = futures::select! {
-                result = open_buffer_task.fuse() => result.map_err(tool_content_err),
+            let buffer = futures::select! {
+                result = open_buffer_task.fuse() => result.map_err(tool_content_err)?,
                 _ = event_stream.cancelled_by_user().fuse() => {
                     return Err(tool_content_err("File read cancelled by user"));
                 }
             };
-            observation.timings_mut().open_buffer = open_start.elapsed();
-            let buffer = buffer_result?;
             if buffer.read_with(cx, |buffer, _| {
                 buffer
                     .file()
@@ -791,7 +660,6 @@ impl AgentTool for ReadFileTool {
 
             // Check if specific line ranges are provided
             let result = if input.start_line.is_some() || input.end_line.is_some() {
-                let format_start = Instant::now();
                 let result_text = buffer.read_with(cx, |buffer, _cx| {
                     let (start, end) = resolve_line_range(input.start_line, input.end_line);
                     let start_row = start - 1;
@@ -818,49 +686,30 @@ impl AgentTool for ReadFileTool {
                     );
                     output
                 });
-                observation.timings_mut().format = format_start.elapsed();
 
                 action_log.update(cx, |log, cx| {
                     log.buffer_read(buffer.clone(), cx);
                 });
-                let mtime = action_log.read_with(cx, |log, _| log.file_read_time(&abs_path));
-                observation.set_source(&abs_path, mtime);
-                observation.succeed_text(
-                    ReadResponseKind::Range,
-                    Some(buffer.read_with(cx, |buffer, _| buffer.len()) as u64),
-                    &result_text,
-                );
 
                 Ok(result_text.into())
             } else {
                 // No line ranges specified, so check file size to see if it's too big.
-                let parse_start = Instant::now();
                 let buffer_content = outline::get_buffer_content_or_outline(
                     buffer.clone(),
                     Some(&abs_path.to_string_lossy()),
                     cx,
                 )
                 .await.map_err(tool_content_err)?;
-                observation.timings_mut().parse_or_outline = parse_start.elapsed();
 
                 action_log.update(cx, |log, cx| {
                     log.buffer_read(buffer.clone(), cx);
                 });
-                let mtime = action_log.read_with(cx, |log, _| log.file_read_time(&abs_path));
-                observation.set_source(&abs_path, mtime);
-                let raw_bytes = buffer.read_with(cx, |buffer, _| buffer.len()) as u64;
 
 
                 is_outline_response = buffer_content.is_synthetic;
 
-                let format_start = Instant::now();
-                let result = if buffer_content.is_synthetic {
-                    let response_kind = if buffer_content.text.starts_with("# First 1KB") {
-                        ReadResponseKind::OutlineFallback
-                    } else {
-                        ReadResponseKind::Outline
-                    };
-                    let text = formatdoc! {"
+                if buffer_content.is_synthetic {
+                    Ok(formatdoc! {"
                         SUCCESS: File outline retrieved. This file is too large to read all at once, so the outline below shows the file's structure with line numbers.
 
                         IMPORTANT: Do NOT retry this call without line numbers - you will get the same outline.
@@ -870,20 +719,11 @@ impl AgentTool for ReadFileTool {
 
                         NEXT STEPS: To read a specific symbol's implementation, call read_file with the same path plus start_line and end_line from the outline above.
                         For example, to read a function shown as [L100-150], use start_line: 100 and end_line: 150.", buffer_content.text
-                    };
-                    observation.succeed_text(response_kind, Some(raw_bytes), &text);
-                    Ok(text.into())
+                    }
+                    .into())
                 } else {
-                    let text = format_with_line_numbers(&buffer_content.text, 1);
-                    observation.succeed_text(
-                        ReadResponseKind::Full,
-                        Some(raw_bytes),
-                        &text,
-                    );
-                    Ok(text.into())
-                };
-                observation.timings_mut().format = format_start.elapsed();
-                result
+                    Ok(format_with_line_numbers(&buffer_content.text, 1).into())
+                }
             };
 
             project.update(cx, |project, cx| {
@@ -2327,10 +2167,6 @@ mod test {
         let action_log = cx.new(|_| ActionLog::new(project.clone()));
         let tool = Arc::new(ReadFileTool::new(project, action_log, true));
 
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let event_stream = ToolCallEventStream::test()
-            .0
-            .with_read_observation_sink(sink.clone());
         let result = cx
             .update(|cx| {
                 let input = ReadFileToolInput {
@@ -2340,7 +2176,11 @@ mod test {
                     start_byte: None,
                     end_byte: None,
                 };
-                tool.run(ToolInput::resolved(input), event_stream, cx)
+                tool.run(
+                    ToolInput::resolved(input),
+                    ToolCallEventStream::test().0,
+                    cx,
+                )
             })
             .await;
 
@@ -2352,10 +2192,6 @@ mod test {
             text.as_ref(),
             "     1\t# Spec\n     2\t\n     3\tReference body."
         );
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].path_kind, ReadPathKind::GlobalSkill);
-        assert_eq!(observations[0].outcome, ReadOutcome::Success);
     }
 
     #[gpui::test]
@@ -2425,10 +2261,6 @@ mod test {
         let action_log = cx.new(|_| ActionLog::new(project.clone()));
         let tool = Arc::new(ReadFileTool::new(project, action_log, false));
 
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let event_stream = ToolCallEventStream::test()
-            .0
-            .with_read_observation_sink(sink.clone());
         let result = cx
             .update(|cx| {
                 tool.run(
@@ -2439,7 +2271,7 @@ mod test {
                         start_byte: None,
                         end_byte: None,
                     }),
-                    event_stream,
+                    ToolCallEventStream::test().0,
                     cx,
                 )
             })
@@ -2451,10 +2283,6 @@ mod test {
             text.contains("ARTIFACTS_READ_OK"),
             "expected artifact content, got: {text}"
         );
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].path_kind, ReadPathKind::KaskArtifact);
-        assert_eq!(observations[0].outcome, ReadOutcome::Success);
     }
 
     #[gpui::test]
@@ -2894,189 +2722,5 @@ mod test {
         };
         assert!(second_text.starts_with("xxx"));
         assert!(!second_text.contains("start_byte:"));
-    }
-
-    #[gpui::test]
-    async fn test_read_observation_is_complete_and_output_is_unchanged(cx: &mut TestAppContext) {
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree(
-            path!("/root"),
-            json!({"small.rs": "pub fn observed() -> usize {\n    7\n}\n"}),
-        )
-        .await;
-        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
-        let action_log = cx.new(|_| ActionLog::new(project.clone()));
-        let action_log_for_assert = action_log.clone();
-        let tool = Arc::new(ReadFileTool::new(project, action_log, true));
-        let make_input = || ReadFileToolInput {
-            path: "root/small.rs".into(),
-            start_line: Some(1),
-            end_line: Some(2),
-            start_byte: None,
-            end_byte: None,
-        };
-
-        let (plain_stream, _) = ToolCallEventStream::test();
-        let plain = cx
-            .update(|cx| {
-                tool.clone()
-                    .run(ToolInput::resolved(make_input()), plain_stream, cx)
-            })
-            .await
-            .expect("plain read succeeds");
-
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let (observed_stream, _) = ToolCallEventStream::test();
-        let observed_stream = observed_stream.with_read_observation_sink(sink.clone());
-        let observed = cx
-            .update(|cx| tool.run(ToolInput::resolved(make_input()), observed_stream, cx))
-            .await
-            .expect("observed read succeeds");
-        assert_eq!(plain, observed, "observation must not change tool output");
-
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        let observation = &observations[0];
-        let observed_text = match &observed {
-            LanguageModelToolResultContent::Text(text) => text.to_string(),
-            _ => panic!("expected text result"),
-        };
-        assert_eq!(observation.outcome, ReadOutcome::Success);
-        assert_eq!(observation.path_kind, ReadPathKind::Project);
-        assert_eq!(
-            observation.request_kind,
-            crate::tools::tool_observation::ReadRequestKind::Bounded
-        );
-        assert_eq!(observation.start_line, Some(1));
-        assert_eq!(observation.end_line, Some(2));
-        assert_eq!(observation.start_byte, None);
-        assert_eq!(observation.end_byte, None);
-        assert_eq!(observation.response_kind, ReadResponseKind::Range);
-        assert_eq!(observation.path_sha256.len(), 64);
-        assert!(observation.raw_bytes.is_some());
-        assert_eq!(observation.returned_bytes, observed_text.len() as u64);
-        assert_eq!(observation.returned_lines, 2);
-        assert_eq!(
-            observation.content_sha256.as_ref().map(String::len),
-            Some(64)
-        );
-        assert!(observation.source_path.is_some());
-        assert!(observation.file_mtime.is_some());
-        assert_eq!(
-            observation.file_mtime,
-            action_log_for_assert.read_with(cx, |log, _| {
-                log.file_read_time(Path::new("/root/small.rs"))
-            })
-        );
-        assert_eq!(observation.context_epoch, 0);
-        assert!(observation.timings.total >= observation.timings.format);
-    }
-
-    #[gpui::test]
-    async fn test_read_observation_records_errors(cx: &mut TestAppContext) {
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree(path!("/root"), json!({})).await;
-        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
-        let action_log = cx.new(|_| ActionLog::new(project.clone()));
-        let tool = Arc::new(ReadFileTool::new(project, action_log, true));
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let (event_stream, _) = ToolCallEventStream::test();
-        let event_stream = event_stream.with_read_observation_sink(sink.clone());
-        let result = cx
-            .update(|cx| {
-                tool.run(
-                    ToolInput::resolved(ReadFileToolInput {
-                        path: "root/missing.rs".into(),
-                        start_line: None,
-                        end_line: None,
-                        start_byte: None,
-                        end_byte: None,
-                    }),
-                    event_stream,
-                    cx,
-                )
-            })
-            .await;
-        assert!(result.is_err());
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].outcome, ReadOutcome::Error);
-        assert_eq!(observations[0].response_kind, ReadResponseKind::Unknown);
-        assert!(observations[0].content_sha256.is_none());
-    }
-
-    #[test]
-    fn test_read_observation_guard_marks_cancellation() {
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let (event_stream, _receiver, mut cancellation) =
-            ToolCallEventStream::test_with_cancellation();
-        let event_stream = event_stream.with_read_observation_sink(sink.clone());
-        let guard = ReadObservationGuard::new(
-            &ReadFileToolInput {
-                path: "root/cancelled.rs".into(),
-                start_line: None,
-                end_line: None,
-                start_byte: None,
-                end_byte: None,
-            },
-            &event_stream,
-        );
-        cancellation.send(true).expect("cancellation is sent");
-        drop(guard);
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].outcome, ReadOutcome::Cancelled);
-    }
-
-    #[gpui::test]
-    async fn test_read_observation_covers_spillover_path(cx: &mut TestAppContext) {
-        use hkask_condenser::spillover::{SpilloverPrivacy, SpilloverVault};
-
-        init_test(cx);
-        let fs = FakeFs::new(cx.executor());
-        fs.insert_tree(path!("/root"), json!({})).await;
-        let project = Project::test(fs.clone(), [path!("/root").as_ref()], cx).await;
-        let action_log = cx.new(|_| ActionLog::new(project.clone()));
-        let tool = Arc::new(ReadFileTool::new(project, action_log, true));
-        let vault = SpilloverVault::new();
-        let receipt = vault.put(
-            "terminal",
-            "line one\nline two\n",
-            SpilloverPrivacy::Private,
-        );
-        let actor = hkask_types::WebID::for_agent_name("read-observation-test");
-        let (event_stream, _) = ToolCallEventStream::test_for_actor_with_provenance(
-            actor,
-            hkask_types::InferenceProvenance::PrivateInference,
-        );
-        let sink = crate::tools::tool_observation::ReadObservationSink::default();
-        let event_stream = event_stream
-            .with_spillover_vault(vault)
-            .with_read_observation_sink(sink.clone());
-        let result = cx
-            .update(|cx| {
-                tool.run(
-                    ToolInput::resolved(ReadFileToolInput {
-                        path: receipt.uri,
-                        start_line: Some(1),
-                        end_line: Some(1),
-                        start_byte: None,
-                        end_byte: None,
-                    }),
-                    event_stream,
-                    cx,
-                )
-            })
-            .await
-            .expect("spillover read succeeds");
-        assert!(matches!(result, LanguageModelToolResultContent::Text(_)));
-        let observations = sink.snapshot();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(observations[0].path_kind, ReadPathKind::Spillover);
-        assert_eq!(observations[0].response_kind, ReadResponseKind::Spillover);
-        assert_eq!(observations[0].outcome, ReadOutcome::Success);
-        assert!(observations[0].content_sha256.is_some());
     }
 }
