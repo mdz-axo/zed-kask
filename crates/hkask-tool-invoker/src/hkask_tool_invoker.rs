@@ -158,3 +158,114 @@ pub fn set_tool_invoker(invoker: Option<Arc<dyn ToolInvoker>>) {
 pub fn shared_tool_invoker() -> Option<Arc<dyn ToolInvoker>> {
     TOOL_INVOKER.lock().expect("TOOL_INVOKER poisoned").clone()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hkask_types::McpErrorKind;
+    use serde_json::Value;
+
+    fn failed_error(kind: Option<McpErrorKind>) -> InvokeError {
+        InvokeError::Failed {
+            message: "tool failed".to_string(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn retryable_covers_only_not_wired_and_unavailable() {
+        assert!(InvokeError::NotWired.is_retryable());
+        assert!(InvokeError::Unavailable("server restarting".into()).is_retryable());
+        assert!(!InvokeError::Interrupted("connection dropped".into()).is_retryable());
+        assert!(!failed_error(None).is_retryable());
+        assert!(!failed_error(Some(McpErrorKind::Unavailable)).is_retryable());
+    }
+
+    #[test]
+    fn tool_kind_retryability_does_not_leak_into_the_dispatch_taxonomy() {
+        // `McpErrorKind::Unavailable` is retryable at the tool boundary, but a
+        // `Failed` means the call already reached the tool: re-issuing it
+        // repeats the same outcome, so the dispatch seam must not retry.
+        assert!(McpErrorKind::Unavailable.is_retryable());
+        assert!(!failed_error(Some(McpErrorKind::Unavailable)).is_retryable());
+    }
+
+    #[test]
+    fn outcome_unknown_is_only_interrupted() {
+        assert!(InvokeError::Interrupted("connection dropped".into()).is_outcome_unknown());
+        assert!(!InvokeError::NotWired.is_outcome_unknown());
+        assert!(!InvokeError::Unavailable("server restarting".into()).is_outcome_unknown());
+        assert!(!failed_error(Some(McpErrorKind::Timeout)).is_outcome_unknown());
+    }
+
+    #[test]
+    fn message_uses_the_shared_not_wired_text() {
+        assert_eq!(InvokeError::NotWired.message(), NOT_WIRED_MESSAGE);
+        assert_eq!(InvokeError::NotWired.to_string(), NOT_WIRED_MESSAGE);
+    }
+
+    #[test]
+    fn message_returns_transport_and_tool_payloads_verbatim() {
+        assert_eq!(
+            InvokeError::Unavailable("server restarting".into()).message(),
+            "server restarting"
+        );
+        assert_eq!(
+            InvokeError::Interrupted("connection dropped".into()).message(),
+            "connection dropped"
+        );
+        let failed = failed_error(Some(McpErrorKind::PermissionDenied));
+        assert_eq!(failed.message(), "tool failed");
+        assert_eq!(failed.to_string(), "tool failed");
+    }
+
+    #[test]
+    fn failed_preserves_the_typed_kind_across_the_seam() {
+        let failed = failed_error(Some(McpErrorKind::RateLimited));
+        let InvokeError::Failed { kind, .. } = &failed else {
+            panic!("constructed Failed variant");
+        };
+        assert_eq!(*kind, Some(McpErrorKind::RateLimited));
+        assert_eq!(failed.clone(), failed);
+
+        // Pre-dispatch refusals carry no tool classification.
+        assert_eq!(
+            failed_error(None),
+            InvokeError::Failed {
+                message: "tool failed".to_string(),
+                kind: None,
+            }
+        );
+    }
+
+    struct StubInvoker;
+
+    impl ToolInvoker for StubInvoker {
+        fn invoke_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _args: Value,
+        ) -> Task<Result<String, InvokeError>> {
+            Task::ready(Ok("{}".to_string()))
+        }
+    }
+
+    #[test]
+    fn global_invoker_is_unwired_until_set_and_replaceable() {
+        // The only test in this binary that touches the process-global
+        // invoker, so no serial harness is needed.
+        set_tool_invoker(None);
+        assert!(shared_tool_invoker().is_none());
+
+        set_tool_invoker(Some(Arc::new(StubInvoker)));
+        assert!(shared_tool_invoker().is_some());
+
+        // Composition root re-wiring replaces the earlier invoker.
+        set_tool_invoker(Some(Arc::new(StubInvoker)));
+        assert!(shared_tool_invoker().is_some());
+
+        set_tool_invoker(None);
+        assert!(shared_tool_invoker().is_none());
+    }
+}
