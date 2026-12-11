@@ -82,7 +82,9 @@ fn ipv6_is_public(ip: Ipv6Addr) -> bool {
 }
 
 fn domain_is_public(name: &str) -> bool {
-    hkask_types::net_guard::is_public_hostname(name)
+    // Single-label names resolve through local search domains, so they are
+    // not public sync endpoints.
+    hkask_types::net_guard::is_public_fqdn(name)
 }
 
 /// Accept a relay address for sync only if it is `wss://`, carries no
@@ -316,6 +318,17 @@ mod tests {
         }
         let config = Config::from_values(None, None, Some("wss://127.0.0.1 wss://nos.lol"));
         assert_eq!(config.sync_relays.len(), 1);
+        assert_eq!(config.warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_single_label_sync_relay_domain_is_refused() {
+        assert_eq!(
+            validate_sync_relay("wss://intranet"),
+            Err(RelayAddressError::NotPublic)
+        );
+        let config = Config::from_values(None, None, Some("wss://intranet"));
+        assert!(config.sync_relays.is_empty());
         assert_eq!(config.warnings.len(), 1);
     }
 
