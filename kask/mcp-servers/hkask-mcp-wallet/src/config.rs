@@ -22,6 +22,8 @@ pub enum MintResolutionError {
 // Cap defaults are shared with the editor settings layer through
 // `hkask-wallet-core` (magic-number audit X-04).
 
+const MAINNET_ENABLED_ENV: &str = "HKASK_WALLET_MAINNET_ENABLED";
+
 /// Public policy snapshot for `hkask-mcp-wallet`.
 ///
 /// The editor process (`kask_bridge::wallet_approval`) remains the authoritative
@@ -64,9 +66,21 @@ impl WalletConfig {
             .and_then(|v| WalletNetwork::from_str(&v).ok())
             .unwrap_or(WalletNetwork::Regtest);
 
-        let mainnet_enabled = std::env::var("HKASK_WALLET_MAINNET_ENABLED")
-            .ok()
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        let mainnet_enabled = match std::env::var(MAINNET_ENABLED_ENV) {
+            Ok(raw) => {
+                let enabled = raw.trim().eq_ignore_ascii_case("true");
+                if !enabled {
+                    tracing::warn!(
+                        target: "hkask.mcp.env",
+                        key = MAINNET_ENABLED_ENV,
+                        raw,
+                        "wallet mainnet env var is not \"true\" — leaving mainnet disabled"
+                    );
+                }
+                enabled
+            }
+            Err(_) => false,
+        };
 
         let per_tx_cap_sats = hkask_mcp_server::parse_env_warn_trimmed(
             "HKASK_WALLET_PER_TX_CAP_SATS",
@@ -222,7 +236,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "A subprocess isolates process-global environment and tracing state"
     )]
-    fn run_child(case: &str, values: [Option<&str>; 3]) -> String {
+    fn run_child(case: &str, values: [Option<&str>; 3], mainnet: Option<&str>) -> String {
         let mut command = Command::new(std::env::current_exe().expect("test executable"));
         command
             .args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"])
@@ -231,13 +245,16 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for key in KEYS {
+        for key in KEYS.into_iter().chain([MAINNET_ENABLED_ENV]) {
             command.env_remove(key);
         }
         for (key, value) in KEYS.into_iter().zip(values) {
             if let Some(value) = value {
                 command.env(key, value);
             }
+        }
+        if let Some(mainnet) = mainnet {
+            command.env(MAINNET_ENABLED_ENV, mainnet);
         }
         let output = command.output().expect("run wallet config child");
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -256,14 +273,18 @@ mod tests {
     #[test]
     fn wallet_caps_env_contract() {
         if std::env::var(CHILD).as_deref() != Ok(TEST_NAME) {
-            let absent = run_child("absent", [None, None, None]);
+            let absent = run_child("absent", [None, None, None], None);
             assert!(!absent.contains("env var failed to parse"));
 
             // Valid values keep the previous trim-and-parse behavior.
-            let valid = run_child("valid", [Some(" 101 "), Some(" 202 "), Some(" 303 ")]);
+            let valid = run_child(
+                "valid",
+                [Some(" 101 "), Some(" 202 "), Some(" 303 ")],
+                Some("true"),
+            );
             assert!(!valid.contains("env var failed to parse"));
 
-            let malformed = run_child("malformed", [Some("nope"), Some("0x10"), Some("-1")]);
+            let malformed = run_child("malformed", [Some("nope"), Some("0x10"), Some("-1")], None);
             assert!(malformed.contains("env var failed to parse"));
             for key in KEYS {
                 assert!(
@@ -271,6 +292,10 @@ mod tests {
                     "the malformed {key} warning must name its env var"
                 );
             }
+
+            let malformed_mainnet = run_child("malformed_mainnet", [None, None, None], Some("yes"));
+            assert!(malformed_mainnet.contains("leaving mainnet disabled"));
+            assert!(malformed_mainnet.contains(MAINNET_ENABLED_ENV));
             return;
         }
 
@@ -289,9 +314,22 @@ mod tests {
             hkask_wallet_core::DEFAULT_MAX_FEE_SATS,
         );
         match std::env::var(CASE).as_deref() {
-            Ok("absent") => assert_eq!(caps, defaults),
-            Ok("valid") => assert_eq!(caps, (101, 202, 303)),
-            Ok("malformed") => assert_eq!(caps, defaults),
+            Ok("absent") => {
+                assert_eq!(caps, defaults);
+                assert!(!config.mainnet_enabled);
+            }
+            Ok("valid") => {
+                assert_eq!(caps, (101, 202, 303));
+                assert!(config.mainnet_enabled);
+            }
+            Ok("malformed") => {
+                assert_eq!(caps, defaults);
+                assert!(!config.mainnet_enabled);
+            }
+            Ok("malformed_mainnet") => {
+                assert_eq!(caps, defaults);
+                assert!(!config.mainnet_enabled);
+            }
             other => panic!("unexpected wallet config child case: {other:?}"),
         }
     }
