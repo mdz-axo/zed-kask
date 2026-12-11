@@ -107,6 +107,37 @@ pub fn resolve_db_passphrase(
     }
 }
 
+fn parse_env_impl<T>(key: &str, default: T, trim: bool) -> T
+where
+    T: std::str::FromStr + std::fmt::Debug,
+    T::Err: std::fmt::Display,
+{
+    match std::env::var(key) {
+        Ok(raw) => {
+            let parsed = if trim {
+                raw.trim().parse::<T>()
+            } else {
+                raw.parse::<T>()
+            };
+            match parsed {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        target: "hkask.mcp.env",
+                        key,
+                        raw,
+                        error = %e,
+                        default = ?default,
+                        "env var failed to parse — falling back to default"
+                    );
+                    default
+                }
+            }
+        }
+        Err(_) => default,
+    }
+}
+
 /// Parse a numeric env var, warning on malformed values.
 ///
 /// A missing env var returns `default` silently ("not configured" is a
@@ -128,21 +159,19 @@ where
     T: std::str::FromStr + std::fmt::Debug,
     T::Err: std::fmt::Display,
 {
-    match std::env::var(key) {
-        Ok(raw) => match raw.parse::<T>() {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::warn!(
-                    target: "hkask.mcp.env",
-                    key,
-                    raw,
-                    error = %e,
-                    default = ?default,
-                    "env var failed to parse — falling back to default"
-                );
-                default
-            }
-        },
-        Err(_) => default,
-    }
+    parse_env_impl(key, default, false)
+}
+
+/// [`parse_env_warn`] with surrounding whitespace ignored.
+///
+/// Use only where the previous parser trimmed before parsing; switching a
+/// trim-sensitive env var to plain [`parse_env_warn`] would silently change
+/// which configured values are accepted.
+#[must_use = "the parsed value must be used"]
+pub fn parse_env_warn_trimmed<T>(key: &str, default: T) -> T
+where
+    T: std::str::FromStr + std::fmt::Debug,
+    T::Err: std::fmt::Display,
+{
+    parse_env_impl(key, default, true)
 }

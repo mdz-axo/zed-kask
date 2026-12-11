@@ -1439,6 +1439,7 @@ fn all_mcp_servers_allowlists_match_source_env_reads() {
         "std::env::var_os(\"",
         "env::var_os(\"",
         "parse_env_warn(\"",
+        "parse_env_warn_trimmed(\"",
         "parse_env_u64(\"",
         "required_env(\"",
         "configured(\"",

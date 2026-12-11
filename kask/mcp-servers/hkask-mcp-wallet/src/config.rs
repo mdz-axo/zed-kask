@@ -68,20 +68,20 @@ impl WalletConfig {
             .ok()
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
 
-        let per_tx_cap_sats = std::env::var("HKASK_WALLET_PER_TX_CAP_SATS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS);
+        let per_tx_cap_sats = hkask_mcp_server::parse_env_warn_trimmed(
+            "HKASK_WALLET_PER_TX_CAP_SATS",
+            hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS,
+        );
 
-        let daily_cap_sats = std::env::var("HKASK_WALLET_DAILY_CAP_SATS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(hkask_wallet_core::DEFAULT_DAILY_CAP_SATS);
+        let daily_cap_sats = hkask_mcp_server::parse_env_warn_trimmed(
+            "HKASK_WALLET_DAILY_CAP_SATS",
+            hkask_wallet_core::DEFAULT_DAILY_CAP_SATS,
+        );
 
-        let max_fee_sats = std::env::var("HKASK_WALLET_MAX_FEE_SATS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(hkask_wallet_core::DEFAULT_MAX_FEE_SATS);
+        let max_fee_sats = hkask_mcp_server::parse_env_warn_trimmed(
+            "HKASK_WALLET_MAX_FEE_SATS",
+            hkask_wallet_core::DEFAULT_MAX_FEE_SATS,
+        );
 
         let allowed_mints = std::env::var("HKASK_WALLET_ALLOWED_MINTS")
             .ok()
@@ -160,4 +160,139 @@ pub fn default_db_path() -> PathBuf {
         hkask_ipc_wire::wallet_wire::WALLET_SERVER_ID,
         "wallet.db",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "HKASK_WALLET_CONFIG_TEST_CHILD";
+    const CASE: &str = "HKASK_WALLET_CONFIG_TEST_CASE";
+    const TEST_NAME: &str = "config::tests::wallet_caps_env_contract";
+    const KEYS: [&str; 3] = [
+        "HKASK_WALLET_PER_TX_CAP_SATS",
+        "HKASK_WALLET_DAILY_CAP_SATS",
+        "HKASK_WALLET_MAX_FEE_SATS",
+    ];
+
+    #[derive(Default)]
+    struct WarnVisitor {
+        key: String,
+        message: String,
+    }
+
+    impl tracing::field::Visit for WarnVisitor {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            match field.name() {
+                "key" => self.key = format!("{value:?}"),
+                "message" => self.message = format!("{value:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    struct WarnPrinter;
+
+    impl tracing::Subscriber for WarnPrinter {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut visitor = WarnVisitor::default();
+            event.record(&mut visitor);
+            println!("WARN key={} {}", visitor.key, visitor.message);
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "A subprocess isolates process-global environment and tracing state"
+    )]
+    fn run_child(case: &str, values: [Option<&str>; 3]) -> String {
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", TEST_NAME, "--nocapture", "--test-threads=1"])
+            .env(CHILD, TEST_NAME)
+            .env(CASE, case)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for key in KEYS {
+            command.env_remove(key);
+        }
+        for (key, value) in KEYS.into_iter().zip(values) {
+            if let Some(value) = value {
+                command.env(key, value);
+            }
+        }
+        let output = command.output().expect("run wallet config child");
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "wallet config child case {case} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "child filter must execute the wallet config test:\n{stdout}"
+        );
+        stdout
+    }
+
+    #[test]
+    fn wallet_caps_env_contract() {
+        if std::env::var(CHILD).as_deref() != Ok(TEST_NAME) {
+            let absent = run_child("absent", [None, None, None]);
+            assert!(!absent.contains("env var failed to parse"));
+
+            // Valid values keep the previous trim-and-parse behavior.
+            let valid = run_child("valid", [Some(" 101 "), Some(" 202 "), Some(" 303 ")]);
+            assert!(!valid.contains("env var failed to parse"));
+
+            let malformed = run_child("malformed", [Some("nope"), Some("0x10"), Some("-1")]);
+            assert!(malformed.contains("env var failed to parse"));
+            for key in KEYS {
+                assert!(
+                    malformed.contains(key),
+                    "the malformed {key} warning must name its env var"
+                );
+            }
+            return;
+        }
+
+        tracing::subscriber::set_global_default(WarnPrinter)
+            .expect("install test warning subscriber");
+
+        let config = WalletConfig::from_env();
+        let caps = (
+            config.per_tx_cap_sats,
+            config.daily_cap_sats,
+            config.max_fee_sats,
+        );
+        let defaults = (
+            hkask_wallet_core::DEFAULT_PER_TX_CAP_SATS,
+            hkask_wallet_core::DEFAULT_DAILY_CAP_SATS,
+            hkask_wallet_core::DEFAULT_MAX_FEE_SATS,
+        );
+        match std::env::var(CASE).as_deref() {
+            Ok("absent") => assert_eq!(caps, defaults),
+            Ok("valid") => assert_eq!(caps, (101, 202, 303)),
+            Ok("malformed") => assert_eq!(caps, defaults),
+            other => panic!("unexpected wallet config child case: {other:?}"),
+        }
+    }
 }
