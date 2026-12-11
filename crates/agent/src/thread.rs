@@ -19,6 +19,9 @@ use crate::sandboxing::{
     sandbox_worktree_writable_paths, sandboxing_available_for_project,
     sandboxing_enabled_for_project,
 };
+use crate::tools::tool_observation::{ReadObservation, ReadObservationSink};
+#[cfg(any(test, feature = "test-support"))]
+use crate::tools::tool_observation::{ReadOutcome, ReadResidency};
 use agent_client_protocol::v2::schema as acp_v2;
 use agent_settings::{
     AgentProfileId, AgentProfileSettings, AgentSettings, AutoCompactThreshold, COMPACTION_PROMPT,
@@ -1850,6 +1853,12 @@ pub struct Thread {
     /// the start of each request.
     current_request_token_usage: TokenUsage,
     pending_compaction_telemetry: Option<CompactionTelemetry>,
+    /// Session-scoped read observations. These are measurement metadata only;
+    /// they never enter model context or persisted thread state.
+    read_observations: ReadObservationSink,
+    /// Advances whenever successful compaction or history removal changes the
+    /// context in which an earlier read result was resident.
+    context_epoch: u64,
     initial_project_snapshot: Shared<Task<Option<Arc<ProjectSnapshot>>>>,
     pub(crate) context_server_registry: Entity<ContextServerRegistry>,
     profile_id: AgentProfileId,
@@ -2059,6 +2068,8 @@ impl Thread {
             cumulative_token_usage: TokenUsage::default(),
             current_request_token_usage: TokenUsage::default(),
             pending_compaction_telemetry: None,
+            read_observations: ReadObservationSink::default(),
+            context_epoch: 0,
             initial_project_snapshot: {
                 let project_snapshot = Self::project_snapshot(project.clone(), cx);
                 cx.foreground_executor()
@@ -2534,6 +2545,8 @@ impl Thread {
             cumulative_token_usage: db_thread.cumulative_token_usage,
             current_request_token_usage: TokenUsage::default(),
             pending_compaction_telemetry: None,
+            read_observations: ReadObservationSink::default(),
+            context_epoch: 0,
             initial_project_snapshot: Task::ready(db_thread.initial_project_snapshot).shared(),
             context_server_registry,
             profile_id,
@@ -3564,6 +3577,7 @@ impl Thread {
 
     fn remove_messages_from(&mut self, ix: usize) {
         let ix = ix.min(self.messages.len());
+        let removed = self.messages.len().saturating_sub(ix);
         for message in self.messages.drain(ix..) {
             match &*message {
                 Message::User(message) => {
@@ -3571,6 +3585,9 @@ impl Thread {
                 }
                 Message::Agent(_) | Message::Resume | Message::Compaction(_) => {}
             }
+        }
+        if removed > 0 {
+            self.advance_context_epoch();
         }
         self.context_usage = context_usage_from_history(&self.messages, &self.request_token_usage);
     }
@@ -3583,6 +3600,49 @@ impl Thread {
 
     pub fn cumulative_token_usage(&self) -> language_model::TokenUsage {
         self.cumulative_token_usage
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(dead_code)]
+    pub(crate) fn read_residency(&self, tool_use_id: &LanguageModelToolUseId) -> ReadResidency {
+        let Some(observation) = self.read_observations.latest_for(tool_use_id) else {
+            return ReadResidency::Unknown;
+        };
+        if observation.outcome != ReadOutcome::Success {
+            return ReadResidency::Unknown;
+        }
+        if observation.context_epoch < self.context_epoch {
+            return ReadResidency::Compacted;
+        }
+        if observation.context_epoch > self.context_epoch {
+            return ReadResidency::Unknown;
+        }
+        let result_present = self
+            .pending_message
+            .as_ref()
+            .is_some_and(|message| message.tool_results.contains_key(tool_use_id))
+            || self.messages.iter().any(|message| {
+                matches!(
+                    message.as_ref(),
+                    Message::Agent(agent_message)
+                        if agent_message.tool_results.contains_key(tool_use_id)
+                )
+            });
+        if result_present {
+            ReadResidency::Resident
+        } else {
+            ReadResidency::NotResident
+        }
+    }
+
+    fn advance_context_epoch(&mut self) {
+        match self.context_epoch.checked_add(1) {
+            Some(next) => self.context_epoch = next,
+            None => {
+                self.context_epoch = 0;
+                self.read_observations.clear();
+            }
+        }
     }
 
     /// Maximum input after reserving the selected model's output allowance.
@@ -5693,6 +5753,7 @@ impl Thread {
                         this.messages.push(compaction);
                     }
                 }
+                this.advance_context_epoch();
                 this.context_usage = None;
                 cx.notify();
             })?;
@@ -6621,6 +6682,8 @@ impl Thread {
             hkask_types::InferenceProvenance::from_private_flag(self.kask.is_private_inference()),
         );
         tool_event_stream.calling_session_id = Some(self.id().to_string());
+        tool_event_stream.read_observations = self.read_observations.clone();
+        tool_event_stream.context_epoch = self.context_epoch;
 
         // S1 Phase 1: publish this turn's IFC context for the MCP runtime
         // boundary, hand it to the permission layer via the event stream,
@@ -10029,6 +10092,10 @@ pub struct ToolCallEventStream {
         std::sync::Mutex<Option<crate::kask_thread_state::PendingElicitationReservation>>,
     >,
     spillover_vault: hkask_condenser::spillover::SpilloverVault,
+    /// Session-scoped read observations, shared with the owning Thread.
+    read_observations: ReadObservationSink,
+    /// Context epoch captured at dispatch; old-epoch reads are not Resident.
+    context_epoch: u64,
 }
 
 pub(crate) fn condense_tool_output_with_spillover(
@@ -10308,6 +10375,8 @@ impl ToolCallEventStream {
             elicitation_barrier: crate::kask_thread_state::ElicitationHoldBarrier::new(),
             pending_elicitation_reservation: std::sync::Arc::new(std::sync::Mutex::new(None)),
             spillover_vault: hkask_condenser::spillover::SpilloverVault::new(),
+            read_observations: ReadObservationSink::default(),
+            context_epoch: 0,
         }
     }
 
@@ -10463,6 +10532,21 @@ impl ToolCallEventStream {
 
     pub fn tool_use_id(&self) -> &LanguageModelToolUseId {
         &self.tool_use_id
+    }
+
+    pub(crate) fn context_epoch(&self) -> u64 {
+        self.context_epoch
+    }
+
+    pub(crate) fn record_read_observation(&self, observation: ReadObservation) {
+        self.read_observations.record(observation);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(dead_code)]
+    pub(crate) fn with_read_observation_sink(mut self, sink: ReadObservationSink) -> Self {
+        self.read_observations = sink;
+        self
     }
 
     /// The ACP-facing id for this tool call (see [`scoped_tool_call_id`]).
@@ -19989,5 +20073,133 @@ mod tests {
         assert!(prompt.contains("Curator action tools and MCP tools are unavailable"));
         assert!(prompt.contains("### Interaction mode: Level 1 — control"));
         assert!(!prompt.contains("curator_directive"));
+    }
+
+    fn read_observation_for(id: &str, context_epoch: u64) -> ReadObservation {
+        let mut observation = ReadObservation::new(
+            LanguageModelToolUseId::from(id),
+            "root/file.rs",
+            Some(1),
+            Some(2),
+            None,
+            None,
+            context_epoch,
+        );
+        observation.outcome = ReadOutcome::Success;
+        observation.response_kind = crate::tools::tool_observation::ReadResponseKind::Range;
+        observation.content_sha256 = Some("digest".into());
+        observation
+    }
+
+    fn agent_message_with_read_result(id: &LanguageModelToolUseId) -> Arc<Message> {
+        let mut message = AgentMessage::default();
+        message.tool_results.insert(
+            id.clone(),
+            LanguageModelToolResult {
+                tool_use_id: id.clone(),
+                tool_name: Arc::from("read_file"),
+                is_error: false,
+                content: vec![LanguageModelToolResultContent::Text("file text".into())],
+                output: None,
+            },
+        );
+        Arc::new(Message::Agent(message))
+    }
+
+    #[gpui::test]
+    async fn test_read_residency_requires_current_epoch_and_tool_result(cx: &mut TestAppContext) {
+        let (thread, _event_stream, _fake) = setup_thread_for_test(cx).await;
+        let id = LanguageModelToolUseId::from("read-residency");
+        thread.update(cx, |thread, _cx| {
+            thread
+                .read_observations
+                .record(read_observation_for("read-residency", 0));
+            assert_eq!(thread.read_residency(&id), ReadResidency::NotResident);
+
+            let mut pending = AgentMessage::default();
+            pending.tool_results.insert(
+                id.clone(),
+                LanguageModelToolResult {
+                    tool_use_id: id.clone(),
+                    tool_name: Arc::from("read_file"),
+                    is_error: false,
+                    content: vec![LanguageModelToolResultContent::Text("file text".into())],
+                    output: None,
+                },
+            );
+            thread.pending_message = Some(pending);
+            assert_eq!(thread.read_residency(&id), ReadResidency::Resident);
+
+            thread.pending_message = None;
+            thread.messages.push(agent_message_with_read_result(&id));
+            assert_eq!(thread.read_residency(&id), ReadResidency::Resident);
+
+            thread.advance_context_epoch();
+            assert_eq!(thread.read_residency(&id), ReadResidency::Compacted);
+
+            let overflow_id = LanguageModelToolUseId::from("read-overflow");
+            thread.context_epoch = u64::MAX;
+            thread
+                .read_observations
+                .record(read_observation_for("read-overflow", u64::MAX));
+            thread
+                .messages
+                .push(agent_message_with_read_result(&overflow_id));
+            assert_eq!(thread.read_residency(&overflow_id), ReadResidency::Resident);
+            thread.advance_context_epoch();
+            assert_eq!(thread.context_epoch, 0);
+            assert_eq!(thread.read_residency(&overflow_id), ReadResidency::Unknown);
+        });
+    }
+
+    #[gpui::test]
+    async fn test_read_residency_invalidates_on_compaction_and_truncate(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+        let user_id = ClientUserMessageId::new();
+        let read_id = LanguageModelToolUseId::from("read-before-compaction");
+        thread.update(cx, |thread, cx| {
+            thread.set_model(model.clone(), cx);
+            thread.messages.push(Arc::new(Message::User(UserMessage {
+                id: user_id.clone(),
+                content: vec![UserMessageContent::Text("read the file".into())].into(),
+            })));
+            thread
+                .messages
+                .push(agent_message_with_read_result(&read_id));
+            thread
+                .read_observations
+                .record(read_observation_for("read-before-compaction", 0));
+            assert_eq!(thread.read_residency(&read_id), ReadResidency::Resident);
+        });
+
+        let _events = cx
+            .update(|cx| {
+                thread.update(cx, |thread, cx| {
+                    thread.compact(ClientUserMessageId::new(), cx)
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let request = fake
+            .pending_completions()
+            .pop()
+            .expect("compaction request");
+        fake.send_text(&model, &request, "summary");
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _cx| {
+            assert_eq!(thread.context_epoch, 1);
+            assert_eq!(thread.read_residency(&read_id), ReadResidency::Compacted);
+        });
+
+        thread
+            .update(cx, |thread, cx| thread.truncate(user_id.clone(), cx))
+            .unwrap();
+        thread.read_with(cx, |thread, _cx| {
+            assert_eq!(thread.context_epoch, 2);
+            assert_eq!(thread.read_residency(&read_id), ReadResidency::Compacted);
+        });
     }
 }

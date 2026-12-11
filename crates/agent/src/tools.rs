@@ -38,6 +38,7 @@ mod spawn_agent_tool;
 mod subagent_report;
 mod symbol_locator;
 mod terminal_tool;
+pub(crate) mod tool_observation;
 mod tool_permissions;
 mod unfold_plan_tool;
 mod web_search_tool;
