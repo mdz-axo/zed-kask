@@ -15,6 +15,7 @@
 //!   editor prompt (never bypassed by `kask.nostr.autopublish`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, AsyncApp, PromptLevel};
@@ -25,11 +26,14 @@ use nostr_sdk::prelude::{
     Client, Event, EventBuilder, Filter, Keys, Kind, PublicKey, SecretKey as SdkSecretKey, Tag,
     ToBech32,
 };
+use nostr_sdk::transport::websocket::WebSocketTransport;
 use rusqlite::{Connection, params};
+#[cfg(not(test))]
 use settings::Settings as _;
 use zeroize::Zeroizing;
 
 use crate::credentials::{NOSTR_NCRYPTSEC_CREDENTIAL_URL, NOSTR_PASSWORD_CREDENTIAL_URL};
+#[cfg(not(test))]
 use crate::settings::KaskSettings;
 
 /// One decrypted NIP-17 direct message stored in the local SQLCipher database.
@@ -311,43 +315,107 @@ fn dm_db_path() -> PathBuf {
         .join("messages.db")
 }
 
-fn is_public_wss_relay(url: &str) -> bool {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("wss://") {
+fn is_public_wss_relay(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim()) else {
         return false;
-    }
-    let rest = &trimmed["wss://".len()..];
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    let host_raw = if let Some(after_open) = authority.strip_prefix('[') {
-        after_open.split(']').next().unwrap_or("")
-    } else {
-        authority.split(':').next().unwrap_or("")
     };
-    let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") {
+    // The shared transport supports loopback plain WS for other callers;
+    // DM admission must not inherit that exception.
+    if url.scheme() != "wss"
+        || url[url::Position::BeforeUsername..url::Position::AfterPort].contains('@')
+    {
         return false;
     }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                !(v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast())
-            }
-            std::net::IpAddr::V6(v6) => {
-                let seg0 = v6.segments()[0];
-                let is_ula = (seg0 & 0xfe00) == 0xfc00;
-                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-                !(v6.is_loopback() || v6.is_unspecified() || is_ula || is_link_local)
-            }
-        };
+    let Some(host) = url.host() else {
+        return false;
+    };
+    !matches!(&host, url::Host::Ipv6(ip) if hkask_types::net_guard::is_nat64_ipv6(*ip))
+        && hkask_types::net_guard::is_public_host(host)
+}
+
+/// Resources belong to one invocation. The transport sees metadata/ciphertext,
+/// but no private key material or DM plaintext. Identity loading stays lazy so
+/// send discovery and native approval precede key access.
+struct DmResources {
+    transport: Arc<dyn WebSocketTransport>,
+    #[cfg(test)]
+    keys: Keys,
+    #[cfg(test)]
+    password: Zeroizing<String>,
+    #[cfg(test)]
+    db_path: PathBuf,
+    #[cfg(test)]
+    trace: Arc<tests::FixtureTrace>,
+    #[cfg(test)]
+    fetch_max_events: Option<usize>,
+    #[cfg(test)]
+    remove_self_copy_relays: bool,
+}
+
+impl DmResources {
+    fn seed_relays(_cx: &mut AsyncApp) -> Result<Vec<String>, String> {
+        #[cfg(test)]
+        {
+            _cx.update(|cx| {
+                cx.try_global::<tests::DmFixtureBinding>()
+                    .filter(|binding| binding.resources.is_some())
+                    .map(|binding| binding.seed_relays.clone())
+            })
+            .ok_or_else(|| "DM fixture resources are not bound.".to_string())
+        }
+        #[cfg(not(test))]
+        {
+            Ok(_cx.update(|cx| KaskSettings::get_global(cx).nostr.seed_relays.clone()))
+        }
     }
-    true
+
+    fn bind(_cx: &mut AsyncApp) -> Result<Self, String> {
+        #[cfg(test)]
+        {
+            _cx.update(|cx| {
+                cx.try_global::<tests::DmFixtureBinding>()?;
+                cx.global_mut::<tests::DmFixtureBinding>().resources.take()
+            })
+            .ok_or_else(|| "DM fixture resources are not bound.".to_string())
+        }
+        #[cfg(not(test))]
+        {
+            Ok(Self {
+                transport: Arc::new(
+                    hkask_mcp_server::nostr_transport::GuardedWebsocketTransport::system(false),
+                ),
+            })
+        }
+    }
+
+    async fn load_identity(&self) -> Result<(Keys, Zeroizing<String>), String> {
+        #[cfg(test)]
+        {
+            self.trace.record("identity");
+            Ok((self.keys.clone(), self.password.clone()))
+        }
+        #[cfg(not(test))]
+        {
+            load_keys_and_passphrase().await
+        }
+    }
+
+    fn db_path(&self) -> PathBuf {
+        #[cfg(test)]
+        {
+            self.db_path.clone()
+        }
+        #[cfg(not(test))]
+        {
+            dm_db_path()
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client::builder()
+            .websocket_transport(self.transport.clone())
+            .build()
+    }
 }
 
 async fn load_keys_and_passphrase() -> Result<(Keys, Zeroizing<String>), String> {
@@ -417,7 +485,7 @@ pub async fn load_local_messages(peer_pubkey_hex: String) -> Result<Vec<DmMessag
 /// `kask.nostr.seed_relays`, unwrap NIP-17 `kind: 14` messages inside the editor,
 /// and store them in the SQLCipher database.
 pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
-    let seed_relays = cx.update(|cx| KaskSettings::get_global(cx).nostr.seed_relays.clone());
+    let seed_relays = DmResources::seed_relays(cx)?;
     let relays: Vec<String> = seed_relays
         .into_iter()
         .filter(|r| is_public_wss_relay(r))
@@ -430,8 +498,9 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
         );
     }
 
-    let (keys, password) = load_keys_and_passphrase().await?;
-    let client = Client::new();
+    let resources = DmResources::bind(cx)?;
+    let (keys, password) = resources.load_identity().await?;
+    let client = resources.client();
     let mut failed_relays = Vec::new();
     for relay in &relays {
         if let Err(err) = client.add_relay(relay.as_str()).await {
@@ -444,15 +513,19 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
         .kind(Kind::GiftWrap)
         .pubkey(keys.public_key())
         .limit(100);
-    let events = client
-        .fetch_events(filter)
-        .timeout(Duration::from_secs(10))
-        .await
-        .map_err(|err| format!("Failed to fetch NIP-17 gift wraps: {err}"))?;
+    let fetch = client.fetch_events(filter).timeout(Duration::from_secs(10));
+    // A small fixture buffer deterministically exercises the SDK's fetch error
+    // without thousands of events or changing the production request/timeout.
+    #[cfg(test)]
+    let fetch = match resources.fetch_max_events {
+        Some(max) => fetch.max_events(max),
+        None => fetch,
+    };
+    let events = fetch.await;
     client.disconnect().await;
+    let events = events.map_err(|err| format!("Failed to fetch NIP-17 gift wraps: {err}"))?;
 
-    let path = dm_db_path();
-    let store = DmStore::open(&path, &password)?;
+    let store = DmStore::open(&resources.db_path(), &password)?;
     let fetched_wraps = events.len();
     let mut newly_stored = 0usize;
     for wrap in events.iter() {
@@ -547,12 +620,18 @@ fn filter_public_wss_seed_relays(seed_relays: &[String]) -> Vec<String> {
 
 /// Look up a recipient's NIP-17 `kind: 10050` DM inbox relays using the
 /// operator's configured `seed_relays` (bounded 5s read; SSRF-filtered).
-async fn discover_recipient_dm_relays(recipient: PublicKey, seed_relays: &[String]) -> Vec<String> {
+async fn discover_recipient_dm_relays(
+    recipient: PublicKey,
+    seed_relays: &[String],
+    resources: &DmResources,
+) -> Vec<String> {
+    #[cfg(test)]
+    resources.trace.record("discovery");
     let valid_relays = filter_public_wss_seed_relays(seed_relays);
     if valid_relays.is_empty() {
         return Vec::new();
     }
-    let client = Client::new();
+    let client = resources.client();
     for relay in &valid_relays {
         if let Err(err) = client.add_relay(relay.as_str()).await {
             tracing::warn!(
@@ -568,17 +647,28 @@ async fn discover_recipient_dm_relays(recipient: PublicKey, seed_relays: &[Strin
         .kind(Kind::Custom(DM_INBOX_RELAYS_KIND))
         .author(recipient)
         .limit(4);
-    let events = client
-        .fetch_events(filter)
-        .timeout(Duration::from_secs(5))
-        .await;
+    let fetch = client.fetch_events(filter).timeout(Duration::from_secs(5));
+    #[cfg(test)]
+    let fetch = match resources.fetch_max_events {
+        Some(max) => fetch.max_events(max),
+        None => fetch,
+    };
+    let events = fetch.await;
     client.disconnect().await;
     match events {
         Ok(list) => {
+            #[cfg(test)]
+            resources.trace.record(if list.is_empty() {
+                "discovery_empty"
+            } else {
+                "discovery_events"
+            });
             let collected: Vec<Event> = list.into_iter().collect();
             extract_dm_inbox_relays(&collected)
         }
         Err(err) => {
+            #[cfg(test)]
+            resources.trace.record("discovery_error");
             tracing::debug!(%err, "NIP-17 kind:10050 discovery failed; falling back to seed relays");
             Vec::new()
         }
@@ -712,7 +802,7 @@ async fn send_dm_with_detail(
         ));
     }
 
-    let seed_relays = cx.update(|cx| KaskSettings::get_global(cx).nostr.seed_relays.clone());
+    let seed_relays = DmResources::seed_relays(cx)?;
     let relays: Vec<String> = seed_relays
         .into_iter()
         .filter(|r| is_public_wss_relay(r))
@@ -725,19 +815,22 @@ async fn send_dm_with_detail(
         );
     }
 
-    // Discover recipient's NIP-17 kind:10050 DM inbox relays before prompting
-    // so the operator sees and approves every exact delivery target.
-    let inbox_relays = discover_recipient_dm_relays(recipient, &relays).await;
+    // Discover recipient inbox relays before displaying their delivery targets.
+    // The separate self-copy still uses the operator's configured seeds.
+    let resources = DmResources::bind(cx)?;
+    let inbox_relays = discover_recipient_dm_relays(recipient, &relays, &resources).await;
     let (recipient_relays, relay_label) = if !inbox_relays.is_empty() {
         (inbox_relays, "Recipient NIP-17 inbox relays (kind:10050)")
     } else {
         (
             relays.clone(),
-            "Seed relays (fallback — recipient has no kind:10050 list on seed relays)",
+            "Seed relays (fallback — no usable recipient inbox relays discovered)",
         )
     };
 
     // Mandatory operator confirmation before touching the keychain or signing.
+    #[cfg(test)]
+    resources.trace.record("approval_requested");
     request_dm_approval(
         cx,
         &recipient,
@@ -747,8 +840,12 @@ async fn send_dm_with_detail(
     )
     .await?;
 
-    let (keys, password) = load_keys_and_passphrase().await?;
+    #[cfg(test)]
+    resources.trace.record("approved");
+    let (keys, password) = resources.load_identity().await?;
     let (recipient_wrap, rumor_id, created_at) = wrap_nip17_dm(&keys, &recipient, &content)?;
+    #[cfg(test)]
+    resources.trace.record("recipient_wrap");
     // Self-copy wrap so outgoing messages also sync back across devices per NIP-17.
     let self_rumor = EventBuilder::new(Kind::PrivateDirectMessage, &content)
         .tag(Tag::public_key(recipient))
@@ -757,26 +854,42 @@ async fn send_dm_with_detail(
         .finalize(&keys)
         .map_err(|err| format!("NIP-59 self-copy gift wrap failed: {err}"))?;
 
-    let recipient_client = Client::new();
+    #[cfg(test)]
+    resources.trace.record("self_wrap");
+    let recipient_client = resources.client();
     for relay in &recipient_relays {
         if let Err(err) = recipient_client.add_relay(relay.as_str()).await {
             tracing::warn!(%relay, %err, "NIP-17 DM: failed to add recipient relay");
         }
     }
     recipient_client.connect().await;
-    let send_out = recipient_client
-        .send_event(&recipient_wrap)
-        .await
-        .map_err(|err| format!("Failed to send NIP-17 gift wrap: {err}"))?;
+    let send_out = recipient_client.send_event(&recipient_wrap).await;
     recipient_client.disconnect().await;
+    let send_out = send_out.map_err(|err| format!("Failed to send NIP-17 gift wrap: {err}"))?;
 
     // Publish self-copy wrap to the operator's own seed relays.
-    let self_client = Client::new();
+    let self_client = resources.client();
     for relay in &relays {
         let _ = self_client.add_relay(relay.as_str()).await;
     }
+    #[cfg(test)]
+    if resources.remove_self_copy_relays {
+        // Model an SDK-state failure after recipient success, not a network
+        // outage: the real send_event must reject its now-empty relay set.
+        assert!(!self_client.relays().await.is_empty());
+        self_client
+            .remove_all_relays()
+            .await
+            .expect("fixture relay removal");
+        assert!(self_client.relays().await.is_empty());
+        resources.trace.record("self_copy_relays_removed");
+    }
     self_client.connect().await;
     if let Err(err) = self_client.send_event(&self_wrap).await {
+        #[cfg(test)]
+        resources
+            .trace
+            .record(&format!("self_copy_sdk_error:{err}"));
         tracing::warn!(%err, "NIP-17 DM: self-copy gift wrap send failed");
     }
     self_client.disconnect().await;
@@ -797,8 +910,10 @@ async fn send_dm_with_detail(
         content,
         outgoing: true,
     };
-    let store = DmStore::open(&dm_db_path(), &password)?;
+    let store = DmStore::open(&resources.db_path(), &password)?;
     store.insert(&message, Some(&recipient_wrap.id.to_hex()))?;
+    #[cfg(test)]
+    resources.trace.record("stored");
 
     Ok(DmSendReport {
         message,
@@ -810,6 +925,991 @@ async fn send_dm_with_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::Pin;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll};
+
+    use async_wsocket::Message;
+    use futures::channel::mpsc;
+    use futures::future::BoxFuture;
+    use futures::{Sink, StreamExt};
+    use nostr_sdk::error::Error as SdkError;
+    use nostr_sdk::transport::websocket::{WebSocketSink, WebSocketStream};
+    use serde_json::{Value, json};
+
+    const FIXTURE_PASSWORD: &str = "synthetic-dm-fixture-password";
+
+    pub(super) struct DmFixtureBinding {
+        pub(super) seed_relays: Vec<String>,
+        pub(super) resources: Option<DmResources>,
+    }
+
+    impl gpui::Global for DmFixtureBinding {}
+
+    #[derive(Debug, Default)]
+    pub(super) struct FixtureTrace {
+        targets: Mutex<Vec<String>>,
+        requests: Mutex<Vec<Value>>,
+        publications: Mutex<Vec<(String, Event)>>,
+        phases: Mutex<Vec<String>>,
+        rejected_targets: Mutex<Vec<String>>,
+        live_halves: AtomicUsize,
+        closed_sinks: AtomicUsize,
+    }
+
+    impl FixtureTrace {
+        pub(super) fn record(&self, phase: &str) {
+            self.phases.lock().unwrap().push(phase.to_string());
+        }
+    }
+
+    struct FixtureLease(Arc<FixtureTrace>);
+
+    impl FixtureLease {
+        fn new(trace: &Arc<FixtureTrace>) -> Self {
+            trace.live_halves.fetch_add(1, Ordering::SeqCst);
+            Self(trace.clone())
+        }
+    }
+
+    impl Drop for FixtureLease {
+        fn drop(&mut self) {
+            self.0.live_halves.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Debug)]
+    struct FixtureTransport {
+        events: Vec<Event>,
+        trace: Arc<FixtureTrace>,
+    }
+
+    impl WebSocketTransport for FixtureTransport {
+        fn support_ping(&self) -> bool {
+            false
+        }
+
+        fn connect<'a>(
+            &'a self,
+            url: &'a url::Url,
+            proxy: Option<std::net::SocketAddr>,
+        ) -> BoxFuture<'a, Result<(WebSocketSink, WebSocketStream), SdkError>> {
+            Box::pin(async move {
+                assert!(proxy.is_none(), "fixture must not use a proxy");
+                self.trace.targets.lock().unwrap().push(url.to_string());
+                let (tx, rx) = mpsc::unbounded();
+                let sink = FixtureSink {
+                    tx,
+                    target: url.to_string(),
+                    events: self.events.clone(),
+                    lease: FixtureLease::new(&self.trace),
+                };
+                let stream = futures::stream::unfold(
+                    (rx, FixtureLease::new(&self.trace)),
+                    async |(mut rx, lease)| rx.next().await.map(|item| (item, (rx, lease))),
+                );
+                Ok((
+                    Box::pin(sink) as WebSocketSink,
+                    Box::pin(stream) as WebSocketStream,
+                ))
+            })
+        }
+    }
+
+    struct FixtureSink {
+        tx: mpsc::UnboundedSender<Result<Message, SdkError>>,
+        target: String,
+        events: Vec<Event>,
+        lease: FixtureLease,
+    }
+
+    impl FixtureSink {
+        fn reply(&self, value: Value) -> Result<(), SdkError> {
+            self.tx
+                .unbounded_send(Ok(Message::Text(value.to_string())))
+                .map_err(SdkError::transport)
+        }
+    }
+
+    impl Sink<Message> for FixtureSink {
+        type Error = SdkError;
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), SdkError>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(self: Pin<&mut Self>, message: Message) -> Result<(), SdkError> {
+            let Message::Text(text) = message else {
+                return Ok(());
+            };
+            let request: Value = serde_json::from_str(&text).map_err(SdkError::transport)?;
+            self.lease.0.requests.lock().unwrap().push(request.clone());
+            match request[0].as_str() {
+                Some("REQ") => {
+                    let id = &request[1];
+                    let filters: Vec<Filter> = request.as_array().expect("SDK request array")[2..]
+                        .iter()
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .collect::<Result<_, _>>()
+                        .map_err(SdkError::transport)?;
+                    for event in &self.events {
+                        if filters
+                            .iter()
+                            .any(|filter| filter.match_event(event, Default::default()))
+                        {
+                            self.reply(json!(["EVENT", id, event]))?;
+                        }
+                    }
+                    self.reply(json!(["EOSE", id]))?;
+                }
+                Some("EVENT") => {
+                    let event: Event =
+                        serde_json::from_value(request[1].clone()).map_err(SdkError::transport)?;
+                    self.lease.0.record(&format!("publish:{}", self.target));
+                    self.lease
+                        .0
+                        .publications
+                        .lock()
+                        .unwrap()
+                        .push((self.target.clone(), event.clone()));
+                    let accepted = !self
+                        .lease
+                        .0
+                        .rejected_targets
+                        .lock()
+                        .unwrap()
+                        .contains(&self.target);
+                    self.reply(json!([
+                        "OK",
+                        event.id.to_hex(),
+                        accepted,
+                        if accepted {
+                            ""
+                        } else {
+                            "blocked: synthetic refusal"
+                        }
+                    ]))?;
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), SdkError>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), SdkError>> {
+            self.lease.0.closed_sinks.fetch_add(1, Ordering::SeqCst);
+            self.tx.close_channel();
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn bind_sync_fixture(
+        cx: &mut gpui::TestAppContext,
+        keys: Keys,
+        seed_relays: Vec<String>,
+        events: Vec<Event>,
+    ) -> (tempfile::TempDir, PathBuf, Arc<FixtureTrace>) {
+        let directory = tempfile::tempdir().expect("isolated DM fixture directory");
+        let db_path = directory.path().join("messages.db");
+        let trace = Arc::new(FixtureTrace::default());
+        let resources = DmResources {
+            keys,
+            password: Zeroizing::new(FIXTURE_PASSWORD.to_string()),
+            db_path: db_path.clone(),
+            transport: Arc::new(FixtureTransport {
+                events,
+                trace: trace.clone(),
+            }),
+            trace: trace.clone(),
+            fetch_max_events: None,
+            remove_self_copy_relays: false,
+        };
+        cx.update(|cx| {
+            cx.set_global(DmFixtureBinding {
+                seed_relays,
+                resources: Some(resources),
+            });
+        });
+        (directory, db_path, trace)
+    }
+
+    fn fixture_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("offline fixture runtime")
+    }
+
+    async fn assert_fixture_disconnected(trace: &FixtureTrace) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while trace.live_halves.load(Ordering::SeqCst) != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("SDK must release both fake socket halves after disconnect");
+        assert_eq!(
+            trace.closed_sinks.load(Ordering::SeqCst),
+            trace.targets.lock().unwrap().len(),
+            "each connected fake sink must receive close, not just be abandoned"
+        );
+    }
+
+    fn inbox_event(keys: &Keys, created_at: u64, relays: &[&str]) -> Event {
+        let mut builder = EventBuilder::new(Kind::Custom(DM_INBOX_RELAYS_KIND), "")
+            .custom_created_at(nostr_sdk::prelude::Timestamp::from_secs(created_at));
+        for relay in relays {
+            builder = builder.tag(Tag::parse(["relay", *relay]).unwrap());
+        }
+        builder.finalize(keys).unwrap()
+    }
+
+    async fn answer_fixture_send(
+        cx: &mut gpui::TestAppContext,
+        trace: &FixtureTrace,
+        send: impl std::future::Future<Output = Result<DmSendReport, String>>,
+        answer: &str,
+    ) -> (Result<DmSendReport, String>, String) {
+        futures::pin_mut!(send);
+        let detail = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Poll::Ready(result) = futures::poll!(send.as_mut()) {
+                    panic!("send returned before the actual native prompt: {result:?}");
+                }
+                cx.run_until_parked();
+                if let Some((message, detail)) = cx.pending_prompt() {
+                    assert!(message.contains("Send encrypted NIP-17 DM"));
+                    break detail;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("discovery must reach the native approval prompt");
+        assert!(
+            trace
+                .phases
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|phase| phase == "discovery")
+        );
+        assert!(
+            !trace
+                .phases
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|phase| phase == "identity")
+        );
+        assert!(trace.publications.lock().unwrap().is_empty());
+        trace.record("prompt_observed");
+        cx.simulate_prompt_answer(answer);
+        let result = tokio::time::timeout(Duration::from_secs(15), send)
+            .await
+            .expect("fake ACK workflow must complete within its bound");
+        assert_fixture_disconnected(trace).await;
+        (result, detail)
+    }
+
+    fn assert_phase_order(trace: &FixtureTrace, expected: &[&str]) {
+        let phases = trace.phases.lock().unwrap();
+        let mut cursor = 0;
+        for phase in expected {
+            cursor += phases[cursor..]
+                .iter()
+                .position(|actual| actual == phase)
+                .unwrap_or_else(|| {
+                    panic!("missing ordered phase {phase:?} after {cursor}: {phases:?}")
+                })
+                + 1;
+        }
+    }
+
+    #[gpui::test]
+    fn send_m2_missing_resources_refuse_before_discovery_or_native_access(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // No settings, window, Tokio runtime, keychain or store binding exists.
+        let error = futures::executor::block_on(send_dm(
+            Keys::generate().public_key().to_hex(),
+            "synthetic".into(),
+            &mut cx.to_async(),
+        ))
+        .expect_err("public send must fail before discovery can construct a client");
+        assert_eq!(error, "DM fixture resources are not bound.");
+        // The private discovery API requires a bound resource reference; there
+        // is no default client/resource branch for a caller to fall back to.
+        assert_eq!(DmResources::bind(&mut cx.to_async()).err().unwrap(), error);
+    }
+
+    #[gpui::test]
+    fn send_m2_cancel_stops_after_discovery_and_native_prompt(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        let metadata = inbox_event(&recipient, 1_700_000_000, &["wss://inbox.example.com"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "cancelled synthetic DM".into(),
+                    &mut async_cx,
+                ),
+                "Cancel",
+            )
+            .await;
+            assert_eq!(
+                result.unwrap_err(),
+                "Cancelled: encrypted DM was not signed or sent."
+            );
+            assert!(detail.contains("Recipient NIP-17 inbox relays"));
+            assert!(detail.contains("wss://inbox.example.com"));
+        });
+        assert_eq!(
+            *trace.phases.lock().unwrap(),
+            [
+                "discovery",
+                "discovery_events",
+                "approval_requested",
+                "prompt_observed"
+            ]
+        );
+        assert_eq!(*trace.targets.lock().unwrap(), ["wss://seed.example.com/"]);
+        assert!(trace.publications.lock().unwrap().is_empty());
+        assert!(!path.exists());
+    }
+
+    #[gpui::test]
+    fn send_m2_approved_signed_event_uses_distinct_targets_and_real_wraps(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let assessor = signer();
+        let submitter = signer();
+        let sender = Keys::new(SdkSecretKey::from_slice(&*assessor.to_zeroizing_bytes()).unwrap());
+        let recipient =
+            Keys::new(SdkSecretKey::from_slice(&*submitter.to_zeroizing_bytes()).unwrap());
+        let assessment = rubric_result(&pubkey_hex(&assessor), &pubkey_hex(&submitter));
+        let content = signed_rubric_event(&assessor, &assessment, &pubkey_hex(&submitter));
+        let metadata = inbox_event(
+            &recipient,
+            1_700_000_000,
+            &[
+                "wss://inbox1.example.com",
+                "wss://127.0.0.1:9",
+                "wss://inbox2.example.com",
+            ],
+        );
+        let unrelated = inbox_event(
+            &Keys::generate(),
+            1_700_000_500,
+            &["wss://unrelated.example.com"],
+        );
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            sender.clone(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata, unrelated],
+        );
+        trace
+            .rejected_targets
+            .lock()
+            .unwrap()
+            .push("wss://inbox2.example.com/".into());
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        let report = fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_signed_event_dm(
+                    recipient.public_key().to_hex(),
+                    content.clone(),
+                    "Synthetic assessment summary".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            assert!(detail.contains("Synthetic assessment summary"));
+            assert!(detail.contains("Signed event:"));
+            assert!(detail.contains("wss://inbox1.example.com"));
+            assert!(detail.contains("wss://inbox2.example.com"));
+            assert!(!detail.contains("127.0.0.1"));
+            assert!(!detail.contains("unrelated.example.com"));
+            result.expect("recipient success survives one rejected inbox")
+        });
+        assert_eq!(report.relays_accepted, 1);
+        assert_eq!(report.relays_failed, 1);
+        let publications = trace.publications.lock().unwrap();
+        assert_eq!(publications.len(), 3);
+        assert!(
+            publications[..2]
+                .iter()
+                .all(|(target, _)| target.starts_with("wss://inbox"))
+        );
+        assert_eq!(publications[2].0, "wss://seed.example.com/");
+        for (_, wrap) in &publications[..2] {
+            let message = unwrap_nip17_dm(&recipient, wrap).unwrap().unwrap();
+            assert_eq!(message.content, content);
+            assert_eq!(message.rumor_id, report.message.rumor_id);
+            assert_eq!(message.sender_pubkey_hex, sender.public_key().to_hex());
+            assert!(unwrap_nip17_dm(&sender, wrap).is_err());
+        }
+        let self_copy = unwrap_nip17_dm(&sender, &publications[2].1)
+            .unwrap()
+            .unwrap();
+        assert!(self_copy.outgoing);
+        assert_eq!(self_copy.peer_pubkey_hex, recipient.public_key().to_hex());
+        assert_eq!(self_copy.content, content);
+        assert!(unwrap_nip17_dm(&recipient, &publications[2].1).is_err());
+        let stored = DmStore::open(&path, FIXTURE_PASSWORD)
+            .unwrap()
+            .messages_for_peer(&recipient.public_key().to_hex())
+            .unwrap();
+        assert_eq!(stored, [report.message]);
+        assert_phase_order(
+            &trace,
+            &[
+                "discovery",
+                "approval_requested",
+                "prompt_observed",
+                "approved",
+                "identity",
+                "recipient_wrap",
+                "self_wrap",
+                "publish:wss://seed.example.com/",
+                "stored",
+            ],
+        );
+        assert_eq!(
+            trace
+                .phases
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|phase| *phase == "identity")
+                .count(),
+            1
+        );
+    }
+
+    #[gpui::test]
+    fn send_m2_zero_recipient_acks_attempt_self_copy_before_error(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        let metadata = inbox_event(&recipient, 1_700_000_000, &["wss://inbox.example.com"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        trace
+            .rejected_targets
+            .lock()
+            .unwrap()
+            .push("wss://inbox.example.com/".into());
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, _) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "negative recipient ACK".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            assert_eq!(
+                result.unwrap_err(),
+                "No relay accepted the encrypted DM (1 failed)."
+            );
+        });
+        let publications = trace.publications.lock().unwrap();
+        assert_eq!(publications.len(), 2);
+        assert_eq!(publications[0].0, "wss://inbox.example.com/");
+        assert_eq!(publications[1].0, "wss://seed.example.com/");
+        assert!(!path.exists());
+    }
+
+    #[gpui::test]
+    fn send_m2_recipient_sdk_error_exits_before_self_copy(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        // A valid public-host URL whose path the SDK's RelayUrl parser refuses.
+        // All registration fails, so actual SDK send_event returns Err(no relays),
+        // unlike negative ACKs which aggregate to Ok with zero successes.
+        let sdk_refused = "wss://inbox.example.com/path/https://other.example.com";
+        assert!(is_public_wss_relay(sdk_refused));
+        assert!(nostr_sdk::prelude::RelayUrl::parse(sdk_refused).is_err());
+        let metadata = inbox_event(&recipient, 1_700_000_000, &[sdk_refused]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "registration refusal".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            assert!(detail.contains(sdk_refused));
+            assert!(
+                result
+                    .unwrap_err()
+                    .starts_with("Failed to send NIP-17 gift wrap:")
+            );
+        });
+        assert_eq!(*trace.targets.lock().unwrap(), ["wss://seed.example.com/"]);
+        assert!(trace.publications.lock().unwrap().is_empty());
+        assert_phase_order(
+            &trace,
+            &["approved", "identity", "recipient_wrap", "self_wrap"],
+        );
+        assert!(!path.exists());
+    }
+
+    #[gpui::test]
+    fn send_m2_self_copy_rejection_preserves_recipient_success(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        let metadata = inbox_event(&recipient, 1_700_000_000, &["wss://inbox.example.com"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        trace
+            .rejected_targets
+            .lock()
+            .unwrap()
+            .push("wss://seed.example.com/".into());
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, _) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "self-copy negative ACK".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            let report = result.expect("self-copy relay failure must not erase recipient success");
+            assert_eq!(report.relays_accepted, 1);
+            assert_eq!(report.relays_failed, 0);
+        });
+        assert_eq!(trace.publications.lock().unwrap().len(), 2);
+        assert!(path.exists());
+        assert_phase_order(
+            &trace,
+            &[
+                "publish:wss://inbox.example.com/",
+                "publish:wss://seed.example.com/",
+                "stored",
+            ],
+        );
+    }
+
+    #[gpui::test]
+    fn send_m2_self_copy_sdk_error_preserves_recipient_success_and_store(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let recipient = Keys::generate();
+        let metadata = inbox_event(&recipient, 1_700_000_000, &["wss://inbox.example.com"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        cx.update(|cx| {
+            cx.global_mut::<DmFixtureBinding>()
+                .resources
+                .as_mut()
+                .unwrap()
+                .remove_self_copy_relays = true;
+        });
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        let report = fixture_runtime().block_on(async {
+            let (result, _) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "self-copy SDK-state failure".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            result.expect("self-copy SDK Err must retain recipient success")
+        });
+        assert_eq!(report.relays_accepted, 1);
+        assert_eq!(report.relays_failed, 0);
+        assert!(report.message.outgoing);
+        let publications = trace.publications.lock().unwrap();
+        assert_eq!(
+            publications.len(),
+            1,
+            "no self-copy EVENT can be sent without relays"
+        );
+        assert_eq!(publications[0].0, "wss://inbox.example.com/");
+        let delivered = unwrap_nip17_dm(&recipient, &publications[0].1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivered.rumor_id, report.message.rumor_id);
+        assert_eq!(delivered.content, "self-copy SDK-state failure");
+        let stored = DmStore::open(&path, FIXTURE_PASSWORD)
+            .unwrap()
+            .messages_for_peer(&recipient.public_key().to_hex())
+            .unwrap();
+        assert_eq!(stored, [report.message]);
+        let error_phase = trace
+            .phases
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|phase| phase.starts_with("self_copy_sdk_error:"))
+            .expect("actual SDK Err must enter the existing warning arm")
+            .clone();
+        assert!(
+            error_phase.contains("relay/s not specified"),
+            "{error_phase}"
+        );
+        assert_phase_order(
+            &trace,
+            &[
+                "approved",
+                "identity",
+                "publish:wss://inbox.example.com/",
+                "self_copy_relays_removed",
+                &error_phase,
+                "stored",
+            ],
+        );
+        assert_eq!(
+            *trace.targets.lock().unwrap(),
+            ["wss://seed.example.com/", "wss://inbox.example.com/"]
+        );
+        assert_eq!(trace.live_halves.load(Ordering::SeqCst), 0);
+        assert_eq!(trace.closed_sinks.load(Ordering::SeqCst), 2);
+    }
+
+    #[gpui::test]
+    fn send_m2_discovery_error_falls_back_to_seeds_before_cancel(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        let metadata = inbox_event(&recipient, 1_700_000_000, &["wss://inbox.example.com"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![metadata],
+        );
+        cx.update(|cx| {
+            cx.global_mut::<DmFixtureBinding>()
+                .resources
+                .as_mut()
+                .unwrap()
+                .fetch_max_events = Some(0)
+        });
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "discovery error fallback".into(),
+                    &mut async_cx,
+                ),
+                "Cancel",
+            )
+            .await;
+            assert!(result.unwrap_err().starts_with("Cancelled:"));
+            assert!(detail.contains("Seed relays (fallback"));
+            assert!(detail.contains("wss://seed.example.com"));
+            assert!(!detail.contains("wss://inbox.example.com"));
+        });
+        assert_phase_order(
+            &trace,
+            &[
+                "discovery",
+                "discovery_error",
+                "approval_requested",
+                "prompt_observed",
+            ],
+        );
+        assert!(!path.exists());
+    }
+
+    #[gpui::test]
+    fn send_m2_newest_invalid_metadata_does_not_select_older_valid_list(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let recipient = Keys::generate();
+        let older = inbox_event(&recipient, 1_700_000_000, &["wss://older.example.com"]);
+        let newest = inbox_event(&recipient, 1_700_000_001, &["ws://127.0.0.1:9"]);
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![older, newest],
+        );
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "newest-invalid fallback".into(),
+                    &mut async_cx,
+                ),
+                "Cancel",
+            )
+            .await;
+            assert!(result.unwrap_err().starts_with("Cancelled:"));
+            assert!(detail.contains("Seed relays (fallback"));
+            assert!(!detail.contains("older.example.com"));
+        });
+        assert_phase_order(
+            &trace,
+            &["discovery", "discovery_events", "approval_requested"],
+        );
+        assert_eq!(*trace.targets.lock().unwrap(), ["wss://seed.example.com/"]);
+        assert!(!path.exists());
+    }
+
+    #[gpui::test]
+    fn send_m2_missing_metadata_falls_back_and_can_deliver(cx: &mut gpui::TestAppContext) {
+        let recipient = Keys::generate();
+        let unrelated = inbox_event(
+            &Keys::generate(),
+            1_700_000_000,
+            &["wss://unrelated.example.com"],
+        );
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://seed.example.com".into()],
+            vec![unrelated],
+        );
+        cx.add_empty_window();
+        let mut async_cx = cx.to_async();
+        fixture_runtime().block_on(async {
+            let (result, detail) = answer_fixture_send(
+                cx,
+                &trace,
+                send_dm(
+                    recipient.public_key().to_hex(),
+                    "no metadata fallback".into(),
+                    &mut async_cx,
+                ),
+                "Send DM",
+            )
+            .await;
+            assert_eq!(result.expect("fallback relay accepted").relays_accepted, 1);
+            assert!(detail.contains("Seed relays (fallback"));
+        });
+        assert_phase_order(
+            &trace,
+            &[
+                "discovery_empty",
+                "approval_requested",
+                "identity",
+                "stored",
+            ],
+        );
+        let publications = trace.publications.lock().unwrap();
+        assert_eq!(publications.len(), 2);
+        assert!(
+            publications
+                .iter()
+                .all(|(target, _)| target == "wss://seed.example.com/")
+        );
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn discovery_m2_timestamp_tie_uses_event_id_before_screening() {
+        let keys = Keys::generate();
+        let first = inbox_event(&keys, 1_700_000_000, &["wss://first.example.com"]);
+        let second = inbox_event(&keys, 1_700_000_000, &["ws://127.0.0.1:9"]);
+        let expected = if first.id > second.id {
+            vec!["wss://first.example.com".to_string()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(
+            extract_dm_inbox_relays(&[first.clone(), second.clone()]),
+            expected
+        );
+        assert_eq!(extract_dm_inbox_relays(&[second, first]), expected);
+    }
+
+    #[gpui::test]
+    fn sync_m1_requires_fixture_before_native_resources(cx: &mut gpui::TestAppContext) {
+        // No settings, Tokio runtime, keychain or store is initialized here.
+        let error = futures::executor::block_on(sync_dms(&mut cx.to_async()))
+            .expect_err("missing binding must refuse before native resource access");
+        assert_eq!(error, "DM fixture resources are not bound.");
+    }
+
+    #[gpui::test]
+    fn sync_m1_rejects_forbidden_seeds_before_client_or_store(cx: &mut gpui::TestAppContext) {
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["ws://127.0.0.1:9".into(), "wss://2130706433".into()],
+            Vec::new(),
+        );
+        let error = futures::executor::block_on(sync_dms(&mut cx.to_async()))
+            .expect_err("DM admission must reject the shared guard's plain-WS exception");
+        assert!(error.contains("No usable public wss://"), "{error}");
+        assert!(trace.targets.lock().unwrap().is_empty());
+        assert!(!path.exists());
+        cx.update(|cx| assert!(cx.global::<DmFixtureBinding>().resources.is_some()));
+    }
+
+    #[gpui::test]
+    fn sync_m1_fetches_decrypts_and_stores_with_scoped_resources(cx: &mut gpui::TestAppContext) {
+        let alice = Keys::generate();
+        let bob = Keys::generate();
+        let bob_pubkey = bob.public_key().to_hex();
+        let (wrap, rumor_id, _) = wrap_nip17_dm(&alice, &bob.public_key(), "synthetic sync DM")
+            .expect("synthetic gift wrap");
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            bob,
+            vec!["ws://127.0.0.1:9".into(), "wss://sync.example.com".into()],
+            vec![wrap],
+        );
+        fixture_runtime().block_on(async {
+            let report = sync_dms(&mut cx.to_async())
+                .await
+                .expect("actual sync workflow");
+            assert_eq!(report.fetched_wraps, 1);
+            assert_eq!(report.newly_stored, 1);
+            assert!(report.failed_relays.is_empty());
+            assert_eq!(report.threads.len(), 1);
+            assert_eq!(
+                report.threads[0].peer_pubkey_hex,
+                alice.public_key().to_hex()
+            );
+            assert_fixture_disconnected(&trace).await;
+        });
+        assert_eq!(*trace.targets.lock().unwrap(), ["wss://sync.example.com/"]);
+        let requests = trace.requests.lock().unwrap();
+        let request = requests
+            .iter()
+            .find(|request| request[0] == "REQ")
+            .expect("SDK REQ");
+        assert_eq!(request[2]["kinds"], json!([1059]));
+        assert_eq!(request[2]["#p"], json!([bob_pubkey]));
+        assert_eq!(request[2]["limit"], 100);
+        let store = DmStore::open(&path, FIXTURE_PASSWORD).expect("reopen fixture SQLCipher store");
+        let messages = store
+            .messages_for_peer(&alice.public_key().to_hex())
+            .expect("stored messages");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].rumor_id, rumor_id);
+        assert_eq!(messages[0].content, "synthetic sync DM");
+        assert!(!messages[0].outgoing);
+        let error = futures::executor::block_on(sync_dms(&mut cx.to_async()))
+            .expect_err("consumed invocation binding must not fall back to native resources");
+        assert_eq!(error, "DM fixture resources are not bound.");
+    }
+
+    #[gpui::test]
+    fn sync_m1_wrong_recipient_is_not_stored(cx: &mut gpui::TestAppContext) {
+        let (wrap, _, _) = wrap_nip17_dm(
+            &Keys::generate(),
+            &Keys::generate().public_key(),
+            "not ours",
+        )
+        .expect("gift wrap for someone else");
+        let (_directory, path, trace) = bind_sync_fixture(
+            cx,
+            Keys::generate(),
+            vec!["wss://sync.example.com".into()],
+            vec![wrap],
+        );
+        fixture_runtime().block_on(async {
+            let report = sync_dms(&mut cx.to_async())
+                .await
+                .expect("sync rejects unrelated event");
+            assert_eq!(report.newly_stored, 0);
+            assert!(report.threads.is_empty());
+            assert_fixture_disconnected(&trace).await;
+        });
+        assert!(
+            DmStore::open(&path, FIXTURE_PASSWORD)
+                .unwrap()
+                .list_threads()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[gpui::test]
+    fn sync_m1_fetch_error_disconnects_before_return(cx: &mut gpui::TestAppContext) {
+        let bob = Keys::generate();
+        let (wrap, _, _) = wrap_nip17_dm(&Keys::generate(), &bob.public_key(), "buffer failure")
+            .expect("synthetic gift wrap");
+        let (_directory, path, trace) =
+            bind_sync_fixture(cx, bob, vec!["wss://sync.example.com".into()], vec![wrap]);
+        cx.update(|cx| {
+            cx.global_mut::<DmFixtureBinding>()
+                .resources
+                .as_mut()
+                .unwrap()
+                .fetch_max_events = Some(0);
+        });
+        fixture_runtime().block_on(async {
+            let error = sync_dms(&mut cx.to_async())
+                .await
+                .expect_err("SDK buffer refusal");
+            assert!(
+                error.contains("Failed to fetch NIP-17 gift wraps:"),
+                "{error}"
+            );
+            assert!(error.contains("too many fetched events"), "{error}");
+            assert_fixture_disconnected(&trace).await;
+        });
+        assert!(!path.exists(), "fetch error must precede persistence");
+    }
 
     #[test]
     fn nip17_gift_wrap_round_trips_for_recipient_and_fails_for_third_party() {
@@ -894,15 +1994,91 @@ mod tests {
     }
 
     #[test]
-    fn is_public_wss_relay_blocks_private_loopback_and_non_wss() {
-        assert!(is_public_wss_relay("wss://relay.primal.net"));
-        assert!(!is_public_wss_relay("ws://relay.primal.net"));
-        assert!(!is_public_wss_relay("wss://127.0.0.1:43301"));
-        assert!(!is_public_wss_relay("wss://10.0.0.1"));
-        assert!(!is_public_wss_relay("wss://192.168.1.5"));
-        assert!(!is_public_wss_relay("wss://169.254.169.254"));
-        assert!(!is_public_wss_relay("wss://[fd00::1]"));
-        assert!(!is_public_wss_relay("wss://user:pass@relay.primal.net"));
+    fn canonical_admission_preserves_public_wss_and_refuses_reserved_forms() {
+        for allowed in [
+            "wss://relay.example.com",
+            "wss://relay.primal.net",
+            "wss://RELAY.example.com:443/path",
+            "wss://8.8.8.8",
+            "wss://[2606:4700:4700::1111]",
+        ] {
+            assert!(
+                is_public_wss_relay(allowed),
+                "public WSS rejected: {allowed}"
+            );
+        }
+        // Canonical IP/reserved-name checks deliberately tighten the old
+        // hand-parsed admission; translation policy matches the shared guard.
+        for denied in [
+            "ws://127.0.0.1:9",
+            "ws://relay.example.com",
+            "ws://relay.primal.net",
+            "wss://user:pass@relay.example.com",
+            "wss://user:pass@relay.primal.net",
+            "wss://127.0.0.1:43301",
+            "wss://10.0.0.1",
+            "wss://192.168.1.5",
+            "wss://169.254.169.254",
+            "wss://[fd00::1]",
+            "wss://127.1",
+            "wss://2130706433",
+            "wss://0x7f000001",
+            "wss://[::ffff:127.0.0.1]",
+            "wss://[64:ff9b::808:808]",
+            "wss://[64:ff9b:1::808:808]",
+            "wss://192.0.2.1",
+            "wss://[2001:db8::1]",
+            "wss://relay.local.",
+            "wss://relay.internal",
+            "wss://localhost.",
+            "wss://relay.example.com:bad",
+            "wss://[::1",
+        ] {
+            assert!(
+                !is_public_wss_relay(denied),
+                "unsafe DM relay admitted: {denied}"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_m1_guard_refuses_private_dns_answer() {
+        #[derive(Debug)]
+        struct PrivateResolver(Arc<AtomicUsize>);
+
+        impl hkask_mcp_server::nostr_transport::HostResolver for PrivateResolver {
+            fn resolve<'a>(
+                &'a self,
+                host: &'a str,
+                port: u16,
+            ) -> BoxFuture<'a, std::io::Result<Vec<std::net::SocketAddr>>> {
+                Box::pin(async move {
+                    assert_eq!(host, "sync.example.com");
+                    assert_eq!(port, 443);
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec!["127.0.0.1:9".parse().unwrap()])
+                })
+            }
+        }
+
+        let resolutions = Arc::new(AtomicUsize::new(0));
+        let transport = hkask_mcp_server::nostr_transport::GuardedWebsocketTransport::with_resolver(
+            Arc::new(PrivateResolver(resolutions.clone())),
+            false,
+        );
+        let url = url::Url::parse("wss://sync.example.com").unwrap();
+        assert!(is_public_wss_relay(url.as_str()));
+        let error = fixture_runtime().block_on(async {
+            match transport.connect(&url, None).await {
+                Ok(_) => panic!("private DNS answer must be refused before dialing"),
+                Err(error) => error,
+            }
+        });
+        assert!(
+            error.to_string().contains("non-public address 127.0.0.1"),
+            "{error}"
+        );
+        assert_eq!(resolutions.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -1078,40 +2254,6 @@ mod tests {
         assert!(
             err.contains("requires an open editor window for approval"),
             "{err}"
-        );
-    }
-
-    #[gpui::test]
-    async fn assessment_dm_approval_denial_sends_nothing(cx: &mut gpui::TestAppContext) {
-        let fake = cx.update(zed_credentials_provider::set_fake_credentials_provider);
-        cx.add_empty_window();
-        let recipient = Keys::generate().public_key();
-        let async_cx = cx.to_async();
-
-        let task = async_cx.spawn(async move |mut cx| {
-            request_dm_approval(
-                &mut cx,
-                &recipient,
-                "Seed relays (test)",
-                &["wss://relay.example.com".to_string()],
-                "Verdict: Satisfied",
-            )
-            .await
-        });
-        cx.run_until_parked();
-
-        let (message, detail) = cx.pending_prompt().expect("approval prompt is shown");
-        assert!(message.contains("Send encrypted NIP-17 DM"), "{message}");
-        assert!(detail.contains("wss://relay.example.com"), "{detail}");
-        assert!(detail.contains("Verdict: Satisfied"), "{detail}");
-
-        cx.simulate_prompt_answer("Cancel");
-        let err = task.await.expect_err("Cancel must refuse the send");
-
-        assert_eq!(err, "Cancelled: encrypted DM was not signed or sent.");
-        assert!(
-            fake.take_reads().is_empty(),
-            "denial must not touch the keychain or sign anything"
         );
     }
 

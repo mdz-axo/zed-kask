@@ -9852,6 +9852,7 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "async-trait",
+ "async-wsocket",
  "bitcoin",
  "cashu",
  "chrono",

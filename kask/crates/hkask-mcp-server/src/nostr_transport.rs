@@ -436,6 +436,23 @@ mod tests {
     #[tokio::test]
     async fn tls_sni_and_websocket_messages_survive_a_pinned_connection() {
         use std::path::PathBuf;
+        use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
+
+        struct ExpectedHost(u16);
+
+        impl Callback for ExpectedHost {
+            fn on_request(
+                self,
+                request: &Request,
+                response: Response,
+            ) -> Result<Response, ErrorResponse> {
+                assert_eq!(
+                    request.headers().get("host").unwrap().to_str().unwrap(),
+                    format!("relay.example:{}", self.0)
+                );
+                Ok(response)
+            }
+        }
 
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/nostr-transport");
@@ -475,7 +492,10 @@ mod tests {
             let acceptor = tokio_rustls::TlsAcceptor::from(config);
             let (tcp, _) = listener.accept().await.unwrap();
             let tls = acceptor.accept(tcp).await.unwrap();
-            let mut ws = tokio_tungstenite::accept_async(tls).await.unwrap();
+            assert_eq!(tls.get_ref().1.server_name(), Some("relay.example"));
+            let mut ws = tokio_tungstenite::accept_hdr_async(tls, ExpectedHost(port))
+                .await
+                .unwrap();
             ws.send(tungstenite::Message::Text("ping".into()))
                 .await
                 .unwrap();
