@@ -632,23 +632,31 @@ impl MemoryPort for RealMemoryPort {
                             .await
                     })
                     .await
-                    && let Some(vector) = batch.vectors.into_iter().next()
                 {
-                    let store_for_embed = Arc::clone(&private_store);
-                    let model_label = self.private_embedding_model.clone();
-                    let _ = self
-                        .store_work(move || {
-                            store_for_embed
-                                .store_embedding(
-                                    &entity,
-                                    &vector,
-                                    &model_label,
-                                    Some(&text_for_embed),
-                                )
-                                .map(|_| ())
-                                .map_err(|e| MemoryError::Ingestion(e.to_string()))
-                        })
-                        .await;
+                    // Store under the provider's actual identity when
+                    // reported, so an alias change cannot mix same-width
+                    // vectors under one label.
+                    let model_label = batch
+                        .actual_model
+                        .clone()
+                        .filter(|model| !model.trim().is_empty())
+                        .unwrap_or_else(|| batch.requested_model.clone());
+                    if let Some(vector) = batch.vectors.into_iter().next() {
+                        let store_for_embed = Arc::clone(&private_store);
+                        let _ = self
+                            .store_work(move || {
+                                store_for_embed
+                                    .store_embedding(
+                                        &entity,
+                                        &vector,
+                                        &model_label,
+                                        Some(&text_for_embed),
+                                    )
+                                    .map(|_| ())
+                                    .map_err(|e| MemoryError::Ingestion(e.to_string()))
+                            })
+                            .await;
+                    }
                 }
             }
 

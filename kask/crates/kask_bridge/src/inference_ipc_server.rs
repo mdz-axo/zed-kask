@@ -275,7 +275,7 @@ impl<R: tokio::io::AsyncRead + Unpin> CappedReader<R> {
 /// The directory inference IPC sockets live in. Private to the current user
 /// (mode 0700) so other local users cannot reach the socket — the socket
 /// drives LLM calls billed to the operator's API keys.
-fn inference_socket_dir() -> Result<PathBuf, std::io::Error> {
+pub(crate) fn inference_socket_dir() -> Result<PathBuf, std::io::Error> {
     let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(runtime_dir) if !runtime_dir.is_empty() => PathBuf::from(runtime_dir).join("kask"),
         _ => {

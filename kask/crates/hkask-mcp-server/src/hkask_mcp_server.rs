@@ -229,14 +229,21 @@ macro_rules! tool_surface_pin {
 /// crate — the servers import it, the macro only relays their types.
 ///
 /// # Example
-/// ```ignore
+/// ```no_run
 /// // src/ontology.rs — the server's own mapping tables, then:
-/// fn is_tool_name(s: &str) -> bool {
-///     (s.starts_with("corpus_") || s.starts_with("media_"))
-///         && s.chars().all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit())
-/// }
+/// type PkoConcept = &'static str;
+/// type DcConcept = &'static str;
+///
+/// fn tool_to_pko(_tool: &str) -> Option<PkoConcept> { Some("pko:Procedure") }
+/// fn tool_to_dc(_tool: &str) -> Option<DcConcept> { Some("bibo:Document") }
+///
 /// hkask_mcp_server::dual_axis_annotate!(
-///     tool_to_pko, tool_to_dc, PkoConcept, DcConcept, is_tool_name,
+///     tool_to_pko,
+///     tool_to_dc,
+///     PkoConcept,
+///     DcConcept,
+///     &["corpus_"],
+///     &[],
 /// );
 /// ```
 #[macro_export]

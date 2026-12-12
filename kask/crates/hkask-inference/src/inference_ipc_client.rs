@@ -110,11 +110,32 @@ fn own_uid() -> Option<u32> {
 /// `HKASK_INFERENCE_SOCKET` (e.g. after a self-healing reconnect using a
 /// stale `LaunchSpec`).
 fn read_socket_path_from_file() -> Option<String> {
-    let xdg = runtime_dir()?;
-    std::fs::read_to_string(format!("{xdg}/kask/inference-socket-path"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let read = |path: std::path::PathBuf| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    // Primary: the XDG/runtime-dir location used when XDG_RUNTIME_DIR is set.
+    if let Some(dir) = runtime_dir()
+        && let Some(path) = read(std::path::PathBuf::from(format!(
+            "{dir}/kask/inference-socket-path"
+        )))
+    {
+        return Some(path);
+    }
+
+    // Fallback: the listener's temp-dir location when XDG_RUNTIME_DIR is
+    // unset. `kask_bridge::inference_ipc_server::inference_socket_dir`
+    // binds here; publication writes here too. Without this fallback a
+    // stale-env child cannot discover the socket.
+    let uid = own_uid()?;
+    read(
+        std::env::temp_dir()
+            .join(format!("kask-inference-{uid}"))
+            .join("inference-socket-path"),
+    )
 }
 
 /// Grace margin added on top of the server's admission-to-completion timeout

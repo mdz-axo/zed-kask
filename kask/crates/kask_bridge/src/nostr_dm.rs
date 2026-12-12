@@ -14,6 +14,7 @@
 //! - Sending a DM always requires explicit operator confirmation via a native
 //!   editor prompt (never bypassed by `kask.nostr.autopublish`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -509,21 +510,56 @@ pub async fn sync_dms(cx: &mut AsyncApp) -> Result<DmSyncReport, String> {
     }
     client.connect().await;
 
-    let filter = Filter::new()
-        .kind(Kind::GiftWrap)
-        .pubkey(keys.public_key())
-        .limit(100);
-    let fetch = client.fetch_events(filter).timeout(Duration::from_secs(10));
-    // A small fixture buffer deterministically exercises the SDK's fetch error
-    // without thousands of events or changing the production request/timeout.
-    #[cfg(test)]
-    let fetch = match resources.fetch_max_events {
-        Some(max) => fetch.max_events(max),
-        None => fetch,
-    };
-    let events = fetch.await;
+    // Page backwards with `until` until a short page. A single 100-event
+    // window can never reach gift wraps older than the newest page.
+    let mut events = BTreeSet::new();
+    let mut until: Option<nostr_sdk::prelude::Timestamp> = None;
+    loop {
+        let mut filter = Filter::new()
+            .kind(Kind::GiftWrap)
+            .pubkey(keys.public_key())
+            .limit(100);
+        if let Some(until) = until {
+            filter = filter.until(until);
+        }
+        let fetch = client.fetch_events(filter).timeout(Duration::from_secs(10));
+        // A small fixture buffer deterministically exercises the SDK's fetch
+        // error without thousands of events or changing the production
+        // request/timeout.
+        #[cfg(test)]
+        let fetch = match resources.fetch_max_events {
+            Some(max) => fetch.max_events(max),
+            None => fetch,
+        };
+        let page = match fetch.await {
+            Ok(page) => page,
+            Err(err) => {
+                client.disconnect().await;
+                return Err(format!("Failed to fetch NIP-17 gift wraps: {err}"));
+            }
+        };
+        let received = page.len();
+        let oldest = page.iter().map(|event| event.created_at).min();
+        let known_before = events.len();
+        events.extend(page);
+        if received < 100 {
+            break;
+        }
+        let Some(oldest) = oldest else {
+            break;
+        };
+        if events.len() == known_before {
+            // The relay repeated a page; avoid an infinite loop.
+            break;
+        }
+        if oldest.as_secs() == 0 {
+            break;
+        }
+        until = Some(nostr_sdk::prelude::Timestamp::from_secs(
+            oldest.as_secs() - 1,
+        ));
+    }
     client.disconnect().await;
-    let events = events.map_err(|err| format!("Failed to fetch NIP-17 gift wraps: {err}"))?;
 
     let store = DmStore::open(&resources.db_path(), &password)?;
     let fetched_wraps = events.len();

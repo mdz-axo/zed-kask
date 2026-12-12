@@ -1,6 +1,6 @@
 //! Input validation — shared sanitization for MCP tool parameters.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use super::error::McpToolError;
@@ -1107,6 +1107,27 @@ pub fn read_capped(path: &str, max_bytes: u64) -> Result<Vec<u8>, McpToolError> 
             max_bytes
         )));
     }
-    std::fs::read(&resolved)
-        .map_err(|e| map_io_error(e, &format!("Failed to read file '{}'", path)))
+    // The metadata check above is only a fast path: the file can grow before
+    // or during the read. Bound the actual read so a growing file cannot
+    // allocate past the cap.
+    let file = std::fs::File::open(&resolved)
+        .map_err(|e| map_io_error(e, &format!("Failed to read file '{}'", path)))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| map_io_error(e, &format!("Failed to read file '{}'", path)))?;
+    if bytes.len() as u64 > max_bytes {
+        tracing::warn!(
+            target: "hkask.mcp.path_safety",
+            path = %resolved.display(),
+            cap = max_bytes,
+            "Read rejected — file grew past the size cap during read"
+        );
+        return Err(McpToolError::invalid_argument(format!(
+            "File '{}' exceeds the {} byte read cap",
+            resolved.display(),
+            max_bytes
+        )));
+    }
+    Ok(bytes)
 }

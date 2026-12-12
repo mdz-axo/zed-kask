@@ -62,22 +62,39 @@ fn publish_inference_socket_path(path: &str) {
     // pre-fix, publication hardcoded /run/user/1000 while discovery
     // resolved the real UID, so discovery silently failed for every
     // non-1000 user.
-    match hkask_inference::inference_ipc_client::runtime_dir() {
-        Some(dir) => {
-            let file_path = format!("{dir}/kask/inference-socket-path");
-            if let Err(e) = std::fs::write(&file_path, path) {
+    // Publication must use the SAME directory the listener binds in.
+    // `inference_socket_dir` falls back to a temp dir when XDG_RUNTIME_DIR
+    // is unset; `runtime_dir()` would target /run/user/{uid}/kask, whose
+    // parent may not exist, so the write failed and stale-env children
+    // could not discover the socket.
+    match crate::inference_ipc_server::inference_socket_dir() {
+        Ok(dir) => {
+            if let Err(error) = std::fs::create_dir_all(&dir) {
                 tracing::warn!(
                     target: "hkask.inference_socket",
-                    "Failed to write inference socket path to {file_path}: {e} — \
+                    directory = %dir.display(),
+                    %error,
+                    "Failed to create the inference socket directory — \
+                     MCP servers relaunched with stale env will not find the socket"
+                );
+                return;
+            }
+            let file_path = dir.join("inference-socket-path");
+            if let Err(error) = std::fs::write(&file_path, path) {
+                tracing::warn!(
+                    target: "hkask.inference_socket",
+                    path = %file_path.display(),
+                    %error,
+                    "Failed to write inference socket path — \
                      MCP servers relaunched with stale env will not find the socket"
                 );
             }
         }
-        None => tracing::warn!(
+        Err(error) => tracing::warn!(
             target: "hkask.inference_socket",
-            "No runtime directory resolved (XDG_RUNTIME_DIR unset and the real UID \
-             is unreadable) — skipping socket-path publication; MCP servers \
-             relaunched with stale env will not find the socket"
+            %error,
+            "No inference socket directory resolved — skipping socket-path \
+             publication; MCP servers relaunched with stale env will not find the socket"
         ),
     }
 }
