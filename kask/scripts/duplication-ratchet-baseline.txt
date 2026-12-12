@@ -1,4 +1,4 @@
-3804
+3800
 # Duplication-cluster ratchet (simplification program, Phase 1.2).
 # Metric: jscpd 5.4.0 --min-tokens 70 statistics.total.clones
 # over kask/ + fork-diverged files vs the scan base pinned in
@@ -6,9 +6,17 @@
 # Bump in the same commit as the addition that justifies it; refresh after
 # removals and in the upstream-merge commit (together with the scan-base pin).
 #
-# 2026-12-12: 3786 -> 3804 for the R1-R8 security remediation batch
-# (8dd70360a5..367fe7a59b). The 18 net-new clusters are small local
-# patterns in the remediated wallet/storage/nostr/media/corpus surfaces
-# (largest 28 lines; most are test fixtures or per-provider boilerplate).
-# Reviewed: no cross-crate consolidation is warranted; the batch's
-# security invariants take precedence over clone removal.
+# 2026-12-12: 3804 -> 3800 after the post-R1-R8 duplication review. Four
+# behavior-preserving consolidations, each covered by existing tests:
+# - hkask-memory: MemoryStore::publish delegates to publish_with_guard
+#   with a no-op guard, leaving one publication path.
+# - hkask-inference: one crate-private jittered_backoff shared by the
+#   direct-embedding retry delay and the media circuit breaker.
+# - hkask-storage: the three atomic h_mem transitions use the existing
+#   pooled_sqlite_connection preamble and one infra_error mapper.
+# - extension_host: one emit_extension_installed helper for the install
+#   and rebuild-dev paths.
+# The remaining R1-R8 additions were adjudicated and kept: the
+# wallet_approval pre/post-dialog re-checks are deliberate security
+# invariants; the rest are self-contained test fixtures or coincidental
+# row-mapping shape.
