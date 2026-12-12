@@ -712,151 +712,16 @@ pub async fn upload_prepared_media(
         let mut server_outcomes: Vec<Value> = Vec::new();
 
         for target in targets {
-            if let Some(preflight_err) = preflight_upload(&client, target, file, auth_header).await
+            let outcome = upload_blob_outcome(&client, target, file, auth_header, policy).await;
+            if outcome["state"] == "uploaded"
+                && let Some(url) = outcome["url"].as_str()
             {
-                server_outcomes.push(preflight_err);
-                continue;
-            }
-            let upload_url = resolve_upload_url(&client, target, &file.sha256).await;
-            let response = client
-                .put(&upload_url)
-                .header("Authorization", auth_header)
-                .header("Content-Type", &file.mime_type)
-                .header("Content-Length", file.size)
-                .header("X-SHA-256", &file.sha256)
-                .body(file.bytes.clone())
-                .send()
-                .await;
-
-            match response {
-                Ok(resp) => {
-                    let status = resp.status();
-                    let reason_header = resp
-                        .headers()
-                        .get("x-reason")
-                        .and_then(|v| v.to_str().ok())
-                        .map(|s| truncate_chars(s, MAX_REASON_CHARS).0);
-                    let body_text = match read_response_bytes_bounded(
-                        resp,
-                        MAX_DESCRIPTOR_RESPONSE_BYTES,
-                    )
-                    .await
-                    {
-                        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                        Err(err) => {
-                            server_outcomes.push(json!({
-                                "server": target.base_url,
-                                "state": "rejected_response",
-                                "reason": truncate_chars(&err.to_string(), MAX_REASON_CHARS).0,
-                            }));
-                            continue;
-                        }
-                    };
-
-                    if status == reqwest::StatusCode::OK || status == reqwest::StatusCode::CREATED {
-                        match serde_json::from_str::<BlobDescriptor>(&body_text) {
-                            Ok(descriptor) => {
-                                if descriptor.sha256.to_ascii_lowercase() != file.sha256 {
-                                    server_outcomes.push(json!({
-                                        "server": target.base_url,
-                                        "state": "rejected_response",
-                                        "reason": "server returned a different sha256 than the uploaded file",
-                                    }));
-                                    continue;
-                                }
-                                match validate_returned_blob_url(&descriptor.url, policy) {
-                                    Ok(clean_url) => {
-                                        if !accepted_urls.contains(&clean_url) {
-                                            accepted_urls.push(clean_url.clone());
-                                        }
-                                        server_outcomes.push(json!({
-                                            "server": target.base_url,
-                                            "state": "uploaded",
-                                            "status": status.as_u16(),
-                                            "url": clean_url,
-                                        }));
-                                    }
-                                    Err(reason) => {
-                                        server_outcomes.push(json!({
-                                            "server": target.base_url,
-                                            "reason": reason,
-                                            "state": "rejected_response",
-                                        }));
-                                    }
-                                }
-                            }
-                            Err(_) => {
-                                server_outcomes.push(json!({
-                                    "server": target.base_url,
-                                    "state": "rejected_response",
-                                    "reason": "server did not return a valid BUD-02 JSON blob descriptor",
-                                }));
-                            }
-                        }
-                    } else {
-                        let detail = reason_header.unwrap_or_else(|| {
-                            truncate_chars(body_text.trim(), MAX_REASON_CHARS).0
-                        });
-                        server_outcomes.push(json!({
-                            "server": target.base_url,
-                            "state": "refused",
-                            "status": status.as_u16(),
-                            "reason": detail,
-                        }));
-                    }
-                }
-                Err(error) => {
-                    // HTTP/2 servers behind CDNs (e.g. Cloudflare) that reject
-                    // headers before reading a multi-megabyte body send
-                    // RST_STREAM while reqwest is still streaming bytes. Probe
-                    // with an empty body to surface any 4xx/5xx status + reason.
-                    let mut diagnosed = None;
-                    if let Ok(probe) = client
-                        .put(&target.upload_url)
-                        .header("Authorization", auth_header)
-                        .header("Content-Type", &file.mime_type)
-                        .header("Content-Length", 0u64)
-                        .header("X-SHA-256", &file.sha256)
-                        .timeout(Duration::from_secs(10))
-                        .body(Vec::<u8>::new())
-                        .send()
-                        .await
-                    {
-                        let p_status = probe.status();
-                        if !p_status.is_success() {
-                            let p_reason = probe
-                                .headers()
-                                .get("x-reason")
-                                .and_then(|v| v.to_str().ok())
-                                .map(|s| truncate_chars(s, MAX_REASON_CHARS).0);
-                            let p_body =
-                                read_response_bytes_bounded(probe, MAX_DESCRIPTOR_RESPONSE_BYTES)
-                                    .await
-                                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                                    .unwrap_or_default();
-                            let detail = p_reason.unwrap_or_else(|| {
-                                truncate_chars(p_body.trim(), MAX_REASON_CHARS).0
-                            });
-                            diagnosed = Some(json!({
-                                "server": target.base_url,
-                                "state": "refused",
-                                "status": p_status.as_u16(),
-                                "reason": detail,
-                            }));
-                        }
-                    }
-                    if let Some(outcome) = diagnosed {
-                        server_outcomes.push(outcome);
-                    } else {
-                        let chain = format_error_chain(&error);
-                        server_outcomes.push(json!({
-                            "server": target.base_url,
-                            "state": "unreachable",
-                            "reason": truncate_chars(&chain, MAX_REASON_CHARS).0,
-                        }));
-                    }
+                let clean_url = url.to_string();
+                if !accepted_urls.contains(&clean_url) {
+                    accepted_urls.push(clean_url);
                 }
             }
+            server_outcomes.push(outcome);
         }
 
         if accepted_urls.is_empty() {
@@ -1164,9 +1029,11 @@ pub async fn resolve_upload_url(
     target.upload_url.clone()
 }
 
-/// Upload a single prepared blob to one Blossom target (`BUD-06` preflight +
-/// `BUD-13` `PUT /<sha256>` when advertised, else `BUD-02` `PUT /upload`).
-pub async fn upload_single_blob(
+/// Perform one BUD upload attempt and return its outcome JSON. On a
+/// transport failure, probe with an empty body to surface an HTTP/2
+/// RST_STREAM rejection's status and reason (the CDN/header-rejection
+/// class), falling back to the error chain.
+async fn upload_blob_outcome(
     client: &reqwest::Client,
     target: &BlossomTarget,
     file: &PreparedMedia,
@@ -1249,14 +1116,67 @@ pub async fn upload_single_blob(
             }
         }
         Err(error) => {
-            let chain = format_error_chain(&error);
-            json!({
-                "server": target.base_url,
-                "state": "unreachable",
-                "reason": truncate_chars(&chain, MAX_REASON_CHARS).0,
-            })
+            // HTTP/2 servers behind CDNs (e.g. Cloudflare) that reject
+            // headers before reading a multi-megabyte body send RST_STREAM
+            // while reqwest is still streaming bytes. Probe with an empty
+            // body to surface any 4xx/5xx status + reason.
+            let mut diagnosed = None;
+            if let Ok(probe) = client
+                .put(&target.upload_url)
+                .header("Authorization", auth_header)
+                .header("Content-Type", &file.mime_type)
+                .header("Content-Length", 0u64)
+                .header("X-SHA-256", &file.sha256)
+                .timeout(Duration::from_secs(10))
+                .body(Vec::<u8>::new())
+                .send()
+                .await
+            {
+                let p_status = probe.status();
+                if !p_status.is_success() {
+                    let p_reason = probe
+                        .headers()
+                        .get("x-reason")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| truncate_chars(s, MAX_REASON_CHARS).0);
+                    let p_body = read_response_bytes_bounded(probe, MAX_DESCRIPTOR_RESPONSE_BYTES)
+                        .await
+                        .map(|b| String::from_utf8_lossy(&b).into_owned())
+                        .unwrap_or_default();
+                    let detail = p_reason
+                        .unwrap_or_else(|| truncate_chars(p_body.trim(), MAX_REASON_CHARS).0);
+                    diagnosed = Some(json!({
+                        "server": target.base_url,
+                        "state": "refused",
+                        "status": p_status.as_u16(),
+                        "reason": detail,
+                    }));
+                }
+            }
+            if let Some(outcome) = diagnosed {
+                outcome
+            } else {
+                let chain = format_error_chain(&error);
+                json!({
+                    "server": target.base_url,
+                    "state": "unreachable",
+                    "reason": truncate_chars(&chain, MAX_REASON_CHARS).0,
+                })
+            }
         }
     }
+}
+
+/// Upload a single prepared blob to one Blossom target (`BUD-06` preflight +
+/// `BUD-13` `PUT /<sha256>` when advertised, else `BUD-02` `PUT /upload`).
+pub async fn upload_single_blob(
+    client: &reqwest::Client,
+    target: &BlossomTarget,
+    file: &PreparedMedia,
+    auth_header: &str,
+    policy: AddressPolicy,
+) -> Value {
+    upload_blob_outcome(client, target, file, auth_header, policy).await
 }
 
 /// Execute a `BlossomPlan`: stage to local Blossom first (if running), then upload
@@ -1883,6 +1803,91 @@ mod tests {
         assert_eq!(bud02_url, format!("http://{addr}/upload"));
 
         server.await.expect("server");
+    }
+
+    /// Serve the preflight/discovery/upload/probe sequence, with the upload
+    /// connection dropped to force a transport error and `probe_reply` as
+    /// the empty-body probe's answer.
+    async fn upload_with_probe_reply(probe_reply: &'static str) -> Value {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            // 1. HEAD preflight -> 200.
+            let (mut sock, _) = listener.accept().await.expect("accept head");
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("head reply");
+            drop(sock);
+            // 2. OPTIONS discovery -> 405, so the upload falls back to /upload.
+            let (mut sock, _) = listener.accept().await.expect("accept options");
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(
+                b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .expect("options reply");
+            drop(sock);
+            // 3. PUT upload -> drop without a response (transport error).
+            let (mut sock, _) = listener.accept().await.expect("accept put");
+            let _ = sock.read(&mut buf).await;
+            drop(sock);
+            // 4. Empty-body probe.
+            let (mut sock, _) = listener.accept().await.expect("accept probe");
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(probe_reply.as_bytes())
+                .await
+                .expect("probe reply");
+        });
+
+        let client = reqwest::Client::new();
+        let target = BlossomTarget {
+            base_url: format!("http://{addr}"),
+            upload_url: format!("http://{addr}/upload"),
+            server_domain: addr.to_string(),
+        };
+        let file = PreparedMedia {
+            path: "sample.png".into(),
+            mime_type: "image/png".into(),
+            sha256: "a".repeat(64),
+            size: 16,
+            dimensions: None,
+            bytes: vec![0u8; 16],
+        };
+        let outcome = upload_single_blob(
+            &client,
+            &target,
+            &file,
+            "Nostr dGVzdA==",
+            AddressPolicy::LoopbackAllowed,
+        )
+        .await;
+        server.await.expect("server");
+        outcome
+    }
+
+    #[tokio::test]
+    async fn upload_probe_2xx_leaves_the_outcome_unreachable() {
+        let outcome = upload_with_probe_reply(
+            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(outcome["state"], "unreachable");
+    }
+
+    #[tokio::test]
+    async fn upload_probe_rejection_surfaces_status_and_reason() {
+        let outcome = upload_with_probe_reply(
+            "HTTP/1.1 400 Bad Request\r\nX-Reason: hash mismatch\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(outcome["state"], "refused");
+        assert_eq!(outcome["status"], 400);
+        assert_eq!(outcome["reason"], "hash mismatch");
     }
 
     mod prop_tests {
