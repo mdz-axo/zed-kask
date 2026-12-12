@@ -18,12 +18,15 @@ use crate::tools::corpus::{QaType, parse_type_distribution};
 pub(crate) const MAX_QA_PAIRS_PER_CHUNK: usize = 64;
 
 /// Maximum KNN neighbors one chunk may request. Like the QA-pair cap, this
-/// bounds caller-driven allocation independently of `max_pairs`.
+/// bounds caller-driven allocation independently of `max_pairs`. Measured on
+/// zk-ref-open (311,317 passages, max passage 1,280 bytes): 64 neighbors is
+/// at most ~80 KiB of neighbor text per prompt.
 pub(crate) const MAX_CONTEXT_K: usize = 64;
 
 /// Maximum neighbor text bytes embedded in one chunk's prepared prompt.
-/// Policy bound, not a measured model limit: it stops a caller-chosen
-/// `context_k` from cloning a whole source pool into every prompt.
+/// Policy bound, not a measured model limit: on zk-ref-open the 64-neighbor
+/// cap binds first (~80 KiB worst case), so this budget only matters for
+/// corpora with larger passages.
 const MAX_CONTEXT_BYTES_PER_CHUNK: usize = 256 * 1024;
 
 pub(crate) struct BuildPromptsRequest {

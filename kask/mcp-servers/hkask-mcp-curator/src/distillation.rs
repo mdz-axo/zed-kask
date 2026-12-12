@@ -4189,6 +4189,87 @@ pub(crate) mod tests {
         );
     }
 
+    /// A watermark written before `boundary_ids` existed proves only the
+    /// strictly-before-`through` turns. Its boundary turns must not be
+    /// forgotten before a scan re-distills them and records their ids.
+    #[tokio::test]
+    async fn legacy_watermark_boundary_turns_are_redistilled_before_forgetting() {
+        let store = test_store();
+        let webid = WebID::from_persona(b"curator");
+        let now = chrono::Utc::now();
+        let boundary = now - chrono::Duration::seconds(600);
+
+        let mut legacy = HMem::new(
+            &format!("{WATERMARK_PREFIX}t-legacy"),
+            "distilled_through",
+            serde_json::json!({"through": boundary.to_rfc3339(), "turns": 1}),
+            webid,
+        );
+        legacy.observed_at = now - chrono::Duration::days(30);
+        store.store(legacy).expect("seed legacy watermark");
+
+        let turn_a = turn_h_mem(&store, "t-legacy", "first", "reply", boundary, webid);
+        let mut turn_b = HMem::new(
+            &format!("{SHARED_TURN_PREFIX}t-legacy"),
+            "chunk:1",
+            serde_json::json!("user: second\n\nassistant: reply"),
+            webid,
+        );
+        turn_b.observed_at = boundary;
+        store.store(turn_b).expect("store boundary turn");
+        let turn_b_id = store
+            .h_mems_by_entity(&format!("{SHARED_TURN_PREFIX}t-legacy"))
+            .expect("query boundary turns")
+            .into_iter()
+            .find(|turn| {
+                turn.value
+                    .as_str()
+                    .is_some_and(|text| text.contains("second"))
+            })
+            .map(|turn| turn.id)
+            .expect("boundary turn id");
+
+        // Legacy coverage has no boundary ids: the boundary turns are not
+        // proven, so forgetting must leave them alone.
+        let before =
+            crate::forgetting::forget_distilled_threads(&store, now, 7).expect("forgetting");
+        assert_eq!(before.turns_deleted, 0, "{before:?}");
+
+        let port = ScriptedDistillPort {
+            response: lesson_response(
+                "subject",
+                "lesson",
+                "Both boundary turns were distilled.",
+                &[&turn_a.to_string(), &turn_b_id.to_string()],
+            ),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let outcome = distill_store(
+            &store,
+            &port,
+            webid,
+            now,
+            DEFAULT_DISTILLATION_IDLE_SECS,
+            now - chrono::Duration::seconds(3600),
+            &[],
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(outcome.threads_distilled, 1, "{outcome:?}");
+
+        let after = crate::forgetting::forget_distilled_threads(
+            &store,
+            now + chrono::Duration::days(30),
+            7,
+        )
+        .expect("forgetting");
+        assert_eq!(
+            after.turns_deleted, 2,
+            "both boundary turns are proven by the replacement watermark: {after:?}"
+        );
+    }
+
     /// S042-F02: `private_model` must name a local `ollama/` or `llama.cpp/`
     /// (`llama_cpp/`) provider and must not carry an Ollama `:cloud`/`-cloud`
     /// suffix; cloud prefixes and `:cloud` entries are refused as None so
