@@ -831,7 +831,12 @@ pub fn sign_reaction(
 pub struct ReplyTarget {
     pub root_event_id_hex: String,
     pub reply_to_event_id_hex: Option<String>,
-    pub target_pubkey_hex: String,
+    /// Author of the thread root (NIP-22 `P` and the `E` author hint).
+    pub root_author_pubkey_hex: String,
+    /// Author of the event being replied to (NIP-10 `p`; NIP-22 `p` and the
+    /// parent `e` author hint). Equal to the root author for a top-level
+    /// reply.
+    pub parent_author_pubkey_hex: String,
     pub root_kind: u16,
 }
 
@@ -854,9 +859,14 @@ pub fn sign_reply_with_pow(
             reason: "root_event_id_hex must be 64 lowercase hex characters",
         });
     }
-    if !is_lower_sha256_hex(&target.target_pubkey_hex) {
+    if !is_lower_sha256_hex(&target.root_author_pubkey_hex) {
         return Err(SignError::InvalidReply {
-            reason: "target_pubkey_hex must be 64 lowercase hex characters",
+            reason: "root_author_pubkey_hex must be 64 lowercase hex characters",
+        });
+    }
+    if !is_lower_sha256_hex(&target.parent_author_pubkey_hex) {
+        return Err(SignError::InvalidReply {
+            reason: "parent_author_pubkey_hex must be 64 lowercase hex characters",
         });
     }
     if let Some(reply_to) = &target.reply_to_event_id_hex {
@@ -886,7 +896,10 @@ pub fn sign_reply_with_pow(
                 "reply".to_string(),
             ]);
         }
-        tags.push(vec!["p".to_string(), target.target_pubkey_hex.clone()]);
+        tags.push(vec![
+            "p".to_string(),
+            target.parent_author_pubkey_hex.clone(),
+        ]);
         (NOTE_KIND, tags)
     } else {
         let parent_id = target
@@ -907,18 +920,18 @@ pub fn sign_reply_with_pow(
                 "E".to_string(),
                 target.root_event_id_hex.clone(),
                 String::new(),
-                target.target_pubkey_hex.clone(),
+                target.root_author_pubkey_hex.clone(),
             ],
             vec!["K".to_string(), target.root_kind.to_string()],
-            vec!["P".to_string(), target.target_pubkey_hex.clone()],
+            vec!["P".to_string(), target.root_author_pubkey_hex.clone()],
             vec![
                 "e".to_string(),
                 parent_id.to_string(),
                 String::new(),
-                target.target_pubkey_hex.clone(),
+                target.parent_author_pubkey_hex.clone(),
             ],
             vec!["k".to_string(), parent_kind.to_string()],
-            vec!["p".to_string(), target.target_pubkey_hex.clone()],
+            vec!["p".to_string(), target.parent_author_pubkey_hex.clone()],
         ];
         (COMMENT_KIND, tags)
     };
@@ -1081,6 +1094,29 @@ pub fn sign_list_with_preserved(
 /// NC-3: a public relay/mint URL must be credential-free and name a
 /// publicly routable host. Single-label names are rejected because they
 /// resolve through local search domains.
+/// Dedup key for a relay URL: scheme and host are case-insensitive, path and
+/// query are case-sensitive. Lowercasing the whole URL would merge distinct
+/// endpoints such as `/Inbox` and `/inbox`.
+fn relay_dedup_key(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(parsed) => {
+            let scheme = parsed.scheme().to_ascii_lowercase();
+            let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+            let port = parsed
+                .port()
+                .map(|port| format!(":{port}"))
+                .unwrap_or_default();
+            let path = parsed.path();
+            let query = parsed
+                .query()
+                .map(|query| format!("?{query}"))
+                .unwrap_or_default();
+            format!("{scheme}://{host}{port}{path}{query}")
+        }
+        Err(_) => url.to_string(),
+    }
+}
+
 fn is_public_wss_url(raw: &str) -> bool {
     let Ok(parsed) = url::Url::parse(raw) else {
         return false;
@@ -1138,7 +1174,7 @@ pub fn sign_relay_list(
                 reason: "kind 10002 relays must be public wss:// URLs without whitespace",
             });
         }
-        let key = url.to_ascii_lowercase();
+        let key = relay_dedup_key(url);
         if let Some(&index) = seen.get(&key) {
             let existing = &mut tags[index];
             let merged_marker = match (existing.get(2).map(String::as_str), marker) {
@@ -1700,7 +1736,8 @@ mod tests {
             &ReplyTarget {
                 root_event_id_hex: root.clone(),
                 reply_to_event_id_hex: Some(parent.clone()),
-                target_pubkey_hex: author.clone(),
+                root_author_pubkey_hex: author.clone(),
+                parent_author_pubkey_hex: author.clone(),
                 root_kind: 1,
             },
             None,
@@ -1723,7 +1760,8 @@ mod tests {
             &ReplyTarget {
                 root_event_id_hex: root.clone(),
                 reply_to_event_id_hex: None,
-                target_pubkey_hex: author.clone(),
+                root_author_pubkey_hex: author.clone(),
+                parent_author_pubkey_hex: author.clone(),
                 root_kind: 30023,
             },
             None,
@@ -1732,6 +1770,43 @@ mod tests {
         assert_eq!(nip22.kind(), COMMENT_KIND);
         assert_eq!(nip22.tags()[0], vec!["E", &root, "", &author]);
         assert_eq!(nip22.tags()[1], vec!["K", "30023"]);
+    }
+
+    #[test]
+    fn sign_reply_uses_distinct_root_and_parent_authors_for_nip22() {
+        let key = SecretKey::from_nsec(NIP19_NSEC).expect("published nsec parses");
+        let root = "1".repeat(64);
+        let parent = "2".repeat(64);
+        let root_author = "4".repeat(64);
+        let parent_author = "5".repeat(64);
+
+        let comment = sign_reply_with_pow(
+            &key,
+            1_700_000_003,
+            "reply to a comment on an article",
+            &ReplyTarget {
+                root_event_id_hex: root.clone(),
+                reply_to_event_id_hex: Some(parent.clone()),
+                root_author_pubkey_hex: root_author.clone(),
+                parent_author_pubkey_hex: parent_author.clone(),
+                root_kind: 30023,
+            },
+            None,
+        )
+        .expect("NIP-22 nested comment signs");
+
+        assert_eq!(comment.kind(), COMMENT_KIND);
+        assert_eq!(
+            comment.tags(),
+            &[
+                vec!["E".into(), root, String::new(), root_author.clone()],
+                vec!["K".into(), "30023".into()],
+                vec!["P".into(), root_author],
+                vec!["e".into(), parent, String::new(), parent_author.clone()],
+                vec!["k".into(), "1111".into()],
+                vec!["p".into(), parent_author],
+            ]
+        );
     }
 
     #[test]
@@ -2302,6 +2377,33 @@ mod tests {
         assert_eq!(
             ev.tags(),
             &[vec!["r".to_string(), "wss://Relay.Example".to_string()]]
+        );
+
+        // Scheme and host are case-insensitive, but path case is not: two
+        // distinct endpoints must not merge.
+        let ev = sign_relay_list(
+            &key,
+            1_700_000_000,
+            &[
+                "wss://relay.example/Inbox|read".into(),
+                "wss://relay.example/inbox|write".into(),
+            ],
+        )
+        .expect("10002 signs");
+        assert_eq!(
+            ev.tags(),
+            &[
+                vec![
+                    "r".to_string(),
+                    "wss://relay.example/Inbox".to_string(),
+                    "read".to_string()
+                ],
+                vec![
+                    "r".to_string(),
+                    "wss://relay.example/inbox".to_string(),
+                    "write".to_string()
+                ],
+            ]
         );
     }
 

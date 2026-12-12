@@ -3449,3 +3449,97 @@ async fn decision_tools_refuse_invalid_inputs_through_public_seam() {
         );
     }
 }
+
+#[tokio::test]
+async fn scenario_quantify_refuses_a_tree_for_a_different_project_subject() {
+    let server = make_server();
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("p1".into()),
+            answers: Default::default(),
+        }
+    );
+
+    let mut event = independent_event("evt-x", "Other event", 0.4);
+    event.subject = "OTHER".to_string();
+    let error = server
+        .scenario_quantify(Parameters(QuantifyRequest {
+            events: vec![event],
+            project_id: Some("p1".into()),
+        }))
+        .await
+        .expect_err("a tree for another subject must be refused");
+    assert_eq!(
+        error.kind,
+        hkask_types::McpErrorKind::FailedPrecondition,
+        "{error:?}"
+    );
+    assert!(error.message.contains("ACME"), "{error:?}");
+    assert!(error.message.contains("OTHER"), "{error:?}");
+
+    let project = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "p1".into()
+        }
+    );
+    assert!(
+        project["last_tree"].is_null(),
+        "the refused tree must not be persisted: {project}"
+    );
+}
+
+#[tokio::test]
+async fn re_framing_a_project_clears_the_old_subjects_tree_and_history() {
+    let server = make_server();
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "ACME".into(),
+            project_id: Some("p1".into()),
+            answers: Default::default(),
+        }
+    );
+    let event = independent_event("evt-1", "ACME event", 0.3);
+    let _ = invoke_tool!(
+        server,
+        scenario_quantify,
+        QuantifyRequest {
+            events: vec![event],
+            project_id: Some("p1".into()),
+        }
+    );
+
+    let _ = invoke_tool!(
+        server,
+        scenario_frame_document,
+        FrameDocumentRequest {
+            subject: "OTHER".into(),
+            project_id: Some("p1".into()),
+            answers: Default::default(),
+        }
+    );
+
+    let project = invoke_tool!(
+        server,
+        scenario_project_get,
+        ProjectGetRequest {
+            project_id: "p1".into()
+        }
+    );
+    assert_eq!(project["subject"].as_str(), Some("OTHER"), "{project}");
+    assert!(
+        project["last_tree"].is_null(),
+        "the old subject's tree must be cleared: {project}"
+    );
+    assert_eq!(
+        project["update_history"].as_array().map(Vec::len),
+        Some(0),
+        "the old subject's belief history must be cleared: {project}"
+    );
+}

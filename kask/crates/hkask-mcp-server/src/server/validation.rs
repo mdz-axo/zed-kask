@@ -193,6 +193,25 @@ pub fn map_infra_error(error: &hkask_types::InfrastructureError, context: &str) 
     }
 }
 
+/// `HMemError` → `McpToolError` for guarded transactional writes: the
+/// guard's own classified refusal (e.g. a temporal contradiction's
+/// `failed_precondition`) passes through unchanged, while storage failures
+/// classify through the same canonical mapping as
+/// [`map_memory_store_error`].
+#[cfg(feature = "storage")]
+impl From<hkask_storage::HMemError> for McpToolError {
+    fn from(error: hkask_storage::HMemError) -> Self {
+        match &error {
+            hkask_storage::HMemError::NotFound(_) => {
+                McpToolError::not_found(format!("h_mem operation failed: {error}"))
+            }
+            hkask_storage::HMemError::Infra(infra) => {
+                map_infra_error(infra, "h_mem operation failed")
+            }
+        }
+    }
+}
+
 /// Classify a `MemoryStoreError` from a memory-DB operation into the
 /// appropriate `McpToolError` kind. Infrastructure variants (HMem/Embedding
 /// wrapping an `InfrastructureError`) route through [`map_infra_error`];

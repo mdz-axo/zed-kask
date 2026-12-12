@@ -387,15 +387,68 @@ impl EmbeddingStore {
         passage: &str,
         passage_for_value: impl Fn(&str, &serde_json::Value, crate::Provenance) -> Option<String>,
     ) -> Result<(), crate::HMemError> {
+        self.publish_h_mem_inner(
+            h_mem,
+            replacing,
+            vector,
+            model,
+            passage,
+            passage_for_value,
+            None,
+        )
+    }
+
+    /// [`Self::publish_h_mem`] with a caller guard that reads the same write
+    /// transaction after the h_mem row is inserted and before the vector
+    /// writes commit. A guard error rolls the whole publication back.
+    pub fn publish_h_mem_with_guard<E: From<crate::HMemError>>(
+        &self,
+        h_mem: &crate::HMem,
+        replacing: Option<(&hkask_types::HMemId, Option<&str>)>,
+        vector: &[f32],
+        model: &str,
+        passage: &str,
+        passage_for_value: impl Fn(&str, &serde_json::Value, crate::Provenance) -> Option<String>,
+        guard: impl FnOnce(&crate::TxnReads<'_, '_>, &crate::HMem) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.publish_h_mem_inner(
+            h_mem,
+            replacing,
+            vector,
+            model,
+            passage,
+            passage_for_value,
+            Some(Box::new(guard)),
+        )
+    }
+
+    fn publish_h_mem_inner<E: From<crate::HMemError>>(
+        &self,
+        h_mem: &crate::HMem,
+        replacing: Option<(&hkask_types::HMemId, Option<&str>)>,
+        vector: &[f32],
+        model: &str,
+        passage: &str,
+        passage_for_value: impl Fn(&str, &serde_json::Value, crate::Provenance) -> Option<String>,
+        guard: Option<
+            Box<dyn FnOnce(&crate::TxnReads<'_, '_>, &crate::HMem) -> Result<(), E> + '_>,
+        >,
+    ) -> Result<(), E> {
         let storage_error = |error: EmbeddingError| {
-            crate::HMemError::Infra(InfrastructureError::database(error.to_string()))
+            E::from(crate::HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
         };
         let (id, blob) = self.prepare_new_row(vector).map_err(storage_error)?;
         let mut connection = self.pool.get().map_err(|error| {
-            crate::HMemError::Infra(InfrastructureError::database(error.to_string()))
+            E::from(crate::HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
         })?;
         let database_error = |error: rusqlite::Error| {
-            crate::HMemError::Infra(InfrastructureError::database(error.to_string()))
+            E::from(crate::HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
         };
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -408,13 +461,16 @@ impl EmbeddingStore {
                 )
                 .map_err(database_error)?;
             if deleted != 1 {
-                return Err(crate::HMemError::NotFound(NotFound {
+                return Err(E::from(crate::HMemError::NotFound(NotFound {
                     entity_type: "h_mem".into(),
                     id: previous_id.to_string(),
-                }));
+                })));
             }
         }
-        crate::HMemStore::insert_on(&transaction, h_mem)?;
+        crate::HMemStore::insert_on(&transaction, h_mem).map_err(E::from)?;
+        if let Some(guard) = guard {
+            guard(&crate::TxnReads::new(&transaction), h_mem)?;
+        }
         if let Some((_, Some(previous_passage))) =
             replacing.filter(|(_, old)| *old != Some(passage))
         {
@@ -438,7 +494,8 @@ impl EmbeddingStore {
             };
             let mut shared = false;
             for (attribute, value, provenance) in rows {
-                let value = serde_json::from_str(&value)?;
+                let value = serde_json::from_str(&value)
+                    .map_err(|error| E::from(crate::HMemError::from(error)))?;
                 if passage_for_value(
                     &attribute,
                     &value,

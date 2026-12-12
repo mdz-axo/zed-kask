@@ -56,7 +56,40 @@ pub struct TxnReads<'a, 'conn> {
     transaction: &'a rusqlite::Transaction<'conn>,
 }
 
-impl TxnReads<'_, '_> {
+impl<'a, 'conn> TxnReads<'a, 'conn> {
+    pub(crate) fn new(transaction: &'a rusqlite::Transaction<'conn>) -> Self {
+        Self { transaction }
+    }
+
+    /// `(id, attribute, value, inference_provenance)` for every row stored
+    /// under `entity`, read inside the caller's write transaction.
+    pub fn rows_by_entity(
+        &self,
+        entity: &EntityRef,
+    ) -> Result<Vec<(String, String, String, String)>, HMemError> {
+        let database = |error: rusqlite::Error| {
+            HMemError::Infra(InfrastructureError::database(error.to_string()))
+        };
+        let mut statement = self
+            .transaction
+            .prepare(
+                "SELECT id, attribute, value, inference_provenance \
+                 FROM hmems WHERE entity = ?1",
+            )
+            .map_err(database)?;
+        let rows = statement
+            .query_map(rusqlite::params![entity], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(database)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(database)
+    }
+
     /// Attributes (row keys) of every row stored under `entity`, sorted
     /// ascending — the canonical id list of an index entity.
     pub fn attributes_by_entity(&self, entity: &EntityRef) -> Result<Vec<String>, HMemError> {
@@ -674,6 +707,25 @@ impl HMemStore {
         self.insert_batch_with_controls(h_mems, None, Some((required_entity, required_attribute)))
     }
 
+    /// [`Self::insert_batch_if_key_exists_atomic`] with a caller guard that
+    /// reads the same write transaction before the batch is inserted. The
+    /// guard's error type is the caller's; `None` means the required key was
+    /// absent and nothing was written.
+    pub fn insert_batch_if_key_exists_atomic_with_reads<T, E: From<HMemError>>(
+        &self,
+        h_mems: &[HMem],
+        required_entity: &EntityRef,
+        required_attribute: &str,
+        guard: impl FnOnce(&TxnReads<'_, '_>) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        self.insert_batch_with_controls_inner(
+            h_mems,
+            None,
+            Some((required_entity, required_attribute)),
+            guard,
+        )
+    }
+
     fn insert_batch_with_controls(
         &self,
         h_mems: &[HMem],
@@ -683,18 +735,38 @@ impl HMemStore {
         if h_mems.is_empty() && required.is_none() {
             return Ok(true);
         }
+        Ok(self
+            .insert_batch_with_controls_inner(h_mems, replacement, required, |_| {
+                Ok::<(), HMemError>(())
+            })?
+            .is_some())
+    }
 
+    fn insert_batch_with_controls_inner<T, E: From<HMemError>>(
+        &self,
+        h_mems: &[HMem],
+        replacement: Option<(&EntityRef, &str)>,
+        required: Option<(&EntityRef, &str)>,
+        guard: impl FnOnce(&TxnReads<'_, '_>) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let storage_error = |error: rusqlite::Error| {
+            E::from(HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
+        };
         let pool = self.driver.sqlite_pool().ok_or_else(|| {
-            HMemError::Infra(InfrastructureError::database(
+            E::from(HMemError::Infra(InfrastructureError::database(
                 "atomic h_mem batch publication requires a SqliteDriver",
-            ))
+            )))
         })?;
-        let mut conn = pool
-            .get()
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
+        let mut conn = pool.get().map_err(|error| {
+            E::from(HMemError::Infra(InfrastructureError::database(
+                error.to_string(),
+            )))
+        })?;
         let transaction = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
+            .map_err(storage_error)?;
         if let Some((entity, attribute)) = required {
             let exists = transaction
                 .query_row(
@@ -702,30 +774,25 @@ impl HMemStore {
                     rusqlite::params![entity, attribute],
                     |row| row.get::<_, bool>(0),
                 )
-                .map_err(|error| {
-                    HMemError::Infra(InfrastructureError::database(error.to_string()))
-                })?;
+                .map_err(storage_error)?;
             if !exists {
-                return Ok(false);
+                return Ok(None);
             }
         }
+        let guard_value = guard(&TxnReads::new(&transaction))?;
         if let Some((entity, attribute)) = replacement {
             transaction
                 .execute(
                     "DELETE FROM hmems WHERE entity = ?1 AND attribute = ?2",
                     rusqlite::params![entity, attribute],
                 )
-                .map_err(|error| {
-                    HMemError::Infra(InfrastructureError::database(error.to_string()))
-                })?;
+                .map_err(storage_error)?;
         }
         for h_mem in h_mems {
-            Self::insert_on(&transaction, h_mem)?;
+            Self::insert_on(&transaction, h_mem).map_err(E::from)?;
         }
-        transaction
-            .commit()
-            .map_err(|error| HMemError::Infra(InfrastructureError::database(error.to_string())))?;
-        Ok(true)
+        transaction.commit().map_err(storage_error)?;
+        Ok(Some(guard_value))
     }
 
     /// Transform one EAV value under a single SQLite IMMEDIATE transaction.
@@ -2700,6 +2767,43 @@ mod tests {
             .get_int(0)?;
         assert_eq!(raw_count, 1);
         assert!(store.get_by_id(&retained.id)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_batch_insert_reports_commit_and_missing_key() -> anyhow::Result<()> {
+        let store = HMemStore::from_driver(SqliteDriver::in_memory_driver());
+        let owner = WebID::new();
+        let parent = HMem::new("kanban:board", "board-1", serde_json::json!({}), owner);
+        store.insert(&parent)?;
+
+        let child = HMem::new("kanban:task", "task-1", serde_json::json!({}), owner);
+        let inserted = store.insert_batch_if_key_exists_atomic(
+            &[child],
+            &EntityRef::from("kanban:board"),
+            "board-1",
+        )?;
+        assert!(inserted, "a present required key commits the batch");
+        assert_eq!(
+            store
+                .query_by_entity(&EntityRef::from("kanban:task"))?
+                .len(),
+            1
+        );
+
+        let orphan = HMem::new("kanban:task", "task-2", serde_json::json!({}), owner);
+        let inserted = store.insert_batch_if_key_exists_atomic(
+            &[orphan],
+            &EntityRef::from("kanban:board"),
+            "missing-board",
+        )?;
+        assert!(!inserted, "an absent required key writes nothing");
+        assert_eq!(
+            store
+                .query_by_entity(&EntityRef::from("kanban:task"))?
+                .len(),
+            1
+        );
         Ok(())
     }
 }

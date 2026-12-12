@@ -311,7 +311,13 @@ impl CuratorServer {
             let provenance = h_mem.provenance.as_str();
             let write = memory.prepare_semantic_write(h_mem)
                 .map_err(|e| map_memory_store_error(e, "Failed to prepare curator memory"))?;
-            let written_id = publish_semantic_write(self.inference_port.as_ref(), write).await?;
+            // The pre-check above reads outside the write transaction; the
+            // guarded publication re-runs the temporal clash check inside
+            // it, so a concurrent insert that committed in between cannot
+            // leave two overlapping differing values for the same key.
+            let written_id =
+                publish_semantic_write_with_temporal_guard(self.inference_port.as_ref(), write)
+                    .await?;
 
             RegulationSpan::Curation.emit("memory_inserted");
 
@@ -946,10 +952,10 @@ impl CuratorServer {
 
     /// Repair semantic embeddings for knowledge-layer h_mems whose insert-time
     /// embedding failed. Embeddings-table-only — no h_mem is created,
-    /// modified, or deleted. Turns (embedded at ingest), distillation
+    /// modified, or deleted. Thread turns are recoverable; distillation
     /// watermarks and goal rows are excluded.
     #[tool(
-        description = "Backfill semantic embeddings across the memory store — `missing` embeds h_mems whose exact canonical passage lacks a row; `model_mismatch` re-embeds rows a model migration gated out. Eligibility for mode=missing is exact (entity + canonical passage), not entity-level; turns, distillation watermarks, and goal rows are excluded. mode=model_mismatch re-embeds stored rows whose recorded model matches neither the current requested embedding model nor its provider-confirmed actual form — the same two-form predicate the search gate excludes on. dry_run lists candidates and changes nothing; in model_mismatch mode it still makes one embedding call to learn the provider's name for the model."
+        description = "Backfill semantic embeddings across the memory store — `missing` embeds h_mems whose exact canonical passage lacks a row; `model_mismatch` re-embeds rows a model migration gated out. Eligibility for mode=missing is exact (entity + canonical passage), not entity-level; thread turns are recoverable, while distillation watermarks and goal rows are excluded. mode=model_mismatch re-embeds stored rows whose recorded model matches neither the current requested embedding model nor its provider-confirmed actual form — the same two-form predicate the search gate excludes on. dry_run lists candidates and changes nothing; in model_mismatch mode it still makes one embedding call to learn the provider's name for the model."
     )]
     pub async fn curator_memory_backfill_embeddings(
         &self,

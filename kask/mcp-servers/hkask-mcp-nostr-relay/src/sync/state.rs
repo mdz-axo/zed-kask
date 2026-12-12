@@ -69,10 +69,26 @@ pub struct BackfillCursor {
     pub stalled: bool,
     /// Limit for the next backfill query. A full page whose oldest timestamp
     /// equals the cursor has not escaped that timestamp's boundary set, so the
-    /// next query asks for enough events to get past it. Zero means "use the
-    /// caller's normal per-sync limit".
+    /// next query asks for more events, bounded by the caller's configured
+    /// per-sync ceiling. Zero means "use the caller's normal per-sync limit".
     #[serde(default)]
     pub(super) next_page_limit: usize,
+    /// Newest event timestamp successfully fetched from this relay. The
+    /// incremental `since` cursor is per relay: a relay returning from an
+    /// outage must not start at another relay's newer archive position.
+    #[serde(default)]
+    pub last_success_at: Option<u64>,
+}
+
+impl BackfillCursor {
+    /// Record a successful fetch's newest event timestamp. An empty fetch
+    /// leaves the cursor unchanged, so the same window is re-read (safe:
+    /// admission is idempotent) rather than skipped.
+    pub(super) fn record_success(&mut self, newest_event: Option<u64>) {
+        if let Some(ts) = newest_event {
+            self.last_success_at = Some(self.last_success_at.map_or(ts, |current| current.max(ts)));
+        }
+    }
 }
 
 /// The observed shape of one relay's backfill page.
@@ -175,13 +191,19 @@ impl BackfillCursor {
                 if let Some(oldest) = page.oldest {
                     self.clamp_oldest(oldest);
                 }
-            } else if page.requested_limit >= total {
+            } else if page.requested_limit >= total || page.requested_limit >= max_events_per_sync {
+                // Either the request already covered the relay-reported
+                // total, or the configured ceiling prevents covering it:
+                // the remaining boundary events are unreachable.
                 self.stalled = true;
                 self.next_page_limit = 0;
                 return;
             }
             self.stalled = false;
-            self.next_page_limit = total.max(max_events_per_sync);
+            // The relay-reported total is not a page bound: clamp to the
+            // configured ceiling so a huge COUNT cannot request an author's
+            // entire history in one query.
+            self.next_page_limit = max_events_per_sync;
             return;
         }
         if page.count < page.requested_limit {
@@ -205,10 +227,20 @@ impl BackfillCursor {
         }
         self.next_page_limit = if reached_older_timestamp {
             max_events_per_sync
+        } else if page.requested_limit >= max_events_per_sync {
+            // The boundary set is larger than the configured page ceiling.
+            // Growing the request is not permitted, so the remaining events
+            // are unreachable: stop and surface the stall rather than
+            // re-fetching the same page forever.
+            self.stalled = true;
+            0
         } else {
+            // Same-timestamp boundary growth is bounded by the configured
+            // page ceiling too; an unbounded doubling removes the page bound.
             page.requested_limit
                 .saturating_mul(2)
                 .max(page.requested_limit.saturating_add(1))
+                .min(max_events_per_sync)
         };
     }
 
@@ -275,12 +307,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn full_same_timestamp_page_expands_the_next_limit_without_moving_forward() {
+    fn full_same_timestamp_page_grows_to_the_ceiling_then_stalls() {
         let mut cursor = BackfillCursor {
             oldest_fetched: Some(100),
             complete: false,
             stalled: false,
             next_page_limit: 2,
+            last_success_at: None,
         };
         cursor.advance_backfill(
             Some(100),
@@ -291,10 +324,31 @@ mod tests {
                 filter_respected: true,
                 total: None,
             },
-            2,
+            4,
         );
         assert_eq!(cursor.oldest_fetched, Some(100));
-        assert_eq!(cursor.next_page_limit, 4);
+        assert_eq!(
+            cursor.next_page_limit, 4,
+            "same-timestamp growth is clamped to the configured page ceiling"
+        );
+        assert!(!cursor.stalled);
+        assert!(!cursor.complete);
+
+        // At the ceiling the boundary set cannot be escaped: stop and
+        // surface the stall instead of re-fetching the same page forever.
+        cursor.advance_backfill(
+            Some(100),
+            BackfillPage {
+                count: 4,
+                oldest: Some(100),
+                requested_limit: 4,
+                filter_respected: true,
+                total: None,
+            },
+            4,
+        );
+        assert_eq!(cursor.next_page_limit, 0);
+        assert!(cursor.stalled);
         assert!(!cursor.complete);
     }
 
@@ -305,6 +359,7 @@ mod tests {
             complete: false,
             stalled: false,
             next_page_limit: 2,
+            last_success_at: None,
         };
         cursor.advance_backfill(
             Some(100),
@@ -364,6 +419,7 @@ mod tests {
             complete: false,
             stalled: false,
             next_page_limit: 5,
+            last_success_at: None,
         };
         cursor.advance_backfill(
             Some(100),

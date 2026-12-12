@@ -1490,7 +1490,12 @@ fn sign_operation_with_key(
             let target = hkask_nostr_signer::ReplyTarget {
                 root_event_id_hex: reply.root_event_id_hex.clone(),
                 reply_to_event_id_hex: reply.reply_to_event_id_hex.clone(),
-                target_pubkey_hex: reply.target_pubkey_hex.clone(),
+                // The bridge's reply request names one target author; it is
+                // both the root author (for a top-level reply) and the
+                // parent author. NIP-22 callers that need distinct authors
+                // construct ReplyTarget directly.
+                root_author_pubkey_hex: reply.target_pubkey_hex.clone(),
+                parent_author_pubkey_hex: reply.target_pubkey_hex.clone(),
                 root_kind: reply.root_kind,
             };
             hkask_nostr_signer::sign_reply_with_pow(

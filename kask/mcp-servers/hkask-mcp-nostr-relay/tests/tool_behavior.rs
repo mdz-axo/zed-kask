@@ -979,11 +979,12 @@ async fn sync_resumes_a_truncated_backfill_from_the_persisted_cursor() {
     source.shutdown();
 }
 
-/// A page can be full of events sharing one `created_at` second. Inclusive
-/// `until` must not re-fetch that same page forever, and moving past the
-/// boundary must not skip any of those events or older history.
+/// A full page of events sharing one `created_at` second cannot be escaped
+/// when the boundary set exceeds the configured page ceiling. The cursor
+/// stops and reports the stall rather than issuing an unbounded request or
+/// skipping the unfetched boundary events.
 #[tokio::test]
-async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
+async fn sync_stalls_when_a_same_timestamp_boundary_exceeds_the_page_ceiling() {
     let author = Keys::generate();
     let source = LocalRelay::builder().build();
     source.run().await.expect("source relay runs");
@@ -1016,7 +1017,7 @@ async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
     let author_hex = author.public_key().to_hex();
 
     let mut runs = 0;
-    loop {
+    let report = loop {
         let report = sync::run_with_options(
             &fx.state.relay,
             &fx.state.store,
@@ -1026,26 +1027,25 @@ async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
             options,
         )
         .await
-        .expect("paged sync succeeds");
+        .expect("bounded sync returns a report");
         runs += 1;
         let state = read_sync_state(&fx.state.store_path);
         let entry = state.authors.get(&author_hex).expect("author state saved");
-        if entry.complete {
-            assert!(!report.truncated, "{report:?}");
-            break;
+        if entry.stalled {
+            break report;
         }
-        assert!(report.truncated, "{report:?}");
-        assert!(
-            runs < 8,
-            "same-timestamp boundary did not advance: {report:?}"
-        );
-    }
+        assert!(runs < 4, "bounded boundary neither stalled nor completed");
+    };
+    assert!(report.truncated, "{report:?}");
+    assert_eq!(report.stalled_authors, 1, "{report:?}");
 
     let state = read_sync_state(&fx.state.store_path);
     let entry = state.authors.get(&author_hex).expect("author state saved");
-    assert!(entry.complete, "{entry:?}");
-    assert_eq!(entry.oldest_fetched, Some(older), "{entry:?}");
+    assert!(!entry.complete, "{entry:?}");
+    assert!(entry.stalled, "{entry:?}");
 
+    // Only the first bounded page was admitted; the older event behind the
+    // unreachable boundary was not skipped to.
     let listing = invoke_tool!(
         fx.server,
         nostr_relay_query,
@@ -1054,7 +1054,7 @@ async fn sync_pages_through_a_full_boundary_set_sharing_one_timestamp() {
             ..QueryRequest::default()
         }
     );
-    assert_eq!(listing["returned"], 6, "{listing}");
+    assert_eq!(listing["returned"], 2, "{listing}");
     source.shutdown();
 }
 
@@ -1134,6 +1134,175 @@ async fn sync_keeps_independent_cursors_for_relays_with_different_histories() {
         }
     );
     assert_eq!(listing["returned"], 7, "{listing}");
+    source_a.shutdown();
+    source_b.shutdown();
+}
+
+#[tokio::test]
+async fn incremental_sync_pages_through_more_than_one_page_of_new_notes() {
+    let author = Keys::generate();
+    let source = LocalRelay::builder().build();
+    source.run().await.expect("source relay runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let old = EventBuilder::new(Kind::TextNote, "old")
+        .custom_created_at(Timestamp::from(now.saturating_sub(10_000)))
+        .finalize(&author)
+        .expect("signs");
+    source.add_event(old).await.expect("source stores");
+
+    let fx = fixture(&[&author]).await;
+    let source_url = source.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 2,
+    };
+    sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        std::slice::from_ref(&source_url),
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("initial backfill completes");
+
+    for (offset, text) in [
+        (500, "new-500"),
+        (400, "new-400"),
+        (300, "new-300"),
+        (200, "new-200"),
+        (100, "new-100"),
+    ] {
+        let event = EventBuilder::new(Kind::TextNote, text)
+            .custom_created_at(Timestamp::from(now.saturating_sub(offset)))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+
+    let report = sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        std::slice::from_ref(&source_url),
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("paged incremental sync succeeds");
+    assert_eq!(report.incremental_authors, 1, "{report:?}");
+    assert_eq!(report.stored, 5, "{report:?}");
+    assert!(!report.truncated, "{report:?}");
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    assert_eq!(listing["returned"], 6, "{listing}");
+    source.shutdown();
+}
+
+#[tokio::test]
+async fn incremental_since_is_per_relay_so_a_returning_relay_catches_its_own_notes() {
+    let author = Keys::generate();
+    let source_a = LocalRelay::builder().build();
+    let source_b = LocalRelay::builder().build();
+    source_a.run().await.expect("source A runs");
+    source_b.run().await.expect("source B runs");
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    for source in [&source_a, &source_b] {
+        let event = EventBuilder::new(Kind::TextNote, "initial")
+            .custom_created_at(Timestamp::from(now.saturating_sub(10_000)))
+            .finalize(&author)
+            .expect("signs");
+        source.add_event(event).await.expect("source stores");
+    }
+
+    let fx = fixture(&[&author]).await;
+    let url_a = source_a.url().await;
+    let url_b = source_b.url().await;
+    let options = sync::SyncOptions {
+        timeouts: sync::Timeouts::default(),
+        max_events_per_sync: 10,
+    };
+    sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[url_a.clone(), url_b.clone()],
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("initial backfill of both relays");
+
+    // A advances while B is not queried. B also has a note older than A's
+    // newest but newer than B's own last successful sync.
+    let a_new = EventBuilder::new(Kind::TextNote, "a-new")
+        .custom_created_at(Timestamp::from(now.saturating_sub(100)))
+        .finalize(&author)
+        .expect("signs");
+    source_a.add_event(a_new).await.expect("source A stores");
+    let b_missed = EventBuilder::new(Kind::TextNote, "b-missed")
+        .custom_created_at(Timestamp::from(now.saturating_sub(5_000)))
+        .finalize(&author)
+        .expect("signs");
+    source_b.add_event(b_missed).await.expect("source B stores");
+
+    sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        std::slice::from_ref(&url_a),
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("A-only sync succeeds");
+
+    let report = sync::run_with_options(
+        &fx.state.relay,
+        &fx.state.store,
+        &fx.state.gate,
+        &[url_a, url_b],
+        &fx.state.store_path,
+        options,
+    )
+    .await
+    .expect("B's return sync succeeds");
+    assert_eq!(report.stored, 1, "{report:?}");
+
+    let listing = invoke_tool!(
+        fx.server,
+        nostr_relay_query,
+        QueryRequest {
+            limit: Some(100),
+            ..QueryRequest::default()
+        }
+    );
+    let contents: Vec<&str> = listing["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|event| event["content"].as_str())
+        .collect();
+    assert!(
+        contents.contains(&"b-missed"),
+        "B's own last-success cursor must recover its missed note: {listing}"
+    );
     source_a.shutdown();
     source_b.shutdown();
 }

@@ -23,7 +23,9 @@
 use std::sync::Arc;
 
 use hkask_storage::database::value::DbValue;
-use hkask_storage::{EmbeddingError, EmbeddingStore, HMem, HMemError, HMemStore, SearchOutcome};
+use hkask_storage::{
+    EmbeddingError, EmbeddingStore, HMem, HMemError, HMemId, HMemStore, SearchOutcome,
+};
 use hkask_types::RegulationSink;
 use hkask_types::event::{CyclePhase, RegulationRecord, Span};
 use hkask_types::visibility::Confidence;
@@ -229,6 +231,43 @@ impl SemanticWrite<'_> {
             |attribute, value, provenance| {
                 semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value, provenance)
             },
+        )?;
+        self.memory.emit_store_event(&self.h_mem);
+        Ok(self.h_mem.id)
+    }
+
+    /// [`Self::publish`] with a caller guard that reads the same write
+    /// transaction after the h_mem row is inserted. A guard error rolls the
+    /// whole publication back.
+    pub fn publish_with_guard<E: From<hkask_storage::HMemError>>(
+        self,
+        vector: &[f32],
+        model: &str,
+        guard: impl FnOnce(&hkask_storage::TxnReads<'_, '_>, &HMem) -> Result<(), E>,
+    ) -> Result<HMemId, E> {
+        if !self
+            .memory
+            .embedding
+            .uses_driver(self.memory.h_mem_store.driver())
+        {
+            return Err(E::from(HMemError::Infra(
+                hkask_types::InfrastructureError::database(
+                    "semantic publication requires h_mem and embedding stores to share one database driver; use MemoryStore::open/open_existing or construct both stores from the same driver",
+                ),
+            )));
+        }
+        self.memory.embedding.publish_h_mem_with_guard(
+            &self.h_mem,
+            self.replacing
+                .as_ref()
+                .map(|(id, passage)| (id, passage.as_deref())),
+            vector,
+            model,
+            &self.passage,
+            |attribute, value, provenance| {
+                semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value, provenance)
+            },
+            guard,
         )?;
         self.memory.emit_store_event(&self.h_mem);
         Ok(self.h_mem.id)
@@ -1285,6 +1324,33 @@ impl MemoryStore {
         let passage = semantic_passage_for_h_mem(&deleted);
         self.cleanup_orphaned_references_for_entity(deleted.entity.as_str(), passage.as_deref());
         Ok(())
+    }
+
+    /// Delete `id` only if it is still present, reporting whether this call
+    /// consumed it. A concurrent revision that already removed the row gets
+    /// `false`, so the caller can refuse a second replacement instead of
+    /// silently writing a duplicate.
+    pub fn delete_h_mem_if_present(
+        &self,
+        id: &hkask_storage::HMemId,
+    ) -> Result<bool, MemoryStoreError> {
+        let Some(deleted) = self.h_mem_store.get_by_id(id)? else {
+            return Ok(false);
+        };
+        let removed = self
+            .h_mem_store
+            .driver()
+            .execute(
+                "DELETE FROM hmems WHERE id = ?1",
+                &[DbValue::Text(id.to_string())],
+            )
+            .map_err(|error| MemoryStoreError::HMem(HMemError::from(error)))?;
+        if removed == 0 {
+            return Ok(false);
+        }
+        let passage = semantic_passage_for_h_mem(&deleted);
+        self.cleanup_orphaned_references_for_entity(deleted.entity.as_str(), passage.as_deref());
+        Ok(true)
     }
 
     /// Remove the references a deletion orphans. When the entity emptied,
@@ -3588,6 +3654,30 @@ mod tests {
             );
             assert_eq!(rows[0].entity, hit_entity);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn delete_h_mem_if_present_consumes_once() -> anyhow::Result<()> {
+        let store = test_store();
+        let h_mem = HMem::new(
+            "knowledge:test",
+            "fact",
+            serde_json::json!("v"),
+            WebID::new(),
+        );
+        let id = h_mem.id;
+        store.store(h_mem)?;
+
+        assert!(
+            store.delete_h_mem_if_present(&id)?,
+            "the first delete consumes the row"
+        );
+        assert!(
+            !store.delete_h_mem_if_present(&id)?,
+            "a concurrent revision that already consumed the row gets false"
+        );
+        assert!(store.get_by_id(&id)?.is_none());
         Ok(())
     }
 }

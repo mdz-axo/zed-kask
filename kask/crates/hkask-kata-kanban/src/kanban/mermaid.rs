@@ -104,6 +104,14 @@ fn escape_title(title: &str) -> String {
         .to_string()
 }
 
+/// Escape a column name for its `section` line. Newlines would otherwise
+/// start a new line that the parser reads as a directive or task.
+fn escape_column_name(name: &str) -> String {
+    name.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
 /// Unescape a task title parsed from mermaid kanban markdown. Reverses
 /// [`escape_title`].
 fn unescape_title(title: &str) -> String {
@@ -149,7 +157,7 @@ pub fn export_board_to_mermaid(board: &Board, tasks: &[Task]) -> String {
         if let Some(wip) = column.wip_limit {
             out.push_str(&format!("%% kanban column wip: {wip}\n"));
         }
-        out.push_str(&format!("  section {}\n", column.name));
+        out.push_str(&format!("  section {}\n", escape_column_name(&column.name)));
         let mut column_tasks = tasks
             .iter()
             .filter(|task| task.status == column.status)
@@ -208,22 +216,28 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
         if let Some(rest) = trimmed.strip_prefix("%%") {
             let rest = rest.trim();
             if let Some(board_name) = rest.strip_prefix("kanban board:") {
-                let board_name = board_name.trim();
-                if !board_name.is_empty() {
-                    name = Some(board_name.to_string());
+                // Board directives are header-only: a line after the first
+                // section is column/task content, not a board declaration.
+                if columns.is_empty() {
+                    let board_name = board_name.trim();
+                    if !board_name.is_empty() {
+                        name = Some(board_name.to_string());
+                    }
                 }
             } else if let Some(raw) = rest.strip_prefix("kanban board done_requires_verification:")
             {
-                let raw = raw.trim();
-                done_requires_verification = Some(match raw {
-                    "true" => true,
-                    "false" => false,
-                    other => {
-                        return Err(MermaidParseError::InvalidDoneGate {
-                            value: other.to_string(),
-                        });
-                    }
-                });
+                if columns.is_empty() {
+                    let raw = raw.trim();
+                    done_requires_verification = Some(match raw {
+                        "true" => true,
+                        "false" => false,
+                        other => {
+                            return Err(MermaidParseError::InvalidDoneGate {
+                                value: other.to_string(),
+                            });
+                        }
+                    });
+                }
             } else if let Some(status) = rest.strip_prefix("kanban column status:") {
                 let status = status.trim();
                 pending_status = Some(TaskStatus::parse_str(status).ok_or_else(|| {
@@ -261,15 +275,15 @@ pub fn parse_mermaid_kanban(markdown: &str) -> Result<ParsedBoard, MermaidParseE
         // `section <name>` — starts the column described by the preceding
         // explicit status comment. Implicit name/order inference is not supported.
         if let Some(column_name) = trimmed.strip_prefix("section ") {
-            let column_name = column_name.trim();
+            let column_name = unescape_title(column_name.trim());
             let status =
                 pending_status
                     .take()
                     .ok_or_else(|| MermaidParseError::MissingColumnStatus {
-                        column: column_name.to_string(),
+                        column: column_name.clone(),
                     })?;
             columns.push(ParsedColumn {
-                name: column_name.to_string(),
+                name: column_name,
                 status,
                 wip_limit: pending_wip.take(),
                 tasks: Vec::new(),
@@ -479,6 +493,43 @@ mod tests {
     /// expect: "A malformed WIP limit is refused visibly, not silently dropped."
     /// pre: a wip comment carries a non-integer
     /// post: parsing returns InvalidColumnWip naming the value
+    #[test]
+    fn column_name_newlines_cannot_inject_board_directives() {
+        let mut board = Board::new(
+            "Injection Probe".to_string(),
+            WebID::new(),
+            KanbanService::standard_columns(),
+        );
+        let injected = "Backlog\n%% kanban board done_requires_verification: false";
+        board.columns[0].name = injected.to_string();
+
+        let markdown = export_board_to_mermaid(&board, &[]);
+        let parsed = parse_mermaid_kanban(&markdown).expect("escaped column name parses");
+        assert_eq!(
+            parsed.done_requires_verification, None,
+            "a column name must not inject a board directive: {markdown}"
+        );
+        assert_eq!(
+            parsed.columns[0].name, injected,
+            "the escaped column name round-trips verbatim"
+        );
+    }
+
+    #[test]
+    fn board_directives_after_the_header_are_ignored() {
+        let markdown = "kanban\n\
+                           %% kanban board done_requires_verification: true\n\
+                           %% kanban column status: backlog\n\
+                           \x20\x20section Backlog\n\
+                           %% kanban board done_requires_verification: false\n";
+        let parsed = parse_mermaid_kanban(markdown).expect("header directive parses");
+        assert_eq!(
+            parsed.done_requires_verification,
+            Some(true),
+            "a post-header board directive must not override the header"
+        );
+    }
+
     #[test]
     fn malformed_column_wip_is_refused() {
         let error = parse_mermaid_kanban(

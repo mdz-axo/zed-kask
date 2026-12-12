@@ -55,12 +55,12 @@ impl AuthorSyncMode {
     fn filter_for(
         self,
         author: PublicKey,
-        newest: Option<u64>,
+        since: Option<u64>,
         max_events_per_sync: usize,
     ) -> Filter {
         match self {
             AuthorSyncMode::Incremental => {
-                let ts = newest.unwrap_or(0);
+                let ts = since.unwrap_or(0);
                 Filter::new()
                     .author(author)
                     .since(Timestamp::from(ts.saturating_sub(SYNC_OVERLAP_SECS)))
@@ -84,6 +84,79 @@ struct PageStat {
     oldest: Option<u64>,
     filter_respected: bool,
     total: Option<usize>,
+}
+
+/// Accumulates one sync run's fetched events, per-relay page shapes, and
+/// per-relay newest-event timestamps. Follow-up incremental pages feed the
+/// same accumulator so the cursor and report see the whole run.
+struct SyncAccumulator<'a> {
+    gate: &'a Gate,
+    modes: &'a BTreeMap<String, BTreeMap<PublicKey, AuthorSyncMode>>,
+    events: BTreeSet<Event>,
+    pages: BTreeMap<String, BTreeMap<PublicKey, PageStat>>,
+    fetched_relays: BTreeSet<String>,
+    max_seen: BTreeMap<(String, PublicKey), u64>,
+    report: &'a mut SyncReport,
+}
+
+impl SyncAccumulator<'_> {
+    fn absorb(
+        &mut self,
+        url: RelayUrl,
+        result: Result<BTreeSet<Event>, String>,
+        counts: BTreeMap<PublicKey, usize>,
+        round_counts: &mut BTreeMap<(String, PublicKey), usize>,
+    ) {
+        let relay_key = url.to_string();
+        match result {
+            Ok(relay_events) => {
+                self.fetched_relays.insert(relay_key.clone());
+                let relay_pages = self.pages.entry(relay_key.clone()).or_default();
+                for event in &relay_events {
+                    if !self.gate.authors().contains(&event.pubkey) {
+                        continue;
+                    }
+                    let page = relay_pages.entry(event.pubkey).or_default();
+                    let ts = event.created_at.as_secs();
+                    if let Some(AuthorSyncMode::Backfill {
+                        cursor: Some(until),
+                        ..
+                    }) = self
+                        .modes
+                        .get(&relay_key)
+                        .and_then(|relay_modes| relay_modes.get(&event.pubkey))
+                    {
+                        if ts > *until {
+                            // The relay ignored the page boundary. Its newer
+                            // events are still admitted below, but they are not
+                            // evidence that the older history was exhausted.
+                            page.filter_respected = false;
+                            continue;
+                        }
+                    }
+                    page.count += 1;
+                    page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
+                    *round_counts
+                        .entry((relay_key.clone(), event.pubkey))
+                        .or_default() += 1;
+                    let seen = self
+                        .max_seen
+                        .entry((relay_key.clone(), event.pubkey))
+                        .or_insert(0);
+                    *seen = (*seen).max(ts);
+                }
+                for (author, total) in counts {
+                    relay_pages.entry(author).or_default().total = Some(total);
+                }
+                self.events.extend(relay_events);
+            }
+            Err(error) => {
+                self.report
+                    .relays
+                    .insert(relay_key, format!("fetch failed: {error}"));
+            }
+        }
+    }
 }
 
 impl Default for PageStat {
@@ -314,6 +387,7 @@ pub async fn run_with_options(
         .map(|url| (url.to_string(), Vec::with_capacity(gate.authors().len())))
         .collect();
     let mut count_filters_by_relay: BTreeMap<String, Vec<(PublicKey, Filter)>> = BTreeMap::new();
+    let mut since_by_relay_author: BTreeMap<(String, PublicKey), Option<u64>> = BTreeMap::new();
     for &author in gate.authors() {
         let newest = store
             .query(Filter::new().author(author).limit(1))
@@ -325,7 +399,21 @@ pub async fn run_with_options(
         for url in connected.success.keys() {
             let relay_key = url.to_string();
             let cursor = entry.cursor_for(&relay_key);
-            let page_limit = cursor.next_page_limit.max(options.max_events_per_sync);
+            // Zero means "use the configured per-sync limit". A legacy state file
+            // may carry a larger value from the former unbounded growth, so
+            // clamp at the point of use too — the first post-upgrade sync
+            // must not issue the unbounded request the clamp prevents.
+            let page_limit = if cursor.next_page_limit == 0 {
+                options.max_events_per_sync
+            } else {
+                cursor.next_page_limit.min(options.max_events_per_sync)
+            };
+            // Incremental `since` is per relay: a relay returning from an
+            // outage must not start at another relay's newer archive
+            // position. Legacy state without a per-relay success cursor
+            // falls back to the archive-wide newest.
+            let since = cursor.last_success_at.or(newest);
+            since_by_relay_author.insert((relay_key.clone(), author), since);
             let mode = if cursor.complete {
                 match newest {
                     Some(_) => AuthorSyncMode::Incremental,
@@ -365,7 +453,7 @@ pub async fn run_with_options(
             filters_by_relay
                 .get_mut(&relay_key)
                 .expect("connected relay has a filter list")
-                .push(mode.filter_for(author, newest, options.max_events_per_sync));
+                .push(mode.filter_for(author, since, options.max_events_per_sync));
         }
         if all_relays_connected && author_all_complete {
             report.incremental_authors += 1;
@@ -419,7 +507,8 @@ pub async fn run_with_options(
             let result = client
                 .fetch_events(vec![(url.clone(), filters)])
                 .timeout(timeouts.fetch)
-                .await;
+                .await
+                .map_err(|error| error.to_string());
             let mut counts = BTreeMap::new();
             if result.is_ok()
                 && let Ok(Some(relay)) = client.relay(url.clone()).await
@@ -439,63 +528,132 @@ pub async fn run_with_options(
         }
     }))
     .await;
-    client.shutdown().await;
 
-    let mut events: BTreeSet<Event> = BTreeSet::new();
-    let mut pages: BTreeMap<String, BTreeMap<PublicKey, PageStat>> = BTreeMap::new();
-    let mut fetched_relays: BTreeSet<String> = BTreeSet::new();
+    let mut accumulator = SyncAccumulator {
+        gate,
+        modes: &modes,
+        events: BTreeSet::new(),
+        pages: BTreeMap::new(),
+        fetched_relays: BTreeSet::new(),
+        max_seen: BTreeMap::new(),
+        report: &mut report,
+    };
+    let mut round_counts: BTreeMap<(String, PublicKey), usize> = BTreeMap::new();
     for (url, result, counts) in fetch_results {
-        let relay_key = url.to_string();
-        match result {
-            Ok(relay_events) => {
-                fetched_relays.insert(relay_key.clone());
-                let relay_pages = pages.entry(relay_key.clone()).or_default();
-                for event in &relay_events {
-                    if !gate.authors().contains(&event.pubkey) {
-                        continue;
-                    }
-                    let page = relay_pages.entry(event.pubkey).or_default();
-                    let ts = event.created_at.as_secs();
-                    if let Some(AuthorSyncMode::Backfill {
-                        cursor: Some(until),
-                        ..
-                    }) = modes
-                        .get(&relay_key)
-                        .and_then(|relay_modes| relay_modes.get(&event.pubkey))
-                    {
-                        if ts > *until {
-                            // The relay ignored the page boundary. Its newer
-                            // events are still admitted below, but they are not
-                            // evidence that the older history was exhausted.
-                            page.filter_respected = false;
-                            continue;
-                        }
-                    }
-                    page.count += 1;
-                    page.oldest = Some(page.oldest.map_or(ts, |oldest| oldest.min(ts)));
-                }
-                for (author, total) in counts {
-                    relay_pages.entry(author).or_default().total = Some(total);
-                }
-                events.extend(relay_events);
-            }
-            Err(error) => {
-                report
-                    .relays
-                    .insert(relay_key, format!("fetch failed: {error}"));
-            }
-        }
+        accumulator.absorb(url, result, counts, &mut round_counts);
     }
-    if fetched_relays.is_empty() {
-        let detail = report
+    if accumulator.fetched_relays.is_empty() {
+        let detail = accumulator
+            .report
             .relays
             .iter()
             .map(|(url, state)| format!("{url} {state}"))
             .collect::<Vec<_>>()
             .join("; ");
+        client.shutdown().await;
         return Err(SyncError::Fetch(detail));
     }
 
+    // Incremental paging: a full page means older new events may remain.
+    // Page backward with `until` until a short page or no progress, so a
+    // relay returning more than the per-sync limit cannot lose notes.
+    let mut last_round_oldest: BTreeMap<(String, PublicKey), u64> = BTreeMap::new();
+    let mut incremental_truncated: BTreeSet<(String, PublicKey)> = BTreeSet::new();
+    let mut followup_failed = false;
+    loop {
+        let mut followups: Vec<(RelayUrl, Vec<Filter>)> = Vec::new();
+        for (url, relay_modes) in &modes {
+            let relay_key = url.to_string();
+            if !accumulator.fetched_relays.contains(&relay_key) {
+                continue;
+            }
+            let mut filters = Vec::new();
+            for (&author, mode) in relay_modes {
+                if !matches!(mode, AuthorSyncMode::Incremental) {
+                    continue;
+                }
+                let round_count = round_counts
+                    .get(&(relay_key.clone(), author))
+                    .copied()
+                    .unwrap_or(0);
+                if round_count < options.max_events_per_sync {
+                    continue;
+                }
+                let Some(page) = accumulator
+                    .pages
+                    .get(&relay_key)
+                    .and_then(|relay_pages| relay_pages.get(&author))
+                else {
+                    continue;
+                };
+                let Some(oldest) = page.oldest else {
+                    continue;
+                };
+                let key = (relay_key.clone(), author);
+                if last_round_oldest.get(&key) == Some(&oldest) {
+                    incremental_truncated.insert(key);
+                    continue;
+                }
+                last_round_oldest.insert(key.clone(), oldest);
+                let since = since_by_relay_author.get(&key).copied().flatten();
+                filters.push(
+                    Filter::new()
+                        .author(author)
+                        .since(Timestamp::from(
+                            since.unwrap_or(0).saturating_sub(SYNC_OVERLAP_SECS),
+                        ))
+                        .until(Timestamp::from(oldest))
+                        .limit(options.max_events_per_sync),
+                );
+            }
+            if !filters.is_empty() {
+                followups.push((
+                    RelayUrl::parse(&relay_key).expect("mode key is a relay url"),
+                    filters,
+                ));
+            }
+        }
+        if followups.is_empty() {
+            break;
+        }
+        round_counts.clear();
+        let followup_results = join_all(followups.into_iter().map(|(url, filters)| {
+            let client = &client;
+            async move {
+                let result = client
+                    .fetch_events(vec![(url.clone(), filters)])
+                    .timeout(timeouts.fetch)
+                    .await
+                    .map_err(|error| error.to_string());
+                (url, result, BTreeMap::new())
+            }
+        }))
+        .await;
+        for (url, result, counts) in followup_results {
+            if result.is_err() {
+                followup_failed = true;
+            }
+            accumulator.absorb(url, result, counts, &mut round_counts);
+        }
+        if followup_failed {
+            break;
+        }
+    }
+    client.shutdown().await;
+
+    // Per-relay success cursors: a relay returning from an outage resumes
+    // from its own last successful position, not another relay's.
+    for ((relay_key, author), ts) in &accumulator.max_seen {
+        let entry = sync_state.authors.entry(author.to_hex()).or_default();
+        entry.cursor_for(relay_key).record_success(Some(*ts));
+    }
+
+    let SyncAccumulator {
+        events,
+        pages,
+        fetched_relays,
+        ..
+    } = accumulator;
     report.fetched = events.len();
 
     // Advance each relay's cursor only from its own page shape, and only when
@@ -541,12 +699,14 @@ pub async fn run_with_options(
                 .is_some_and(|entry| entry.stalled)
         })
         .count();
-    report.truncated = gate.authors().iter().any(|author| {
-        sync_state
-            .authors
-            .get(&author.to_hex())
-            .is_some_and(|entry| !entry.complete)
-    });
+    report.truncated = followup_failed
+        || !incremental_truncated.is_empty()
+        || gate.authors().iter().any(|author| {
+            sync_state
+                .authors
+                .get(&author.to_hex())
+                .is_some_and(|entry| !entry.complete)
+        });
     for event in events {
         if gate.admit(PATH_SYNC, &event).is_err() {
             report.refused += 1;

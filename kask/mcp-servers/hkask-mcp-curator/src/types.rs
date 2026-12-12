@@ -46,8 +46,9 @@ pub struct BackfillEmbeddingsRequest {
     pub dry_run: Option<bool>,
     /// Sweep mode. "missing" (default): embed h_mems whose exact canonical
     /// passage has no embedding row — eligibility is exact (entity +
-    /// canonical passage), not entity-level; turns, distillation
-    /// watermarks, and goal rows are excluded. "model_mismatch": re-embed
+    /// canonical passage), not entity-level; thread turns are recoverable,
+    /// while distillation watermarks and goal rows are excluded.
+    /// "model_mismatch": re-embed
     /// stored rows whose recorded model matches neither the current
     /// requested embedding model nor its provider-confirmed actual form —
     /// the same two-form predicate the search gate excludes on, so a
@@ -225,9 +226,9 @@ impl IssueResolutionOutcome {
 }
 
 /// Close a skill-use incident: record what resolved it. The resolution is
-/// written into the incident h_mem's value — the incident keeps its identity;
-/// confidence is not adjusted and the row stays in the same bundle for the
-/// incident log.
+/// written as a new incident h_mem — the returned h_mem_id replaces the old
+/// one (the old row does not survive); confidence is preserved and the
+/// entity/attribute stay in the same bundle for the incident log.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResolveSkillUseIssueRequest {

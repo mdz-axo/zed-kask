@@ -245,6 +245,13 @@ impl ScenariosServer {
                     created_at: today,
                     updated_at: today,
                 });
+        if project.subject != tree.subject {
+            return Err(McpToolError::failed_precondition(format!(
+                "project '{project_id}' is framed for subject '{}', not '{}'; \
+                 re-frame the project or use a matching project_id",
+                project.subject, tree.subject
+            )));
+        }
         project.last_tree = Some(tree.clone());
         project.last_tree_at = Some(now);
         project.update_history.extend(updates);
@@ -1218,6 +1225,15 @@ impl ScenariosServer {
                         created_at: today,
                         updated_at: today,
                     });
+                if project.subject != req.subject {
+                    // Re-framing changes the project's subject: the old
+                    // tree, its belief history, and its event-targeted
+                    // indicators no longer describe this project.
+                    project.last_tree = None;
+                    project.last_tree_at = None;
+                    project.update_history.clear();
+                    project.indicators.clear();
+                }
                 project.subject = req.subject.clone();
                 project.framing_document = Some(document.clone());
                 project.updated_at = today;

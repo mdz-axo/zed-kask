@@ -3609,6 +3609,147 @@ async fn semantic_search_surfaces_a_named_passage_orphan_without_substituting_a_
     );
 }
 
+#[tokio::test]
+async fn semantic_search_touches_only_returned_rows() {
+    let (server, memory) = make_server_with_embeddings();
+    let stale = chrono::Utc::now() - chrono::Duration::days(20);
+    for entity in ["zz:touch-a", "zz:touch-b"] {
+        let mut h_mem = hkask_storage::HMem::new(
+            entity,
+            "fact",
+            serde_json::Value::String(format!("{entity} value")),
+            WebID::new(),
+        );
+        h_mem.recalled_at = stale;
+        memory.store(h_mem).expect("seed h_mem");
+        memory
+            .store_embedding(entity, &unit_vector(), "test-model", None)
+            .expect("seed embedding");
+    }
+
+    let response = invoke_tool!(
+        server,
+        curator_semantic_search,
+        SemanticSearchRequest {
+            query: "anything".to_string(),
+            limit: Some(1),
+        }
+    );
+    let results = response["results"].as_array().expect("results array");
+    assert_eq!(results.len(), 1, "limit=1 returns one fragment: {response}");
+    let returned_id = results[0]["id"].as_str().expect("fragment id").to_string();
+
+    for entity in ["zz:touch-a", "zz:touch-b"] {
+        let rows = memory
+            .query_deduped_untouched(entity)
+            .expect("untouched read");
+        let row = rows.first().expect("seeded row");
+        if row.id.to_string() == returned_id {
+            assert!(
+                row.recalled_at > stale,
+                "the returned fragment's decay clock must reset: {row:?}"
+            );
+        } else {
+            assert_eq!(
+                row.recalled_at, stale,
+                "a fragment not returned must keep its decay clock: {row:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn semantic_search_merges_stores_before_applying_the_entity_cap() {
+    ensure_embedding_model_env();
+    let pub_driver = SqliteDriver::in_memory_driver();
+    let pub_memory = Arc::new(hkask_memory::MemoryStore::new(
+        HMemStore::from_driver(Arc::clone(&pub_driver)),
+        EmbeddingStore::from_driver(Arc::clone(&pub_driver), test_dim()).expect("pub embed"),
+    ));
+    let pub_reg =
+        Arc::new(RegulationArchive::from_driver(Arc::clone(&pub_driver)).expect("pub reg"));
+
+    let priv_driver = SqliteDriver::in_memory_driver();
+    let priv_memory = Arc::new(hkask_memory::MemoryStore::new(
+        HMemStore::from_driver(Arc::clone(&priv_driver)),
+        EmbeddingStore::from_driver(Arc::clone(&priv_driver), test_dim()).expect("priv embed"),
+    ));
+    let priv_reg =
+        Arc::new(RegulationArchive::from_driver(Arc::clone(&priv_driver)).expect("priv reg"));
+
+    let db = Arc::new(CuratorDb::from_split_stores(
+        CuratorStores {
+            regulation_store: Some(pub_reg),
+            memory: Some(Arc::clone(&pub_memory)),
+        },
+        CuratorStores {
+            regulation_store: Some(priv_reg),
+            memory: Some(Arc::clone(&priv_memory)),
+        },
+    ));
+    let server = CuratorServer::new(WebID::new(), db, Arc::new(ConstantEmbedPort));
+
+    let entity = "zz:merge-cap";
+    let public = hkask_storage::HMem::new(
+        entity,
+        "public",
+        serde_json::Value::String("public close".to_string()),
+        WebID::new(),
+    );
+    let public_passage = hkask_memory::semantic_passage_for_h_mem(&public).expect("passage");
+    pub_memory.store(public).expect("seed public row");
+    let mut close = vec![0.0f32; test_dim()];
+    close[0] = 1.0;
+    pub_memory
+        .store_embedding(
+            entity,
+            &close,
+            "ollama/test-private-model",
+            Some(&public_passage),
+        )
+        .expect("seed close embedding");
+
+    for (attribute, text) in [("private_a", "private one"), ("private_b", "private two")] {
+        let h_mem = hkask_storage::HMem::new(
+            entity,
+            attribute,
+            serde_json::Value::String(text.to_string()),
+            WebID::new(),
+        )
+        .with_inference_provenance(hkask_types::InferenceProvenance::PrivateInference);
+        let passage = hkask_memory::semantic_passage_for_h_mem(&h_mem).expect("passage");
+        priv_memory.store(h_mem).expect("seed private row");
+        let mut far = vec![0.0f32; test_dim()];
+        far[1] = 1.0;
+        priv_memory
+            .store_embedding(entity, &far, "ollama/test-private-model", Some(&passage))
+            .expect("seed far embedding");
+    }
+
+    let response = hkask_mcp_server::with_call_provenance(
+        hkask_types::InferenceProvenance::PrivateInference,
+        server.curator_semantic_search(Parameters(SemanticSearchRequest {
+            query: "anything".to_string(),
+            limit: Some(10),
+        })),
+    )
+    .await
+    .expect("private-context semantic search");
+    let body = parse_envelope(&response);
+    let results = body["results"].as_array().expect("results array");
+    assert_eq!(
+        results.len(),
+        2,
+        "the per-entity cap is two across the merged stores: {body}"
+    );
+    assert!(
+        results
+            .iter()
+            .any(|result| result["value"].as_str() == Some("public close")),
+        "the closer public hit must not be skipped behind weaker private hits: {body}"
+    );
+}
+
 // ── Semantic search — per-entity flood cap ──────────────────────────────
 
 /// One entity must not flood semantic recall: a thread entity holds one

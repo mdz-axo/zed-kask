@@ -979,12 +979,16 @@ impl ExperimentationStore {
                 refusal = Some(ExperimentationError::RunRefsNotDisjoint(overlap));
                 return Err(refused());
             }
-            // Fitness records and final evaluations spend the same budget.
+            // Fitness records, final evaluations, and dispatch receipts spend the
+            // same budget. Omitting dispatch_receipts let a reservation
+            // consume the ceiling and a baseline record still land.
             let recorded = tx
                 .query_optional(
                     "SELECT COALESCE((SELECT SUM(run_count) FROM fitness_records \
                        WHERE experiment_id = ?1), 0) + COALESCE((SELECT SUM(run_count) \
-                       FROM final_evaluations WHERE experiment_id = ?1), 0)",
+                       FROM final_evaluations WHERE experiment_id = ?1), 0) \
+                       + COALESCE((SELECT SUM(run_count) FROM dispatch_receipts \
+                       WHERE experiment_id = ?1), 0)",
                     &experiment,
                 )?
                 .map(|row| row.get_int(0))
@@ -1229,9 +1233,24 @@ impl ExperimentationStore {
         // taken is either listed in `baseline_fitness_ids` or, landing after
         // the seal, refused for not citing it (`insert_record`).
         let mut missing_fitness = false;
+        let mut resolved = false;
         let mut inserted = 0;
         let mut baseline_fitness_ids: Vec<String> = Vec::new();
         self.driver.transaction(&mut |tx| {
+            // Re-check the lifecycle inside the write transaction: a
+            // concurrent selection_record may have resolved the experiment
+            // after the caller's pre-check.
+            let status = tx
+                .query_optional(
+                    "SELECT status FROM experiments WHERE id = ?1",
+                    &[DbValue::Text(experiment_id.to_string())],
+                )?
+                .map(|row| row.get_str(0).map(str::to_string))
+                .transpose()?;
+            if status.as_deref() == Some(ExperimentStatus::Resolved.as_str()) {
+                resolved = true;
+                return Ok(());
+            }
             let sealed = tx.query_optional(
                 "SELECT 1 FROM seals WHERE experiment_id = ?1",
                 &[DbValue::Text(experiment_id.to_string())],
@@ -1274,6 +1293,11 @@ impl ExperimentationStore {
             )?;
             Ok(())
         })?;
+        if resolved {
+            return Err(ExperimentationError::ExperimentResolved(
+                experiment_id.to_string(),
+            ));
+        }
         if missing_fitness {
             return Err(ExperimentationError::SealFitnessMissing);
         }
@@ -6054,5 +6078,95 @@ mod tests {
             .expect("read")
             .expect("receipt present");
         assert_eq!(read.id, receipt.id);
+    }
+
+    #[test]
+    fn dispatch_receipts_count_toward_the_fitness_budget() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 2);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .reserve_dispatch(DispatchReservation {
+                experiment_id: &experiment.id,
+                variant_id: &baseline.id,
+                step_id: "step-1",
+                request_digest: "digest-a",
+                destination: "ipc:///tmp/test.sock",
+                requested_model: "OpenRouter/test",
+                mode: "scripted",
+                run_count: 2,
+            })
+            .expect("reserve the whole budget");
+
+        let error = store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect_err("a dispatch reservation spends the same budget");
+        assert!(
+            matches!(error, ExperimentationError::BudgetExhausted(..)),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn seal_after_resolution_is_refused() {
+        let store = store();
+        let experiment = propose_with(&store, "skill", None, None, 10);
+        let baseline = variant_role(
+            &store,
+            &experiment.id,
+            "baseline",
+            None,
+            None,
+            VARIANT_ROLE_BASELINE,
+        );
+        store
+            .record_fitness(
+                &experiment.id,
+                &baseline.id,
+                &["baseline report".to_string()],
+                1,
+                &serde_json::json!({"pass_rate": 0.5}),
+                None,
+                &[],
+                FitnessKind::Admission,
+            )
+            .expect("baseline fitness");
+        store
+            .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+            .expect("seal");
+        store
+            .record_selection_with_outcomes(
+                &experiment.id,
+                ResolutionToken::Selected,
+                Some(&baseline.id),
+                &[],
+                Some("algedonic test"),
+                &[],
+            )
+            .expect("resolve");
+
+        let error = store
+            .seal_experiment(&experiment.id, &baseline.id, Some(0.5), None)
+            .expect_err("a resolved experiment cannot be sealed again");
+        assert!(
+            matches!(error, ExperimentationError::ExperimentResolved(_)),
+            "{error:?}"
+        );
     }
 }

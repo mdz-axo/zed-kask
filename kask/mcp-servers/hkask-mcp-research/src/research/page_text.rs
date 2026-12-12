@@ -33,6 +33,10 @@ use html5ever::tokenizer::{
 pub(crate) struct PageText {
     pub title: Option<String>,
     pub text: String,
+    /// The parser hit [`MAX_PAGE_TEXT_BYTES`] and dropped content. The
+    /// response cap is applied later; this flag is the only signal that
+    /// the in-parser cut happened.
+    pub truncated: bool,
 }
 
 /// The page could not be read within the parse budget.
@@ -150,6 +154,7 @@ fn page_text_within(
             .map(|title| title.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|title| !title.is_empty()),
         text: writer.out.trim().to_string(),
+        truncated: writer.truncated,
     })
 }
 
@@ -199,6 +204,8 @@ struct Writer<'a> {
     /// A newline directly after `<pre>` is not part of its text.
     pre_just_opened: bool,
     code_depth: usize,
+    /// Set when the byte cap dropped page text or title content.
+    truncated: bool,
     /// Open lists, innermost last: `None` for `<ul>`, the next item number
     /// for `<ol>`.
     lists: Vec<Option<u32>>,
@@ -242,6 +249,7 @@ impl<'a> Writer<'a> {
             pre_depth: 0,
             pre_just_opened: false,
             code_depth: 0,
+            truncated: false,
             lists: Vec::new(),
             link: None,
             row_has_cell: false,
@@ -300,6 +308,7 @@ impl<'a> Writer<'a> {
                 if text.len() <= remaining {
                     title.push_str(text);
                 } else {
+                    self.truncated = true;
                     let end = text.floor_char_boundary(remaining);
                     title.push_str(&text[..end]);
                 }
@@ -331,11 +340,13 @@ impl<'a> Writer<'a> {
     fn push_text(&mut self, text: &str) {
         let remaining = MAX_PAGE_TEXT_BYTES.saturating_sub(self.out.len());
         if remaining == 0 {
+            self.truncated = true;
             return;
         }
         if text.len() <= remaining {
             self.out.push_str(text);
         } else {
+            self.truncated = true;
             let end = text.floor_char_boundary(remaining);
             self.out.push_str(&text[..end]);
         }
@@ -658,6 +669,20 @@ mod tests {
             "deep list indentation must be capped per item: {} bytes",
             page.text.len()
         );
+    }
+
+    #[test]
+    fn parser_cap_sets_the_truncation_flag() {
+        let html = format!(
+            "<html><body><p>{}</p></body></html>",
+            "x".repeat(MAX_PAGE_TEXT_BYTES + 100)
+        );
+        let page = page_text(&html, None, false).expect("within budget");
+        assert!(page.truncated, "the in-parser cap must be visible");
+        assert!(page.text.len() <= MAX_PAGE_TEXT_BYTES);
+
+        let small = page_text("<p>short</p>", None, false).expect("within budget");
+        assert!(!small.truncated, "a page under the cap is not truncated");
     }
 
     /// expect: heading levels are kept, lists are itemised (numbered when

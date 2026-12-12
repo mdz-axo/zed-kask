@@ -463,6 +463,31 @@ fn wip_limit_blocks_move_into_full_column() {
     );
 }
 
+#[test]
+fn task_create_respects_the_backlog_wip_limit() {
+    let svc = KanbanService::new(make_store());
+    let owner = WebID::new();
+    let mut columns = KanbanService::standard_columns();
+    columns[0] = ColumnDef::new("Backlog".into(), TaskStatus::Backlog, 0).with_wip_limit(1);
+    let board = svc
+        .board_create(owner, "Backlog WIP", &columns)
+        .expect("board create");
+
+    svc.task_create(board.id, TaskSpec::new("First".into()), owner)
+        .expect("the first backlog task fits the limit");
+    let refused = svc.task_create(board.id, TaskSpec::new("Second".into()), owner);
+    assert!(
+        matches!(refused, Err(KanbanError::WipLimitExceeded { ref column, limit: 1, current: 1 }) if column == "Backlog"),
+        "creating past the Backlog limit is refused: {refused:?}"
+    );
+    let report = svc.task_list(board.id, None).expect("task list");
+    assert_eq!(
+        report.tasks.len(),
+        1,
+        "the refused create wrote nothing: {report:?}"
+    );
+}
+
 /// WIP admission is atomic under concurrent moves: two tasks race into a
 /// column limited to one, over the file-backed WAL pool (real
 /// multi-connection semantics — the in-memory max_size(1) driver serializes

@@ -142,7 +142,15 @@ pub(crate) fn finish_research_run(
     if !FINISH_STATUSES.contains(&status) {
         return Err(FinishRunError::InvalidStatus(status.to_string()));
     }
-    let Some((question, from_status, began_at)) = connection
+    // One write transaction: the terminal-status check, the conditional
+    // status update, and the history row commit together. The UPDATE's
+    // `status NOT IN (...)` predicate is the concurrency guard — a second
+    // finisher that read `planned` before the first commit updates zero
+    // rows and is refused instead of overwriting the terminal status.
+    let transaction = connection
+        .unchecked_transaction()
+        .map_err(|e| FinishRunError::Db(e.into()))?;
+    let Some((question, from_status, began_at)) = transaction
         .query_row(
             "SELECT question, status, began_at FROM research_runs WHERE run_id = ?1",
             [run_id],
@@ -163,7 +171,7 @@ pub(crate) fn finish_research_run(
     if FINISH_STATUSES.contains(&from_status.as_str()) {
         return Err(FinishRunError::AlreadyFinished(from_status));
     }
-    let has_server_recorded: bool = connection
+    let has_server_recorded: bool = transaction
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM run_sources WHERE run_id = ?1 \
              AND recorded_by = 'server')",
@@ -175,24 +183,22 @@ pub(crate) fn finish_research_run(
         return Err(FinishRunError::RequiresServerSource(status.to_string()));
     }
     let at = now_rfc3339();
-    // One transaction: the history row and the status it records are
-    // written together or not at all. They were two separate statements,
-    // so a failure of the second left a recorded transition the run never
-    // made.
-    let transaction = connection
-        .unchecked_transaction()
+    let updated = transaction
+        .execute(
+            "UPDATE research_runs SET status = ?2, updated_at = ?3 \
+             WHERE run_id = ?1 \
+             AND status NOT IN ('completed','partial','blocked','failed')",
+            rusqlite::params![run_id, status, at],
+        )
         .map_err(|e| FinishRunError::Db(e.into()))?;
+    if updated != 1 {
+        return Err(FinishRunError::AlreadyFinished(from_status));
+    }
     transaction
         .execute(
             "INSERT INTO research_run_status_history \
              (run_id, from_status, to_status, note, at) VALUES (?1, ?2, ?3, ?4, ?5)",
             rusqlite::params![run_id, from_status, status, note, at],
-        )
-        .map_err(|e| FinishRunError::Db(e.into()))?;
-    transaction
-        .execute(
-            "UPDATE research_runs SET status = ?2, updated_at = ?3 WHERE run_id = ?1",
-            rusqlite::params![run_id, status, at],
         )
         .map_err(|e| FinishRunError::Db(e.into()))?;
     transaction
@@ -859,6 +865,67 @@ mod ledger_atomicity_tests {
             )
             .expect("count");
         assert_eq!(history, 1);
+    }
+
+    #[test]
+    fn concurrent_finishes_record_exactly_one_transition() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("runs.db");
+        let run_id = {
+            let connection = rusqlite::Connection::open(&path).expect("open");
+            connection
+                .execute_batch(crate::research::db::RESEARCH_SCHEMA_DDL)
+                .expect("schema");
+            begin_research_run(&connection, "concurrent finish")
+                .expect("begin run")
+                .run_id
+        };
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for status in ["blocked", "failed"] {
+            let path = path.clone();
+            let run_id = run_id.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let connection = rusqlite::Connection::open(&path).expect("open");
+                connection
+                    .busy_timeout(std::time::Duration::from_secs(5))
+                    .expect("busy timeout");
+                barrier.wait();
+                finish_research_run(&connection, &run_id, status, None)
+            }));
+        }
+        let results: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("finisher thread"))
+            .collect();
+        let successes = results
+            .iter()
+            .filter(|result| matches!(result, Ok(Some(_))))
+            .count();
+        assert_eq!(successes, 1, "exactly one finish may win: {results:?}");
+
+        let connection = rusqlite::Connection::open(&path).expect("open");
+        let history: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM research_run_status_history WHERE run_id = ?1",
+                [&run_id],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(history, 1, "one transition is recorded: {results:?}");
+        let status: String = connection
+            .query_row(
+                "SELECT status FROM research_runs WHERE run_id = ?1",
+                [&run_id],
+                |row| row.get(0),
+            )
+            .expect("status");
+        assert!(
+            status == "blocked" || status == "failed",
+            "the winner's status is stored: {status}"
+        );
     }
 
     /// expect: the sources of one tool call are recorded together or not
