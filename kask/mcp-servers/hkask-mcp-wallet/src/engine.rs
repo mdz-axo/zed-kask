@@ -116,6 +116,15 @@ where
     }
 }
 
+/// Bound a unit-returning connector call so a timeout is observable to the
+/// caller instead of being swallowed by a `let _ =`.
+async fn bounded_unit<F>(timeout: Duration, future: F) -> Result<(), tokio::time::error::Elapsed>
+where
+    F: Future<Output = ()> + Send,
+{
+    tokio::time::timeout(timeout, future).await
+}
+
 impl TimeoutMintConnector {
     async fn bounded<F, T>(&self, future: F) -> Result<T, CdkError>
     where
@@ -263,7 +272,16 @@ impl MintConnector for TimeoutMintConnector {
     }
 
     async fn set_auth_wallet(&self, wallet: Option<AuthWallet>) {
-        let _ = tokio::time::timeout(self.timeout, self.inner.set_auth_wallet(wallet)).await;
+        if bounded_unit(self.timeout, self.inner.set_auth_wallet(wallet))
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                target: "hkask.wallet",
+                timeout_secs = self.timeout.as_secs(),
+                "mint auth-wallet install timed out; subsequent authenticated mint calls may fail"
+            );
+        }
     }
 }
 
@@ -2182,6 +2200,23 @@ mod custody_tests {
         let quick: Result<&str, CdkError> =
             bounded_mint_call(Duration::from_millis(50), async { Ok("ok") }).await;
         assert_eq!(quick.expect("fast call passes"), "ok");
+    }
+
+    #[tokio::test]
+    async fn bounded_unit_reports_an_elapsed_auth_wallet_write() {
+        assert!(
+            bounded_unit(Duration::from_millis(50), async {})
+                .await
+                .is_ok(),
+            "a prompt unit call completes"
+        );
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        assert!(
+            bounded_unit(Duration::from_millis(10), slow).await.is_err(),
+            "a stalled unit call reports elapsed instead of being swallowed"
+        );
     }
     use crate::test_support::ApprovePort;
 

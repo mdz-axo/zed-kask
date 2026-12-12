@@ -394,3 +394,35 @@ async fn context_excludes_brave_derived_neighbors() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// expect: a per-chunk QA count above the documented cap is refused before
+/// any prompt allocation, not turned into a caller-sized Vec.
+#[tokio::test]
+async fn build_prompts_rejects_qa_pairs_per_chunk_above_the_cap() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let chunks = vec![chunk("a", "book-a")];
+    let mut request = request(directory.path(), "too-many-pairs", &chunks)?;
+    request.qa_pairs_per_chunk = crate::services::prompt_builder::MAX_QA_PAIRS_PER_CHUNK + 1;
+    let error = server()
+        .corpus_build_prompts(Parameters(request))
+        .await
+        .expect_err("an over-cap qa_pairs_per_chunk must be refused");
+    assert!(
+        error.message.contains("qa_pairs_per_chunk"),
+        "refusal names the field: {error:?}"
+    );
+    Ok(())
+}
+
+/// The cap itself is a valid request; max_pairs still bounds the output.
+#[tokio::test]
+async fn build_prompts_accepts_qa_pairs_per_chunk_at_the_cap() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let chunks = vec![chunk("a", "book-a")];
+    let mut request = request(directory.path(), "at-cap", &chunks)?;
+    request.qa_pairs_per_chunk = crate::services::prompt_builder::MAX_QA_PAIRS_PER_CHUNK;
+    request.max_pairs = 1;
+    let (_summary, prompts) = build(&server(), request).await?;
+    assert_eq!(prompts.len(), 1);
+    Ok(())
+}

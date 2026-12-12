@@ -12,6 +12,11 @@ use crate::services::qa_pipeline::{PREPARED_QA_PROTOCOL, PreparedQaPassage, Prep
 use crate::services::tagged_chunks::read_tagged_chunks;
 use crate::tools::corpus::{QaType, parse_type_distribution};
 
+/// Maximum QA pairs one chunk may request in a single model call. The
+/// per-chunk `qa_types` vector is allocated from this value, so it is
+/// bounded independently of the caller's `max_pairs`.
+pub(crate) const MAX_QA_PAIRS_PER_CHUNK: usize = 64;
+
 pub(crate) struct BuildPromptsRequest {
     pub tagged_jsonl: String,
     pub output: String,
@@ -113,6 +118,12 @@ impl PromptBuilderService {
             return Err(McpToolError::invalid_argument(
                 "qa_pairs_per_chunk must be positive",
             ));
+        }
+        if request.qa_pairs_per_chunk > MAX_QA_PAIRS_PER_CHUNK {
+            return Err(McpToolError::invalid_argument(format!(
+                "qa_pairs_per_chunk must be at most {MAX_QA_PAIRS_PER_CHUNK}, got {}",
+                request.qa_pairs_per_chunk
+            )));
         }
         let requested_pairs = chunks
             .len()
