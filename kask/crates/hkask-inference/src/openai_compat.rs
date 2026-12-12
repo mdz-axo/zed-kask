@@ -630,14 +630,7 @@ pub(crate) fn inference_retry_delay(attempt: u32) -> std::time::Duration {
         .checked_mul(1u32 << (attempt.saturating_sub(1)).min(3))
         .unwrap_or(std::time::Duration::from_secs(4))
         .min(std::time::Duration::from_secs(4));
-    let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
-    let jitter_ms = u64::from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0),
-    ) % jitter_ceiling_ms;
-    scaled + std::time::Duration::from_millis(jitter_ms)
+    crate::jittered_backoff(scaled)
 }
 
 /// Execute an OpenAI-compatible `/embeddings` HTTP POST over `reqwest` using

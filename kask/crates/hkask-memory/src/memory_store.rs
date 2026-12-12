@@ -211,29 +211,7 @@ impl SemanticWrite<'_> {
         vector: &[f32],
         model: &str,
     ) -> Result<hkask_storage::HMemId, MemoryStoreError> {
-        if !self
-            .memory
-            .embedding
-            .uses_driver(self.memory.h_mem_store.driver())
-        {
-            return Err(HMemError::Infra(hkask_types::InfrastructureError::database(
-                "semantic publication requires h_mem and embedding stores to share one database driver; use MemoryStore::open/open_existing or construct both stores from the same driver",
-            )).into());
-        }
-        self.memory.embedding.publish_h_mem(
-            &self.h_mem,
-            self.replacing
-                .as_ref()
-                .map(|(id, passage)| (id, passage.as_deref())),
-            vector,
-            model,
-            &self.passage,
-            |attribute, value, provenance| {
-                semantic_passage_for_value(self.h_mem.entity.as_str(), attribute, value, provenance)
-            },
-        )?;
-        self.memory.emit_store_event(&self.h_mem);
-        Ok(self.h_mem.id)
+        self.publish_with_guard(vector, model, |_, _| Ok(()))
     }
 
     /// [`Self::publish`] with a caller guard that reads the same write

@@ -82,6 +82,20 @@ pub fn provider_http_client() -> reqwest::Client {
         .expect("reqwest provider client: TLS backend initialization")
 }
 
+/// Apply the retry jitter policy to a scaled backoff: up to 25% positive
+/// jitter so concurrent callers do not retry in lockstep. Shared by the
+/// direct-embedding retry delay and the media provider circuit breaker.
+pub(crate) fn jittered_backoff(scaled: std::time::Duration) -> std::time::Duration {
+    let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
+    let jitter_ms = u64::from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0),
+    ) % jitter_ceiling_ms;
+    scaled + std::time::Duration::from_millis(jitter_ms)
+}
+
 /// Bridge-outage warn latch: a configured-but-broken bridge silently
 /// degrades every per-call path to direct HTTP, and the eventual
 /// direct-path error misattributes (it names the env var while the break

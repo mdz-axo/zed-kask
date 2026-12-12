@@ -41,6 +41,14 @@ impl From<serde_json::Error> for HMemError {
     }
 }
 
+/// Map a storage-layer failure into the caller's error domain as an
+/// infrastructure error — the shared `map_err` of the atomic operations.
+fn infra_error<E: From<HMemError>>(error: impl std::fmt::Display) -> E {
+    E::from(HMemError::Infra(InfrastructureError::database(
+        error.to_string(),
+    )))
+}
+
 /// Read-only row access inside a caller's `IMMEDIATE` h_mem transaction.
 ///
 /// Constructed only by [`HMemStore::update_value_atomic_with_reads`]: the
@@ -749,21 +757,8 @@ impl HMemStore {
         required: Option<(&EntityRef, &str)>,
         guard: impl FnOnce(&TxnReads<'_, '_>) -> Result<T, E>,
     ) -> Result<Option<T>, E> {
-        let storage_error = |error: rusqlite::Error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        };
-        let pool = self.driver.sqlite_pool().ok_or_else(|| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                "atomic h_mem batch publication requires a SqliteDriver",
-            )))
-        })?;
-        let mut conn = pool.get().map_err(|error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        })?;
+        let storage_error = infra_error::<E>;
+        let mut conn = self.pooled_sqlite_connection("atomic h_mem batch publication")?;
         let transaction = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
@@ -807,21 +802,8 @@ impl HMemStore {
         attribute: &str,
         change: impl FnOnce(Value) -> Result<(Option<Value>, T), E>,
     ) -> Result<Option<T>, E> {
-        let storage_error = |error: rusqlite::Error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        };
-        let pool = self.driver.sqlite_pool().ok_or_else(|| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                "atomic h_mem update requires a SqliteDriver",
-            )))
-        })?;
-        let mut connection = pool.get().map_err(|error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        })?;
+        let storage_error = infra_error::<E>;
+        let mut connection = self.pooled_sqlite_connection("atomic h_mem update")?;
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
@@ -883,21 +865,8 @@ impl HMemStore {
         attribute: &str,
         change: impl FnOnce(Value, &TxnReads<'_, '_>) -> Result<(Option<Value>, T), E>,
     ) -> Result<Option<T>, E> {
-        let storage_error = |error: rusqlite::Error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        };
-        let pool = self.driver.sqlite_pool().ok_or_else(|| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                "atomic h_mem update requires a SqliteDriver",
-            )))
-        })?;
-        let mut connection = pool.get().map_err(|error| {
-            E::from(HMemError::Infra(InfrastructureError::database(
-                error.to_string(),
-            )))
-        })?;
+        let storage_error = infra_error::<E>;
+        let mut connection = self.pooled_sqlite_connection("atomic h_mem update")?;
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;

@@ -600,6 +600,19 @@ impl ExtensionStore {
             .map(|extension| &extension.manifest)
     }
 
+    /// Announce a completed install to the store's listeners and the
+    /// process-wide extension event bus.
+    fn emit_extension_installed(&self, extension_id: &Arc<str>, cx: &mut Context<Self>) {
+        cx.emit(Event::ExtensionInstalled(extension_id.clone()));
+        if let Some(events) = ExtensionEvents::try_global(cx)
+            && let Some(manifest) = self.extension_manifest_for_id(extension_id)
+        {
+            events.update(cx, |this, cx| {
+                this.emit(extension::Event::ExtensionInstalled(manifest.clone()), cx)
+            });
+        }
+    }
+
     /// Returns the names of themes provided by extensions.
     pub fn extension_themes<'a>(
         &'a self,
@@ -981,14 +994,7 @@ impl ExtensionStore {
 
             if let ExtensionOperation::Install = operation {
                 this.update(cx, |this, cx| {
-                    cx.emit(Event::ExtensionInstalled(extension_id.clone()));
-                    if let Some(events) = ExtensionEvents::try_global(cx)
-                        && let Some(manifest) = this.extension_manifest_for_id(&extension_id)
-                    {
-                        events.update(cx, |this, cx| {
-                            this.emit(extension::Event::ExtensionInstalled(manifest.clone()), cx)
-                        });
-                    }
+                    this.emit_extension_installed(&extension_id, cx)
                 })
                 .ok();
             }
@@ -1228,14 +1234,7 @@ impl ExtensionStore {
 
             this.update(cx, |this, cx| this.reload(None, cx))?.await;
             this.update(cx, |this, cx| {
-                cx.emit(Event::ExtensionInstalled(extension_id.clone()));
-                if let Some(events) = ExtensionEvents::try_global(cx)
-                    && let Some(manifest) = this.extension_manifest_for_id(&extension_id)
-                {
-                    events.update(cx, |this, cx| {
-                        this.emit(extension::Event::ExtensionInstalled(manifest.clone()), cx)
-                    });
-                }
+                this.emit_extension_installed(&extension_id, cx)
             })?;
 
             Ok(())

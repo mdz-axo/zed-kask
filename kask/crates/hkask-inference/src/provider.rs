@@ -118,15 +118,7 @@ impl MediaResilience {
             .checked_mul(1u32 << exponent)
             .unwrap_or(self.config.max_delay)
             .min(self.config.max_delay);
-        // Up to 25% jitter so concurrent callers do not retry in lockstep.
-        let jitter_ceiling_ms = (scaled.as_millis() as u64 / 4).max(1);
-        let jitter_ms = u64::from(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.subsec_nanos())
-                .unwrap_or(0),
-        ) % jitter_ceiling_ms;
-        scaled + Duration::from_millis(jitter_ms)
+        crate::jittered_backoff(scaled)
     }
 
     async fn execute(
