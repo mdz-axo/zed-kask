@@ -20,15 +20,17 @@ sha2.workspace = true
 async-trait.workspace = true
 cdk.workspace = true
 cdk-common.workspace = true
+cdk-http-client = { version = "=0.18.3", default-features = false }
 cdk-sql-common.workspace = true
 hex.workspace = true
 hkask-bridge-ontology.workspace = true
 hkask-inference.workspace = true
-hkask-mcp-server.workspace = true
+hkask-mcp-server = { workspace = true, features = ["http-guard"] }
 hkask-storage.workspace = true
 hkask-types.workspace = true
 hkask-ipc-wire.workspace = true
 hkask-wallet-core.workspace = true
+reqwest.workspace = true
 rmcp = { workspace = true, features = ["server", "macros", "transport-io"] }
 rusqlite.workspace = true
 schemars.workspace = true
@@ -37,6 +39,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 

@@ -87,11 +87,31 @@ impl ForgettingConfig {
     }
 }
 
-/// Pure parse: malformed values warn naming the value and fall back to
-/// the default — never a silent fallback.
+/// A forgetting age as a chrono duration, when the value is inside both
+/// `i64` and the `DateTime` range the cutoff subtraction needs. `u64::MAX`
+/// wraps negative through `as i64`, and a duration can be valid while
+/// `now - duration` still underflows the calendar.
+fn days_duration(days: u64) -> Option<chrono::Duration> {
+    let days = i64::try_from(days).ok()?;
+    let grace = chrono::Duration::try_days(days)?;
+    chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.checked_sub_signed(grace)?;
+    Some(grace)
+}
+
+/// Pure parse: malformed or out-of-range values warn naming the value and
+/// fall back to the default — never a silent fallback.
 fn parse_days_value(raw: &str) -> u64 {
     match raw.trim().parse::<u64>() {
-        Ok(value) => value,
+        Ok(value) if days_duration(value).is_some() => value,
+        Ok(_) => {
+            tracing::warn!(
+                target: "hkask.mcp.curator.forgetting",
+                env = "HKASK_MEMORY_FORGETTING_DAYS",
+                value = %raw,
+                "Out-of-range forgetting setting — using default"
+            );
+            DEFAULT_FORGETTING_DAYS
+        }
         Err(_) => {
             tracing::warn!(
                 target: "hkask.mcp.curator.forgetting",
@@ -122,7 +142,22 @@ pub(crate) fn forget_distilled_threads(
     now: chrono::DateTime<chrono::Utc>,
     min_age_days: u64,
 ) -> Result<ForgettingOutcome, MemoryStoreError> {
-    let cutoff = now - chrono::Duration::days(min_age_days as i64);
+    let Some(grace) = days_duration(min_age_days) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.forgetting",
+            min_age_days,
+            "Out-of-range forgetting age — pass skipped without deleting"
+        );
+        return Ok(ForgettingOutcome::default());
+    };
+    let Some(cutoff) = now.checked_sub_signed(grace) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.forgetting",
+            min_age_days,
+            "Forgetting cutoff outside the calendar range — pass skipped without deleting"
+        );
+        return Ok(ForgettingOutcome::default());
+    };
     let mut outcome = ForgettingOutcome::default();
 
     // Latest-only is an invariant, not a read-time reconciliation policy.
@@ -1122,6 +1157,51 @@ mod tests {
         assert_eq!(parse_days_value(" 21 "), 21);
         assert_eq!(parse_days_value("soon"), DEFAULT_FORGETTING_DAYS);
         assert_eq!(parse_days_value(""), DEFAULT_FORGETTING_DAYS);
+    }
+
+    /// A parseable u64 outside chrono's `TimeDelta` range must fall back
+    /// to the default, not wrap negative or panic `Duration::days`.
+    #[test]
+    fn forgetting_config_parse_rejects_out_of_range_durations() {
+        assert_eq!(
+            parse_days_value("18446744073709551615"),
+            DEFAULT_FORGETTING_DAYS
+        );
+        assert_eq!(
+            parse_days_value("9223372036854775807"),
+            DEFAULT_FORGETTING_DAYS
+        );
+        assert_eq!(parse_days_value("1000000"), 1_000_000);
+    }
+
+    /// A direct caller passing an out-of-range age must not panic or
+    /// delete: the pass skips fail-safe.
+    #[test]
+    fn forgetting_with_out_of_range_age_deletes_nothing() {
+        let (memory, _driver) = store_with_driver();
+        let now = chrono::Utc::now();
+        let old = now - chrono::Duration::days(10);
+        seed_turn(
+            &memory,
+            "curator:thread:old-thread",
+            "old turn",
+            old - chrono::Duration::days(1),
+        );
+        seed_embedding(&memory, "curator:thread:old-thread", "old turn", 1.0);
+        seed_watermark(&memory, "old-thread", old);
+
+        let outcome =
+            forget_distilled_threads(&memory, now, u64::MAX).expect("out-of-range age is safe");
+        assert_eq!(outcome.threads_forgotten, 0);
+        assert_eq!(outcome.turns_deleted, 0);
+        assert_eq!(
+            memory
+                .h_mems_by_entity_prefix("curator:thread:old-thread")
+                .expect("read turns")
+                .len(),
+            1,
+            "the covered turn survives an out-of-range age"
+        );
     }
 
     #[test]

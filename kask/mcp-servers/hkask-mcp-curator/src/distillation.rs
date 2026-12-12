@@ -135,10 +135,7 @@ impl DistillationConfig {
                 "HKASK_MEMORY_DISTILLATION_CADENCE_SECS",
                 DEFAULT_DISTILLATION_CADENCE_SECS,
             ),
-            idle_secs: parse_env_u64(
-                "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
-                DEFAULT_DISTILLATION_IDLE_SECS,
-            ),
+            idle_secs: parse_env_idle_secs(),
             model: hkask_inference::model_constants::classifier_model(),
             private_model: hkask_inference::model_constants::private_classifier_model()
                 .and_then(|raw| validate_private_classifier_model(&raw).map(str::to_string)),
@@ -208,6 +205,42 @@ fn parse_u64_value(name: &str, raw: &str, default: u64) -> u64 {
             );
             default
         }
+    }
+}
+
+/// An idle threshold as a chrono duration, when the value is inside both
+/// `i64` and the `DateTime` range the cutoff subtraction needs.
+fn secs_duration(secs: u64) -> Option<chrono::Duration> {
+    let secs = i64::try_from(secs).ok()?;
+    let delta = chrono::Duration::try_seconds(secs)?;
+    chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.checked_sub_signed(delta)?;
+    Some(delta)
+}
+
+/// The idle threshold feeds `chrono::Duration::seconds`, whose range is
+/// narrower than u64. Parse it through the same warn-and-default path.
+fn parse_idle_secs_value(raw: &str) -> u64 {
+    let value = parse_u64_value(
+        "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
+        raw,
+        DEFAULT_DISTILLATION_IDLE_SECS,
+    );
+    if secs_duration(value).is_some() {
+        return value;
+    }
+    tracing::warn!(
+        target: "hkask.mcp.curator.distillation",
+        env = "HKASK_MEMORY_DISTILLATION_IDLE_SECS",
+        value = %raw,
+        "Out-of-range idle setting — using default"
+    );
+    DEFAULT_DISTILLATION_IDLE_SECS
+}
+
+fn parse_env_idle_secs() -> u64 {
+    match std::env::var("HKASK_MEMORY_DISTILLATION_IDLE_SECS") {
+        Ok(raw) => parse_idle_secs_value(&raw),
+        Err(_) => DEFAULT_DISTILLATION_IDLE_SECS,
     }
 }
 
@@ -495,6 +528,22 @@ pub(crate) async fn distill_store(
     model: Option<&str>,
     private_model: Option<&str>,
 ) -> DistillationOutcome {
+    let Some(idle_delta) = secs_duration(idle_secs) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.distillation",
+            idle_secs,
+            "Out-of-range idle threshold — distillation pass skipped"
+        );
+        return DistillationOutcome::default();
+    };
+    let Some(idle_cutoff) = now.checked_sub_signed(idle_delta) else {
+        tracing::warn!(
+            target: "hkask.mcp.curator.distillation",
+            idle_secs,
+            "Idle cutoff outside the calendar range — distillation pass skipped"
+        );
+        return DistillationOutcome::default();
+    };
     // Refuse, never fall back (operator ruling 2026-10-09, the d58fd87b
     // class): lesson extraction needs the non-thinking classifier model; an
     // unset `HKASK_CLASSIFIER_MODEL` must not fall back to the port-default
@@ -549,7 +598,6 @@ pub(crate) async fn distill_store(
         }
     }
     outcome.threads_examined = by_thread.len();
-    let idle_cutoff = now - chrono::Duration::seconds(idle_secs as i64);
     for (thread_id, mut turns) in by_thread {
         turns.sort_by_key(|turn| turn.observed_at);
         // An active conversation is not a finished thread — distilling it
@@ -3243,6 +3291,21 @@ pub(crate) mod tests {
         );
     }
 
+    /// A parseable u64 outside chrono's `TimeDelta` range must fall back
+    /// to the default, not wrap negative or panic `Duration::seconds`.
+    #[test]
+    fn distillation_config_parse_rejects_out_of_range_idle() {
+        assert_eq!(
+            parse_idle_secs_value("18446744073709551615"),
+            DEFAULT_DISTILLATION_IDLE_SECS
+        );
+        assert_eq!(
+            parse_idle_secs_value("9223372036854775807"),
+            DEFAULT_DISTILLATION_IDLE_SECS
+        );
+        assert_eq!(parse_idle_secs_value("300"), 300);
+    }
+
     /// The distillation prompt presents each chunk's plain-string value as
     /// its text — role prefixes inline, no envelope.
     #[test]
@@ -3349,6 +3412,46 @@ pub(crate) mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A direct caller passing an out-of-range idle threshold must not
+    /// panic or distill an active thread: the pass skips fail-safe.
+    #[tokio::test]
+    async fn out_of_range_idle_skips_the_pass_without_panic() {
+        let (db, store) = curator_db_with_memory(test_store());
+        let webid = WebID::from_persona(b"curator");
+        let turn_id = turn_h_mem(
+            &store,
+            "t1",
+            "active conversation",
+            "mid-flight response",
+            chrono::Utc::now() - chrono::Duration::seconds(10),
+            webid,
+        );
+        let port = ScriptedDistillPort {
+            response: lesson_response(
+                "subject",
+                "lesson",
+                "Distilled once idle.",
+                &[&turn_id.to_string()],
+            ),
+            failures: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut cursor = DistillationCursor::new();
+        let outcome = run_pass(
+            &db,
+            &port,
+            webid,
+            &mut cursor,
+            chrono::Utc::now(),
+            u64::MAX,
+            Some("test-model"),
+            None,
+        )
+        .await;
+        assert_eq!(outcome.threads_examined, 0);
+        assert_eq!(outcome.threads_distilled, 0);
+        assert_eq!(outcome.lessons_inserted, 0);
     }
 
     /// A transient inference failure before the watermark advances is

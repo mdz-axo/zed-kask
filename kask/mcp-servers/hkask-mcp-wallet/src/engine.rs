@@ -27,8 +27,8 @@ use cdk::nuts::{
     SpendingConditions, SwapRequest, SwapResponse, Token,
 };
 use cdk::wallet::{
-    AuthMintConnector, AuthWallet, HttpClient, LnurlPayInvoiceResponse, LnurlPayResponse,
-    MintConnector, ReceiveOptions, SendMemo, SendOptions, Wallet, WalletBuilder,
+    AuthMintConnector, AuthWallet, LnurlPayInvoiceResponse, LnurlPayResponse, MintConnector,
+    ReceiveOptions, SendMemo, SendOptions, Wallet, WalletBuilder,
 };
 use cdk::{Amount, Error as CdkError, OidcClient};
 use cdk_common::database::WalletDatabase;
@@ -70,7 +70,7 @@ pub trait ConnectorFactory: Send + Sync {
 
 const DEFAULT_MINT_REQUEST_TIMEOUT_SECS: u64 = 30;
 
-fn mint_request_timeout() -> Duration {
+pub(crate) fn mint_request_timeout() -> Duration {
     match std::env::var("HKASK_WALLET_MINT_TIMEOUT_SECS") {
         Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
             Ok(0) => {
@@ -267,8 +267,10 @@ impl MintConnector for TimeoutMintConnector {
     }
 }
 
-/// Production HTTP connector factory enforcing the D110 SSRF perimeter and
-/// pre-connect DNS-rebinding IP validation (Threat T5).
+/// Production HTTP connector factory enforcing the D110 SSRF perimeter
+/// (Threat T5). `verify_dns` fails fast before wallet construction; `build`
+/// binds the same perimeter to the socket through [`crate::transport::ValidatingTransport`],
+/// so the address validated at connect time is the address dialed.
 pub struct HttpConnectorFactory {
     allow_loopback: bool,
 }
@@ -313,7 +315,15 @@ impl ConnectorFactory for HttpConnectorFactory {
             .as_str()
             .parse()
             .map_err(|_| WalletError::InvalidArgument("invalid mint URL".to_string()))?;
-        let inner = Arc::new(HttpClient::new(parsed, None));
+        let transport =
+            crate::transport::ValidatingTransport::new(self.allow_loopback).map_err(|error| {
+                WalletError::Cashu(format!(
+                    "failed to build SSRF-validating mint transport: {error}"
+                ))
+            })?;
+        let inner = Arc::new(cdk::wallet::BaseHttpClient::with_transport(
+            parsed, transport, None,
+        ));
         Ok(Arc::new(TimeoutMintConnector {
             inner,
             timeout: mint_request_timeout(),

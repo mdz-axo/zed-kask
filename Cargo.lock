@@ -8297,6 +8297,7 @@ dependencies = [
  "cdk",
  "cdk-common",
  "cdk-fake-wallet",
+ "cdk-http-client",
  "cdk-sql-common",
  "hex",
  "hkask-bridge-ontology",
@@ -8320,8 +8321,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
  "uuid",
  "won-interop-a",
+ "zed-reqwest",
  "zeroize",
 ]
 
