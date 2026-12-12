@@ -164,7 +164,7 @@ log "Staging assets and installer..."
 cp -R "$repo_root/kask/assets/icons" "$root/kask/assets/"
 cp "$repo_root/crates/zed/RELEASE_CHANNEL" "$root/crates/zed/RELEASE_CHANNEL"
 cp "$repo_root/Cargo.toml" "$root/Cargo.toml"
-cp "$repo_root/LICENSE-APACHE" "$repo_root/LICENSE-GPL" "$root/"
+cp "$repo_root/LICENSE-APACHE" "$repo_root/LICENSE-GPL" "$repo_root/README.md" "$root/"
 cp "$repo_root/script/install.sh" "$root/"
 cp "$repo_root/kask/scripts/build/install.sh" \
    "$repo_root/kask/scripts/build/install-common.sh" \
@@ -197,13 +197,18 @@ Contents:
 - bin/hkask-mcp-* — the 11 built-in MCP servers
 - kask/assets/icons — application icons
 - install.sh and kask/scripts/build/install.sh — install this extracted archive
+- README.md — the full release and install documentation
 
 Install from this archive:
   bash kask/scripts/build/install.sh --binary --skip-corpora
 
-Or install the published release with the curl command in the root README.
-Runtime tools for full media/PDF functionality: ffmpeg, ffprobe, pdftotext,
-pdftoppm, and pdfimages (Debian/Ubuntu: ffmpeg and poppler-utils).
+Install this published release with curl (the bootstrap and archive are both
+pinned to $version):
+  curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v$version/script/install.sh | HKASK_VERSION=$version bash -s -- --binary
+
+Add --skip-corpora to omit the zk-ref-open reference corpus. Runtime tools for
+full media/PDF functionality: ffmpeg, ffprobe, pdftotext, pdftoppm, and
+pdfimages (Debian/Ubuntu: ffmpeg and poppler-utils).
 EOF
 
 log "Verifying staged release..."

@@ -6,6 +6,8 @@
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
 
+**Current release:** [`v0.42.2`](https://github.com/mdz-axo/zed-kask/releases/tag/v0.42.2) (Linux x86_64). The archive carries its own SHA-256 checksum, and the matching `zk-ref-open` corpus run is `afb8e27ef86cc900d7c50cb9421ffb04614b3db782772f5667aa28fdd95458e2`.
+
 **Zed-Kask** is a **minimal-cost divergence** fork of [Zed](https://zed.dev) grown into a **co-research environment**, with the hKask platform compiled in-process: one clone, one build, one CI. The editor and inference surfaces are Zed's (with unused upstream subsystems — real-time collab/calls/LiveKit, Jupyter/journal, Zed-Pro onboarding/feedback, Copilot/Codestral, unused cloud LLM providers, Sentry crashes, Zed Cloud search, and outbound telemetry uploads — cleanly removed or silenced under D90, D114, and D116–D123, and third-party/external agent harnesses removed under D129). The research platform — skills, an 11-server MCP tool fleet, the Curator, native steer panels, media and Nostr research workspaces, sovereign memory, and sealed experimentation — is Kask's, delivered as native editor surfaces rather than a separate daemon or hosted service.
 
 See [`kask/docs/architecture/core/co-research-environment.md`](./kask/docs/architecture/core/co-research-environment.md) for the platform thesis and [`kask/docs/architecture/core/magnifica-humanitas.md`](./kask/docs/architecture/core/magnifica-humanitas.md) for its values charter.
@@ -98,8 +100,9 @@ reference corpus.
 
 ### Prebuilt binary (Linux x86_64)
 
-Tagged releases publish a `zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz`
-archive and its `.sha256` checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
+The current published release is `v0.42.2`. Tagged releases publish a
+`zed-kask-<version>-x86_64-unknown-linux-gnu.tar.gz` archive and its `.sha256`
+checksum on the [GitHub Releases](https://github.com/mdz-axo/zed-kask/releases)
 page. For `v0.42.2`:
 
 #### 1. Install the system prerequisites
@@ -129,8 +132,11 @@ sudo pacman -S ffmpeg poppler
 
 #### 2. Download and install
 
+The recommended one-liner pins both the bootstrap script and the installed
+release to `v0.42.2`:
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --binary
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary
 ```
 
 The installer downloads the release archive, verifies it against the
@@ -139,14 +145,30 @@ published SHA-256 checksum (a corruption/tamper check), then installs
 `~/.local/bin`, along with the application icon/desktop entry and the pinned
 Lean/Lake toolchain.
 
+To inspect the bootstrap before running it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh -o /tmp/zed-kask-install.sh
+less /tmp/zed-kask-install.sh
+HKASK_VERSION=0.42.2 bash /tmp/zed-kask-install.sh --binary
+```
+
+To verify the release assets manually before installation:
+
+```bash
+version=0.42.2
+target=x86_64-unknown-linux-gnu
+base="https://github.com/mdz-axo/zed-kask/releases/download/v${version}"
+curl -fLO "${base}/zed-kask-${version}-${target}.tar.gz"
+curl -fLO "${base}/zed-kask-${version}-${target}.tar.gz.sha256"
+sha256sum -c "zed-kask-${version}-${target}.tar.gz.sha256"
+```
+
 The `zk-ref-open` reference corpus installs by default. To skip it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | bash -s -- --binary --skip-corpora
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary --skip-corpora
 ```
-
-To inspect the script before running it, replace `| bash -s --` with
-`-o install.sh`, read the file, then run `bash install.sh --binary`.
 
 #### 3. Make sure the commands are on your PATH
 
@@ -177,8 +199,9 @@ jq -r '.run_id' ~/.local/share/zed-kask/agents/curator/zk-ref-open/run-identity.
 ```
 
 (`jq` is a small JSON reader — `sudo apt-get install jq` on Debian/Ubuntu.)
-The run id should match `kask/registry/zk-ref-open/bundle.json` shipped with
-the release.
+For `v0.42.2`, the expected run id is
+`afb8e27ef86cc900d7c50cb9421ffb04614b3db782772f5667aa28fdd95458e2`, matching
+`kask/registry/zk-ref-open/bundle.json` shipped with the release.
 
 ### Source build (Linux)
 
@@ -255,8 +278,13 @@ bundles), `--install-dir DIR`, `--help`.
 
 ### Updating
 
-To update a binary install, rerun the binary installer with the newer
-release tag. To update from a local checkout, rebuild from source with
+To update a binary install to `0.42.2`, rerun the pinned binary installer:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mdz-axo/zed-kask/v0.42.2/script/install.sh | HKASK_VERSION=0.42.2 bash -s -- --binary
+```
+
+To update from a local checkout, rebuild from source with
 `bash script/install.sh --source`. There is no in-app updater.
 
 ## License
