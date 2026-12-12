@@ -138,10 +138,11 @@ async fn malformed_tagged_rows_are_counted_not_silent() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// expect: One compact request per chunk carries two Bloom levels, and local
-/// model messages never contain canonical source identities.
+/// expect: One compact request per chunk carries two Bloom levels, the
+/// type rotation covers every level across chunks, and local model messages
+/// never contain canonical source identities.
 #[tokio::test]
-async fn split_builds_have_stable_ids_and_primary_only_needs_no_db() -> anyhow::Result<()> {
+async fn split_builds_keep_chunk_identity_and_primary_only_needs_no_db() -> anyhow::Result<()> {
     let directory = fixture()?;
     let chunks = [
         chunk("a", "book-a"),
@@ -178,9 +179,22 @@ async fn split_builds_have_stable_ids_and_primary_only_needs_no_db() -> anyhow::
     };
     let all_by_id = by_id(all);
     let split_by_id = by_id(split);
+    let chunk_refs = |rows: &std::collections::BTreeMap<String, PreparedQaPrompt>| {
+        rows.values()
+            .map(|prompt| prompt.primary().chunk_ref.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(chunk_refs(&all_by_id), chunk_refs(&split_by_id));
+    let levels = all_by_id
+        .values()
+        .flat_map(|prompt| prompt.qa_types.iter().map(QaType::as_str))
+        .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(
-        all_by_id.keys().collect::<Vec<_>>(),
-        split_by_id.keys().collect::<Vec<_>>()
+        levels,
+        ["analyze", "conceptual", "create", "evaluate", "factual"]
+            .into_iter()
+            .collect(),
+        "the rotation must reach every level across chunks"
     );
     for prompt in all_by_id.values() {
         assert_eq!(prompt.qa_types.len(), 2);
@@ -204,6 +218,57 @@ async fn split_builds_have_stable_ids_and_primary_only_needs_no_db() -> anyhow::
         assert!(messages.contains("e0"));
         assert!(!messages.contains(&prompt.primary().chunk_ref));
         assert!(!messages.contains(&prompt.primary().source));
+    }
+    Ok(())
+}
+
+/// expect: Context neighbors come only from the primary passage's embedding
+/// model; a partial model migration cannot mix vector spaces.
+#[tokio::test]
+async fn context_excludes_embeddings_from_a_different_model() -> anyhow::Result<()> {
+    let directory = fixture()?;
+    let chunks = [chunk("a", "book-a"), chunk("b", "book-a")];
+    let db_path = directory.path().join("memory.db");
+    {
+        let store = crate::helpers::open_memory_store(
+            &hkask_storage::DatabaseRegistry::new(),
+            db_path.to_str().ok_or_else(|| anyhow::anyhow!("path"))?,
+            PASSPHRASE,
+        )?;
+        for (chunk, model) in chunks.iter().zip(["model-a", "model-b"]) {
+            store.store(
+                hkask_storage::HMem::new(
+                    &chunk.entity_ref,
+                    "text",
+                    json!(chunk.text),
+                    hkask_types::WebID::new(),
+                )
+                .with_ontology(hkask_types::HMemOntology::state(
+                    hkask_bridge_ontology::dc_bibo::DOCUMENT,
+                    chunk.concepts.clone(),
+                    &chunk.source,
+                )),
+            )?;
+            let mut vector = vec![0.0; hkask_storage::embedding_dim()];
+            *vector
+                .first_mut()
+                .ok_or_else(|| anyhow::anyhow!("empty dimension"))? = 1.0;
+            store.store_embedding(&chunk.entity_ref, &vector, model, Some(&chunk.text))?;
+        }
+        // Drop the writer so the read-only open sees a checkpointed DB.
+    }
+
+    let mut req = request(directory.path(), "ctx", &chunks)?;
+    req.db_path = Some(db_path.to_string_lossy().into());
+    req.context_k = 1;
+    let (_, prompts) = build(&server(), req).await?;
+    assert_eq!(prompts.len(), 2);
+    for prompt in &prompts {
+        assert_eq!(
+            prompt.passages.len(),
+            1,
+            "cross-model neighbor must be excluded"
+        );
     }
     Ok(())
 }

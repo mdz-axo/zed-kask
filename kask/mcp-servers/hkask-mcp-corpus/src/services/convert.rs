@@ -149,7 +149,7 @@ fn join_page_text<'a>(pages: impl IntoIterator<Item = &'a str>) -> String {
 async fn render_whole_doc_pages(
     resolved: &std::path::Path,
     target: Option<&PageSelection>,
-) -> Result<Vec<image::DynamicImage>, crate::ocr::PipelineError> {
+) -> Result<decimation::RenderedPages, crate::ocr::PipelineError> {
     if let Some(target) = target {
         // Expand only validated contiguous runs. A sparse selection such as
         // `1,1000000` never becomes a first-to-last render interval.
@@ -382,6 +382,26 @@ impl<'a> ConvertService<'a> {
         outcome
     }
 
+    /// Lazy PDF path: page bitmaps decode on demand, so a long scanned book
+    /// is not fully resident before OCR starts.
+    async fn run_standard_pipeline_lazy(
+        &self,
+        page_images: decimation::RenderedPages,
+        model: &str,
+    ) -> PipelineOutcome {
+        let expected = page_images.len();
+        let outcome = pipeline::run_pipeline_lazy(
+            page_images,
+            expected,
+            self.pipeline_executor(),
+            model,
+            Some(max_concurrency()),
+        )
+        .await;
+        self.persist_pipeline_outcome(&outcome);
+        outcome
+    }
+
     /// Run the OCR pipeline over the rendered whole-document pages and reduce
     /// it to the pieces every whole-doc result composes from: the rendered
     /// page count, the pipeline outcome (for [`Self::with_pipeline_outcome`]),
@@ -391,7 +411,7 @@ impl<'a> ConvertService<'a> {
     /// different failure semantics.
     async fn whole_doc_pipeline_pieces(
         &self,
-        page_images: Vec<image::DynamicImage>,
+        page_images: decimation::RenderedPages,
         model: &str,
         include_structure: bool,
         native_pages: Option<Vec<String>>,
@@ -404,31 +424,45 @@ impl<'a> ConvertService<'a> {
         serde_json::Value,
     ) {
         let expected = page_images.len();
-        let outcome = self.run_standard_pipeline(page_images, model).await;
+        let outcome = self.run_standard_pipeline_lazy(page_images, model).await;
         // Overwrite native text only where a replacement succeeded; a failed
         // page keeps its native words (F066). Force-OCR has no native text
         // and keeps the results-only assembly.
-        let text = if let Some(mut per_page) = native_pages {
-            if per_page.len() < expected {
-                per_page.resize(expected, String::new());
+        let mut per_page = native_pages;
+        if let Some(pages) = per_page.as_mut() {
+            if pages.len() < expected {
+                pages.resize(expected, String::new());
             }
             for result in &outcome.results {
-                if let Some(slot) = per_page.get_mut(result.page_index) {
+                if let Some(slot) = pages.get_mut(result.page_index) {
                     *slot = result.text.clone();
                 }
             }
-            join_page_text(per_page.iter().map(String::as_str))
-        } else {
-            join_page_text(outcome.results.iter().map(|result| result.text.as_str()))
+        }
+        let text = match &per_page {
+            Some(pages) => join_page_text(pages.iter().map(String::as_str)),
+            None => join_page_text(outcome.results.iter().map(|result| result.text.as_str())),
         };
         let word_count = text.split_whitespace().count();
-        let structure = markdown_pages_to_structure(
-            outcome
-                .results
-                .iter()
-                .map(|r| (r.page_index + 1, r.text.clone())),
-            "pdf",
-        );
+        // Structure must cover the same pages as `text`: a native page whose
+        // OCR failed keeps its native text and must not disappear from the
+        // structure/block_count.
+        let structure = match &per_page {
+            Some(pages) => markdown_pages_to_structure(
+                pages
+                    .iter()
+                    .enumerate()
+                    .map(|(index, text)| (index + 1, text.clone())),
+                "pdf",
+            ),
+            None => markdown_pages_to_structure(
+                outcome
+                    .results
+                    .iter()
+                    .map(|r| (r.page_index + 1, r.text.clone())),
+                "pdf",
+            ),
+        };
         let (block_count, structure_value) = structure_fields(&structure, include_structure);
         (
             expected,
@@ -494,34 +528,37 @@ impl<'a> ConvertService<'a> {
         file_bytes: &[u8],
         model: &str,
         executor: std::sync::Arc<dyn OcrExecutor>,
+        target: Option<&PageSelection>,
     ) -> Result<PipelineOcrOutcome, McpToolError> {
-        let page_images = if format == "pdf" {
-            decimation::pdf_to_images(resolved, crate::ocr::OCR_IMAGE_LONG_EDGE)
+        let outcome = if format == "pdf" {
+            let page_images = render_whole_doc_pages(resolved, target)
                 .await
-                .map_err(|e| McpToolError::unavailable(format!("PDF page rendering failed: {e}")))?
+                .map_err(|e| {
+                    McpToolError::unavailable(format!("PDF page rendering failed: {e}"))
+                })?;
+            let expected = page_images.len();
+            if expected == 0 {
+                return Err(McpToolError::unavailable(format!(
+                    "'{}' rendered zero pages for OCR",
+                    resolved.display()
+                )));
+            }
+            pipeline::run_pipeline_lazy(
+                page_images,
+                expected,
+                executor,
+                model,
+                Some(max_concurrency()),
+            )
+            .await
         } else {
             let image = image::load_from_memory(file_bytes).map_err(|e| {
                 McpToolError::invalid_argument(format!(
                     "file is neither a PDF nor a decodable image: {e}"
                 ))
             })?;
-            vec![image]
+            pipeline::run_pipeline(vec![image], 1, executor, model, Some(max_concurrency())).await
         };
-        let expected = page_images.len();
-        if expected == 0 {
-            return Err(McpToolError::unavailable(format!(
-                "'{}' rendered zero pages for OCR",
-                resolved.display()
-            )));
-        }
-        let outcome = pipeline::run_pipeline(
-            page_images,
-            expected,
-            executor,
-            model,
-            Some(max_concurrency()),
-        )
-        .await;
         self.persist_pipeline_outcome(&outcome);
         let llm_breaker_open = self.llm_ocr.breaker_open();
         assemble_pipeline_outcome(outcome, llm_breaker_open)
@@ -825,7 +862,7 @@ impl<'a> ConvertService<'a> {
                 .await
                 {
                     Ok(page_images) if !page_images.is_empty() => {
-                        let outcome = self.run_standard_pipeline(page_images, &model).await;
+                        let outcome = self.run_standard_pipeline_lazy(page_images, &model).await;
                         let mut per_page: Vec<String> = page_texts.clone();
                         apply_selective_ocr_results(&mut per_page, ocr_plan, &outcome.results);
                         let text = join_page_text(per_page.iter().map(String::as_str));
@@ -2343,6 +2380,7 @@ mod ocr_guards {
                 b"plain text is not OCR input",
                 "mock-model",
                 executor,
+                None,
             )
             .await
             .expect_err("undecodable input must be rejected, not sent to a vision model");
@@ -2369,6 +2407,7 @@ mod ocr_guards {
                 TINY_PNG,
                 "mock-model",
                 executor,
+                None,
             )
             .await
             .expect("image input goes through the page pipeline");

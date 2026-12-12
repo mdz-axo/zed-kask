@@ -75,6 +75,121 @@ impl InferencePort for IdentityPort {
     }
 }
 
+struct ScoredPort;
+
+impl InferencePort for ScoredPort {
+    fn generate(
+        &self,
+        _: &str,
+        _: &LLMParameters,
+        _: Option<&[ChatToolDefinition]>,
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
+        Box::pin(async {
+            Ok(InferenceResult {
+                text: "Generated sentence.".to_string(),
+                model: "offline".into(),
+                usage: Default::default(),
+                finish_reason: "stop".into(),
+                tool_calls: vec![],
+                reasoning: None,
+            })
+        })
+    }
+
+    fn embed_with_identity<'a>(
+        &'a self,
+        model: &str,
+        texts: &[String],
+    ) -> hkask_types::EmbedWithIdentityFuture<'a> {
+        let requested_model = model.to_string();
+        let vectors = texts
+            .iter()
+            .map(|text| {
+                let mut vector = vec![0.0; hkask_storage::embedding_dim()];
+                if text.contains("John passage") {
+                    // Close enough to the query to pass the distance
+                    // threshold, but ranked below the other author's
+                    // exact matches so the over-fetch is exercised.
+                    vector[0] = 1.0;
+                    vector[1] = 1.0;
+                } else {
+                    vector[0] = 1.0;
+                }
+                vector
+            })
+            .collect();
+        Box::pin(async move {
+            Ok(hkask_types::EmbeddingBatch {
+                vectors,
+                requested_model,
+                actual_model: None,
+                usage: hkask_types::InferenceUsage::default(),
+            })
+        })
+    }
+
+    fn embed_with_dimensions<'a>(
+        &'a self,
+        model: &str,
+        texts: &[String],
+        _dimensions: Option<u32>,
+    ) -> hkask_types::EmbedWithIdentityFuture<'a> {
+        self.embed_with_identity(model, texts)
+    }
+}
+
+struct FailOnePort {
+    fail_text: &'static str,
+}
+
+impl InferencePort for FailOnePort {
+    fn generate(
+        &self,
+        _: &str,
+        _: &LLMParameters,
+        _: Option<&[ChatToolDefinition]>,
+    ) -> Pin<Box<dyn Future<Output = Result<InferenceResult, InferenceError>> + Send + '_>> {
+        Box::pin(async {
+            Err(InferenceError::NotConfigured(
+                "generation unused".to_string(),
+            ))
+        })
+    }
+
+    fn embed_with_identity<'a>(
+        &'a self,
+        model: &str,
+        texts: &[String],
+    ) -> hkask_types::EmbedWithIdentityFuture<'a> {
+        let fail = texts.iter().any(|text| text.contains(self.fail_text));
+        let requested_model = model.to_string();
+        let count = texts.len();
+        Box::pin(async move {
+            if fail {
+                return Err(hkask_types::EmbeddingGenerationError::Api(
+                    500,
+                    "injected transient failure".to_string(),
+                ));
+            }
+            Ok(hkask_types::EmbeddingBatch {
+                vectors: vec![vec![1.0; hkask_storage::embedding_dim()]; count],
+                requested_model,
+                actual_model: None,
+                usage: hkask_types::InferenceUsage::default(),
+            })
+        })
+    }
+
+    fn embed_with_dimensions<'a>(
+        &'a self,
+        model: &str,
+        texts: &[String],
+        _dimensions: Option<u32>,
+    ) -> hkask_types::EmbedWithIdentityFuture<'a> {
+        self.embed_with_identity(model, texts)
+    }
+}
+
 #[derive(Default)]
 struct RecordingPort {
     prompts: Mutex<Vec<String>>,
@@ -330,6 +445,129 @@ async fn embed_style_fixture(
             .await,
     );
     database
+}
+
+fn style_config(directory: &tempfile::TempDir, author: &str, k_max: usize) -> std::path::PathBuf {
+    let config_path = directory.path().join("cognition.yaml");
+    let config = json!({
+        "author": author,
+        "embedding": {
+            "model": "offline",
+            "dim": hkask_storage::embedding_dim(),
+            "centroid_entity_ref": format!("style:{author}:centroid"),
+            "retrieval": {"k_max": k_max},
+        },
+        "validation": {"centroid_distance_max": 1.0}
+    });
+    std::fs::write(
+        &config_path,
+        serde_yaml_ng::to_string(&config).expect("cognition YAML"),
+    )
+    .expect("config file");
+    config_path
+}
+
+/// expect: The author prefix is exact — `style:john:` must not match
+/// `style:johnny:`.
+#[tokio::test]
+async fn compose_prefix_does_not_match_similar_author_names() {
+    ensure_offline_generation_model_env();
+    let directory = fixture();
+    let server = server(Arc::new(RecordingPort::default()));
+    let database = embed_style_fixture(
+        &server,
+        &directory,
+        &[
+            ("style:john:1", "John passage one."),
+            ("style:john:2", "John passage two."),
+            ("style:johnny:1", "Johnny passage one."),
+        ],
+    )
+    .await;
+    let config_path = style_config(&directory, "john", 10);
+    let result = content(
+        server
+            .corpus_compose(Parameters(crate::tools::compose_tools::ComposeRequest {
+                prompt: "Write a sentence.".into(),
+                author: "john".into(),
+                db_path: database.to_string_lossy().into(),
+                no_validate: true,
+                config_path: Some(config_path.to_string_lossy().into()),
+            }))
+            .await,
+    );
+    assert_eq!(result["exemplar_count"], 2);
+}
+
+/// expect: A shared DB cannot let other authors fill the KNN window before
+/// the author filter runs.
+#[tokio::test]
+async fn compose_overfetches_past_other_authors() {
+    ensure_offline_generation_model_env();
+    let directory = fixture();
+    let server = server(Arc::new(ScoredPort));
+    let mut entries: Vec<(String, String)> = (0..10)
+        .map(|index| {
+            (
+                format!("style:other:{index}"),
+                format!("Other passage {index}."),
+            )
+        })
+        .collect();
+    entries.push(("style:john:1".into(), "John passage one.".into()));
+    entries.push(("style:john:2".into(), "John passage two.".into()));
+    let refs: Vec<(&str, &str)> = entries
+        .iter()
+        .map(|(entity_ref, text)| (entity_ref.as_str(), text.as_str()))
+        .collect();
+    let database = embed_style_fixture(&server, &directory, &refs).await;
+    let config_path = style_config(&directory, "john", 2);
+    let result = content(
+        server
+            .corpus_compose(Parameters(crate::tools::compose_tools::ComposeRequest {
+                prompt: "Write a sentence.".into(),
+                author: "john".into(),
+                db_path: database.to_string_lossy().into(),
+                no_validate: true,
+                config_path: Some(config_path.to_string_lossy().into()),
+            }))
+            .await,
+    );
+    assert_eq!(result["exemplar_count"], 2);
+}
+
+/// expect: A centroid embedded under a different model is rejected, not
+/// compared against vectors from the configured model.
+#[tokio::test]
+async fn compose_rejects_a_centroid_from_another_model() {
+    ensure_offline_generation_model_env();
+    let directory = fixture();
+    let server = server(Arc::new(RecordingPort::default()));
+    let database =
+        embed_style_fixture(&server, &directory, &[("style:test:1", "Passage one.")]).await;
+    let store = crate::helpers::open_memory_store(
+        &test_registry(),
+        &database.to_string_lossy(),
+        PASSPHRASE,
+    )
+    .expect("style database");
+    let mut vector = vec![0.0; hkask_storage::embedding_dim()];
+    vector[0] = 1.0;
+    store
+        .store_embedding("style:test:centroid", &vector, "stale-model", None)
+        .expect("stale centroid");
+    let config_path = style_config(&directory, "test", 10);
+    let error = server
+        .corpus_compose(Parameters(crate::tools::compose_tools::ComposeRequest {
+            prompt: "Write a sentence.".into(),
+            author: "test".into(),
+            db_path: database.to_string_lossy().into(),
+            no_validate: false,
+            config_path: Some(config_path.to_string_lossy().into()),
+        }))
+        .await
+        .expect_err("stale centroid must be rejected");
+    assert!(error.message.contains("re-run style_centroid"), "{error}");
 }
 
 /// expect: "Every tagged passage carries measured how-signals, even if LLM tagging degrades." [P3]
@@ -1308,6 +1546,42 @@ async fn corpus_embed_reports_rows_skipped_at_parse() {
     assert_eq!(summary["total"], 1);
     assert_eq!(summary["embedded"], 1);
     assert_eq!(summary["skipped_invalid_rows"], 2);
+}
+
+/// expect: A batch that exhausts its retries reports the retries it spent,
+/// not zero.
+#[tokio::test]
+async fn corpus_embed_reports_retries_spent_by_a_failed_batch() {
+    let directory = fixture();
+    let server = server(Arc::new(FailOnePort { fail_text: "bad" }));
+    let path = directory.path().join("retry-chunks.jsonl");
+    std::fs::write(
+        &path,
+        concat!(
+            "{\"entity_ref\":\"corpus:test:1\",\"source\":\"a.txt\",\"text\":\"good\",\"word_count\":1}\n",
+            "{\"entity_ref\":\"corpus:test:2\",\"source\":\"a.txt\",\"text\":\"bad\",\"word_count\":1}\n"
+        ),
+    )
+    .expect("chunks");
+    let summary = content(
+        server
+            .corpus_embed(Parameters(EmbedRequest {
+                chunks_jsonl: path.to_string_lossy().into(),
+                tagged_jsonl: None,
+                db_path: directory.path().join("retry.db").to_string_lossy().into(),
+                model: Some("offline".into()),
+                batch_size: 1,
+                skip_existing: false,
+                write_hmems: true,
+            }))
+            .await,
+    );
+    assert_eq!(summary["embedded"], 1);
+    assert_eq!(summary["failed"], 1);
+    assert!(
+        summary["retries"].as_u64().unwrap_or(0) >= 2,
+        "the failed batch must report its spent retries: {summary}"
+    );
 }
 
 /// expect: skip_existing=true skips already-stored entity_refs without re-calling

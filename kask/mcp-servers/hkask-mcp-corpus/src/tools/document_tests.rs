@@ -13,6 +13,28 @@ fn server() -> CorpusServer {
     )))
 }
 
+#[test]
+fn ocr_fallback_refuses_partial_failures() {
+    let outcome = crate::services::convert::PipelineOcrOutcome {
+        text: "page text".to_string(),
+        pages: 1,
+        verification_passed: false,
+        page_count_match: true,
+        empty_pages: Vec::new(),
+        blank_pages: Vec::new(),
+        quality_failed_pages: vec![0],
+        error_count: 0,
+        page_reports: Vec::new(),
+        errors: Vec::new(),
+        llm_breaker_open: false,
+    };
+    let error = super::ensure_ocr_clean(&outcome, "test.pdf").expect_err("quality failure");
+    assert!(
+        error.to_string().contains("quality_failed_pages"),
+        "{error}"
+    );
+}
+
 fn fixture() -> anyhow::Result<tempfile::TempDir> {
     let root = std::env::current_dir()?.join("target/document-test");
     std::fs::create_dir_all(&root)?;
@@ -485,7 +507,10 @@ async fn ocr_page_rendering_preserves_color_with_pixel_bound() -> anyhow::Result
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?,
     ] {
-        let image = images.first().expect("rendered page");
+        let image = images
+            .first()
+            .expect("rendered page")
+            .expect("decode rendered page");
         assert_eq!(image.width().max(image.height()), 80);
         assert!(image.to_rgb8().pixels().any(|pixel| {
             let [r, g, b] = pixel.0;

@@ -184,12 +184,6 @@ impl PassageIndex {
 
         let mut prepared_hmems = Vec::with_capacity(if write_hmems { items.len() } else { 0 });
         for item in items {
-            let key = (
-                write.publication.origin.clone(),
-                item.entity_ref.to_string(),
-            );
-            state.passages.remove(&key);
-
             if write_hmems {
                 let signals =
                     serde_json::to_value(hkask_memory::salience::compute_method_signals(item.text))
@@ -286,6 +280,16 @@ impl PassageIndex {
                 map_memory_store_error(error, "Cannot publish corpus passage batch and embeddings")
             })?;
 
+        // The durable write succeeded: only now may the warm cache drop the
+        // previous rows. A failed transaction keeps the old passages
+        // searchable (the DB still has them).
+        for item in items {
+            let key = (
+                write.publication.origin.clone(),
+                item.entity_ref.to_string(),
+            );
+            state.passages.remove(&key);
+        }
         for item in items {
             let key = (
                 write.publication.origin.clone(),
@@ -318,6 +322,13 @@ impl PassageIndex {
                 "Ephemeral publication requires an ephemeral origin",
             ));
         };
+        // Replace-set semantics: a re-chunked source may have fewer
+        // passages, so drop every prior entry for this ephemeral origin
+        // before inserting the new set. Otherwise trailing passages from
+        // the previous publish stay searchable.
+        state
+            .passages
+            .retain(|(origin, _), _| origin != &publication.origin);
         for (position, ((entity_ref, text), embedding)) in passages.iter().zip(vectors).enumerate()
         {
             state.passages.insert(
@@ -599,6 +610,35 @@ mod tests {
     }
 
     #[test]
+    fn ephemeral_republish_replaces_the_source_set() -> anyhow::Result<()> {
+        let index = PassageIndex::default();
+        let first = index.begin_ephemeral("source", vec!["a".into(), "b".into()])?;
+        index.publish_ephemeral(
+            &first,
+            &[("a".into(), "A".into()), ("b".into(), "B".into())],
+            vec![vec![1.0], vec![1.0]],
+            "test-model",
+        )?;
+        assert_eq!(index.state.lock().expect("lock").passages.len(), 2);
+
+        let second = index.begin_ephemeral("source", vec!["a".into()])?;
+        index.publish_ephemeral(
+            &second,
+            &[("a".into(), "A2".into())],
+            vec![vec![1.0]],
+            "test-model",
+        )?;
+        let state = index.state.lock().expect("lock");
+        assert_eq!(state.passages.len(), 1, "the trailing passage is gone");
+        assert!(
+            state
+                .passages
+                .contains_key(&(Origin::Ephemeral("source".into()), "a".into()))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn durable_revision_keeps_passage_and_embedding_in_agreement() -> anyhow::Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("corpus.db");
@@ -664,6 +704,12 @@ mod tests {
         assert!(
             write.store.get_by_id(&row.id)?.is_some(),
             "invalid vector cannot replace the passage row"
+        );
+        let warm_after_failure = index.retrieve(&vector, 5, 0.0, "test-model", None)?;
+        assert_eq!(
+            warm_after_failure.matches[0].passage.text.as_deref(),
+            Some("revised passage"),
+            "a failed durable write must not evict the warm passage"
         );
         let cold = MemoryStore::open_existing(
             &registry,

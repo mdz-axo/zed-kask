@@ -55,8 +55,8 @@ pub(crate) mod tools;
 pub(crate) use template::render_docproc_template;
 // Re-export helpers used by tool modules.
 pub(crate) use helpers::{
-    chunk_structure, chunk_word_bounds, read_jsonl, read_jsonl_lenient, read_jsonl_stream,
-    serialize_passages, tokens_to_words,
+    chunk_structure, chunk_word_bounds, read_jsonl_lenient, read_jsonl_stream, serialize_passages,
+    tokens_to_words,
 };
 // The f32-embedding cosine similarity/distance pair is shared via
 // `hkask_types::similarity` (one implementation across the kask families;

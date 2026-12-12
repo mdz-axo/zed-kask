@@ -20,7 +20,7 @@ use crate::helpers::resolve_corpus_passphrase;
 use crate::services::assertions::{AssertionsRequest, AssertionsService};
 use crate::{
     Arc, CorpusServer, McpToolError, Parameters, default_embedding_model, default_owner,
-    execute_tool, json, read_jsonl, tool, tool_router,
+    execute_tool, json, read_jsonl_stream, tool, tool_router,
 };
 use ontology_io::read_ontology_tags_annotated;
 
@@ -276,7 +276,7 @@ impl CorpusServer {
         write_hmems: bool,
     ) -> Result<serde_json::Value, McpToolError> {
         // Parse chunks: each line has entity_ref, source, text, word_count
-        let chunks_values = read_jsonl::<serde_json::Value>(chunks_path, "chunks_jsonl")?;
+        let chunks_values = read_jsonl_stream::<serde_json::Value>(chunks_path, "chunks_jsonl")?;
         // (entity_ref, original text, embedding input, origin_provider, raw source)
         let mut chunks: Vec<(String, String, String, Option<String>, Option<String>)> = Vec::new();
         let mut skipped_invalid_rows = 0usize;
@@ -506,11 +506,14 @@ impl CorpusServer {
                     Ok(())
                 };
 
+                let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let attempts_for_call = Arc::clone(&attempts);
                 let outcome = retry_with_backoff(
                     MAX_RETRIES,
                     "hkask.mcp.docproc.embed",
                     &format!("batch {batch_idx} of {batch_len}"),
                     || {
+                        attempts_for_call.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         router.embed_with_dimensions(
                             &model_name,
                             &batch_texts,
@@ -529,6 +532,13 @@ impl CorpusServer {
                         outcome.value
                     }
                     Err(e) => {
+                        // The failed batch consumed its retry budget too:
+                        // attempts - 1 retries (0 for a permanent first-try
+                        // failure). Report them instead of losing them.
+                        let spent = attempts
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                            .saturating_sub(1);
+                        retries.fetch_add(spent, std::sync::atomic::Ordering::Relaxed);
                         tracing::warn!(
                             target: "hkask.mcp.docproc.embed",
                             batch = batch_idx,

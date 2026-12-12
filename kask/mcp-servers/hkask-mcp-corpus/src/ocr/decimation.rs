@@ -5,11 +5,75 @@ use image::DynamicImage;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Rendered page images backed by short-lived PNG files.
+///
+/// The page bitmaps are decoded on iteration, not up front: a long scanned
+/// book no longer needs every page resident before OCR starts. The temporary
+/// render directories live as long as the iterator.
+pub(crate) struct RenderedPages {
+    _directories: Vec<tempfile::TempDir>,
+    pages: Vec<(usize, std::path::PathBuf)>,
+}
+
+fn decode_page(index: usize, path: &Path) -> Result<DynamicImage, PipelineError> {
+    image::open(path)
+        .map(|image| DynamicImage::ImageRgb8(image.to_rgb8()))
+        .map_err(|error| {
+            PipelineError::DecimationFailed(format!(
+                "Cannot load rendered page {}: {error}",
+                index + 1
+            ))
+        })
+}
+
+impl RenderedPages {
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn first(&self) -> Option<Result<DynamicImage, PipelineError>> {
+        self.pages
+            .first()
+            .map(|(index, path)| decode_page(*index, path))
+    }
+}
+
+impl IntoIterator for RenderedPages {
+    type Item = Result<DynamicImage, PipelineError>;
+    type IntoIter = RenderedPagesIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        RenderedPagesIter {
+            _directories: self._directories,
+            pages: self.pages.into_iter(),
+        }
+    }
+}
+
+pub(crate) struct RenderedPagesIter {
+    _directories: Vec<tempfile::TempDir>,
+    pages: std::vec::IntoIter<(usize, std::path::PathBuf)>,
+}
+
+impl Iterator for RenderedPagesIter {
+    type Item = Result<DynamicImage, PipelineError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (index, path) = self.pages.next()?;
+        Some(decode_page(index, &path))
+    }
+}
+
 /// Render all pages. `long_edge` is a pixel bound, not DPI.
 pub async fn pdf_to_images(
     pdf_path: &Path,
     long_edge: u32,
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     render_pages(pdf_path, long_edge, None).await
 }
 
@@ -19,9 +83,12 @@ pub async fn pdf_to_images_for_pages(
     pdf_path: &Path,
     long_edge: u32,
     page_indices: &[usize],
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     if page_indices.is_empty() {
-        return Ok(Vec::new());
+        return Ok(RenderedPages {
+            _directories: Vec::new(),
+            pages: Vec::new(),
+        });
     }
     render_pages(pdf_path, long_edge, Some(page_indices)).await
 }
@@ -30,7 +97,7 @@ async fn render_pages(
     pdf_path: &Path,
     long_edge: u32,
     selected: Option<&[usize]>,
-) -> Result<Vec<DynamicImage>, PipelineError> {
+) -> Result<RenderedPages, PipelineError> {
     if long_edge == 0 {
         return Err(PipelineError::DecimationFailed(
             "OCR image pixel bound must be positive".into(),
@@ -44,8 +111,8 @@ async fn render_pages(
     }
 
     let Some(indices) = selected else {
-        let images = render_run(pdf_path, long_edge, None).await?;
-        for (expected, actual) in images.keys().enumerate() {
+        let (directory, files) = render_run(pdf_path, long_edge, None).await?;
+        for (expected, actual) in files.keys().enumerate() {
             if expected != *actual {
                 return Err(PipelineError::DecimationFailed(format!(
                     "Missing rendered page {}",
@@ -53,7 +120,10 @@ async fn render_pages(
                 )));
             }
         }
-        return Ok(images.into_values().collect());
+        return Ok(RenderedPages {
+            _directories: vec![directory],
+            pages: files.into_iter().collect(),
+        });
     };
 
     // Render only contiguous runs of the requested indices. The previous
@@ -63,10 +133,13 @@ async fn render_pages(
     let mut normalized = indices.to_vec();
     normalized.sort_unstable();
     normalized.dedup();
-    let mut rendered: BTreeMap<usize, DynamicImage> = BTreeMap::new();
+    let mut directories = Vec::new();
+    let mut rendered: BTreeMap<usize, std::path::PathBuf> = BTreeMap::new();
     for (first, last) in contiguous_runs(&normalized) {
-        for (index, image) in render_run(pdf_path, long_edge, Some((first, last))).await? {
-            if rendered.insert(index, image).is_some() {
+        let (directory, files) = render_run(pdf_path, long_edge, Some((first, last))).await?;
+        directories.push(directory);
+        for (index, path) in files {
+            if rendered.insert(index, path).is_some() {
                 return Err(PipelineError::DecimationFailed(format!(
                     "Duplicate rendered page index {index}"
                 )));
@@ -74,17 +147,24 @@ async fn render_pages(
         }
     }
 
-    indices
+    let pages = indices
         .iter()
         .map(|index| {
-            rendered.get(index).cloned().ok_or_else(|| {
-                PipelineError::DecimationFailed(format!(
-                    "Requested page {} was not rendered",
-                    index + 1
-                ))
-            })
+            rendered
+                .get(index)
+                .map(|path| (*index, path.clone()))
+                .ok_or_else(|| {
+                    PipelineError::DecimationFailed(format!(
+                        "Requested page {} was not rendered",
+                        index + 1
+                    ))
+                })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RenderedPages {
+        _directories: directories,
+        pages,
+    })
 }
 
 /// Inclusive 0-based runs from a sorted, deduplicated index list.
@@ -114,7 +194,7 @@ async fn render_run(
     pdf_path: &Path,
     long_edge: u32,
     range: Option<(usize, usize)>,
-) -> Result<BTreeMap<usize, DynamicImage>, PipelineError> {
+) -> Result<(tempfile::TempDir, BTreeMap<usize, std::path::PathBuf>), PipelineError> {
     let directory = tempfile::tempdir().map_err(|e| {
         PipelineError::DecimationFailed(format!("Cannot create page-render directory: {e}"))
     })?;
@@ -189,14 +269,7 @@ async fn render_run(
         ));
     }
 
-    let mut images = BTreeMap::new();
-    for (index, path) in files {
-        let image = image::open(&path).map_err(|e| {
-            PipelineError::DecimationFailed(format!("Cannot load rendered page {}: {e}", index + 1))
-        })?;
-        images.insert(index, DynamicImage::ImageRgb8(image.to_rgb8()));
-    }
-    Ok(images)
+    Ok((directory, files))
 }
 
 #[cfg(test)]

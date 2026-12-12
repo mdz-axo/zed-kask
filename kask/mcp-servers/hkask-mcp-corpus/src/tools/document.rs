@@ -44,10 +44,15 @@ async fn ocr_fallback_text(
     file_path: &str,
     fallback: String,
     warn_label: &str,
+    target_pages: Option<&str>,
 ) -> Result<String, McpToolError> {
     let Ok(model) = service.resolve_ocr_model(None).await else {
         return Ok(fallback);
     };
+    let target = target_pages
+        .filter(|spec| !spec.trim().is_empty())
+        .map(parse_target_page_set)
+        .transpose()?;
     let resolved = crate::path_safety::contain_for_read(file_path)?;
     let file_bytes = std::fs::read(&resolved)
         .map_err(|e| map_io_error(e, &format!("Failed to read '{}'", file_path)))?;
@@ -59,10 +64,14 @@ async fn ocr_fallback_text(
             &file_bytes,
             &model,
             service.pipeline_executor(),
+            target.as_ref(),
         )
         .await
     {
-        Ok(outcome) => Ok(outcome.text),
+        Ok(outcome) => {
+            ensure_ocr_clean(&outcome, file_path)?;
+            Ok(outcome.text)
+        }
         Err(error) => {
             tracing::warn!(
                 target: "hkask.docproc",
@@ -72,6 +81,26 @@ async fn ocr_fallback_text(
             Ok(fallback)
         }
     }
+}
+
+/// A partially failed or quality-failed OCR run must not be indexed as
+/// ordinary text: the caller cannot see the failure once only `text`
+/// survives.
+fn ensure_ocr_clean(
+    outcome: &crate::services::convert::PipelineOcrOutcome,
+    file_path: &str,
+) -> Result<(), McpToolError> {
+    if outcome.error_count > 0
+        || !outcome.quality_failed_pages.is_empty()
+        || !outcome.verification_passed
+    {
+        return Err(McpToolError::unavailable(format!(
+            "OCR for '{file_path}' completed with failures: errors={}, \
+             quality_failed_pages={:?}, verification_passed={}",
+            outcome.error_count, outcome.quality_failed_pages, outcome.verification_passed
+        )));
+    }
+    Ok(())
 }
 
 #[tool_router(router = document_router, vis = "pub")]
@@ -285,6 +314,7 @@ impl CorpusServer {
                     &file_bytes,
                     &model,
                     service.pipeline_executor(),
+                    None,
                 )
                 .await?;
 
@@ -572,6 +602,7 @@ impl CorpusServer {
                             file_path,
                             partial_text.clone(),
                             "partial native text",
+                            target_pages.as_deref(),
                         )
                         .await?;
                     }
@@ -589,8 +620,14 @@ impl CorpusServer {
                         source_text = if ocr_plan.is_empty() {
                             partial
                         } else {
-                            ocr_fallback_text(&service, file_path, partial, "joined native text")
-                                .await?
+                            ocr_fallback_text(
+                                &service,
+                                file_path,
+                                partial,
+                                "joined native text",
+                                target_pages.as_deref(),
+                            )
+                            .await?
                         };
                     }
                 }

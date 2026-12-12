@@ -251,6 +251,7 @@ impl AssertionsService {
 
                 // Store assertions as h_mems — preserve subject in value for knowledge graph
                 let mut stored = 0usize;
+                let mut store_failures = 0usize;
                 if let Some(arr) = h_mems.get("h_mems").and_then(|v| v.as_array()) {
                     for assertion in arr {
                         let subject = assertion
@@ -338,6 +339,7 @@ impl AssertionsService {
                         match store.store(h_mem) {
                             Ok(()) => stored += 1,
                             Err(e) => {
+                                store_failures += 1;
                                 tracing::warn!(
                                     target: "hkask.mcp.docproc.assertions",
                                     entity = %entity_ref,
@@ -350,7 +352,11 @@ impl AssertionsService {
                 }
 
                 h_mems_stored.fetch_add(stored, std::sync::atomic::Ordering::Relaxed);
-                succeeded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if stored == 0 && store_failures > 0 {
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                } else {
+                    succeeded.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             });
             handles.push(handle);
         }
@@ -368,6 +374,12 @@ impl AssertionsService {
         let succeeded = succeeded.load(std::sync::atomic::Ordering::Relaxed);
         let failed = failed.load(std::sync::atomic::Ordering::Relaxed);
         let h_mems_stored = h_mems_stored.load(std::sync::atomic::Ordering::Relaxed);
+
+        if h_mems_stored == 0 && failed > 0 {
+            return Err(McpToolError::internal(format!(
+                "assertion extraction stored no h_mems: {failed} of {total_chunks} chunk(s) failed"
+            )));
+        }
 
         let result = json!({
             "total_chunks": total_chunks,

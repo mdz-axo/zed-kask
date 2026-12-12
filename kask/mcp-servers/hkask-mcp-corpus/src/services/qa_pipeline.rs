@@ -217,6 +217,9 @@ pub(crate) struct PreparedQaPrompt {
     pub passages: Vec<PreparedQaPassage>,
     pub candidate_terms: Vec<String>,
     pub qa_types: Vec<QaType>,
+    /// SHA-256 of the primary passage text. Adjudications copy this so a
+    /// rebuilt source cannot reuse an old admit decision for changed text.
+    pub passage_sha256: String,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +274,14 @@ impl PreparedQaPrompt {
         {
             return Err(McpToolError::invalid_argument(format!(
                 "Prepared QA prompt '{}' has an empty candidate term",
+                self.prompt_id
+            )));
+        }
+        if self.passage_sha256
+            != hkask_types::hashing::sha256_bytes(self.passages[0].text.as_bytes())
+        {
+            return Err(McpToolError::invalid_argument(format!(
+                "Prepared QA prompt '{}' passage_sha256 does not match its primary passage text",
                 self.prompt_id
             )));
         }
@@ -1403,6 +1414,7 @@ mod tests {
             }],
             candidate_terms: vec!["grounded answer".into()],
             qa_types: vec![QaType::Factual],
+            passage_sha256: hkask_types::hashing::sha256_bytes(b"The answer is grounded here."),
         }
     }
 

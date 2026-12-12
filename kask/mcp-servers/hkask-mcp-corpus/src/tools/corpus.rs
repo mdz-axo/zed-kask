@@ -116,9 +116,17 @@ impl CorpusServer {
                     )));
                 }
             }
-            // Refuse an escaping output or db_path before any read or store.
-            crate::helpers::check_output(&req.output)?;
+            // Refuse an escaping output or db_path before any read or store, and
+            // refuse an alias: writing the QA export over the database would
+            // destroy it before the store opens.
+            let output_path = crate::path_safety::contain_for_write(&req.output)?;
             let db_path = crate::helpers::contained_db(&req.db_path)?;
+            if output_path == std::path::Path::new(&db_path) {
+                return Err(McpToolError::invalid_argument(
+                    "output and db_path must be different files; refusing to replace the \
+                     database with the QA export",
+                ));
+            }
             let content = read_text_capped(&req.generated_jsonl, "generated_jsonl")?;
 
             let mut total_nonblank_rows = 0usize;
@@ -385,8 +393,15 @@ impl CorpusServer {
             let mut stored = 0usize;
             let mut storage_errors = Vec::new();
 
-            for (i, (line, qa)) in deduped.iter().enumerate() {
-                let entity = format!("{QA_ENTITY_PREFIX}:{}:{}:{i}", req.dataset, qa.source);
+            for (line, qa) in &deduped {
+                // Stable identity: source + primary chunk + the candidate's
+                // content hash. An enumeration index restarts per partition
+                // and changes on reorder, colliding different QA pairs.
+                let chunk_ref = qa.chunk_ref.as_deref().unwrap_or("unknown-chunk");
+                let entity = format!(
+                    "{QA_ENTITY_PREFIX}:{}:{}:{}:{}",
+                    req.dataset, qa.source, chunk_ref, qa.row_sha256
+                );
                 let (row_key, answer_provenance) = grounding_fields(qa, *line, &gate)?;
                 let v = serde_json::json!({
                     "question": qa.instruction,

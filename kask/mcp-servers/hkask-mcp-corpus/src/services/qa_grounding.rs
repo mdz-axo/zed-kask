@@ -217,6 +217,67 @@ pub(crate) fn candidate_row_key(prompt_id: &str, qa_type: &str, line: usize) -> 
     format!("{prompt_id}|{qa_type}|line-{line}")
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::corpus::qa_parsing::ParsedQa;
+    use hkask_types::corpus::{ClassificationOutcome, TaggedChunk};
+
+    fn chunk(entity_ref: &str, source: &str, text: &str) -> TaggedChunk {
+        TaggedChunk {
+            entity_ref: entity_ref.to_string(),
+            source: source.to_string(),
+            text: text.to_string(),
+            classification: ClassificationOutcome::Classified {
+                ontology_protocol: TERM_RESOLUTION_PROTOCOL.to_string(),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn qa(chunk_ref: &str, source: &str) -> ParsedQa {
+        ParsedQa {
+            instruction: "Question?".to_string(),
+            output: "Answer.".to_string(),
+            qa_type: "factual".to_string(),
+            response_type: None,
+            difficulty: 1,
+            concepts: Vec::new(),
+            source: source.to_string(),
+            chunk_ref: Some(chunk_ref.to_string()),
+            evidence_quotes: Vec::new(),
+            prompt_id: Some("qa-1".to_string()),
+            provenance: None,
+            row_sha256: "row".to_string(),
+        }
+    }
+
+    #[test]
+    fn ground_row_rejects_an_unknown_primary_chunk() {
+        let chunks = vec![chunk("c1", "source.txt", "text")];
+        let index = chunk_index(&chunks);
+        let error =
+            ground_row(1, &qa("missing", "source.txt"), &index).expect_err("unknown primary");
+        assert!(
+            error
+                .to_string()
+                .contains("No canonical chunk with entity_ref 'missing'"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn ground_row_rejects_a_primary_source_mismatch() {
+        let chunks = vec![chunk("c1", "source.txt", "text")];
+        let index = chunk_index(&chunks);
+        let error = ground_row(1, &qa("c1", "other.txt"), &index).expect_err("source mismatch");
+        assert!(
+            error.to_string().contains("belongs to source 'source.txt'"),
+            "{error}"
+        );
+    }
+}
+
 /// Read the candidate file under the grounding standard: every nonblank line
 /// must parse as a structurally complete QA candidate carrying prompt_id.
 /// Returns `(physical_line, candidate)` pairs; physical lines are 1-based
@@ -326,6 +387,20 @@ pub(crate) fn ground_row(
         .chunk_ref
         .as_deref()
         .ok_or_else(|| invalid("Grounding requires candidate chunk_ref"))?;
+    // The primary chunk is part of the candidate's identity: it must exist
+    // in the supplied sources and belong to the claimed source. Evidence
+    // citations alone do not establish that identity.
+    let primary = chunks.get(chunk_ref).ok_or_else(|| {
+        invalid(format!(
+            "No canonical chunk with entity_ref '{chunk_ref}' exists in the supplied sources"
+        ))
+    })?;
+    if primary.source != qa.source {
+        return Err(invalid(format!(
+            "Candidate chunk_ref '{chunk_ref}' belongs to source '{}', not '{}'",
+            primary.source, qa.source
+        )));
+    }
     let row_key = candidate_row_key(prompt_id, &qa.qa_type, line);
     let mut claims = Vec::with_capacity(qa.evidence_quotes.len() + 2);
 
@@ -754,6 +829,19 @@ pub(crate) fn verify_grounding_gate(
              self-reported verification reports cannot open the ingestion gate",
             manifest.protocol
         )));
+    }
+    // Bind the gate to the exact source bytes the bundle was built from:
+    // re-executing rows against a changed source would otherwise accept an
+    // old bundle while recording its old manifest identity.
+    let source_bytes = std::fs::read(crate::path_safety::contain_for_read(source_chunks_path)?)
+        .map_err(|error| {
+            hkask_mcp_server::server::map_io_error(error, "Cannot read source chunks")
+        })?;
+    if sha256_bytes(&source_bytes) != manifest.inputs.source_chunks.sha256 {
+        return Err(invalid(
+            "Source chunks do not match the manifest SHA-256; the bundle was built from \
+             different source bytes",
+        ));
     }
     let rows_path = resolve_rows_path(manifest_path, &manifest.artifacts.grounding_rows.path)?;
     let rows_bytes = read_text_capped(&rows_path.to_string_lossy(), "grounding_rows_jsonl")?;

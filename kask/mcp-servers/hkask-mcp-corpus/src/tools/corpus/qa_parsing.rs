@@ -148,6 +148,7 @@ mod tests {
             ],
             candidate_terms: vec!["concept".into()],
             qa_types: vec![QaType::Factual],
+            passage_sha256: hkask_types::hashing::sha256_bytes(b"Answer."),
         };
         let quotes = json!([
             {"chunk_ref":"chunk-1", "source":"source.txt", "quote":"Answer."}

@@ -438,24 +438,37 @@ fn export_bundle(request: ExportBundleRequest) -> Result<serde_json::Value, McpT
         )));
     }
     // The sealed run is read; an absent run_dir inside the roots is not_found
-    // below, one outside them is refused here.
-    let run_dir = crate::helpers::contained_for_read_or_absent(&request.run_dir)?;
+    // below, one outside them is refused here. Canonicalize the run dir and
+    // every child: `is_file` follows symlinks, so a child symlink could
+    // otherwise read (and hash) a file outside the roots.
     let output_dir = crate::path_safety::contain_for_write(&request.output_dir)?;
-    let database_path = run_dir.join(format!("{}.db", request.index_name));
-    let identity_path = run_dir.join("run-identity.json");
-    let representations_path = run_dir.join("representations").join("manifest.json");
-    for (artifact, path) in [
-        ("sealed database", &database_path),
-        ("run identity", &identity_path),
-        ("representations manifest", &representations_path),
-    ] {
-        if !path.is_file() {
+    let run_dir = crate::helpers::contained_for_read_or_absent(&request.run_dir)?;
+    let run_dir = match run_dir.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(McpToolError::not_found(format!(
-                "{artifact} not found in the run directory: {}",
-                path.display()
+                "run directory not found: {}",
+                run_dir.display()
             )));
         }
-    }
+        Err(error) => {
+            return Err(hkask_mcp_server::server::map_io_error(
+                error,
+                "Cannot resolve the run directory",
+            ));
+        }
+    };
+    let database_path = contained_export_child(
+        &run_dir,
+        &format!("{}.db", request.index_name),
+        "sealed database",
+    )?;
+    let identity_path = contained_export_child(&run_dir, "run-identity.json", "run identity")?;
+    let representations_path = contained_export_child(
+        &run_dir,
+        "representations/manifest.json",
+        "representations manifest",
+    )?;
     let identity: serde_json::Value =
         serde_json::from_slice(&fs::read(&identity_path).map_err(|error| {
             hkask_mcp_server::server::map_io_error(error, "Cannot read run identity")
@@ -504,33 +517,52 @@ fn export_bundle(request: ExportBundleRequest) -> Result<serde_json::Value, McpT
     fs::create_dir_all(&output_dir).map_err(|error| {
         hkask_mcp_server::server::map_io_error(error, "Cannot create the output dir")
     })?;
-    let work_dir = output_dir.join(".export-work");
-    if work_dir.exists() {
-        fs::remove_dir_all(&work_dir).map_err(|error| {
-            hkask_mcp_server::server::map_io_error(error, "Cannot clear a stale export work dir")
+    // One staging directory per export: a fixed `.export-work` let a
+    // concurrent export delete another's active staged database. The
+    // TempDir removes only this export's staging on drop.
+    let work_dir = tempfile::Builder::new()
+        .prefix(".export-work-")
+        .tempdir_in(&output_dir)
+        .map_err(|error| {
+            hkask_mcp_server::server::map_io_error(error, "Cannot create the export work dir")
         })?;
-    }
-    fs::create_dir_all(&work_dir).map_err(|error| {
-        hkask_mcp_server::server::map_io_error(error, "Cannot create the export work dir")
-    })?;
 
-    let result = export_bundle_staged(
+    export_bundle_staged(
         &request,
         &run_dir,
         &output_dir,
-        &work_dir,
+        work_dir.path(),
         &database_path,
         run_id,
         actual_model,
-    );
-    if let Err(error) = fs::remove_dir_all(&work_dir) {
-        tracing::warn!(
-            target: "hkask.mcp.corpus",
-            %error,
-            "export work dir cleanup failed — remove .export-work manually"
-        );
+    )
+}
+
+/// Resolve one sealed-run child and require it to stay inside the
+/// canonical run directory. `is_file` follows symlinks; this does not.
+fn contained_export_child(
+    run_dir: &Path,
+    relative: &str,
+    artifact: &str,
+) -> Result<std::path::PathBuf, McpToolError> {
+    let path = run_dir.join(relative);
+    let canonical = path.canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            McpToolError::not_found(format!(
+                "{artifact} not found in the run directory: {}",
+                path.display()
+            ))
+        } else {
+            hkask_mcp_server::server::map_io_error(error, &format!("Cannot resolve {artifact}"))
+        }
+    })?;
+    if !canonical.starts_with(run_dir) {
+        return Err(McpToolError::invalid_argument(format!(
+            "{artifact} escapes the run directory: {}",
+            canonical.display()
+        )));
     }
-    result
+    Ok(canonical)
 }
 
 fn export_bundle_staged(
@@ -1881,6 +1913,29 @@ mod tests {
             index_name: "fine".to_string(),
             bundle_key: "test-bundle-key-1234".to_string(),
         }
+    }
+
+    /// expect: A sealed-run child that is a symlink out of the run directory
+    /// is refused before it is hashed or read.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn export_refuses_a_symlinked_child_outside_the_run() -> anyhow::Result<()> {
+        let directory = export_fixture()?;
+        let run_dir = sealed_run(directory.path())?;
+        let outside = directory.path().join("outside.db");
+        fs::write(&outside, b"outside")?;
+        fs::remove_file(run_dir.join("fine.db"))?;
+        std::os::unix::fs::symlink(&outside, run_dir.join("fine.db"))?;
+        let output_dir = directory.path().join("package");
+        let error = server()
+            .corpus_export_bundle(Parameters(export_request(&run_dir, &output_dir)))
+            .await
+            .expect_err("escaping symlink must be refused");
+        assert!(
+            error.message.contains("escapes the run directory"),
+            "{error}"
+        );
+        Ok(())
     }
 
     /// expect: "A sealed run exports to a hash-pinned, bundle-keyed package
