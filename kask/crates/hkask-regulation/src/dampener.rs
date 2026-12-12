@@ -76,6 +76,20 @@ struct DirectiveFingerprint {
     variant: String,
     /// The target agent (if applicable).
     target: Option<WebID>,
+    /// The target domain for domain-scoped directives (if applicable).
+    domain: Option<String>,
+}
+
+/// Return the domain a directive targets, if it is domain-scoped.
+///
+/// `CalibrateThreshold` and `EscalateDomain` carry a domain but no agent, so
+/// `agent_target()` alone collapses every domain into one fingerprint.
+fn domain_target(directive: &CuratorDirective) -> Option<String> {
+    match directive {
+        CuratorDirective::CalibrateThreshold { domain, .. }
+        | CuratorDirective::EscalateDomain { domain, .. } => Some(domain.clone()),
+        _ => None,
+    }
 }
 
 /// Inner state protected by a single lock to eliminate TOCTOU races.
@@ -182,6 +196,7 @@ impl Dampener {
         let fingerprint = DirectiveFingerprint {
             variant: directive.variant_name().to_string(),
             target: directive.agent_target(),
+            domain: domain_target(directive),
         };
         let now = std::time::Instant::now();
         let mut state = self.state.lock();
