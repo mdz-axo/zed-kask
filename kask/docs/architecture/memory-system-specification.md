@@ -61,7 +61,7 @@ The memory system is a **vector embedding + relational lookup** store. One
 `entity_ref` string links each embedding vector to its relational row, so
 KNN search results can be joined back to the full text. There is exactly one
 store type: every h_mem — chat turn, curator fact — flows
-through the same `MemoryStore` (`kask/crates/hkask-memory/src/memory_store.rs:335@MemoryStore`).
+through the same `MemoryStore` (`kask/crates/hkask-memory/src/memory_store.rs:313@MemoryStore`).
 The ontology blob on each h_mem carries dual-axis anchoring (PKO process
 axis + Dublin Core state axis, `kask/crates/hkask-storage/src/hmem.rs:183-186`);
 it is a discriminator for recall queries, not a type system. There are no
@@ -215,7 +215,7 @@ status: VERIFIED
 | `CuratorStoreHandle`         | `kask_bridge`   | Clone-shared public handle over one `CuratorStoreSet` (memory + regulation archive) and one self-healing state (`kask/crates/kask_bridge/src/memory/curator_stores.rs:28-69`) |
 | `CuratorStore`               | `kask_bridge`   | Bridge adapter over `hkask_memory::SelfHealingStore<CuratorStoreSet>`; public handle and private sibling each own one store set (`kask/crates/kask_bridge/src/memory/curator_stores.rs:174-275`; `kask/crates/hkask-memory/src/curator_store.rs:347@SelfHealingStore`) |
 | `DatabaseRegistry`           | `hkask-storage` | Process-lifetime pool per canonical path + access mode; cache hits verify the caller's passphrase (`kask/crates/hkask-storage/src/core/connection.rs:361-411`) |
-| `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:335@MemoryStore`) |
+| `MemoryStore`                | `hkask-memory`  | Wraps `HMemStore` + `EmbeddingStore`; `store`, `query_deduped`, `search_similar` (`kask/crates/hkask-memory/src/memory_store.rs:313@MemoryStore`) |
 | `MemoryConsolidator`         | `hkask-memory`  | Confidence-floor cleanup (`kask/crates/hkask-memory/src/consolidation_service.rs`) |
 | `HMemStore`                  | `hkask-storage` | Relational EAV table (`hmems`, `kask/crates/hkask-storage/src/hmem.rs:135`)                 |
 | `EmbeddingStore`             | `hkask-storage` | Vector metadata + `vec_embeddings` int8 virtual table via `sqlite-vec` (single-transaction `publish_corpus_batch` with O(1) `vec0` delete at `kask/crates/hkask-storage/src/embeddings.rs:555@EmbeddingStore::publish_corpus_batch`) |
@@ -780,7 +780,7 @@ the real pruning and ingestion-independence controls remain green.
 
 **No-op gate (2026-11-12, `36da0f739f`):** before sweeping, the pass reads
 the `hmems` high-water rowid (`MemoryStore::max_h_mem_rowid`,
-`kask/crates/hkask-memory/src/memory_store.rs:459@MemoryStore::max_h_mem_rowid`). Inserts and confidence-changing writes advance it, so an unchanged value means no new
+`kask/crates/hkask-memory/src/memory_store.rs:437@MemoryStore::max_h_mem_rowid`). Inserts and confidence-changing writes advance it, so an unchanged value means no new
 deletion candidate since the last pass and the pass is skipped
 (`ConsolidationOutcome::skipped`, logged by the timer). The gate lives in the
 database file, so a write by the curator MCP child process re-arms it (pinned
@@ -1008,13 +1008,13 @@ with sample ids, then emits a `RegulationSpan::Curation`
 ## 7. Decay
 
 **Source:** `kask/crates/hkask-memory/src/bayesian.rs:1-47`,
-`kask/crates/hkask-memory/src/memory_store.rs:849@MemoryStore::decayed`
+`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`
 
 Confidence decays by the Wozniak-Gorzelanczyk forgetting curve[^wg95]:
 `R(t) = exp(-t / S)` where `S` is `memory_life_days` (default 90) and `t`
 is days since `recalled_at`. Decay is applied at recall time (`decayed`,
-`kask/crates/hkask-memory/src/memory_store.rs:849@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
-resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:707@MemoryStore::touch_recall`; storage layer at
+`kask/crates/hkask-memory/src/memory_store.rs:827@MemoryStore::decayed`), not at write time. At recall, `touch_recall`
+resets the decay clock (`kask/crates/hkask-memory/src/memory_store.rs:685@MemoryStore::touch_recall`; storage layer at
 `kask/crates/hkask-storage/src/hmem.rs:883`). Only h_mems that survive the
 `recall_limit` truncation are touched — this prevents a write storm under
 concurrent recall (`kask/crates/kask_bridge/src/memory.rs::RealMemoryPort::recall_from`,
