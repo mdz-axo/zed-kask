@@ -729,22 +729,41 @@ pub async fn run() -> Result<(), hkask_mcp_server::McpError> {
             // in-memory activation is per-process.
             let gallery_state = match gallery_store.most_recently_organized() {
                 Ok(Some(record)) => {
-                    tracing::info!(
-                        target: "hkask.mcp.media",
-                        gallery_id = %record.id,
-                        root_path = %record.root_path,
-                        mode = %record.mode,
-                        "Re-activating most-recently-organized gallery at startup"
-                    );
-                    let mode: crate::gallery::GalleryMode = record
-                        .mode
-                        .parse()
-                        .unwrap_or(crate::gallery::GalleryMode::ReadOnly);
-                    Arc::new(Mutex::new(Some(GalleryState {
-                        path: std::path::PathBuf::from(&record.root_path),
-                        mode,
-                        gallery_id: Some(record.id),
-                    })))
+                    // The durable record outlives the operator's root
+                    // configuration: re-run the same read-root admission a
+                    // caller-supplied path gets, so a root removed from
+                    // HKASK_MEDIA_ALLOWED_GALLERY_ROOTS is not reactivated
+                    // (and its images do not stay readable) after restart.
+                    match admit_local_media_read(&record.root_path) {
+                        Ok(_) => {
+                            tracing::info!(
+                                target: "hkask.mcp.media",
+                                gallery_id = %record.id,
+                                root_path = %record.root_path,
+                                mode = %record.mode,
+                                "Re-activating most-recently-organized gallery at startup"
+                            );
+                            let mode: crate::gallery::GalleryMode = record
+                                .mode
+                                .parse()
+                                .unwrap_or(crate::gallery::GalleryMode::ReadOnly);
+                            Arc::new(Mutex::new(Some(GalleryState {
+                                path: std::path::PathBuf::from(&record.root_path),
+                                mode,
+                                gallery_id: Some(record.id),
+                            })))
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                target: "hkask.mcp.media",
+                                gallery_id = %record.id,
+                                root_path = %record.root_path,
+                                reason = %error.message,
+                                "Not re-activating the most-recently-organized gallery: its root is no longer admitted"
+                            );
+                            Arc::new(Mutex::new(None))
+                        }
+                    }
                 }
                 Ok(None) => {
                     tracing::info!(

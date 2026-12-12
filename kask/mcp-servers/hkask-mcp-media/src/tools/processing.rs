@@ -460,6 +460,59 @@ pub(crate) fn ffmpeg_input_path(source: &str, snapshot: &Option<SourceSnapshot>)
         .map_or_else(|| source.to_string(), SourceSnapshot::path)
 }
 
+/// A temporary file or directory removed on drop unless disarmed.
+///
+/// ffmpeg transport artifacts must not survive cancellation or an early
+/// error: a guard held across the await removes them on every path.
+pub(crate) struct TempPathGuard {
+    path: Option<std::path::PathBuf>,
+    recursive: bool,
+}
+
+impl TempPathGuard {
+    pub(crate) fn file(path: std::path::PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            recursive: false,
+        }
+    }
+
+    pub(crate) fn dir(path: std::path::PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            recursive: true,
+        }
+    }
+
+    /// Keep the artifact past this guard's drop (ownership handed off).
+    pub(crate) fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempPathGuard {
+    fn drop(&mut self) {
+        let Some(path) = self.path.take() else {
+            return;
+        };
+        let result = if self.recursive {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                target: "hkask.mcp.media.ffmpeg",
+                path = %path.display(),
+                %error,
+                "Failed to remove temporary artifact"
+            );
+        }
+    }
+}
+
 fn sampled_coverage(interval_sec: f32, max_frames: u32, timestamps: &[f64]) -> serde_json::Value {
     serde_json::json!({
         "method": "original_frames_minimum_interval_showinfo_pts",
@@ -1269,6 +1322,45 @@ mod curation_tests {
     /// snapshot's path IS the original, and no private copy is made
     /// (measured on the l2 frames-large row: a 1.1 GB copy cost 1676 ms;
     /// the streaming hash of the original costs ~116 ms).
+    #[test]
+    fn ffmpeg_input_path_prefers_the_snapshot_for_remote_sources() {
+        let snapshot = SourceSnapshot {
+            file: None,
+            local_path: Some(std::path::PathBuf::from("/tmp/snapshot.mp4")),
+            identity: serde_json::json!({}),
+        };
+        assert_eq!(
+            ffmpeg_input_path("https://example.com/source.mp4", &Some(snapshot)),
+            "/tmp/snapshot.mp4"
+        );
+        assert_eq!(
+            ffmpeg_input_path("/local/source.mp4", &None),
+            "/local/source.mp4"
+        );
+    }
+
+    #[test]
+    fn temp_path_guard_removes_artifacts_on_drop_and_honors_disarm() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("artifact.tmp");
+        std::fs::write(&file, b"x").expect("write");
+        drop(TempPathGuard::file(file.clone()));
+        assert!(!file.exists(), "file guard removes on drop");
+
+        let scratch = dir.path().join("scratch");
+        std::fs::create_dir(&scratch).expect("mkdir");
+        std::fs::write(scratch.join("part"), b"x").expect("write");
+        drop(TempPathGuard::dir(scratch.clone()));
+        assert!(!scratch.exists(), "dir guard removes recursively on drop");
+
+        let kept = dir.path().join("kept.tmp");
+        std::fs::write(&kept, b"x").expect("write");
+        let mut guard = TempPathGuard::file(kept.clone());
+        guard.disarm();
+        drop(guard);
+        assert!(kept.exists(), "disarmed guard leaves the artifact");
+    }
+
     #[tokio::test]
     async fn local_capture_reads_the_original_in_place() {
         use sha2::Digest;

@@ -19,6 +19,10 @@ const MODEL_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download
 const MODEL_SHA256: &str = "c46fad10b5f81e1aa4a60c162714208577093655076c5450f8c469e522ec54ef";
 const PREPROCESSING: &str =
     "16khz-mono-s16le;kaldi-fbank-80;25ms-10ms;dither-0;snip-edges-false;int16-scale";
+/// The model download is bounded in time and bytes: a stalled or oversized
+/// response must not hold voice calls or allocate without limit.
+const MODEL_DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const MAX_MODEL_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceEmbeddingOutput {
@@ -53,6 +57,25 @@ pub(crate) fn default_model_path() -> PathBuf {
     ))
 }
 
+/// Download the pinned model with a bounded timeout and byte cap. The
+/// caller verifies the hash before installing it.
+async fn download_model_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, VoiceEncoderError> {
+    let client = reqwest::Client::builder()
+        .timeout(MODEL_DOWNLOAD_TIMEOUT)
+        .build()
+        .map_err(|error| VoiceEncoderError::Download(error.to_string()))?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| VoiceEncoderError::Download(error.to_string()))?
+        .error_for_status()
+        .map_err(|error| VoiceEncoderError::Download(error.to_string()))?;
+    hkask_mcp_server::http_guard::read_response_bytes_bounded(response, max_bytes)
+        .await
+        .map_err(|error| VoiceEncoderError::Download(error.to_string()))
+}
+
 pub async fn ensure_campp_model() -> Result<OnnxVoiceEncoder, VoiceEncoderError> {
     let path = default_model_path();
     if !path.exists() {
@@ -61,20 +84,18 @@ pub async fn ensure_campp_model() -> Result<OnnxVoiceEncoder, VoiceEncoderError>
         })?;
         std::fs::create_dir_all(parent)
             .map_err(|error| VoiceEncoderError::Io(error.to_string()))?;
-        let bytes = reqwest::get(MODEL_URL)
-            .await
-            .map_err(|error| VoiceEncoderError::Download(error.to_string()))?
-            .error_for_status()
-            .map_err(|error| VoiceEncoderError::Download(error.to_string()))?
-            .bytes()
-            .await
-            .map_err(|error| VoiceEncoderError::Download(error.to_string()))?;
+        let bytes = download_model_bytes(MODEL_URL, MAX_MODEL_BYTES).await?;
         verify_hash(&bytes)?;
-        let staged = path.with_extension("onnx.new");
+        let staged = path.with_extension(format!("onnx.new.{}", uuid::Uuid::new_v4()));
         std::fs::write(&staged, &bytes)
             .map_err(|error| VoiceEncoderError::Io(error.to_string()))?;
-        std::fs::rename(&staged, &path)
-            .map_err(|error| VoiceEncoderError::Io(error.to_string()))?;
+        if let Err(error) = std::fs::rename(&staged, &path) {
+            let _ = std::fs::remove_file(&staged);
+            // Another process may have installed the model first.
+            if !path.is_file() {
+                return Err(VoiceEncoderError::Io(error.to_string()));
+            }
+        }
     }
     OnnxVoiceEncoder::open(&path)
 }
@@ -257,6 +278,42 @@ mod tests {
             .await
             .expect("generate 8 kHz stereo fixture");
         assert!(status.success());
+    }
+
+    fn serve_once(
+        body: Vec<u8>,
+        content_length: Option<usize>,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let length = content_length.unwrap_or(body.len());
+            let header =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            stream.write_all(header.as_bytes()).expect("header");
+            let _ = stream.write_all(&body);
+        });
+        (format!("http://{addr}/model.onnx"), handle)
+    }
+
+    #[tokio::test]
+    async fn model_download_is_bounded_by_the_byte_cap() {
+        let (url, peer) = serve_once(vec![0_u8; 64], Some(65));
+        let error = download_model_bytes(&url, 32).await.expect_err("over cap");
+        assert!(matches!(error, VoiceEncoderError::Download(_)), "{error}");
+        peer.join().expect("fixture thread");
+    }
+
+    #[tokio::test]
+    async fn model_download_returns_bytes_under_the_cap() {
+        let (url, peer) = serve_once(b"model".to_vec(), None);
+        let bytes = download_model_bytes(&url, 32).await.expect("under cap");
+        assert_eq!(bytes, b"model");
+        peer.join().expect("fixture thread");
     }
 
     #[tokio::test]

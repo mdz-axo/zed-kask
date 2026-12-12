@@ -306,9 +306,19 @@ impl MediaServer {
                 ));
             }
             admit_media_source(&request.media_path).await?;
+            // ffprobe runs under a file,pipe protocol whitelist, so a
+            // remote recording must be captured to a private local
+            // snapshot first; the layer keeps the caller's source identity.
+            let snapshot = crate::tools::processing::capture_remote_ffmpeg_input(
+                &self.gallery_store,
+                &request.media_path,
+            )
+            .await?;
+            let probe_input =
+                crate::tools::processing::ffmpeg_input_path(&request.media_path, &snapshot);
             let ffmpeg = self.require_ffmpeg()?;
             let probe = ffmpeg
-                .probe(&request.media_path)
+                .probe(&probe_input)
                 .await
                 .map_err(map_media_error)?;
             let provenance = LayerProvenance {

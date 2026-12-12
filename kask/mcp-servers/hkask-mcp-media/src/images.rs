@@ -8,7 +8,12 @@ use std::path::PathBuf;
 /// Encode the captured revision, refusing a path whose contents changed since observation.
 fn image_record_url(record: &crate::gallery::ImageRecord) -> Result<String, MediaError> {
     use sha2::Digest;
-    let bytes = read_image_capped(&record.absolute_path)?;
+    // A durable gallery record outlives the operator's root configuration:
+    // re-admit the path on every read so a root removed from
+    // HKASK_MEDIA_ALLOWED_GALLERY_ROOTS stops serving its images.
+    let admitted = crate::admit_local_media_read(&record.absolute_path)
+        .map_err(|error| MediaError::Io(error.message))?;
+    let bytes = read_image_capped(&admitted.to_string_lossy())?;
     let hash = format!("{:x}", sha2::Sha256::digest(&bytes));
     if record.missing || hash != record.hash {
         return Err(MediaError::Io(format!(
@@ -492,6 +497,40 @@ impl MediaServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A durable gallery record outlives the operator's root
+    /// configuration: the read path must re-admit the file, not trust the
+    /// stored absolute path.
+    #[test]
+    fn image_record_url_refuses_a_path_outside_allowed_roots() {
+        use sha2::Digest;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("pixel.png");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([1, 2, 3]))
+            .save(&path)
+            .expect("png");
+        let bytes = std::fs::read(&path).expect("read");
+        let record = crate::gallery::ImageRecord {
+            id: "img".to_string(),
+            gallery_id: "g".to_string(),
+            relative_path: "pixel.png".to_string(),
+            absolute_path: path.to_string_lossy().into_owned(),
+            hash: format!("{:x}", sha2::Sha256::digest(&bytes)),
+            width: 2,
+            height: 2,
+            format: "png".to_string(),
+            size_bytes: bytes.len() as u64,
+            added_at: "now".to_string(),
+            media_type: "image".to_string(),
+            missing: false,
+            metadata_stale: false,
+        };
+        let error = image_record_url(&record).expect_err("outside roots");
+        assert!(
+            error.to_string().contains("outside allowed roots"),
+            "{error}"
+        );
+    }
 
     /// The configured model wins over the registry heuristic and splits
     /// into (prefixed, label) — the label feeds logs and tool results.

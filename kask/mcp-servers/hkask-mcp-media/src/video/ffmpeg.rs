@@ -1859,6 +1859,9 @@ impl FfmpegRunner {
                 scratch.display()
             ))
         })?;
+        // Held across the ffmpeg await: cancellation or an early error must
+        // not leave the scratch directory behind.
+        let scratch_guard = crate::tools::processing::TempPathGuard::dir(scratch.clone());
         let pattern = scratch.join("part_%03d.mp4");
         let mut command = self.ffmpeg_cmd();
         command
@@ -1886,14 +1889,6 @@ impl FfmpegRunner {
         command.arg(&pattern);
         let run = Self::run_to_completion(command, "segment split").await;
         if let Err(error) = run {
-            if let Err(cleanup_error) = std::fs::remove_dir_all(&scratch) {
-                tracing::warn!(
-                    target: "hkask.mcp.media.ffmpeg",
-                    path = %scratch.display(),
-                    %cleanup_error,
-                    "Failed to remove segment-split scratch directory after a failed run"
-                );
-            }
             return Err(error);
         }
 
@@ -1908,14 +1903,6 @@ impl FfmpegRunner {
                 for promoted in &parts {
                     discard_clip_intermediate(promoted);
                 }
-                if let Err(cleanup_error) = std::fs::remove_dir_all(&scratch) {
-                    tracing::warn!(
-                        target: "hkask.mcp.media.ffmpeg",
-                        path = %scratch.display(),
-                        %cleanup_error,
-                        "Failed to remove segment-split scratch directory after a failed promote"
-                    );
-                }
                 return Err(crate::MediaError::Io(format!(
                     "Failed to promote split part {}: {error}",
                     part.display()
@@ -1923,14 +1910,10 @@ impl FfmpegRunner {
             }
             parts.push(output.commit());
         }
-        if let Err(error) = std::fs::remove_dir_all(&scratch) {
-            tracing::warn!(
-                target: "hkask.mcp.media.ffmpeg",
-                path = %scratch.display(),
-                %error,
-                "Failed to remove segment-split scratch directory"
-            );
-        }
+        // The parts are promoted; the scratch directory is no longer
+        // needed. Drop the guard to remove it now (and on every earlier
+        // return path).
+        drop(scratch_guard);
         if parts.is_empty() {
             return Err(crate::MediaError::FfmpegFailed(
                 "segment split produced no parts".to_string(),

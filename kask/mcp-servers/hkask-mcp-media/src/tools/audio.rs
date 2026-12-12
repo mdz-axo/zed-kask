@@ -194,6 +194,11 @@ pub(crate) async fn transcribe_with_port(
     model: Option<String>,
 ) -> Result<TranscriptBundle, McpToolError> {
     let transcribe_from = precondition_local_stt_input(ffmpeg, audio_url).await?;
+    // Held across the provider await: cancellation or an early error must
+    // not leave the extracted speech artifact behind.
+    let _extracted_guard = transcribe_from.as_ref().map(|extracted| {
+        super::processing::TempPathGuard::file(std::path::PathBuf::from(extracted.as_str()))
+    });
     let upload_audio_url = transcribe_from
         .clone()
         .unwrap_or_else(|| audio_url.to_string());
@@ -204,14 +209,6 @@ pub(crate) async fn transcribe_with_port(
         ..Default::default()
     };
     let generate = port.media_generate("transcribe", &media_params).await;
-    if let Some(extracted) = &transcribe_from {
-        if let Err(error) = std::fs::remove_file(extracted) {
-            tracing::warn!(
-                target: "hkask.mcp.media.ffmpeg",
-                "failed to remove preconditioned STT artifact {extracted}: {error}"
-            );
-        }
-    }
     let raw = generate.map_err(|e| classify_inference_error("Transcription failed", e))?;
     Ok(transcript_bundle_from_raw(
         &raw,
@@ -249,6 +246,9 @@ pub(crate) async fn precondition_local_stt_input(
         .extract_speech_audio(path)
         .await
         .map_err(map_media_error)?;
+    // The cap check below can fail after extraction; the guard removes the
+    // artifact on that path. On success ownership passes to the caller.
+    let mut extracted_guard = super::processing::TempPathGuard::file(extracted.clone());
     let extracted_size = std::fs::metadata(&extracted)
         .map_err(|e| {
             McpToolError::internal(format!(
@@ -264,6 +264,7 @@ pub(crate) async fn precondition_local_stt_input(
         extracted_bytes = extracted_size,
         "STT input preconditioned"
     );
+    extracted_guard.disarm();
     Ok(Some(extracted.to_string_lossy().into_owned()))
 }
 

@@ -100,6 +100,19 @@ impl MediaServer {
     ) -> Result<(String, String), MediaError> {
         let abs_path = abs_path.canonicalize()?;
         let gallery_id = crate::assets::owning_gallery_id(&self.gallery_store, &abs_path, home)?;
+        // Enforce the vision byte cap before reading and base64-encoding:
+        // a huge file with a valid sidecar must not exhaust memory before
+        // image::load_from_memory or the vision budget can reject it.
+        let max_bytes = hkask_media::media_limits::MAX_VISION_IMAGE_BYTES as u64;
+        let size = std::fs::metadata(&abs_path)
+            .map_err(|e| MediaError::Io(format!("Failed to stat {}: {}", abs_path.display(), e)))?
+            .len();
+        if size > max_bytes {
+            return Err(MediaError::Io(format!(
+                "Reference image '{}' is {size} bytes — exceeds the {max_bytes} byte vision limit",
+                abs_path.display()
+            )));
+        }
         let data = std::fs::read(&abs_path)
             .map_err(|e| MediaError::Io(format!("Failed to read {}: {}", abs_path.display(), e)))?;
         let mut hasher = sha2::Sha256::new();
@@ -625,9 +638,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn import_reference_image_rejects_oversized_file_before_reading() {
+        let dir = crate::test_support::contained_tempdir().expect("tempdir");
+        let driver = SqliteDriver::in_memory_driver();
+        let store = Arc::new(GalleryStore::from_driver(driver).expect("store"));
+        let server = MediaServer::new(
+            hkask_types::WebID::new(),
+            Arc::new(CountingMatchPort::new(vec![])),
+            Arc::new(Mutex::new(None)),
+            store,
+            crate::templates::create_env().expect("templates"),
+            crate::video::FfmpegRunner::detect(),
+            crate::video::YtDlpRunner::detect(),
+            crate::jobs::new_job_store(),
+            None,
+            Default::default(),
+        );
+        let path = dir.path().join("huge.png");
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(hkask_media::media_limits::MAX_VISION_IMAGE_BYTES as u64 + 1)
+            .expect("sparse");
+        let error = server
+            .import_reference_image(&path, dir.path())
+            .expect_err("oversized");
+        assert!(error.to_string().contains("exceeds"), "{error}");
+    }
+
+    #[tokio::test]
     async fn run_face_matching_aggregates_multi_ref_replaces_in_place_and_skips_matched() {
         unsafe { std::env::set_var(crate::models::VISION_ENV, "OpenRouter/test-vision") };
-        let dir = tempfile::tempdir().expect("tempdir");
+        // image_record_url re-admits the path on every read, so the
+        // fixture must live under an allowed media read root.
+        let dir = crate::test_support::contained_tempdir().expect("contained tempdir");
         let driver = SqliteDriver::in_memory_driver();
         let store = Arc::new(GalleryStore::from_driver(driver).expect("store"));
         let gallery = store

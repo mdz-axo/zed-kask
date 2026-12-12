@@ -309,40 +309,51 @@ pub fn store_transcript(
         .validate()
         .map_err(|error| TranscriptStoreError::InvalidBundle(error.to_string()))?;
     ensure_schema(driver)?;
-    if let Some(gallery_asset_id) = gallery_asset_id {
-        let exists = driver
-            .query_optional(
-                "SELECT 1 FROM gallery_images WHERE id = ?1",
-                &[DbValue::Text(gallery_asset_id.to_string())],
-            )?
-            .is_some();
-        if !exists {
-            return Err(TranscriptStoreError::GalleryAssetNotFound {
-                gallery_asset_id: gallery_asset_id.to_string(),
-            });
-        }
-    }
     let id = uuid::Uuid::new_v4().to_string();
     let created_at = hkask_types::time::now_rfc3339();
     let bundle_json = serde_json::to_string(bundle)
         .map_err(|e| TranscriptStoreError::Serialization(format!("bundle: {e}")))?;
-    driver.execute(
-        "INSERT INTO transcripts \
-         (id, media_path, gallery_asset_id, source_gallery_asset_id, detached_at, \
-          bundle_json, words_count, language, model, audio_duration_secs, created_at) \
-         VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7, ?8, ?9)",
-        &[
-            DbValue::Text(id.clone()),
-            DbValue::Text(bundle.audio_path.clone()),
-            opt_param(gallery_asset_id.map(str::to_string)),
-            DbValue::Text(bundle_json),
-            DbValue::Integer(bundle.words.len() as i64),
-            opt_param(bundle.language.clone()),
-            opt_param(bundle.model.clone()),
-            DbValue::Real(bundle.audio_duration_secs as f64),
-            DbValue::Text(created_at.clone()),
-        ],
-    )?;
+    // The asset check and the insert are one write transaction: a
+    // concurrent gallery_delete_image cannot commit between them and leave
+    // a transcript linked to a deleted asset.
+    let mut missing_asset = false;
+    driver.transaction(&mut |tx| {
+        if let Some(gallery_asset_id) = gallery_asset_id {
+            let exists = tx
+                .query_optional(
+                    "SELECT 1 FROM gallery_images WHERE id = ?1",
+                    &[DbValue::Text(gallery_asset_id.to_string())],
+                )?
+                .is_some();
+            if !exists {
+                missing_asset = true;
+                return Ok(());
+            }
+        }
+        tx.execute(
+            "INSERT INTO transcripts \
+             (id, media_path, gallery_asset_id, source_gallery_asset_id, detached_at, \
+              bundle_json, words_count, language, model, audio_duration_secs, created_at) \
+             VALUES (?1, ?2, ?3, ?3, NULL, ?4, ?5, ?6, ?7, ?8, ?9)",
+            &[
+                DbValue::Text(id.clone()),
+                DbValue::Text(bundle.audio_path.clone()),
+                opt_param(gallery_asset_id.map(str::to_string)),
+                DbValue::Text(bundle_json.clone()),
+                DbValue::Integer(bundle.words.len() as i64),
+                opt_param(bundle.language.clone()),
+                opt_param(bundle.model.clone()),
+                DbValue::Real(bundle.audio_duration_secs as f64),
+                DbValue::Text(created_at.clone()),
+            ],
+        )?;
+        Ok(())
+    })?;
+    if missing_asset {
+        return Err(TranscriptStoreError::GalleryAssetNotFound {
+            gallery_asset_id: gallery_asset_id.unwrap_or_default().to_string(),
+        });
+    }
     Ok(TranscriptSummary {
         id,
         media_path: bundle.audio_path.clone(),
@@ -483,7 +494,6 @@ pub fn record_export(
     created_at: &str,
 ) -> Result<TranscriptExportRecord, TranscriptStoreError> {
     ensure_schema(driver)?;
-    require_transcript(driver, transcript_id)?;
     let record = TranscriptExportRecord {
         export_id: export_id.to_string(),
         transcript_id: Some(transcript_id.to_string()),
@@ -494,21 +504,42 @@ pub fn record_export(
         metadata_path: metadata_path.to_string_lossy().into_owned(),
         created_at: created_at.to_string(),
     };
-    driver.execute(
-        "INSERT INTO transcript_exports \
-         (export_id, transcript_id, source_transcript_id, format, directory_path, \
-          document_path, metadata_path, created_at) \
-         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
-        &[
-            DbValue::Text(record.export_id.clone()),
-            DbValue::Text(transcript_id.to_string()),
-            DbValue::Text(record.format.clone()),
-            DbValue::Text(record.directory_path.clone()),
-            DbValue::Text(record.document_path.clone()),
-            DbValue::Text(record.metadata_path.clone()),
-            DbValue::Text(record.created_at.clone()),
-        ],
-    )?;
+    // Same check/write atomicity as store_transcript: the transcript must
+    // still exist when the export row is inserted.
+    let mut missing_transcript = false;
+    driver.transaction(&mut |tx| {
+        let exists = tx
+            .query_optional(
+                "SELECT 1 FROM transcripts WHERE id = ?1",
+                &[DbValue::Text(transcript_id.to_string())],
+            )?
+            .is_some();
+        if !exists {
+            missing_transcript = true;
+            return Ok(());
+        }
+        tx.execute(
+            "INSERT INTO transcript_exports \
+             (export_id, transcript_id, source_transcript_id, format, directory_path, \
+              document_path, metadata_path, created_at) \
+             VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)",
+            &[
+                DbValue::Text(record.export_id.clone()),
+                DbValue::Text(transcript_id.to_string()),
+                DbValue::Text(record.format.clone()),
+                DbValue::Text(record.directory_path.clone()),
+                DbValue::Text(record.document_path.clone()),
+                DbValue::Text(record.metadata_path.clone()),
+                DbValue::Text(record.created_at.clone()),
+            ],
+        )?;
+        Ok(())
+    })?;
+    if missing_transcript {
+        return Err(TranscriptStoreError::TranscriptNotFound {
+            transcript_id: transcript_id.to_string(),
+        });
+    }
     Ok(record)
 }
 
@@ -638,35 +669,45 @@ pub fn store_layer(
     layer: &TranscriptLayer,
 ) -> Result<LayerRecord, TranscriptStoreError> {
     ensure_schema(driver)?;
-    let row = driver.query_optional(
-        "SELECT words_count FROM transcripts WHERE id = ?1",
-        &[DbValue::Text(transcript_id.to_string())],
-    )?;
-    let words_count: usize = match row {
-        Some(row) => row.get_int(0)? as usize,
-        None => {
-            return Err(TranscriptStoreError::TranscriptNotFound {
-                transcript_id: transcript_id.to_string(),
-            });
-        }
-    };
-    layer.validate(words_count)?;
     let id = uuid::Uuid::new_v4().to_string();
     let created_at = hkask_types::time::now_rfc3339();
     let payload_json = serde_json::to_string(layer)
         .map_err(|e| TranscriptStoreError::Serialization(format!("layer: {e}")))?;
-    driver.execute(
-        "INSERT INTO transcript_layers \
-         (id, transcript_id, layer_kind, payload_json, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        &[
-            DbValue::Text(id.clone()),
-            DbValue::Text(transcript_id.to_string()),
-            DbValue::Text(layer.kind().to_string()),
-            DbValue::Text(payload_json),
-            DbValue::Text(created_at.clone()),
-        ],
-    )?;
+    // The transcript existence/words_count check and the layer insert are
+    // one write transaction: a concurrent transcript delete cannot orphan
+    // the layer.
+    let mut outcome: Result<(), TranscriptStoreError> = Ok(());
+    driver.transaction(&mut |tx| {
+        let row = tx.query_optional(
+            "SELECT words_count FROM transcripts WHERE id = ?1",
+            &[DbValue::Text(transcript_id.to_string())],
+        )?;
+        let Some(row) = row else {
+            outcome = Err(TranscriptStoreError::TranscriptNotFound {
+                transcript_id: transcript_id.to_string(),
+            });
+            return Ok(());
+        };
+        let words_count = row.get_int(0)? as usize;
+        if let Err(error) = layer.validate(words_count) {
+            outcome = Err(error.into());
+            return Ok(());
+        }
+        tx.execute(
+            "INSERT INTO transcript_layers \
+             (id, transcript_id, layer_kind, payload_json, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            &[
+                DbValue::Text(id.clone()),
+                DbValue::Text(transcript_id.to_string()),
+                DbValue::Text(layer.kind().to_string()),
+                DbValue::Text(payload_json.clone()),
+                DbValue::Text(created_at.clone()),
+            ],
+        )?;
+        Ok(())
+    })?;
+    outcome?;
     Ok(LayerRecord {
         id,
         transcript_id: transcript_id.to_string(),
@@ -1032,6 +1073,50 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&original).expect("serialize original"),
             serde_json::to_value(&loaded).expect("serialize loaded")
+        );
+    }
+
+    #[test]
+    fn transcript_with_missing_asset_is_refused_without_a_row() {
+        let (_root, driver, _gallery_store, _gallery) = gallery_root();
+        let error = store_transcript(&*driver, &bundle(2, "/tmp/a.wav"), Some("missing-asset"))
+            .expect_err("missing asset");
+        assert!(matches!(
+            error,
+            TranscriptStoreError::GalleryAssetNotFound { .. }
+        ));
+        assert!(
+            list_transcripts(&*driver, &TranscriptFilter::default())
+                .expect("list")
+                .is_empty(),
+            "the refused transcript must not be inserted"
+        );
+    }
+
+    #[test]
+    fn export_for_missing_transcript_is_refused_without_a_row() {
+        let driver = driver();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let error = record_export(
+            &*driver,
+            "export-1",
+            "missing-transcript",
+            "srt",
+            dir.path(),
+            &dir.path().join("document.srt"),
+            &dir.path().join("metadata.json"),
+            "2026-09-14T00:00:00Z",
+        )
+        .expect_err("missing transcript");
+        assert!(matches!(
+            error,
+            TranscriptStoreError::TranscriptNotFound { .. }
+        ));
+        assert!(
+            list_exports(&*driver, "missing-transcript")
+                .expect("list")
+                .is_empty(),
+            "the refused export must not be inserted"
         );
     }
 

@@ -170,11 +170,20 @@ impl VoiceProfileRuntime {
         &self,
     ) -> Result<Arc<crate::voice_encoder::OnnxVoiceEncoder>, crate::voice_encoder::VoiceEncoderError>
     {
-        let mut slot = self.encoder.lock().await;
-        if let Some(encoder) = slot.as_ref() {
-            return Ok(encoder.clone());
+        {
+            let slot = self.encoder.lock().await;
+            if let Some(encoder) = slot.as_ref() {
+                return Ok(encoder.clone());
+            }
         }
+        // Download/build outside the mutex: a stalled download must not
+        // block other voice calls. Concurrent callers may duplicate the
+        // work; the first to finish installs, the rest reuse it.
         let encoder = Arc::new(crate::voice_encoder::ensure_campp_model().await?);
+        let mut slot = self.encoder.lock().await;
+        if let Some(existing) = slot.as_ref() {
+            return Ok(existing.clone());
+        }
         *slot = Some(encoder.clone());
         Ok(encoder)
     }
@@ -201,6 +210,12 @@ pub enum VoiceProfileError {
 #[derive(Clone)]
 pub struct VoiceProfileStore {
     driver: Arc<dyn DatabaseDriver>,
+    /// Serializes identification writes against profile removal. Removal
+    /// deletes the profile and its derived layers in one critical section;
+    /// an identify pass holds this lock across its final existence re-check
+    /// and layer write so a match cannot be persisted after a successful
+    /// removal.
+    profile_lock: Arc<std::sync::Mutex<()>>,
 }
 
 impl VoiceProfileStore {
@@ -212,9 +227,29 @@ impl VoiceProfileStore {
         let database = Database::open(path, passphrase)?.with_registry(registry.clone());
         let pool = database.sqlite_pool()?;
         let driver: Arc<dyn DatabaseDriver> = Arc::new(SqliteDriver::new_labeled(pool, path));
-        let store = Self { driver };
+        let store = Self {
+            driver,
+            profile_lock: Arc::new(std::sync::Mutex::new(())),
+        };
         store.init_schema()?;
         Ok(store)
+    }
+
+    /// Hold across a profile-existence check plus its dependent write.
+    pub(crate) fn lock_profiles(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.profile_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn profile_exists(&self, profile_id: &str) -> Result<bool, VoiceProfileError> {
+        Ok(self
+            .driver
+            .query_optional(
+                "SELECT 1 FROM voice_profiles WHERE id = ?1",
+                &[DbValue::Text(profile_id.to_string())],
+            )?
+            .is_some())
     }
 
     fn init_schema(&self) -> Result<(), VoiceProfileError> {
@@ -400,6 +435,7 @@ impl VoiceProfileStore {
             embeddings_removed: 0,
         };
         let mut derived_layers_removed = 0;
+        let _profile_guard = self.lock_profiles();
         self.driver.transaction(&mut |tx| {
             // The driver's BEGIN IMMEDIATE serializes this cleanup against
             // confirmations from every open of this voice database.
@@ -453,6 +489,7 @@ impl VoiceProfileStore {
         crate::transcript_store::ensure_schema(gallery_driver)
             .map_err(|error| VoiceProfileError::DerivedLayers(error.to_string()))?;
         let mut outcome = StaleProfileRemoval::Missing;
+        let _profile_guard = self.lock_profiles();
         self.driver.transaction(&mut |tx| {
             match self.profile_staleness(tx, profile_id, cutoff)? {
                 ProfileStaleness::Missing => {}
@@ -732,6 +769,45 @@ mod tests {
                 embedding: vec![0.25, -0.5, 1.0],
             }],
         }
+    }
+
+    #[test]
+    fn profile_lock_serializes_removal_with_identification_writes() {
+        let fixture = tempfile::tempdir().expect("voice DB fixture");
+        let path = fixture.path().join("voice-profiles.db");
+        let store = VoiceProfileStore::open(
+            &hkask_storage::DatabaseRegistry::new(),
+            &path.to_string_lossy(),
+            "test-passphrase",
+        )
+        .expect("open");
+        let profile = store.enroll(enrollment()).expect("enroll");
+        let gallery_driver = SqliteDriver::in_memory_driver();
+        crate::transcript_store::ensure_schema(gallery_driver.as_ref()).expect("schema");
+
+        let guard = store.lock_profiles();
+        let remover_store = store.clone();
+        let remover_gallery = gallery_driver.clone();
+        let profile_id = profile.id.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let remover = std::thread::spawn(move || {
+            let result =
+                remover_store.remove_profile_and_derived(remover_gallery.as_ref(), &profile_id);
+            done_tx.send(result).expect("send result");
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err(),
+            "removal must block while the identification write lock is held"
+        );
+        drop(guard);
+        let result = done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("removal completes after the lock is released");
+        assert!(result.is_ok(), "{result:?}");
+        remover.join().expect("remover joins");
+        assert!(!store.profile_exists(&profile.id).expect("profile exists"));
     }
 
     #[test]

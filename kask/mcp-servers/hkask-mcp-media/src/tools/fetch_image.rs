@@ -119,22 +119,43 @@ fn content_file_name(content_sha256: &str, content_type: &str) -> String {
     format!("{content_sha256}.{extension}")
 }
 
-/// Write bytes under `name` in `dir`, through a sibling temp file and a
-/// rename, so the cache never holds a partial image under a
-/// content-addressed name.
+/// Write bytes under `name` in `dir`, through a unique sibling temp file
+/// and an atomic rename, so the cache never holds a partial image under a
+/// content-addressed name. Concurrent writers (including separate server
+/// processes sharing the artifacts directory) each get their own temp
+/// file; a writer that loses the publish race treats the already-published
+/// identical content as success.
 fn persist(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, McpToolError> {
     let final_path = dir.join(name);
-    let temp_path = dir.join(format!(".{name}.tmp"));
-    let write =
-        std::fs::write(&temp_path, bytes).and_then(|()| std::fs::rename(&temp_path, &final_path));
-    if let Err(error) = write {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(McpToolError::internal(format!(
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|error| {
+        McpToolError::internal(format!(
+            "create a temp file for {}: {error}",
+            final_path.display()
+        ))
+    })?;
+    std::io::Write::write_all(&mut temp, bytes).map_err(|error| {
+        McpToolError::internal(format!(
             "persist the fetched image {}: {error}",
             final_path.display()
-        )));
+        ))
+    })?;
+    match temp.persist(&final_path) {
+        Ok(_) => Ok(final_path),
+        Err(error) => {
+            let already_published = std::fs::metadata(&final_path)
+                .is_ok_and(|metadata| metadata.is_file())
+                && sha256_file(&final_path).is_ok_and(|hash| hash == sha256_bytes(bytes));
+            if already_published {
+                Ok(final_path)
+            } else {
+                Err(McpToolError::internal(format!(
+                    "persist the fetched image {}: {}",
+                    final_path.display(),
+                    error.error
+                )))
+            }
+        }
     }
-    Ok(final_path)
 }
 
 /// Fetch one image, or serve it from the cache when this URL's content is
@@ -286,6 +307,39 @@ mod tests {
                 None => unsafe { std::env::remove_var("HKASK_ARTIFACTS_DIR") },
             }
         }
+    }
+
+    #[test]
+    fn persist_concurrent_writers_same_content_all_succeed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let name = "abc.png";
+        let bytes = b"image bytes";
+        let results =
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for _ in 0..8 {
+                    handles.push(scope.spawn(|| {
+                        persist(dir.path(), name, bytes).map_err(|error| error.to_string())
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("join"))
+                    .collect::<Vec<_>>()
+            });
+        for result in results {
+            let path = result.expect("persist");
+            assert_eq!(std::fs::read(path).expect("read"), bytes);
+        }
+    }
+
+    #[test]
+    fn persist_replaces_a_corrupt_existing_entry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let name = "abc.png";
+        std::fs::write(dir.path().join(name), b"corrupt").expect("seed");
+        let path = persist(dir.path(), name, b"good").expect("persist");
+        assert_eq!(std::fs::read(path).expect("read"), b"good");
     }
 
     /// A local PNG the fixture can serve, and the fetch tool can cache.
